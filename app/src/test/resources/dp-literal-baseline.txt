@@ -3,4 +3,3 @@
 albums/OrganizeUi.kt 14
 settings/SettingRows.kt 3
 vault/PlainVaultScreens.kt 14
-editor/EditorScreen.kt 15

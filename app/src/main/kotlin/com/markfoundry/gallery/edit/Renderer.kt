@@ -23,6 +23,9 @@ class RenderPlan internal constructor(
     internal val sharpenAmount: Float,
     internal val sharpenRadius: Int,
     internal val vignette: Float,
+    /** Oriented continuous pixel (EXIF applied, before the user's geometry) to output pixel index. */
+    val toOutput: Affine = Affine.IDENTITY,
+    internal val marks: MarkPlan? = null,
 )
 
 /**
@@ -30,7 +33,8 @@ class RenderPlan internal constructor(
  *
  * Order: geometry (EXIF orientation, flip, quarter turns, straighten + crop, bilinear sampling), then
  * colour ([ColorPlan]), then sharpen (unsharp mask whose radius scales with the output size, so a
- * preview and the full-size file look alike), then vignette (in 0..1 output coordinates).
+ * preview and the full-size file look alike), then vignette (in 0..1 output coordinates), then markup
+ * ([MarkPlan]: ink and text on top, never filtered).
  *
  * Rendering goes in bands of rows. Sharpen reads [RenderPlan.sharpenRadius] rows above and below each band
  * (recomputed, never stored), and every step depends only on the output position, so any band height
@@ -40,14 +44,18 @@ class RenderPlan internal constructor(
  * (rows plus window sums) and bandRows x width x 4 for the result. Independent of the height.
  */
 object Renderer {
-    /** Full-scale or scaled output of [state] for a [frame] read through a raster of [rasterW] x [rasterH]. */
-    fun plan(state: EditState, frame: SourceFrame, rasterW: Int, rasterH: Int, outScale: Double = 1.0): RenderPlan {
+    /**
+     * Full-scale or scaled output of [state] for a [frame] read through a raster of [rasterW] x [rasterH]. Text marks
+     * are drawn by [labels] (skipped when null).
+     */
+    fun plan(state: EditState, frame: SourceFrame, rasterW: Int, rasterH: Int, outScale: Double = 1.0, labels: LabelRasterizer? = null): RenderPlan {
         val g = GeometryMath.plan(frame, state.geometry, outScale)
         val kx = rasterW.toDouble() / frame.width
         val ky = rasterH.toDouble() / frame.height
         // Stored continuous point -> raster continuous -> raster sample index (centre = integer).
         val map = Affine.translate(-0.5, -0.5) * Affine.scale(kx, ky) * g.toStored
         val shortSide = min(g.outWidth, g.outHeight)
+        val toOutput = GeometryMath.toOutput(frame, g)
         return RenderPlan(
             width = g.outWidth,
             height = g.outHeight,
@@ -57,15 +65,17 @@ object Renderer {
             sharpenAmount = state.adjust[AdjustParam.SHARPEN] / 100f * 1.2f,
             sharpenRadius = max(1, (shortSide / SHARPEN_PX_PER_RADIUS).roundToInt()),
             vignette = state.adjust[AdjustParam.VIGNETTE] / 100f,
+            toOutput = toOutput,
+            marks = MarkPlan.build(state.marks, toOutput, frame.orientedWidth, frame.orientedHeight, labels),
         )
     }
 
     /** A plan whose output is about the raster's own resolution and no larger than [maxSide]. */
-    fun planPreview(state: EditState, frame: SourceFrame, raster: Raster, maxSide: Int): RenderPlan {
+    fun planPreview(state: EditState, frame: SourceFrame, raster: Raster, maxSide: Int, labels: LabelRasterizer? = null): RenderPlan {
         val k = min(raster.width.toDouble() / frame.width, raster.height.toDouble() / frame.height)
         val (w, h) = GeometryMath.outputSize(frame, state.geometry)
         val scale = min(k, maxSide.toDouble() / max(w, h))
-        return plan(state, frame, raster.width, raster.height, scale)
+        return plan(state, frame, raster.width, raster.height, scale, labels)
     }
 
     fun render(src: Raster, plan: RenderPlan, bandRows: Int = 64): IntRaster {
@@ -87,6 +97,8 @@ object Renderer {
         val work = IntArray(w * workRows)
         val out = if (sharpen) IntArray(w * min(plan.height, bandRows)) else work
         val sums = if (sharpen) IntArray(w * workRows * 3) else IntArray(0)
+        val marks = plan.marks
+        val cov = marks?.scratch(w, min(plan.height, bandRows)) ?: FloatArray(0)
         var y0 = 0
         while (y0 < plan.height) {
             val y1 = min(plan.height, y0 + bandRows)
@@ -95,6 +107,7 @@ object Renderer {
             for (y in lo until hi) sampleRow(src, plan.map, color, y, w, work, (y - lo) * w)
             if (sharpen) Sharpen.rows(work, lo, hi, y0, y1, w, plan.height, r, plan.sharpenAmount, sums, out)
             if (plan.vignette > 0f) vignette(out, y0, y1, w, plan.height, plan.vignette)
+            marks?.render(out, y0, y1, w, plan.height, cov)
             sink.rows(out, y0, y1 - y0)
             y0 = y1
         }

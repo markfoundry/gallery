@@ -46,6 +46,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,6 +106,7 @@ import com.markfoundry.gallery.ui.components.rememberBarHostState
 import com.markfoundry.gallery.ui.components.rememberHaptics
 import com.markfoundry.gallery.ui.library.PhotosTab
 import com.markfoundry.gallery.ui.editor.EditorScreen
+import com.markfoundry.gallery.ui.editor.showSavedCopy
 import com.markfoundry.gallery.ui.memories.MemoriesEntry
 import com.markfoundry.gallery.ui.memories.MemoryStrip
 import com.markfoundry.gallery.ui.onboarding.LibraryLoading
@@ -124,6 +126,7 @@ import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
 import com.markfoundry.gallery.ui.viewer.ViewerScreen
+import kotlinx.coroutines.launch
 
 /** Every route of design 4.3. Names that existed before stay; `albums` is the Library tab. */
 object Route {
@@ -290,6 +293,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         Routes(
                             nav, startRoute, settings, onSettings, vm, actions, ::open,
+                            messages = messages,
                             photosTopContent = {
                                 Column {
                                     PartialAccessBanner(
@@ -355,9 +359,11 @@ private fun Routes(
     actions: MediaActions,
     open: (List<MediaItem>, Int) -> Unit,
     photosTopContent: @Composable () -> Unit,
+    messages: SnackbarHostState,
     modifier: Modifier,
 ) {
     val motion = LocalMotion.current
+    val scope = rememberCoroutineScope()
     val sharedTarget = remember { SharedMediaTarget() }
     SharedTransitionLayout(modifier) {
         CompositionLocalProvider(LocalSharedTransitionScope provides this, LocalSharedMediaTarget provides sharedTarget) {
@@ -424,7 +430,18 @@ private fun Routes(
                     val item by vm.items.collectAsStateWithLifecycle()
                     val target = item?.firstOrNull { it.id == id }
                     if (target != null) {
-                        EditorScreen(target, onClose = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
+                        EditorScreen(
+                            target, settings = settings,
+                            onClose = { nav.popBackStack() },
+                            onSaved = { copy ->
+                                nav.popBackStack()
+                                scope.launch {
+                                    messages.showSavedCopy {
+                                        vm.items.value?.firstOrNull { it.id == copy.id }?.let { open(listOf(it), 0) }
+                                    }
+                                }
+                            },
+                        )
                     } else {
                         EmptyState(Icons.Outlined.Edit, "Photo not found", body = "It may have been moved or deleted.")
                     }

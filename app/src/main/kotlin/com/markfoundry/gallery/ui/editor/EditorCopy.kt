@@ -1,0 +1,130 @@
+package com.markfoundry.gallery.ui.editor
+
+import com.markfoundry.gallery.edit.AdjustParam
+import com.markfoundry.gallery.edit.FilterSpec
+import com.markfoundry.gallery.edit.InkTool
+
+/** The editor's tools, in tab order (5.11). */
+enum class EditorTool(val label: String, val resetLabel: String) {
+    CROP("Crop", "Reset crop"),
+    ADJUST("Adjust", "Reset adjustments"),
+    FILTERS("Filters", "Reset filters"),
+    MARKUP("Markup", "Clear markup"),
+}
+
+/** The Markup tool's modes (5.15): two inks, text and the eraser. */
+enum class MarkupMode(val label: String) {
+    PEN("Pen"),
+    HIGHLIGHTER("Highlighter"),
+    TEXT("Text"),
+    ERASER("Eraser"),
+    ;
+
+    val ink: InkTool? get() = when (this) {
+        PEN -> InkTool.PEN
+        HIGHLIGHTER -> InkTool.HIGHLIGHTER
+        else -> null
+    }
+}
+
+/** A markup colour and its name for TalkBack. */
+data class InkColour(val name: String, val argb: Int)
+
+/** Final English copy for the editor (5.11 to 5.15), in one place. Sentence case, no exclamation marks. */
+object EditorCopy {
+    const val CANCEL = "Cancel"
+    const val SAVE_COPY = "Save copy"
+    const val SAVING = "Saving..."
+    const val UNDO = "Undo"
+    const val REDO = "Redo"
+    const val MORE = "More options"
+    const val SHOW_ORIGINAL = "Show original"
+    const val ORIGINAL = "Original"
+    const val EDITED_PHOTO = "Photo being edited"
+    const val DISCARD_TITLE = "Discard changes?"
+    const val DISCARD_BODY = "Your edits to this photo will be lost. The original stays as it is."
+    const val KEEP_EDITING = "Keep editing"
+    const val DISCARD = "Discard"
+    const val SAVE_FAILED = "Could not save. Free up some space and try again."
+    const val SAVED = "Saved as a copy"
+    const val VIEW = "View"
+    const val OPEN_FAILED = "This photo could not be opened"
+    const val OPEN_FAILED_BODY = "Nothing was changed."
+    const val CLOSE = "Close"
+    const val TOOLS = "Editing tools"
+
+    // Crop (5.12)
+    const val ROTATE_LEFT = "Rotate left"
+    const val FLIP = "Flip horizontally"
+    const val RESET = "Reset"
+    const val STRAIGHTEN = "Straighten"
+    const val CROP_FRAME = "Crop frame"
+    const val CROP_TIGHTER = "Crop tighter"
+    const val CROP_WIDER = "Crop wider"
+    const val MOVE_LEFT = "Move left"
+    const val MOVE_RIGHT = "Move right"
+    const val MOVE_UP = "Move up"
+    const val MOVE_DOWN = "Move down"
+    const val ASPECT = "Aspect ratio"
+
+    // Adjust (5.13)
+    const val AUTO = "Auto"
+
+    // Filters (5.14)
+    const val INTENSITY = "Intensity"
+
+    // Markup (5.15)
+    const val DONE = "Done"
+    const val TYPE_SOMETHING = "Type something"
+    const val BACKGROUND = "Background"
+    const val THIN = "thin"
+    const val THICK = "thick"
+    const val WIDTH = "Width"
+    const val ADD_TEXT = "Add text"
+    const val TEXT_LABEL = "Text label"
+    const val COLOURS = "Colours"
+
+    /** Light and colour controls in the chip row's order (5.13). Vibrance stays in the engine but has no chip. */
+    val adjustChips: List<AdjustParam> = listOf(
+        AdjustParam.EXPOSURE, AdjustParam.CONTRAST, AdjustParam.HIGHLIGHTS, AdjustParam.SHADOWS, AdjustParam.SATURATION,
+        AdjustParam.WARMTH, AdjustParam.TINT, AdjustParam.SHARPEN, AdjustParam.VIGNETTE,
+    )
+
+    /** Seven colours (5.15): white, black, red, yellow, green, blue, persimmon. Ink colours are content, not theme. */
+    val inkColours: List<InkColour> = listOf(
+        InkColour("White", 0xFFFFFFFF.toInt()),
+        InkColour("Black", 0xFF000000.toInt()),
+        InkColour("Red", 0xFFE5484D.toInt()),
+        InkColour("Yellow", 0xFFF5D90A.toInt()),
+        InkColour("Green", 0xFF30A46C.toInt()),
+        InkColour("Blue", 0xFF3E63DD.toInt()),
+        InkColour("Persimmon", 0xFFCC4A1E.toInt()),
+    )
+
+    /** "Brightness +24" (the number is drawn in primary by the caller). */
+    fun adjustValue(p: AdjustParam, v: Int): String = "${p.label} ${RulerMath.signed(v.toFloat())}"
+
+    /** TalkBack reads the control's name, then this: "Brightness, plus 24". */
+    fun adjustState(v: Int): String = RulerMath.spoken(v.toFloat())
+
+    /** "-3.5 deg", "0 deg". */
+    fun degrees(v: Float): String = "${RulerMath.signed(v)} deg"
+
+    /** TalkBack reads "Straighten, minus 3.5 degrees". */
+    fun degreesState(v: Float): String = "${RulerMath.spoken(v)} degrees"
+
+    /** "Warm 70". */
+    fun filterValue(spec: FilterSpec, intensity: Int): String = "${spec.name} $intensity"
+
+    /** "Warm, filter, selected". */
+    fun filterSpoken(spec: FilterSpec, selected: Boolean): String = if (selected) "${spec.name}, filter, selected" else "${spec.name}, filter"
+
+    /** "Intensity, 70 percent". */
+    fun intensitySpoken(v: Int): String = "$INTENSITY, $v percent"
+
+    /** "Width, 12". */
+    fun widthSpoken(v: Int): String = "$WIDTH, $v"
+
+    /** TalkBack's position for a tool tab: "2 of 4". */
+    fun tabPosition(tool: EditorTool): String = "${tool.ordinal + 1} of ${EditorTool.entries.size}"
+}

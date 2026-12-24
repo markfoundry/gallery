@@ -140,11 +140,16 @@ data class EditState(
     val adjust: Adjustments = Adjustments(),
     val autoOn: Boolean = false,
     val filter: FilterChoice = FilterChoice(),
+    /** Markup on top of the photo, in drawing order (5.15). */
+    val marks: List<Mark> = emptyList(),
 ) {
     val isEdited: Boolean get() = this != EditState()
 
-    /** Anything beyond crop, rotate and flip (these drop an Ultra HDR gain map, see [SaveNotes]). */
+    /** Light, colour or filter changes (Adjust and Filters). */
     val hasColorEdits: Boolean get() = !adjust.isZero || !filter.isNone
+
+    /** Anything beyond crop, rotate and flip: colour edits or markup. */
+    val hasPixelEdits: Boolean get() = hasColorEdits || marks.isNotEmpty()
 
     fun apply(op: EditOp): EditState = when (op) {
         is EditOp.Crop -> copy(geometry = geometry.copy(crop = op.rect.clamped(), aspect = op.aspect))
@@ -162,16 +167,26 @@ data class EditState(
             copy(adjust = a, autoOn = op.on)
         }
         is EditOp.Filter -> copy(filter = FilterChoice(op.id, op.intensity.coerceIn(0, 100)))
+        is EditOp.Draw -> copy(marks = put(op.stroke))
+        is EditOp.PutText -> copy(marks = put(op.text))
+        is EditOp.Erase -> copy(marks = marks.filter { it.id !in op.ids })
         is EditOp.Reset -> when (op.scope) {
             ResetScope.ALL -> EditState()
             ResetScope.GEOMETRY -> copy(geometry = Geometry())
             ResetScope.ADJUST -> copy(adjust = Adjustments(), autoOn = false)
             ResetScope.FILTER -> copy(filter = FilterChoice())
+            ResetScope.MARKUP -> copy(marks = emptyList())
         }
+    }
+
+    /** [m] replaces the mark with its id (keeping its place in the drawing order) or goes on top. */
+    private fun put(m: Mark): List<Mark> {
+        val at = marks.indexOfFirst { it.id == m.id }
+        return if (at < 0) marks + m else marks.toMutableList().also { it[at] = m }
     }
 }
 
-enum class ResetScope { ALL, GEOMETRY, ADJUST, FILTER }
+enum class ResetScope { ALL, GEOMETRY, ADJUST, FILTER, MARKUP }
 
 /** One user action. The stack stores these, never pixels. */
 sealed interface EditOp {
@@ -184,6 +199,15 @@ sealed interface EditOp {
     /** Auto on with the values it chose from the histogram (stored, so the export never recomputes them). */
     data class Auto(val on: Boolean, val values: Adjustments = Adjustments()) : EditOp
     data class Filter(val id: String, val intensity: Int = FilterChoice.DEFAULT_INTENSITY) : EditOp
+
+    /** A finished pen or highlighter line (one op per lift of the finger). */
+    data class Draw(val stroke: Stroke) : EditOp
+
+    /** Adds a text label, or replaces the one with the same id (edit, move, resize). */
+    data class PutText(val text: TextMark) : EditOp
+
+    /** Removes whole marks (the eraser: everything one touch crossed). */
+    data class Erase(val ids: List<Int>) : EditOp
     data class Reset(val scope: ResetScope) : EditOp
 }
 
@@ -215,6 +239,9 @@ class EditStack private constructor(val ops: List<EditOp>, val cursor: Int) {
 
     /** The state with [pending] applied on top, without recording it. */
     fun preview(pending: EditOp?): EditState = if (pending == null) state else state.apply(pending)
+
+    /** A mark id no op of this stack has used. */
+    fun nextMarkId(): Int = Markup.nextId(ops)
 
     fun toJson(): String = JSONObject()
         .put("v", VERSION)
@@ -259,6 +286,16 @@ internal object EditJson {
             is EditOp.Auto -> put("op", "auto").put("on", op.on)
                 .put("values", JSONObject().apply { AdjustParam.AUTO.forEach { put(it.key, op.values[it]) } })
             is EditOp.Filter -> put("op", "filter").put("id", op.id).put("intensity", op.intensity)
+            is EditOp.Draw -> op.stroke.let { s ->
+                put("op", "draw").put("id", s.id).put("tool", s.tool.name).put("color", s.color).put("w", s.width.toDouble())
+                    .put("pts", PointCodec.encode(s.points))
+                s.pressure?.let { put("prs", PointCodec.encodePressure(it)) }
+            }
+            is EditOp.PutText -> op.text.let { t ->
+                put("op", "text").put("id", t.id).put("text", t.text).put("x", t.x.toDouble()).put("y", t.y.toDouble())
+                    .put("size", t.size.toDouble()).put("color", t.color).put("filled", t.filled).put("angle", t.angle.toDouble())
+            }
+            is EditOp.Erase -> put("op", "erase").put("ids", JSONArray().apply { op.ids.forEach { put(it) } })
             is EditOp.Reset -> put("op", "reset").put("scope", op.scope.name)
         }
     }
@@ -279,6 +316,19 @@ internal object EditJson {
             EditOp.Auto(o.getBoolean("on"), a)
         }
         "filter" -> EditOp.Filter(o.getString("id"), o.getInt("intensity"))
+        "draw" -> {
+            val tool = InkTool.entries.firstOrNull { it.name == o.optString("tool") }
+            val pts = PointCodec.decode(o.optString("pts"))
+            val prs = if (o.has("prs")) PointCodec.decodePressure(o.getString("prs")) else null
+            if (tool == null || pts == null) null else EditOp.Draw(Stroke(o.getInt("id"), tool, o.getInt("color"), o.getDouble("w").toFloat(), pts, prs))
+        }
+        "text" -> EditOp.PutText(
+            TextMark(
+                o.getInt("id"), o.getString("text"), o.getDouble("x").toFloat(), o.getDouble("y").toFloat(),
+                o.getDouble("size").toFloat(), o.getInt("color"), o.getBoolean("filled"), o.getDouble("angle").toFloat(),
+            ),
+        )
+        "erase" -> o.getJSONArray("ids").let { a -> EditOp.Erase(List(a.length()) { a.getInt(it) }) }
         "reset" -> ResetScope.entries.firstOrNull { it.name == o.optString("scope") }?.let { EditOp.Reset(it) }
         else -> null
     }
