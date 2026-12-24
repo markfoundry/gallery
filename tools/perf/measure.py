@@ -7,25 +7,22 @@
 
 Every run starts the app cold (force-stop), waits for `Fully drawn`, resets `dumpsys gfxinfo`, plays the flow's
 gestures and reads the frame histogram back. One warm-up run per flow is played first and dropped (it fills the
-system thumbnail cache). Touches are adb `input` for simple swipes and raw multi-touch events written to the
-emulator's virtio touch device for pinch and long-press drags. Never point --serial at a real phone.
+system thumbnail cache). Touches are adb `input` for simple swipes and tools/perf/Touch.java (injected MotionEvents, run
+under app_process) for pinch and long-press drags. Never point --serial at a real phone.
 """
 import argparse
 import json
 import os
 import re
 import statistics
-import struct
 import subprocess
 import sys
-import tempfile
+import threading
 import time
 
 # PERF_PKG measures a side-by-side install (an applicationIdSuffix build) without reinstalling between runs.
 PKG = os.environ.get("PERF_PKG", "com.markfoundry.gallery")
 ACT = f"{PKG}/com.markfoundry.gallery.MainActivity"
-W, H = 1080, 2400
-TOUCH_DEV = "/dev/input/event1"
 SERIAL = "emulator-5556"
 
 
@@ -42,62 +39,46 @@ def adb(*args):
     return subprocess.run(["adb", "-s", SERIAL, *args], capture_output=True, text=True).stdout
 
 
-# ---------- raw multi-touch (pinch, long press + drag) ----------
-EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
-BTN_TOUCH = 0x14A
-SLOT, MT_X, MT_Y, TRACK = 0x2F, 0x35, 0x36, 0x39
+# ---------- multi-touch (pinch, long press + drag) ----------
+# tools/perf/Touch.java under app_process, as the shell: SELinux keeps the shell from writing /dev/input, and `input`
+# has no second finger. Built on first use with a JDK javac and the SDK d8 into tmp/perf/touch/.
+TOUCH_DEX = "/data/local/tmp/perf-touch.dex"
+TOUCH_DIR = os.path.join("tmp", "perf", "touch")
+_touch_ready = False
 
 
-def ev(t, c, v):
-    return struct.pack("<qqHHi", 0, 0, t, c, v)
+def touch_dex():
+    global _touch_ready
+    if _touch_ready:
+        return
+    dex = os.path.join(TOUCH_DIR, "classes.dex")
+    if not os.path.exists(dex):
+        sdk = os.environ.get("ANDROID_HOME") or re.search(r"^sdk.dir=(.*)$", open("local.properties").read(), re.M).group(1)
+        jdk = os.environ.get("JAVA_HOME") or "/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+        platform = os.path.join(sdk, "platforms", "android-35", "android.jar")
+        d8 = os.path.join(sdk, "build-tools", sorted(os.listdir(os.path.join(sdk, "build-tools")))[-1], "d8")
+        env = dict(os.environ, JAVA_HOME=jdk, PATH=os.path.join(jdk, "bin") + os.pathsep + os.environ["PATH"])
+        os.makedirs(TOUCH_DIR, exist_ok=True)
+        subprocess.run(["javac", "-nowarn", "-source", "8", "-target", "8", "-bootclasspath", platform, "-d", TOUCH_DIR,
+                        "tools/perf/Touch.java"], check=True, capture_output=True, env=env)
+        subprocess.run([d8, "--output", TOUCH_DIR, "--lib", platform, os.path.join(TOUCH_DIR, "Touch.class")], check=True, env=env)
+    adb("push", "-q", dex, TOUCH_DEX)
+    _touch_ready = True
 
 
-def raw(x, y):
-    return int(x * 32767 / W), int(y * 32767 / H)
-
-
-def frames_for(fingers_path, hold_ms=0):
-    """fingers_path: list of steps, each a list of (x, y) per finger (None = finger up). Returns per-step bytes."""
-    steps = []
-    down = {}
-    for step in fingers_path:
-        b = b""
-        for slot, p in enumerate(step):
-            if p is None:
-                if down.get(slot):
-                    b += ev(EV_ABS, SLOT, slot) + ev(EV_ABS, TRACK, -1)
-                    down[slot] = False
-                continue
-            x, y = raw(*p)
-            b += ev(EV_ABS, SLOT, slot)
-            if not down.get(slot):
-                b += ev(EV_ABS, TRACK, 100 + slot)
-                down[slot] = True
-            b += ev(EV_ABS, MT_X, x) + ev(EV_ABS, MT_Y, y)
-        if len(steps) == 0:
-            b += ev(EV_KEY, BTN_TOUCH, 1)
-        elif not any(down.values()):
-            b += ev(EV_KEY, BTN_TOUCH, 0)
-        b += ev(EV_SYN, 0, 0)
-        steps.append(b)
-    return steps
-
-
-def play(steps, step_ms=16, holds=None):
-    """Pushes the steps and plays them on the device with [step_ms] between them ([holds]: step -> extra ms)."""
+def play(path, step_ms=16, holds=None):
+    """path: steps, each a list of (x, y) per finger (None = finger up), [step_ms] apart ([holds]: step -> extra ms)."""
+    touch_dex()
     holds = holds or {}
-    with tempfile.TemporaryDirectory() as d:
-        for i, b in enumerate(steps):
-            with open(os.path.join(d, f"{i:04d}.bin"), "wb") as f:
-                f.write(b)
-        sh("rm -rf /data/local/tmp/g && mkdir -p /data/local/tmp/g")
-        adb("push", "-q", *[os.path.join(d, n) for n in sorted(os.listdir(d))], "/data/local/tmp/g/")
-    lines = []
-    for i in range(len(steps)):
-        lines.append(f"cat /data/local/tmp/g/{i:04d}.bin > {TOUCH_DEV}")
-        extra = holds.get(i, 0)
-        lines.append(f"sleep {(step_ms + extra) / 1000:.3f}")
-    sh("; ".join(lines))
+    steps = os.path.join(TOUCH_DIR, "steps.txt")
+    with open(steps, "w") as f:
+        for i, step in enumerate(path):
+            pts = " ".join("- -" if p is None else f"{p[0]:.0f} {p[1]:.0f}" for p in step)
+            f.write(f"{step_ms + holds.get(i, 0)} {pts}\n")
+    adb("push", "-q", steps, "/data/local/tmp/perf-touch.txt")
+    out = sh(f"CLASSPATH={TOUCH_DEX} app_process / Touch /data/local/tmp/perf-touch.txt 2>&1")
+    if "Exception" in out or "Error" in out:
+        sys.exit("measure: touch failed: " + out.strip()[:300])
 
 
 def pinch(cx, cy, d0, d1, n=24):
@@ -106,7 +87,7 @@ def pinch(cx, cy, d0, d1, n=24):
         d = d0 + (d1 - d0) * i / n
         path.append([(cx, cy - d / 2), (cx, cy + d / 2)])
     path.append([None, None])
-    return frames_for(path)
+    return path
 
 
 def long_drag(x, y0, y1, n=60):
@@ -114,7 +95,30 @@ def long_drag(x, y0, y1, n=60):
     for i in range(1, n + 1):
         path.append([(x + (i % 3), y0 + (y1 - y0) * i / n)])
     path.append([None])
-    return frames_for(path), {0: 700}
+    return path, {0: 700}
+
+
+def columns():
+    """Columns of the Photos grid: the width of the first photo tile in a UI hierarchy dump (tiles carry a
+    "Photo, <date>" description). None when no tile shows."""
+    xml = sh("uiautomator dump /data/local/tmp/perf-ui.xml > /dev/null && cat /data/local/tmp/perf-ui.xml")
+    m = re.search(r'content-desc="(?:Photo|Video),[^"]*"[^>]*bounds="\[(\d+),\d+\]\[(\d+),\d+\]"', xml)
+    return round(1080 / (int(m.group(2)) - int(m.group(1)) + 8)) if m else None
+
+
+def set_columns(n):
+    """Pinches until the grid shows [n] columns. Pinches persist in the settings and one pinch can move more than one
+    column, so a flow that pinches leaves the next run at another count. A cold start before each look puts the
+    grid back at the top (a pinch scrolls it around the focal point)."""
+    for _ in range(8):
+        cold_start(2)
+        c = columns()
+        print(f"set_columns: {PKG} shows {c}", flush=True)
+        if c == n:
+            return
+        play(pinch(540, 1500, 600, 460) if c is not None and c < n else pinch(540, 1500, 460, 600))  # about one column
+        time.sleep(1.5)
+    sys.exit(f"measure: could not set {n} columns")
 
 
 # ---------- gfxinfo ----------
@@ -269,13 +273,18 @@ def flow_observer():
     # Scrolling while another app changes the library: a photo is favourited, then unfavourited, so two content
     # observer reloads with a real change land mid-scroll.
     out = sh("content query --uri content://media/external/images/media --projection _id "
-             "--where \"relative_path='DCIM/Perf/Camera/'\" --sort \"_id LIMIT 1\"")
+             "--where \"relative_path='DCIM/Perf/Camera/'\"")  # MediaProvider rejects LIMIT in a sort order
     m = re.search(r"_id=(\d+)", out)
-    uri = f"content://media/external/images/media/{m.group(1)}" if m else None
-    if uri:
-        sh(f"(sleep 1; content update --uri {uri} --bind is_favorite:i:1; sleep 3; "
-           f"content update --uri {uri} --bind is_favorite:i:0) > /dev/null 2>&1 &")
+    if not m:
+        sys.exit("measure: no DCIM/Perf/Camera photo to edit (run make_library.py first)")
+    uri = f"content://media/external/images/media/{m.group(1)}"
+    # From host threads: a background job inside `adb shell` dies with the shell session.
+    timers = [threading.Timer(t, sh, [f"content update --uri {uri} --bind is_favorite:i:{v}"]) for t, v in ((1, 1), (4, 0))]
+    for t in timers:
+        t.start()
     seq(*([swipe(540, 1900, 540, 900, 300), swipe(540, 900, 540, 1900, 300)] * 6), gap=0.3)
+    for t in timers:
+        t.join()
     time.sleep(1.5)
 
 
@@ -336,18 +345,21 @@ def cmd_run(flows, runs, label, out):
         print(name, json.dumps(s), flush=True)
 
 
-def cmd_trace(name, seconds, out_dir, tag="", warm=True):
+def cmd_trace(name, seconds, out_dir, tag="", warm=True, tail=0.5, cols=0):
     """One warm-up run, then the traced run from a cold start. `view` holds doFrame and the HWUI sync; `gfx` would
-    add the emulator's per-GL-call slices (very large) and is left out."""
+    add the emulator's per-GL-call slices (very large) and is left out. [tail] seconds of trace after the flow let
+    late thumbnail loads finish, so their landing time is measured instead of cut off."""
     if name != "startup" and warm:
         run_flow(name)
     check_build()
+    if cols:
+        set_columns(cols)
     sh(f"am force-stop {PKG}")
     sh(f"atrace --async_start -b 65536 -a {PKG} view input dalvik sched am")
     cold_start()
     if name != "startup":
         FLOWS[name]()
-    time.sleep(0.5)
+    time.sleep(tail)
     txt = sh("atrace --async_stop")
     path = os.path.join(out_dir, f"trace-{name}{tag}.txt")
     with open(path, "w") as f:
@@ -366,6 +378,8 @@ def main():
     ap.add_argument("--serial", default=SERIAL)
     ap.add_argument("--seconds", type=int, default=12)
     ap.add_argument("--tag", default="")
+    ap.add_argument("--tail", type=float, default=0.5, help="seconds to keep tracing after the flow")
+    ap.add_argument("--columns", type=int, default=0, help="pinch the grid to this many columns before the run")
     ap.add_argument("--no-warm", action="store_true", help="skip the warm-up run (thumbnails already cached)")
     a = ap.parse_args()
     if not a.serial.startswith("emulator-"):
@@ -377,7 +391,7 @@ def main():
     elif a.cmd == "run":
         cmd_run(a.args, a.runs, a.label, a.out)
     else:
-        cmd_trace(a.args[0], a.seconds, os.path.dirname(a.out) or ".", a.tag, not a.no_warm)
+        cmd_trace(a.args[0], a.seconds, os.path.dirname(a.out) or ".", a.tag, not a.no_warm, a.tail, a.columns)
 
 
 if __name__ == "__main__":

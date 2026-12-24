@@ -20,7 +20,7 @@ def parse(path, pid=None):
     stacks = collections.defaultdict(list)
     slices = []  # (tid, name, start, dur, depth)
     names = {}
-    global RUNS, THREAD_CPU
+    global RUNS, THREAD_CPU, OPEN
     RUNS = []  # on-CPU intervals of the main thread (tid == pid)
     THREAD_CPU = collections.Counter()  # on-CPU ms per thread name of the app
     on_cpu = {}
@@ -56,6 +56,7 @@ def parse(path, pid=None):
             if stacks[tid]:
                 name, start, p = stacks[tid].pop()
                 slices.append((tid, p, re.sub(r"\s+\d+$", "", name), start, ts - start, len(stacks[tid])))
+    OPEN = collections.Counter(re.sub(r"\s+\d+$", "", e[0]) for st in stacks.values() for e in st)  # never ended
     return slices, names
 
 
@@ -149,7 +150,7 @@ def main():
     loads = [s for s in slices if s[2] == "MediaThumb.load"]
     if loads:
         print(f"\nthumbnail loads: {len(loads)}, total {sum(s[4] for s in loads):.0f} ms, p50 {pct([s[4] for s in loads], .5):.1f} "
-              f"p95 {pct([s[4] for s in loads], .95):.1f} ms")
+              f"p95 {pct([s[4] for s in loads], .95):.1f} ms, still running when the trace stopped: {OPEN['MediaThumb.load']}")
         if inputs:
             last = max(s[3] + s[4] for s in inputs)
             after = [s for s in loads if s[3] + s[4] > last]
