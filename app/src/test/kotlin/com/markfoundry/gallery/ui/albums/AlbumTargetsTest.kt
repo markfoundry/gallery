@@ -42,6 +42,16 @@ class AlbumTargetsTest {
     }
 
     @Test
+    fun theTopOfStorageIsNeverATarget() {
+        val loose = item(6, path = "/", bucket = "")
+        val withRoot = Albums.from(listOf(camera, shot, loose))
+        assertTrue(withRoot.any { it.path.trim('/').isEmpty() })
+        for (move in listOf(true, false)) {
+            assertEquals(setOf("DCIM/Camera/", "Pictures/Screenshots/"), FolderTargets.choices(withRoot, listOf(download), move, emptySet()).map { it.key }.toSet())
+        }
+    }
+
+    @Test
     fun folderNamesAreCheckedAndGoUnderPictures() {
         assertNull(FolderNames.problem("  Trips 2026 "))
         assertEquals("Pictures/Trips 2026/", FolderNames.pathFor("  Trips 2026 "))

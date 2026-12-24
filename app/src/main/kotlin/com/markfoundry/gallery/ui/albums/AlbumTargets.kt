@@ -40,13 +40,15 @@ object FolderNames {
 /** Which device folders the "Move to folder" and "Copy to folder" pickers offer (design 5.6). */
 object FolderTargets {
     /**
-     * Device folders, in [albums] order: never an album of the user's own, a hidden folder, or the folder every one
-     * of [items] is already in. A move never offers Download/ or Documents/: moving photos there through MediaStore
-     * left their rows behind (see `MediaActions.moveTo`); copies may go there.
+     * Device folders, in [albums] order: never an album of the user's own, a hidden folder, the top of storage
+     * ("Other": MediaStore takes no files there), or the folder every one of [items] is already in. A move never
+     * offers Download/ or Documents/: moving photos there through MediaStore left their rows behind (see
+     * `MediaActions.moveTo`); copies may go there.
      */
     fun choices(albums: List<Album>, items: List<MediaItem>, move: Boolean, hidden: Set<String>): List<Album> =
         albums.filter { a ->
-            !a.virtual && a.key !in hidden && (!move || !MediaFolders.anyType(a.path)) && !items.all { FolderTransfer.isIn(it, a.path) }
+            !a.virtual && a.key !in hidden && a.path.trim('/').isNotEmpty() &&
+                (!move || !MediaFolders.anyType(a.path)) && !items.all { FolderTransfer.isIn(it, a.path) }
         }
 
     /** True when a move had to leave Download/ or Documents/ out of [albums]. */
