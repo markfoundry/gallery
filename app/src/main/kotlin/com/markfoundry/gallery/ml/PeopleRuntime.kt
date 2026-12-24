@@ -1,0 +1,85 @@
+package com.markfoundry.gallery.ml
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.util.Log
+import java.io.File
+
+/**
+ * People's objects for this process, wired once. Everything lives in `noBackupFilesDir/people/` (never
+ * backed up, never in device transfer): `people.json` (consent and the charging switch), `faces.db`, and
+ * `face.key` (the data key, wrapped by a Keystore key). The scan worker and the screens share [engine].
+ */
+class PeopleRuntime private constructor(private val app: Context) {
+    val dir = File(app.noBackupFilesDir, "people")
+    private val dbFile = File(dir, "faces.db")
+    val prefs = PeoplePrefsFile(File(dir, "people.json"))
+    private val keys = DataKeyFile(File(dir, "face.key"), KeystoreKeyWrapper())
+    val models: ModelProvider = AssetModelProvider(app)
+    val engine = PeopleEngine(enabled = { prefs.value.enabled }, openStore = ::openStore)
+
+    private val eraser = FaceDataEraser(
+        prefs, engine, keys,
+        cancelScans = { ScanScheduler.cancelAll(app) },
+        deleteDatabase = { SQLiteDatabase.deleteDatabase(dbFile) },
+        databaseExists = { dbFile.exists() },
+    )
+
+    fun scanner() = Scanner({ prefs.value.enabled }, MediaStoreScanLibrary(app), ImageDecoderPhotoDecoder(app), models, engine)
+
+    /** "Turn on People": consent, then the background pass is scheduled. No face code runs before this. */
+    fun turnOn() {
+        prefs.update(Consent::turnOn)
+        ScanScheduler.scheduleBackground(app, prefs.value.onlyWhileCharging)
+    }
+
+    fun notNow() {
+        prefs.update(Consent::notNow)
+    }
+
+    fun setOnlyWhileCharging(on: Boolean) {
+        val p = prefs.update { it.copy(onlyWhileCharging = on) }
+        if (p.enabled) ScanScheduler.scheduleBackground(app, on)
+    }
+
+    fun scanNow() {
+        if (prefs.value.enabled) ScanScheduler.scanNow(app)
+    }
+
+    fun pause() = ScanScheduler.pause(app)
+
+    /** "Delete all face data" and turning People off: see [FaceDataEraser] for the order. */
+    fun deleteAll() = eraser.eraseAll()
+
+    /** Bytes of face data on this phone (database, its journal, the wrapped key). */
+    fun storageBytes(): Long = listOf(dbFile, File("${dbFile.path}-wal"), File("${dbFile.path}-journal"), File(dir, "face.key"))
+        .sumOf { if (it.isFile) it.length() else 0L }
+
+    private fun openStore(): FaceStore {
+        val key = try {
+            keys.loadOrCreate()
+        } catch (e: Exception) {
+            // The Keystore key is gone (cleared by the system): the old data can never be read. Start over.
+            Log.w(TAG, "openStore: face key unreadable, starting over", e)
+            SQLiteDatabase.deleteDatabase(dbFile)
+            keys.destroy()
+            keys.loadOrCreate()
+        }
+        return FaceStore(SqliteFaceTables(app, dbFile), FaceCipher(key))
+    }
+
+    companion object {
+        private const val TAG = "People"
+
+        @Volatile
+        private var instance: PeopleRuntime? = null
+
+        fun get(context: Context): PeopleRuntime = instance ?: synchronized(this) {
+            instance ?: PeopleRuntime(context.applicationContext).also {
+                instance = it
+                // A delete that was cut short (People off, files still there) is finished now.
+                if (it.eraser.healIfNeeded()) Log.i(TAG, "get: removed face data left by an interrupted delete")
+            }
+        }
+    }
+}
