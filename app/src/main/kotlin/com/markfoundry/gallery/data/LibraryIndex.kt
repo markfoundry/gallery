@@ -51,6 +51,9 @@ data class Verification(val index: IndexCheck, val store: IndexCheck, val missin
  * - The EXIF date step ([exifJobs], [applyExif]): photos whose date is only a fallback (no DATE_TAKEN, no date in the
  *   name) get their DateTimeOriginal read in the background, a capped batch at a time; results are saved per row (also
  *   "no date"), so the work resumes where it stopped and is never done twice for the same file.
+ * - Dates the user set ([overrides], design 5.10): ranked first when a row becomes an item, never stored in the rows
+ *   (so a rebuild or a damaged index keeps them, and [verify] compares MediaStore's own data). [refreshDates] applies a
+ *   change at once.
  *
  * Thread-safe: every call runs under one lock (a sync, an EXIF batch and a rebuild never interleave). Calls block on
  * MediaStore and the store: never on the main thread.
@@ -61,6 +64,8 @@ class LibraryIndex(
     private val now: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
+    /** The dates the user set ([DateOverrideStore]); read under the lock, so it must not block. */
+    private val overrides: () -> DateOverrides = { DateOverrides.EMPTY },
 ) {
     private class Entry(val row: IndexRow, val item: MediaItem)
 
@@ -75,6 +80,9 @@ class LibraryIndex(
     private var writeAll = false
     private var resolvedZone: ZoneId? = null
     private var resolvedDay = Long.MIN_VALUE
+
+    /** The dates every item held now was resolved with. */
+    private var applied = DateOverrides.EMPTY
 
     /** Photos whose file could not be opened for EXIF in this process: tried again next start, not every batch. */
     private val exifSkip = HashSet<Long>()
@@ -171,7 +179,7 @@ class LibraryIndex(
                 continue
             }
             val row = e.row.copy(exif = date)
-            val item = row.item(nowMs, z)
+            val item = itemOf(row, nowMs, z)
             val kept = if (item == e.item) e.item else item.also { moved = true }
             rows[row.id] = Entry(row, kept)
             saved += row
@@ -206,6 +214,18 @@ class LibraryIndex(
         Verification(ours, theirs, missing, phantom, differing)
     }
 
+    /**
+     * The dates the user set changed ([overrides]): every item is resolved again (with the zone and day, as a sync
+     * does). Returns the new state when an item moved, else null; null too before anything was read (a later read
+     * applies them).
+     */
+    fun refreshDates(): IndexSnapshot? = synchronized(lock) {
+        if (list == null) return null
+        val before = version
+        reresolveIfStale()
+        if (version != before) snapshotLocked() else null
+    }
+
     /** Access is gone: forget every row, here and on disk. */
     fun forget() = synchronized(lock) {
         dropLocked()
@@ -232,7 +252,8 @@ class LibraryIndex(
         }
         val nowMs = now()
         val z = zone()
-        for (r in saved.rows) rows[r.id] = Entry(r, r.item(nowMs, z))
+        applied = overrides()
+        for (r in saved.rows) rows[r.id] = Entry(r, itemOf(r, nowMs, z))
         markResolved(nowMs, z)
         meta = saved.meta
         list = sortedLocked()
@@ -272,7 +293,7 @@ class LibraryIndex(
             got += r.id
             val old = rows[r.id]
             val row = carryExif(old?.row, r)
-            val item = row.item(nowMs, z)
+            val item = itemOf(row, nowMs, z)
             if (old == null || item != old.item) changed++
             rows[row.id] = Entry(row, if (old != null && item == old.item) old.item else item)
             upserts += row
@@ -316,12 +337,13 @@ class LibraryIndex(
     private fun adoptLocked(read: List<IndexRow>, access: Access, volumes: List<VolumeStamp>): Int {
         val nowMs = now()
         val z = zone()
+        applied = overrides()
         val fresh = HashMap<Long, Entry>(read.size * 2)
         var changed = 0
         for (r in read) {
             val old = rows[r.id]
             val row = carryExif(old?.row, r)
-            val item = row.item(nowMs, z)
+            val item = itemOf(row, nowMs, z)
             if (old == null || item != old.item) changed++
             fresh[r.id] = Entry(row, if (old != null && item == old.item) old.item else item)
         }
@@ -345,21 +367,29 @@ class LibraryIndex(
     private fun windowSnapshot(window: List<IndexRow>): IndexSnapshot {
         val nowMs = now()
         val z = zone()
-        val items = window.mapTo(ArrayList(window.size)) { it.item(nowMs, z) }
+        val items = window.mapTo(ArrayList(window.size)) { itemOf(it, nowMs, z) }
         items.sortWith(NEWEST_FIRST)
         version++
         return IndexSnapshot(items, version, confirmed = false, complete = false)
     }
 
-    /** Dates depend on the zone and on today (a date a day ahead is ignored until then): resolve again when either moved. */
+    /**
+     * Dates depend on the zone, on today (a date a day ahead is ignored until then) and on the dates the user set:
+     * resolve again when any of them moved.
+     */
     private fun reresolveIfStale() {
-        if (list == null) return
+        val ov = overrides()
+        if (list == null) {
+            applied = ov
+            return
+        }
         val nowMs = now()
         val z = zone()
-        if (z == resolvedZone && day(nowMs) == resolvedDay) return
+        if (z == resolvedZone && day(nowMs) == resolvedDay && ov == applied) return
+        applied = ov
         var moved = false
         for ((id, e) in rows) {
-            val item = e.row.item(nowMs, z)
+            val item = itemOf(e.row, nowMs, z)
             if (item != e.item) {
                 rows[id] = Entry(e.row, item)
                 moved = true
@@ -376,6 +406,9 @@ class LibraryIndex(
         resolvedZone = z
         resolvedDay = day(nowMs)
     }
+
+    private fun itemOf(row: IndexRow, nowMs: Long, z: ZoneId): MediaItem =
+        row.item(nowMs, z, if (applied.isEmpty) null else applied.millisFor(row.id, row.relativePath, row.name, row.sizeBytes))
 
     /** A new read of [old]'s row keeps what was read from its EXIF while the file is the same. */
     private fun carryExif(old: IndexRow?, fresh: IndexRow): IndexRow =

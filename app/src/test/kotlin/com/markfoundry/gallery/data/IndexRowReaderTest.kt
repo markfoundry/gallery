@@ -50,6 +50,27 @@ class IndexRowReaderTest {
     }
 
     @Test
+    fun datesSetInPhotosApplyTheSameWayInBothReaders() {
+        val rows = listOf(row(1), row(2, type = 3), row(3, name = "IMG_20231224_101500.jpg", taken = 0), row(4, taken = 0))
+        val dates = DateOverrides.EMPTY.set(
+            listOf(
+                DateKey(2, "DCIM/Camera/", "IMG_2.jpg", 2000) to 1_500_000_000_000L,
+                // Found by folder, name and size under a new id.
+                DateKey(99, "DCIM/Camera/", "IMG_20231224_101500.jpg", 3000) to 1_400_000_000_000L,
+            ),
+        ).first
+        val expected = MediaSource.read(cursor(rows), dates)
+        assertEquals(listOf(DateSource.SET, DateSource.SET), expected.filter { it.id == 2L || it.id == 3L }.map { it.dateSource })
+        val c = cursor(rows)
+        val reader = IndexRowReader(c)
+        val read = buildList { while (c.moveToNext()) add(reader.read()) }
+        val now = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        val viaIndex = read.map { it.item(now, zone, dates.millisFor(it.id, it.relativePath, it.name, it.sizeBytes)) }
+        assertEquals(expected, viaIndex.sortedWith(LibraryIndex.NEWEST_FIRST))
+    }
+
+    @Test
     fun repeatedFolderNamesAreOneString() {
         // Two equal strings that are different objects, as a real cursor returns them.
         fun fresh(s: String) = String(s.toCharArray())

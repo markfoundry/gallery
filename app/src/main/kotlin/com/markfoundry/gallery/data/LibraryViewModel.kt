@@ -135,6 +135,17 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         app.contentResolver.registerContentObserver(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), true, observer)
         refresh()
         if ((app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) verifyOnATimer()
+        followDates()
+    }
+
+    /**
+     * Dates the user set in Photos (design 5.10, kept by the app only): each change resolves the library again, so
+     * every screen regroups at once, without reading MediaStore.
+     */
+    private fun followDates() {
+        viewModelScope.launch(Dispatchers.IO) {
+            DateOverrideStore.get(app).flow.collect { index.refreshDates()?.let(::publish) }
+        }
     }
 
     /**
