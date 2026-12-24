@@ -8,7 +8,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -92,6 +91,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.settings.Availability
 import com.markfoundry.gallery.settings.ChoiceSetting
@@ -105,6 +105,7 @@ import com.markfoundry.gallery.ui.components.PRESS_SCALE_KEY
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.tabular
 import kotlin.math.roundToInt
@@ -148,11 +149,12 @@ fun RowSurface(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
+    val motion = LocalMotion.current
     val flash = remember { Animatable(0f) }
     LaunchedEffect(highlight) {
         if (highlight) {
-            flash.animateTo(1f, tween(150))
-            flash.animateTo(0f, tween(450))
+            flash.animateTo(1f, motion.tweenOrFade(FLASH_IN_MS))
+            flash.animateTo(0f, motion.tweenOrFade(FLASH_OUT_MS))
         }
     }
     val longClick by rememberUpdatedState(onLongClick)
@@ -218,6 +220,13 @@ fun RowContent(
     }
 }
 
+/** The search-result flash: in quickly, out slowly (design 5.38). */
+private const val FLASH_IN_MS = 150
+private const val FLASH_OUT_MS = 450
+
+/** Content that changes size inside an [AnimatedContent] resizes with the spatial token (a snap when reduced). */
+internal fun sizeTransform(motion: MotionTokens) = SizeTransform(clip = false) { _, _ -> motion.spatial(IntSize.VisibilityThreshold) }
+
 /** Enabled and disabled content fade into each other (design 2.1 disabled alpha). */
 @Composable
 fun enabledAlpha(enabled: Boolean): Float =
@@ -251,7 +260,7 @@ fun RollingText(text: String, style: TextStyle, color: Color, modifier: Modifier
             } else {
                 (slideInVertically(motion.spatialFast(IntOffset.VisibilityThreshold)) { it * dir / 2 } + fadeIn(motion.effects())) togetherWith
                     (slideOutVertically(motion.spatialFast(IntOffset.VisibilityThreshold)) { -it * dir / 2 } + fadeOut(motion.effects()))
-            }.using(SizeTransform(clip = false))
+            }.using(sizeTransform(motion))
         },
         modifier = modifier,
         label = "rolling",

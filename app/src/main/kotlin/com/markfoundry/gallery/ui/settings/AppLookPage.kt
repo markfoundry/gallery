@@ -2,7 +2,6 @@ package com.markfoundry.gallery.ui.settings
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
@@ -360,7 +359,7 @@ fun LookFooter(s: AppSettings, advanced: Boolean, onAdvanced: () -> Unit, onAppl
     // The offer and the reset button fade and resize into each other as the mode or the look changes.
     AnimatedContent(
         shown,
-        transitionSpec = { (fadeIn(motion.effects()) togetherWith fadeOut(motion.effects())).using(SizeTransform(clip = false)) },
+        transitionSpec = { (fadeIn(motion.effects()) togetherWith fadeOut(motion.effects())).using(sizeTransform(motion)) },
         label = "lookFooter",
     ) { state ->
         when (state) {

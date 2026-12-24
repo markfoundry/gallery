@@ -1,7 +1,6 @@
 package com.markfoundry.gallery.ui.settings
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -98,7 +97,7 @@ private fun FileButtonContent(work: FileWork?, icon: ImageVector, label: String)
         work,
         transitionSpec = {
             val enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = 0.8f)
-            (enter togetherWith fadeOut(motion.effects())).using(SizeTransform(clip = false))
+            (enter togetherWith fadeOut(motion.effects())).using(sizeTransform(motion))
         },
         label = "fileButton",
     ) { state ->
