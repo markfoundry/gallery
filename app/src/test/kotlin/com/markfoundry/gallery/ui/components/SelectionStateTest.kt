@@ -66,4 +66,41 @@ class SelectionStateTest {
         assertTrue(s.isRangeSelected(items, 3..4))
         assertFalse(s.isRangeSelected(items, 7 until 7))
     }
+
+    @Test
+    fun theAnchorIsTheLastItemSelected() {
+        val s = SelectionState()
+        s.toggle(2)
+        assertEquals(2L, s.anchor)
+        s.add(4)
+        assertEquals(4L, s.anchor)
+        // Deselecting keeps the anchor; clearing drops it.
+        s.toggle(4)
+        assertEquals(4L, s.anchor)
+        s.clear()
+        assertEquals(null, s.anchor)
+    }
+
+    @Test
+    fun rangeToHereAddsEverythingBetweenInEitherDirection() {
+        val s = SelectionState(setOf(5L))
+        s.selectRange(items, 3, 1)
+        assertEquals(setOf(2L, 3L, 4L, 5L), s.ids)
+        assertEquals(2L, s.anchor)
+        val t = SelectionState()
+        t.selectRange(items, -3, 99)
+        assertTrue(t.isAllSelected(items))
+        SelectionState().selectRange(emptyList(), 0, 3)
+    }
+
+    @Test
+    fun aSectionCircleSelectsTheRestOrClearsAll() {
+        val s = SelectionState(setOf(1L, 9L))
+        s.toggleSection(setOf(1L, 2L))
+        assertEquals(setOf(1L, 2L, 9L), s.ids)
+        s.toggleSection(setOf(1L, 2L))
+        assertEquals(setOf(9L), s.ids)
+        s.toggleSection(emptySet())
+        assertEquals(setOf(9L), s.ids)
+    }
 }

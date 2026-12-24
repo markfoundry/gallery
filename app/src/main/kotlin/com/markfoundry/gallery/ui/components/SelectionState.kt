@@ -24,14 +24,24 @@ class SelectionState(initial: Set<Long> = emptySet()) {
     val active: Boolean get() = ids.isNotEmpty()
     val count: Int get() = ids.size
 
+    /** The item last toggled on; "Select range to here" runs from it. */
+    var anchor: Long? = null
+        private set
+
     fun contains(id: Long) = id in ids
 
     fun toggle(id: Long) {
-        ids = if (id in ids) ids - id else ids + id
+        if (id in ids) {
+            ids = ids - id
+        } else {
+            ids = ids + id
+            anchor = id
+        }
     }
 
     fun add(id: Long) {
         if (id !in ids) ids = ids + id
+        anchor = id
     }
 
     /** Replaces the whole selection (drag-select, section select). */
@@ -57,14 +67,32 @@ class SelectionState(initial: Set<Long> = emptySet()) {
     fun toggleRange(items: List<MediaItem>, range: IntRange) {
         val r = range.first.coerceAtLeast(0)..range.last.coerceAtMost(items.lastIndex)
         if (r.isEmpty()) return
-        val inRange = r.mapTo(HashSet(r.last - r.first + 1)) { items[it].id }
-        ids = if (isRangeSelected(items, r)) ids - inRange else ids + inRange
+        toggleSection(r.mapTo(HashSet(r.last - r.first + 1)) { items[it].id })
+    }
+
+    /** A section's select-all circle: selects every id in [section], or clears them all when all are selected. */
+    fun toggleSection(section: Set<Long>) {
+        if (section.isEmpty()) return
+        ids = if (ids.containsAll(section)) ids - section else ids + section
+    }
+
+    /** Adds every item between indices [from] and [to] of [items] (either order), as "Select range to here" does. */
+    fun selectRange(items: List<MediaItem>, from: Int, to: Int) {
+        if (items.isEmpty()) return
+        val lo = minOf(from, to).coerceIn(0, items.lastIndex)
+        val hi = maxOf(from, to).coerceIn(0, items.lastIndex)
+        val out = HashSet<Long>(ids.size + hi - lo + 1)
+        out.addAll(ids)
+        for (i in lo..hi) out.add(items[i].id)
+        set(out)
+        anchor = items[to.coerceIn(0, items.lastIndex)].id
     }
 
     fun isAllSelected(items: List<MediaItem>): Boolean = items.isNotEmpty() && ids.size >= items.size && items.all { it.id in ids }
 
     fun clear() {
         if (ids.isNotEmpty()) ids = emptySet()
+        anchor = null
     }
 
     /** Drops ids that are no longer in [items] (trashed or deleted elsewhere). */
