@@ -34,6 +34,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.ThemeMode
+import com.markfoundry.gallery.settings.UiStyle
 
 /** Wallpaper ("dynamic") colours exist on Android 12 and newer. */
 fun dynamicColorAvailable(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= Build.VERSION_CODES.S
@@ -46,9 +47,13 @@ fun isAppDark(settings: AppSettings): Boolean = when (settings.themeMode) {
     ThemeMode.DARK -> true
 }
 
-/** How the theme is drawn, for parts that change more than colour: floating bars swap their shadow for a border on black. */
+/**
+ * How the theme is drawn, for parts that change more than colour. [amoled]: floating bars, sheets and the scroller
+ * draw a 1 dp outline instead of a shadow; true on pure black, and under the Dot style in both themes ([dot]: its
+ * containers are outlines and nothing casts a shadow, DESIGN-DOT 3.3 and 5).
+ */
 @Immutable
-data class ThemeFlags(val dark: Boolean, val amoled: Boolean)
+data class ThemeFlags(val dark: Boolean, val amoled: Boolean, val dot: Boolean = false)
 
 val LocalThemeFlags = staticCompositionLocalOf { ThemeFlags(dark = false, amoled = false) }
 
@@ -57,21 +62,27 @@ val LocalThemeFlags = staticCompositionLocalOf { ThemeFlags(dark = false, amoled
  * (2.4, scaled once by `textScalePercent` on top of the phone's font scale), [GalleryShapes] (2.5), [LocalSpacing]
  * (2.6), [LocalMotion] (7, reduced-motion aware), [LocalLookTokens] (3 and 10.1, for this window), [LocalWidthClass]
  * (4.5) and [LocalThemeFlags].
+ *
+ * Under the Dot style ([AppSettings.uiStyle], DESIGN-DOT 2.5) the scheme is [dotScheme] (wallpaper colours, the accent,
+ * pure black and neutral backgrounds are skipped, not erased), the type [dotTypography], the shapes [DotShapes] and the
+ * motion stepped ([MotionTokens.stepped]); [LocalUiStyle] tells components to draw their Dot variants. The switch
+ * cross-fades like any theme change.
  */
 @Composable
 fun GalleryTheme(settings: AppSettings, content: @Composable () -> Unit) {
     val dark = isAppDark(settings)
-    val amoled = dark && settings.amoled
+    val dot = settings.uiStyle == UiStyle.DOT
+    val amoled = dark && settings.amoled && !dot
     val context = LocalContext.current
-    val wallpaper = if (settings.dynamicColor && dynamicColorAvailable()) {
+    val wallpaper = if (!dot && settings.dynamicColor && dynamicColorAvailable()) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
         null
     }
-    val target = remember(settings.accent, dark, amoled, wallpaper, settings.neutralSurfaces) {
-        galleryColorScheme(settings.accent, dark, amoled, wallpaper, settings.neutralSurfaces)
+    val target = remember(dot, settings.accent, dark, amoled, wallpaper, settings.neutralSurfaces) {
+        if (dot) dotScheme(dark).toColorScheme(dark) else galleryColorScheme(settings.accent, dark, amoled, wallpaper, settings.neutralSurfaces)
     }
-    val motion = if (reducedMotion(settings.motion, rememberAnimatorScale(context))) MotionTokens.Reduced else MotionTokens.Full
+    val motion = MotionTokens.of(reducedMotion(settings.motion, rememberAnimatorScale(context)), stepped = dot)
     val scheme = animateScheme(target, motion.effectsSlow())
 
     // Status and navigation bar icons follow the app's theme, not the phone's. Only re-applied when it flips,
@@ -99,7 +110,9 @@ fun GalleryTheme(settings: AppSettings, content: @Composable () -> Unit) {
     val width = WidthClass.of(widthDp)
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val tokens = animateTokens(remember(settings, landscape, width) { settings.toLookTokens(landscape, width) }, motion.effectsSlow())
-    val typography = remember(settings.density, settings.headerSerif) { galleryTypography(settings.density, settings.headerSerif) }
+    val typography = remember(settings.density, settings.headerSerif, dot) {
+        if (dot) dotTypography(settings.density) else galleryTypography(settings.density, settings.headerSerif)
+    }
 
     CompositionLocalProvider(
         LocalDensity provides scaled,
@@ -107,9 +120,10 @@ fun GalleryTheme(settings: AppSettings, content: @Composable () -> Unit) {
         LocalSpacing provides Spacing,
         LocalLookTokens provides tokens,
         LocalWidthClass provides width,
-        LocalThemeFlags provides ThemeFlags(dark, amoled),
+        LocalThemeFlags provides ThemeFlags(dark, amoled || dot, dot),
+        LocalUiStyle provides settings.uiStyle,
     ) {
-        MaterialTheme(colorScheme = scheme, typography = typography, shapes = GalleryShapes, content = content)
+        MaterialTheme(colorScheme = scheme, typography = typography, shapes = if (dot) DotShapes else GalleryShapes, content = content)
     }
 }
 

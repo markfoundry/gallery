@@ -23,24 +23,50 @@ object MotionEasing {
  * The motion tokens of design 7, read through `LocalMotion.current`. Springs for anything that moves or scales,
  * short tweens for fades and colours. With [reduced] (7.10) movement snaps and fades shorten to 100 ms; direct
  * manipulation (a finger dragging something) is not animation and is not affected.
+ *
+ * [stepped] is the Dot style's flavour (DESIGN-DOT 7.1): the same names, critically damped and stiffer, so nothing
+ * overshoots anywhere, plus [ratchet] for movement in visible steps. Use the shared instances ([Full], [Reduced],
+ * [Dot], [DotReduced]); the theme picks one.
  */
 @Immutable
-class MotionTokens(val reduced: Boolean) {
+class MotionTokens(val reduced: Boolean, val stepped: Boolean = false) {
     /** Small parts: check marks, pills, key presses, label width. */
-    fun <T> spatialFast(visibilityThreshold: T? = null): FiniteAnimationSpec<T> =
-        if (reduced) snap() else spring(SPATIAL_FAST_DAMPING, SPATIAL_FAST_STIFFNESS, visibilityThreshold)
+    fun <T> spatialFast(visibilityThreshold: T? = null): FiniteAnimationSpec<T> = when {
+        reduced -> snap()
+        stepped -> spring(STEPPED_DAMPING, STEPPED_SPATIAL_FAST_STIFFNESS, visibilityThreshold)
+        else -> spring(SPATIAL_FAST_DAMPING, SPATIAL_FAST_STIFFNESS, visibilityThreshold)
+    }
 
     /** Default movement and size: bar morph, sheets, tiles. */
-    fun <T> spatial(visibilityThreshold: T? = null): FiniteAnimationSpec<T> =
-        if (reduced) snap() else spring(SPATIAL_DAMPING, SPATIAL_STIFFNESS, visibilityThreshold)
+    fun <T> spatial(visibilityThreshold: T? = null): FiniteAnimationSpec<T> = when {
+        reduced -> snap()
+        stepped -> spring(STEPPED_DAMPING, STEPPED_SPATIAL_STIFFNESS, visibilityThreshold)
+        else -> spring(SPATIAL_DAMPING, SPATIAL_STIFFNESS, visibilityThreshold)
+    }
 
     /** Full-screen moves: viewer open and close. */
-    fun <T> spatialSlow(visibilityThreshold: T? = null): FiniteAnimationSpec<T> =
-        if (reduced) snap() else spring(SPATIAL_DAMPING, SPATIAL_SLOW_STIFFNESS, visibilityThreshold)
+    fun <T> spatialSlow(visibilityThreshold: T? = null): FiniteAnimationSpec<T> = when {
+        reduced -> snap()
+        stepped -> spring(STEPPED_DAMPING, STEPPED_SPATIAL_SLOW_STIFFNESS, visibilityThreshold)
+        else -> spring(SPATIAL_DAMPING, SPATIAL_SLOW_STIFFNESS, visibilityThreshold)
+    }
 
     /** Shared-element bounds. Reduced motion replaces the flight with a cross-fade (use [effects] then). */
-    fun <T> hero(visibilityThreshold: T? = null): FiniteAnimationSpec<T> =
-        if (reduced) snap() else spring(HERO_DAMPING, HERO_STIFFNESS, visibilityThreshold)
+    fun <T> hero(visibilityThreshold: T? = null): FiniteAnimationSpec<T> = when {
+        reduced -> snap()
+        stepped -> spring(STEPPED_DAMPING, STEPPED_HERO_STIFFNESS, visibilityThreshold)
+        else -> spring(HERO_DAMPING, HERO_STIFFNESS, visibilityThreshold)
+    }
+
+    /**
+     * Movement in [steps] visible steps over [durationMs] (DESIGN-DOT 7.1, the "ratchet"): a tween with [StepEasing],
+     * whose first step lands in the first frame. Not [stepped]: the fast spatial spring. Reduced: a snap.
+     */
+    fun <T> ratchet(steps: Int, durationMs: Int): FiniteAnimationSpec<T> = when {
+        reduced -> snap()
+        stepped -> tween(durationMs, easing = StepEasing.of(steps))
+        else -> spatialFast()
+    }
 
     /** Icon cross-fades, ripples out. */
     fun <T> effectsFast(): FiniteAnimationSpec<T> = tween(EFFECTS_FAST_MS, easing = LinearEasing)
@@ -69,9 +95,46 @@ class MotionTokens(val reduced: Boolean) {
         const val EFFECTS_MS = 150
         const val EFFECTS_SLOW_MS = 300
         const val REDUCED_FADE_MS = 100
+        /** Dot (DESIGN-DOT 7.1): damping 1.0, nothing overshoots. */
+        const val STEPPED_DAMPING = 1.0f
+        const val STEPPED_SPATIAL_FAST_STIFFNESS = 3000f
+        const val STEPPED_SPATIAL_STIFFNESS = 900f
+        const val STEPPED_SPATIAL_SLOW_STIFFNESS = 450f
+        const val STEPPED_HERO_STIFFNESS = 650f
 
         val Full = MotionTokens(reduced = false)
         val Reduced = MotionTokens(reduced = true)
+        val Dot = MotionTokens(reduced = false, stepped = true)
+        val DotReduced = MotionTokens(reduced = true, stepped = true)
+
+        /** The shared instance for these flags (so the static local never changes identity for the same motion). */
+        fun of(reduced: Boolean, stepped: Boolean): MotionTokens = when {
+            stepped && reduced -> DotReduced
+            stepped -> Dot
+            reduced -> Reduced
+            else -> Full
+        }
+    }
+}
+
+/**
+ * Maps a fraction to `ceil(f * n) / n` (DESIGN-DOT 7.1): [n] equal steps, the first landing in the first frame, so a
+ * ratchet never feels late. Instances for 2 to 8 steps are shared constants; there is no allocation per call.
+ */
+class StepEasing private constructor(val steps: Int) : Easing {
+    override fun transform(fraction: Float): Float = when {
+        fraction <= 0f -> 0f
+        fraction >= 1f -> 1f
+        else -> kotlin.math.ceil(fraction * steps) / steps
+    }
+
+    companion object {
+        const val MIN_STEPS = 2
+        const val MAX_STEPS = 8
+        private val shared = Array(MAX_STEPS - MIN_STEPS + 1) { StepEasing(it + MIN_STEPS) }
+
+        /** The shared easing for [steps], kept within 2 to 8 (outside it, stepped motion reads as dropped frames). */
+        fun of(steps: Int): StepEasing = shared[steps.coerceIn(MIN_STEPS, MAX_STEPS) - MIN_STEPS]
     }
 }
 

@@ -199,3 +199,47 @@ fun galleryColorScheme(
     amoled -> wallpaper.amoledTinted()
     else -> wallpaper
 }
+
+/**
+ * The Dot style's colours (DESIGN-DOT 3.1): black, white, greys and one signal red, mapped onto the same Material
+ * roles so no screen changes. Dark is always pure black; selection and "current" are shown by inversion (white on
+ * black becomes black on white), never by red. The signal red ([SchemeArgb.error]) means only now or live, a
+ * favourite, or destructive and error. Roles the design does not name follow the nearest named one: secondary and
+ * the snackbar action ([SchemeArgb.inversePrimary]) are the plain ink of their surface.
+ */
+object DotPalette {
+    /** The signal red on black (6.1:1) and on white (5.8:1). Our own reds. */
+    const val SIGNAL_DARK = 0xFFFF4133.toInt()
+    const val SIGNAL_LIGHT = 0xFFC81E10.toInt()
+
+    val Dark = SchemeArgb(
+        primary = WHITE, onPrimary = BLACK, primaryContainer = WHITE, onPrimaryContainer = BLACK, inversePrimary = BLACK,
+        secondary = WHITE, onSecondary = BLACK, secondaryContainer = WHITE, onSecondaryContainer = BLACK,
+        tertiary = WHITE, onTertiary = BLACK, tertiaryContainer = 0xFF111111.toInt(), onTertiaryContainer = WHITE,
+        error = SIGNAL_DARK, onError = BLACK, errorContainer = SIGNAL_DARK, onErrorContainer = BLACK,
+        background = BLACK, onBackground = WHITE, surface = BLACK, onSurface = WHITE,
+        surfaceVariant = 0xFF242424.toInt(), onSurfaceVariant = 0xFFA3A3A3.toInt(),
+        inverseSurface = WHITE, inverseOnSurface = BLACK,
+        outline = 0xFF6E6E6E.toInt(), outlineVariant = 0xFF3D3D3D.toInt(),
+        surfaceDim = BLACK, surfaceBright = 0xFF242424.toInt(),
+        surfaceContainerLowest = BLACK, surfaceContainerLow = 0xFF0A0A0A.toInt(), surfaceContainer = 0xFF111111.toInt(),
+        surfaceContainerHigh = 0xFF1A1A1A.toInt(), surfaceContainerHighest = 0xFF242424.toInt(),
+    )
+
+    val Light = SchemeArgb(
+        primary = BLACK, onPrimary = WHITE, primaryContainer = BLACK, onPrimaryContainer = WHITE, inversePrimary = WHITE,
+        secondary = BLACK, onSecondary = WHITE, secondaryContainer = BLACK, onSecondaryContainer = WHITE,
+        tertiary = BLACK, onTertiary = WHITE, tertiaryContainer = 0xFFF0F0F0.toInt(), onTertiaryContainer = BLACK,
+        error = SIGNAL_LIGHT, onError = WHITE, errorContainer = SIGNAL_LIGHT, onErrorContainer = WHITE,
+        background = WHITE, onBackground = BLACK, surface = WHITE, onSurface = BLACK,
+        surfaceVariant = 0xFFDEDEDE.toInt(), onSurfaceVariant = 0xFF5C5C5C.toInt(),
+        inverseSurface = BLACK, inverseOnSurface = WHITE,
+        outline = 0xFF767676.toInt(), outlineVariant = 0xFFBDBDBD.toInt(),
+        surfaceDim = WHITE, surfaceBright = WHITE,
+        surfaceContainerLowest = WHITE, surfaceContainerLow = 0xFFF7F7F7.toInt(), surfaceContainer = 0xFFF0F0F0.toInt(),
+        surfaceContainerHigh = 0xFFE8E8E8.toInt(), surfaceContainerHighest = 0xFFDEDEDE.toInt(),
+    )
+}
+
+/** The Dot scheme: [DotPalette] for [dark]; accent, wallpaper colours, pure black and neutral backgrounds do not apply. */
+fun dotScheme(dark: Boolean): SchemeArgb = if (dark) DotPalette.Dark else DotPalette.Light

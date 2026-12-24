@@ -5,6 +5,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.markfoundry.gallery.settings.UiDensity
 
@@ -39,6 +40,31 @@ fun galleryTypography(density: UiDensity = UiDensity.COMFORTABLE, serifHeaders: 
         labelSmall = style(11, 16, 600, 0.4),
     )
 }
+
+/** Labels in the Dot style (DESIGN-DOT 3.2): system monospace, tracked 0.08 em. */
+private fun mono(size: Int, line: Int, weight: Int) = TextStyle(
+    fontFamily = FontFamily.Monospace,
+    fontSize = size.sp,
+    lineHeight = line.sp,
+    fontWeight = FontWeight(weight),
+    letterSpacing = DOT_TRACKING.em,
+)
+
+/** Mono label tracking of the Dot style, in em. */
+const val DOT_TRACKING = 0.08f
+
+/**
+ * The Dot style's type (DESIGN-DOT 3.2): body and titles stay the system sans of [galleryTypography]; labels, album
+ * names and numbers become system monospace (labelLarge 12 / 600, labelMedium 11 / 500, labelSmall 10 / 500,
+ * titleSmall 11 / 600). Display sizes are drawn as dots by the Dot parts, not by this. A [TextStyle] cannot upper-case
+ * text: the Dot parts pass upper-case strings themselves; other buttons keep the case they are given.
+ */
+fun dotTypography(density: UiDensity = UiDensity.COMFORTABLE): Typography = galleryTypography(density).copy(
+    labelLarge = mono(12, 16, 600),
+    labelMedium = mono(11, 16, 500),
+    labelSmall = mono(10, 14, 500),
+    titleSmall = mono(11, 16, 600),
+)
 
 /** Tabular figures, for numbers that change in place (counts, durations, timers). */
 val TextStyle.tabular: TextStyle get() = copy(fontFeatureSettings = "tnum")
