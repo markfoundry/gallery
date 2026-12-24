@@ -186,14 +186,20 @@ fun mediaSummary(photos: Int, videos: Int, numbers: java.text.NumberFormat = jav
     }
 }
 
-/** What a section header says in one header style: a one-line [title] and an optional [subtitle] (or count). */
-data class HeaderText(val title: String, val subtitle: String?)
+/**
+ * What a section header says in one header style: a one-line [title] and an optional [subtitle] (or count). DOT
+ * headers also carry what TalkBack says ([spoken], the full date and count) and whether the section is today ([now]:
+ * the one live signal dot, DESIGN-DOT 4).
+ */
+data class HeaderText(val title: String, val subtitle: String?, val spoken: String? = null, val now: Boolean = false)
 
 /**
  * The words on section headers for each style of design section 3, and on a Magazine lead photo. Built once per
  * row list (it fixes "today"); every call formats one visible header, so it costs nothing at 50,000 items.
  * STANDARD: "Today" + "Thu, 24 Dec" (the full date only under a relative title). COMPACT: "24 Dec 2026" + the count.
  * LARGE: "December" (this year) or the standard title, + "212 photos, 9 videos". OVERLINE: the standard title in capitals.
+ * DOT (DESIGN-DOT 4): "24 DEC" (other years "24 DEC 25") + "TODAY / 14" or "WED / 31"; months "DEC 2026", years
+ * "2026", each with the count; spoken in full ("Thursday, 24 December 2026, 14 items").
  */
 class SectionText(
     private val locale: Locale = Locale.getDefault(),
@@ -211,6 +217,12 @@ class SectionText(
     private val dayLong = DateTimeFormatter.ofPattern("EEEE, d MMMM", locale)
     private val dayLongYear = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", locale)
     private val numbers = java.text.NumberFormat.getIntegerInstance(locale)
+    private val dotDay = DateTimeFormatter.ofPattern("d MMM", locale)
+    private val dotDayYear = DateTimeFormatter.ofPattern("d MMM yy", locale)
+    private val dotMonth = DateTimeFormatter.ofPattern("MMM yyyy", locale)
+    private val weekday = DateTimeFormatter.ofPattern("EEE", locale)
+    private val spokenDay = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", locale)
+    private val spokenMonth = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
 
     /** [videos] of the section's [Row.Header.count] items are videos (only LARGE uses it). */
     fun header(h: Row.Header, style: HeaderStyle, videos: Int = 0): HeaderText {
@@ -220,6 +232,7 @@ class SectionText(
                 HeaderStyle.COMPACT -> HeaderText(h.label, numbers.format(h.count))
                 HeaderStyle.LARGE -> HeaderText(h.label, summary(h.count - videos, videos))
                 HeaderStyle.OVERLINE -> HeaderText(h.label.uppercase(locale), null)
+                HeaderStyle.DOT -> HeaderText(h.label.uppercase(locale), numbers.format(h.count), "${h.label}, ${items(h.count)}")
             }
         }
         val d = LocalDate.ofEpochDay(h.day)
@@ -238,8 +251,27 @@ class SectionText(
                 summary(h.count - videos, videos),
             )
             HeaderStyle.OVERLINE -> HeaderText(h.label.uppercase(locale), null)
+            HeaderStyle.DOT -> dot(h, d)
         }
     }
+
+    private fun dot(h: Row.Header, d: LocalDate): HeaderText {
+        val count = numbers.format(h.count)
+        return when (h.granularity) {
+            Granularity.DAY -> {
+                val now = h.day == today
+                val title = d.format(if (d.year == year) dotDay else dotDayYear).replace(".", "").uppercase(locale)
+                val day = if (now) "TODAY" else d.format(weekday).replace(".", "").uppercase(locale)
+                val spoken = (if (now) "Today, " else "") + "${d.format(spokenDay)}, ${items(h.count)}"
+                HeaderText(title, "$day / $count", spoken, now)
+            }
+            // The signal dot marks today only (DESIGN-DOT 4), so months and years never get it.
+            Granularity.MONTH -> HeaderText(d.format(dotMonth).replace(".", "").uppercase(locale), count, "${d.format(spokenMonth)}, ${items(h.count)}")
+            Granularity.YEAR -> HeaderText(d.year.toString(), count, "${d.year}, ${items(h.count)}")
+        }
+    }
+
+    private fun items(n: Int) = if (n == 1) "1 item" else "${numbers.format(n)} items"
 
     /** The day written on a Magazine lead photo taken at [ms]: "Thursday, 24 December" (with the year when not this year). */
     fun lead(ms: Long): String {
