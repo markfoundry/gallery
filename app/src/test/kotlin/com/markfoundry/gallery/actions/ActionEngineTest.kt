@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -219,7 +220,7 @@ class ActionEngineTest {
         share.onOpen = { id -> if (id == 55L) screen.progress.last { it != null }!!.cancel() }
         engine(FakeLibrary(), screen, scope, share).run(BulkKind.SHARE, items(60), stripLocation = true)!!.join()
         assertNull(screen.shared)
-        assertTrue(File(dir, "share").listFiles().orEmpty().isEmpty())
+        assertTrue(File(dir, "share").walk().none { it.isFile })
         assertNull(screen.progress.last())
     }
 
@@ -242,9 +243,22 @@ class ActionEngineTest {
         }
         val p = SharePreparer(doubter, File(dir, "share")).prepare(testItem(1), strip = true)
         assertEquals(ShareLocation.KEPT, p.location)
-        assertTrue(File(dir, "share").listFiles().orEmpty().isEmpty())
+        assertTrue(File(dir, "share").walk().none { it.isFile })
         // An unreadable item is kept, not dropped from the share.
         assertEquals(ShareLocation.KEPT, SharePreparer(FakeShare(emptyMap()), File(dir, "share")).prepare(testItem(9), strip = true).location)
+    }
+
+    @Test
+    fun aSecondShareOfTheSameItemNeverTouchesTheFirstSharesCopy() {
+        // The receiving app may still be reading the first copy when the item is shared again and that share is cancelled.
+        val share = FakeShare(mapOf(1L to MetadataFixtures.jpeg()))
+        val first = SharePreparer(share, File(dir, "share")).prepare(testItem(1), strip = true).copy!!
+        val bytes = first.readBytes()
+        val second = SharePreparer(share, File(dir, "share")).prepare(testItem(1), strip = true).copy!!
+        assertNotEquals(first, second)
+        assertEquals(first.name, second.name)
+        second.delete()
+        assertTrue(first.readBytes().contentEquals(bytes))
     }
 
     @Test
@@ -252,9 +266,16 @@ class ActionEngineTest {
         val share = File(dir, "share").apply { mkdirs() }
         val old = File(share, "old.jpg").apply { writeText("x"); setLastModified(1_000) }
         val fresh = File(share, "new.jpg").apply { writeText("x"); setLastModified(SharePreparer.DAY_MS + 500) }
+        val oldRun = File(share, "run1").apply { mkdirs() }
+        val oldInRun = File(oldRun, "a.jpg").apply { writeText("x"); setLastModified(1_000) }
+        val freshRun = File(share, "run2").apply { mkdirs() }
+        val freshInRun = File(freshRun, "a.jpg").apply { writeText("x"); setLastModified(SharePreparer.DAY_MS + 500) }
         SharePreparer(FakeShare(emptyMap()), share).cleanOld(nowMs = SharePreparer.DAY_MS + 2_000)
         assertFalse(old.exists())
         assertTrue(fresh.exists())
+        assertFalse(oldInRun.exists())
+        assertFalse(oldRun.exists())
+        assertTrue(freshInRun.exists())
     }
 
     @Test

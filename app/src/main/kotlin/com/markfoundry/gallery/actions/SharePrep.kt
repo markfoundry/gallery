@@ -4,6 +4,7 @@ import com.markfoundry.gallery.data.MediaItem
 import java.io.Closeable
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.atomic.AtomicLong
 
 /** A file opened for random reads; closed after use. */
 interface OpenSource : ByteSource, Closeable
@@ -77,9 +78,12 @@ class Prepared(val item: MediaItem, val copy: File?, val location: ShareLocation
  * made when there is something to remove, so most photos without a location go out as they are; a copy counts as
  * stripped only after the copy itself was read again and found clean (by [LocationStrip] and the platform).
  * Without ACCESS_MEDIA_LOCATION the app reads the system's redacted bytes and cannot tell what the original holds,
- * so it always shares a copy of what it read.
+ * so it always shares a copy of what it read. Each preparer (one share) writes into its own folder under [dir], so
+ * sharing an item again, or cancelling that share, never touches a copy another app may still be reading.
  */
 class SharePreparer(private val port: SharePort, private val dir: File) {
+    private val folder by lazy { File(dir, "${System.currentTimeMillis()}-${RUNS.incrementAndGet()}") }
+
     fun prepare(item: MediaItem, strip: Boolean): Prepared {
         if (!strip) return Prepared(item, null, ShareLocation.UNTOUCHED)
         val plan = try {
@@ -96,8 +100,8 @@ class SharePreparer(private val port: SharePort, private val dir: File) {
 
     private fun copyStripped(item: MediaItem, patches: List<Patch>): Prepared {
         if (item.sizeBytes > 0 && item.sizeBytes + MARGIN > port.freeBytes()) return Prepared(item, null, ShareLocation.KEPT)
-        dir.mkdirs()
-        val file = File(dir, "${item.id}-${safeName(item.name)}")
+        folder.mkdirs()
+        val file = File(folder, "${item.id}-${safeName(item.name)}")
         val ok = try {
             port.copy(item, file) && run {
                 if (patches.isNotEmpty()) applyPatches(file, patches)
@@ -113,13 +117,21 @@ class SharePreparer(private val port: SharePort, private val dir: File) {
         return Prepared(item, file, ShareLocation.REMOVED)
     }
 
-    /** Deletes share copies older than a day (the receiving app has read them by then). */
+    /** Deletes share copies older than a day (the receiving app has read them by then), and the folders left empty. */
     fun cleanOld(nowMs: Long) {
-        dir.listFiles()?.filter { nowMs - it.lastModified() > DAY_MS }?.forEach { it.delete() }
+        for (f in dir.listFiles().orEmpty()) {
+            if (f.isDirectory) {
+                f.listFiles()?.filter { nowMs - it.lastModified() > DAY_MS }?.forEach { it.delete() }
+                if (f.list().isNullOrEmpty()) f.delete()
+            } else if (nowMs - f.lastModified() > DAY_MS) {
+                f.delete()
+            }
+        }
     }
 
     companion object {
         const val DAY_MS = 86_400_000L
+        private val RUNS = AtomicLong()
 
         /** Room left on the disk after a copy. */
         const val MARGIN = 64L * 1024 * 1024
