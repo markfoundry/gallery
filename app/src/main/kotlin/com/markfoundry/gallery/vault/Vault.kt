@@ -339,14 +339,7 @@ class Vault(
     }
 
     /** For the "Finish adding {n} items?" banner after an interrupted import. */
-    fun pendingImport(): PendingImport? {
-        val store = store ?: return null
-        val job = journal(store).read() ?: return null
-        val open = job.entries.filter { it.state == ImportJournal.State.PENDING }
-        if (open.isEmpty()) return null
-        val inVault = open.count { store.hasMeta(it.uuid) }
-        return PendingImport(open.size - inVault, inVault)
-    }
+    fun pendingImport(): PendingImport? = store?.let { journal(it).pending(it) }
 
     // ---- Export file ----
 

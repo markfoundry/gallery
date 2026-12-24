@@ -132,16 +132,7 @@ class ImportJob internal constructor(
 ) {
     internal var faults: (ImportStep, String) -> Unit = { _, _ -> }
 
-    fun pending(): PendingImport? {
-        val job = journal.read() ?: return null
-        val open = job.entries.filter { it.state == ImportJournal.State.PENDING }
-        if (open.isEmpty()) {
-            journal.delete()
-            return null
-        }
-        val inVault = open.count { store.hasMeta(it.uuid) }
-        return PendingImport(toCopy = open.size - inVault, toTrash = inVault)
-    }
+    fun pending(): PendingImport? = journal.pending(store)
 
     /** Starts a new batch. Throws [IllegalStateException] when an earlier one must be resumed or abandoned first. */
     suspend fun start(
@@ -376,6 +367,17 @@ internal class ImportJournal(
     }
 
     fun uuids(): Set<String> = read()?.entries?.mapTo(HashSet()) { it.uuid } ?: emptySet()
+
+    /** Unfinished entries, split by whether they already reached the vault; a finished journal is removed. */
+    fun pending(store: VaultStore): PendingImport? {
+        val open = read()?.entries?.filter { it.state == State.PENDING } ?: return null
+        if (open.isEmpty()) {
+            delete()
+            return null
+        }
+        val inVault = open.count { store.hasMeta(it.uuid) }
+        return PendingImport(toCopy = open.size - inVault, toTrash = inVault)
+    }
 
     fun write(job: Job) {
         val arr = JSONArray()

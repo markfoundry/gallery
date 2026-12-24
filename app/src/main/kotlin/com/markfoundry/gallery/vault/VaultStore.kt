@@ -142,11 +142,12 @@ class VaultStore internal constructor(
         if (rebuilt) flushIndex()
 
         // Files of an item with a .meta on disk are never removed here, even when that .meta does not decrypt.
+        // Half-written atomic replacements (*.tmp) are never read, so they always go.
         var removed = 0
         dir.listFiles()?.forEach { f ->
-            val uuid = uuidOf(f.name) ?: return@forEach
-            val leftover = f.name.endsWith(PART) || f.name.endsWith(".tmp") ||
-                (uuid !in onDisk && uuid !in protectedUuids)
+            val uuid = uuidOf(f.name)
+            val leftover = f.name.endsWith(".tmp") ||
+                (uuid != null && (f.name.endsWith(PART) || (uuid !in onDisk && uuid !in protectedUuids)))
             if (leftover && f.delete()) removed++
         }
         val missing = byUuid.keys.count { !mediaFile(it).isFile }

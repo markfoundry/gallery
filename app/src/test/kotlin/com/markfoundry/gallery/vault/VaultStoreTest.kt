@@ -148,9 +148,12 @@ class VaultStoreTest {
         store.writeMedia(unreadable, ByteArrayInputStream(bytesOf(100, 15)))
         File(dir, "$unreadable.meta").writeBytes(Rng.bytes(64))
         File(dir, "${VaultStore.newUuid()}.part").writeBytes(ByteArray(3))
+        File(dir, "index.bin.tmp").writeBytes(ByteArray(3)) // a crash mid atomic write
+        File(dir, "notes.txt").writeBytes(ByteArray(3)) // not ours to judge: kept
 
         val report = VaultStore(dir, "vault-1", keys, env.durability).load(protectedUuids = setOf(busy))
-        assertEquals(2, report.removedLeftovers)
+        assertEquals(3, report.removedLeftovers)
+        assertTrue(File(dir, "notes.txt").isFile)
         assertEquals(1, report.unreadable)
         assertTrue(store.mediaFile(kept.uuid).isFile)
         assertFalse(store.mediaFile(orphan).isFile)
