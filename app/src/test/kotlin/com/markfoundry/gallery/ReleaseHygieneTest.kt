@@ -18,7 +18,7 @@ class ReleaseHygieneTest {
 
     @Test
     fun networkAndWakeLockPermissionsFromLibrariesAreRemoved() {
-        for (p in listOf("ACCESS_NETWORK_STATE", "WAKE_LOCK")) {
+        for (p in listOf("ACCESS_NETWORK_STATE", "WAKE_LOCK", "FOREGROUND_SERVICE", "RECEIVE_BOOT_COMPLETED")) {
             assertTrue(p, Regex("""android\.permission\.$p"\s+tools:node="remove"""").containsMatchIn(manifest))
         }
     }
