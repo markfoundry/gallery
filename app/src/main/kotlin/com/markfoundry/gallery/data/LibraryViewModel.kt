@@ -38,11 +38,11 @@ data class IndexProgress(val read: Int, val total: Int)
 
 /** The library index for the screens (design 5.4, 5.44, 5.46). */
 data class IndexStatus(
-    /** A full read of MediaStore is running (the first build, a rebuild, a fallback): its progress. */
+    /** The first build of the index, or a rebuild, is reading MediaStore: its progress. */
     val reading: IndexProgress? = null,
-    /** That read was asked for in Settings ("Rebuild library index"). */
+    /** A rebuild asked for in Settings ("Rebuild library index") is waiting or running. */
     val rebuilding: Boolean = false,
-    /** The last read failed with nothing to show: the Photos error state, with "Rebuild". */
+    /** The last read of MediaStore failed (with nothing on screen, Photos shows its error state with "Rebuild"). */
     val failed: Boolean = false,
 )
 
@@ -197,7 +197,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                 byIdOf = null
             }
             withContext(Dispatchers.IO) { index.forget() }
-            _status.value = IndexStatus()
+            _status.value = idleStatus(failed = false)
             return null
         }
         gate.started(access)
@@ -205,6 +205,8 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         val (synced, binRead) = withContext(Dispatchers.IO) {
             // The saved index first (a cold start): the grid draws it while MediaStore is read.
             if (!rebuild) index.cached(access)?.let(::publish)
+            // Progress is for a first build and a rebuild; any other full read happens under a grid that stays.
+            val counted = rebuild || index.snapshot() == null
             // The trash is read alongside the library, not after it: the provider answers both at once.
             val bin = async { MediaSource.read(app, trashed = true) }
             val listener = object : IndexListener {
@@ -213,7 +215,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                 override fun onWindow(snapshot: IndexSnapshot) = publish(snapshot)
 
                 override fun onProgress(read: Int, total: Int) {
-                    _status.value = IndexStatus(IndexProgress(read, total), rebuilding = rebuild)
+                    if (counted) _status.value = IndexStatus(IndexProgress(read, total), rebuilding = rebuild)
                 }
             }
             traced("Index.sync") { index.sync(access, listener, rebuild) } to bin.await()
@@ -221,10 +223,10 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         if (synced !is SyncResult.Done) {
             // A failed read (the media provider restarting) keeps the lists on screen instead of blanking the grid,
             // and the next resume reads again.
-            _status.value = IndexStatus(failed = _items.value == null)
+            _status.value = idleStatus(failed = true)
             return null
         }
-        _status.value = IndexStatus()
+        _status.value = idleStatus(failed = false)
         val bin = (binRead as? MediaRead.Items)?.items
         if (bin != null) _trashed.value = bin
         // Without the trash read, the live list shows but is not confirmed: People would take trashed photos for gone.
@@ -239,6 +241,10 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         startExifDates()
         return synced.volumes?.let { LibraryStamp.of(access, it) }
     }
+
+    /** Between reads: a rebuild asked for while one ran is still waiting (it runs next), so it stays "rebuilding". */
+    private fun idleStatus(failed: Boolean) =
+        if (rebuildAsked.get()) IndexStatus(IndexProgress(0, 0), rebuilding = true, failed = failed) else IndexStatus(failed = failed)
 
     /**
      * Shows [snap] unless something newer is on screen already. Called from the load's IO thread and the EXIF thread;

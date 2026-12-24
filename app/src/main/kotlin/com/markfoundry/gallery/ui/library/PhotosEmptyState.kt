@@ -5,12 +5,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -23,6 +21,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.markfoundry.gallery.data.IndexProgress
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.HeaderMetrics
 import com.markfoundry.gallery.ui.theme.Corners
@@ -69,10 +68,11 @@ private const val SLOW_READ_MS = 400L
 
 /**
  * The first read of the library (design 5.4 and 5.46): a header skeleton and tile placeholders for one screen in the
- * final layout, `surfaceContainer`, no shimmer; "Reading your library..." appears only when it takes over 400 ms.
+ * final layout, `surfaceContainer`, no shimmer; "Reading your library..." appears only when it takes over 400 ms,
+ * "Reading 4,120 of 15,312" once the count is known ([progress], from the library index).
  */
 @Composable
-internal fun PhotosLoading(modifier: Modifier = Modifier) {
+internal fun PhotosLoading(modifier: Modifier = Modifier, progress: IndexProgress? = null) {
     val tokens = LocalLookTokens.current
     val motion = LocalMotion.current
     val placeholder = MaterialTheme.colorScheme.surfaceContainer
@@ -83,12 +83,7 @@ internal fun PhotosLoading(modifier: Modifier = Modifier) {
     }
     Column(modifier.fillMaxSize().semantics { contentDescription = "Reading your library" }) {
         AnimatedVisibility(slow, enter = fadeIn(motion.effects())) {
-            Text(
-                "Reading your library...",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = Spacing.screenMargin),
-            )
+            ReadingLine(progress)
         }
         Canvas(Modifier.fillMaxSize()) {
             val edge = tokens.gridEdge.toPx()
