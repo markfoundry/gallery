@@ -30,6 +30,16 @@ internal class PfdSource(private val pfd: ParcelFileDescriptor) : OpenSource {
     }
 }
 
+/**
+ * The photos table takes only DCIM/ and Pictures/ (videos also Movies/); a copy under Download/ or Documents/ goes
+ * in through the Files table, which takes any type there. Move does not offer these folders (see MediaActions.moveTo).
+ */
+internal object MediaFolders {
+    private val ANY_TYPE = setOf("download", "documents")
+
+    fun anyType(folder: String): Boolean = folder.trim('/').substringBefore('/').lowercase() in ANY_TYPE
+}
+
 /** New items in the library, written hidden (IS_PENDING) and shown only once complete. */
 internal object LibraryCopies {
     /**

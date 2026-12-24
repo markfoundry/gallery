@@ -137,14 +137,19 @@ class MediaActions internal constructor(
         val temp = File(app.cacheDir, "copy-${System.nanoTime()}")
         try {
             val copied = runCatching { resolver.openInputStream(readUri(item))?.use { input -> temp.outputStream().use { input.copyTo(it) } } != null }.getOrDefault(false)
-            val uri = if (copied) LibraryCopies.insert(app, collectionOf(item), item.name, item.mime, listOf(folder), item.takenMs, temp) else null
+            val into = if (MediaFolders.anyType(folder)) FILES else collectionOf(item)
+            val uri = if (copied) LibraryCopies.insert(app, into, item.name, item.mime, listOf(folder), item.takenMs, temp) else null
             if (uri != null) WriteResult.DONE else WriteResult.FAILED
         } finally {
             temp.delete()
         }
     }
 
-    /** Moves the file into [folder]; the system refuses folders that do not suit the media type. */
+    /**
+     * Moves the file into [folder]; the system refuses folders that do not suit the media type, before it touches
+     * the file. Not offered for Download/ or Documents/ ([MediaFolders]): moving a photo there through the Files
+     * table moved the file but left its row behind (seen on the emulator).
+     */
     suspend fun moveTo(item: MediaItem, folder: String): WriteResult = withWriteAccess(item) {
         val values = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, folder) }
         if (resolver.update(item.uri, values, null, null) > 0) WriteResult.DONE else WriteResult.FAILED
@@ -364,6 +369,7 @@ class MediaActions internal constructor(
         const val TAG = "MediaActions"
         const val SHARE_DIR = "share"
         const val MAX_COPY_PX = 8192
+        val FILES: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
         /** Bulk actions outlive the screen that started them (trash from the viewer, then close it). */
         val SCOPE = CoroutineScope(

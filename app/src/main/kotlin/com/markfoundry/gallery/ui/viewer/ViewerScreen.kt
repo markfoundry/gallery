@@ -105,6 +105,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.MediaActions
+import com.markfoundry.gallery.actions.MediaFolders
 import com.markfoundry.gallery.actions.WriteResult
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
@@ -743,7 +744,7 @@ private fun ViewerContent(
     folderPick?.let { (action, item) ->
         FolderPickerSheet(
             title = if (action == FolderAction.COPY) "Copy to folder" else "Move to folder",
-            albums = albums,
+            albums = if (action == FolderAction.COPY) albums else albums.filterNot { MediaFolders.anyType(it.path) },
             currentKey = Albums.keyOf(item),
             onPick = { album: Album ->
                 folderPick = null
