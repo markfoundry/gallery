@@ -232,8 +232,16 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
         if (loadedId == id) load(null, null, 0f, 0, autoplay = false, repeat = false)
     }
 
+    /**
+     * A new surface (after a theme change or when the page is rebuilt) is blank until a frame is drawn on it: the
+     * poster covers it until then, and a paused player is asked for the frame where it stands (an ended one shows
+     * the poster).
+     */
     fun attach(view: TextureView) {
-        player?.setVideoTextureView(view)
+        val p = player ?: return
+        renderedId = null
+        p.setVideoTextureView(view)
+        if (p.playbackState == Player.STATE_READY && !p.playWhenReady) p.seekTo(p.currentPosition)
     }
 
     fun detach(view: TextureView) {
@@ -441,7 +449,8 @@ internal fun VideoPage(
                     }),
             ) {
                 if (loaded && !video.failed) VideoSurface(video, Modifier.fillMaxSize())
-                if (!loaded || video.renderedId != item.id) {
+                // The poster also stands in once the video has ended: the surface may not keep its last frame.
+                if (!loaded || video.renderedId != item.id || video.ended) {
                     AsyncImage(
                         model = MediaThumb(item.uri, POSTER_PX),
                         contentDescription = null,
