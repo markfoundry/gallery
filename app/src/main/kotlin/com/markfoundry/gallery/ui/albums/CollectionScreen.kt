@@ -55,6 +55,7 @@ import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.MediaGrid
+import com.markfoundry.gallery.ui.components.openInGridOrder
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
@@ -156,7 +157,7 @@ fun CollectionScreen(
             else -> MediaGrid(
                 items = shown,
                 settings = gridSettings,
-                onOpen = { onOpen(shown, it) },
+                onOpen = { openInGridOrder(shown, it, settings.gridDirection, onOpen) },
                 // A new chip brings its photos in with a fade instead of a cut.
                 modifier = Modifier.fadeInOnChange(chip),
                 selection = selection,
@@ -166,6 +167,7 @@ fun CollectionScreen(
                 // The heart on every tile says nothing in Favorites.
                 showFavoriteBadge = kind != CollectionKind.FAVORITES && LocalLookTokens.current.showFavoriteBadge,
                 fastScroll = settings.fastScroller,
+                direction = settings.gridDirection,
             )
         }
     }

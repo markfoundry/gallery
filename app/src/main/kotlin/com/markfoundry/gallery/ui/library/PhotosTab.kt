@@ -32,6 +32,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -62,6 +63,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.Sorting
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.ui.Route
 import com.markfoundry.gallery.ui.components.LocalBarHost
 import com.markfoundry.gallery.ui.components.MediaGrid
@@ -70,8 +72,10 @@ import com.markfoundry.gallery.ui.components.SelectionChrome
 import com.markfoundry.gallery.ui.components.SelectionTopBar
 import com.markfoundry.gallery.ui.components.SettingsButton
 import com.markfoundry.gallery.ui.components.TileActions
+import com.markfoundry.gallery.ui.components.openInGridOrder
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
+import com.markfoundry.gallery.ui.components.scrollToStart
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalWidthClass
@@ -93,7 +97,9 @@ private const val JUMP_SCREENS = 2
  * as the grid scrolls, with the gear as its only action. The grid draws under the floating bar. Selecting swaps the
  * title for the selection bar and the navigation bar for the selection toolbar. Sort and grouping live in Settings
  * and in a long press on any header, written through [onSettings]. Tapping the Photos tab again scrolls to the top.
- * [topContent] goes above the first section (the partial-access banner, the memory strip).
+ * [topContent] goes above the first section (the partial-access banner, the memory strip). With `gridDirection`
+ * bottom to top, all of that mirrors: newest at the bottom where the grid opens, [topContent] at that end next to the
+ * bar, and the tab tapped again goes back down there.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -116,7 +122,12 @@ fun PhotosTab(
     val grid = rememberLazyGridState()
     val snackbar = remember { SnackbarHostState() }
     val snackbars = rememberTrashUndo(snackbar, actions) { all }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val direction = settings.gridDirection
+    val bottomUp = direction == GridDirection.BOTTOM_UP
+    // A bottom-up grid opens at its newest end with photos under the bar, so the title starts collapsed (tinted).
+    val collapsePx = with(LocalDensity.current) { Spacing.xl.toPx() }
+    val barState = rememberTopAppBarState(initialHeightOffsetLimit = -collapsePx, initialHeightOffset = if (bottomUp) -collapsePx else 0f)
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(barState)
     val selecting by remember(selection) { derivedStateOf { selection.active } }
     val scope = rememberCoroutineScope()
     val motion = LocalMotion.current
@@ -133,18 +144,24 @@ fun PhotosTab(
 
     // Trashed or deleted items leave the selection even while the grid is not shown (empty state).
     LaunchedEffect(shown) { selection.retain(shown) }
-    // A new order starts at the top, whichever screen changed it; the old position means nothing in it.
-    // Saved as a string, so a change made while Photos was off screen is still seen when it comes back.
+    // A new order starts at the start edge, whichever screen changed it; the old position means nothing in it.
+    // Saved as a string, so a change made while Photos was off screen is still seen when it comes back. The grid
+    // goes there itself (its startKey); the newest end of a bottom-up grid is under the bar, so the title collapses.
     val order = "${settings.sortKey.name}:${settings.sortDescending}"
     val lastOrder = rememberSaveable { arrayOf(order) }
+    val lastDirection = rememberSaveable { arrayOf(direction.name) }
     SideEffect {
         if (lastOrder[0] != order) {
             lastOrder[0] = order
-            grid.requestScrollToItem(0)
-            scrollBehavior.state.heightOffset = 0f
+            if (!bottomUp) grid.requestScrollToItem(0)
+            scrollBehavior.state.heightOffset = if (bottomUp) scrollBehavior.state.heightOffsetLimit else 0f
+        }
+        if (lastDirection[0] != direction.name) {
+            lastDirection[0] = direction.name
+            if (bottomUp) scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
         }
     }
-    OnTabReselected(Route.PHOTOS) { scrollToTop(grid, scrollBehavior) }
+    OnTabReselected(Route.PHOTOS) { scrollToStartEdge(grid, scrollBehavior, direction, motion.reduced) }
 
     // The grid draws under the floating bar (design 2.7, 6.2): its last row clears the bar by the host's clearance,
     // and the shell leaves this route unpadded (Route.PHOTOS in padsItsOwnBottom).
@@ -229,13 +246,15 @@ fun PhotosTab(
                     Content.GRID -> MediaGrid(
                         items = shown,
                         settings = settings,
-                        onOpen = { onOpen(shown, it) },
+                        onOpen = { openInGridOrder(shown, it, direction, onOpen) },
                         selection = selection,
                         state = grid,
                         contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = clearance),
                         onSettings = onSettings,
                         topContent = topContent,
                         tileActions = tileActions,
+                        direction = direction,
+                        startKey = order,
                     )
                 }
             }
@@ -261,15 +280,15 @@ fun PhotosTab(
 }
 
 /**
- * Design 4.4: the selected tab tapped again scrolls to the top; at the top it does nothing. From further than
- * [JUMP_SCREENS] screens it jumps there first (counted in what is on screen now, so it is the same at every density).
- * The large title expands only once the grid is at the top: expanded, the bar is transparent.
+ * Design 4.4: the selected tab tapped again scrolls to the start: the top, or a bottom-up grid's newest end at the
+ * bottom; already there it does nothing. From further than [JUMP_SCREENS] screens it jumps there first (counted in
+ * what is on screen now, so it is the same at every density); reduced motion jumps straight there. The large title
+ * expands only at the top (expanded, the bar is transparent); at a bottom-up grid's end, with photos under it, it
+ * collapses.
  */
 @OptIn(ExperimentalMaterial3Api::class)
-private suspend fun scrollToTop(grid: LazyGridState, bar: TopAppBarScrollBehavior) {
-    if (grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0) return
-    val jump = grid.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1) * JUMP_SCREENS
-    if (grid.firstVisibleItemIndex > jump) grid.scrollToItem(jump)
-    grid.animateScrollToItem(0)
-    animate(bar.state.heightOffset, 0f) { v, _ -> bar.state.heightOffset = v }
+private suspend fun scrollToStartEdge(grid: LazyGridState, bar: TopAppBarScrollBehavior, direction: GridDirection, reduced: Boolean) {
+    if (!grid.scrollToStart(direction, reduced, JUMP_SCREENS)) return
+    val to = if (direction == GridDirection.BOTTOM_UP) bar.state.heightOffsetLimit else 0f
+    if (reduced) bar.state.heightOffset = to else animate(bar.state.heightOffset, to) { v, _ -> bar.state.heightOffset = v }
 }
