@@ -80,8 +80,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
@@ -314,6 +316,7 @@ private fun PersonCell(
             .semantics(mergeDescendants = true) {
                 contentDescription = PeopleText.cell(p)
                 if (selecting) stateDescription = if (selected) "Selected" else "Not selected"
+                if (p.name == null && !selecting) customActions = listOf(CustomAccessibilityAction("Add name") { onAddName(); true })
             }
             .padding(vertical = Spacing.s, horizontal = Spacing.xs),
     ) {
@@ -344,11 +347,12 @@ private fun PersonCell(
                 .then(
                     if (p.name == null && !selecting) {
                         Modifier.clip(GalleryShape.s).clickable(onClickLabel = "Add name", role = Role.Button, onClick = onAddName)
+                            .padding(horizontal = Spacing.s)
                     } else {
                         Modifier
                     },
                 )
-                .padding(horizontal = Spacing.s, vertical = Spacing.xs),
+                .padding(vertical = Spacing.xs),
         )
         Text(
             PeopleText.number(p.photoCount),
