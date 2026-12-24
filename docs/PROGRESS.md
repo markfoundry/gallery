@@ -5,4 +5,5 @@
 - Permission hygiene test: no INTERNET (removed from the merged manifest), no backup, only the five allowed permissions.
 - Settings object with JSON file, defaults, clamping and a schema version (21 unit tests in total, all green).
 - Library: reads photos and videos from MediaStore (trashed excluded), resolves dates (taken, file name, modified, added), groups by day/month/year with stable keys, shows a pinch-free grid with system thumbnails through a Coil fetcher.
+- Checked on the emulator (API 35) with 15 sample photos that have no EXIF date: the permission prompt shows, then the grid groups by month with dates taken from file names (IMG_20240115_..., Screenshot_2025-03-06-..., WhatsApp IMG-2023...), and video badges show durations.
 - Not done yet in M1: SQLite index with generation sync, pinch zoom, scrubber, drag-select, viewer, video playback.
