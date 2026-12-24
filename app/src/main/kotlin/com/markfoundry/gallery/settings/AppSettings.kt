@@ -19,6 +19,8 @@ data class AppSettings(
     val columnsLandscape: Int = 6,
     val spacingDp: Int = 2,
     val grouping: Granularity = Granularity.MONTH,
+    /** True once the one-time offer for media management access has been answered (either way). */
+    val manageMediaPrompted: Boolean = false,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -30,6 +32,7 @@ data class AppSettings(
         .put("columnsLandscape", columnsLandscape)
         .put("spacingDp", spacingDp)
         .put("grouping", grouping.name)
+        .put("manageMediaPrompted", manageMediaPrompted)
         .toString()
 
     companion object {
@@ -54,6 +57,7 @@ data class AppSettings(
                 columnsLandscape = o.optInt("columnsLandscape", d.columnsLandscape).coerceIn(MIN_COLUMNS, MAX_COLUMNS),
                 spacingDp = o.optInt("spacingDp", d.spacingDp).coerceIn(0, 8),
                 grouping = enumOr(o.optString("grouping"), d.grouping),
+                manageMediaPrompted = o.optBoolean("manageMediaPrompted", d.manageMediaPrompted),
             )
         }
 

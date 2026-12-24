@@ -44,7 +44,11 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBarsPadding
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.MediaManage
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.domain.Grouping
 import com.markfoundry.gallery.domain.Row
@@ -55,9 +59,10 @@ import kotlinx.coroutines.withContext
 import androidx.compose.runtime.LaunchedEffect
 
 @Composable
-fun LibraryRoute(settings: AppSettings) {
+fun LibraryRoute(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) -> Unit) {
     val context = LocalContext.current
     var access by remember { mutableStateOf(MediaAccess.current(context)) }
+    var canManage by remember { mutableStateOf(MediaManage.isGranted(context)) }
     var items by remember { mutableStateOf<List<MediaItem>?>(null) }
     var reload by remember { mutableStateOf(0) }
 
@@ -69,6 +74,7 @@ fun LibraryRoute(settings: AppSettings) {
     // The user can change access in system settings, and photos can change while we are away.
     LifecycleResumeEffect(Unit) {
         access = MediaAccess.current(context)
+        canManage = MediaManage.isGranted(context)
         reload++
         onPauseOrDispose {}
     }
@@ -82,18 +88,36 @@ fun LibraryRoute(settings: AppSettings) {
             access == Access.NONE -> PermissionPrompt(onAllow = { request.launch(MediaAccess.permissionsToRequest()) })
             items == null -> CenterText("Loading your library...")
             items!!.isEmpty() -> CenterText("No photos or videos yet.")
-            else -> Column {
-                if (access == Access.PARTIAL) {
-                    PartialBanner(onSelectMore = { request.launch(MediaAccess.permissionsToRequest()) })
+            else -> {
+                val partial = access == Access.PARTIAL
+                // Asked once; "Not now" and "Allow" both count. Deleting still works without it, with a system dialog.
+                val askManage = MediaManage.supported() && !canManage && !settings.manageMediaPrompted
+                Column {
+                    if (partial || askManage) {
+                        Column(Modifier.statusBarsPadding()) {
+                            if (partial) {
+                                PartialBanner(onSelectMore = { request.launch(MediaAccess.permissionsToRequest()) })
+                            }
+                            if (askManage) {
+                                ManageMediaBanner(
+                                    onAllow = {
+                                        onSettings { it.copy(manageMediaPrompted = true) }
+                                        context.startActivity(MediaManage.settingsIntent(context))
+                                    },
+                                    onNotNow = { onSettings { it.copy(manageMediaPrompted = true) } },
+                                )
+                            }
+                        }
+                    }
+                    Timeline(items!!, settings, topInsetHandled = partial || askManage)
                 }
-                Timeline(items!!, settings)
             }
         }
     }
 }
 
 @Composable
-private fun Timeline(items: List<MediaItem>, settings: AppSettings) {
+private fun Timeline(items: List<MediaItem>, settings: AppSettings, topInsetHandled: Boolean) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val columns = if (landscape) settings.columnsLandscape else settings.columnsPortrait
     val rows = remember(items, settings.grouping) { Grouping.rows(items, settings.grouping) }
@@ -104,7 +128,10 @@ private fun Timeline(items: List<MediaItem>, settings: AppSettings) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
-        contentPadding = WindowInsets.safeDrawing.asPaddingValues(),
+        // The banners above already clear the status bar.
+        contentPadding = WindowInsets.safeDrawing
+            .let { if (topInsetHandled) it.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom) else it }
+            .asPaddingValues(),
         verticalArrangement = Arrangement.spacedBy(gap),
         horizontalArrangement = Arrangement.spacedBy(gap),
     ) {
@@ -166,9 +193,9 @@ private fun PermissionPrompt(onAllow: () -> Unit) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Gallery", style = MaterialTheme.typography.headlineMedium)
+        Text("Photos", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "To show your photos and videos, Gallery needs access to them. Everything stays on this phone: the app has no internet permission.",
+            "To show your photos and videos, Photos needs access to them. Everything stays on this phone: the app has no internet permission.",
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(vertical = 16.dp),
@@ -183,8 +210,7 @@ private fun PartialBanner(onSelectMore: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.secondaryContainer)
-            .padding(PaddingValues(horizontal = 12.dp, vertical = 4.dp))
-            .padding(top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()),
+            .padding(PaddingValues(horizontal = 12.dp, vertical = 4.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -193,6 +219,26 @@ private fun PartialBanner(onSelectMore: () -> Unit) {
             modifier = Modifier.weight(1f),
         )
         TextButton(onClick = onSelectMore) { Text("Select more") }
+    }
+}
+
+@Composable
+private fun ManageMediaBanner(onAllow: () -> Unit, onNotNow: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.tertiaryContainer)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(
+            "Delete and edit without a confirmation for every photo? Allow media management in the next screen. " +
+                "Deleted photos always go to Trash first.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        LayoutRow {
+            TextButton(onClick = onNotNow) { Text("Not now") }
+            TextButton(onClick = onAllow) { Text("Allow") }
+        }
     }
 }
 

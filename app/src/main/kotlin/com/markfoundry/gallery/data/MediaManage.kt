@@ -1,0 +1,23 @@
+package com.markfoundry.gallery.data
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.provider.Settings
+
+/**
+ * "Media management" special access (Android 12+). With it, moving to trash, moving and editing
+ * photos need no system dialog per file. Without it (declined, or Android 11) the app falls back to
+ * the system confirmation dialogs, so every feature still works.
+ */
+object MediaManage {
+    fun supported(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= Build.VERSION_CODES.S
+
+    fun isGranted(context: Context): Boolean = supported() && MediaStore.canManageMedia(context)
+
+    /** Opens the system page where the user switches it on for this app. */
+    fun settingsIntent(context: Context): Intent =
+        Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:${context.packageName}"))
+}

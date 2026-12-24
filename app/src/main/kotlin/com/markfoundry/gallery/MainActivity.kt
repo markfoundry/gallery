@@ -17,7 +17,7 @@ class MainActivity : ComponentActivity() {
         val store = SettingsStore(applicationContext)
         setContent {
             val settings by store.flow.collectAsStateWithLifecycle()
-            GalleryTheme(settings) { LibraryRoute(settings) }
+            GalleryTheme(settings) { LibraryRoute(settings, onSettings = store::update) }
         }
     }
 }

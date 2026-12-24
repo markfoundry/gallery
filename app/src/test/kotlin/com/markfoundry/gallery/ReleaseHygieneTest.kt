@@ -33,7 +33,7 @@ class ReleaseHygieneTest {
         assertEquals(
             sortedSetOf(
                 "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED",
-                "READ_EXTERNAL_STORAGE", "ACCESS_MEDIA_LOCATION",
+                "READ_EXTERNAL_STORAGE", "ACCESS_MEDIA_LOCATION", "MANAGE_MEDIA",
             ),
             declared,
         )

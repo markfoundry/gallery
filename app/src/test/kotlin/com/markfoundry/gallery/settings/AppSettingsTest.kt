@@ -9,6 +9,7 @@ class AppSettingsTest {
         val s = AppSettings(
             themeMode = ThemeMode.DARK, amoled = true, dynamicColor = false, accent = 3,
             columnsPortrait = 5, columnsLandscape = 8, spacingDp = 0, grouping = Granularity.DAY,
+            manageMediaPrompted = true,
         )
         assertEquals(s, AppSettings.fromJson(s.toJson()))
     }

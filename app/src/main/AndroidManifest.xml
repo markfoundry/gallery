@@ -12,6 +12,12 @@
     <!-- Without this the GPS in EXIF is silently redacted. -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
 
+    <!-- Special access (Android 12+), granted by the user in system settings: delete, move and edit without a
+         dialog for every photo. Deletes still go to Trash first. Without it the app uses system dialogs. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_MEDIA"
+        tools:ignore="ProtectedPermissions" />
+
     <!-- The app is offline by design: make sure no dependency can merge INTERNET back in. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
 
