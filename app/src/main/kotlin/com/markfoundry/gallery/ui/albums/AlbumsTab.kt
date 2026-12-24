@@ -330,14 +330,6 @@ internal fun ownAlbumOptions(hub: AlbumHub, album: VirtualAlbum, all: VirtualAlb
     },
 )
 
-/** An album with nothing in it right now: its icon on the tonal container, where the cover would be. */
-@Composable
-internal fun EmptyCover(icon: ImageVector, modifier: Modifier = Modifier) {
-    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
 private fun LazyGridScope.fullSpan(key: String, content: @Composable () -> Unit) =
     item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { Box(itemMotion()) { content() } }
 
@@ -503,7 +495,7 @@ private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () 
                     AsyncImage(model = MediaThumb(shown.uri, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
             } else {
-                EmptyCover(Icons.Outlined.PhotoAlbum, Modifier.fillMaxSize())
+                Icon(Icons.Outlined.PhotoAlbum, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))
             }
             if (album.virtual) OwnAlbumBadge(Modifier.align(Alignment.TopEnd).padding(Spacing.s))
             // The plain overload: this Box sits in a Column, whose scoped AnimatedVisibility would otherwise win.

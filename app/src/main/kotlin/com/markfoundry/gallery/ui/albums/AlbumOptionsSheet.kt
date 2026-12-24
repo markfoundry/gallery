@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
@@ -122,11 +123,10 @@ internal fun AlbumOptionsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.m),
             ) {
-                if (album.cover != null || !album.virtual) {
-                    CoverThumb(album.cover, thumbPx(OrganizeSizes.sheetCover), ListThumbShape, Modifier.size(OrganizeSizes.sheetCover))
-                } else {
-                    AlbumThumb(null, thumbPx(OrganizeSizes.sheetCover), ListThumbShape)
-                }
+                CoverThumb(
+                    album.cover, thumbPx(OrganizeSizes.sheetCover), ListThumbShape, Modifier.size(OrganizeSizes.sheetCover),
+                    empty = Icons.Outlined.PhotoAlbum.takeIf { album.virtual },
+                )
                 Column(Modifier.weight(1f)) {
                     Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
                     Text(
@@ -170,19 +170,11 @@ internal fun AlbumOptionsSheet(
     when (dialog) {
         OptionsDialog.DETAILS -> FolderDetailsDialog(album, name, createdMs = own?.createdMs) { dialog = null }
         OptionsDialog.RENAME -> if (own != null) {
-            NameDialog(
-                title = "Rename album",
-                label = "Album name",
-                initial = name,
-                problem = own.nameProblem,
-                confirm = "Rename",
-                onDismiss = { dialog = null },
-                onConfirm = { newName ->
-                    own.rename(newName)
-                    dialog = null
-                    close()
-                },
-            )
+            RenameOwnAlbumDialog(name, own.nameProblem, onDismiss = { dialog = null }) { newName ->
+                own.rename(newName)
+                dialog = null
+                close()
+            }
         } else {
             RenameDialog(album, name, onDismiss = { dialog = null }) { newName ->
                 onChange { it.rename(album, newName) }
@@ -190,18 +182,10 @@ internal fun AlbumOptionsSheet(
                 close()
             }
         }
-        OptionsDialog.DELETE -> AlertDialog(
-            onDismissRequest = { dialog = null },
-            title = { Text("Delete “$name”?") },
-            text = { Text("The album goes. Its ${SizeFormat.items(album.count)} stay in Photos and in their folders.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    dialog = null
-                    close { own?.delete?.invoke() }
-                }) { Text("Delete album") }
-            },
-            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
-        )
+        OptionsDialog.DELETE -> DeleteOwnAlbumDialog(name, album.count, onDismiss = { dialog = null }) {
+            dialog = null
+            close { own?.delete?.invoke() }
+        }
         OptionsDialog.LOOK -> LookDialog(prefs.viewOf(album.key).look, onDismiss = { dialog = null }) { look ->
             onChange { it.withView(album.key, it.viewOf(album.key).copy(look = look)) }
             dialog = null

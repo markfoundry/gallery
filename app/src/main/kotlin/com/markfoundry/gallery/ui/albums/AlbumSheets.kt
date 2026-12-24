@@ -1,8 +1,6 @@
 package com.markfoundry.gallery.ui.albums
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +32,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -51,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Album
+import com.markfoundry.gallery.domain.AlbumAdd
 import com.markfoundry.gallery.domain.Holds
 import com.markfoundry.gallery.domain.PickerRow
 import com.markfoundry.gallery.domain.SizeFormat
@@ -73,6 +71,21 @@ fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
     val albums by hub.store.flow.collectAsStateWithLifecycle()
     val prefs by hub.prefs.flow.collectAsStateWithLifecycle()
     val folders by vm.albums.collectAsStateWithLifecycle()
+
+    fun added(name: String, onDone: () -> Unit, make: () -> AlbumAdd) {
+        hub.ask = null
+        val change = make()
+        haptics.perform(HapticFeedbackType.Confirm)
+        hub.announceAdd(change, name)
+        onDone()
+    }
+
+    fun transfer(items: List<MediaItem>, path: String, name: String, move: Boolean, onDone: () -> Unit) {
+        hub.ask = null
+        hub.transfer(items, path, name, move)
+        onDone()
+    }
+
     when (ask) {
         is AlbumAsk.Pick -> {
             val ids = remember(ask) { ask.items.map { it.id } }
@@ -80,13 +93,7 @@ fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
                 rows = remember(albums, hub.mine, ids) { albums.pickerRows(hub.mine.orEmpty(), ids) },
                 count = ask.items.size,
                 onNew = { hub.ask = AlbumAsk.NewAlbum(ask.items, ask.onDone) },
-                onPick = { row ->
-                    hub.ask = null
-                    val change = hub.add(row.key, ask.items)
-                    haptics.perform(HapticFeedbackType.Confirm)
-                    hub.announceAdd(change, row.name)
-                    ask.onDone()
-                },
+                onPick = { row -> added(row.name, ask.onDone) { hub.add(row.key, ask.items) } },
                 onDismiss = { hub.ask = null },
             )
         }
@@ -98,13 +105,7 @@ fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
             supporting = { "Photos from anywhere. Nothing is moved or copied." },
             confirm = "Create",
             onDismiss = { hub.ask = null },
-            onConfirm = { name ->
-                hub.ask = null
-                val change = hub.create(name, ask.items)
-                haptics.perform(HapticFeedbackType.Confirm)
-                hub.announceAdd(change, VirtualAlbums.cleanName(name))
-                ask.onDone()
-            },
+            onConfirm = { name -> added(VirtualAlbums.cleanName(name), ask.onDone) { hub.create(name, ask.items) } },
         )
         is AlbumAsk.Folder -> FolderPickSheet(
             title = if (ask.move) "Move to folder" else "Copy to folder",
@@ -113,11 +114,7 @@ fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
             nameOf = prefs::nameOf,
             note = if (ask.move && FolderTargets.leftOutForMove(folders, prefs.hidden)) "Download and Documents take copies only." else null,
             onNew = { hub.ask = AlbumAsk.NewFolder(ask.items, ask.move, ask.onDone) },
-            onPick = { folder ->
-                hub.ask = null
-                hub.transfer(ask.items, folder.path, prefs.nameOf(folder), ask.move)
-                ask.onDone()
-            },
+            onPick = { folder -> transfer(ask.items, folder.path, prefs.nameOf(folder), ask.move, ask.onDone) },
             onDismiss = { hub.ask = null },
         )
         is AlbumAsk.NewFolder -> NameDialog(
@@ -128,11 +125,7 @@ fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
             supporting = { name -> "Saved in ${FolderNames.pathFor(name).trimEnd('/')}" },
             confirm = if (ask.move) "Move here" else "Copy here",
             onDismiss = { hub.ask = null },
-            onConfirm = { name ->
-                hub.ask = null
-                hub.transfer(ask.items, FolderNames.pathFor(name), FolderNames.clean(name), ask.move)
-                ask.onDone()
-            },
+            onConfirm = { name -> transfer(ask.items, FolderNames.pathFor(name), FolderNames.clean(name), ask.move, ask.onDone) },
         )
         is AlbumAsk.Vault -> AlertDialog(
             onDismissRequest = { hub.ask = null },
@@ -265,18 +258,23 @@ private fun FolderPickSheet(
 
 /** A list thumbnail of an album's cover; an album of the user's own with nothing in it shows the album icon. */
 @Composable
-internal fun AlbumThumb(cover: MediaItem?, px: Int, shape: Shape, modifier: Modifier = Modifier) {
-    if (cover != null) {
-        CoverThumb(cover, px, shape, modifier.size(OrganizeSizes.listThumb))
-    } else {
-        Box(
-            modifier.size(OrganizeSizes.listThumb).background(MaterialTheme.colorScheme.surfaceContainerHighest, shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Outlined.PhotoAlbum, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
+internal fun AlbumThumb(cover: MediaItem?, px: Int, shape: Shape) =
+    CoverThumb(cover, px, shape, Modifier.size(OrganizeSizes.listThumb), empty = Icons.Outlined.PhotoAlbum)
+
+/** Renaming an album of the user's own, from its options sheet or its own screen. */
+@Composable
+internal fun RenameOwnAlbumDialog(initial: String, problem: (String) -> String?, onDismiss: () -> Unit, onConfirm: (String) -> Unit) =
+    NameDialog(title = "Rename album", label = "Album name", initial = initial, problem = problem, confirm = "Rename", onDismiss = onDismiss, onConfirm = onConfirm)
+
+/** The confirm before deleting an album of the user's own: the album goes, its [count] items stay. */
+@Composable
+internal fun DeleteOwnAlbumDialog(name: String, count: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Delete “$name”?") },
+    text = { Text("The album goes. Its ${SizeFormat.items(count)} stay in Photos and in their folders.") },
+    confirmButton = { TextButton(onClick = onConfirm) { Text("Delete album") } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+)
 
 /**
  * A name in a dialog (new album, rename, new folder): the field starts selected, [problem] keeps the confirm off and

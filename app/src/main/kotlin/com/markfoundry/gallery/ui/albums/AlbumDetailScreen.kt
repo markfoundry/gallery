@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,7 +36,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
@@ -73,7 +71,6 @@ import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.QueryParser
 import com.markfoundry.gallery.domain.Search
 import com.markfoundry.gallery.domain.SearchIndex
-import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.Sorting
 import com.markfoundry.gallery.domain.VirtualAlbums
 import com.markfoundry.gallery.settings.AppSettings
@@ -320,34 +317,18 @@ fun AlbumDetailScreen(
 
     when (dialog) {
         DetailDialog.RENAME -> if (album != null && hub != null) {
-            NameDialog(
-                title = "Rename album",
-                label = "Album name",
-                initial = album.name,
-                problem = { VirtualAlbums.nameProblem(it, ownAlbums, exceptKey = albumKey) },
-                confirm = "Rename",
-                onDismiss = { dialog = null },
-                onConfirm = { name ->
-                    hub.rename(albumKey, name)
-                    dialog = null
-                },
-            )
+            RenameOwnAlbumDialog(album.name, { VirtualAlbums.nameProblem(it, ownAlbums, exceptKey = albumKey) }, onDismiss = { dialog = null }) { name ->
+                hub.rename(albumKey, name)
+                dialog = null
+            }
         }
         DetailDialog.DELETE -> if (album != null && hub != null) {
-            AlertDialog(
-                onDismissRequest = { dialog = null },
-                title = { Text("Delete “${album.name}”?") },
-                text = { Text("The album goes. Its ${SizeFormat.items(album.count)} stay in Photos and in their folders.") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        dialog = null
-                        val gone = hub.delete(albumKey)
-                        if (gone != null) OrganizeNotices.post(OrganizeNotice("Deleted ${album.name}", "Undo", { hub.restore(gone) }))
-                        onBack()
-                    }) { Text("Delete album") }
-                },
-                dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
-            )
+            DeleteOwnAlbumDialog(album.name, album.count, onDismiss = { dialog = null }) {
+                dialog = null
+                val gone = hub.delete(albumKey)
+                if (gone != null) OrganizeNotices.post(OrganizeNotice("Deleted ${album.name}", AlbumHub.UNDO, { hub.restore(gone) }))
+                onBack()
+            }
         }
         DetailDialog.SORT -> ChoiceDialog(
             "Sort by", AlbumSortChoices, gridSettings.sortKey to gridSettings.sortDescending, onDismiss = { dialog = null },

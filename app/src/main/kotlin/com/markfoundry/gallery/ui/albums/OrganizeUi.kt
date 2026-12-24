@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -151,12 +152,14 @@ object OrganizeNotices {
     }
 }
 
-/** The system thumbnail of [item] filling its box, on the tonal placeholder (design 2.9). */
+/** The system thumbnail of [item] filling its box, on the tonal placeholder (design 2.9); [empty] shows when there is none. */
 @Composable
-fun CoverThumb(item: MediaItem?, sizePx: Int, shape: Shape, modifier: Modifier = Modifier) {
-    Box(modifier.graphicsLayer { clip = true; this.shape = shape }.background(MaterialTheme.colorScheme.surfaceContainer)) {
+fun CoverThumb(item: MediaItem?, sizePx: Int, shape: Shape, modifier: Modifier = Modifier, empty: ImageVector? = null) {
+    Box(modifier.graphicsLayer { clip = true; this.shape = shape }.background(MaterialTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
         if (item != null) {
             AsyncImage(model = MediaThumb(item.uri, sizePx), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else if (empty != null) {
+            Icon(empty, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) // albums3
         }
     }
 }
