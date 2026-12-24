@@ -15,10 +15,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -346,7 +349,8 @@ internal fun PinPrompt(
 
     PinLayout(
         header = header,
-        modifier = modifier,
+        // The bottom row of keys stays clear of the navigation bar (gesture pill or buttons).
+        modifier = modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = Spacing.m),
         pin = {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = Spacing.screenMargin, vertical = Spacing.l),
