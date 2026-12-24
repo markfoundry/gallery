@@ -21,9 +21,40 @@ object SettingsBackup {
     const val MAX_BYTES = 64 * 1024
 
     sealed interface Result {
-        /** [changed] = how many settings differ from what is on the phone now. [notes] = what was adjusted or skipped. */
-        data class Ok(val settings: AppSettings, val changed: Int, val notes: List<String>) : Result
+        /**
+         * [changed] = how many settings differ from what is on the phone now. [notes] = what was adjusted or skipped.
+         * [newer] = the file came from a newer version of the app.
+         */
+        data class Ok(val settings: AppSettings, val changed: Int, val notes: List<String>, val newer: Boolean = false) : Result
         data class Error(val message: String) : Result
+    }
+
+    /** One line of the restore preview: "Columns  4 -> 3". */
+    data class Change(val key: String, val title: String, val from: String, val to: String)
+
+    const val NOT_A_FILE = "This is not a Photos settings file."
+    const val NEWER = "This file is from a newer version of Photos. Settings it does not know are skipped."
+    const val ALREADY = "These settings are already in use."
+
+    /** Every setting whose value differs between [current] and [incoming], in screen order, as words. */
+    fun changes(current: AppSettings, incoming: AppSettings): List<Change> =
+        SettingsRegistry.settings.filter { it.get(current) != it.get(incoming) }.map { s ->
+            val title = if (s === SettingsRegistry.sortDescending) "Order" else s.title
+            Change(s.key, title, describe(s, current), describe(s, incoming))
+        }
+
+    private fun describe(s: Setting<*>, v: AppSettings): String = when (s) {
+        SettingsRegistry.look -> SettingsIndex.lookName(v)
+        SettingsRegistry.sortDescending -> if (v.sortDescending) SettingsIndex.descendingTitle(v.sortKey) else "Oldest first"
+        is IntSetting -> words(s, s.get(v))
+        else -> s.label(v)
+    }
+
+    /** "8 columns", "6 dp", "120%": a number with the unit it needs to make sense on its own. */
+    fun words(s: IntSetting, v: Int): String = s.format(v) + when (s.unit) {
+        "dp" -> " dp"
+        "columns" -> " columns"
+        else -> ""
     }
 
     fun fileName(isoDate: String): String = "photos-settings-$isoDate.json"
@@ -55,28 +86,26 @@ object SettingsBackup {
     }
 
     fun parse(text: String?, current: AppSettings): Result {
-        if (text == null || text.length > MAX_BYTES) return Result.Error("This file is too large to be a settings backup.")
-        if (text.isBlank()) return Result.Error("This file is empty.")
+        if (text == null || text.length > MAX_BYTES) return Result.Error("$NOT_A_FILE It is too large.")
+        if (text.isBlank()) return Result.Error("$NOT_A_FILE It is empty.")
         val root = try {
             JSONObject(text)
         } catch (_: Exception) {
-            return Result.Error("This file is not a settings backup. It could not be read as settings at all.")
+            return Result.Error("$NOT_A_FILE It could not be read as settings.")
         }
         val format = root.optString("format", "")
-        if (format.isNotEmpty() && format != FORMAT) return Result.Error("This file belongs to another app, not Photos.")
+        if (format.isNotEmpty() && format != FORMAT) return Result.Error("$NOT_A_FILE It belongs to another app.")
         val o = root.optJSONObject("settings") ?: root
 
         val known = SettingsRegistry.settings.associateBy { it.key }
         val present = o.keys().asSequence().toList()
         val recognised = present.filter { it in known }
-        if (recognised.isEmpty()) return Result.Error("No Photos settings were found in this file.")
+        if (recognised.isEmpty()) return Result.Error("$NOT_A_FILE It has no Photos settings in it.")
 
         val notes = mutableListOf<String>()
         val version = o.optInt("schemaVersion", AppSettings.SCHEMA_VERSION)
         val skipped = present.filter { it !in known && it !in SettingsRegistry.internalKeys }
-        if (version > AppSettings.SCHEMA_VERSION) {
-            notes += "Made by a newer version of Photos. Everything this version understands was imported."
-        }
+        val newer = version > AppSettings.SCHEMA_VERSION
         if (skipped.isNotEmpty()) {
             val names = skipped.take(3).joinToString(", ") + if (skipped.size > 3) " and ${skipped.size - 3} more" else ""
             notes += "Skipped ${plural(skipped.size, "setting")} this version does not have: $names."
@@ -103,7 +132,7 @@ object SettingsBackup {
             if (setting is IntSetting && !(version < 3 && setting === SettingsRegistry.accent)) {
                 val wanted = (raw as Number).toLong()
                 val got = setting.get(clamped)
-                if (wanted != got.toLong()) notes += "${setting.title}: $wanted is out of range, used ${setting.format(got)}."
+                if (wanted != got.toLong()) notes += "${setting.title}: $wanted is out of range, used ${words(setting, got)}."
             }
             result = setting.copy(parsed, result)
         }
@@ -112,10 +141,17 @@ object SettingsBackup {
         // A look the values do not match is recorded as Custom.
         result = LookPresets.normalize(result)
         val changed = SettingsRegistry.settings.count { it.get(result) != it.get(current) }
-        return Result.Ok(result, changed, notes)
+        return Result.Ok(result, changed, notes, newer)
     }
 
     private fun shorten(raw: Any?): String = raw.toString().let { if (it.length > 24) it.take(24) + "..." else it }
 
     fun plural(n: Int, word: String) = if (n == 1) "1 $word" else "$n ${word}s"
+
+    /**
+     * What "Reset all settings" and an undo put on the phone: [target] for every setting, this phone's bookkeeping
+     * (welcome shown, media management offer answered) from [now].
+     */
+    fun keepBookkeeping(target: AppSettings, now: AppSettings): AppSettings =
+        target.copy(manageMediaPrompted = now.manageMediaPrompted, onboardingDone = now.onboardingDone)
 }

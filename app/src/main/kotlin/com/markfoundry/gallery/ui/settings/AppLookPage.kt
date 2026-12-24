@@ -1,0 +1,321 @@
+package com.markfoundry.gallery.ui.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.settings.HeaderStyle
+import com.markfoundry.gallery.settings.Look
+import com.markfoundry.gallery.settings.LookPresets
+import com.markfoundry.gallery.settings.SettingsIndex
+import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.theme.Corners
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LookTokens
+import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.WidthClass
+import com.markfoundry.gallery.ui.theme.overline
+import com.markfoundry.gallery.ui.theme.toLookTokens
+import com.markfoundry.gallery.ui.thumbs.MediaThumb
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** One thumbnail size for every preview, so the home card and App look share Coil's memory cache. */
+private const val PREVIEW_THUMB_PX = 160
+
+/** The previews draw the newest dozen photos (design 5.39). */
+internal const val PREVIEW_ITEMS = 12
+
+/** A Look's tokens as the phone upright would show them. */
+private fun AppSettings.previewTokens(): LookTokens = toLookTokens(landscape = false, width = WidthClass.COMPACT)
+
+/**
+ * A small, non-interactive grid drawn with [tokens] (columns, gap, corners, edge, tile shape, lead photo, badges) from
+ * [items]; tonal stand-ins when the library has fewer than [PREVIEW_ITEMS]. [scale] shrinks gap, corner and edge
+ * with the tiles. [header] draws one date header in the Look's header style.
+ */
+@Composable
+fun LookPreviewTiles(
+    tokens: LookTokens,
+    items: List<MediaItem>,
+    modifier: Modifier = Modifier,
+    scale: Float = 1f,
+    header: Boolean = false,
+) {
+    val c = MaterialTheme.colorScheme
+    val standIns = listOf(c.primaryContainer, c.tertiaryContainer, c.secondaryContainer, c.surfaceContainerHighest)
+    val real = items.size >= PREVIEW_ITEMS
+    val cols = tokens.columns.coerceAtLeast(1)
+    val gap = tokens.gap * scale
+    val edge = tokens.gridEdge * scale
+    val corner = tokens.tileCorner * scale
+    BoxWithConstraints(modifier.clipToBounds().clearAndSetSemantics {}) {
+        val tile: Dp = (maxWidth - edge * 2 - gap * (cols - 1)) / cols
+        Column(Modifier.padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(gap)) {
+            if (header) PreviewHeader(tokens, items.firstOrNull())
+            var index = 0
+            if (tokens.sectionLead) {
+                PreviewTile(items.getOrNull(0).takeIf { real }, standIns[0], tokens, RoundedCornerShape(corner), Modifier.fillMaxWidth().aspectRatio(1.5f))
+                index = 1
+            }
+            while (index < PREVIEW_ITEMS) {
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    for (col in 0 until cols) {
+                        val i = index + col
+                        if (i < PREVIEW_ITEMS) {
+                            PreviewTile(
+                                items.getOrNull(i).takeIf { real }, standIns[i % standIns.size], tokens, RoundedCornerShape(corner),
+                                Modifier.width(tile).aspectRatio(tokens.tileAspect),
+                            )
+                        }
+                    }
+                }
+                index += cols
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewTile(item: MediaItem?, standIn: Color, tokens: LookTokens, shape: Shape, modifier: Modifier) {
+    Box(modifier.clip(shape).background(if (item == null) standIn else MaterialTheme.colorScheme.surfaceContainer)) {
+        if (item != null) {
+            AsyncImage(
+                model = MediaThumb(item.uri, PREVIEW_THUMB_PX),
+                contentDescription = null,
+                contentScale = if (tokens.tileFit) ContentScale.Fit else ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            val badge = when {
+                item.isVideo && tokens.showVideoBadge -> Icons.Filled.PlayArrow
+                item.favorite && tokens.showFavoriteBadge -> Icons.Filled.Favorite
+                else -> null
+            }
+            if (badge != null) {
+                // Black and white over photos are the only literal colours allowed (design 2.1).
+                val pill = tokens.badgeStyle == com.markfoundry.gallery.settings.BadgeStyle.PILL
+                Icon(
+                    badge,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier
+                        .align(if (item.isVideo) Alignment.BottomEnd else Alignment.BottomStart)
+                        .padding(Spacing.xs)
+                        .then(if (pill) Modifier.background(Color.Black.copy(alpha = 0.55f), CircleShape) else Modifier)
+                        .size(Spacing.sm),
+                )
+            }
+        }
+    }
+}
+
+/** "Today" and the date, in the Look's header style (design 3). */
+@Composable
+private fun PreviewHeader(tokens: LookTokens, first: MediaItem?) {
+    val zone = ZoneId.systemDefault()
+    val day = first?.takenMs?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: LocalDate.now(zone)
+    val date = day.format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.getDefault()))
+    val title = if (day == LocalDate.now(zone)) "Today" else date
+    val t = MaterialTheme.typography
+    val c = MaterialTheme.colorScheme
+    when (tokens.headerStyle) {
+        HeaderStyle.STANDARD -> Column(Modifier.padding(top = Spacing.s, bottom = Spacing.xs)) {
+            Text(title, style = t.titleMedium)
+            if (title != date) Text(date, style = t.bodySmall, color = c.onSurfaceVariant)
+        }
+        HeaderStyle.COMPACT -> Row(Modifier.padding(top = Spacing.xs), verticalAlignment = Alignment.Bottom) {
+            Text(date, style = t.labelLarge)
+            Text("  $PREVIEW_ITEMS items", style = t.bodySmall, color = c.onSurfaceVariant)
+        }
+        HeaderStyle.LARGE -> Column(Modifier.padding(top = Spacing.s, bottom = Spacing.xs)) {
+            Text(day.format(DateTimeFormatter.ofPattern("MMMM", Locale.getDefault())), style = t.headlineMedium, maxLines = 1)
+            Text("$PREVIEW_ITEMS photos and videos", style = t.bodyMedium, color = c.onSurfaceVariant)
+        }
+        HeaderStyle.OVERLINE -> Text(
+            date.uppercase(Locale.getDefault()),
+            style = t.overline,
+            color = c.onSurfaceVariant,
+            modifier = Modifier.padding(top = Spacing.s, bottom = Spacing.xs),
+        )
+    }
+}
+
+/**
+ * The App look card on the home screen (design 5.38): four live previews at each Look's tokens, the current one
+ * ringed; a tap applies at once. The title row opens the App look page.
+ */
+@Composable
+fun HomeLookCard(s: AppSettings, items: List<MediaItem>, onApply: (Look) -> Unit, onOpen: () -> Unit, highlight: Boolean) {
+    val c = MaterialTheme.colorScheme
+    RowSurface(GalleryShape.l, highlight = highlight) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClickLabel = "Open App look", onClick = onOpen)
+                .padding(start = Spacing.m, end = Spacing.s, top = Spacing.sm, bottom = Spacing.xs)
+                .semantics(mergeDescendants = true) { heading() },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("App look", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(SettingsIndex.lookName(s), style = MaterialTheme.typography.labelLarge, color = c.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Chevron()
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = Spacing.sm, end = Spacing.sm, bottom = Spacing.sm)
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+        ) {
+            LookPresets.all.forEachIndexed { i, preset ->
+                val selected = s.look == preset.look
+                val tokens = remember(preset) { LookPresets.apply(AppSettings(), preset.look).previewTokens() }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(GalleryShape.m)
+                        .selectable(selected = selected, role = Role.RadioButton) { onApply(preset.look) }
+                        .padding(vertical = Spacing.xs)
+                        .semantics(mergeDescendants = true) { contentDescription = "${preset.title}, ${i + 1} of ${LookPresets.all.size}" },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val shape = RoundedCornerShape(Corners.well)
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(SettingsDimens.lookPreviewHeight)
+                            .clip(shape)
+                            .background(c.surface)
+                            .border(if (selected) SettingsDimens.ring else 1.dp, if (selected) c.primary else c.outlineVariant, shape)
+                            .padding(Spacing.xs),
+                    ) {
+                        LookPreviewTiles(tokens, items, scale = 0.35f)
+                    }
+                    Text(
+                        preset.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) c.onSurface else c.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = Spacing.xs),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The 220 dp live preview at the top of App look: the newest photos with the current, animating tokens. */
+@Composable
+fun LookPreviewCard(s: AppSettings, items: List<MediaItem>) {
+    val tokens = LocalLookTokens.current.copy(columns = s.columnsPortrait)
+    Surface(
+        shape = GalleryShape.l,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(SettingsDimens.previewHeight)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, GalleryShape.l)
+            .semantics { contentDescription = "Preview of the photo grid with these settings" },
+    ) {
+        LookPreviewTiles(tokens, items, header = true, modifier = Modifier.padding(vertical = Spacing.s))
+    }
+}
+
+/** The radio list of Looks with Custom last (design 5.39). Rows are their own segmented group. */
+@Composable
+fun LookChoices(s: AppSettings, onApply: (Look) -> Unit, highlight: Boolean) {
+    val rows = LookPresets.all.map { Triple(it.look, it.title, it.blurb) } + Triple(
+        Look.CUSTOM, "Custom", if (s.look == Look.CUSTOM) "Based on ${LookPresets.of(s.lookBase)?.title ?: "Classic"}" else "Change anything below to make your own",
+    )
+    Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
+        rows.forEachIndexed { i, (look, title, blurb) ->
+            val selected = s.look == look
+            val enabled = look != Look.CUSTOM || selected
+            RowSurface(segmentShape(i, rows.size), highlight = highlight && selected) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .selectable(selected = selected, enabled = enabled, role = Role.RadioButton) { onApply(look) }
+                        .padding(horizontal = Spacing.xs, vertical = Spacing.xs)
+                        .alpha(if (enabled) 1f else DISABLED),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = selected, onClick = null, enabled = enabled, modifier = Modifier.padding(Spacing.sm))
+                    Column(Modifier.weight(1f).padding(end = Spacing.sm)) {
+                        Text(title, style = MaterialTheme.typography.bodyLarge)
+                        Text(blurb, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Under the Looks: in Simple mode an offer to show the fine-tune controls; in Advanced, when the look is Custom, the
+ * tonal "Reset to {preset}" button.
+ */
+@Composable
+fun LookFooter(s: AppSettings, advanced: Boolean, onAdvanced: () -> Unit, onApply: (Look) -> Unit) {
+    if (!advanced) {
+        TextButton(onClick = onAdvanced) {
+            Icon(Icons.Outlined.Tune, contentDescription = null)
+            Text("Fine-tune columns, gap, corners and more", modifier = Modifier.padding(start = Spacing.s))
+        }
+    } else if (s.look == Look.CUSTOM) {
+        val base = LookPresets.of(s.lookBase) ?: LookPresets.of(Look.CLASSIC)!!
+        FilledTonalButton(onClick = { onApply(base.look) }, modifier = Modifier.padding(top = Spacing.s)) { Text("Reset to ${base.title}") }
+    }
+}

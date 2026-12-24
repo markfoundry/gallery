@@ -1,0 +1,135 @@
+package com.markfoundry.gallery.settings
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SettingsIndexTest {
+    private val defaults = AppSettings()
+    private val phone = Env(sdk = 36, systemDark = true, canOpenRoutes = true)
+
+    /** The store runs normalize after every change; the tests do the same. */
+    private fun apply(s: AppSettings, change: (AppSettings) -> AppSettings) = LookPresets.normalize(change(s))
+
+    @Test
+    fun everyEntryWithARowSitsOnExactlyOnePageItsOwn() {
+        val placed = SettingsIndex.layout.flatMap { (page, groups) -> groups.flatMap { g -> g.keys.map { it to page } } }
+        assertEquals("an entry is on two pages or twice on one", placed.size, placed.map { it.first }.toSet().size)
+        for ((key, page) in placed) assertEquals(key, SettingsRegistry.entry(key)!!.page, page)
+        // Everything that can be shown has a place; only the home control and the People and Vault copies do not.
+        val unplaced = SettingsRegistry.entries.map { it.key }.toSet() - placed.map { it.first }.toSet()
+        assertEquals(setOf("settingsAdvanced", "peopleEnabled", "vaultLockAfterSec", "vaultBiometric"), unplaced)
+    }
+
+    @Test
+    fun advancedReachesEverySettingThatHasARowAndSimpleSixteen() {
+        fun shownSettings(advanced: Boolean) = Page.entries
+            .flatMap { SettingsIndex.shown(it, defaults, phone, advanced) }
+            .flatMap { it.entries }
+            .filterIsInstance<Setting<*>>()
+        val all = shownSettings(advanced = true).map { it.key }.toSet()
+        val visible = SettingsRegistry.settings.filter { SettingsRegistry.visible(it, defaults, phone) }.map { it.key }.toSet()
+        assertEquals(visible, all)
+        assertEquals(16, shownSettings(advanced = false).size)
+    }
+
+    @Test
+    fun switchingToSimpleHidesRowsButKeepsTheirValues() {
+        val s = defaults.copy(videoLoop = true)
+        val simple = SettingsIndex.shown(Page.VIEWER, s, phone, advanced = false).flatMap { it.entries }.map { it.key }
+        assertFalse("videoLoop" in simple)
+        assertEquals(listOf("viewerBackground", "swipeDownToClose", "videoAutoplay", "videoMute"), simple)
+        assertTrue(s.videoLoop)
+    }
+
+    @Test
+    fun aSearchResultShowsItsRowEvenInSimpleMode() {
+        val shown = SettingsIndex.shown(Page.VIEWER, defaults, phone, advanced = false, reveal = "videoLoop").flatMap { it.entries }.map { it.key }
+        assertTrue("videoLoop" in shown)
+        assertFalse("videoLoop" in SettingsIndex.shown(Page.VIEWER, defaults, phone, advanced = false).flatMap { it.entries }.map { it.key })
+    }
+
+    @Test
+    fun searchingCornerFindsTileCornersOnAppLook() {
+        val hit = SettingsRegistry.search("corner", defaults, phone).first()
+        assertEquals("tileCornerDp", hit.key)
+        assertEquals("Tile corners", hit.title)
+        assertEquals(Page.LOOK, SettingsIndex.pageOf(hit.key))
+        assertEquals("App look > Tiles", SettingsIndex.breadcrumb(hit.key))
+    }
+
+    @Test
+    fun breadcrumbsNameThePageAndTheGroup() {
+        assertEquals("Viewer > Video", SettingsIndex.breadcrumb("videoLoop"))
+        assertEquals("Viewer", SettingsIndex.breadcrumb("swipeDownToClose"))
+        assertEquals("Grid", SettingsIndex.breadcrumb("grouping"))
+        assertEquals("Privacy > On this phone only", SettingsIndex.breadcrumb("onDevice"))
+        assertEquals("Theme and colour > Colour", SettingsIndex.breadcrumb("accent"))
+    }
+
+    @Test
+    fun aFineTuneEditMakesTheLookCustomAndRemembersTheBase() {
+        val r = SettingsRegistry
+        // Columns count as a zoom level for a pinch, but a Settings control is a deliberate edit.
+        val columns = apply(defaults, SettingsIndex.change(r.columnsPortrait, 5))
+        assertEquals(Look.CUSTOM, columns.look)
+        assertEquals(Look.CLASSIC, columns.lookBase)
+        assertEquals("Custom (based on Classic)", SettingsIndex.lookName(columns))
+        val gap = apply(LookPresets.apply(defaults, Look.MAGAZINE), SettingsIndex.change(r.spacing, 0))
+        assertEquals(Look.CUSTOM, gap.look)
+        assertEquals(Look.MAGAZINE, gap.lookBase)
+        // Back to the preset's value: the look is named again.
+        assertEquals(Look.CLASSIC, apply(columns, SettingsIndex.change(r.columnsPortrait, 4)).look)
+        // Settings outside the look never touch it.
+        assertEquals(Look.CLASSIC, apply(defaults, SettingsIndex.change(r.themeMode, ThemeMode.DARK)).look)
+        assertEquals(Look.CLASSIC, apply(defaults, SettingsIndex.change(r.amoled, true)).look)
+        // A pinch (no Settings control) keeps the look.
+        assertEquals(Look.CLASSIC, LookPresets.normalize(defaults.copy(columnsPortrait = 6)).look)
+    }
+
+    @Test
+    fun resetToDefaultFollowsTheSameRule() {
+        val r = SettingsRegistry
+        val magazine = LookPresets.apply(defaults, Look.MAGAZINE)
+        val reset = apply(magazine, SettingsIndex.resetChange(r.tileCorner))
+        assertEquals(12, reset.tileCornerDp)
+        assertEquals(Look.CUSTOM, reset.look)
+        val look = apply(magazine, SettingsIndex.resetChange(r.look))
+        assertEquals(Look.CLASSIC, look.look)
+        assertEquals(defaults.columnsPortrait, look.columnsPortrait)
+    }
+
+    @Test
+    fun summariesAreBuiltFromValues() {
+        val noWallpaper = defaults.copy(dynamicColor = false)
+        assertEquals("System, Persimmon", SettingsIndex.summary(Page.THEME, noWallpaper, phone))
+        assertEquals("System, Wallpaper colours", SettingsIndex.summary(Page.THEME, defaults, phone))
+        assertEquals("Dark, Blue, pure black", SettingsIndex.summary(Page.THEME, noWallpaper.copy(themeMode = ThemeMode.DARK, accent = 0, amoled = true), phone))
+        // Pure black does nothing in the light theme, so the summary does not claim it.
+        assertEquals("Light, Persimmon", SettingsIndex.summary(Page.THEME, noWallpaper.copy(themeMode = ThemeMode.LIGHT, amoled = true), phone))
+        assertEquals("4 columns, by day", SettingsIndex.summary(Page.GRID, defaults, phone))
+        assertEquals("3 columns, sorted by name, no screenshots", SettingsIndex.summary(Page.GRID, defaults.copy(columnsPortrait = 3, sortKey = SortKey.NAME, hideScreenshots = true), phone))
+        assertEquals("Black background, videos play on open", SettingsIndex.summary(Page.VIEWER, defaults, phone))
+        assertEquals("Theme background", SettingsIndex.summary(Page.VIEWER, defaults.copy(viewerBackground = ViewerBackground.THEME, videoAutoplay = false), phone))
+        assertEquals("Trash first, location removed when sharing", SettingsIndex.summary(Page.DELETE_SHARE, defaults, phone))
+        assertEquals("No internet permission", SettingsIndex.summary(Page.PRIVACY, defaults, phone, offline = true))
+        assertEquals("Has the internet permission", SettingsIndex.summary(Page.PRIVACY, defaults, phone, offline = false))
+        assertEquals("Classic", SettingsIndex.summary(Page.LOOK, defaults, phone))
+    }
+
+    @Test
+    fun theDescendingSwitchNamesWhatItDoes() {
+        assertEquals("Newest first", SettingsIndex.descendingTitle(SortKey.TAKEN))
+        assertEquals("Newest first", SettingsIndex.descendingTitle(SortKey.ADDED))
+        assertEquals("Z to A", SettingsIndex.descendingTitle(SortKey.NAME))
+        assertEquals("Largest first", SettingsIndex.descendingTitle(SortKey.SIZE))
+    }
+
+    @Test
+    fun pageKeysRoundTripForTheSettingsPageRoute() {
+        for (p in Page.entries) assertEquals(p, Page.of(p.key))
+        assertEquals(null, Page.of("nope"))
+        assertEquals(Page.entries.size, Page.entries.map { it.key }.toSet().size)
+    }
+}

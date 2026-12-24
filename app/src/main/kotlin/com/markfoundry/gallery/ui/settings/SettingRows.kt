@@ -1,431 +1,554 @@
 package com.markfoundry.gallery.ui.settings
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material.icons.outlined.Wallpaper
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.Availability
 import com.markfoundry.gallery.settings.ChoiceSetting
 import com.markfoundry.gallery.settings.IntSetting
-import com.markfoundry.gallery.settings.SettingsRegistry
+import com.markfoundry.gallery.settings.Setting
+import com.markfoundry.gallery.settings.SettingsIndex
 import com.markfoundry.gallery.settings.ToggleSetting
-import com.markfoundry.gallery.ui.theme.AccentSeeds
-import com.markfoundry.gallery.ui.theme.accentScheme
-import com.markfoundry.gallery.ui.theme.dynamicColorAvailable
-import com.markfoundry.gallery.ui.theme.isAppDark
+import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.tabular
 import kotlin.math.roundToInt
 
-/** Where a row sits in its group: outer corners are large, inner ones small, like Android's own settings. */
-enum class Position { ONLY, FIRST, MIDDLE, LAST }
+/**
+ * The few one-off sizes of the settings screens (everything else is `Spacing`, `Corners`, `WellSize` or a Look token).
+ * Kept here so DpLiteralLintTest counts them in one place.
+ */
+internal object SettingsDimens {
+    /** The live preview card on App look (design 5.39). */
+    val previewHeight = 220.dp
 
-private val Outer = 20.dp
-private val Inner = 4.dp
+    /** Each Look preview on the home card (design 5.38). */
+    val lookPreviewHeight = 74.dp
 
-@Composable
-fun Segment(position: Position, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val top = if (position == Position.ONLY || position == Position.FIRST) Outer else Inner
-    val bottom = if (position == Position.ONLY || position == Position.LAST) Outer else Inner
-    Surface(
-        shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        content = content,
-    )
+    /** The ring around the selected accent swatch and the selected Look preview (design 5.38, 5.40). */
+    val ring = 3.dp
+
+    /** The sliding thumb of a segmented control, inside its 48 dp track. */
+    val segmentThumb = Spacing.touchTarget - Spacing.s
 }
 
-/** Title with the "changed from default" dot and, in search results, an "Advanced" tag. */
+/** Material's disabled content alpha (design 2.1). */
+internal const val DISABLED = 0.38f
+
+/**
+ * A row's container: a segment of a group (`surfaceContainer`, [shape] from `segmentShape`) that can be tapped and
+ * long-pressed, and that flashes `secondaryContainer` once when [highlight] is set (a search result landing on it).
+ */
 @Composable
-fun TitleLine(title: String, changed: Boolean, advancedTag: Boolean = false) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
-        AnimatedVisibility(changed, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
-            Box(
-                Modifier
-                    .padding(start = 8.dp)
-                    .size(8.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape)
-                    .semantics { contentDescription = "Changed from default" },
-            )
+fun RowSurface(
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    highlight: Boolean = false,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    role: Role? = null,
+    onClickLabel: String? = null,
+    semantics: (SemanticsPropertyReceiver.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    val flash = remember { Animatable(0f) }
+    LaunchedEffect(highlight) {
+        if (highlight) {
+            flash.animateTo(1f, tween(150))
+            flash.animateTo(0f, tween(450))
         }
-        if (advancedTag) {
-            Text(
-                "Advanced",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                modifier = Modifier
-                    .padding(start = 8.dp)
-                    .background(MaterialTheme.colorScheme.tertiaryContainer, CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-        }
+    }
+    val longClick by rememberUpdatedState(onLongClick)
+    val clickable = when {
+        onClick != null -> Modifier.combinedClickable(
+            enabled = enabled,
+            role = role,
+            onClickLabel = onClickLabel,
+            onLongClickLabel = if (onLongClick != null) "Reset to default" else null,
+            onLongClick = onLongClick,
+            onClick = onClick,
+        )
+        // Rows whose controls take the taps (sliders, steppers, segments): long press only, and no ripple on a tap.
+        onLongClick != null -> Modifier
+            .pointerInput(Unit) { detectTapGestures(onLongPress = { longClick?.invoke() }) }
+            .semantics {
+                onLongClick("Reset to default") {
+                    longClick?.invoke()
+                    true
+                }
+            }
+        else -> Modifier
+    }.then(if (semantics != null) Modifier.semantics(mergeDescendants = true, properties = semantics) else Modifier)
+    Surface(shape = shape, color = lerp(c.surfaceContainer, c.secondaryContainer, flash.value), modifier = modifier.fillMaxWidth()) {
+        Column(clickable.heightIn(min = LocalLookTokens.current.listItemMinHeight), content = content)
     }
 }
 
+/** The inside of a standard row: optional icon well, title, supporting text, a trailing part. */
 @Composable
-fun Supporting(text: String, modifier: Modifier = Modifier) {
+fun RowContent(
+    title: String,
+    supporting: String?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = LocalLookTokens.current.listItemMinHeight)
+            .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)
+            .alpha(if (enabled) 1f else DISABLED),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+    ) {
+        if (icon != null) IconWell(icon)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (!supporting.isNullOrEmpty()) {
+                Text(supporting, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+/** The small heading above a group ("Video", "Sharing"). */
+@Composable
+fun GroupLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        style = MaterialTheme.typography.bodyMedium,
+        style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(top = 2.dp),
+        modifier = modifier
+            .padding(start = Spacing.xs, top = Spacing.sm, bottom = Spacing.xs)
+            .semantics { heading() },
     )
 }
 
-/** Appears only when the setting differs from its default. */
+/** The chevron at the end of a row that opens a page. */
 @Composable
-fun ResetButton(visible: Boolean, title: String, onReset: () -> Unit) {
-    AnimatedVisibility(visible, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
-        IconButton(onClick = onReset) {
-            Icon(Icons.Outlined.RestartAlt, contentDescription = "Reset $title to default", tint = MaterialTheme.colorScheme.primary)
+fun Chevron() {
+    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** A row that opens something: page links on home, Open Trash, a system page. "Grid. 4 columns, by day. Button". */
+@Composable
+fun NavRow(
+    title: String,
+    summary: String?,
+    shape: Shape,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    trailingText: String? = null,
+    highlight: Boolean = false,
+    enabled: Boolean = true,
+) {
+    RowSurface(shape, modifier, highlight = highlight, enabled = enabled, onClick = onClick, role = Role.Button) {
+        RowContent(title, summary, enabled = enabled, icon = icon) {
+            if (trailingText != null) {
+                Text(trailingText, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Chevron()
         }
     }
 }
 
-/** Shared by every row: what to show and how to change it. */
+/** Everything a setting row needs from the screen. */
 class RowEnv(
-    val settings: AppSettings,
     val availability: Availability,
-    val advancedTag: Boolean,
-    val onSettings: ((AppSettings) -> AppSettings) -> Unit,
-    val onReset: () -> Unit,
-    val haptic: (HapticFeedbackType) -> Unit,
+    val onChange: ((com.markfoundry.gallery.settings.AppSettings) -> com.markfoundry.gallery.settings.AppSettings) -> Unit,
+    val onReset: (Setting<*>) -> Unit,
+    val highlight: Boolean,
 ) {
-    val enabled get() = availability !is Availability.Disabled
-    fun summary(default: String) = (availability as? Availability.Disabled)?.reason ?: default
+    val enabled: Boolean get() = availability !is Availability.Disabled
+
+    /** The helper line: why it is disabled, else the setting's own summary. */
+    fun supporting(default: String?): String? = (availability as? Availability.Disabled)?.reason ?: default
 }
 
+/** Long press on any setting row: "Reset to default" (design 5.38). */
 @Composable
-fun ToggleRow(setting: ToggleSetting, env: RowEnv) {
-    val checked = setting.get(env.settings)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .toggleable(value = checked, enabled = env.enabled, role = Role.Switch) { on ->
-                env.haptic(if (on) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
-                env.onSettings { setting.set(it, on) }
-            }
-            .heightIn(min = 72.dp)
-            .padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
-            .alpha(if (env.enabled) 1f else 0.5f),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            TitleLine(setting.title, setting.isChanged(env.settings), env.advancedTag)
-            Supporting(env.summary(setting.summary))
-        }
-        ResetButton(setting.isChanged(env.settings), setting.title, env.onReset)
-        Spacer(Modifier.width(8.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            enabled = env.enabled,
-            thumbContent = if (checked) {
-                { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
-            } else {
-                null
+private fun ResetMenu(expanded: Boolean, changed: Boolean, onDismiss: () -> Unit, onReset: () -> Unit) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        DropdownMenuItem(
+            text = { Text(if (changed) "Reset to default" else "Already the default") },
+            leadingIcon = { Icon(Icons.Outlined.RestartAlt, contentDescription = null) },
+            enabled = changed,
+            onClick = {
+                onDismiss()
+                onReset()
             },
         )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** A switch row. [title] overrides the setting's title (the sort order switch names what it does). */
 @Composable
-fun ChoiceRow(setting: ChoiceSetting<*>, env: RowEnv) {
-    val selected = setting.selectedIndex(env.settings)
-    val segmented = setting.options.size <= 3 && setting.options.all { it.label.length <= 10 }
-    fun pick(i: Int) {
-        if (i == selected) return
-        env.haptic(HapticFeedbackType.SegmentTick)
-        env.onSettings { setting.select(it, i) }
+fun ToggleRow(
+    setting: ToggleSetting,
+    s: com.markfoundry.gallery.settings.AppSettings,
+    env: RowEnv,
+    shape: Shape,
+    title: String = setting.title,
+    supporting: String? = setting.summary,
+) {
+    val checked = setting.get(s)
+    val haptics = LocalHaptics.current
+    var menu by remember { mutableStateOf(false) }
+    fun toggle() {
+        haptics.perform(if (checked) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
+        env.onChange(SettingsIndex.change(setting, !checked))
     }
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                TitleLine(setting.title, setting.isChanged(env.settings), env.advancedTag)
-                Supporting(env.summary(setting.summary))
-            }
-            ResetButton(setting.isChanged(env.settings), setting.title, env.onReset)
+    Box {
+        RowSurface(
+            shape,
+            highlight = env.highlight,
+            enabled = env.enabled,
+            onClick = ::toggle,
+            onLongClick = { menu = true },
+            role = Role.Switch,
+            semantics = { toggleableState = ToggleableState(checked) },
+        ) {
+            RowContent(title, env.supporting(supporting), enabled = env.enabled) { SettingSwitch(checked, env.enabled, onChange = null) }
         }
-        Spacer(Modifier.size(12.dp))
-        if (segmented) {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(end = 12.dp)) {
-                setting.options.forEachIndexed { i, option ->
-                    SegmentedButton(
-                        selected = i == selected,
-                        onClick = { pick(i) },
-                        enabled = env.enabled,
-                        shape = SegmentedButtonDefaults.itemShape(i, setting.options.size),
-                        label = { Text(option.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    )
+        ResetMenu(menu, setting.isChanged(s), { menu = false }) { env.onReset(setting) }
+    }
+}
+
+/** Material's switch with the check on its thumb when on. [onChange] null: the row handles the tap. */
+@Composable
+fun SettingSwitch(checked: Boolean, enabled: Boolean, onChange: ((Boolean) -> Unit)?) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onChange,
+        enabled = enabled,
+        thumbContent = if (checked) {
+            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.width(SwitchDefaults.IconSize)) }
+        } else {
+            null
+        },
+    )
+}
+
+/**
+ * A choice: a segmented control under the title, or (for long lists) the current value with a dropdown menu.
+ */
+@Composable
+fun ChoiceRow(
+    setting: ChoiceSetting<*>,
+    s: com.markfoundry.gallery.settings.AppSettings,
+    env: RowEnv,
+    shape: Shape,
+) {
+    val selected = setting.selectedIndex(s)
+    var menu by remember { mutableStateOf(false) }
+    var picker by remember { mutableStateOf(false) }
+    fun pick(i: Int) {
+        if (i != selected) env.onChange(SettingsIndex.change(anyOf(setting), setting.options[i].value))
+    }
+    Box {
+        if (setting.menu) {
+            RowSurface(shape, highlight = env.highlight, enabled = env.enabled, onClick = { picker = true }, onLongClick = { menu = true }, role = Role.DropdownList) {
+                RowContent(setting.title, env.supporting(setting.summary), enabled = env.enabled) {
+                    Text(setting.label(s), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        } else {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                setting.options.forEachIndexed { i, option ->
-                    FilterChip(
-                        selected = i == selected,
-                        onClick = { pick(i) },
-                        enabled = env.enabled,
-                        label = { Text(option.label) },
-                        shape = CircleShape,
-                        leadingIcon = if (i == selected) {
-                            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
-                        } else {
-                            null
+            DropdownMenu(expanded = picker, onDismissRequest = { picker = false }, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                setting.options.forEachIndexed { i, o ->
+                    DropdownMenuItem(
+                        text = { Text(o.label) },
+                        trailingIcon = if (i == selected) ({ Icon(Icons.Filled.Check, contentDescription = "Selected") }) else null,
+                        onClick = {
+                            picker = false
+                            pick(i)
                         },
                     )
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SliderRow(setting: IntSetting, env: RowEnv) {
-    val value = setting.get(env.settings)
-    fun snap(f: Float) = (setting.min + ((f - setting.min) / setting.step).roundToInt() * setting.step).coerceIn(setting.min, setting.max)
-    // Long ranges (days) would draw a tick for every value: slide smoothly and snap instead.
-    val steps = if (setting.steps <= 12) setting.steps else 0
-    val state = remember(setting) { SliderState(value.toFloat(), steps, setting.min.toFloat()..setting.max.toFloat()) }
-    // Follow changes made elsewhere (reset, undo, import, a look), but never fight the finger.
-    LaunchedEffect(value) { if (!state.isDragging && snap(state.value) != value) state.value = value.toFloat() }
-    val draft = snap(state.value)
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp)) {
-        // Value on the title line, summary below at full width: stays readable at large text sizes.
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f).padding(end = 8.dp)) {
-                TitleLine(setting.title, setting.isChanged(env.settings), env.advancedTag)
-            }
-            Text(
-                setting.format(draft),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                maxLines = 1,
-                modifier = Modifier
-                    .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
-            ResetButton(setting.isChanged(env.settings), setting.title, env.onReset)
-        }
-        Supporting(env.summary(setting.summary), Modifier.padding(end = 12.dp))
-        Slider(
-            state = state,
-            onValueChange = { f ->
-                val v = snap(f)
-                val was = snap(state.value)
-                state.value = f
-                if (v != was) {
-                    env.haptic(HapticFeedbackType.SegmentFrequentTick)
-                    if (setting.live) env.onSettings { setting.set(it, v) }
-                }
-            },
-            onValueChangeFinished = {
-                val v = snap(state.value)
-                state.value = v.toFloat()
-                if (v != setting.get(env.settings)) env.onSettings { setting.set(it, v) }
-            },
-            enabled = env.enabled,
-            modifier = Modifier
-                .padding(end = 12.dp)
-                .semantics { stateDescription = setting.format(draft) },
-        )
-        if (setting === SettingsRegistry.textScale && draft != value) {
-            // The app re-lays out when the size is let go; until then this line shows what it will be.
-            val base = MaterialTheme.typography.bodyLarge
-            Text(
-                "Text will look like this.",
-                style = base.copy(fontSize = base.fontSize * (draft.toFloat() / value)),
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
-        }
-    }
-}
-
-/**
- * Accent picker: each swatch shows the colours the theme would get (primary, secondary and tertiary), like the
- * phone's own wallpaper and style page. "Wallpaper" uses dynamic colour; picking an accent turns that off.
- */
-@Composable
-fun AccentRow(setting: IntSetting, env: RowEnv) {
-    val s = env.settings
-    val dark = isAppDark(s)
-    val canDynamic = dynamicColorAvailable()
-    val usingWallpaper = canDynamic && s.dynamicColor
-    val schemes = remember(dark) { AccentSeeds.indices.map { accentScheme(it, dark) } }
-    val context = LocalContext.current
-    val wallpaper = if (canDynamic) remember(dark) { if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context) } else null
-    val changed = setting.isChanged(s)
-    Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 12.dp)) {
-        Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                TitleLine(setting.title, changed, env.advancedTag)
-                Supporting(
-                    when {
-                        usingWallpaper -> "Using your wallpaper's colours. Pick an accent to use it instead."
-                        canDynamic -> "${AccentSeeds[s.accent.coerceIn(0, AccentSeeds.lastIndex)].name}. Wallpaper takes colours from your background."
-                        else -> "${AccentSeeds[s.accent.coerceIn(0, AccentSeeds.lastIndex)].name}. Wallpaper colours need Android 12 or newer."
-                    },
-                )
-            }
-            ResetButton(changed, setting.title, env.onReset)
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (wallpaper != null) {
-                Swatch(
-                    name = "Wallpaper",
-                    primary = wallpaper.primary, secondary = wallpaper.secondaryContainer, tertiary = wallpaper.tertiary,
-                    selected = usingWallpaper,
-                    showWallpaperIcon = true,
-                ) {
-                    env.haptic(HapticFeedbackType.SegmentTick)
-                    env.onSettings { it.copy(dynamicColor = true) }
-                }
-            }
-            AccentSeeds.forEachIndexed { i, seed ->
-                val sc = schemes[i]
-                Swatch(
-                    name = seed.name,
-                    primary = Color(sc.primary), secondary = Color(sc.secondaryContainer), tertiary = Color(sc.tertiary),
-                    selected = !usingWallpaper && s.accent == i,
-                ) {
-                    env.haptic(HapticFeedbackType.SegmentTick)
-                    env.onSettings { it.copy(accent = i, dynamicColor = false) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Swatch(
-    name: String,
-    primary: Color,
-    secondary: Color,
-    tertiary: Color,
-    selected: Boolean,
-    showWallpaperIcon: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val inset by animateDpAsState(if (selected) 6.dp else 0.dp, tween(200), label = "swatch")
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .width(64.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(vertical = 4.dp),
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(56.dp)
-                .border(if (selected) 2.dp else 0.dp, if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent, CircleShape)
-                .padding(inset),
-        ) {
-            Canvas(Modifier.size(56.dp - inset * 2).clip(CircleShape)) {
-                val w = size.width
-                val h = size.height
-                drawRect(primary, size = Size(w, h / 2))
-                drawRect(secondary, topLeft = Offset(0f, h / 2), size = Size(w / 2, h / 2))
-                drawRect(tertiary, topLeft = Offset(w / 2, h / 2), size = Size(w / 2, h / 2))
-            }
-            if (selected || showWallpaperIcon) {
-                Box(
-                    Modifier
-                        .size(24.dp)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        if (selected) Icons.Filled.Check else Icons.Outlined.Wallpaper,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp),
+        } else {
+            RowSurface(shape, highlight = env.highlight, enabled = env.enabled, onLongClick = { menu = true }) {
+                Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)) {
+                    Column(Modifier.alpha(if (env.enabled) 1f else DISABLED)) {
+                        Text(setting.title, style = MaterialTheme.typography.bodyLarge)
+                        env.supporting(setting.summary)?.let {
+                            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    SegmentedChoice(
+                        labels = setting.options.map { it.label },
+                        selected = selected,
+                        onSelect = ::pick,
+                        enabled = env.enabled,
+                        description = setting.title,
+                        modifier = Modifier.padding(top = Spacing.s),
                     )
                 }
             }
         }
-        Text(
-            name,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 4.dp),
-        )
+        ResetMenu(menu, setting.isChanged(s), { menu = false }) { env.onReset(setting) }
+    }
+}
+
+@Suppress("UNCHECKED_CAST")
+private fun anyOf(setting: ChoiceSetting<*>): Setting<Any?> = setting as Setting<Any?>
+
+/** A slider with its value at the end of the title line; the value and unit are read out ("Tile corners, 12 dp"). */
+@Composable
+fun SliderRow(
+    setting: IntSetting,
+    s: com.markfoundry.gallery.settings.AppSettings,
+    env: RowEnv,
+    shape: Shape,
+    below: (@Composable (draft: Int) -> Unit)? = null,
+) {
+    val value = setting.get(s)
+    val haptics = LocalHaptics.current
+    var draft by remember(setting) { mutableFloatStateOf(value.toFloat()) }
+    var dragging by remember { mutableStateOf(false) }
+    // Follow changes made elsewhere (reset, undo, restore, a look), but never fight the finger.
+    LaunchedEffect(value) { if (!dragging) draft = value.toFloat() }
+    val shown = setting.snap(draft)
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        RowSurface(shape, highlight = env.highlight, enabled = env.enabled, onLongClick = { menu = true }) {
+            Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical).alpha(if (env.enabled) 1f else DISABLED)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(setting.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text(setting.format(shown), style = MaterialTheme.typography.labelLarge.tabular, color = MaterialTheme.colorScheme.primary)
+                }
+                env.supporting(setting.summary)?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Slider(
+                    value = draft,
+                    onValueChange = { f ->
+                        dragging = true
+                        val before = setting.snap(draft)
+                        draft = f
+                        val now = setting.snap(f)
+                        if (now != before) {
+                            haptics.perform(HapticFeedbackType.SegmentFrequentTick)
+                            if (setting.live) env.onChange(SettingsIndex.change(setting, now))
+                        }
+                    },
+                    onValueChangeFinished = {
+                        dragging = false
+                        val now = setting.snap(draft)
+                        draft = now.toFloat()
+                        if (now != value) env.onChange(SettingsIndex.change(setting, now))
+                    },
+                    valueRange = setting.min.toFloat()..setting.max.toFloat(),
+                    steps = if (setting.steps <= 16) setting.steps else 0,
+                    enabled = env.enabled,
+                    modifier = Modifier.semantics {
+                        contentDescription = setting.title
+                        stateDescription = spoken(setting, shown)
+                    },
+                )
+                below?.invoke(shown)
+            }
+        }
+        ResetMenu(menu, setting.isChanged(s), { menu = false }) { env.onReset(setting) }
+    }
+}
+
+/** "12 dp", "4 columns", "120 percent": what TalkBack says for a value. */
+internal fun spoken(setting: IntSetting, v: Int): String = when (setting.unit) {
+    "" -> setting.format(v)
+    else -> "$v ${setting.unit}"
+}
+
+/** Minus, the value, plus. One adjustable node for TalkBack (swipe up or down to change it). */
+@Composable
+fun StepperRow(setting: IntSetting, s: com.markfoundry.gallery.settings.AppSettings, env: RowEnv, shape: Shape) {
+    val value = setting.get(s)
+    var menu by remember { mutableStateOf(false) }
+    fun set(v: Int) {
+        val next = v.coerceIn(setting.min, setting.max)
+        if (next != value) env.onChange(SettingsIndex.change(setting, next))
+    }
+    Box {
+        RowSurface(
+            shape,
+            highlight = env.highlight,
+            enabled = env.enabled,
+            onLongClick = { menu = true },
+            semantics = {
+                stateDescription = spoken(setting, value)
+                progressBarRangeInfo = ProgressBarRangeInfo(value.toFloat(), setting.min.toFloat()..setting.max.toFloat(), setting.steps)
+                setProgress { target ->
+                    set(target.roundToInt())
+                    true
+                }
+            },
+        ) {
+            RowContent(setting.title, env.supporting(setting.summary), enabled = env.enabled) {
+                FilledTonalIconButton(onClick = { set(value - setting.step) }, enabled = env.enabled && value > setting.min) {
+                    Icon(Icons.Outlined.Remove, contentDescription = "Fewer")
+                }
+                Text(
+                    "$value",
+                    style = MaterialTheme.typography.titleMedium.tabular,
+                    modifier = Modifier.widthIn(min = Spacing.l),
+                    maxLines = 1,
+                )
+                FilledTonalIconButton(onClick = { set(value + setting.step) }, enabled = env.enabled && value < setting.max) {
+                    Icon(Icons.Outlined.Add, contentDescription = "More")
+                }
+            }
+        }
+        ResetMenu(menu, setting.isChanged(s), { menu = false }) { env.onReset(setting) }
+    }
+}
+
+/**
+ * The segmented control of design 6.4: a `surfaceContainerHigh` track, the selected segment a `surface` thumb with a
+ * 1 dp shadow that slides with the fast spatial spring. Segments share the width; when the labels do not fit (large
+ * text, four options) the control scrolls instead of clipping. Each segment is a 48 dp tall radio button.
+ */
+@Composable
+fun SegmentedChoice(
+    labels: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    description: String? = null,
+) {
+    val c = MaterialTheme.colorScheme
+    val motion = LocalMotion.current
+    val density = LocalDensity.current
+    val bounds = remember(labels.size) { mutableStateListOf<Pair<Int, Int>>().apply { repeat(labels.size) { add(0 to 0) } } }
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(c.surfaceContainerHigh)
+            .alpha(if (enabled) 1f else DISABLED)
+            .padding(horizontal = Spacing.xs),
+    ) {
+        val min = maxWidth / labels.size.coerceAtLeast(1)
+        Box(Modifier.horizontalScroll(rememberScrollState()), contentAlignment = Alignment.CenterStart) {
+            val target = bounds.getOrNull(selected)
+            if (target != null && target.second > 0) {
+                val x by animateIntAsState(target.first, motion.spatialFast(), label = "thumbX")
+                val w by animateIntAsState(target.second, motion.spatialFast(), label = "thumbW")
+                Box(
+                    Modifier
+                        .offset { IntOffset(x, 0) }
+                        .width(with(density) { w.toDp() })
+                        .height(SettingsDimens.segmentThumb)
+                        .shadow(1.dp, CircleShape)
+                        .background(c.surface, CircleShape),
+                )
+            }
+            Row(
+                Modifier
+                    .selectableGroup()
+                    .semantics { if (description != null) contentDescription = description },
+            ) {
+                labels.forEachIndexed { i, label ->
+                    val on = i == selected
+                    val color by animateColorAsState(if (on) c.onSurface else c.onSurfaceVariant, motion.effects(), label = "segment")
+                    Box(
+                        Modifier
+                            .widthIn(min = min)
+                            .height(Spacing.touchTarget)
+                            .onPlaced { bounds[i] = it.positionInParent().x.roundToInt() to it.size.width }
+                            .clip(CircleShape)
+                            .selectable(selected = on, enabled = enabled, role = Role.RadioButton) { onSelect(i) }
+                            .padding(horizontal = Spacing.sm),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1, overflow = TextOverflow.Visible)
+                    }
+                }
+            }
+        }
     }
 }
