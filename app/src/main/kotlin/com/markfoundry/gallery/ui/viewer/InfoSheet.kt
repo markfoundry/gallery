@@ -73,6 +73,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,6 +85,7 @@ import com.markfoundry.gallery.data.Exif
 import com.markfoundry.gallery.data.MediaDetails
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ui.components.formatDuration
+import com.markfoundry.gallery.ui.dates.DateEditText
 import com.markfoundry.gallery.ui.people.PeopleInPhotoRow
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -160,6 +162,7 @@ internal fun InfoSheet(
     modifier: Modifier = Modifier,
     onMoveToVault: (() -> Unit)? = null, // vault3
     onAddToAlbum: (() -> Unit)? = null, // albums3
+    onEditDate: (() -> Unit)? = null, // dates4: "Edit" beside the time opens "Change date and time"
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -248,8 +251,17 @@ internal fun InfoSheet(
             val dateLine = ViewerText.longDate(item.takenMs, zone, locale)
             Column(Modifier.padding(horizontal = Spacing.l - Spacing.xs)) {
                 Text(dateLine ?: "Date unknown", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-                ViewerText.timeAndZone(item.takenMs, zone, locale, is24h)?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val time = ViewerText.timeAndZone(item.takenMs, zone, locale, is24h)
+                if (time != null || onEditDate != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (time != null) Text(time, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // Design 5.10: a separate button; the date is kept by Photos only, never written to the file.
+                        if (onEditDate != null) {
+                            TextButton(onClick = onEditDate, modifier = Modifier.semantics { contentDescription = DateEditText.EDIT_LABEL }) {
+                                Text(DateEditText.EDIT)
+                            }
+                        }
+                    }
                 }
                 ViewerText.dateFallback(item.dateSource)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Spacing.xs))
