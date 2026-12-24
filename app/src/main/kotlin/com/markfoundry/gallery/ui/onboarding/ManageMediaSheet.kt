@@ -1,0 +1,135 @@
+package com.markfoundry.gallery.ui.onboarding
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.R
+import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalThemeFlags
+import com.markfoundry.gallery.ui.theme.Spacing
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** The offer waits this long after the grid is first on screen, so it never covers the first look (design 5.3). */
+private const val OFFER_DELAY_MS = 600L
+
+/** Behind sheets and dialogs (design 6.6). */
+private const val SCRIM_ALPHA = 0.32f
+
+/**
+ * The one-time media-management offer (design 5.3): shows [ManageMediaSheet] 600 ms after [eligible] turns true, which is
+ * `state.offerManageMedia(gridShown)` with a grid on screen. Either answer is final.
+ */
+@Composable
+fun ManageMediaOffer(eligible: Boolean, onAllow: () -> Unit, onNotNow: () -> Unit) {
+    var showing by remember { mutableStateOf(false) }
+    LaunchedEffect(eligible) {
+        if (eligible) {
+            delay(OFFER_DELAY_MS)
+            showing = true
+        } else {
+            showing = false
+        }
+    }
+    if (showing) {
+        ManageMediaSheet(
+            onAllow = {
+                showing = false
+                onAllow()
+            },
+            onNotNow = {
+                showing = false
+                onNotNow()
+            },
+        )
+    }
+}
+
+/**
+ * "Skip the extra confirmations" (design 5.3): what media management does, in plain words, with "Allow" and "Not now".
+ * Swiping it down, tapping the scrim or Back count as "Not now". The buttons close the sheet first, then answer.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ManageMediaSheet(onAllow: () -> Unit, onNotNow: () -> Unit) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val scheme = MaterialTheme.colorScheme
+    val title = remember { FocusRequester() }
+    fun closeThen(answer: () -> Unit) {
+        scope.launch { sheet.hide() }.invokeOnCompletion { answer() }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onNotNow,
+        sheetState = sheet,
+        sheetMaxWidth = BottomSheetDefaults.SheetMaxWidth,
+        shape = GalleryShape.sheet,
+        containerColor = scheme.surfaceContainerLow,
+        scrimColor = scheme.scrim.copy(alpha = SCRIM_ALPHA),
+        // On black a sheet needs an edge (design 2.3).
+        modifier = if (LocalThemeFlags.current.amoled) Modifier.border(1.dp, scheme.outlineVariant, GalleryShape.sheet) else Modifier,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.l).padding(bottom = Spacing.l)) {
+            IconWell(Icons.Outlined.AutoFixHigh)
+            Text(
+                OnboardingCopy.SHEET_TITLE,
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier
+                    .padding(top = Spacing.m)
+                    .semantics { heading() }
+                    .focusRequester(title)
+                    .focusable(),
+            )
+            Text(
+                OnboardingCopy.sheetBody(stringResource(R.string.app_name)),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = Spacing.sm),
+            )
+            Text(
+                OnboardingCopy.SHEET_TRASH,
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = Spacing.sm),
+            )
+            Button(
+                onClick = { closeThen(onAllow) },
+                modifier = Modifier.fillMaxWidth().padding(top = Spacing.l).heightIn(min = Spacing.touchTarget),
+            ) { Text(OnboardingCopy.SHEET_ALLOW) }
+            TextButton(
+                onClick = { closeThen(onNotNow) },
+                modifier = Modifier.fillMaxWidth().padding(top = Spacing.s).heightIn(min = Spacing.touchTarget),
+            ) { Text(OnboardingCopy.SHEET_NOT_NOW) }
+        }
+        // Focus lands on the title (design 5.3).
+        LaunchedEffect(Unit) { title.requestFocus() }
+    }
+}
