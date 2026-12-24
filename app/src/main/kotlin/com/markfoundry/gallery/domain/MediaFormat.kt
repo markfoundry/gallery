@@ -134,7 +134,7 @@ object MediaFormat {
         if (ms <= 0 || source == DateSource.UNKNOWN) return "Date unknown"
         val text = DateTimeFormatter.ofPattern("d MMM yyyy, ${if (is24Hour) "HH:mm" else "h:mm a"}", locale)
             .format(Instant.ofEpochMilli(ms).atZone(zone))
-        return if (source == DateSource.TAKEN) text else "$text · estimated"
+        return if (source == DateSource.TAKEN || source == DateSource.SET) text else "$text · estimated"
     }
 
     /** Long form for the info sheet: "Thursday, 24 December 2026 · 14:05". */
@@ -151,6 +151,7 @@ object MediaFormat {
         DateSource.MODIFIED -> "Estimated from when the file was last changed"
         DateSource.ADDED -> "Estimated from when the file was added"
         DateSource.UNKNOWN -> "No date recorded"
+        DateSource.SET -> "Set in Photos"
     }
 
     /** "JPEG image", "MP4 video", from a MIME type. */

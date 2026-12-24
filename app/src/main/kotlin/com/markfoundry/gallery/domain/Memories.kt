@@ -130,7 +130,7 @@ object Highlights {
             if (long / short > WIDE) s -= 0.5
         }
         if (item.isVideo) s -= 0.3
-        if (item.dateSource == DateSource.TAKEN) s += 0.1
+        if (item.dateSource == DateSource.TAKEN || item.dateSource == DateSource.SET) s += 0.1
         return s
     }
 
@@ -225,8 +225,9 @@ object Memories {
 
     fun isMemorable(item: MediaItem): Boolean = item.takenMs > 0 && !Albums.isScreenshot(item)
 
-    /** A date from the camera or the file name, not from when the file was copied, saved or changed. */
-    fun hasReliableDate(item: MediaItem): Boolean = item.dateSource == DateSource.TAKEN || item.dateSource == DateSource.FILENAME
+    /** A date from the camera, the file name or the user, not from when the file was copied, saved or changed. */
+    fun hasReliableDate(item: MediaItem): Boolean =
+        item.dateSource == DateSource.TAKEN || item.dateSource == DateSource.FILENAME || item.dateSource == DateSource.SET
 
     fun build(
         items: List<MediaItem>,

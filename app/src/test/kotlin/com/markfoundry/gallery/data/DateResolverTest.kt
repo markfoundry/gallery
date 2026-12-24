@@ -106,6 +106,28 @@ class DateResolverTest {
     }
 
     @Test
+    fun aDateSetInPhotosRanksAboveEveryDateTheFileHas() {
+        val set = ms(2019, 7, 14, 18, 42)
+        val exif = ExifDate(ExifState.FOUND, LocalDateTime.of(2018, 1, 1, 9, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli())
+        val r = DateResolver.resolve(ms(2024, 1, 15), DateResolver.nameDate("IMG_20200101_000000.jpg"), exif, ms(2023, 5, 1) / 1000, 1, now, zone, set)
+        assertEquals(ResolvedDate(set, DateSource.SET), r)
+        assertEquals(ResolvedDate(set, DateSource.SET), DateResolver.resolve(0, "x.jpg", 0, 0, now, zone, set))
+        assertEquals("no date set: the file's own order", DateSource.TAKEN, DateResolver.resolve(ms(2024, 1, 15), "x.jpg", 0, 0, now, zone, null).source)
+    }
+
+    @Test
+    fun aDateSetInPhotosMayBeOlderThanTheCameraFloorButNotBefore1970OrInTheFuture() {
+        // A scanned print from 1975: the 1990 floor is for camera clocks, not for a date the user chose.
+        val scanned = ms(1975, 6, 1, 12)
+        assertEquals(ResolvedDate(scanned, DateSource.SET), DateResolver.resolve(0, "scan.jpg", 0, 0, now, zone, scanned))
+        // Before 1970 every screen reads the date as missing, and next year is a mistake: the file's date stays.
+        val taken = ms(2024, 1, 15)
+        assertEquals(DateSource.TAKEN, DateResolver.resolve(taken, "x.jpg", 0, 0, now, zone, -1_000L).source)
+        assertEquals(DateSource.TAKEN, DateResolver.resolve(taken, "x.jpg", 0, 0, now, zone, now + 2 * 86_400_000L).source)
+        assertTrue(DateResolver.settable(now + 3_600_000L, now))
+    }
+
+    @Test
     fun nothingUsableIsUnknown() {
         assertEquals(ResolvedDate(0, DateSource.UNKNOWN), resolve())
         // Epoch zero from a broken file and a clock set to the future are both rejected.
