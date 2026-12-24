@@ -22,8 +22,6 @@ import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -145,12 +143,12 @@ fun CollectionScreen(
         when {
             base.isEmpty() -> {
                 val (icon, title, body) = emptyCopy(kind)
-                EmptyState(icon, title, Modifier.padding(padding), body = body)
+                EmptyState(icon, title, Modifier.padding(padding).appear(), body = body)
             }
             shown.isEmpty() -> EmptyState(
                 Icons.Outlined.FilterAltOff,
                 "Nothing here",
-                Modifier.padding(padding),
+                Modifier.padding(padding).appear(),
                 body = "No ${chip.label.lowercase()} in ${kind.title}.",
                 actionLabel = "Show all",
                 onAction = { chipName = CollectionChip.ALL.name },
@@ -159,6 +157,8 @@ fun CollectionScreen(
                 items = shown,
                 settings = gridSettings,
                 onOpen = { onOpen(shown, it) },
+                // A new chip brings its photos in with a fade instead of a cut.
+                modifier = Modifier.fadeInOnChange(chip),
                 selection = selection,
                 state = grid,
                 contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = barClearance() + Spacing.m),
@@ -192,14 +192,7 @@ private fun ChipRow(chips: List<CollectionChip>, selected: CollectionChip, onPic
         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
         chips.forEachIndexed { i, c ->
-            val on = c == selected
-            FilterChip(
-                selected = on,
-                onClick = { onPick(c) },
-                label = { Text(c.label) },
-                leadingIcon = if (on) ({ Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }) else null,
-                modifier = Modifier.semantics { stateDescription = "${i + 1} of ${chips.size}" },
-            )
+            CheckChip(c == selected, onClick = { onPick(c) }, label = c.label, modifier = Modifier.semantics { stateDescription = "${i + 1} of ${chips.size}" })
         }
     }
 }

@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.albums
 
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -76,6 +77,7 @@ import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.toLookTokens
@@ -170,6 +172,7 @@ fun AlbumDetailScreen(
         onBack()
     }
 
+    val motion = LocalMotion.current
     CompositionLocalProvider(LocalLookTokens provides tokens) {
         Scaffold(
             modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
@@ -177,9 +180,10 @@ fun AlbumDetailScreen(
             snackbarHost = { SnackbarHost(snackbar, Modifier.aboveBar()) },
             topBar = {
                 BarOrSelection(selection, shown) {
+                    AnimatedContent(searching, transitionSpec = { motion.fadeThrough() }, label = "albumBar") { inSearch ->
                     when {
                         album == null -> PushedTopBar("", onBack, scroll)
-                        searching -> AlbumSearchBar(prefs.nameOf(album), query, scroll, onClose = {
+                        inSearch -> AlbumSearchBar(prefs.nameOf(album), query, scroll, onClose = {
                             query.clearText()
                             searching = false
                         })
@@ -211,16 +215,17 @@ fun AlbumDetailScreen(
                             },
                         )
                     }
+                    }
                 }
             },
         ) { padding ->
             val pad = PaddingValues(top = padding.calculateTopPadding(), bottom = barClearance() + Spacing.m)
             when {
-                album == null && seen -> EmptyState(Icons.Outlined.FolderOpen, "This album is empty", Modifier.padding(padding))
+                album == null && seen -> EmptyState(Icons.Outlined.FolderOpen, "This album is empty", Modifier.padding(padding).appear())
                 album == null -> EmptyState(
                     Icons.Outlined.FolderOff,
                     "This folder is not available",
-                    Modifier.padding(padding),
+                    Modifier.padding(padding).appear(),
                     body = "Its storage may have been removed.",
                     actionLabel = "Back",
                     onAction = onBack,
@@ -228,14 +233,16 @@ fun AlbumDetailScreen(
                 shown.isEmpty() && text.isNotBlank() -> EmptyState(
                     Icons.Outlined.SearchOff,
                     "No results for “${text.trim()}”",
-                    Modifier.padding(padding),
+                    Modifier.padding(padding).appear(),
                     body = "Search looks at file names and dates in this album.",
                 )
-                shown.isEmpty() -> EmptyState(Icons.Outlined.FolderOpen, "This album is empty", Modifier.padding(padding))
+                shown.isEmpty() -> EmptyState(Icons.Outlined.FolderOpen, "This album is empty", Modifier.padding(padding).appear())
                 else -> MediaGrid(
                     items = shown,
                     settings = gridSettings,
                     onOpen = { onOpen(shown, it) },
+                    // A new sort, grouping or look arrives with a fade instead of a cut.
+                    modifier = Modifier.fadeInOnChange(view),
                     selection = selection,
                     state = grid,
                     contentPadding = pad,

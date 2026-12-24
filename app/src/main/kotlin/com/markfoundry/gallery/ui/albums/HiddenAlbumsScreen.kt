@@ -65,7 +65,7 @@ fun HiddenAlbumsScreen(vm: LibraryViewModel, onOpenAlbum: (key: String) -> Unit,
         topBar = { PushedTopBar("Hidden albums", onBack, scroll) },
     ) { padding ->
         if (hidden.isEmpty()) {
-            EmptyState(Icons.Outlined.VisibilityOff, "No hidden albums", Modifier.padding(padding), body = HIDDEN_ALBUMS_EXPLANATION)
+            EmptyState(Icons.Outlined.VisibilityOff, "No hidden albums", Modifier.padding(padding).appear(), body = HIDDEN_ALBUMS_EXPLANATION)
             return@Scaffold
         }
         LazyColumn(
@@ -108,7 +108,7 @@ fun HiddenAlbumsScreen(vm: LibraryViewModel, onOpenAlbum: (key: String) -> Unit,
                             modifier = Modifier.semantics { contentDescription = "Unhide $name" },
                         ) { Text("Unhide") }
                     },
-                    modifier = Modifier.animateItem(),
+                    modifier = itemMotion(),
                 )
             }
         }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -54,7 +55,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,6 +83,7 @@ import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.SelectionToolbar
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.GalleryShape
@@ -137,7 +138,8 @@ internal fun TrashScreen(
     fun afterLeaving(items: List<MediaItem>, then: suspend () -> Unit) {
         val ids = items.mapTo(HashSet()) { it.id }
         scope.launch {
-            withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { snapshotFlow { vm.trashed.value }.first { list -> list.none { it.id in ids } } } ?: return@launch
+            // trashed is a StateFlow (not Compose state), so wait on the flow itself.
+            withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { vm.trashed.first { list -> list.none { it.id in ids } } } ?: return@launch
             then()
         }
     }
@@ -191,7 +193,7 @@ internal fun TrashScreen(
             EmptyState(
                 Icons.Outlined.DeleteOutline,
                 "Trash is empty",
-                Modifier.padding(padding),
+                Modifier.padding(padding).appear(),
                 body = "Deleted photos and videos wait here for ${Trash.RETENTION_DAYS} days.",
             )
             return@Scaffold
@@ -233,7 +235,7 @@ internal fun TrashScreen(
                         if (!selecting) haptics.perform(HapticFeedbackType.LongPress)
                         selection.toggle(item.id)
                     },
-                    modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = LocalMotion.current.effects(), placementSpec = LocalMotion.current.spatial()),
+                    modifier = itemMotion(),
                 )
             }
         }
@@ -330,10 +332,12 @@ private fun TrashTile(
     val shape = RoundedCornerShape(corner)
     val label = Trash.label(daysLeft)
     val urgent = Trash.urgent(daysLeft)
+    val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
             .aspectRatio(1f)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select")
+            .pressScale(interaction)
+            .combinedClickable(interaction, indication = null, onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select")
             .semantics {
                 contentDescription = description
                 if (selecting) this.selected = selected
@@ -387,7 +391,8 @@ private fun CheckMark(selected: Boolean, modifier: Modifier = Modifier) {
             Icons.Filled.CheckCircle,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = modifier.size(OrganizeSizes.checkSize).background(MaterialTheme.colorScheme.onPrimary, CircleShape),
+            // Pops in from half size each time the tile is chosen (design 7.5).
+            modifier = modifier.appear(CHECK_FROM_SCALE, small = true).size(OrganizeSizes.checkSize).background(MaterialTheme.colorScheme.onPrimary, CircleShape),
         )
     } else {
         Box(

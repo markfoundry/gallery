@@ -1,10 +1,17 @@
 package com.markfoundry.gallery.ui.albums
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,9 +22,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.grid.LazyGridItemScope
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -25,9 +37,11 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -38,6 +52,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +74,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.actions.MediaActions
@@ -74,8 +91,10 @@ import com.markfoundry.gallery.ui.components.SelectionState
 import com.markfoundry.gallery.ui.components.SelectionToolbar
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import com.markfoundry.gallery.vault.VaultState
@@ -248,7 +267,8 @@ fun SelectionTopBar(selection: SelectionState, items: List<MediaItem>, modifier:
 @Composable
 fun BarOrSelection(selection: SelectionState, items: List<MediaItem>, bar: @Composable () -> Unit) {
     val selecting by remember(selection) { derivedStateOf { selection.active } }
-    AnimatedContent(selecting, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "selectionBar") { on ->
+    val motion = LocalMotion.current
+    AnimatedContent(selecting, transitionSpec = { motion.fadeThrough() }, label = "selectionBar") { on ->
         if (on) SelectionTopBar(selection, items) else bar()
     }
 }
@@ -395,4 +415,115 @@ fun rememberVaultSetUp(): Boolean? {
         vault.state.collect { value = it != VaultState.NotSetUp }
     }
     return setUp
+}
+
+/** One part of a screen swapped for another: the old fades out as the new fades in (design 7, `effects`). */
+fun MotionTokens.fadeThrough(): ContentTransform = fadeIn(effects()) togetherWith fadeOut(effects())
+
+/** Scale an empty state or a newly shown part starts from as it appears. */
+internal const val APPEAR_SCALE = 0.96f
+
+/** Check marks pop in from half size (design 7.5). */
+internal const val CHECK_FROM_SCALE = 0.5f
+
+/**
+ * Fades in and settles from [fromScale] when it first shows (empty states, a check mark, a section that was not
+ * there): `effects` for the fade, `spatial` (or `spatialFast` for small parts) for the scale. Reduced motion keeps
+ * only a short fade. Reads its values in the layer, so nothing recomposes per frame.
+ */
+@Composable
+fun Modifier.appear(fromScale: Float = APPEAR_SCALE, small: Boolean = false): Modifier {
+    val motion = LocalMotion.current
+    val alpha = remember { Animatable(0f) }
+    val scale = remember { Animatable(if (motion.reduced) 1f else fromScale) }
+    LaunchedEffect(Unit) {
+        launch { alpha.animateTo(1f, motion.effects()) }
+        scale.animateTo(1f, if (small) motion.spatialFast() else motion.spatial())
+    }
+    return graphicsLayer {
+        this.alpha = alpha.value
+        scaleX = scale.value
+        scaleY = scale.value
+    }
+}
+
+/**
+ * Fades the content in again each time [key] changes after the first show: a grid whose items were swapped (a chip,
+ * a new query) arrives instead of cutting. Cancelled and restarted by the next change; never blocks input.
+ */
+@Composable
+fun Modifier.fadeInOnChange(key: Any?): Modifier {
+    val motion = LocalMotion.current
+    val alpha = remember { Animatable(1f) }
+    val first = remember { key }
+    var changed by remember { mutableStateOf(false) }
+    LaunchedEffect(key) {
+        if (!changed && key == first) return@LaunchedEffect
+        changed = true
+        alpha.snapTo(0f)
+        alpha.animateTo(1f, motion.effects())
+    }
+    return graphicsLayer { this.alpha = alpha.value }
+}
+
+/** Insert, remove and reorder motion for a lazy grid item (design 7.8): fade with `effects`, move with `spatial`. */
+@Composable
+fun LazyGridItemScope.itemMotion(): Modifier {
+    val motion = LocalMotion.current
+    return Modifier.animateItem(motion.effects(), motion.spatial(IntOffset.VisibilityThreshold), motion.effects())
+}
+
+/** The same for a lazy row or column item. */
+@Composable
+fun LazyItemScope.itemMotion(): Modifier {
+    val motion = LocalMotion.current
+    return Modifier.animateItem(motion.effects(), motion.spatial(IntOffset.VisibilityThreshold), motion.effects())
+}
+
+/**
+ * A filter chip with a check while selected (design 5.19, 5.21, 5.22): the width eases as the check comes and goes,
+ * and the check pops in.
+ */
+@Composable
+fun CheckChip(selected: Boolean, onClick: () -> Unit, label: String, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = if (selected) {
+            { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize).appear(CHECK_FROM_SCALE, small = true)) }
+        } else {
+            null
+        },
+        shape = GalleryShape.m,
+        modifier = modifier.animateContentSize(motion.spatialFast(IntSize.VisibilityThreshold)),
+    )
+}
+
+/** Counters roll up when the number grows and down when it shrinks (design 7.8). */
+internal fun rollsUp(from: Int, to: Int): Boolean = to > from
+
+/**
+ * A number that rolls when it changes (design 7.8: slide half a line plus a fade, `effects`); a plain fade under
+ * reduced motion. [content] draws the text for a count.
+ */
+@Composable
+fun RollingCount(count: Int, modifier: Modifier = Modifier, content: @Composable (Int) -> Unit) {
+    val motion = LocalMotion.current
+    AnimatedContent(
+        targetState = count,
+        transitionSpec = {
+            if (motion.reduced) {
+                motion.fadeThrough()
+            } else {
+                val up = rollsUp(initialState, targetState)
+                (slideInVertically(motion.spatialFast()) { if (up) it / 2 else -it / 2 } + fadeIn(motion.effects()))
+                    .togetherWith(slideOutVertically(motion.spatialFast()) { if (up) -it / 2 else it / 2 } + fadeOut(motion.effects()))
+                    .using(SizeTransform(clip = false))
+            }
+        },
+        modifier = modifier,
+        label = "rollingCount",
+    ) { content(it) }
 }

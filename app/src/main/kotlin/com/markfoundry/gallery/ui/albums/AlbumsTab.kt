@@ -1,5 +1,9 @@
 package com.markfoundry.gallery.ui.albums
 
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -103,6 +107,7 @@ import com.markfoundry.gallery.ui.components.rememberTrashUndo
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.launch
@@ -242,13 +247,13 @@ fun AlbumsTab(
                 AlbumsHeader(prefs.sort, showSort = arranged.visible.size > 1) { sort -> store.update { it.copy(sort = sort) } }
             }
             when {
-                loading -> items(tokens.albumColumns * 2, key = { "placeholder-$it" }, contentType = { "placeholder" }) { AlbumPlaceholder() }
+                loading -> items(tokens.albumColumns * 2, key = { "placeholder-$it" }, contentType = { "placeholder" }) { AlbumPlaceholder(itemMotion()) }
                 arranged.visible.isEmpty() -> fullSpan("albums-empty") {
                     EmptyState(
                         Icons.Outlined.Folder,
                         if (albums.isEmpty()) "No albums yet" else "All albums are hidden",
                         body = if (albums.isEmpty()) "Folders with photos or videos appear here." else "Hidden albums stay on this phone. Open them from the list below.",
-                        modifier = Modifier.heightIn(max = OrganizeSizes.emptyInList),
+                        modifier = Modifier.heightIn(max = OrganizeSizes.emptyInList).appear(),
                     )
                 }
                 else -> items(arranged.visible, key = { it.key }, contentType = { "album" }) { album ->
@@ -261,7 +266,7 @@ fun AlbumsTab(
                             haptics.perform(HapticFeedbackType.LongPress)
                             sheetKey = album.key
                         },
-                        modifier = Modifier.animateItem(),
+                        modifier = itemMotion(),
                     )
                 }
             }
@@ -300,7 +305,7 @@ fun AlbumsTab(
 }
 
 private fun LazyGridScope.fullSpan(key: String, content: @Composable () -> Unit) =
-    item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { content() }
+    item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { Box(itemMotion()) { content() } }
 
 /** A section the eye sees but TalkBack should still announce: "Collections", "Tools" (design 5.16). */
 private fun Modifier.hiddenHeading(name: String) = semantics { heading(); contentDescription = name }
@@ -315,7 +320,7 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
             horizontalArrangement = Arrangement.spacedBy(Spacing.s),
         ) {
             items(cards, key = { it.key }) { card ->
-                val size = Modifier.size(OrganizeSizes.collectionCard).animateItem()
+                val size = itemMotion().size(OrganizeSizes.collectionCard)
                 when (card) {
                     is RowCard.Memories -> CoverCard("Memories", MediaThumb(card.cover.uri, px), onClick = { onOpen(card) }, modifier = size)
                     is RowCard.Collection -> {
@@ -434,18 +439,26 @@ private fun AlbumsHeader(sort: AlbumSort, showSort: Boolean, onSort: (AlbumSort)
 @Composable
 private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
     val corner = LocalLookTokens.current.albumCorner
+    val motion = LocalMotion.current
     val interaction = remember { MutableInteractionSource() }
     val px = thumbPx(OrganizeSizes.albumThumb)
     Column(
         modifier
             .pressScale(interaction)
-            .clip(RoundedCornerShape(corner))
+            // The cover's corner on top only: a large album corner would clip the count under the name.
+            .clip(RoundedCornerShape(topStart = corner, topEnd = corner, bottomStart = Corners.s, bottomEnd = Corners.s))
             .combinedClickable(interaction, ripple(), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Album options")
             .semantics(mergeDescendants = true) { contentDescription = Albums.describe(name, album.count, pinned) },
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainer)) {
             AsyncImage(model = MediaThumb(album.cover.uri, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            if (pinned) Pill("Pinned", Modifier.align(Alignment.TopStart).padding(Spacing.s))
+            // The plain overload: this Box sits in a Column, whose scoped AnimatedVisibility would otherwise win.
+            androidx.compose.animation.AnimatedVisibility(
+                visible = pinned,
+                modifier = Modifier.align(Alignment.TopStart).padding(Spacing.s),
+                enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = PILL_FROM_SCALE),
+                exit = fadeOut(motion.effects()) + scaleOut(motion.spatialFast(), targetScale = PILL_FROM_SCALE),
+            ) { Pill("Pinned") }
         }
         Text(
             name,
@@ -464,10 +477,13 @@ private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () 
     }
 }
 
+/** Pills pop in from this scale (design 7: small parts with `spatialFast`). */
+private const val PILL_FROM_SCALE = 0.6f
+
 @Composable
-private fun AlbumPlaceholder() {
+private fun AlbumPlaceholder(modifier: Modifier = Modifier) {
     val corner = LocalLookTokens.current.albumCorner
-    Column {
+    Column(modifier) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainer))
         Box(Modifier.padding(top = Spacing.s).fillMaxWidth(0.6f).height(Spacing.sm).clip(GalleryShape.full).background(MaterialTheme.colorScheme.surfaceContainer))
     }

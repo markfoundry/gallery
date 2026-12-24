@@ -9,6 +9,7 @@ import com.markfoundry.gallery.settings.LookPresets
 import com.markfoundry.gallery.settings.SortKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AlbumScreenLogicTest {
@@ -41,5 +42,12 @@ class AlbumScreenLogicTest {
         assertEquals(SortKey.ADDED to Granularity.DAY, collectionLayout(CollectionKind.RECENT))
         assertEquals(SortKey.TAKEN to Granularity.MONTH, collectionLayout(CollectionKind.SCREENSHOTS))
         assertEquals(SortKey.TAKEN to null, collectionLayout(CollectionKind.FAVORITES))
+    }
+
+    @Test
+    fun countersRollUpOnlyWhenTheyGrow() {
+        assertTrue(rollsUp(4, 214))
+        assertFalse(rollsUp(214, 4))
+        assertFalse(rollsUp(7, 7))
     }
 }
