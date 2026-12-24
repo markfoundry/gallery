@@ -3,6 +3,7 @@ package com.markfoundry.gallery.data
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DateResolverTest {
@@ -58,6 +59,50 @@ class DateResolverTest {
         val added = ms(2023, 6, 1) / 1000
         assertEquals(ResolvedDate(modified * 1000, DateSource.MODIFIED), resolve(modified = modified, added = added))
         assertEquals(ResolvedDate(added * 1000, DateSource.ADDED), resolve(added = added))
+    }
+
+    @Test
+    fun aNameParsedOnceResolvesLikeTheNameItself() {
+        val names = listOf(
+            "IMG_20240115_123456.jpg", "PXL_20240115_123456789.jpg", "Screenshot_2024-01-15-12-34-56.png",
+            "IMG-20240115-WA0001.jpg", "1705312345678.jpg", "IMG_20241315_123456.jpg", "IMG_20240230_101010.jpg",
+            "IMG_20990101_000000.jpg", "holiday.jpg", "DSC01234.JPG", "",
+        )
+        val london = ZoneId.of("Europe/London")
+        for (name in names) for (z in listOf(zone, london)) {
+            assertEquals(name, DateResolver.resolve(0, name, 1_700_000_000L, 0, now, z), DateResolver.resolve(0, DateResolver.nameDate(name), null, 1_700_000_000L, 0, now, z))
+            assertEquals(name, DateResolver.fromName(name, z), DateResolver.nameDate(name)?.at(z))
+        }
+    }
+
+    @Test
+    fun anExifDateComesAfterTheNameAndBeforeTheFileTime() {
+        val exif = ExifDate(ExifState.FOUND, LocalDateTime.of(2019, 7, 14, 18, 42).toInstant(java.time.ZoneOffset.UTC).toEpochMilli())
+        val modified = ms(2026, 12, 1) / 1000
+        val fromExif = DateResolver.resolve(0, null, exif, modified, 0, now, zone)
+        assertEquals(ResolvedDate(ms(2019, 7, 14, 18, 42), DateSource.TAKEN), fromExif)
+        val named = DateResolver.nameDate("IMG_20240115_123456.jpg")
+        assertEquals(DateSource.FILENAME, DateResolver.resolve(0, named, exif, modified, 0, now, zone).source)
+        assertEquals(DateSource.MODIFIED, DateResolver.resolve(0, null, ExifDate.NONE, modified, 0, now, zone).source)
+        // A camera clock set to 1980 is no better than the file time.
+        val ancient = ExifDate(ExifState.FOUND, LocalDateTime.of(1980, 1, 1, 0, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli())
+        assertEquals(DateSource.MODIFIED, DateResolver.resolve(0, null, ancient, modified, 0, now, zone).source)
+    }
+
+    @Test
+    fun exifDatesParse() {
+        val wall = LocalDateTime.of(2019, 7, 14, 18, 42, 5).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+        assertEquals(ExifDate(ExifState.FOUND, wall), ExifDates.parse("2019:07:14 18:42:05", null, null))
+        assertEquals(ExifDate(ExifState.FOUND, wall + 120, 330), ExifDates.parse("2019:07:14 18:42:05", "+05:30", "12"))
+        assertEquals(ExifDate(ExifState.FOUND, wall, -480), ExifDates.parse("2019-07-14T18:42:05", "-0800", ""))
+        assertEquals(ExifDate.NONE, ExifDates.parse("0000:00:00 00:00:00", null, null))
+        assertEquals(ExifDate.NONE, ExifDates.parse("    :  :     :  :  ", null, null))
+        assertEquals(ExifDate.NONE, ExifDates.parse("2019:02:30 10:00:00", null, null))
+        assertEquals(ExifDate.NONE, ExifDates.parse(null, "+01:00", null))
+        assertEquals(null, ExifDates.offsetMinutes("   :  "))
+        assertEquals(null, ExifDates.offsetMinutes("+25:00"))
+        assertTrue(ExifDates.canHold("image/jpeg") && ExifDates.canHold("image/heic") && ExifDates.canHold("image/x-sony-arw"))
+        assertTrue(!ExifDates.canHold("image/gif") && !ExifDates.canHold("video/mp4") && !ExifDates.canHold("image/bmp"))
     }
 
     @Test
