@@ -32,6 +32,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -40,6 +41,7 @@ import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalThemeFlags
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.delay
@@ -48,8 +50,12 @@ import kotlinx.coroutines.launch
 /** The offer waits this long after the grid is first on screen, so it never covers the first look (design 5.3). */
 private const val OFFER_DELAY_MS = 600L
 
-/** Behind sheets and dialogs (design 6.6). */
-private const val SCRIM_ALPHA = 0.32f
+/** The sheet's content follows it up: well, title, text, buttons, 20 ms apart (design 7.6 and 7.7). */
+internal object SheetMotion {
+    const val BASE_MS = 80L
+    const val STEP_MS = 20L
+    const val ITEMS = 4
+}
 
 /**
  * The one-time media-management offer (design 5.3): shows [ManageMediaSheet] 600 ms after [eligible] turns true, which is
@@ -83,6 +89,7 @@ fun ManageMediaOffer(eligible: Boolean, onAllow: () -> Unit, onNotNow: () -> Uni
 /**
  * "Skip the extra confirmations" (design 5.3): what media management does, in plain words, with "Allow" and "Not now".
  * Swiping it down, tapping the scrim or Back count as "Not now". The buttons close the sheet first, then answer.
+ * Material's sheet gives the 32% scrim and the 640 dp width cap (design 6.6); its content rises in after it, briefly.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,17 +97,20 @@ fun ManageMediaSheet(onAllow: () -> Unit, onNotNow: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
+    val motion = LocalMotion.current
     val title = remember { FocusRequester() }
+    // Reduced motion: the content is simply there with the sheet (design 7.10).
+    val content = rememberEntrance(SheetMotion.ITEMS, SheetMotion.BASE_MS, SheetMotion.STEP_MS, motion.effects(), play = !motion.reduced)
+    val rise = with(LocalDensity.current) { Spacing.s.toPx() }
+    fun Modifier.part(i: Int) = entering({ content[i].value }, rise)
     fun closeThen(answer: () -> Unit) {
         scope.launch { sheet.hide() }.invokeOnCompletion { answer() }
     }
     ModalBottomSheet(
         onDismissRequest = onNotNow,
         sheetState = sheet,
-        sheetMaxWidth = BottomSheetDefaults.SheetMaxWidth,
         shape = GalleryShape.sheet,
         containerColor = scheme.surfaceContainerLow,
-        scrimColor = scheme.scrim.copy(alpha = SCRIM_ALPHA),
         // The handle's slot is the sheet's top edge; on black that edge gets a 1 dp line (design 2.3).
         dragHandle = {
             val edge = if (LocalThemeFlags.current.amoled) Modifier.topEdge(scheme.outlineVariant) else Modifier
@@ -108,36 +118,41 @@ fun ManageMediaSheet(onAllow: () -> Unit, onNotNow: () -> Unit) {
         },
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.l).padding(bottom = Spacing.l)) {
-            IconWell(Icons.Outlined.AutoFixHigh)
+            IconWell(Icons.Outlined.AutoFixHigh, Modifier.part(0))
             Text(
                 OnboardingCopy.SHEET_TITLE,
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier
                     .padding(top = Spacing.m)
+                    .part(1)
                     .semantics { heading() }
                     .focusRequester(title)
                     .focusable(),
             )
-            Text(
-                OnboardingCopy.sheetBody(stringResource(R.string.app_name)),
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = Spacing.sm),
-            )
-            Text(
-                OnboardingCopy.SHEET_TRASH,
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = Spacing.sm),
-            )
-            Button(
-                onClick = { closeThen(onAllow) },
-                modifier = Modifier.fillMaxWidth().padding(top = Spacing.l).heightIn(min = Spacing.touchTarget),
-            ) { Text(OnboardingCopy.SHEET_ALLOW) }
-            TextButton(
-                onClick = { closeThen(onNotNow) },
-                modifier = Modifier.fillMaxWidth().padding(top = Spacing.s).heightIn(min = Spacing.touchTarget),
-            ) { Text(OnboardingCopy.SHEET_NOT_NOW) }
+            Column(Modifier.part(2)) {
+                Text(
+                    OnboardingCopy.sheetBody(stringResource(R.string.app_name)),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = Spacing.sm),
+                )
+                Text(
+                    OnboardingCopy.SHEET_TRASH,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = Spacing.sm),
+                )
+            }
+            Column(Modifier.part(3)) {
+                Button(
+                    onClick = { closeThen(onAllow) },
+                    modifier = Modifier.fillMaxWidth().padding(top = Spacing.l).heightIn(min = Spacing.touchTarget),
+                ) { Text(OnboardingCopy.SHEET_ALLOW) }
+                TextButton(
+                    onClick = { closeThen(onNotNow) },
+                    modifier = Modifier.fillMaxWidth().padding(top = Spacing.s).heightIn(min = Spacing.touchTarget),
+                ) { Text(OnboardingCopy.SHEET_NOT_NOW) }
+            }
         }
         // Focus lands on the title (design 5.3).
         LaunchedEffect(Unit) { title.requestFocus() }

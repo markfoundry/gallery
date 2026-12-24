@@ -1,7 +1,12 @@
 package com.markfoundry.gallery.ui.onboarding
 
 import android.os.Build
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -25,7 +30,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,18 +48,23 @@ import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private val factIcons = listOf(Icons.Outlined.WifiOff, Icons.Outlined.Delete, Icons.Outlined.Palette)
 
-/** Cards enter 40 ms apart; the text fades in 150 ms after they start (design 5.1). */
-private const val CARD_STAGGER_MS = 40L
-private const val TEXT_DELAY_MS = 150L
+/** The welcome's entrance (design 5.1): cards 40 ms apart, then the text 150 ms in, one line every 20 ms. */
+internal object WelcomeMotion {
+    const val CARD_STEP_MS = 40L
+    const val TEXT_BASE_MS = 150L
+    const val TEXT_STEP_MS = 20L
+
+    /** The headline, the three facts and the button with its helper. */
+    const val TEXT_ITEMS = 5
+}
 
 /**
  * The welcome (design 5.1): what the app is, its three facts and the one button. [action] says what the button does:
- * ask Android, or (after it refused twice) open the app's system settings. No skip: the app cannot work without access.
+ * ask Android, or (after it refused twice) open the app's system settings; a change cross-fades. No skip: the app cannot
+ * work without access.
  *
  * It draws its own background and system-bar padding, as it sits outside the shell. [leaving] (0 to 1, read while drawing)
  * is the exit on grant: the cards fly apart and the screen fades so what is under it shows through. Back leaves the app.
@@ -62,29 +72,27 @@ private const val TEXT_DELAY_MS = 150L
 @Composable
 fun WelcomeScreen(action: WelcomeAction, onAction: () -> Unit, modifier: Modifier = Modifier, leaving: () -> Float = { 0f }) {
     val motion = LocalMotion.current
-    // The entrance plays once per visit, not again after a rotation.
+    val reduced = motion.reduced
+    // The entrance plays once per visit, not again after a rotation. Reduced motion: one plain fade, no stagger, no rise.
     var entered by rememberSaveable { mutableStateOf(false) }
-    val start = if (entered) 1f else 0f
-    val cards = remember { WelcomeArtSpec.cards.map { Animatable(start) } }
-    val text = remember { Animatable(start) }
-    LaunchedEffect(Unit) {
-        if (entered) return@LaunchedEffect
-        entered = true
-        if (motion.reduced) {
-            // A plain cross-fade: everything at once.
-            cards.forEach { launch { it.animateTo(1f, motion.effects()) } }
-            text.animateTo(1f, motion.effects())
-        } else {
-            cards.forEachIndexed { i, card ->
-                launch {
-                    delay(i * CARD_STAGGER_MS)
-                    card.animateTo(1f, motion.spatial())
-                }
-            }
-            delay(TEXT_DELAY_MS)
-            text.animateTo(1f, motion.effects())
-        }
-    }
+    val play = remember { !entered }
+    SideEffect { entered = true }
+    val cards = rememberEntrance(
+        count = WelcomeArtSpec.cards.size,
+        baseMs = 0,
+        stepMs = if (reduced) 0 else WelcomeMotion.CARD_STEP_MS,
+        spec = if (reduced) motion.effects() else motion.spatial(),
+        play = play,
+    )
+    val text = rememberEntrance(
+        count = WelcomeMotion.TEXT_ITEMS,
+        baseMs = if (reduced) 0 else WelcomeMotion.TEXT_BASE_MS,
+        stepMs = if (reduced) 0 else WelcomeMotion.TEXT_STEP_MS,
+        spec = motion.effects(),
+        play = play,
+    )
+    val rise = if (reduced) 0f else with(LocalDensity.current) { Spacing.s.toPx() }
+    fun Modifier.line(i: Int) = entering({ text[i].value }, rise)
 
     BoxWithConstraints(
         modifier
@@ -104,16 +112,16 @@ fun WelcomeScreen(action: WelcomeAction, onAction: () -> Unit, modifier: Modifie
                 WelcomeArt(
                     appear = { cards[it].value },
                     leaving = leaving,
-                    reduced = motion.reduced,
+                    reduced = reduced,
                     modifier = Modifier.fillMaxWidth().height(artHeight),
                 )
-                Column(Modifier.padding(horizontal = Spacing.l).graphicsLayer { alpha = text.value }) {
+                Column(Modifier.padding(horizontal = Spacing.l)) {
                     Text(
                         OnboardingCopy.HEADLINE,
                         style = MaterialTheme.typography.headlineMedium,
-                        modifier = Modifier.padding(top = Spacing.s).semantics { heading() },
+                        modifier = Modifier.padding(top = Spacing.s).line(0).semantics { heading() },
                     )
-                    OnboardingCopy.FACTS.forEachIndexed { i, fact -> Fact(factIcons[i], fact) }
+                    OnboardingCopy.FACTS.zip(factIcons).forEachIndexed { i, (fact, icon) -> Fact(icon, fact, Modifier.line(1 + i)) }
                     Spacer(Modifier.height(Spacing.l))
                 }
             }
@@ -122,22 +130,34 @@ fun WelcomeScreen(action: WelcomeAction, onAction: () -> Unit, modifier: Modifie
                     .navigationBarsPadding()
                     .padding(horizontal = Spacing.l)
                     .padding(bottom = Spacing.m)
-                    .graphicsLayer { alpha = text.value },
+                    .line(WelcomeMotion.TEXT_ITEMS - 1),
             ) {
                 Button(
                     onClick = onAction,
                     contentPadding = ButtonDefaults.MediumContentPadding,
                     modifier = Modifier.fillMaxWidth().heightIn(min = ButtonDefaults.MediumContainerHeight),
                 ) {
-                    Text(OnboardingCopy.button(action), textAlign = TextAlign.Center)
+                    // Android's answer changes what the button does ("Open settings" after two refusals): cross-fade it.
+                    Crossfade(action, animationSpec = motion.effects(), label = "welcomeButton") {
+                        Text(OnboardingCopy.button(it), textAlign = TextAlign.Center)
+                    }
                 }
-                Text(
-                    OnboardingCopy.helper(action, Build.VERSION.SDK_INT),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm),
-                )
+                AnimatedContent(
+                    targetState = action,
+                    transitionSpec = {
+                        (fadeIn(motion.effects()) togetherWith fadeOut(motion.effectsFast()))
+                            .using(SizeTransform(clip = false) { _, _ -> motion.spatial() })
+                    },
+                    label = "welcomeHelper",
+                ) {
+                    Text(
+                        OnboardingCopy.helper(it, Build.VERSION.SDK_INT),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm),
+                    )
+                }
             }
         }
     }
@@ -145,10 +165,10 @@ fun WelcomeScreen(action: WelcomeAction, onAction: () -> Unit, modifier: Modifie
 
 /** A 40 dp icon well, a title and one sentence; read by TalkBack as one item (the well is decorative). */
 @Composable
-private fun Fact(icon: ImageVector, fact: WelcomeFact) {
+private fun Fact(icon: ImageVector, fact: WelcomeFact, modifier: Modifier) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(top = Spacing.m).semantics(mergeDescendants = true) {},
+        modifier = modifier.padding(top = Spacing.m).semantics(mergeDescendants = true) {},
     ) {
         IconWell(icon)
         Column(Modifier.padding(start = Spacing.sm)) {
