@@ -22,7 +22,7 @@ class SettingsBackupTest {
 
     @Test
     fun exportThenImportGivesTheSameSettings() {
-        val mine = Presets.apply(defaults, Look.MAGAZINE).copy(themeMode = ThemeMode.DARK, accent = 6, videoLoop = true, trashRetentionDays = 14)
+        val mine = LookPresets.apply(defaults, Look.MAGAZINE).copy(themeMode = ThemeMode.DARK, accent = 6, videoLoop = true, trashRetentionDays = 14)
         val r = ok(SettingsBackup.parse(SettingsBackup.export(mine), defaults))
         assertEquals(mine, r.settings)
         assertTrue(r.notes.isEmpty())
@@ -117,6 +117,15 @@ class SettingsBackupTest {
     fun aLookTheValuesDoNotMatchBecomesCustom() {
         val r = ok(SettingsBackup.parse("""{"settings":{"look":"COMPACT","columnsPortrait":3}}""", defaults))
         assertEquals(Look.CUSTOM, r.settings.look)
+    }
+
+    @Test
+    fun aPreSchema3BackupOnANamedLookGetsAllOfThatLook() {
+        val text = """{"format":"photos-settings","formatVersion":1,"settings":{"schemaVersion":2,"look":"MAGAZINE",
+            "columnsPortrait":2,"columnsLandscape":4,"spacingDp":8,"tileCornerDp":20,"tileShape":"ORIGINAL","grouping":"DAY",
+            "showVideoBadge":true,"showFavoriteBadge":true,"amoled":true}}"""
+        val r = ok(SettingsBackup.parse(text, defaults))
+        assertEquals(LookPresets.apply(defaults, Look.MAGAZINE).copy(amoled = true), r.settings)
     }
 
     @Test

@@ -13,16 +13,18 @@ import kotlin.math.sin
 /** An accent the user can pick when wallpaper colours are off. The index in [AccentSeeds] is what settings store. */
 data class AccentSeed(val name: String, val argb: Int)
 
-/** Order matters: settings store the index. Only append. */
+/**
+ * Order matters: settings store the index (design 2.2). Only append. Schema 3 replaced the v2 list's last three
+ * (Forest, Coral, Graphite); [com.markfoundry.gallery.settings.SettingsMigration] moves old indices.
+ */
 val AccentSeeds = listOf(
     AccentSeed("Blue", 0xFF5B8DEF.toInt()),
     AccentSeed("Verdigris", 0xFF177C74.toInt()),
     AccentSeed("Amber", 0xFFD9822B.toInt()),
     AccentSeed("Rose", 0xFFC2456B.toInt()),
     AccentSeed("Violet", 0xFF7A5BD6.toInt()),
-    AccentSeed("Forest", 0xFF3C8D50.toInt()),
-    AccentSeed("Coral", 0xFFE0613F.toInt()),
-    AccentSeed("Graphite", 0xFF5E6A78.toInt()),
+    AccentSeed("Persimmon", 0xFFCC4A1E.toInt()),
+    AccentSeed("Graphite", 0xFF5F5B58.toInt()),
 )
 
 /**

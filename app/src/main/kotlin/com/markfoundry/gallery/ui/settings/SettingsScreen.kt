@@ -100,7 +100,7 @@ import com.markfoundry.gallery.settings.IntSetting
 import com.markfoundry.gallery.settings.IntStyle
 import com.markfoundry.gallery.settings.Look
 import com.markfoundry.gallery.settings.LookSetting
-import com.markfoundry.gallery.settings.Presets
+import com.markfoundry.gallery.settings.LookPresets
 import com.markfoundry.gallery.settings.Section
 import com.markfoundry.gallery.settings.Setting
 import com.markfoundry.gallery.settings.SettingsBackup
@@ -237,8 +237,8 @@ fun SettingsScreen(
         val before = current
         if (before.look == look) return
         buzz(HapticFeedbackType.Confirm)
-        onSettings { Presets.apply(it, look) }
-        showUndo("${Presets.of(look)?.title} look applied") { onSettings { Presets.undo(it, before, look) } }
+        onSettings { LookPresets.apply(it, look) }
+        showUndo("${LookPresets.of(look)?.title} look applied") { onSettings { LookPresets.undo(it, before, look) } }
     }
 
     fun resetOne(setting: Setting<*>) {
@@ -248,7 +248,7 @@ fun SettingsScreen(
         showUndo("${setting.title} reset to ${setting.label(setting.reset(before))}") {
             onSettings { now ->
                 // Undo of a look reset puts back everything the look changed.
-                if (setting is LookSetting) Presets.undo(now, before, Look.CLASSIC) else setting.copy(before, now)
+                if (setting is LookSetting) LookPresets.undo(now, before, Look.CLASSIC) else setting.copy(before, now)
             }
         }
     }

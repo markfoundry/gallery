@@ -99,8 +99,10 @@ object SettingsBackup {
             }
             result = setting.copy(parsed, result)
         }
+        // A file from before schema 3 on a named look gets all of that look (it has no values for the newer keys).
+        if (version < 3 && parsed.look != Look.CUSTOM) result = LookPresets.apply(result, parsed.look)
         // A look the values do not match is recorded as Custom.
-        result = Presets.normalize(result)
+        result = LookPresets.normalize(result)
         val changed = SettingsRegistry.settings.count { it.get(result) != it.get(current) }
         return Result.Ok(result, changed, notes)
     }
