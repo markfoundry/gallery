@@ -16,3 +16,9 @@ settings/InfoCards.kt 35
 settings/LookPicker.kt 36
 settings/SettingRows.kt 52
 settings/SettingsScreen.kt 29
+people/ConsentScreen.kt 15
+people/PeopleGrid.kt 15
+people/PeopleSettings.kt 6
+people/PersonScreen.kt 9
+people/ReviewScreen.kt 9
+vault/PlainVaultScreens.kt 14
