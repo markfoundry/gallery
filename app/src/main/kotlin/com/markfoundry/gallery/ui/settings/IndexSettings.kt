@@ -85,7 +85,7 @@ fun RebuildIndexDialog(onCancel: () -> Unit, onRebuild: () -> Unit) {
         text = {
             Text(
                 "Photos reads your whole library again and replaces the list it keeps to open quickly. " +
-                    "This can take a minute; you can keep using the app. Photos, albums and edits are not changed.",
+                    "You can keep using the app meanwhile. Photos, albums and edits are not changed.",
             )
         },
         confirmButton = { Button(onClick = onRebuild) { Text("Rebuild") } },

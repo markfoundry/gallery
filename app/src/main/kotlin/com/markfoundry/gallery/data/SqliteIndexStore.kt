@@ -78,11 +78,17 @@ class SqliteIndexStore(context: Context) : IndexStore {
     }
 
     @Synchronized
-    override fun replace(rows: Collection<IndexRow>, meta: IndexMeta) = write { db ->
-        db.execSQL("DELETE FROM media")
-        val insert = db.compileStatement(INSERT)
-        for (r in rows) bind(insert, r).executeInsert()
-        writeMeta(db, meta)
+    override fun replace(rows: Collection<IndexRow>, meta: IndexMeta) {
+        write { db ->
+            db.execSQL("DELETE FROM media")
+            val insert = db.compileStatement(INSERT)
+            for (r in rows) bind(insert, r).executeInsert()
+            writeMeta(db, meta)
+        }
+        // A full write fills the write-ahead log with the whole table: fold it into the file now, so the size on disk
+        // (Settings > Privacy) is the index's own.
+        // (Size only: a failed checkpoint is no failed write.)
+        runCatching { db().rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() } }
     }
 
     @Synchronized
