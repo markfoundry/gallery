@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.data
 
 import android.content.Context
+import android.database.Cursor
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns as C
@@ -29,8 +30,13 @@ object MediaSource {
             putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
         }
         val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        return context.contentResolver.query(uri, projection, args, null)?.use(::read) ?: emptyList()
+    }
+
+    /** The rows of [c] as items, newest first (tests read a fake cursor). */
+    internal fun read(c: Cursor): List<MediaItem> {
         val out = ArrayList<MediaItem>()
-        context.contentResolver.query(uri, projection, args, null)?.use { c ->
+        run {
             val iId = c.getColumnIndexOrThrow(C._ID)
             val iType = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
             val iMime = c.getColumnIndexOrThrow(C.MIME_TYPE)
