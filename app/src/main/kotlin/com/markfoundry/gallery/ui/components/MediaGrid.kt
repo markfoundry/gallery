@@ -102,6 +102,10 @@ private const val PINNED_ALPHA = 0.94f
  * given. Pinch steps through the zoom ladder; with [onSettings] the new count is saved for this window, without it
  * the change lasts for this screen. Back clears a selection first. A fast scroller appears on long lists
  * ([fastScroll] and `fastScroller`). [tileActions] adds Share, Move to Trash and favourite to TalkBack's actions.
+ *
+ * Cleanup review grids (design 5.36) add two things: [sectionRows] replaces the date sections with the screen's own
+ * (headers and tiles in [items] order, header ranges indexing [items]), and [onLongPress] makes a long press open
+ * the item (by index) instead of starting a selection.
  */
 @Composable
 fun MediaGrid(
@@ -118,6 +122,8 @@ fun MediaGrid(
     fastScroll: Boolean = true,
     topContent: (@Composable () -> Unit)? = null,
     tileActions: TileActions? = null,
+    sectionRows: List<Row>? = null,
+    onLongPress: ((index: Int) -> Unit)? = null,
 ) {
     val tokens = LocalLookTokens.current
     val motion = LocalMotion.current
@@ -142,7 +148,7 @@ fun MediaGrid(
             withContext(Dispatchers.Default) { Granularity.entries.filter { it > settings.grouping }.forEach { sections.rows(it) } }
         }
     }
-    val base = sections.rows(grouping)
+    val base = sectionRows ?: sections.rows(grouping)
     val rows = remember(base, topContent != null) { if (topContent != null) RowsWithTop(base) else base }
     val sectionText = remember(sections) { SectionText() }
 
@@ -224,6 +230,7 @@ fun MediaGrid(
             touch.bottomEdge = heightPx - padBottomPx
             touch.haptics = haptics
             touch.dragSelect = settings.dragSelect
+            touch.longPress = onLongPress
             touch.pinned = pinned
             touch.headerMenu = if (onSettings == null) null else { row, onPinned ->
                 menuRow = row
@@ -559,6 +566,7 @@ private class GridTouch(
     var open: (Int) -> Unit = {}
     var haptics: Haptics = Haptics.Off
     var dragSelect = true
+    var longPress: ((Int) -> Unit)? = null
     var pinned: PinnedHeader? = null
     var headerMenu: ((row: Int, onPinned: Boolean) -> Unit)? = null
     var persistColumns: (Int) -> Unit = {}
@@ -625,6 +633,10 @@ private class GridTouch(
                 if (index < 0) return false
                 val id = r.item.id
                 haptics.perform(HapticFeedbackType.LongPress)
+                longPress?.let { open ->
+                    open(index)
+                    return false
+                }
                 if (!dragSelect) {
                     selection.add(id)
                     return false

@@ -1,0 +1,408 @@
+package com.markfoundry.gallery.ui.cleanup
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.data.CleanupReport
+import com.markfoundry.gallery.domain.CleanupFormat
+import com.markfoundry.gallery.domain.CleanupKind
+import com.markfoundry.gallery.domain.Trash
+import com.markfoundry.gallery.ui.albums.PushedTopBar
+import com.markfoundry.gallery.ui.albums.appear
+import com.markfoundry.gallery.ui.albums.barClearance
+import com.markfoundry.gallery.ui.components.DISABLED_ALPHA
+import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.EmptyTone
+import com.markfoundry.gallery.ui.components.pressScale
+import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.theme.Corners
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.MotionEasing
+import com.markfoundry.gallery.ui.theme.Spacing
+import kotlinx.coroutines.delay
+
+/**
+ * Cleanup overview (design 5.34): a summary card with what could be freed, one bar segment per category and the
+ * promise that nothing goes without review; then one row per category. While a first analysis runs every unfinished
+ * row says "Checking..." over a small wavy progress and the total says "Checking your library"; rows open as their
+ * category finishes. A category with nothing stays, dimmed, "Nothing found". Opening this deletes and selects nothing.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CleanupOverviewScreen(
+    report: CleanupReport?,
+    rows: List<OverviewRow>,
+    running: Boolean,
+    error: Boolean,
+    onOpen: (CleanupKind) -> Unit,
+    onRetry: () -> Unit,
+    onBack: () -> Unit,
+) {
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    val complete = report?.complete == true
+    Scaffold(
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        contentWindowInsets = WindowInsets(0),
+        topBar = {
+            Column {
+                PushedTopBar("Cleanup", onBack, scroll)
+                // Loading rule 3 (5.46): a rescan behind a shown result longer than 400 ms gets a 2 dp line.
+                RescanLine(running && complete)
+            }
+        },
+    ) { padding ->
+        val motion = LocalMotion.current
+        val body = when {
+            error && !complete -> Body.ERROR
+            CleanupOverview.nothingAtAll(report) -> Body.NOTHING
+            else -> Body.LIST
+        }
+        AnimatedContent(body, transitionSpec = { fadeIn(motion.effects()) togetherWith fadeOut(motion.effects()) }, label = "overview") { shown ->
+            OverviewBody(shown, report, rows, padding, onOpen, onRetry)
+        }
+    }
+}
+
+private enum class Body { ERROR, NOTHING, LIST }
+
+@Composable
+private fun OverviewBody(
+    body: Body,
+    report: CleanupReport?,
+    rows: List<OverviewRow>,
+    padding: PaddingValues,
+    onOpen: (CleanupKind) -> Unit,
+    onRetry: () -> Unit,
+) {
+    when (body) {
+        Body.ERROR -> EmptyState(
+            Icons.Outlined.ErrorOutline,
+            "Could not finish checking",
+            Modifier.padding(padding).appear(),
+            actionLabel = "Try again",
+            onAction = onRetry,
+            tone = EmptyTone.ERROR,
+        )
+        Body.NOTHING -> EmptyState(
+            Icons.Outlined.CheckCircle,
+            "Nothing to clean up",
+            Modifier.padding(padding).appear(),
+            body = "No duplicates, similar shots or large files found.",
+        )
+        Body.LIST -> LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = Spacing.screenMargin,
+                end = Spacing.screenMargin,
+                top = padding.calculateTopPadding(),
+                bottom = barClearance() + Spacing.m,
+            ),
+            verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
+        ) {
+            item(key = "summary", contentType = "summary") {
+                SummaryCard(report, Modifier.padding(bottom = Spacing.groupGap - Spacing.groupItemGap))
+            }
+            itemsIndexed(rows, key = { _, r -> r.kind.name }, contentType = { _, _ -> "row" }) { i, row ->
+                CategoryRow(row, segmentShape(i, rows.size), onClick = { onOpen(row.kind) })
+            }
+        }
+    }
+}
+
+/** A 2 dp line under the bar, only once the work has taken 400 ms (5.46). */
+@Composable
+private fun RescanLine(working: Boolean) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(working) {
+        if (working) {
+            delay(RESCAN_LINE_AFTER_MS)
+            shown = true
+        } else {
+            shown = false
+        }
+    }
+    AnimatedVisibility(shown, enter = fadeIn(LocalMotion.current.effects()), exit = fadeOut(LocalMotion.current.effects())) {
+        LinearProgressIndicator(Modifier.fillMaxWidth().height(Spacing.xs / 2), color = MaterialTheme.colorScheme.tertiary)
+    }
+}
+
+private const val RESCAN_LINE_AFTER_MS = 400L
+
+/**
+ * "You could free up to 6.2 GB" (5.34): the total of what removing every suggestion frees, each item counted once
+ * and keepers never; it counts up once (400 ms) when the analysis ends and rolls when it changes later.
+ */
+@Composable
+private fun SummaryCard(report: CleanupReport?, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val checking = report?.complete != true
+    val total = if (checking) 0L else report!!.upToBytes
+    val spoken = if (checking) {
+        "Checking your library. Nothing is removed until you review it."
+    } else {
+        "You could free up to ${CleanupFormat.spokenSize(total)}. Nothing is removed until you review it."
+    }
+    Surface(
+        color = scheme.surfaceContainerLow,
+        shape = GalleryShape.l,
+        border = BorderStroke(1.dp, scheme.outlineVariant),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            Modifier
+                .padding(Spacing.cardPadding)
+                .animateContentSize(LocalMotion.current.spatial())
+                .clearAndSetSemantics { contentDescription = spoken },
+        ) {
+            Text("You could free up to", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            val motion = LocalMotion.current
+            AnimatedContent(
+                targetState = checking,
+                transitionSpec = { fadeIn(motion.effects()) + scaleIn(motion.spatial(), initialScale = APPEAR_FROM) togetherWith fadeOut(motion.effectsFast()) + scaleOut(motion.spatial(), targetScale = APPEAR_FROM) },
+                contentAlignment = Alignment.CenterStart,
+                label = "total",
+            ) { busy ->
+                if (busy) {
+                    Text(
+                        "Checking your library",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.padding(vertical = Spacing.xs),
+                    )
+                } else {
+                    CountingSize(total)
+                }
+            }
+            SegmentBar(CleanupOverview.segments(report), Modifier.padding(top = Spacing.sm + Spacing.xs / 2, bottom = Spacing.s + Spacing.xs / 2))
+            Text(
+                "Nothing is removed until you review it. Removed items stay in Trash for ${Trash.RETENTION_DAYS} days.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private const val APPEAR_FROM = 0.96f
+
+/** The total in displaySmall with tabular figures, counting up from 0 the first time (7.8), then rolling to new values. */
+@Composable
+private fun CountingSize(bytes: Long) {
+    val motion = LocalMotion.current
+    var counted by rememberSaveable { mutableStateOf(false) }
+    val shown = remember { Animatable(if (counted || motion.reduced) bytes.toFloat() else 0f) }
+    LaunchedEffect(bytes) {
+        if (motion.reduced) shown.snapTo(bytes.toFloat()) else shown.animateTo(bytes.toFloat(), tween(COUNT_MS, easing = MotionEasing.emphasized))
+        counted = true
+    }
+    // The exact value once settled; the float only drives the count.
+    val text = if (shown.isRunning) CleanupFormat.size(shown.value.toLong()) else CleanupFormat.size(bytes)
+    Text(text, style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = TABULAR), maxLines = 1)
+}
+
+/** Design 5.34: "The total counts up once when analysis ends (400 ms)". */
+private const val COUNT_MS = 400
+
+/**
+ * The 14 dp bar with one segment per category in proportion, in the five category colours, 2 dp apart, rounded at
+ * the ends. Segments grow from the start when they first appear and re-balance with the spatial spring as categories
+ * finish. Decorative (the rows carry the numbers).
+ */
+@Composable
+private fun SegmentBar(segments: List<Pair<CleanupKind, Long>>, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    val scheme = MaterialTheme.colorScheme
+    val sum = segments.sumOf { it.second }.coerceAtLeast(1L)
+    val fractions = CleanupKind.entries.map { kind ->
+        val target = segments.firstOrNull { it.first == kind }?.second?.toFloat()?.div(sum) ?: 0f
+        animateFloatAsState(target, motion.spatial(), label = "segment").value
+    }
+    val grow = remember { Animatable(if (motion.reduced) 1f else 0f) }
+    LaunchedEffect(segments.isNotEmpty()) { if (segments.isNotEmpty()) grow.animateTo(1f, motion.spatial()) }
+    val track = scheme.surfaceContainerHighest
+    Canvas(modifier.fillMaxWidth().height(CleanupSpec.barHeight).clearAndSetSemantics {}) {
+        val r = size.height / 2
+        val clip = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, size.width, size.height, CornerRadius(r))) }
+        clipPath(clip) {
+            drawRect(track)
+            val shown = fractions.count { it > MIN_FRACTION }
+            val gap = CleanupSpec.barGap.toPx()
+            val usable = (size.width - gap * (shown - 1).coerceAtLeast(0)) * grow.value
+            val rtl = layoutDirection == LayoutDirection.Rtl
+            var x = 0f
+            CleanupKind.entries.forEachIndexed { i, kind ->
+                val w = usable * fractions[i]
+                if (fractions[i] <= MIN_FRACTION) return@forEachIndexed
+                val left = if (rtl) size.width - x - w else x
+                drawRect(CleanupSpec.colorOf(kind, scheme), Offset(left, 0f), Size(w, size.height))
+                x += w + gap
+            }
+        }
+    }
+}
+
+private const val MIN_FRACTION = 0.001f
+
+/**
+ * One category (5.34): an 8 x 40 dp colour key, the name, "{count}, {size}", two 44 dp previews and a chevron; 72 dp.
+ * Checking: "Checking..." over a small wavy progress (flat under reduced motion), not tappable. Nothing found: dimmed.
+ */
+@Composable
+private fun CategoryRow(row: OverviewRow, shape: androidx.compose.ui.graphics.Shape, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val motion = LocalMotion.current
+    val ready = row.status == RowStatus.READY
+    val dim by animateFloatAsState(if (row.status == RowStatus.EMPTY) DISABLED_ALPHA else 1f, motion.effects(), label = "dim")
+    val interaction = remember { MutableInteractionSource() }
+    val spoken = row.spoken()
+    Surface(
+        onClick = onClick,
+        enabled = ready,
+        shape = shape,
+        color = scheme.surfaceContainer,
+        interactionSource = interaction,
+        modifier = Modifier
+            .fillMaxWidth()
+            .pressScale(interaction)
+            .semantics(mergeDescendants = true) {
+                contentDescription = spoken
+                if (ready) role = Role.Button
+            },
+    ) {
+        Row(
+            Modifier
+                .heightIn(min = CleanupSpec.overviewRow)
+                .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)
+                .alpha(dim),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.listItemHorizontal),
+        ) {
+            Box(
+                Modifier
+                    .size(CleanupSpec.keyWidth, CleanupSpec.keyHeight)
+                    .background(CleanupSpec.colorOf(row.kind, scheme), RoundedCornerShape(Spacing.xs)),
+            )
+            Column(Modifier.weight(1f).clearAndSetSemantics {}) {
+                Text(
+                    row.kind.title,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // A new state cross-fades in; a changed count within the same state just updates.
+                AnimatedContent(
+                    targetState = row,
+                    contentKey = { it.status },
+                    transitionSpec = { fadeIn(motion.effects()) togetherWith fadeOut(motion.effectsFast()) },
+                    label = "rowState",
+                ) { shown ->
+                    Column {
+                        Text(
+                            shown.supporting(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (shown.status == RowStatus.CHECKING) Checking(shown.progress)
+                    }
+                }
+            }
+            AnimatedVisibility(ready && row.preview.isNotEmpty(), enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = APPEAR_FROM), exit = fadeOut(motion.effectsFast())) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.groupItemGap), modifier = Modifier.clearAndSetSemantics {}) {
+                    row.preview.forEach { CleanupThumb(it, CleanupSpec.preview, RoundedCornerShape(Corners.thumb)) }
+                }
+            }
+            if (ready) {
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = scheme.onSurfaceVariant)
+            } else {
+                Spacer(Modifier.size(Spacing.xs))
+            }
+        }
+    }
+}
+
+/** The small "the phone is working for you" progress (tertiary, design 2.1): wavy, determinate once the count is known. */
+@Composable
+private fun Checking(progress: Float?) {
+    val motion = LocalMotion.current
+    val color = MaterialTheme.colorScheme.tertiary
+    val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    val modifier = Modifier.padding(top = Spacing.xs).widthIn(max = CleanupSpec.checkingWidth).fillMaxWidth()
+    when {
+        motion.reduced && progress != null -> LinearProgressIndicator(progress = { progress }, modifier = modifier, color = color, trackColor = track)
+        motion.reduced -> LinearProgressIndicator(modifier = modifier, color = color, trackColor = track)
+        progress != null -> {
+            val shown by animateFloatAsState(progress, motion.effects(), label = "checking")
+            LinearWavyProgressIndicator(progress = { shown }, modifier = modifier, color = color, trackColor = track)
+        }
+        else -> LinearWavyProgressIndicator(modifier = modifier, color = color, trackColor = track)
+    }
+}

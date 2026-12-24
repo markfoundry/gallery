@@ -9,31 +9,35 @@ data class DuplicateCandidate(val item: MediaItem, val sha256: String?, val hasL
 data class DuplicateSet(val sha256: String, val keeper: MediaItem, val others: List<MediaItem>) {
     val items: List<MediaItem> get() = listOf(keeper) + others
     val reclaimBytes: Long get() = others.sumOf { it.sizeBytes }
+
+    /** Stable while the content exists, so "Ignore this set" outlives a rescan. */
+    val key: String get() = "d:$sha256"
 }
 
 /**
  * Exact duplicates: same size first (free, from MediaStore), then SHA-256 of the content for only those
  * items, so most of a library is never read.
  *
- * Which copy to keep, in order:
+ * Which copy to keep (design 5.35: "highest resolution, then largest file, then oldest date, then a
+ * Camera folder"), in order:
  * 1. the largest resolution (width x height);
- * 2. the one with a location;
- * 3. the one in the camera folder (DCIM/Camera), the most likely original;
- * 4. the oldest added (the first copy the phone had);
- * 5. the lowest id, so the choice is stable.
- * For byte-identical files 1 and 2 are always ties (same pixels, same EXIF); they matter if the
- * comparator is ever reused for near-duplicates. The design lists "largest file, oldest, then Camera";
- * file size is also a tie here, and Camera is ranked before age because a copy saved by a messaging
- * app is often added before the camera original reaches the library after a restore.
+ * 2. the largest file;
+ * 3. the oldest added (the first copy the phone had); unknown dates count as newest;
+ * 4. the one in the camera folder (DCIM/Camera);
+ * 5. the one with a location, then the lowest id, so the choice is stable.
+ * For byte-identical files 1, 2 and 5's location are always ties (same pixels, same bytes, same EXIF);
+ * they matter if the comparator is ever reused for near-duplicates. So in practice the oldest copy is
+ * kept, and Camera decides between copies added at the same second.
  */
 object Duplicates {
     fun isCameraFolder(item: MediaItem): Boolean = item.relativePath.startsWith("DCIM/Camera", ignoreCase = true)
 
     val keeperOrder: Comparator<DuplicateCandidate> =
         compareByDescending<DuplicateCandidate> { it.item.width.toLong() * it.item.height }
-            .thenByDescending { it.hasLocation }
-            .thenByDescending { isCameraFolder(it.item) }
+            .thenByDescending { it.item.sizeBytes }
             .thenBy { if (it.item.addedSec > 0) it.item.addedSec else Long.MAX_VALUE }
+            .thenByDescending { isCameraFolder(it.item) }
+            .thenByDescending { it.hasLocation }
             .thenBy { it.item.id }
 
     /** Items that share their byte size with at least one other item: the only ones worth hashing. */
@@ -58,8 +62,14 @@ object Duplicates {
      * What may go to Trash from [set] given the user's [selected] ids. It is impossible to trash a whole
      * set in one go (5.35): if everything is selected, the keeper stays.
      */
-    fun trashable(set: DuplicateSet, selected: Set<Long>): List<MediaItem> {
-        val chosen = set.items.filter { it.id in selected }
-        return if (chosen.size == set.items.size) chosen.filter { it.id != set.keeper.id } else chosen
+    fun trashable(set: DuplicateSet, selected: Set<Long>): List<MediaItem> = trashable(set.items, set.keeper.id, selected, insisted = false)
+
+    /**
+     * The same rule for any set of [items] whose suggested keeper is [keeperId]: when every item is selected the
+     * keeper stays, unless the user [insisted] (5.35: they chose the keeper again after the warning).
+     */
+    fun trashable(items: List<MediaItem>, keeperId: Long, selected: Set<Long>, insisted: Boolean): List<MediaItem> {
+        val chosen = items.filter { it.id in selected }
+        return if (chosen.size == items.size && !insisted) chosen.filter { it.id != keeperId } else chosen
     }
 }
