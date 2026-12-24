@@ -18,6 +18,8 @@ import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -80,6 +82,7 @@ internal fun FastScroller(
     topPadding: Dp,
     bottomPadding: Dp,
     itemLabel: (Int) -> String,
+    yearMarks: (minGap: Float) -> List<TrackMark>,
     haptics: Boolean,
     onDragging: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -91,6 +94,8 @@ internal fun FastScroller(
     val latestViewport by rememberUpdatedState(viewportPx)
     val latestOnDragging by rememberUpdatedState(onDragging)
     val latestLabel by rememberUpdatedState(itemLabel)
+    val latestMarks by rememberUpdatedState(yearMarks)
+    var marks by remember { mutableStateOf(emptyList<TrackMark>()) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(state) {
@@ -117,6 +122,31 @@ internal fun FastScroller(
         val density = LocalDensity.current
         val thumbPx = with(density) { ThumbHeight.toPx() }
         val travel = (constraints.maxHeight - thumbPx).coerceAtLeast(1f)
+        val markGap = with(density) { 30.dp.toPx() } / travel
+
+        // Years along the track while dragging; the thumb slides over them.
+        AnimatedVisibility(
+            visible = dragging && marks.isNotEmpty(),
+            modifier = Modifier.align(Alignment.TopEnd),
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(250)),
+        ) {
+            Box(Modifier.fillMaxHeight()) {
+                for (mark in marks) {
+                    Text(
+                        text = mark.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset { IntOffset(0, (mark.fraction * travel + thumbPx / 2 - 9.dp.toPx()).roundToInt()) }
+                            .padding(end = 8.dp)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
 
         AnimatedVisibility(
             visible = shown,
@@ -167,6 +197,7 @@ internal fun FastScroller(
                                 dragFraction = latestGeometry.fractionOf(
                                     state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, latestViewport,
                                 )
+                                marks = latestMarks(markGap)
                                 dragging = true
                                 latestOnDragging(true)
                                 // Grabbing the thumb stops a fling, or the two would fight over the position.

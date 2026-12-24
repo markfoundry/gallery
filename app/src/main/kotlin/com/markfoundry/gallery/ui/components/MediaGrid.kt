@@ -277,6 +277,9 @@ fun MediaGrid(
 
         val bubbleLabel = remember(items, sortKey) { { i: Int -> labels.bubble(items[i], sortKey) } }
         val chipLabel = remember(items, sortKey) { { i: Int -> labels.chip(items[i], sortKey) } }
+        val yearMarks = remember(items, sortKey, geometry, viewportPx) {
+            { gap: Float -> labels.yearMarks(items, sortKey, geometry, viewportPx, gap) }
+        }
         if (fastScroll && geometry.contentHeight > viewportPx * 2.5f) {
             FastScroller(
                 state = state,
@@ -285,6 +288,7 @@ fun MediaGrid(
                 topPadding = padTop,
                 bottomPadding = padBottom,
                 itemLabel = bubbleLabel,
+                yearMarks = yearMarks,
                 haptics = settings.haptics,
                 onDragging = { scrollerDragging = it },
             )
