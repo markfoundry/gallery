@@ -1,0 +1,232 @@
+package com.markfoundry.gallery.ui.onboarding
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.data.Access
+import com.markfoundry.gallery.data.JsonFileState
+import com.markfoundry.gallery.data.MediaAccess
+import com.markfoundry.gallery.data.MediaManage
+import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.MotionEasing
+import java.io.File
+import kotlinx.coroutines.launch
+
+/** `onboarding.json` in app-private storage: the [OnboardingMemory]. One instance per process. */
+internal object OnboardingStore {
+    const val FILE = "onboarding.json"
+
+    @Volatile private var memory: JsonFileState<OnboardingMemory>? = null
+
+    fun memory(context: Context): JsonFileState<OnboardingMemory> = memory ?: synchronized(this) {
+        memory ?: JsonFileState(File(context.applicationContext.filesDir, FILE), OnboardingMemory::fromJson, OnboardingMemory::toJson)
+            .also { memory = it }
+    }
+}
+
+/**
+ * The first run's state and what the user can do about it, from [rememberOnboarding]. [state] is live (snapshot-backed);
+ * the actions start Android's dialogs and pages and record the answers.
+ */
+@Stable
+class Onboarding internal constructor(
+    private val current: () -> OnboardingState,
+    private val request: () -> Unit,
+    private val openAppSettings: () -> Unit,
+    private val answerManage: (allow: Boolean) -> Unit,
+    private val hide: () -> Unit,
+) {
+    val state: OnboardingState get() = current()
+
+    /** The welcome's button: ask Android, or open the app's system settings once Android has stopped asking. */
+    fun onWelcomeAction() {
+        when (state.welcome) {
+            WelcomeAction.REQUEST -> request()
+            WelcomeAction.OPEN_SETTINGS -> openAppSettings()
+            null -> Unit
+        }
+    }
+
+    /** Partial access: Android's dialog again, which offers more photos. */
+    fun selectMore() = request()
+
+    /** Partial access: Android's dialog again, which offers "Allow all". */
+    fun allowAll() = request()
+
+    /** Swipe the partial-access banner away for this session. */
+    fun hidePartialBanner() = hide()
+
+    /** The media-management sheet's answers. Either one is final (`manageMediaPrompted`). */
+    fun allowManageMedia() = answerManage(true)
+
+    fun declineManageMedia() = answerManage(false)
+}
+
+/**
+ * Everything the first run needs from Android, in one place: the photo-access request and its result, what Android says
+ * about asking again (rationale, re-read on every resume), `onboarding.json`, the two settings it writes
+ * (`onboardingDone`, `manageMediaPrompted`) and its snackbars on [snackbar]. Call [onAccessChanged] to reload the
+ * library after a result (the view model's refresh).
+ */
+@Composable
+fun rememberOnboarding(
+    access: Access,
+    canManageMedia: Boolean,
+    settings: AppSettings,
+    onSettings: ((AppSettings) -> AppSettings) -> Unit,
+    snackbar: SnackbarHostState,
+    onAccessChanged: () -> Unit,
+): Onboarding {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val store = remember(context) { OnboardingStore.memory(context) }
+    val memory by store.flow.collectAsStateWithLifecycle()
+    var rationale by remember { mutableStateOf(activity.rationale()) }
+    var bannerDismissed by rememberSaveable { mutableStateOf(false) }
+    var awaitingManage by rememberSaveable { mutableStateOf(false) }
+    var requestedAt by rememberSaveable { mutableLongStateOf(0L) }
+    val latestOnSettings by rememberUpdatedState(onSettings)
+    val latestOnAccessChanged by rememberUpdatedState(onAccessChanged)
+    val scope = rememberCoroutineScope()
+
+    val state = OnboardingState(
+        access = access,
+        rationale = rationale,
+        memory = memory,
+        manage = MediaManage.status(canManageMedia),
+        managePrompted = settings.manageMediaPrompted,
+        onboardingDone = settings.onboardingDone,
+        bannerDismissed = bannerDismissed,
+    )
+    val current by rememberUpdatedState(state)
+
+    fun show(notice: Notice) {
+        scope.launch { snackbar.showSnackbar(OnboardingCopy.notice(notice)) }
+    }
+
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val elapsed = SystemClock.elapsedRealtime() - requestedAt
+        rationale = activity.rationale()
+        val after = current.copy(access = MediaAccess.current(context), rationale = rationale)
+        Log.d(TAG, "rememberOnboarding: request result access=${after.access} rationale=$rationale elapsedMs=$elapsed")
+        store.update { after.copy(memory = it).afterRequest(quick = elapsed < OnboardingState.QUICK_RESULT_MS) }
+        latestOnAccessChanged()
+    }
+
+    // Android's answer can change in system settings at any time: read it again whenever the app comes back.
+    LifecycleResumeEffect(activity) {
+        rationale = activity.rationale()
+        if (awaitingManage) {
+            OnboardingState.manageNotice(awaiting = true, nowAllowed = MediaManage.isGranted(context))?.let(::show)
+            awaitingManage = false
+        }
+        onPauseOrDispose {}
+    }
+    LaunchedEffect(state.access, state.rationale, memory) {
+        if (state.observed() != memory) store.update { state.copy(memory = it).observed() }
+    }
+    val markDone = state.markOnboardingDone
+    val markManage = state.markManagePrompted
+    LaunchedEffect(markDone, markManage) {
+        if (markDone || markManage) {
+            latestOnSettings { s -> s.copy(onboardingDone = s.onboardingDone || markDone, manageMediaPrompted = s.manageMediaPrompted || markManage) }
+        }
+    }
+    val previousAccess = remember { mutableStateOf(access) }
+    LaunchedEffect(access) {
+        OnboardingState.accessNotice(previousAccess.value, access)?.let(::show)
+        previousAccess.value = access
+    }
+
+    return remember {
+        Onboarding(
+            current = { current },
+            request = {
+                requestedAt = SystemClock.elapsedRealtime()
+                launcher.launch(MediaAccess.permissionsToRequest())
+            },
+            openAppSettings = { context.tryStart(MediaManage.appDetailsIntent(context)) },
+            answerManage = { allow ->
+                latestOnSettings { it.copy(manageMediaPrompted = true) }
+                if (allow) {
+                    awaitingManage = true
+                    if (!context.tryStart(MediaManage.settingsIntent(context))) context.tryStart(MediaManage.appDetailsIntent(context))
+                }
+            },
+            hide = { bannerDismissed = true },
+        )
+    }
+}
+
+/** The welcome stays this long after a grant while its cards fly apart (design 5.1). */
+private const val LEAVE_MS = 300
+
+/**
+ * The welcome over everything while photo access is NONE (design 5.1): put it last in the shell's root `Box`, over the
+ * content. [welcome] is `state.welcome`. On a grant it stays until the library is [ready], then its cards fly apart and the
+ * screen fades in 300 ms so the grid shows through; with reduced motion it only fades. Draws nothing otherwise.
+ */
+@Composable
+fun PermissionGate(welcome: WelcomeAction?, ready: Boolean, onWelcomeAction: () -> Unit, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    var shown by remember { mutableStateOf(welcome) }
+    val leave = remember { Animatable(0f) }
+    LaunchedEffect(welcome, ready) {
+        when {
+            welcome != null -> {
+                shown = welcome
+                leave.snapTo(0f)
+            }
+            shown != null && ready -> {
+                leave.animateTo(1f, motion.tweenOrFade(LEAVE_MS, easing = MotionEasing.emphasizedAccelerate))
+                shown = null
+            }
+        }
+    }
+    val action = shown ?: return
+    WelcomeScreen(
+        action = action,
+        // Taps while it leaves do nothing: access is already there.
+        onAction = { if (welcome != null) onWelcomeAction() },
+        modifier = modifier,
+        leaving = { leave.value },
+    )
+}
+
+private const val TAG = "Onboarding"
+
+/** True when Android would show the photo dialog with an explanation: it said no once and will ask again. */
+private fun Activity?.rationale(): Boolean =
+    this != null && OnboardingState.accessPermissions(Build.VERSION.SDK_INT).any(::shouldShowRequestPermissionRationale)
+
+private fun Context.tryStart(intent: Intent): Boolean = try {
+    startActivity(intent)
+    true
+} catch (_: ActivityNotFoundException) {
+    false
+}

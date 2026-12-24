@@ -6,7 +6,6 @@ albums/CollectionScreen.kt 1
 albums/DetailHeader.kt 14
 albums/OrganizeUi.kt 15
 albums/TrashScreen.kt 24
-common/Prompts.kt 14
 library/PhotosEmptyState.kt 14
 library/PhotosTab.kt 1
 library/ViewOptionsMenu.kt 13
