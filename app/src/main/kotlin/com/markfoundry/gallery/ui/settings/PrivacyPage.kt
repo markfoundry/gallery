@@ -4,6 +4,11 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.text.format.Formatter
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +46,7 @@ import com.markfoundry.gallery.ml.PeoplePrefs
 import com.markfoundry.gallery.settings.PrivacyReport
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -140,6 +146,7 @@ fun PermissionRows(ctx: PageContext, flash: Boolean) {
 
 @Composable
 private fun PermissionRow(row: PrivacyReport.Row, facts: PrivacyReport.Facts, shape: Shape, flash: Boolean, ctx: PageContext) {
+    val motion = LocalMotion.current
     val state = PrivacyReport.state(row, facts)
     val opens: (() -> Unit)? = when {
         row.kind == PrivacyReport.Kind.MEDIA_MANAGEMENT && facts.canManageMedia == null -> null
@@ -149,10 +156,15 @@ private fun PermissionRow(row: PrivacyReport.Row, facts: PrivacyReport.Facts, sh
     }
     RowSurface(shape, highlight = flash, onClick = opens, role = if (opens != null) Role.Button else null, onClickLabel = if (opens != null) "Open system settings" else null) {
         RowContent(row.title, row.why) {
-            if (state != null) Text(state, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state != null) RollingText(state, MaterialTheme.typography.labelLarge, MaterialTheme.colorScheme.onSurfaceVariant)
             if (opens != null) Chevron()
         }
-        if (row.kind == PrivacyReport.Kind.PHOTOS && ctx.access == Access.PARTIAL) {
+        // Granting all photos in system settings and coming back folds the buttons away.
+        if (row.kind == PrivacyReport.Kind.PHOTOS) AnimatedVisibility(
+            ctx.access == Access.PARTIAL,
+            enter = expandVertically(motion.spatial()) + fadeIn(motion.effects()),
+            exit = shrinkVertically(motion.spatial()) + fadeOut(motion.effects()),
+        ) {
             Row(
                 Modifier.padding(start = Spacing.listItemHorizontal, end = Spacing.listItemHorizontal, bottom = Spacing.sm),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.s),
@@ -230,7 +242,7 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
 private fun InfoRow(title: String, why: String, value: String, icon: androidx.compose.ui.graphics.vector.ImageVector, shape: Shape, flash: Boolean) {
     RowSurface(shape, highlight = flash) {
         RowContent(title, why, icon = icon) {
-            Text(value, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            RollingText(value, MaterialTheme.typography.labelLarge, MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

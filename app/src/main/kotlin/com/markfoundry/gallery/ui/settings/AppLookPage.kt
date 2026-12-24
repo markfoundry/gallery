@@ -1,8 +1,17 @@
 package com.markfoundry.gallery.ui.settings
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,7 +40,9 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,10 +67,12 @@ import com.markfoundry.gallery.settings.HeaderStyle
 import com.markfoundry.gallery.settings.Look
 import com.markfoundry.gallery.settings.LookPresets
 import com.markfoundry.gallery.settings.SettingsIndex
+import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LookTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
@@ -206,6 +219,7 @@ private fun PreviewHeader(tokens: LookTokens, first: MediaItem?) {
 @Composable
 fun HomeLookCard(s: AppSettings, items: List<MediaItem>, onApply: (Look) -> Unit, onOpen: () -> Unit, highlight: Boolean) {
     val c = MaterialTheme.colorScheme
+    val motion = LocalMotion.current
     RowSurface(GalleryShape.l, highlight = highlight) {
         Row(
             Modifier
@@ -216,7 +230,7 @@ fun HomeLookCard(s: AppSettings, items: List<MediaItem>, onApply: (Look) -> Unit
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("App look", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            Text(SettingsIndex.lookName(s), style = MaterialTheme.typography.labelLarge, color = c.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            RollingText(SettingsIndex.lookName(s), MaterialTheme.typography.labelLarge, c.primary)
             Chevron()
         }
         Row(
@@ -229,11 +243,16 @@ fun HomeLookCard(s: AppSettings, items: List<MediaItem>, onApply: (Look) -> Unit
             LookPresets.all.forEachIndexed { i, preset ->
                 val selected = s.look == preset.look
                 val tokens = remember(preset) { LookPresets.apply(AppSettings(), preset.look).previewTokens() }
+                val interaction = remember { MutableInteractionSource() }
+                // The ring moves between previews instead of jumping (design 7.8).
+                val ring by animateDpAsState(if (selected) SettingsDimens.ring else 1.dp, motion.spatialFast(), label = "ring")
+                val ringColour by animateColorAsState(if (selected) c.primary else c.outlineVariant, motion.effects(), label = "ringColour")
                 Column(
                     Modifier
                         .weight(1f)
+                        .pressScale(interaction)
                         .clip(GalleryShape.m)
-                        .selectable(selected = selected, role = Role.RadioButton) { onApply(preset.look) }
+                        .selectable(selected = selected, interactionSource = interaction, indication = ripple(), role = Role.RadioButton) { onApply(preset.look) }
                         .padding(vertical = Spacing.xs)
                         .semantics(mergeDescendants = true) { contentDescription = "${preset.title}, ${i + 1} of ${LookPresets.all.size}" },
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -245,15 +264,16 @@ fun HomeLookCard(s: AppSettings, items: List<MediaItem>, onApply: (Look) -> Unit
                             .height(SettingsDimens.lookPreviewHeight)
                             .clip(shape)
                             .background(c.surface)
-                            .border(if (selected) SettingsDimens.ring else 1.dp, if (selected) c.primary else c.outlineVariant, shape)
+                            .border(ring.coerceAtLeast(1.dp), ringColour, shape)
                             .padding(Spacing.xs),
                     ) {
                         LookPreviewTiles(tokens, items, scale = 0.35f, count = PREVIEW_ITEMS * 3)
                     }
+                    val label by animateColorAsState(if (selected) c.onSurface else c.onSurfaceVariant, motion.effects(), label = "label")
                     Text(
                         preset.title,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) c.onSurface else c.onSurfaceVariant,
+                        color = label,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = Spacing.xs),
@@ -264,10 +284,19 @@ fun HomeLookCard(s: AppSettings, items: List<MediaItem>, onApply: (Look) -> Unit
     }
 }
 
-/** The 220 dp live preview at the top of App look: the newest photos with the current, animating tokens. */
+/**
+ * The parts of a Look that cannot tween (columns, tile shape, headers, lead photo, badges): when one changes the
+ * preview cross-fades. Gap, corners and edge already animate in the theme, so they are left out of the key.
+ */
+internal fun LookTokens.structure(): LookTokens = copy(gap = 0.dp, tileCorner = 0.dp, gridEdge = 0.dp, albumCorner = 0.dp)
+
+/**
+ * The 220 dp live preview at the top of App look: the newest photos with the current, animating tokens. A change the
+ * theme cannot tween cross-fades the old grid into the new one, never a hard cut (design 7.8).
+ */
 @Composable
 fun LookPreviewCard(s: AppSettings, items: List<MediaItem>) {
-    val tokens = LocalLookTokens.current.copy(columns = s.columnsPortrait)
+    val live = LocalLookTokens.current.copy(columns = s.columnsPortrait)
     Surface(
         shape = GalleryShape.l,
         color = MaterialTheme.colorScheme.surface,
@@ -277,7 +306,10 @@ fun LookPreviewCard(s: AppSettings, items: List<MediaItem>) {
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, GalleryShape.l)
             .semantics { contentDescription = "Preview of the photo grid with these settings" },
     ) {
-        LookPreviewTiles(tokens, items, header = true, modifier = Modifier.padding(vertical = Spacing.s), count = PREVIEW_ITEMS * 2)
+        Crossfade(live.structure(), animationSpec = LocalMotion.current.effectsSlow(), label = "lookPreview") { shape ->
+            val tokens = shape.copy(gap = live.gap, tileCorner = live.tileCorner, gridEdge = live.gridEdge)
+            LookPreviewTiles(tokens, items, header = true, modifier = Modifier.padding(vertical = Spacing.s), count = PREVIEW_ITEMS * 2)
+        }
     }
 }
 
@@ -291,19 +323,20 @@ fun LookChoices(s: AppSettings, onApply: (Look) -> Unit, highlight: Boolean) {
         rows.forEachIndexed { i, (look, title, blurb) ->
             val selected = s.look == look
             val enabled = look != Look.CUSTOM || selected
-            RowSurface(segmentShape(i, rows.size), highlight = highlight && selected) {
+            val interaction = remember { MutableInteractionSource() }
+            RowSurface(segmentShape(i, rows.size), Modifier.pressScale(interaction), highlight = highlight && selected) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .selectable(selected = selected, enabled = enabled, role = Role.RadioButton) { onApply(look) }
+                        .selectable(selected = selected, enabled = enabled, interactionSource = interaction, indication = ripple(), role = Role.RadioButton) { onApply(look) }
                         .padding(horizontal = Spacing.xs, vertical = Spacing.xs)
-                        .alpha(if (enabled) 1f else DISABLED),
+                        .alpha(enabledAlpha(enabled)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(selected = selected, onClick = null, enabled = enabled, modifier = Modifier.padding(Spacing.sm))
                     Column(Modifier.weight(1f).padding(end = Spacing.sm)) {
                         Text(title, style = MaterialTheme.typography.bodyLarge)
-                        Text(blurb, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        RollingText(blurb, MaterialTheme.typography.bodyMedium, MaterialTheme.colorScheme.onSurfaceVariant, maxLines = Int.MAX_VALUE)
                     }
                 }
             }
@@ -317,13 +350,26 @@ fun LookChoices(s: AppSettings, onApply: (Look) -> Unit, highlight: Boolean) {
  */
 @Composable
 fun LookFooter(s: AppSettings, advanced: Boolean, onAdvanced: () -> Unit, onApply: (Look) -> Unit) {
-    if (!advanced) {
-        TextButton(onClick = onAdvanced) {
-            Icon(Icons.Outlined.Tune, contentDescription = null)
-            Text("Fine-tune columns, gap, corners and more", modifier = Modifier.padding(start = Spacing.s))
+    val motion = LocalMotion.current
+    val base = LookPresets.of(s.lookBase) ?: LookPresets.of(Look.CLASSIC)!!
+    val shown = when {
+        !advanced -> "fine-tune"
+        s.look == Look.CUSTOM -> base.title
+        else -> ""
+    }
+    // The offer and the reset button fade and resize into each other as the mode or the look changes.
+    AnimatedContent(
+        shown,
+        transitionSpec = { (fadeIn(motion.effects()) togetherWith fadeOut(motion.effects())).using(SizeTransform(clip = false)) },
+        label = "lookFooter",
+    ) { state ->
+        when (state) {
+            "fine-tune" -> TextButton(onClick = onAdvanced) {
+                Icon(Icons.Outlined.Tune, contentDescription = null)
+                Text("Fine-tune columns, gap, corners and more", modifier = Modifier.padding(start = Spacing.s))
+            }
+            "" -> Box(Modifier.fillMaxWidth())
+            else -> FilledTonalButton(onClick = { onApply(base.look) }, modifier = Modifier.padding(top = Spacing.s)) { Text("Reset to $state") }
         }
-    } else if (s.look == Look.CUSTOM) {
-        val base = LookPresets.of(s.lookBase) ?: LookPresets.of(Look.CLASSIC)!!
-        FilledTonalButton(onClick = { onApply(base.look) }, modifier = Modifier.padding(top = Spacing.s)) { Text("Reset to ${base.title}") }
     }
 }

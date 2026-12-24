@@ -1,13 +1,24 @@
 package com.markfoundry.gallery.ui.settings
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +68,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -76,6 +89,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -87,6 +101,8 @@ import com.markfoundry.gallery.settings.SettingsIndex
 import com.markfoundry.gallery.settings.ToggleSetting
 import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.PRESS_SCALE_KEY
+import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -140,8 +156,11 @@ fun RowSurface(
         }
     }
     val longClick by rememberUpdatedState(onLongClick)
+    val interaction = remember { MutableInteractionSource() }
     val clickable = when {
         onClick != null -> Modifier.combinedClickable(
+            interactionSource = interaction,
+            indication = ripple(),
             enabled = enabled,
             role = role,
             onClickLabel = onClickLabel,
@@ -160,7 +179,9 @@ fun RowSurface(
             }
         else -> Modifier
     }.then(if (semantics != null) Modifier.semantics(mergeDescendants = true, properties = semantics) else Modifier)
-    Surface(shape = shape, color = lerp(c.surfaceContainer, c.secondaryContainer, flash.value), modifier = modifier.fillMaxWidth()) {
+    // Press feedback (design 7.8): tappable rows scale like cards.
+    val press = if (onClick != null) Modifier.pressScale(interaction) else Modifier
+    Surface(shape = shape, color = lerp(c.surfaceContainer, c.secondaryContainer, flash.value), modifier = modifier.fillMaxWidth().then(press)) {
         Column(clickable.heightIn(min = LocalLookTokens.current.listItemMinHeight), content = content)
     }
 }
@@ -175,17 +196,19 @@ fun RowContent(
     icon: ImageVector? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val motion = LocalMotion.current
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = LocalLookTokens.current.listItemMinHeight)
             .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)
-            .alpha(if (enabled) 1f else DISABLED),
+            .alpha(enabledAlpha(enabled)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
         if (icon != null) IconWell(icon)
-        Column(Modifier.weight(1f)) {
+        // A helper line that appears or changes (a setting becomes disabled) grows the row instead of jumping.
+        Column(Modifier.weight(1f).animateContentSize(motion.spatial())) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (!supporting.isNullOrEmpty()) {
                 Text(supporting, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -193,6 +216,46 @@ fun RowContent(
         }
         trailing?.invoke()
     }
+}
+
+/** Enabled and disabled content fade into each other (design 2.1 disabled alpha). */
+@Composable
+fun enabledAlpha(enabled: Boolean): Float =
+    animateFloatAsState(if (enabled) 1f else DISABLED, LocalMotion.current.effects(), label = "enabled").value
+
+/** Which way a changed number rolls: 1 up (bigger), -1 down, 0 for text that is not a number or did not change. */
+internal fun rollDirection(from: String, to: String): Int {
+    fun number(s: String) = Regex("""-?\d+""").find(s)?.value?.toIntOrNull()
+    val a = number(from)
+    val b = number(to)
+    return when {
+        a == null || b == null || a == b -> 0
+        b > a -> 1
+        else -> -1
+    }
+}
+
+/**
+ * Text that changes in place (values, counts, the look's name): numbers roll half a line up or down with a fade,
+ * words cross-fade (design 7.8). Reduced motion keeps only the fade.
+ */
+@Composable
+fun RollingText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier, maxLines: Int = 1) {
+    val motion = LocalMotion.current
+    AnimatedContent(
+        targetState = text,
+        transitionSpec = {
+            val dir = rollDirection(initialState, targetState)
+            if (motion.reduced || dir == 0) {
+                fadeIn(motion.effects()) togetherWith fadeOut(motion.effects())
+            } else {
+                (slideInVertically(motion.spatialFast(IntOffset.VisibilityThreshold)) { it * dir / 2 } + fadeIn(motion.effects())) togetherWith
+                    (slideOutVertically(motion.spatialFast(IntOffset.VisibilityThreshold)) { -it * dir / 2 } + fadeOut(motion.effects()))
+            }.using(SizeTransform(clip = false))
+        },
+        modifier = modifier,
+        label = "rolling",
+    ) { Text(it, style = style, color = color, maxLines = maxLines, overflow = TextOverflow.Ellipsis) }
 }
 
 /** The small heading above a group ("Video", "Sharing"). */
@@ -230,7 +293,7 @@ fun NavRow(
     RowSurface(shape, modifier, highlight = highlight, enabled = enabled, onClick = onClick, role = Role.Button) {
         RowContent(title, summary, enabled = enabled, icon = icon) {
             if (trailingText != null) {
-                Text(trailingText, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                RollingText(trailingText, MaterialTheme.typography.labelLarge, MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Chevron()
         }
@@ -334,7 +397,7 @@ fun ChoiceRow(
         if (setting.menu) {
             RowSurface(shape, highlight = env.highlight, enabled = env.enabled, onClick = { picker = true }, onLongClick = { menu = true }, role = Role.DropdownList) {
                 RowContent(setting.title, env.supporting(setting.summary), enabled = env.enabled) {
-                    Text(setting.label(s), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    RollingText(setting.label(s), MaterialTheme.typography.labelLarge, MaterialTheme.colorScheme.primary)
                     Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -353,7 +416,7 @@ fun ChoiceRow(
         } else {
             RowSurface(shape, highlight = env.highlight, enabled = env.enabled, onLongClick = { menu = true }) {
                 Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)) {
-                    Column(Modifier.alpha(if (env.enabled) 1f else DISABLED)) {
+                    Column(Modifier.alpha(enabledAlpha(env.enabled)).animateContentSize(LocalMotion.current.spatial())) {
                         Text(setting.title, style = MaterialTheme.typography.bodyLarge)
                         env.supporting(setting.summary)?.let {
                             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -396,10 +459,10 @@ fun SliderRow(
     var menu by remember { mutableStateOf(false) }
     Box {
         RowSurface(shape, highlight = env.highlight, enabled = env.enabled, onLongClick = { menu = true }) {
-            Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical).alpha(if (env.enabled) 1f else DISABLED)) {
+            Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical).alpha(enabledAlpha(env.enabled))) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(setting.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Text(setting.format(shown), style = MaterialTheme.typography.labelLarge.tabular, color = MaterialTheme.colorScheme.primary)
+                    RollingText(setting.format(shown), MaterialTheme.typography.labelLarge.tabular, MaterialTheme.colorScheme.primary)
                 }
                 env.supporting(setting.summary)?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -468,21 +531,26 @@ fun StepperRow(setting: IntSetting, s: com.markfoundry.gallery.settings.AppSetti
             },
         ) {
             RowContent(setting.title, env.supporting(setting.summary), enabled = env.enabled) {
-                FilledTonalIconButton(onClick = { set(value - setting.step) }, enabled = env.enabled && value > setting.min) {
-                    Icon(Icons.Outlined.Remove, contentDescription = "Fewer")
-                }
-                Text(
+                StepButton(Icons.Outlined.Remove, "Fewer", env.enabled && value > setting.min) { set(value - setting.step) }
+                RollingText(
                     "$value",
-                    style = MaterialTheme.typography.titleMedium.tabular,
-                    modifier = Modifier.widthIn(min = Spacing.l),
-                    maxLines = 1,
+                    MaterialTheme.typography.titleMedium.tabular,
+                    MaterialTheme.colorScheme.onSurface,
+                    Modifier.widthIn(min = Spacing.l),
                 )
-                FilledTonalIconButton(onClick = { set(value + setting.step) }, enabled = env.enabled && value < setting.max) {
-                    Icon(Icons.Outlined.Add, contentDescription = "More")
-                }
+                StepButton(Icons.Outlined.Add, "More", env.enabled && value < setting.max) { set(value + setting.step) }
             }
         }
         ResetMenu(menu, setting.isChanged(s), { menu = false }) { env.onReset(setting) }
+    }
+}
+
+/** A stepper's minus or plus: a tonal icon button that presses in like a key (design 7.8). */
+@Composable
+private fun StepButton(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    FilledTonalIconButton(onClick = onClick, enabled = enabled, interactionSource = interaction, modifier = Modifier.pressScale(interaction, PRESS_SCALE_KEY)) {
+        Icon(icon, contentDescription = description)
     }
 }
 
