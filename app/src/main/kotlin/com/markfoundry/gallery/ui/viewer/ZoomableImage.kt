@@ -56,6 +56,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -189,10 +190,18 @@ internal fun ZoomableImage(
     val tap by rememberUpdatedState(onTap)
     val zoomTarget by rememberUpdatedState(doubleTapScale)
     var fromFull by remember(item.id) { mutableStateOf(false) }
+    var thumbGone by remember(item.id) { mutableStateOf(false) }
     var animated by remember(item.id) { mutableStateOf(false) }
 
     LaunchedEffect(item.id) {
         if (item.width > 0 && item.height > 0) state.imageSize = Size(item.width.toFloat(), item.height.toFloat())
+    }
+    // Keep the thumbnail under the full image until its cross-fade is done, so nothing flashes.
+    LaunchedEffect(fromFull) {
+        if (fromFull) {
+            delay(CROSSFADE_MS + 60L)
+            thumbGone = true
+        }
     }
     // A photo you swiped away is back to fit when you return to it.
     LaunchedEffect(isCurrent) { if (!isCurrent) state.reset() }
@@ -212,7 +221,7 @@ internal fun ZoomableImage(
         ImageRequest.Builder(context)
             .data(item.uri)
             .size(boxW.coerceAtLeast(1), boxH.coerceAtLeast(1))
-            .crossfade(120)
+            .crossfade(CROSSFADE_MS)
             .apply { if (item.mime in ANIMATED_MIMES) decoderFactory(AnimatedImageDecoder.Factory()) }
             .build()
     }
@@ -249,7 +258,7 @@ internal fun ZoomableImage(
                     },
             ) {
                 // The system thumbnail shows at once; the screen-sized decode replaces it.
-                if (!fromFull) {
+                if (!thumbGone) {
                     AsyncImage(
                         model = MediaThumb(item.uri, THUMB_PX),
                         contentDescription = null,
@@ -340,6 +349,7 @@ private suspend fun PointerInputScope.zoomGestures(state: ZoomState, scope: Coro
 }
 
 private const val THUMB_PX = 512
+private const val CROSSFADE_MS = 150
 private val ANIMATED_MIMES = setOf("image/gif", "image/webp", "image/heif", "image/heic", "image/avif")
 /** Formats BitmapRegionDecoder reads. */
 private val DETAIL_MIMES = setOf("image/jpeg", "image/png", "image/webp", "image/heif", "image/heic")
