@@ -109,7 +109,7 @@ internal fun FastScroller(
     label: (itemIndex: Int) -> String,
     yearMarks: (minGap: Float) -> List<TrackMark>,
     landingRow: (itemIndex: Int) -> Int,
-    months: ScrollerMonths?,
+    months: ScrollerMonths,
     modifier: Modifier = Modifier,
 ) {
     val motion = LocalMotion.current
@@ -212,7 +212,7 @@ internal fun FastScroller(
                         .size(TouchWidth, TouchHeight)
                         .semantics {
                             contentDescription = "Scroll position"
-                            val m = months ?: return@semantics
+                            val m = months
                             val starts = m.starts()
                             if (starts.size < 2) return@semantics
                             val now = monthOf(starts, topItem)

@@ -24,13 +24,12 @@ class ScrollLabels(private val locale: Locale = Locale.getDefault(), private val
     private val monthLong = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
 
     fun bubble(item: MediaItem, sort: SortKey, grouping: Granularity = Granularity.DAY): String {
-        val date = Grouping.dateOf(sort)
+        val date = Grouping.dateOf(sort) ?: return if (sort == SortKey.NAME) initial(item.name) else formatSize(item.sizeBytes, locale)
+        val ms = date(item)
         return when {
-            date == null && sort == SortKey.NAME -> initial(item.name)
-            date == null -> formatSize(item.sizeBytes, locale)
-            date(item) <= 0 -> UNKNOWN
-            grouping == Granularity.YEAR -> Instant.ofEpochMilli(date(item)).atZone(zone).year.toString()
-            else -> Instant.ofEpochMilli(date(item)).atZone(zone).format(month)
+            ms <= 0 -> UNKNOWN
+            grouping == Granularity.YEAR -> Instant.ofEpochMilli(ms).atZone(zone).year.toString()
+            else -> Instant.ofEpochMilli(ms).atZone(zone).format(month)
         }
     }
 
@@ -42,22 +41,23 @@ class ScrollLabels(private val locale: Locale = Locale.getDefault(), private val
     }
 
     /**
-     * The first item of the month (the year when [yearly]) that holds item [index], so releasing the scroller lands
-     * on the start of the month its bubble showed. Non-date sorts land on the item itself.
+     * The first item of the month (the year for YEAR [grouping]) that holds item [index], so releasing the scroller
+     * lands on the start of the period its bubble showed. Non-date sorts land on the item itself. The period's bounds
+     * are worked out once, so walking back over a year of items only compares numbers.
      */
-    fun periodStart(items: List<MediaItem>, sort: SortKey, index: Int, yearly: Boolean): Int {
+    fun periodStart(items: List<MediaItem>, sort: SortKey, index: Int, grouping: Granularity): Int {
         val date = Grouping.dateOf(sort) ?: return index
         if (index !in items.indices) return index.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-        val key = periodKey(date(items[index]), yearly)
+        val ms = date(items[index])
+        val range = if (ms <= 0) Long.MIN_VALUE..0L else {
+            val day = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+            val first = if (grouping == Granularity.YEAR) day.withDayOfYear(1) else day.withDayOfMonth(1)
+            val next = if (grouping == Granularity.YEAR) first.plusYears(1) else first.plusMonths(1)
+            first.atStartOfDay(zone).toInstant().toEpochMilli() until next.atStartOfDay(zone).toInstant().toEpochMilli()
+        }
         var i = index
-        while (i > 0 && periodKey(date(items[i - 1]), yearly) == key) i--
+        while (i > 0 && date(items[i - 1]) in range) i--
         return i
-    }
-
-    private fun periodKey(ms: Long, yearly: Boolean): Long {
-        if (ms <= 0) return Long.MIN_VALUE
-        val d = Instant.ofEpochMilli(ms).atZone(zone)
-        return if (yearly) d.year.toLong() else d.year * 12L + d.monthValue
     }
 
     /**

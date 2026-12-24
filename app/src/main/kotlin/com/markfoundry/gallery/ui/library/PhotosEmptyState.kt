@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.HeaderMetrics
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -97,12 +98,13 @@ internal fun PhotosLoading(modifier: Modifier = Modifier) {
             val tile = cell / tokens.tileAspect
             val corner = CornerRadius(tokens.tileCorner.toPx())
             val bar = Size(Spacing.xxl.toPx() * 2, Spacing.m.toPx())
+            val header = HeaderMetrics.padding(tokens.headerStyle)
             var y = 0f
             var section = 0
             while (y < size.height) {
-                y += Spacing.sectionHeaderTop.toPx()
-                drawRoundRect(placeholder, Offset(Spacing.sectionHeaderStart.toPx(), y), bar, CornerRadius(Corners.s.toPx()))
-                y += bar.height + Spacing.sectionHeaderBottom.toPx()
+                y += header.top.toPx()
+                drawRoundRect(placeholder, Offset(header.start.toPx(), y), bar, CornerRadius(Corners.s.toPx()))
+                y += bar.height + header.bottom.toPx()
                 repeat(if (section % 2 == 0) 2 else 3) {
                     for (c in 0 until cols) drawRoundRect(placeholder, Offset(edge + c * (cell + gap), y), Size(cell, tile), corner)
                     y += tile + gap

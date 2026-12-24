@@ -12,6 +12,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -41,6 +42,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -60,6 +62,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.TextStyle
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.MediaFormat
+import com.markfoundry.gallery.domain.mediaSummary
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -98,7 +102,8 @@ fun ClearSelectionButton(selection: SelectionState) {
 
 /** "1,204 selected", every digit rolling up or down on its own as the count changes (design 5.6 and 7.8). */
 @Composable
-fun SelectionCount(selection: SelectionState, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.titleLarge) {
+fun SelectionCount(selection: SelectionState, modifier: Modifier = Modifier) {
+    val style = MaterialTheme.typography.titleLarge
     val n = selection.count
     // Entering selection says so; every later change says the new count (design 5.6).
     val entered = remember { mutableStateOf(true) }
@@ -156,7 +161,7 @@ fun SelectionActions(
     onTrashed: (List<MediaItem>) -> Unit = {},
 ) {
     val allFavorite by rememberAllFavorite(selection, items)
-    val allSelected by remember(items, selection) { derivedStateOf { selection.isAllSelected(items) } }
+    val allSelected by rememberAllSelected(selection, items)
     var menu by remember { mutableStateOf(false) }
 
     ToolbarIconButton(ToolbarAction("Share", Icons.Outlined.Share, { actions.share(selection.selected(items), settings.stripLocationOnShare) }))
@@ -169,12 +174,7 @@ fun SelectionActions(
         }
     }
     ToolbarIconButton(
-        ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, {
-            val chosen = selection.selected(items)
-            actions.trash(chosen)
-            selection.clear()
-            onTrashed(chosen)
-        }),
+        ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, { onTrashed(trashSelected(selection, items, actions)) }),
     )
     Box {
         ToolbarIconButton(ToolbarAction("More options", Icons.Outlined.MoreVert, { menu = true }))
@@ -197,10 +197,16 @@ fun SelectionActions(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SelectionTopBar(selection: SelectionState, items: List<MediaItem>, modifier: Modifier = Modifier) {
-    val allSelected by remember(items, selection) { derivedStateOf { selection.isAllSelected(items) } }
+fun SelectionTopBar(
+    selection: SelectionState,
+    items: List<MediaItem>,
+    modifier: Modifier = Modifier,
+    windowInsets: WindowInsets = TopAppBarDefaults.windowInsets,
+) {
+    val allSelected by rememberAllSelected(selection, items)
     TopAppBar(
         modifier = modifier,
+        windowInsets = windowInsets,
         title = { SelectionCount(selection) },
         navigationIcon = { ClearSelectionButton(selection) },
         actions = {
@@ -213,7 +219,7 @@ fun SelectionTopBar(selection: SelectionState, items: List<MediaItem>, modifier:
 }
 
 /** Sharing more than this many items asks first (design 5.6). */
-const val SHARE_WARN_COUNT = 100
+private const val SHARE_WARN_COUNT = 100
 
 /**
  * Selection mode's bottom half (design 5.6): while anything is selected, the floating navigation bar becomes the
@@ -263,10 +269,7 @@ fun SelectionChrome(
                         },
                     ),
                     ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, {
-                        val chosen = selection.selected(items)
-                        actions.trash(chosen)
-                        selection.clear()
-                        snackbars?.onTrashed(chosen)
+                        trashSelected(selection, items, actions).let { snackbars?.onTrashed(it) }
                     }),
                     ToolbarAction("More options", Icons.Outlined.MoreVert, { menu = true }),
                 ),
@@ -325,12 +328,7 @@ private const val NO_APP = "Could not open it. No app on this phone takes this f
 /** "3 photos, 2 videos. 34.2 MB in total." */
 internal fun selectionDetails(items: List<MediaItem>): String {
     val videos = items.count { it.isVideo }
-    val photos = items.size - videos
-    val counts = listOfNotNull(
-        photos.takeIf { it > 0 }?.let { if (it == 1) "1 photo" else "$it photos" },
-        videos.takeIf { it > 0 }?.let { if (it == 1) "1 video" else "$it videos" },
-    ).joinToString(", ")
-    return "$counts. ${ScrollLabels.formatSize(items.sumOf { it.sizeBytes })} in total."
+    return "${mediaSummary(items.size - videos, videos)}. ${MediaFormat.fileSize(items.sumOf { it.sizeBytes })} in total."
 }
 
 /** A menu entry for an action that comes in a later build: shown, disabled, and saying so. */
@@ -354,12 +352,30 @@ private fun MenuAction(label: String, icon: ImageVector, onClick: () -> Unit) {
     DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, contentDescription = null) }, onClick = onClick)
 }
 
-/** True when every selected item is already a favourite (the heart is filled and tapping it removes them). */
+/** Moves the selected items to the trash and ends the selection; returns what was moved (for the Undo snackbar). */
+private fun trashSelected(selection: SelectionState, items: List<MediaItem>, actions: MediaActions): List<MediaItem> {
+    val chosen = selection.selected(items)
+    actions.trash(chosen)
+    selection.clear()
+    return chosen
+}
+
 @Composable
-private fun rememberAllFavorite(selection: SelectionState, items: List<MediaItem>) = remember(items, selection) {
-    derivedStateOf {
-        val s = selection.ids
-        s.isNotEmpty() && items.none { it.id in s && !it.favorite }
+private fun rememberAllSelected(selection: SelectionState, items: List<MediaItem>): State<Boolean> =
+    remember(items, selection) { derivedStateOf { selection.isAllSelected(items) } }
+
+/**
+ * True when every selected item is already a favourite (the heart is filled and tapping it removes them). Checks the
+ * selection against the list's favourites, so a drag-select step costs the selection's size, not the list's.
+ */
+@Composable
+private fun rememberAllFavorite(selection: SelectionState, items: List<MediaItem>): State<Boolean> {
+    val favorites = remember(items) { items.filter { it.favorite }.mapTo(HashSet()) { it.id } }
+    return remember(favorites, selection) {
+        derivedStateOf {
+            val s = selection.ids
+            s.isNotEmpty() && favorites.containsAll(s)
+        }
     }
 }
 

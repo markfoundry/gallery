@@ -80,10 +80,10 @@ class ScrollLabelsTest {
             testItem(1, takenMs = ms(2026, 12, 20)), testItem(2, takenMs = ms(2026, 12, 2)),
             testItem(3, takenMs = ms(2026, 11, 30)), testItem(4, takenMs = ms(2026, 11, 1)),
         )
-        assertEquals(0, labels.periodStart(list, SortKey.TAKEN, 1, yearly = false))
-        assertEquals(2, labels.periodStart(list, SortKey.TAKEN, 3, yearly = false))
-        assertEquals(0, labels.periodStart(list, SortKey.TAKEN, 3, yearly = true))
+        assertEquals(0, labels.periodStart(list, SortKey.TAKEN, 1, Granularity.MONTH))
+        assertEquals(2, labels.periodStart(list, SortKey.TAKEN, 3, Granularity.MONTH))
+        assertEquals(0, labels.periodStart(list, SortKey.TAKEN, 3, Granularity.YEAR))
         // Names have no months: the item itself.
-        assertEquals(3, labels.periodStart(list, SortKey.NAME, 3, yearly = false))
+        assertEquals(3, labels.periodStart(list, SortKey.NAME, 3, Granularity.MONTH))
     }
 }

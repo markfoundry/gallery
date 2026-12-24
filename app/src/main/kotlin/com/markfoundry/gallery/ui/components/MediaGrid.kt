@@ -86,7 +86,6 @@ class TileActions(
 /** Edge auto-scroll while drag-selecting (design 7.5): a 64 dp band, up to 1,600 dp/s. */
 private val AutoScrollZone = 64.dp
 private val AutoScrollMax = 1_600.dp
-private val LeadPad = 14.dp
 private const val PINNED_ALPHA = 0.94f
 
 /**
@@ -127,8 +126,10 @@ fun MediaGrid(
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val ladder = remember(landscape, width) { pinchLadder(landscape, width) }
     val zoom = remember { GridZoom() }
-    // A pinched count stands in until the saved setting catches up (it never does without onSettings).
+    // A pinched count stands in until the saved setting catches up (it never does without onSettings); it belongs to
+    // one orientation, so a rotation drops it.
     LaunchedEffect(tokens.columns) { if (!zoom.pinching && zoom.pinched == tokens.columns) zoom.pinched = null }
+    LaunchedEffect(ladder) { if (!zoom.pinching) zoom.pinched = null }
     val columns = zoom.pinched ?: tokens.columns
 
     val sortKey = settings.sortKey
@@ -143,7 +144,7 @@ fun MediaGrid(
     }
     val base = sections.rows(grouping)
     val rows = remember(base, topContent != null) { if (topContent != null) RowsWithTop(base) else base }
-    val sectionText = remember(base) { SectionText() }
+    val sectionText = remember(sections) { SectionText() }
 
     BackHandler(enabled = selection.active) { selection.clear() }
     LaunchedEffect(items, selection) { selection.retain(items) }
@@ -173,8 +174,7 @@ fun MediaGrid(
     // Set when a tile here opens the viewer; read once when the grid comes back, to bring the photo the viewer
     // ended on into view before the shared element flies back to it (design 7.1).
     val opened = rememberSaveable { mutableStateOf(false) }
-    val returning = remember { opened.value }
-    val returnHandled = remember { BooleanArray(1) }
+    val returning = remember { booleanArrayOf(opened.value) }
     var menuRow by remember { mutableIntStateOf(-1) }
     var menuPinned by remember { mutableStateOf(false) }
 
@@ -195,8 +195,12 @@ fun MediaGrid(
         val viewportPx = (heightPx - padTopPx - padBottomPx).roundToInt().coerceAtLeast(1)
         val sticky = tokens.stickyHeaders && geometry.headerCount > 0
         val pinned = remember(state, geometry, headerPx, sticky) { PinnedHeader(state, geometry, headerPx, sticky) }
-        val cellPx = (innerPx - gapPx * (geometry.columns - 1)) / geometry.columns
+        // 1 while the pinned copy shows; mid-pinch it fades out and the real header (hidden while pinned) fades back.
+        val pinnedShown = animateFloatAsState(if (zoom.pinching) 0f else 1f, motion.effectsFast(), label = "pinned")
+        val cellPx = GridGeometry.cellPx(innerPx, geometry.columns, gapPx)
         val roomyPx = with(density) { ROOMY_TILE.roundToPx() }
+        val fadeSpec = remember(motion) { motion.effects<Float>() }
+        val placementSpec = remember(motion) { motion.tilePlacement() }
 
         fun zoomStep(zoomIn: Boolean): Boolean {
             val next = ZoomLadder.step(ladder, columns, zoomIn) ?: return false
@@ -225,7 +229,9 @@ fun MediaGrid(
                 menuRow = row
                 menuPinned = onPinned
             }
-            touch.persistColumns = { c -> if (c != tokens.columns) onSettings?.invoke { it.withShownColumns(landscape, width, c) } }
+            touch.persistColumns = { c ->
+                if (c == tokens.columns) zoom.pinched = null else onSettings?.invoke { it.withShownColumns(landscape, width, c) }
+            }
             touch.settle = { from -> scope.launch { animate(from, 1f, animationSpec = motion.spatial()) { v, _ -> zoom.scale = v } } }
             // After a mid-pinch column change, keep the item that was under the fingers under them.
             val anchor = zoom.anchor
@@ -236,8 +242,8 @@ fun MediaGrid(
                 val t = geometry.targetAt((geometry.topOf(row) - wantedTop).roundToInt())
                 state.requestScrollToItem(t.row, t.offset)
             }
-            if (returning && !returnHandled[0]) {
-                returnHandled[0] = true
+            if (returning[0]) {
+                returning[0] = false
                 opened.value = false
                 val id = target.id
                 val index = if (id == null) -1 else items.indexOfFirst { it.id == id }
@@ -323,13 +329,19 @@ fun MediaGrid(
             ) { index ->
                 // No placement springs mid-pinch: the column steps are anchored, not animated.
                 val animated = Modifier.animateItem(
-                    fadeInSpec = motion.effects(),
-                    placementSpec = if (zoom.pinching) null else motion.tilePlacement(),
-                    fadeOutSpec = motion.effects(),
+                    fadeInSpec = fadeSpec,
+                    placementSpec = if (zoom.pinching) null else placementSpec,
+                    fadeOutSpec = fadeSpec,
                 )
                 when (val row = rows[index]) {
                     Row.Top -> Box(animated.fillMaxWidth().bleed(startPx, endPx).onSizeChanged { topPx = it.height }) { topContent?.invoke() }
-                    is Row.Header -> Header(index, row, onPinned = false, modifier = animated.bleed(startPx, endPx))
+                    // While its copy is pinned on the translucent strip, the real header is hidden so it never shows through.
+                    is Row.Header -> Header(
+                        index,
+                        row,
+                        onPinned = false,
+                        modifier = animated.bleed(startPx, endPx).graphicsLayer { alpha = if (pinned.row == index) 1f - pinnedShown.value else 1f },
+                    )
                     is Row.Tile -> {
                         val item = row.item
                         val itemIndex = geometry.itemIndex(index)
@@ -347,13 +359,12 @@ fun MediaGrid(
                         val leadText = if (isLead) {
                             remember(item, leadStyle, sortKey, innerPx) {
                                 val ms = Grouping.dateOf(sortKey)?.invoke(item) ?: item.takenMs
-                                val room = (innerPx - with(density) { LeadPad.roundToPx() } * 2).coerceAtLeast(1)
+                                val room = (innerPx - with(density) { LEAD_PAD.roundToPx() } * 2).coerceAtLeast(1)
                                 LeadText(measurer.measure(sectionText.lead(ms), leadStyle, TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = room)))
                             }
                         } else {
                             null
                         }
-                        val description = remember(item) { tileDescription(item) }
                         MediaTile(
                             item = item,
                             height = with(density) { tilePx.toDp() },
@@ -367,7 +378,7 @@ fun MediaGrid(
                             duration = duration,
                             lead = leadText,
                             semantics = TileSemantics(
-                                description = description,
+                                description = { tileDescription(item) },
                                 clickLabel = when {
                                     !selecting -> "Open"
                                     selected -> "Deselect"
@@ -385,13 +396,11 @@ fun MediaGrid(
         }
 
         // The pinned header: drawn over the grid (design 10.4.3), pushed up by the next one, faded out mid-pinch (the
-        // fade is read in the layer only, so it never recomposes the grid). It has no pointer input; the grid's
-        // gesture handler maps touches on it to its header row.
-        val pinnedRow = pinned.row
-        val pinnedShown = animateFloatAsState(if (zoom.pinching) 0f else 1f, motion.effectsFast(), label = "pinned")
-        if (sticky && pinnedRow >= 0) {
-            val header = rows.getOrNull(pinnedRow) as? Row.Header
-            if (header != null) {
+        // fade is read in the layer only). It reads the pinned row in its own scope, so a new section recomposes only
+        // this strip. It has no pointer input; the grid's gesture handler maps touches on it to its header row.
+        Scoped {
+            val pinnedRow = pinned.row
+            (rows.getOrNull(pinnedRow) as? Row.Header)?.let { header ->
                 Box(Modifier.padding(top = padTop).fillMaxWidth().clipToBounds()) {
                     Box(
                         Modifier
@@ -410,7 +419,6 @@ fun MediaGrid(
         }
 
         if (fastScroll && settings.fastScroller && geometry.contentHeight >= viewportPx * SCROLLER_SCREENS) {
-            val yearly = grouping == Granularity.YEAR
             FastScroller(
                 state = state,
                 geometry = geometry,
@@ -419,7 +427,7 @@ fun MediaGrid(
                 bottomPadding = padBottom,
                 label = { i -> labels.bubble(items[i], sortKey, grouping) },
                 yearMarks = { gap -> labels.yearMarks(items, sortKey, geometry, viewportPx, gap) },
-                landingRow = { i -> landingRow(geometry, labels.periodStart(items, sortKey, i, yearly)) },
+                landingRow = { i -> landingRow(geometry, labels.periodStart(items, sortKey, i, grouping)) },
                 months = remember(items, sortKey) {
                     val starts by lazy { labels.monthStarts(items, sortKey) }
                     ScrollerMonths(starts = { starts }, spoken = { i -> items.getOrNull(i)?.let { labels.spokenMonth(it, sortKey) } })
@@ -428,6 +436,10 @@ fun MediaGrid(
         }
     }
 }
+
+/** Gives [content] its own recompose scope, so the state it reads does not recompose the caller. */
+@Composable
+private fun Scoped(content: @Composable () -> Unit) = content()
 
 /** The scroller shows only when the content is at least this many screens tall (design 5.5). */
 private const val SCROLLER_SCREENS = 4
@@ -438,7 +450,7 @@ private val ROOMY_TILE = 72.dp
 /** The row to put at the top for the period starting at [item]: its section header when the period starts one. */
 private fun landingRow(geometry: GridGeometry, item: Int): Int {
     val row = geometry.rowOfItem(item)
-    return if (row > 0 && geometry.isHeader(row - 1) && geometry.headerFor(row - 1) == row - 1) row - 1 else row
+    return if (row > 0 && geometry.headerFor(row - 1) == row - 1) row - 1 else row
 }
 
 private fun countVideos(items: List<MediaItem>, range: IntRange): Int {
@@ -501,9 +513,7 @@ internal class GridRows(private val items: List<MediaItem>, private val date: ((
 
     fun rows(granularity: Granularity): List<Row> {
         if (!dated) return plain
-        built[granularity]?.let { return it }
-        val made = Grouping.rows(items, granularity, date = date!!)
-        return built.putIfAbsent(granularity, made) ?: made
+        return built.computeIfAbsent(granularity) { Grouping.rows(items, it, date = date!!) }
     }
 }
 
@@ -561,7 +571,6 @@ private class GridTouch(
 
     private var settling: Job? = null
     private var hitPinned = false
-    private var dragging = false
     private var anchorItem = -1
     private var lastItem = -1
     private var adding = true
@@ -626,7 +635,6 @@ private class GridTouch(
                 lastItem = index
                 selection.set(GridMath.selectRange(base, ::idAt, index, index, adding))
                 if (adding) selection.add(id)
-                dragging = true
                 return true
             }
             else -> return false
@@ -643,8 +651,7 @@ private class GridTouch(
     }
 
     override fun onDragEnd() {
-        if (dragging) haptics.perform(HapticFeedbackType.GestureEnd)
-        dragging = false
+        haptics.perform(HapticFeedbackType.GestureEnd)
         anchorItem = -1
     }
 

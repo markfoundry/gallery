@@ -83,7 +83,7 @@ internal data class HeaderPadding(val top: Dp, val bottom: Dp, val start: Dp)
  */
 internal object HeaderMetrics {
     /** COMPACT's date is labelLarge at 13 sp. */
-    val COMPACT_TITLE_SIZE: TextUnit = 13.sp
+    private val COMPACT_TITLE_SIZE: TextUnit = 13.sp
 
     fun padding(style: HeaderStyle): HeaderPadding = when (style) {
         HeaderStyle.STANDARD -> HeaderPadding(Spacing.sectionHeaderTop, Spacing.sectionHeaderBottom, Spacing.sectionHeaderStart)
@@ -117,7 +117,6 @@ internal object HeaderMetrics {
         if (style.lineHeight.isSpecified) style.lineHeight.toPx() else style.fontSize.toPx() * 1.3f
 }
 
-private val CircleSize = 22.dp
 private val CircleStroke = 2.dp
 private val HeaderEnd = Spacing.sm
 
@@ -223,7 +222,7 @@ private fun SelectCircle(visible: Boolean, selected: Boolean) {
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .padding(start = Spacing.s)
-                .size(CircleSize)
+                .size(CheckSize)
                 .background(fill, GalleryShape.full)
                 .then(if (selected) Modifier else Modifier.border(CircleStroke, scheme.outline, GalleryShape.full)),
         ) {

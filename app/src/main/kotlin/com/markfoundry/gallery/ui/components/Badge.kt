@@ -41,7 +41,7 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
 
 /** Black 55%: the lightest pill white text may sit on over any photo (4.7:1 on white, design 2.9). */
-val BadgePill = Color.Black.copy(alpha = 0.55f)
+private val BadgePill = Color.Black.copy(alpha = 0.55f)
 private val PlainShadow = Color.Black.copy(alpha = 0.7f)
 private val BadgeInset = 5.dp
 private val PlayGlyph = 12.dp
@@ -54,7 +54,7 @@ private val CirclePad = 3.dp
 private val ShadowOffset = 1.dp
 
 /** Text on tile badges grows with the font up to 1.3 times (design 8), then stops. */
-const val BADGE_MAX_FONT_SCALE = 1.3f
+private const val BADGE_MAX_FONT_SCALE = 1.3f
 
 /**
  * Everything a tile needs to draw its badges in its own draw pass (design 8: badges are not composables with their

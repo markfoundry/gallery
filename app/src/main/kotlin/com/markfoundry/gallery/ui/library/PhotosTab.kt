@@ -14,11 +14,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.onConsumedWindowInsetsChanged
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -42,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,7 +78,9 @@ import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.WidthClass
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -133,8 +138,9 @@ fun PhotosTab(
     // Trashed or deleted items leave the selection even while the grid is not shown (empty state).
     LaunchedEffect(shown) { selection.retain(shown) }
     // A new order starts at the top, whichever screen changed it; the old position means nothing in it.
-    val order = settings.sortKey to settings.sortDescending
-    val lastOrder = remember { arrayOf(order) }
+    // Saved as a string, so a change made while Photos was off screen is still seen when it comes back.
+    val order = "${settings.sortKey.name}:${settings.sortDescending}"
+    val lastOrder = rememberSaveable { arrayOf(order) }
     SideEffect {
         if (lastOrder[0] != order) {
             lastOrder[0] = order
@@ -170,6 +176,13 @@ fun PhotosTab(
         snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = (bottom.value - Spacing.xs).coerceAtLeast(0.dp))) },
         topBar = {
             var barHeight by remember { mutableIntStateOf(0) }
+            // Next to the rail (any width but compact) the rail already covers a start cutout, so the bars skip that
+            // inset and the title lines up with the headers. Integrator request: consume it in the shell instead.
+            val barInsets = if (LocalWidthClass.current != WidthClass.COMPACT) {
+                TopAppBarDefaults.windowInsets.only(WindowInsetsSides.Top + WindowInsetsSides.End)
+            } else {
+                TopAppBarDefaults.windowInsets
+            }
             val density = LocalDensity.current
             Box {
                 LargeTopAppBar(
@@ -181,6 +194,7 @@ fun PhotosTab(
                         containerColor = Color.Transparent,
                         scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                     ),
+                    windowInsets = barInsets,
                     scrollBehavior = scrollBehavior,
                     modifier = Modifier.onSizeChanged { barHeight = it.height },
                 )
@@ -197,7 +211,7 @@ fun PhotosTab(
                             .height(with(density) { barHeight.toDp() })
                             .background(MaterialTheme.colorScheme.surfaceContainer),
                     ) {
-                        SelectionTopBar(selection, shown)
+                        SelectionTopBar(selection, shown, windowInsets = barInsets)
                     }
                 }
             }

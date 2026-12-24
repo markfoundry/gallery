@@ -154,9 +154,12 @@ class GridGeometry private constructor(
 
     companion object {
         /** Width over height of a lead photo. */
-        const val LEAD_ASPECT = 1.5f
+        private const val LEAD_ASPECT = 1.5f
 
         val EMPTY = build(emptyList(), 4, 1, 0, 1)
+
+        /** Width of one cell when [columns] cells and the gaps between them share [widthPx]. */
+        fun cellPx(widthPx: Int, columns: Int, gapPx: Int): Int = ((widthPx - gapPx * (columns - 1)) / columns).coerceAtLeast(1)
 
         /**
          * [headerPx] is the height of every header (one style per grid), [topPx] that of [Row.Top] (measured), [aspect]
@@ -186,7 +189,7 @@ class GridGeometry private constructor(
             for (row in rows) if (row is Row.Tile) items++
             val rowOfItem = IntArray(items)
 
-            val cell = ((width - gapPx * (cols - 1)) / cols).coerceAtLeast(1)
+            val cell = cellPx(width, cols, gapPx)
             val tile = (cell / aspect.coerceIn(0.25f, 4f)).roundToInt().coerceAtLeast(1)
             val leadHeight = (width / LEAD_ASPECT).roundToInt().coerceAtLeast(1)
 

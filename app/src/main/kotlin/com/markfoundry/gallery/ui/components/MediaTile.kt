@@ -4,7 +4,6 @@ import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +51,7 @@ import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
@@ -63,18 +63,19 @@ import java.util.Locale
 
 /** A selected tile shrinks to this, inside its ring (design 2.9). */
 internal const val SELECTED_SCALE = 0.84f
-private val SelectedCorner = 16.dp
 private val RingWidth = 3.dp
 private val RingOffset = 3.dp
 private val CheckInset = 6.dp
-private val CheckSize = 22.dp
+/** The selection check circle, on tiles and on section headers. */
+internal val CheckSize = 22.dp
 private val CheckGlyph = 16.dp
 private val OpenRingSize = 20.dp
 private val OpenRingStroke = 2.dp
 private val OpenRingOutline = 1.dp
 private val OpenRingShade = Color.Black.copy(alpha = 0.25f)
 private val LeadScrim = Color.Black.copy(alpha = 0.62f)
-private val LeadPadStart = 14.dp
+/** The lead photo's text inset; the grid measures the text to fit inside it. */
+internal val LEAD_PAD = 14.dp
 private val LeadPadBottom = 10.dp
 
 /** Thumbnails that were not already in memory fade in this fast (design 2.9); cached ones appear at once. */
@@ -112,6 +113,9 @@ internal fun MediaTile(
     val scheme = MaterialTheme.colorScheme
     val picked by animateFloatAsState(if (selected) 1f else 0f, motion.spatialFast(), label = "picked")
     val press by animateFloatAsState(if (pressed) PRESS_SCALE_CARD else 1f, motion.spatialFast(), label = "press")
+    // Read while drawing: the photo shrinks and its corner rounds to Corners.m as it is selected.
+    fun tileScale() = lerp(1f, SELECTED_SCALE, picked) * press
+    fun tileCorner() = lerp(corner.value, Corners.m, picked)
     val heart = animateFloatAsState(if (item.favorite) 1f else 0f, motion.tweenOrFade(HEART_POP_MS, easing = LinearEasing), label = "heart")
     val primary = scheme.primary
     val onPrimary = scheme.onPrimary
@@ -121,7 +125,7 @@ internal fun MediaTile(
             .fillMaxWidth()
             .height(height)
             .semantics(mergeDescendants = true) {
-                contentDescription = semantics.description
+                contentDescription = semantics.description()
                 role = Role.Image
                 this.selected = selected
                 onClick(label = semantics.clickLabel) { semantics.onClick(); true }
@@ -130,9 +134,8 @@ internal fun MediaTile(
             }
             .drawWithContent {
                 drawContent()
-                val s = lerp(1f, SELECTED_SCALE, picked) * press
-                val box = scaledBox(s)
-                val c = lerp(corner.value, SelectedCorner, picked).toPx()
+                val box = scaledBox(tileScale())
+                val c = tileCorner().toPx()
                 if (picked > 0f) {
                     val o = (RingOffset + RingWidth / 2).toPx()
                     drawRoundRect(
@@ -171,10 +174,10 @@ internal fun MediaTile(
                 .fillMaxSize()
                 .sharedTile(item.id, corner)
                 .graphicsLayer {
-                    val s = lerp(1f, SELECTED_SCALE, picked) * press
+                    val s = tileScale()
                     scaleX = s
                     scaleY = s
-                    shape = RoundedCornerShape(lerp(corner.value, SelectedCorner, picked))
+                    shape = RoundedCornerShape(tileCorner())
                     clip = true
                 }
                 .background(scheme.surfaceContainer)
@@ -202,7 +205,7 @@ private fun DrawScope.drawLead(lead: LeadText) {
     val top = size.height * 0.55f
     drawRect(Brush.verticalGradient(listOf(Color.Transparent, LeadScrim), startY = top, endY = size.height), topLeft = Offset(0f, top))
     val h = lead.layout.size.height
-    drawText(lead.layout, topLeft = Offset(LeadPadStart.toPx(), size.height - LeadPadBottom.toPx() - h))
+    drawText(lead.layout, topLeft = Offset(LEAD_PAD.toPx(), size.height - LeadPadBottom.toPx() - h))
 }
 
 /**
@@ -222,16 +225,12 @@ private fun Modifier.sharedTile(id: Long, corner: State<Dp>): Modifier {
         this@sharedTile.sharedBounds(
             sharedContentState = rememberSharedContentState(sharedMediaKey(id)),
             animatedVisibilityScope = visibility,
-            boundsTransform = HeroBounds,
+            boundsTransform = remember(motion) { BoundsTransform { _, _ -> motion.hero(Rect.VisibilityThreshold) } },
             clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(corner.value)),
         )
     }
 }
 
-/** Shared-element bounds move on the `hero` spring (design 7). */
-private val HeroBounds = BoundsTransform { _, _ ->
-    spring(MotionTokens.HERO_DAMPING, MotionTokens.HERO_STIFFNESS, Rect.VisibilityThreshold)
-}
 
 /**
  * The thumbnail. While a new size loads (after a column change) the previous bitmap stays as the placeholder,
@@ -259,7 +258,8 @@ private fun Thumb(item: MediaItem, sizePx: Int, fit: Boolean) {
 
 /** What TalkBack gets from a tile (design 8): its description, what a tap does, and the custom actions. */
 internal class TileSemantics(
-    val description: String,
+    /** Built only when accessibility asks for it. */
+    val description: () -> String,
     val clickLabel: String,
     val onClick: () -> Unit,
     val onLongClick: () -> Unit,

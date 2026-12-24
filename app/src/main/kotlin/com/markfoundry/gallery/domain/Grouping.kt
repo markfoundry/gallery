@@ -175,6 +175,17 @@ object Grouping {
     }
 }
 
+/** "1,212 photos, 9 videos", "1 photo", "3 videos": the counts on LARGE headers and in a selection's details. */
+fun mediaSummary(photos: Int, videos: Int, numbers: java.text.NumberFormat = java.text.NumberFormat.getIntegerInstance()): String {
+    val p = "${numbers.format(photos)} ${if (photos == 1) "photo" else "photos"}"
+    val v = "${numbers.format(videos)} ${if (videos == 1) "video" else "videos"}"
+    return when {
+        videos == 0 -> p
+        photos == 0 -> v
+        else -> "$p, $v"
+    }
+}
+
 /** What a section header says in one header style: a one-line [title] and an optional [subtitle] (or count). */
 data class HeaderText(val title: String, val subtitle: String?)
 
@@ -238,15 +249,7 @@ class SectionText(
     }
 
     /** "212 photos, 9 videos", "1 photo", "3 videos". */
-    fun summary(photos: Int, videos: Int): String {
-        val p = "${numbers.format(photos)} ${if (photos == 1) "photo" else "photos"}"
-        val v = "${numbers.format(videos)} ${if (videos == 1) "video" else "videos"}"
-        return when {
-            videos == 0 -> p
-            photos == 0 -> v
-            else -> "$p, $v"
-        }
-    }
+    fun summary(photos: Int, videos: Int): String = mediaSummary(photos, videos, numbers)
 
     private fun isRelative(day: Long) = day == today || day == today - 1
 
