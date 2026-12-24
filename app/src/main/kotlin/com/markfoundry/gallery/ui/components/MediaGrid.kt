@@ -173,7 +173,7 @@ fun MediaGrid(
             touch.topEdge = padTopPx
             touch.bottomEdge = heightPx - with(density) { padBottom.toPx() }
             touch.haptic = { type -> if (settings.haptics) haptic.performHapticFeedback(type) }
-            touch.onPinchEnd = { columns ->
+            touch.persistColumns = { columns ->
                 if (columns != savedColumns) {
                     onSettings?.invoke { if (landscape) it.copy(columnsLandscape = columns) else it.copy(columnsPortrait = columns) }
                 }
@@ -314,7 +314,7 @@ private class GridTouch(private val state: LazyGridState) : GridTouchTarget, Pin
     var zoom: GridZoom? = null
     var open: (Int) -> Unit = {}
     var haptic: (HapticFeedbackType) -> Unit = {}
-    var onPinchEnd: (Int) -> Unit = {}
+    var persistColumns: (Int) -> Unit = {}
     var settle: (Float) -> Job? = { null }
     override var topEdge = 0f
     override var bottomEdge = 0f
@@ -426,7 +426,7 @@ private class GridTouch(private val state: LazyGridState) : GridTouchTarget, Pin
 
     override fun onPinchEnd() {
         val z = zoom ?: return
-        onPinchEnd(z.columns)
+        persistColumns(z.columns)
         settling = settle(z.scale)
     }
 }
