@@ -107,34 +107,39 @@ data class CleanupReport(
     /**
      * This report as the library is now ([library] by id): items that left it (trashed, deleted, hidden) are dropped,
      * every item is the library's current copy, a set left with one item disappears, and sets whose key is in
-     * [ignored] are left out. A duplicate set that lost its keeper keeps the next copy in keeper order (the others
-     * are stored in that order); a similar set that lost its best shot falls back to a favourite, then the newest,
-     * until the next analysis judges sharpness again. Cheap enough to run on every library change at 50,000 items.
+     * [ignored] are left out. Duplicates, similar shots and blurry photos were judged on the bytes that were hashed,
+     * so a member whose size or modified time changed since (edited by another app) is dropped too: it is no longer
+     * known to be a copy. A duplicate set that lost its keeper keeps the next copy in keeper order (the others are
+     * stored in that order); a similar set that lost its best shot falls back to a favourite, then the newest, until
+     * the next analysis judges sharpness again. Cheap enough to run on every library change at 50,000 items.
      */
     fun live(library: Map<Long, MediaItem>, ignored: Set<String> = emptySet()): CleanupReport {
         fun List<MediaItem>.current(): List<MediaItem> = mapNotNull { library[it.id] }
+        fun MediaItem.unchanged(): MediaItem? = library[id]?.takeIf { it.sizeBytes == sizeBytes && it.modifiedSec == modifiedSec }
+        fun List<MediaItem>.unchanged(): List<MediaItem> = mapNotNull { it.unchanged() }
         return copy(
             duplicates = duplicates.mapNotNull { set ->
                 if (set.key in ignored) return@mapNotNull null
-                val left = set.items.current()
+                val left = set.items.unchanged()
                 if (left.size < 2) null else DuplicateSet(set.sha256, left.first(), left.drop(1))
             },
             similar = similar.mapNotNull { set ->
                 if (set.key in ignored) return@mapNotNull null
-                val left = set.items.current()
+                val left = set.items.unchanged()
                 if (left.size < 2) return@mapNotNull null
-                val best = library[set.best.id] ?: left.maxWith(compareBy<MediaItem> { it.favorite }.thenBy { it.takenMs }.thenBy { it.id })
+                val best = left.firstOrNull { it.id == set.best.id }
+                    ?: left.maxWith(compareBy<MediaItem> { it.favorite }.thenBy { it.takenMs }.thenBy { it.id })
                 SimilarSet(best, left)
             },
             screenshots = screenshots.current(),
             large = large.current(),
-            blurry = blurry.mapNotNull { b -> library[b.item.id]?.let { b.copy(item = it) } },
+            blurry = blurry.mapNotNull { b -> b.item.unchanged()?.let { b.copy(item = it) } },
         )
     }
 
     /**
-     * "You could free up to" (5.34): every item that could go, each counted once even when it is in
-     * two lists. Keepers of duplicate sets and best shots of similar sets are never counted.
+     * Every item that could go, each counted once even when it is in two lists. Keepers of duplicate sets and best
+     * shots of similar sets are never counted. Only shown when nothing is pre-selected ([total]).
      */
     val upToBytes: Long
         get() {
@@ -148,7 +153,18 @@ data class CleanupReport(
 
     /** What the default selections remove: only duplicate copies are pre-selected. */
     val defaultBytes: Long get() = duplicates.sumOf { it.reclaimBytes }
+
+    /**
+     * The overview headline and the Library card (5.34, 5.16): "You could free up to" the default selection. When
+     * nothing is pre-selected (no duplicates) it is what there is to review instead, so it never reads "0 B" while
+     * screenshots or large files wait.
+     */
+    val total: CleanupTotal
+        get() = defaultBytes.let { if (it > 0) CleanupTotal(it, preselected = true) else CleanupTotal(upToBytes, preselected = false) }
 }
+
+/** [bytes] the default selection frees ([preselected]), or, when nothing is pre-selected, all there is to review. */
+data class CleanupTotal(val bytes: Long, val preselected: Boolean)
 
 /**
  * Hashes what is new or changed, reuses everything else from the [store], and builds a [CleanupReport].

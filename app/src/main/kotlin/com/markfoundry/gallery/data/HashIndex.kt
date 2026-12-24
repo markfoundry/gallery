@@ -181,13 +181,20 @@ data class CleanupState(
     val error: String? = null,
 ) {
     /**
-     * The status line of the Library's Cleanup tool card (5.16): "6.2 GB found", "Nothing to clean", "Checking...",
-     * or null before the first analysis.
+     * The status line of the Library's Cleanup tool card (5.16): "6.2 GB found" (the overview headline's default
+     * selection), "2.1 GB to review" when nothing is pre-selected, "Nothing to clean", "Checking...", or null before the
+     * first analysis.
      */
     fun toolStatus(): String? {
         val r = report
         return when {
-            r != null && r.complete -> if (r.upToBytes > 0) "${CleanupFormat.size(r.upToBytes)} found" else "Nothing to clean"
+            r != null && r.complete -> r.total.let { t ->
+                when {
+                    t.bytes <= 0 -> "Nothing to clean"
+                    t.preselected -> "${CleanupFormat.size(t.bytes)} found"
+                    else -> "${CleanupFormat.size(t.bytes)} to review"
+                }
+            }
             running -> "Checking..."
             else -> null
         }
