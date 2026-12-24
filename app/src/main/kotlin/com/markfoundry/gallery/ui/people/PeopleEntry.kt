@@ -61,7 +61,8 @@ fun PeopleEntry(
     openReview: Boolean = false,
 ) {
     val controller: PeopleController = viewModel()
-    val items by library.items.collectAsStateWithLifecycle()
+    // index3: People forgets faces of photos that are gone, so it waits for a read checked against MediaStore.
+    val items by library.confirmedItems.collectAsStateWithLifecycle()
     val trashed by library.trashed.collectAsStateWithLifecycle()
     val access by library.access.collectAsStateWithLifecycle()
     LaunchedEffect(items, trashed, access) { controller.setLibrary(items?.let { LibraryInput(it, trashed, access) }) }
