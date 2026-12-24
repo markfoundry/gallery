@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.EditCalendar
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LibraryAdd
@@ -49,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +69,8 @@ import com.markfoundry.gallery.domain.MediaFormat
 import com.markfoundry.gallery.domain.mediaSummary
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
+import com.markfoundry.gallery.ui.dates.DateEditDialog
+import com.markfoundry.gallery.ui.dates.DateEditText
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.tabular
@@ -226,8 +230,8 @@ private const val SHARE_WARN_COUNT = 100
 /**
  * Selection mode's bottom half (design 5.6): while anything is selected, the floating navigation bar becomes the
  * selection toolbar (through [BarToolbar], so the shell runs the morph). Share (filled), Add to album, favourite, Move
- * to Trash and More. More holds Move to Vault, Move to folder, Copy to folder, "Set as..." and "Open with..." for one
- * item, [extraMore] (a screen's own), and Details. Call once per screen; the dialogs live in the screen's composition.
+ * to Trash and More. More holds Move to Vault, Move to folder, Copy to folder, Edit date and time, "Set as..." and
+ * "Open with..." for one item, [extraMore] (a screen's own), and Details. Call once per screen; the dialogs live in the screen's composition.
  * [snackbars] (when given) confirms trash with Undo and favourites, [onTrashed] instead takes the trashed items;
  * [onMessage] reports an action that failed. Add to album and the folder moves come from the shell's album hub.
  */
@@ -252,6 +256,8 @@ fun SelectionChrome(
     var menu by remember { mutableStateOf(false) }
     var confirmShare by remember { mutableStateOf<List<MediaItem>?>(null) }
     var details by remember { mutableStateOf<List<MediaItem>?>(null) }
+    // dates4: the items whose date is being changed, by id (a rotation keeps the dialog).
+    var dateEdit by rememberSaveable { mutableStateOf<List<Long>?>(null) }
     LaunchedEffect(active) { if (!active) menu = false }
 
     fun share(chosen: List<MediaItem>) = actions.share(chosen, settings.stripLocationOnShare)
@@ -304,6 +310,11 @@ fun SelectionChrome(
                             albums.copyToFolder(selection.selected(items), onDone = selection::clear)
                         }
                     }
+                    // dates4: kept by Photos only, never written to the files.
+                    MenuAction(DateEditText.MENU, Icons.Outlined.EditCalendar) {
+                        menu = false
+                        dateEdit = selection.selected(items).map { it.id }
+                    }
                     if (selection.count == 1) {
                         val one = selection.selected(items).firstOrNull()
                         MenuAction("Set as...", Icons.Outlined.Wallpaper) {
@@ -342,6 +353,19 @@ fun SelectionChrome(
                 }) { Text("Share") }
             },
             dismissButton = { TextButton(onClick = { confirmShare = null }) { Text("Cancel") } },
+        )
+    }
+    dateEdit?.let { ids ->
+        val chosen = remember(ids, items) { ids.toHashSet().let { wanted -> items.filter { it.id in wanted } } }
+        DateEditDialog(
+            chosen,
+            onDismiss = { dateEdit = null },
+            onDone = { result ->
+                dateEdit = null
+                selection.clear()
+                val undo = result.undo
+                if (albums != null) albums.notify(result.message, undo?.let { DateEditText.UNDO }) { undo?.invoke() } else onMessage(result.message)
+            },
         )
     }
     details?.let { chosen ->
