@@ -27,6 +27,7 @@ import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
+import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.edit.DecodeBudget
 import com.markfoundry.gallery.edit.Saver
 import com.markfoundry.gallery.vault.ImportCandidate
@@ -113,6 +114,8 @@ class MediaActions internal constructor(
 
     /** Removes the files for good. Call only from the trash screen, or after the user confirmed. */
     fun deletePermanently(items: List<MediaItem>) {
+        // albums3: albums of the user's own drop these at their next reconcile instead of after the grace.
+        OrganizeStores.recentlyDeleted.add(items.map { it.id })
         engine.run(BulkKind.DELETE, items)
     }
 
@@ -134,15 +137,44 @@ class MediaActions internal constructor(
 
     /** Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. */
     suspend fun copyTo(item: MediaItem, folder: String): WriteResult = withContext(Dispatchers.IO) {
+        if (copyInto(item, folder)) WriteResult.DONE else WriteResult.FAILED
+    }
+
+    private fun copyInto(item: MediaItem, folder: String): Boolean {
         val temp = File(app.cacheDir, "copy-${System.nanoTime()}")
         try {
             val copied = runCatching { resolver.openInputStream(readUri(item))?.use { input -> temp.outputStream().use { input.copyTo(it) } } != null }.getOrDefault(false)
             val into = if (MediaFolders.anyType(folder)) FILES else collectionOf(item)
-            val uri = if (copied) LibraryCopies.insert(app, into, item.name, item.mime, listOf(folder), item.takenMs, temp) else null
-            if (uri != null) WriteResult.DONE else WriteResult.FAILED
+            return copied && LibraryCopies.insert(app, into, item.name, item.mime, listOf(folder), item.takenMs, temp) != null
         } finally {
             temp.delete()
         }
+    }
+
+    // albums3: selection mode's "Move to folder..." and "Copy to folder..." (design 5.6) for many items at once.
+
+    /**
+     * Moves ([move]) or copies every item into [folder], skipping those already there, then refreshes the library.
+     * A move goes straight through with media management, else after ONE system dialog for all of them; not for
+     * Download/ or Documents/ (see [moveTo]). A copy needs no dialog: the copies are the app's own. [stop] (checked
+     * between items) cancels; [progress] counts.
+     */
+    suspend fun transferAll(items: List<MediaItem>, folder: String, move: Boolean, stop: () -> Boolean, progress: (Int) -> Unit): FolderOutcome {
+        val transfer = FolderTransfer(Folders(), Dispatchers.IO)
+        val outcome = if (move) transfer.move(items, folder, stop, progress) else transfer.copy(items, folder, stop, progress)
+        withContext(Dispatchers.Main.immediate) { changed() }
+        return outcome
+    }
+
+    /** MediaStore for [FolderTransfer]. */
+    private inner class Folders : FolderPort {
+        override val canManage: Boolean get() = MediaManage.isGranted(context)
+
+        override fun move(item: MediaItem, folder: String): Boolean = setFolder(item, folder)
+
+        override fun copy(item: MediaItem, folder: String): Boolean = copyInto(item, folder)
+
+        override suspend fun allowWrites(items: List<MediaItem>): Boolean = askWrite(items) == true
     }
 
     /**
@@ -151,8 +183,12 @@ class MediaActions internal constructor(
      * table moved the file but left its row behind (seen on the emulator).
      */
     suspend fun moveTo(item: MediaItem, folder: String): WriteResult = withWriteAccess(item) {
+        if (setFolder(item, folder)) WriteResult.DONE else WriteResult.FAILED
+    }
+
+    private fun setFolder(item: MediaItem, folder: String): Boolean {
         val values = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, folder) }
-        if (resolver.update(item.uri, values, null, null) > 0) WriteResult.DONE else WriteResult.FAILED
+        return resolver.update(item.uri, values, null, null) > 0
     }
 
     /** Any system dialog this launched answered. */
@@ -169,15 +205,21 @@ class MediaActions internal constructor(
             direct.getOrNull()?.let { return it }
             if (direct.exceptionOrNull() !is SecurityException) return WriteResult.FAILED
         }
-        val request = runCatching { MediaStore.createWriteRequest(resolver, listOf(item.uri)) }.getOrNull() ?: return WriteResult.FAILED
+        val allowed = askWrite(listOf(item)) ?: return WriteResult.FAILED
+        if (!allowed) return WriteResult.CANCELLED
+        return runCatching { withContext(Dispatchers.IO) { write() } }.getOrDefault(WriteResult.FAILED)
+    }
+
+    /** One system write dialog for all of [items]: true when allowed, false when not, null when it could not be asked. */
+    private suspend fun askWrite(items: List<MediaItem>): Boolean? {
+        val request = runCatching { MediaStore.createWriteRequest(resolver, items.map { it.uri }) }.getOrNull() ?: return null
         val answer = CompletableDeferred<Boolean>()
         withContext(Dispatchers.Main.immediate) {
             waiting?.complete(false)
             waiting = answer
             if (runCatching { launch(request.intentSender) }.isFailure) answer.complete(false)
         }
-        if (!answer.await()) return WriteResult.CANCELLED
-        return runCatching { withContext(Dispatchers.IO) { write() } }.getOrDefault(WriteResult.FAILED)
+        return answer.await()
     }
 
     private fun collectionOf(item: MediaItem): Uri =

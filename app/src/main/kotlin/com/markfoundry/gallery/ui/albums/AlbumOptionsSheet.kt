@@ -15,7 +15,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
@@ -65,11 +68,26 @@ import java.time.format.FormatStyle
 import kotlinx.coroutines.launch
 
 /**
+ * What the options sheet can do to an album of the user's own: rename it (in its own store, [nameProblem] says why a
+ * name will not do), go back to the newest photo as cover ([autoCover], null while none was chosen), delete it (never
+ * its photos). [createdMs] goes in its details.
+ */
+internal class OwnAlbumOptions(
+    val createdMs: Long,
+    val nameProblem: (String) -> String?,
+    val rename: (String) -> Unit,
+    val autoCover: (() -> Unit)?,
+    val delete: () -> Unit,
+)
+
+/**
  * Album options (design 5.18): a sheet with the cover, name, count and size, then Pin to top, Show in Collections
  * row, Hide album, Rename (a name inside the app only; the folder keeps its own), App look for this album (Advanced
- * settings only), Move to Vault (comes with the Vault, shown disabled), Folder details, and Move album to Trash (every
- * item goes to Trash, with Undo; nothing is deleted for good from here). [onHidden] gets the prefs from before the hide
- * so the caller can offer Undo; [onTrashAll] null leaves that action out.
+ * settings only), Move to Vault ([onMoveToVault], after a confirm with the counts; the Vault opens to finish it),
+ * Folder details, and Move album to Trash (every item goes to Trash, with Undo; nothing is deleted for good from here).
+ * [onHidden] gets the prefs from before the hide so the caller can offer Undo; [onTrashAll] null leaves that action out.
+ * With [own] (an album the user made) Rename changes its own name, "Album details" replaces "Folder details", and
+ * "Delete album" (the photos stay) replaces "Move album to Trash", which would trash photos that live in other folders.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,6 +99,8 @@ internal fun AlbumOptionsSheet(
     onChange: ((AlbumPrefs) -> AlbumPrefs) -> Unit,
     onHidden: (before: AlbumPrefs) -> Unit,
     onTrashAll: (() -> Unit)?,
+    onMoveToVault: (() -> Unit)? = null,
+    own: OwnAlbumOptions? = null,
 ) {
     val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
@@ -103,7 +123,10 @@ internal fun AlbumOptionsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.m),
             ) {
-                CoverThumb(album.cover, thumbPx(OrganizeSizes.sheetCover), ListThumbShape, Modifier.size(OrganizeSizes.sheetCover))
+                CoverThumb(
+                    album.cover, thumbPx(OrganizeSizes.sheetCover), ListThumbShape, Modifier.size(OrganizeSizes.sheetCover),
+                    empty = Icons.Outlined.PhotoAlbum.takeIf { album.virtual },
+                )
                 Column(Modifier.weight(1f)) {
                     Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
                     Text(
@@ -128,18 +151,40 @@ internal fun AlbumOptionsSheet(
             }
             SheetAction(Icons.Outlined.DriveFileRenameOutline, "Rename") { dialog = OptionsDialog.RENAME }
             if (advanced) SheetAction(Icons.Outlined.Palette, "App look for this album") { dialog = OptionsDialog.LOOK }
-            SheetAction(Icons.Outlined.Lock, "Move to Vault", supporting = "Not available yet", enabled = false) {}
-            SheetAction(Icons.Outlined.Info, "Folder details") { dialog = OptionsDialog.DETAILS }
-            if (onTrashAll != null) SheetAction(Icons.Outlined.Delete, "Move album to Trash") { dialog = OptionsDialog.TRASH }
+            own?.autoCover?.let { auto ->
+                SheetAction(Icons.Outlined.Image, "Use the newest photo as cover") {
+                    auto()
+                    close()
+                }
+            }
+            // albums3: the whole album into the Vault, after a confirm with the counts.
+            if (onMoveToVault != null && album.count > 0) SheetAction(Icons.Outlined.Lock, "Move to Vault") { close(onMoveToVault) }
+            SheetAction(Icons.Outlined.Info, if (own != null) "Album details" else "Folder details") { dialog = OptionsDialog.DETAILS }
+            when {
+                own != null -> SheetAction(Icons.Outlined.DeleteOutline, "Delete album", supporting = "The photos stay in Photos") { dialog = OptionsDialog.DELETE }
+                onTrashAll != null -> SheetAction(Icons.Outlined.Delete, "Move album to Trash") { dialog = OptionsDialog.TRASH }
+            }
         }
     }
 
     when (dialog) {
-        OptionsDialog.DETAILS -> FolderDetailsDialog(album, name) { dialog = null }
-        OptionsDialog.RENAME -> RenameDialog(album, name, onDismiss = { dialog = null }) { newName ->
-            onChange { it.rename(album, newName) }
+        OptionsDialog.DETAILS -> FolderDetailsDialog(album, name, createdMs = own?.createdMs) { dialog = null }
+        OptionsDialog.RENAME -> if (own != null) {
+            RenameOwnAlbumDialog(name, own.nameProblem, onDismiss = { dialog = null }) { newName ->
+                own.rename(newName)
+                dialog = null
+                close()
+            }
+        } else {
+            RenameDialog(album, name, onDismiss = { dialog = null }) { newName ->
+                onChange { it.rename(album, newName) }
+                dialog = null
+                close()
+            }
+        }
+        OptionsDialog.DELETE -> DeleteOwnAlbumDialog(name, album.count, onDismiss = { dialog = null }) {
             dialog = null
-            close()
+            close { own?.delete?.invoke() }
         }
         OptionsDialog.LOOK -> LookDialog(prefs.viewOf(album.key).look, onDismiss = { dialog = null }) { look ->
             onChange { it.withView(album.key, it.viewOf(album.key).copy(look = look)) }
@@ -162,7 +207,7 @@ internal fun AlbumOptionsSheet(
     }
 }
 
-private enum class OptionsDialog { DETAILS, RENAME, LOOK, TRASH }
+private enum class OptionsDialog { DETAILS, RENAME, LOOK, TRASH, DELETE }
 
 @Composable
 private fun SheetAction(icon: ImageVector, label: String, supporting: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
@@ -179,9 +224,12 @@ private fun SheetAction(icon: ImageVector, label: String, supporting: String? = 
 
 private const val DISABLED = 0.38f
 
-/** Path, item count, size, newest and oldest item (design 5.18). */
+/**
+ * Path, item count, size, newest and oldest item (design 5.18). An album of the user's own has no path: it says when
+ * it was made ([createdMs]) instead.
+ */
 @Composable
-internal fun FolderDetailsDialog(album: Album, name: String, onDismiss: () -> Unit) {
+internal fun FolderDetailsDialog(album: Album, name: String, createdMs: Long? = null, onDismiss: () -> Unit) {
     val span = remember(album) { Albums.dateSpan(album.items) }
     val format = remember { DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault()) }
     fun date(ms: Long) = format.format(Instant.ofEpochMilli(ms))
@@ -191,7 +239,8 @@ internal fun FolderDetailsDialog(album: Album, name: String, onDismiss: () -> Un
         text = {
             Column {
                 for ((label, value) in listOfNotNull(
-                    "Folder" to album.path.trimEnd('/').ifEmpty { album.name },
+                    if (album.virtual) null else "Folder" to album.path.trimEnd('/').ifEmpty { album.name },
+                    createdMs?.takeIf { it > 0 }?.let { "Made" to date(it) },
                     "Items" to SizeFormat.count(album.count),
                     "Size" to SizeFormat.bytes(album.totalBytes),
                     span?.let { "Newest" to date(it.second) },

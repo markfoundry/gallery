@@ -189,7 +189,8 @@ fun readOnDevice(context: Context): OnDevice {
     val people = File(context.noBackupFilesDir, "people")
     val prefsFile = File(people, "people.json")
     val vault = File(context.noBackupFilesDir, "vault")
-    val app = listOf("settings.json", "album_prefs.json", "recent_searches.json").map { File(context.filesDir, it) }
+    // albums3: virtual_albums.json holds the albums the user makes (ids and names of photos, nothing else).
+    val app = listOf("settings.json", "album_prefs.json", "virtual_albums.json", "recent_searches.json").map { File(context.filesDir, it) }
     return OnDevice(
         faceBytes = size(people) - (if (prefsFile.isFile) prefsFile.length() else 0L),
         peopleOn = PeoplePrefs.fromJson(prefsFile.takeIf { it.isFile }?.readText()).enabled,

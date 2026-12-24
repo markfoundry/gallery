@@ -2,7 +2,9 @@ package com.markfoundry.gallery.data
 
 import android.content.Context
 import com.markfoundry.gallery.domain.AlbumPrefs
+import com.markfoundry.gallery.domain.RecentlyDeleted
 import com.markfoundry.gallery.domain.SearchHistory
+import com.markfoundry.gallery.domain.VirtualAlbums
 import com.markfoundry.gallery.settings.DurableJson
 import java.io.File
 import java.util.concurrent.Executor
@@ -46,10 +48,28 @@ class JsonFileState<T>(
     }
 }
 
-/** Pinned and hidden folders, folder sort, and recent searches. One instance per process. */
+/** Pinned and hidden folders, folder sort, the user's own albums, and recent searches. One instance per process. */
 object OrganizeStores {
     @Volatile private var albums: JsonFileState<AlbumPrefs>? = null
     @Volatile private var searches: JsonFileState<List<String>>? = null
+    @Volatile private var virtual: JsonFileState<VirtualAlbums>? = null
+
+    /** Ids this app deleted for good a moment ago: albums of the user's own drop them at the next reconcile. */
+    val recentlyDeleted = RecentlyDeleted(System::currentTimeMillis)
+
+    /** Albums the user made (photos from anywhere, nothing moved): `virtual_albums.json`. */
+    fun virtualAlbums(context: Context): JsonFileState<VirtualAlbums> = virtual ?: synchronized(this) {
+        virtual ?: virtualAlbumsAt(File(context.applicationContext.filesDir, "virtual_albums.json")).also { virtual = it }
+    }
+
+    /** A file from a newer version (a higher "version") is read but never written over; a damaged one is kept as .bak. */
+    internal fun virtualAlbumsAt(file: File, writer: Executor = JsonFileState.SHARED_WRITER): JsonFileState<VirtualAlbums> =
+        JsonFileState(
+            file, VirtualAlbums::fromJson, VirtualAlbums::toJson,
+            isValid = DurableJson::isObject,
+            isNewer = { DurableJson.newerThan(it, "version", VirtualAlbums.VERSION) },
+            writer = writer,
+        )
 
     fun albumPrefs(context: Context): JsonFileState<AlbumPrefs> = albums ?: synchronized(this) {
         albums ?: albumPrefsAt(File(context.applicationContext.filesDir, "album_prefs.json")).also { albums = it }

@@ -20,7 +20,10 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.DropdownMenu
@@ -28,8 +31,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -41,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -66,6 +72,7 @@ import com.markfoundry.gallery.domain.QueryParser
 import com.markfoundry.gallery.domain.Search
 import com.markfoundry.gallery.domain.SearchIndex
 import com.markfoundry.gallery.domain.Sorting
+import com.markfoundry.gallery.domain.VirtualAlbums
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.LookPresets
@@ -84,7 +91,9 @@ import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.toLookTokens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The sort choices of an album's "Sort by..." (design 5.17), as (key, newest or largest first). */
@@ -128,7 +137,12 @@ fun AlbumDetailScreen(
     val prefs by store.flow.collectAsStateWithLifecycle()
     val albums by vm.albums.collectAsStateWithLifecycle()
     val all by vm.items.collectAsStateWithLifecycle()
-    val album = albums.firstOrNull { it.key == albumKey }
+    // An album the user made comes from the shell's hub (null until it has worked the albums out).
+    val hub = LocalAlbumHub.current
+    val own = VirtualAlbums.isKey(albumKey)
+    val ownAlbums by (hub?.store?.flow ?: remember { MutableStateFlow(VirtualAlbums()) }).collectAsStateWithLifecycle()
+    val album = if (own) hub?.mine?.firstOrNull { it.key == albumKey } else albums.firstOrNull { it.key == albumKey }
+    val resolving = own && hub?.mine == null
     // Seen during this visit: if it disappears now, everything in it was deleted (empty), not unplugged.
     var seen by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(album != null) { if (album != null) seen = true }
@@ -154,6 +168,7 @@ fun AlbumDetailScreen(
     }
 
     val selection = rememberSelectionState()
+    val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbar = remember { SnackbarHostState() }
@@ -212,6 +227,8 @@ fun AlbumDetailScreen(
                                         onBack()
                                     },
                                     onSelect = { shown.firstOrNull()?.let { selection.add(it.id) } },
+                                    onRename = if (own && hub != null) ({ dialog = DetailDialog.RENAME }) else null,
+                                    onDelete = if (own && hub != null) ({ dialog = DetailDialog.DELETE }) else null,
                                 )
                             },
                         )
@@ -222,6 +239,15 @@ fun AlbumDetailScreen(
         ) { padding ->
             val pad = PaddingValues(top = padding.calculateTopPadding(), bottom = barClearance() + Spacing.m)
             when {
+                resolving -> Unit
+                album == null && own -> EmptyState(
+                    Icons.Outlined.PhotoAlbum,
+                    "This album is gone",
+                    Modifier.padding(padding).appear(),
+                    body = "It was deleted. Its photos are still in Photos.",
+                    actionLabel = "Back",
+                    onAction = onBack,
+                )
                 album == null && seen -> EmptyState(Icons.Outlined.FolderOpen, "This album is empty", Modifier.padding(padding).appear())
                 album == null -> EmptyState(
                     Icons.Outlined.FolderOff,
@@ -236,6 +262,12 @@ fun AlbumDetailScreen(
                     "No results for “${text.trim()}”",
                     Modifier.padding(padding).appear(),
                     body = "Search looks at file names and dates in this album.",
+                )
+                shown.isEmpty() && own -> EmptyState(
+                    Icons.Outlined.PhotoAlbum,
+                    "This album is empty",
+                    Modifier.padding(padding).appear(),
+                    body = "Select photos anywhere in Photos, then choose Add to album.",
                 )
                 shown.isEmpty() -> EmptyState(Icons.Outlined.FolderOpen, "This album is empty", Modifier.padding(padding).appear())
                 else -> MediaGrid(
@@ -253,9 +285,51 @@ fun AlbumDetailScreen(
             }
         }
     }
-    SelectionActionsHost(selection, shown, settings, actions, snackbar, onTrashed = undo::onTrashed)
+    // An album the user made: take photos out (they stay in Photos), or make one the cover.
+    val extraMore = if (own && hub != null && album != null) {
+        val name = prefs.nameOf(album)
+        listOfNotNull(
+            if (selection.count == 1) {
+                ToolbarAction("Use as album cover", Icons.Outlined.Image, {
+                    selection.ids.firstOrNull()?.let { hub.setCover(albumKey, it) }
+                    selection.clear()
+                    scope.launch { snackbar.showSnackbar("Cover changed") }
+                })
+            } else {
+                null
+            },
+            ToolbarAction("Remove from album", Icons.Outlined.RemoveCircleOutline, {
+                val taken = hub.remove(albumKey, selection.ids.toList())
+                selection.clear()
+                if (taken.isNotEmpty()) {
+                    scope.launch {
+                        snackbar.currentSnackbarData?.dismiss()
+                        val r = snackbar.showSnackbar(AlbumText.removed(taken.size, name), actionLabel = "Undo", duration = SnackbarDuration.Long)
+                        if (r == SnackbarResult.ActionPerformed) hub.putBack(albumKey, taken)
+                    }
+                }
+            }),
+        )
+    } else {
+        emptyList()
+    }
+    SelectionActionsHost(selection, shown, settings, actions, snackbar, onTrashed = undo::onTrashed, extraMore = extraMore)
 
     when (dialog) {
+        DetailDialog.RENAME -> if (album != null && hub != null) {
+            RenameOwnAlbumDialog(album.name, { VirtualAlbums.nameProblem(it, ownAlbums, exceptKey = albumKey) }, onDismiss = { dialog = null }) { name ->
+                hub.rename(albumKey, name)
+                dialog = null
+            }
+        }
+        DetailDialog.DELETE -> if (album != null && hub != null) {
+            DeleteOwnAlbumDialog(album.name, album.count, onDismiss = { dialog = null }) {
+                dialog = null
+                val gone = hub.delete(albumKey)
+                if (gone != null) OrganizeNotices.post(OrganizeNotice("Deleted ${album.name}", AlbumHub.UNDO, { hub.restore(gone) }))
+                onBack()
+            }
+        }
         DetailDialog.SORT -> ChoiceDialog(
             "Sort by", AlbumSortChoices, gridSettings.sortKey to gridSettings.sortDescending, onDismiss = { dialog = null },
         ) { (key, descending) ->
@@ -274,7 +348,7 @@ fun AlbumDetailScreen(
     }
 }
 
-private enum class DetailDialog { SORT, GROUP, LOOK }
+private enum class DetailDialog { SORT, GROUP, LOOK, RENAME, DELETE }
 
 /** How long an emptied album waits before it checks for a snackbar and goes back. */
 private const val EMPTY_POP_DELAY_MS = 400L
@@ -290,6 +364,8 @@ private fun AlbumMenu(
     onToggleRow: () -> Unit,
     onHide: () -> Unit,
     onSelect: () -> Unit,
+    onRename: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
@@ -302,6 +378,9 @@ private fun AlbumMenu(
                 "Hide album" to onHide,
                 if (advanced) "App look for this album..." to onLook else null,
                 if (album.count > 0) "Select" to onSelect else null,
+                // An album the user made (design 5.17 has no menu for these; they follow the options sheet).
+                onRename?.let { "Rename..." to it },
+                onDelete?.let { "Delete album" to it },
             )
             for ((label, action) in entries) {
                 DropdownMenuItem(text = { Text(label) }, onClick = {

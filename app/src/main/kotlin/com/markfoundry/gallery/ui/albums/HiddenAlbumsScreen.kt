@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -52,8 +51,10 @@ fun HiddenAlbumsScreen(vm: LibraryViewModel, onOpenAlbum: (key: String) -> Unit,
     val context = LocalContext.current
     val store = remember(context) { OrganizeStores.albumPrefs(context) }
     val prefs by store.flow.collectAsStateWithLifecycle()
-    val albums by vm.albums.collectAsStateWithLifecycle()
-    val hidden = remember(albums, prefs) { Albums.arrange(albums, prefs).hidden }
+    val folders by vm.albums.collectAsStateWithLifecycle()
+    // Albums the user made can be hidden too (their photos stay in the timeline: they still live in their folders).
+    val mine = LocalAlbumHub.current?.mine.orEmpty()
+    val hidden = remember(folders, mine, prefs) { Albums.arrange(folders + mine, prefs).hidden }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
@@ -93,7 +94,7 @@ fun HiddenAlbumsScreen(vm: LibraryViewModel, onOpenAlbum: (key: String) -> Unit,
                     supporting = SizeFormat.count(album.count),
                     shape = segmentShape(i, hidden.size),
                     onClick = { onOpenAlbum(album.key) },
-                    leading = { CoverThumb(album.cover, thumbPx(OrganizeSizes.listThumb), ListThumbShape, Modifier.size(OrganizeSizes.listThumb)) },
+                    leading = { AlbumThumb(album.cover, thumbPx(OrganizeSizes.listThumb), ListThumbShape) },
                     trailing = {
                         FilledTonalButton(
                             onClick = {

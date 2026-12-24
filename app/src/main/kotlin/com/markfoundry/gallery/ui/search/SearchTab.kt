@@ -87,6 +87,7 @@ import com.markfoundry.gallery.domain.Suggestions
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.ui.Route
+import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.albums.OrganizeSizes
 import com.markfoundry.gallery.ui.albums.SelectionActionsHost
 import com.markfoundry.gallery.ui.albums.SelectionTopBar
@@ -166,8 +167,12 @@ fun SearchTab(
     val albumPrefs by albumStore.flow.collectAsStateWithLifecycle()
     val all by vm.items.collectAsStateWithLifecycle()
     val albums by vm.albums.collectAsStateWithLifecycle()
-    val folders = remember(albums, albumPrefs) {
-        Albums.arrange(albums, albumPrefs).visible.map { FolderRef(it.key, albumPrefs.nameOf(it), it.count) }
+    // albums3: albums the user made are found by name and work as the folder filter (hidden ones are not searched).
+    val mine = LocalAlbumHub.current?.mine.orEmpty()
+    val shownAlbums = remember(albums, mine, albumPrefs) { Albums.arrange(albums + mine, albumPrefs).visible }
+    val ownShown = remember(shownAlbums) { shownAlbums.filter { it.virtual } }
+    val folders = remember(shownAlbums, albumPrefs) {
+        shownAlbums.map { FolderRef(it.key, albumPrefs.nameOf(it), it.count) }
     }
     val names = remember(folders) { folders.associate { it.key to it.name } }
     val peopleOn = rememberPeopleOn()
@@ -175,8 +180,8 @@ fun SearchTab(
     val people = rememberVisiblePeople()
 
     // Hidden albums are not searched at all (design 5.22).
-    val index by produceState<SearchIndex?>(null, all, albumPrefs.hidden) {
-        value = withContext(Dispatchers.Default) { SearchIndex.build(Albums.visibleItems(all.orEmpty(), albumPrefs.hidden)) }
+    val index by produceState<SearchIndex?>(null, all, albumPrefs.hidden, ownShown) {
+        value = withContext(Dispatchers.Default) { SearchIndex.build(Albums.visibleItems(all.orEmpty(), albumPrefs.hidden), albums = ownShown) }
     }
 
     val query = rememberTextFieldState()

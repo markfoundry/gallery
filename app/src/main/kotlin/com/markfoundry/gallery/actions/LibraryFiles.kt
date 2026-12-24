@@ -38,6 +38,9 @@ internal object MediaFolders {
     private val ANY_TYPE = setOf("download", "documents")
 
     fun anyType(folder: String): Boolean = folder.trim('/').substringBefore('/').lowercase() in ANY_TYPE
+
+    /** [folder] can take a moved ([move]) or copied item: never the top of storage, and a move never Download/ or Documents/. */
+    fun takes(folder: String, move: Boolean): Boolean = folder.trim('/').isNotEmpty() && !(move && anyType(folder)) // albums3
 }
 
 /** New items in the library, written hidden (IS_PENDING) and shown only once complete. */
