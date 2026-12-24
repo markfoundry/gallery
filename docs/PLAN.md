@@ -1,0 +1,147 @@
+# Gallery: plan
+
+Working name `gallery` (package `com.markfoundry.gallery`). Final store name is open. Written 24 Dec 2026 from eight research passes (Google Photos, phone-maker galleries, Apple Photos and others, FOSS galleries, Android media internals, face recognition and on-device ML, customization, private vault). Sources are listed at the end.
+
+## 1. What it is
+
+A fast, private, offline gallery for Android. It takes the best of Google Photos, Samsung Gallery, Apple Photos and the FOSS galleries, with no account, no ads and no network.
+
+Principles
+1. **Private by construction.** No INTERNET permission, ever. Everything runs on the device.
+2. **Never lose a photo.** Originals are never overwritten, deletes go to trash first, edits save a copy, the vault has an export.
+3. **Fast first.** Grid at 60 fps on 50k items; open a photo in one frame.
+4. **Yours to shape.** Every visual and behavioural choice is a setting, with presets ("looks").
+5. **Honest claims.** No "military-grade", no "screenshot-proof". Say what is true and checkable.
+
+Test library: the owner's S24, 15,312 items (78.5 GB), 6,306 with no date taken. Dates must fall back sensibly.
+
+## 2. Decisions
+
+| Topic | Decision | Why |
+|---|---|---|
+| Language, UI | Kotlin, Jetpack Compose (Material 3) | Theming tokens, per-folder looks and fast iteration; LazyVerticalGrid is fine at 50k if keyed (benchmark on device) |
+| minSdk, target | 30, 36 | Family rule; gives trash/delete/write requests, generation numbers, loadThumbnail |
+| Index | Own SQLite (SQLiteOpenHelper, no Room/KSP) of light rows, synced with `MediaStore.getVersion/getGeneration` plus ContentObserver | Fast incremental sync, no codegen risk with AGP 9 |
+| Thumbnails | `ContentResolver.loadThumbnail` behind a Coil 3 fetcher, own disk cache | System cache is fast; Immich lacks a cache and suffers |
+| Video | Media3 ExoPlayer | Standard; Motion Photo via XMP |
+| Metadata | androidx ExifInterface (JPEG/PNG/WebP write; HEIC/AVIF read-only) | Platform limits, see Risks |
+| Settings | One typed settings object, JSON file, `schemaVersion` + migrations, sparse presets | Research: Niagara/Immich pitfalls |
+| Vault | Tink streaming AEAD (AES-256-GCM-HKDF-1MB), Keystore-wrapped keys, app PIN (Argon2id) + biometric + recovery code | `security-crypto` is deprecated |
+| Dependencies | Only Apache/MIT/BSD libraries; no GPL/AGPL code copied (ideas only) | PolyForm Strict repo, Play distribution |
+| Deletes | `createTrashRequest` by default; `MANAGE_MEDIA` (API 31+) optional to skip prompts | Silent deletes are dangerous; Android 11 always prompts |
+
+## 3. Features, in tiers
+
+**P0 (v0.1: usable daily)**
+- Timeline grid by day/month/year headers, pinch through 5 zoom levels (Years, Months, All, 5-across, 3-across), fast scrubber, drag-select, "hide screenshots" toggle.
+- Viewer: swipe, pinch zoom, double-tap, video, info panel (EXIF, path, size), edit date/location, swipe-down to close.
+- Albums = device folders, with pinned and hidden folders; favourites; trash with restore and 30-day own retention.
+- Share and copy/move; strip location on share (default on).
+- Permission flow: full library or partial ("select more"), GPS only with ACCESS_MEDIA_LOCATION.
+- Search by filename, date, type, folder, place.
+- Theme: system/light/dark/AMOLED, accents, dynamic colour on 31+.
+
+**P1 (v0.2 to v0.4)**
+- Virtual albums (one photo, many albums, nothing copied), smart albums (saved filters), pinned Collections shortcuts, Recent Days, ratings and Pick/Reject, swipe-cull triage.
+- Editor: crop/rotate/straighten, auto, light and colour, Looks with intensity, sharpen/vignette/markup; non-destructive stack with Revert; saves a copy and keeps EXIF.
+- Private vault (see section 5), uninstall warning, encrypted export.
+- Duplicates and similar (hash + dHash/pHash), blur and screenshot/receipt classification, storage cleanup.
+- Customization: 30 settings, Simple/Advanced, Looks presets (Classic, Compact, Magazine, Minimal), per-folder looks, gesture map, settings backup/restore.
+- Motion Photo playback, Ultra HDR display (API 34+), animated GIF/WebP, HEIC/AVIF display.
+- Offline places (GeoNames cities, CC BY 4.0), Trips and "On this day".
+
+**P2 (v0.5 and after)**
+- People (opt-in, local, see section 6), OCR text search (ML Kit bundled or PaddleOCR), labels.
+- Hand-over mode, lock-screen shuffle, widgets, slideshow, shortcuts and alternate icons.
+- Memories as slideshows from date and place.
+
+**Later or never**
+- Later: object eraser (large inpainting model), semantic "dog on beach" search (only if a licence-clean, small model is verified), RAW develop, depth/portrait edits, JPEG XL, offline map.
+- Never: cloud, accounts, ads, analytics, shared albums (use the system share sheet), face-based age/gender/emotion.
+
+## 4. Architecture
+
+```
+app/
+  data/      MediaIndex (SQLite), MediaStoreSync, DateResolver, Hashing, TrashStore
+  domain/    Grouping (day/month/year), Filters, SmartAlbums, Search
+  ui/        theme/ (LookTokens), library/, viewer/, albums/, search/, settings/
+  edit/      EditStack, Renderer (GPU), Saver (EXIF carry-over)
+  vault/     VaultStore, Crypto (Tink), KeyHierarchy, VaultViewer
+  ml/        (later) Faces, Embeddings, Ocr (behind interfaces)
+  settings/  AppSettings, Presets, migrations
+```
+
+Rules
+- UI reads light rows (id, dateTaken, mime, size, flags) from the index; originals load only in the viewer.
+- DateResolver order: `DATE_TAKEN`, EXIF `DateTimeOriginal` + offset, date in filename, `DATE_MODIFIED`. Store wall-clock time and offset separately. Units differ (ms vs s).
+- Never trust the `DATA` column; use URIs. `setRequireOriginal` only with ACCESS_MEDIA_LOCATION.
+- Screens use design tokens only (no hard-coded dp or colours), so a reskin is a new token set.
+- ML lives behind interfaces so People/OCR can be dropped without touching the rest.
+
+## 5. Private vault (v1 cut)
+
+- Encrypted vault only. No "hidden but plain" mode.
+- Files in `noBackupFilesDir/vault/<uuid>.bin`; names, albums and EXIF in an encrypted index. Per-file streaming AEAD with the UUID as associated data.
+- One random data keyset wrapped three ways: biometric (Keystore, `BIOMETRIC_STRONG`), app PIN (Argon2id), recovery code (about 128 bits). No fallback to the phone's own PIN.
+- Import: copy, encrypt, fsync, decrypt and hash-check, then move the original to trash (never delete first). Resumable.
+- No leaks: encrypted thumbnails, no image disk cache for vault items, `allowBackup=false` plus `fullBackupContent` and `dataExtractionRules`, `FLAG_SECURE`, lock on background timeout, share through a content pipe.
+- Uninstall or clear-data destroys the vault: warn loudly, offer an encrypted export file.
+- Later: decoy vault, break-in log, stealth icon.
+
+## 6. People and on-device intelligence
+
+- **People is opt-in.** Local only, "Delete all face data", deleting a photo deletes its faces, no export, excluded from the vault/hidden/trash, no age/gender/emotion, face database encrypted and excluded from backup.
+- Models: YuNet (MIT, 232 KB) + SFace (Apache-2.0, 9.9 MB int8) on ONNX Runtime Mobile. Residual risk: the permissive licence does not clear the training data (CASIA/VGGFace2/MS-Celeb). Decide before the Play release; ship opt-in either way.
+- Not allowed: InsightFace, AdaFace, EdgeFace weights, MobileCLIP (research or non-commercial), YOLO5Face (GPL).
+- Clustering: nearest-centroid plus exemplars, strict threshold calibrated on about 500 labelled personal faces, merge pass, cannot-link table for splits, show a person at 3+ faces.
+- Background: WorkManager (charging, idle), resumable batches of about 200 photos, "Index now" foreground service only on a visible button.
+- ML Kit is proprietary: verify the merged manifest has no INTERNET and works in airplane mode before using it.
+
+## 7. Milestones
+
+| M | Scope | Done when |
+|---|---|---|
+| M0 | Scaffold: Gradle, Compose, theme tokens, permission flow, index schema, CI-less local build, README, licence | Debug APK installs; empty library screen on emulator |
+| M1 | Index sync + timeline grid + viewer + video | 15k-item emulator/S24 library scrolls smoothly; opens any photo/video |
+| M2 | Albums, favourites, trash, select/share/move, search v1 | All actions work with system dialogs; unit tests for DateResolver, grouping, sync |
+| M3 | Customization core: settings object, Looks, per-folder, backup/restore | Presets switch the whole app live; settings migrate |
+| M4 | Editor | Edit, save copy with EXIF intact, original untouched |
+| M5 | Vault | Round-trip tests, export/restore, leak checklist passes |
+| M6 | Cleanup tools: duplicates, similar, blur, screenshots | Duplicate sets shown with best pre-selected |
+| M7 | Places, Trips, Recent Days, smart albums, virtual albums | Offline place names on the test library |
+| M8 | People (opt-in) + OCR | Opt-in flow, scan, name, merge/split, delete-all |
+| M9 | Play-ready | Console declarations (READ_MEDIA_*), privacy page, listing, icon, closed test |
+
+Each milestone ends with: tests green, `lint` clean, install on the emulator, a note in `docs/PROGRESS.md`. Real-phone checks (S24, moto) happen only with the owner's go.
+
+## 8. Quality bars
+
+- Grid: no dropped frames scrolling 50k items on a mid-range phone (Macrobenchmark on a release build).
+- Cold start under 1 s to first grid; open full photo under 150 ms for JPEG.
+- Index sync after a new photo: visible within 1 s.
+- Memory: no full-size decodes in lists; `inSampleSize`/`setTargetSize` everywhere.
+- Tests: DateResolver (6,306 undated cases), grouping boundaries, sync deltas, settings migrations, crypto round-trips and tamper detection, clustering on fixtures.
+
+## 9. Risks
+
+- **HEIC editing.** Android cannot encode HEIC and ExifInterface cannot write it: saved copies are JPEG (or HEIC via heifwriter later); warn when metadata would be lost.
+- **Ultra HDR / Motion Photo.** Edits can silently drop the gain map or video: detect and warn, preserve on crop/rotate only.
+- **Play review.** READ_MEDIA_* needs a Console declaration; face data needs a clear opt-in and an honest data-safety answer.
+- **Face licence.** Training-data provenance unresolved (see section 6).
+- **Vault data loss.** Uninstall destroys it; the export and warnings are required, not optional.
+- **Search scope.** Semantic search is cut from the MVP: no small, licence-clean model verified.
+- **OEM quirks** (Samsung, Xiaomi): test on the moto and S24 before Play.
+
+## 10. Open questions
+
+1. Store name (`gallery` is generic and hard to find on Play).
+2. Compose (chosen) or plain Views for a smaller APK?
+3. People in v1.0, or after launch?
+4. Trash behaviour default: system dialog every time, or ask for `MANAGE_MEDIA` at first run?
+5. Does this gallery replace the Vault backup app's Android client later, or stay standalone?
+6. Icon and colour for the family (verdigris org tile stays; the gallery needs its own tile hue).
+
+## Sources
+
+Android: developer.android.com (shared media storage, partial photo access, motion photo format, Ultra HDR, supported formats, Android 16 behaviour changes, foreground-service timeouts, biometric auth, Auto Backup). Tink streaming AEAD docs. Face/ML: opencv_zoo (YuNet, SFace licences), Apple ML research (recognizing people), Immich, Ente and PhotoPrism docs, Google Photos help. Products: MacRumors iOS 18/26 Photos guides, 9to5Google, TechCrunch, SamMobile, Samsung community, Fossify and Aves issue trackers, Immich sync v2.

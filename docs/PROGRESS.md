@@ -1,0 +1,8 @@
+# Progress
+
+## 2026-12-24: M0 and the start of M1
+- Scaffold: Gradle (AGP 9.1.0, Gradle 9.3.1, Kotlin 2.5.0, compileSdk 37, minSdk 30, targetSdk 36), Compose BOM 2026.12.00, Coil 3.7.0.
+- Permission hygiene test: no INTERNET (removed from the merged manifest), no backup, only the five allowed permissions.
+- Settings object with JSON file, defaults, clamping and a schema version (21 unit tests in total, all green).
+- Library: reads photos and videos from MediaStore (trashed excluded), resolves dates (taken, file name, modified, added), groups by day/month/year with stable keys, shows a pinch-free grid with system thumbnails through a Coil fetcher.
+- Not done yet in M1: SQLite index with generation sync, pinch zoom, scrubber, drag-select, viewer, video playback.
