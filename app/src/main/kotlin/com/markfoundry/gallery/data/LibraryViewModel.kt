@@ -277,10 +277,17 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
             var waiting: IndexSnapshot? = null
             var lastPublish = 0L
             var inPass = 0
+            var found = 0
+            var passStart = SystemClock.elapsedRealtime()
+            fun logPass() = Log.i(
+                TAG,
+                "startExifDates: read $inPass photos in ${SystemClock.elapsedRealtime() - passStart} ms, $found dates found, ${index.exifPending()} left",
+            )
             while (isActive) {
                 val jobs = index.exifJobs(EXIF_BATCH)
                 if (jobs.isEmpty()) break
                 val results = traced("Index.exif") { jobs.map { ExifDateReader.read(app, it) } }
+                found += results.count { it.date?.state == ExifState.FOUND }
                 index.applyExif(results)?.let { waiting = it }
                 inPass += jobs.size
                 val passDone = inPass >= EXIF_PER_PASS
@@ -292,11 +299,15 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                     lastPublish = now
                 }
                 if (passDone) {
+                    logPass()
                     inPass = 0
+                    found = 0
                     delay(EXIF_PAUSE_MS)
+                    passStart = SystemClock.elapsedRealtime()
                 }
             }
             waiting?.let(::publish)
+            if (inPass > 0) logPass()
         }
     }
 
