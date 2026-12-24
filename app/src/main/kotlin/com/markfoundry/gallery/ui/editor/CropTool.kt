@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotateRad
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -170,11 +172,16 @@ internal fun CropCanvas(
         zoom.snapTo(1f)
     }
 
+    // Only a picture rendered for this flip and turn goes with this pose: right after a turn the pose is new but the
+    // render is not, and the last matching pair stands in.
+    val matching = upright?.takeIf { it.state == PreviewRender.uprightState(state) }?.image
     val describe = cropActions(rest, uw, uh, w, h, enabled) { commit(it) }
     Canvas(
         modifier
             .fillMaxSize()
             .onSizeChanged { size = it }
+            // The picture reaches past the frame; nothing of it may show outside the canvas (a turn included).
+            .clipToBounds()
             .graphicsLayer {
                 rotationZ = turn.value
                 scaleX = mirror.value * zoom.value
@@ -227,18 +234,27 @@ internal fun CropCanvas(
                 }
             },
     ) {
-        val shown = snapshot ?: upright?.image?.let { img -> pose?.let { Shown(img, it, uw) } }
+        val shown = snapshot ?: matching?.let { img -> pose?.let { Shown(img, it, uw, uh) } } ?: drawn
         if (shown != null) {
             drawPicture(shown.image, shown.pose, shown.uw)
-            drawFrame(shown.pose.frame, grid)
+            drawFrame(shown.pose.frame, grid, shown.outline())
         }
     }
-    val img = upright?.image
-    SideEffect { if (snapshot == null && img != null && pose != null) drawn = Shown(img, pose, uw) }
+    SideEffect { if (snapshot == null && matching != null && pose != null) drawn = Shown(matching, pose, uw, uh) }
 }
 
-/** A drawn crop picture with the upright width it was laid out for (a turn changes it before the new render). */
-private class Shown(val image: ImageBitmap, val pose: CropPose, val uw: Int)
+/** A drawn crop picture with the upright size it was laid out for (a turn changes it before the new render). */
+private class Shown(val image: ImageBitmap, val pose: CropPose, val uw: Int, val uh: Int) {
+    /** The picture's edge on screen. */
+    fun outline() = Path().apply {
+        val corners = listOf(0.0 to 0.0, uw.toDouble() to 0.0, uw.toDouble() to uh.toDouble(), 0.0 to uh.toDouble())
+        corners.forEachIndexed { i, (x, y) ->
+            val (sx, sy) = pose.toScreen(x, y)
+            if (i == 0) moveTo(sx.toFloat(), sy.toFloat()) else lineTo(sx.toFloat(), sy.toFloat())
+        }
+        close()
+    }
+}
 
 /** The upright photo at `O + K R(theta) u` (u in full-size upright pixels; the bitmap is a smaller copy). */
 private fun DrawScope.drawPicture(img: ImageBitmap, p: CropPose, uw: Int) {
@@ -253,14 +269,15 @@ private fun DrawScope.drawPicture(img: ImageBitmap, p: CropPose, uw: Int) {
 }
 
 /** Dim outside, thin border, thirds while touching ([grid] 0..1), L-shaped corner and bar edge handles. */
-private fun DrawScope.drawFrame(f: Box, grid: Float) {
+private fun DrawScope.drawFrame(f: Box, grid: Float, picture: Path) {
     val r = Rect(f.l.toFloat(), f.t.toFloat(), f.r.toFloat(), f.b.toFloat())
     val outside = Path().apply {
         fillType = PathFillType.EvenOdd
         addRect(Rect(Offset.Zero, size))
         addRect(r)
     }
-    drawPath(outside, Color.Black.copy(alpha = DIM))
+    // Dim only the picture: the canvas around it stays the editor's background.
+    clipPath(picture) { drawPath(outside, Color.Black.copy(alpha = DIM)) }
     val hair = EditorMetrics.handleStroke.toPx() / 3
     if (grid > 0f) {
         val line = Color.White.copy(alpha = GRID * grid)

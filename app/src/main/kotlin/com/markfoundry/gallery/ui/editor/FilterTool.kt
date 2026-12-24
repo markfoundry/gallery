@@ -2,7 +2,7 @@ package com.markfoundry.gallery.ui.editor
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -129,7 +129,9 @@ internal fun FilterControls(
 private fun FilterPreview(name: String, description: String, image: ImageBitmap?, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val motion = LocalMotion.current
-    val ring by animateDpAsState(if (selected) EditorMetrics.filterRing else EditorMetrics.filterRing * 0, motion.spatialFast(), label = "filterRing")
+    // A spring overshoots below 0 on the way out: clamp, padding and borders must not go negative.
+    val ringOn by animateFloatAsState(if (selected) 1f else 0f, motion.spatialFast(), label = "filterRing")
+    val ring = EditorMetrics.filterRing * ringOn.coerceAtLeast(0f)
     val ringColour by animateColorAsState(if (selected) scheme.primary else Color.Transparent, motion.effects(), label = "filterRingColour")
     val label by animateColorAsState(if (selected) scheme.primary else scheme.onSurfaceVariant, motion.effects(), label = "filterLabel")
     val shape = RoundedCornerShape(EditorMetrics.filterCorner)
