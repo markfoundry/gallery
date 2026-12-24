@@ -20,6 +20,9 @@
 
     <!-- The app is offline by design: make sure no dependency can merge INTERNET back in. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <!-- Libraries (the video player) add these; the app needs neither, so they are removed from the merged manifest. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove" />
 
     <application
         android:name=".GalleryApp"

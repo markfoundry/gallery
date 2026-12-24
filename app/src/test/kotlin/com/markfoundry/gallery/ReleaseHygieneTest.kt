@@ -17,6 +17,13 @@ class ReleaseHygieneTest {
     }
 
     @Test
+    fun networkAndWakeLockPermissionsFromLibrariesAreRemoved() {
+        for (p in listOf("ACCESS_NETWORK_STATE", "WAKE_LOCK")) {
+            assertTrue(p, Regex("""android\.permission\.$p"\s+tools:node="remove"""").containsMatchIn(manifest))
+        }
+    }
+
+    @Test
     fun appBacksUpNothing() {
         assertTrue(manifest.contains("""android:allowBackup="false""""))
         assertTrue(manifest.contains("@xml/data_extraction_rules"))
