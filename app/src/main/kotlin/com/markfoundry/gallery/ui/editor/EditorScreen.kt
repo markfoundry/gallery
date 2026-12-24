@@ -1,410 +1,526 @@
 package com.markfoundry.gallery.ui.editor
 
-import android.Manifest
-import android.content.pm.PackageManager
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Redo
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.Flip
-import androidx.compose.material.icons.automirrored.rounded.RotateLeft
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Compare
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.edit.AdjustParam
-import com.markfoundry.gallery.edit.Aspect
-import com.markfoundry.gallery.edit.AutoAdjust
 import com.markfoundry.gallery.edit.EditOp
-import com.markfoundry.gallery.edit.EditPreview
-import com.markfoundry.gallery.edit.EditSource
-import com.markfoundry.gallery.edit.EditStack
 import com.markfoundry.gallery.edit.EditState
 import com.markfoundry.gallery.edit.FilterChoice
 import com.markfoundry.gallery.edit.Filters
-import com.markfoundry.gallery.edit.GeometryMath
-import com.markfoundry.gallery.edit.Renderer
+import com.markfoundry.gallery.edit.Geometry
 import com.markfoundry.gallery.edit.ResetScope
-import com.markfoundry.gallery.edit.SaveFailedException
-import com.markfoundry.gallery.edit.SaveRules
 import com.markfoundry.gallery.edit.SavedCopy
-import com.markfoundry.gallery.edit.Saver as CopySaver
-import com.markfoundry.gallery.edit.toBitmap
-import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
+import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.EmptyTone
+import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalWidthClass
+import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.WidthClass
+import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-
-private enum class Tool(val label: String) { CROP("Crop"), ADJUST("Adjust"), FILTERS("Filters"), MARKUP("Markup") }
-
-/** Long side of the on-screen proxy the editor works on; the saved copy uses the original. */
-private const val PREVIEW_SIDE = 1440
-
-private val StackSaver = Saver<EditStack, String>(save = { it.toJson() }, restore = { EditStack.fromJson(it) })
 
 /**
- * The photo editor (5.11 to 5.15), plain controls for now; the designed tools follow the foundation.
+ * The photo editor (5.11 to 5.15): non-destructive edits that always save a copy.
  *
  * Entry point: `EditorScreen(item, onClose, onSaved)`.
  * - [item]: a photo from the library (not a video).
  * - [onClose]: leave without saving. Back with changes asks "Discard changes?" first.
- * - [onSaved]: the copy was written ([SavedCopy.id] is its MediaStore id); the caller usually reopens
- *   the viewer on it and shows "Saved as a copy". The original file is never written.
+ * - [onSaved]: the copy was written ([SavedCopy.id] is its MediaStore id); the shell goes back to the viewer and shows
+ *   "Saved as a copy" with "View" ([showSavedCopy]). The original file is never written.
+ * - [settings]: when passed, the editor's dark scheme is exactly the user's accent or wallpaper colours; without it
+ *   the scheme is read from the app's current one.
  *
- * The edit history survives rotation and process death (saved as the stack's JSON).
+ * The edit history survives rotation (and process death while it is small enough for saved state).
  */
 @Composable
-fun EditorScreen(item: MediaItem, onClose: () -> Unit, onSaved: (SavedCopy) -> Unit, modifier: Modifier = Modifier) {
-    val outer = MaterialTheme.colorScheme
-    // Always dark, so colour judgement is not skewed by a light frame.
-    val scheme = if (outer.background.luminance() < 0.5f) outer else darkColorScheme()
-    MaterialTheme(colorScheme = scheme) {
-        Surface(modifier.fillMaxSize(), color = Color.Black, contentColor = scheme.onSurface) {
-            EditorContent(item, onClose, onSaved)
+fun EditorScreen(
+    item: MediaItem,
+    onClose: () -> Unit,
+    onSaved: (SavedCopy) -> Unit,
+    modifier: Modifier = Modifier,
+    settings: AppSettings? = null,
+) {
+    EditorTheme(settings) {
+        Surface(modifier.fillMaxSize(), color = EditorBackground, contentColor = MaterialTheme.colorScheme.onSurface) {
+            val session: EditorSession = viewModel(key = "editor-${item.id}") { EditorSession(createSavedStateHandle()) }
+            EditorContent(item, session, onClose, onSaved)
         }
     }
 }
 
 @Composable
-private fun EditorContent(item: MediaItem, onClose: () -> Unit, onSaved: (SavedCopy) -> Unit) {
+private fun EditorContent(item: MediaItem, session: EditorSession, onClose: () -> Unit, onSaved: (SavedCopy) -> Unit) {
     val context = LocalContext.current
+    val haptics = LocalHaptics.current
+    val motion = LocalMotion.current
+    val density = LocalDensity.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var stack by rememberSaveable(item.id, stateSaver = StackSaver) { mutableStateOf(EditStack()) }
-    var pending by remember { mutableStateOf<EditOp?>(null) }
-    var tool by rememberSaveable { mutableStateOf(Tool.ADJUST) }
-    var showOriginal by remember { mutableStateOf(false) }
-    var askDiscard by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf<Float?>(null) }
-    var loadFailed by remember { mutableStateOf(false) }
-    var preview by remember(item.id) { mutableStateOf<EditPreview?>(null) }
-    var rendered by remember { mutableStateOf<ImageBitmap?>(null) }
-    var original by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(item.id) { session.load(context, item) }
 
-    LaunchedEffect(item.id) {
-        val p = withContext(Dispatchers.IO) { runCatching { EditSource.loadPreview(context.contentResolver, item.uri, item.mime, PREVIEW_SIDE) }.getOrNull() }
-        if (p == null) loadFailed = true
-        preview = p
+    val ready = session.load as? EditorLoad.Ready
+    val stack = session.stack
+    val state = session.state
+    val saving = session.saving != null
+    val enabled = ready != null && !saving
+    val edited = stack.state.isEdited
+
+    var tool by rememberSaveable { mutableStateOf(EditorTool.ADJUST) }
+    var param by rememberSaveable { mutableStateOf(AdjustParam.EXPOSURE) }
+    var holding by remember { mutableStateOf(false) }
+    var showOriginal by rememberSaveable { mutableStateOf(false) }
+    var askDiscard by rememberSaveable { mutableStateOf(false) }
+    var zoom by remember { mutableStateOf(ZoomPan()) }
+    val cropMotion = remember { CropMotion() }
+    val markup = session.markup
+    SideEffect { markup.haptics = haptics }
+
+    // Previews: the edit (every tool but Crop), the upright photo (Crop) and the filter previews (Filters).
+    var shown by remember { mutableStateOf<Rendered?>(null) }
+    var upright by remember { mutableStateOf<Rendered?>(null) }
+    var thumbs by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    val cropping = tool == EditorTool.CROP
+    if (ready != null) {
+        LaunchedEffect(ready, cropping) {
+            if (cropping) {
+                snapshotFlow { PreviewRender.uprightState(session.state) }.distinctUntilChanged().collectLatest {
+                    upright = PreviewRender.upright(ready.preview, it, PreviewRender.PREVIEW_SIDE)
+                }
+            } else {
+                snapshotFlow { RenderRequest(session.state.without(markup.hidden), session.pending.isDrag()) }.distinctUntilChanged().collectLatest { r ->
+                    val out = PreviewRender.output(ready.preview, r.state, if (r.dragging) PreviewRender.DRAG_SIDE else PreviewRender.PREVIEW_SIDE)
+                    shown = out
+                    markup.rendered(out.state)
+                }
+            }
+        }
+        LaunchedEffect(ready, tool == EditorTool.FILTERS) {
+            if (tool != EditorTool.FILTERS) return@LaunchedEffect
+            snapshotFlow { session.state.copy(filter = FilterChoice(), marks = emptyList()) }.distinctUntilChanged().collectLatest {
+                thumbs = PreviewRender.filterThumbs(ready.preview.frame, ready.thumbSource, it)
+            }
+        }
     }
-    LaunchedEffect(preview) {
-        val p = preview ?: return@LaunchedEffect
-        original = withContext(Dispatchers.Default) { render(p, EditState()) }
-        snapshotFlow { stack.preview(pending) }.collectLatest { state ->
-            rendered = withContext(Dispatchers.Default) { render(p, state) }
+    // A new shape (crop, rotate) starts unzoomed.
+    LaunchedEffect(shown?.state?.geometry) { zoom = ZoomPan() }
+
+    // Notes (5.11): each one once, at the first edit it applies to.
+    var note by remember { mutableStateOf<String?>(null) }
+    val fresh = if (edited && ready != null) session.notes(context, item).filter { it !in session.notesShown } else emptyList()
+    LaunchedEffect(fresh) {
+        if (fresh.isEmpty()) return@LaunchedEffect
+        note = fresh.joinToString(" ") { it.text }
+        session.markNotesShown(fresh)
+    }
+    LaunchedEffect(note) {
+        if (note == null) return@LaunchedEffect
+        delay(NOTE_MS)
+        note = null
+    }
+
+    // The loading line appears only when decoding takes longer than 400 ms (5.46).
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(session.load) {
+        slow = false
+        if (session.load is EditorLoad.Loading) {
+            delay(SLOW_MS)
+            slow = true
         }
     }
 
-    fun push(op: EditOp) {
-        pending = null
-        stack = stack.push(op)
+    LaunchedEffect(session.result) {
+        when (val r = session.result) {
+            is SaveResult.Saved -> {
+                haptics.perform(HapticFeedbackType.Confirm)
+                session.consumeResult()
+                onSaved(r.copy)
+            }
+            SaveResult.Failed -> {
+                haptics.perform(HapticFeedbackType.Reject)
+                session.consumeResult()
+                scope.launch { snackbar.showSnackbar(EditorCopy.SAVE_FAILED) }
+            }
+            null -> Unit
+        }
     }
 
-    val state = stack.preview(pending)
-    BackHandler(enabled = saving == null) { if (stack.state.isEdited) askDiscard = true else onClose() }
+    fun leave() {
+        markup.settle()
+        if (session.stack.state.isEdited) askDiscard = true else onClose()
+    }
+    BackHandler(enabled = !saving) { leave() }
 
-    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { if (stack.state.isEdited) askDiscard = true else onClose() }, enabled = saving == null) { Text("Cancel") }
-                Spacer(Modifier.weight(1f))
-                if (stack.canUndo || stack.canRedo) {
-                    IconButton(onClick = { stack = stack.undo() }, enabled = stack.canUndo && saving == null) {
-                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
-                    }
-                    IconButton(onClick = { stack = stack.redo() }, enabled = stack.canRedo && saving == null) {
-                        Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
-                    }
+    fun select(next: EditorTool) {
+        if (next == tool) return
+        if (tool == EditorTool.MARKUP) markup.settle()
+        holding = false
+        tool = next
+    }
+
+    fun save() {
+        markup.settle()
+        session.save(context, item)
+    }
+
+    fun stepFilter(by: Int) {
+        val all = Filters.all
+        val i = all.indexOfFirst { it.id == state.filter.id }.coerceAtLeast(0)
+        val next = all[(i + by).coerceIn(0, all.lastIndex)]
+        if (next.id == state.filter.id) return
+        val intensity = if (state.filter.id != Filters.NONE) state.filter.intensity else FilterChoice.DEFAULT_INTENSITY
+        session.push(EditOp.Filter(next.id, intensity))
+    }
+
+    val swipePx = with(density) { Spacing.barHeight.toPx() }
+    val compare = CanvasHandler { e, _ ->
+        when (e) {
+            is CanvasEvent.Down -> holding = enabled
+            is CanvasEvent.Move -> if (e.pastSlop) holding = false
+            CanvasEvent.Cancel -> holding = false
+            is CanvasEvent.Up -> {
+                holding = false
+                val t = e.total
+                if (tool == EditorTool.FILTERS && enabled && zoom.zoom <= 1.001f && e.pastSlop && abs(t.x) > swipePx && abs(t.x) > SWIPE_RATIO * abs(t.y)) {
+                    // Swipe left for the next filter (mirrored right to left).
+                    stepFilter(if ((t.x < 0) != rtl) 1 else -1)
                 }
-                Spacer(Modifier.weight(1f))
-                Button(
-                    enabled = saving == null && preview != null && stack.state.isEdited,
-                    onClick = {
-                        saving = 0f
-                        scope.launch {
-                            try {
-                                val copy = CopySaver.saveCopy(context, item, stack.state, onProgress = { saving = it })
-                                onSaved(copy)
-                            } catch (e: SaveFailedException) {
-                                android.util.Log.w("EditorScreen", "EditorScreen: save failed for ${item.id}", e)
-                                snackbar.showSnackbar("Could not save. Free up some space and try again.")
-                            } finally {
-                                saving = null
-                            }
-                        }
-                    },
-                ) {
-                    if (saving != null) {
-                        CircularProgressIndicator(progress = { saving ?: 0f }, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Saving...")
+            }
+            is CanvasEvent.Transform -> Unit
+        }
+        false
+    }
+    val markupHandler = CanvasHandler { e, m -> enabled && markup.handle(e, m) }
+
+    val configuration = LocalConfiguration.current
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val side = LocalWidthClass.current == WidthClass.EXPANDED || (landscape && maxHeight < SIDE_LAYOUT_MAX_HEIGHT)
+        var tabsHeight by remember { mutableStateOf(0) }
+
+        val topBar: @Composable () -> Unit = {
+            TopBar(
+                canUndo = stack.canUndo,
+                canRedo = stack.canRedo,
+                enabled = enabled,
+                saving = session.saving,
+                canSave = enabled && edited,
+                tool = tool,
+                toolChanged = toolChanged(tool, stack.state),
+                showOriginal = showOriginal,
+                onCancel = ::leave,
+                onUndo = session::undo,
+                onRedo = session::redo,
+                onToggleOriginal = { showOriginal = !showOriginal },
+                onReset = { session.push(EditOp.Reset(tool.scope)) },
+                onSave = ::save,
+            )
+        }
+        val canvas: @Composable (Modifier) -> Unit = { m ->
+            when (val load = session.load) {
+                EditorLoad.Failed -> EmptyState(
+                    Icons.Outlined.BrokenImage,
+                    EditorCopy.OPEN_FAILED,
+                    body = EditorCopy.OPEN_FAILED_BODY,
+                    actionLabel = EditorCopy.CLOSE,
+                    onAction = onClose,
+                    tone = EmptyTone.ERROR,
+                    modifier = m,
+                )
+                else -> Crossfade(cropping && ready != null, m, animationSpec = motion.effects(), label = "canvas") { crop ->
+                    val r = load as? EditorLoad.Ready
+                    if (crop && r != null) {
+                        CropCanvas(upright, state, r.preview.frame, cropMotion, session::push, enabled, Modifier.padding(EditorMetrics.canvasMargin))
                     } else {
-                        Text("Save copy")
+                        EditorCanvas(
+                            item = item,
+                            frame = r?.preview?.frame,
+                            shown = shown,
+                            original = r?.original,
+                            showOriginal = (holding || showOriginal) && r != null,
+                            zoom = zoom,
+                            onZoom = { zoom = it },
+                            handler = if (tool == EditorTool.MARKUP) markupHandler else compare,
+                            fadeKey = shown?.state?.filter?.id,
+                            actions = { mm, w, h -> if (tool == EditorTool.MARKUP && enabled) markupActions(markup) { mm?.let { Triple(it, w, h) } } else emptyList() },
+                            overlay = { mm -> if (tool == EditorTool.MARKUP) drawMarkupOverlay(markup, mm) },
+                            modifier = Modifier.padding(EditorMetrics.canvasMargin),
+                        )
                     }
-                }
-            }
-
-            Box(
-                Modifier.weight(1f).fillMaxWidth().padding(16.dp)
-                    .pointerInput(Unit) {
-                        detectTapGestures(onPress = {
-                            showOriginal = true
-                            tryAwaitRelease()
-                            showOriginal = false
-                        })
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                val shown = if (showOriginal) original else rendered
-                when {
-                    loadFailed -> Text("Could not open this photo.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    shown == null -> CircularProgressIndicator()
-                    else -> Image(shown, contentDescription = if (showOriginal) "Original" else "Edited photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                }
-                if (showOriginal) {
-                    Text("Original", Modifier.align(Alignment.TopCenter), color = Color.White, style = MaterialTheme.typography.labelLarge)
-                }
-            }
-
-            val p = preview
-            if (p != null) {
-                val canLocate = context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
-                val notes = SaveRules.notes(item.mime, p.features, stack.state, p.hasAlpha, canLocate)
-                if (notes.isNotEmpty() && stack.state.isEdited) {
-                    Text(
-                        notes.joinToString(" ") { it.text },
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                    when (tool) {
-                        Tool.CROP -> CropControls(p, state, onPending = { pending = it }, onPush = ::push)
-                        Tool.ADJUST -> AdjustControls(p, state, onPending = { pending = it }, onPush = ::push)
-                        Tool.FILTERS -> FilterControls(state, onPending = { pending = it }, onPush = ::push)
-                        Tool.MARKUP -> Text("Markup comes later.", Modifier.padding(vertical = 24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp)) {
-                Tool.entries.forEachIndexed { i, t ->
-                    SegmentedButton(
-                        selected = tool == t,
-                        onClick = { tool = t },
-                        shape = SegmentedButtonDefaults.itemShape(i, Tool.entries.size),
-                        enabled = saving == null,
-                    ) { Text(t.label) }
                 }
             }
         }
+        val controls: @Composable (Modifier) -> Unit = { m ->
+            AnimatedContent(
+                targetState = tool,
+                transitionSpec = { fadeIn(motion.effects()) togetherWith fadeOut(motion.effects()) using SizeTransform(clip = false) { _, _ -> motion.spatial() } },
+                modifier = m,
+                label = "toolControls",
+            ) { t ->
+                val r = ready
+                if (r == null) {
+                    Spacer(Modifier.fillMaxWidth().height(EditorMetrics.rulerHeight * 2))
+                } else {
+                    when (t) {
+                        EditorTool.CROP -> CropControls(state, r.preview.frame, cropMotion, { session.pending = it }, session::push, enabled)
+                        EditorTool.ADJUST -> AdjustControls(state, r.preview.raster, param, { param = it }, { session.pending = it }, session::push, enabled)
+                        EditorTool.FILTERS -> FilterControls(state, thumbs, { session.pending = it }, session::push, enabled)
+                        EditorTool.MARKUP -> MarkupControls(markup, enabled)
+                    }
+                }
+            }
+        }
+        val loadingLine: @Composable () -> Unit = {
+            AnimatedVisibility(slow && session.load is EditorLoad.Loading, enter = fadeIn(motion.effects()), exit = fadeOut(motion.effects())) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().height(EditorMetrics.colourRing))
+            }
+        }
 
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
+        if (side) {
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    topBar()
+                    loadingLine()
+                    NoteLine(note)
+                    canvas(Modifier.weight(1f).fillMaxWidth())
+                }
+                Box(Modifier.width(EditorMetrics.sideControls).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    controls(Modifier.fillMaxWidth())
+                }
+                ToolTabs(tool, ::select, enabled, vertical = true, modifier = Modifier.width(EditorMetrics.sideTools).fillMaxHeight())
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                topBar()
+                loadingLine()
+                NoteLine(note)
+                canvas(Modifier.weight(1f).fillMaxWidth())
+                controls(Modifier.fillMaxWidth())
+                ToolTabs(
+                    tool, ::select, enabled, vertical = false,
+                    modifier = Modifier.padding(top = Spacing.s, bottom = Spacing.s).onSizeChanged { tabsHeight = it.height },
+                )
+            }
+        }
+        // 12 dp above the tool tabs (6.6).
+        SnackbarHost(
+            snackbar,
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = with(density) { tabsHeight.toDp() } + Spacing.sm)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+        )
     }
 
     if (askDiscard) {
         AlertDialog(
             onDismissRequest = { askDiscard = false },
-            title = { Text("Discard changes?") },
-            confirmButton = { TextButton(onClick = { askDiscard = false; onClose() }) { Text("Discard") } },
-            dismissButton = { TextButton(onClick = { askDiscard = false }) { Text("Keep editing") } },
-        )
-    }
-}
-
-private fun render(p: EditPreview, state: EditState): ImageBitmap =
-    Renderer.render(p.raster, Renderer.planPreview(state, p.frame, p.raster, PREVIEW_SIDE)).toBitmap().asImageBitmap()
-
-@Composable
-private fun CropControls(p: EditPreview, state: EditState, onPending: (EditOp) -> Unit, onPush: (EditOp) -> Unit) {
-    val g = state.geometry
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (a in Aspect.entries) {
-            FilterChip(
-                selected = g.aspect == a,
-                onClick = {
-                    val (uw, uh) = GeometryMath.uprightSize(p.frame, g)
-                    onPush(EditOp.Crop(GeometryMath.aspectCrop(a, uw, uh, g.crop), a))
-                },
-                label = { Text(a.label) },
-            )
-        }
-    }
-    val deg = g.straighten
-    Text(
-        if (deg == 0f) "0 deg" else "%+.1f deg".format(deg),
-        Modifier.fillMaxWidth().padding(top = 8.dp),
-        style = MaterialTheme.typography.labelLarge,
-        color = if (deg == 0f) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-    )
-    EditSlider(
-        value = deg,
-        range = -45f..45f,
-        label = "Straighten",
-        valueText = "%.1f degrees".format(deg),
-        toOp = { v -> EditOp.Straighten((v * 2).roundToInt() / 2f) },
-        onPending = onPending,
-        onPush = onPush,
-    )
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { onPush(EditOp.Rotate(-1)) }) { Icon(Icons.AutoMirrored.Rounded.RotateLeft, contentDescription = "Rotate left") }
-        IconButton(onClick = { onPush(EditOp.Flip) }) { Icon(Icons.Rounded.Flip, contentDescription = "Flip horizontally") }
-        Spacer(Modifier.weight(1f))
-        TextButton(onClick = { onPush(EditOp.Reset(ResetScope.GEOMETRY)) }, enabled = !g.isIdentity) { Text("Reset") }
-    }
-}
-
-@Composable
-private fun AdjustControls(p: EditPreview, state: EditState, onPending: (EditOp) -> Unit, onPush: (EditOp) -> Unit) {
-    var param by rememberSaveable { mutableStateOf(AdjustParam.EXPOSURE) }
-    val value = state.adjust[param]
-    Text(
-        "${param.label} ${if (value > 0) "+$value" else "$value"}",
-        Modifier.fillMaxWidth(),
-        style = MaterialTheme.typography.labelLarge,
-        color = if (value == 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-    )
-    EditSlider(
-        value = value.toFloat(),
-        range = param.min.toFloat()..param.max.toFloat(),
-        label = param.label,
-        valueText = "${param.label}, $value",
-        toOp = { v -> EditOp.Adjust(param, v.roundToInt()) },
-        onPending = onPending,
-        onPush = onPush,
-    )
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-            selected = state.autoOn,
-            onClick = {
-                onPush(if (state.autoOn) EditOp.Auto(false) else EditOp.Auto(true, AutoAdjust.compute(AutoAdjust.histogram(p.raster))))
+            title = { Text(EditorCopy.DISCARD_TITLE) },
+            text = { Text(EditorCopy.DISCARD_BODY) },
+            confirmButton = {
+                TextButton(onClick = {
+                    askDiscard = false
+                    onClose()
+                }) { Text(EditorCopy.DISCARD) }
             },
-            label = { Text("Auto") },
+            dismissButton = { TextButton(onClick = { askDiscard = false }) { Text(EditorCopy.KEEP_EDITING) } },
         )
-        for (a in AdjustParam.entries) {
-            FilterChip(
-                selected = param == a,
-                onClick = { param = a },
-                label = { Text(if (state.adjust[a] != 0) "${a.label} *" else a.label) },
-            )
-        }
-        TextButton(onClick = { onPush(EditOp.Reset(ResetScope.ADJUST)) }, enabled = !state.adjust.isZero) { Text("Reset adjustments") }
-    }
-}
-
-@Composable
-private fun FilterControls(state: EditState, onPending: (EditOp) -> Unit, onPush: (EditOp) -> Unit) {
-    val f = state.filter
-    if (f.id != Filters.NONE) {
-        Text("${Filters.byId(f.id).name} ${f.intensity}", Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelLarge)
-        EditSlider(
-            value = f.intensity.toFloat(),
-            range = 0f..100f,
-            label = "Intensity",
-            valueText = "${f.intensity} percent",
-            toOp = { v -> EditOp.Filter(f.id, v.roundToInt()) },
-            onPending = onPending,
-            onPush = onPush,
-            key = f.id,
-        )
-    }
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (spec in Filters.all) {
-            FilterChip(
-                selected = f.id == spec.id,
-                // Tapping the selected filter again jumps the intensity back to the default.
-                onClick = { onPush(EditOp.Filter(spec.id, if (f.id == spec.id) FilterChoice.DEFAULT_INTENSITY else f.intensity.takeIf { f.id != Filters.NONE } ?: FilterChoice.DEFAULT_INTENSITY)) },
-                label = { Text(spec.name) },
-            )
-        }
     }
 }
 
 /**
- * A slider that shows its op as pending while dragging and records it once on release, so undo steps
- * through gestures. [key] resets it when it starts controlling something else.
+ * Cancel at the start, Undo and Redo in the middle once there is history, the overflow (Show original, Reset {tool})
+ * and Save copy at the end. While saving, the button shows a wavy progress ring and "Saving..." (a flat ring with
+ * reduced motion, 7.10).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EditSlider(
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    label: String,
-    valueText: String,
-    toOp: (Float) -> EditOp,
-    onPending: (EditOp) -> Unit,
-    onPush: (EditOp) -> Unit,
-    key: Any = label,
+private fun TopBar(
+    canUndo: Boolean,
+    canRedo: Boolean,
+    enabled: Boolean,
+    saving: Float?,
+    canSave: Boolean,
+    tool: EditorTool,
+    toolChanged: Boolean,
+    showOriginal: Boolean,
+    onCancel: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onToggleOriginal: () -> Unit,
+    onReset: () -> Unit,
+    onSave: () -> Unit,
 ) {
-    val state = remember(key, range) { SliderState(value, 0, range) }
-    var last by remember(key) { mutableStateOf<EditOp?>(null) }
-    // Follow undo, redo and resets, but never fight the finger.
-    LaunchedEffect(value) { if (!state.isDragging && state.value != value) state.value = value }
-    Slider(
-        state = state,
-        onValueChange = { v ->
-            state.value = v
-            toOp(v).also { last = it; onPending(it) }
-        },
-        onValueChangeFinished = {
-            last?.let(onPush)
-            last = null
-        },
-        modifier = Modifier.semantics { contentDescription = label; stateDescription = valueText },
-    )
+    val motion = LocalMotion.current
+    Box(Modifier.fillMaxWidth().height(EditorMetrics.topBarHeight).padding(horizontal = Spacing.s)) {
+        TextButton(onClick = onCancel, enabled = saving == null, modifier = Modifier.align(Alignment.CenterStart)) { Text(EditorCopy.CANCEL) }
+        AnimatedVisibility(
+            visible = canUndo || canRedo,
+            enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = APPEAR_SCALE),
+            exit = fadeOut(motion.effects()) + scaleOut(motion.spatialFast(), targetScale = APPEAR_SCALE),
+            modifier = Modifier.align(Alignment.Center),
+        ) {
+            Row {
+                ToolbarIconButton(ToolbarAction(EditorCopy.UNDO, Icons.AutoMirrored.Outlined.Undo, onUndo, enabled = canUndo && enabled))
+                ToolbarIconButton(ToolbarAction(EditorCopy.REDO, Icons.AutoMirrored.Outlined.Redo, onRedo, enabled = canRedo && enabled))
+            }
+        }
+        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                ToolbarIconButton(ToolbarAction(EditorCopy.MORE, Icons.Outlined.MoreVert, { menu = true }, enabled = enabled))
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(EditorCopy.SHOW_ORIGINAL) },
+                        leadingIcon = { Icon(Icons.Outlined.Compare, contentDescription = null) },
+                        trailingIcon = { if (showOriginal) Icon(Icons.Outlined.Check, contentDescription = null) },
+                        onClick = {
+                            menu = false
+                            onToggleOriginal()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(tool.resetLabel) },
+                        leadingIcon = { Icon(Icons.Outlined.RestartAlt, contentDescription = null) },
+                        enabled = toolChanged,
+                        onClick = {
+                            menu = false
+                            onReset()
+                        },
+                    )
+                }
+            }
+            Button(onClick = onSave, enabled = canSave, modifier = Modifier.height(Spacing.xl + Spacing.s)) {
+                AnimatedContent(
+                    targetState = saving != null,
+                    transitionSpec = { fadeIn(motion.effects()) togetherWith fadeOut(motion.effects()) using SizeTransform(clip = false) { _, _ -> motion.spatialFast() } },
+                    label = "saveButton",
+                ) { busy ->
+                    if (busy) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                            val p = { saving ?: 0f }
+                            val ring = Modifier.size(EditorMetrics.saveProgress)
+                            if (motion.reduced) {
+                                CircularProgressIndicator(progress = p, modifier = ring, strokeWidth = EditorMetrics.colourRing)
+                            } else {
+                                CircularWavyProgressIndicator(progress = p, modifier = ring)
+                            }
+                            Text(EditorCopy.SAVING)
+                        }
+                    } else {
+                        Text(EditorCopy.SAVE_COPY)
+                    }
+                }
+            }
+        }
+    }
 }
+
+/** What the preview renders: the edit, and whether a finger is moving it (then a lighter proxy keeps up). */
+private data class RenderRequest(val state: EditState, val dragging: Boolean)
+
+/** Sliders and the straighten ruler move a pending op on every frame; the eraser's pick is not a drag. */
+private fun EditOp?.isDrag(): Boolean = this is EditOp.Adjust || this is EditOp.Filter || this is EditOp.Straighten
+
+private fun EditState.without(ids: Set<Int>): EditState = if (ids.isEmpty()) this else copy(marks = marks.filter { it.id !in ids })
+
+private val EditorTool.scope: ResetScope
+    get() = when (this) {
+        EditorTool.CROP -> ResetScope.GEOMETRY
+        EditorTool.ADJUST -> ResetScope.ADJUST
+        EditorTool.FILTERS -> ResetScope.FILTER
+        EditorTool.MARKUP -> ResetScope.MARKUP
+    }
+
+/** Whether "Reset {tool}" has anything to reset. */
+internal fun toolChanged(tool: EditorTool, s: EditState): Boolean = when (tool) {
+    EditorTool.CROP -> s.geometry != Geometry()
+    EditorTool.ADJUST -> !s.adjust.isZero || s.autoOn
+    EditorTool.FILTERS -> s.filter != FilterChoice()
+    EditorTool.MARKUP -> s.marks.isNotEmpty()
+}
+
+private const val NOTE_MS = 6_000L
+private const val SLOW_MS = 400L
+private const val SWIPE_RATIO = 1.5f
+private const val APPEAR_SCALE = 0.8f
+private val SIDE_LAYOUT_MAX_HEIGHT = Spacing.xxl * 10
