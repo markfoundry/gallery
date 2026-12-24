@@ -86,7 +86,7 @@ import com.markfoundry.gallery.ml.PersonSummary
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.ui.albums.RollingCount
-import com.markfoundry.gallery.ui.albums.SelectionTopBar
+import com.markfoundry.gallery.ui.components.SelectionTopBar
 import com.markfoundry.gallery.ui.albums.fadeThrough
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerAction
