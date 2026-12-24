@@ -45,6 +45,9 @@ object OnboardingCopy {
     const val SHEET_ALLOW = "Allow"
     const val SHEET_NOT_NOW = "Not now"
 
+    /** Cold start while the library is read (design 5.4), shown only when it takes a while. */
+    const val LOADING = "Reading your library..."
+
     fun notice(notice: Notice): String = when (notice) {
         Notice.SHOWING_ALL -> "Showing all photos"
         Notice.MEDIA_MANAGEMENT_ON -> "Media management is on"
