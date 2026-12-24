@@ -52,6 +52,12 @@ internal object DismissMath {
     fun backPreviewDy(progress: Float, height: Float): Float = progress.coerceIn(0f, 1f) * 0.3f * height
 }
 
+/** Small motion decisions (design 7.8), kept pure so they can be tested. */
+internal object ViewerMotion {
+    /** +1 when paging forward (the new title comes up from below), -1 back, 0 when the page did not move. */
+    fun rollDirection(fromPage: Int, toPage: Int): Int = toPage.compareTo(fromPage).coerceIn(-1, 1)
+}
+
 /** Pinch and double-tap limits of design 5.7: 1x to 8x, rubber band outside, double tap to the setting. */
 internal object ZoomLimits {
     const val MAX = 8f
@@ -104,18 +110,25 @@ internal object SheetMath {
         return order.minBy { abs(a.of(it) - visible) }
     }
 
-    /** Scale and vertical shift of the photo so it stays whole above a sheet [visible] px tall (a pure function). */
-    data class PhotoFit(val scale: Float, val translationY: Float)
-
-    /**
-     * [imageHeight] is the fitted photo's height at scale 1; [topChrome] is the status bar plus the top bar, which
-     * stay on screen with the sheet. Identity when the sheet is closed.
+    /*
+     * The photo's pose above a sheet [visible] px tall, as two pure functions (no allocation: they run every frame of a
+     * sheet drag). [imageHeight] is the fitted photo's height at scale 1; [topChrome] is the status bar plus the top bar,
+     * which stay on screen with the sheet. Both are identity when the sheet is closed.
      */
-    fun photoFit(visible: Float, height: Float, imageHeight: Float, halfAnchor: Float, topChrome: Float): PhotoFit {
-        if (visible <= 0f || height <= 0f) return PhotoFit(1f, 0f)
-        val f = if (halfAnchor > 0f) min(1f, visible / halfAnchor) else 1f
-        val available = (height - visible - topChrome * f).coerceAtLeast(height * 0.12f)
-        val scale = if (imageHeight > 0f) min(1f, available / imageHeight) else 1f
-        return PhotoFit(scale, topChrome * f / 2f - visible / 2f)
+
+    /** Shrinks the photo only as much as it needs to fit between the top bar and the sheet. */
+    fun photoScale(visible: Float, height: Float, imageHeight: Float, halfAnchor: Float, topChrome: Float): Float {
+        if (visible <= 0f || height <= 0f || imageHeight <= 0f) return 1f
+        val available = (height - visible - topChrome * reach(visible, halfAnchor)).coerceAtLeast(height * 0.12f)
+        return min(1f, available / imageHeight)
     }
+
+    /** Moves the photo's centre to the middle of the space above the sheet. */
+    fun photoShift(visible: Float, height: Float, halfAnchor: Float, topChrome: Float): Float {
+        if (visible <= 0f || height <= 0f) return 0f
+        return topChrome * reach(visible, halfAnchor) / 2f - visible / 2f
+    }
+
+    /** 0 to 1 as the sheet rises to its half detent, so the top bar's share comes in smoothly. */
+    private fun reach(visible: Float, halfAnchor: Float): Float = if (halfAnchor > 0f) min(1f, visible / halfAnchor) else 1f
 }

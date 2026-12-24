@@ -123,18 +123,26 @@ class ViewerMathTest {
         val height = 2000f
         val top = 200f
         // Closed: untouched.
-        assertEquals(SheetMath.PhotoFit(1f, 0f), SheetMath.photoFit(0f, height, 2000f, 1120f, top))
+        assertEquals(1f, SheetMath.photoScale(0f, height, 2000f, 1120f, top), 0f)
+        assertEquals(0f, SheetMath.photoShift(0f, height, 1120f, top), 0f)
         // A full-height portrait photo at half: shrunk to the space between the top bar and the sheet, and lifted.
-        val half = SheetMath.photoFit(1120f, height, 2000f, 1120f, top)
         val available = height - 1120f - top
-        assertEquals(available / 2000f, half.scale, 1e-4f)
-        val centre = height / 2f + half.translationY
+        assertEquals(available / 2000f, SheetMath.photoScale(1120f, height, 2000f, 1120f, top), 1e-4f)
+        val centre = height / 2f + SheetMath.photoShift(1120f, height, 1120f, top)
         assertEquals(top + available / 2f, centre, 1e-3f)
         // A wide photo that already fits above the sheet is only moved, not shrunk.
-        val wide = SheetMath.photoFit(1120f, height, 500f, 1120f, top)
-        assertEquals(1f, wide.scale, 1e-4f)
+        assertEquals(1f, SheetMath.photoScale(1120f, height, 500f, 1120f, top), 1e-4f)
         // The transform changes smoothly from closed.
-        val tiny = SheetMath.photoFit(1f, height, 2000f, 1120f, top)
-        assertTrue(tiny.scale > 0.99f && kotlin.math.abs(tiny.translationY) < 1f)
+        assertTrue(SheetMath.photoScale(1f, height, 2000f, 1120f, top) > 0.99f)
+        assertTrue(kotlin.math.abs(SheetMath.photoShift(1f, height, 1120f, top)) < 1f)
+    }
+
+    @Test
+    fun theTitleRollsTheWayThePagerMoved() {
+        assertEquals(1, ViewerMotion.rollDirection(3, 4))
+        assertEquals(-1, ViewerMotion.rollDirection(4, 3))
+        // A jump of several pages still rolls one line, and no move means a plain fade.
+        assertEquals(1, ViewerMotion.rollDirection(0, 9))
+        assertEquals(0, ViewerMotion.rollDirection(5, 5))
     }
 }

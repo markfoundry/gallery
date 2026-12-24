@@ -1,6 +1,10 @@
 package com.markfoundry.gallery.ui.viewer
 
 import android.graphics.drawable.Animatable as AnimatableDrawable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.VectorConverter
@@ -82,6 +86,7 @@ import coil3.request.crossfade
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.ZoomMath
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlin.math.abs
@@ -98,7 +103,7 @@ import kotlinx.coroutines.withContext
  * Animations (double tap, settle, fling) run one at a time: a new touch stops the running one.
  */
 @Stable
-internal class ZoomState(private val decay: DecayAnimationSpec<Offset>) {
+internal class ZoomState(private val decay: DecayAnimationSpec<Offset>, private val motion: MotionTokens) {
     var scale by mutableFloatStateOf(1f)
         private set
     var offset by mutableStateOf(Offset.Zero)
@@ -165,7 +170,8 @@ internal class ZoomState(private val decay: DecayAnimationSpec<Offset>) {
         val startScale = scale
         val startOffset = offset
         job = scope.launch {
-            animate(startScale, target, animationSpec = ZOOM_SPRING) { v, _ ->
+            // Double tap and the settle after a pinch use the spatial spring (design 7); reduced motion snaps.
+            animate(startScale, target, animationSpec = motion.spatial()) { v, _ ->
                 scale = v
                 // The point under the finger stays put; the bounds bring the picture back to centre at 1x.
                 offset = clamped(
@@ -196,16 +202,13 @@ internal class ZoomState(private val decay: DecayAnimationSpec<Offset>) {
         return Offset(ZoomMath.clamp(o.x, c.width, s, container.width), ZoomMath.clamp(o.y, c.height, s, container.height))
     }
 
-    private companion object {
-        /** Design 7: the default spatial spring for a zoom that animates (double tap, settle). */
-        val ZOOM_SPRING = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.85f, stiffness = 500f)
-    }
 }
 
 @Composable
 internal fun rememberZoomState(): ZoomState {
     val decay = rememberSplineBasedDecay<Offset>()
-    return remember { ZoomState(decay) }
+    val motion = LocalMotion.current
+    return remember(motion) { ZoomState(decay, motion) }
 }
 
 /**
@@ -409,19 +412,24 @@ internal fun ZoomableImage(
                 overlay()
             }
         }
-        if (slow && isCurrent) {
+        AnimatedVisibility(
+            visible = slow && isCurrent,
+            enter = fadeIn(motion.effects()),
+            exit = fadeOut(motion.effects()),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
+                .padding(top = VIEWER_TOP_BAR_HEIGHT),
+        ) {
             LinearProgressIndicator(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
-                    .padding(top = VIEWER_TOP_BAR_HEIGHT)
-                    .fillMaxWidth()
-                    .height(2.dp),
+                modifier = Modifier.fillMaxWidth().height(2.dp),
                 color = Color.White,
                 trackColor = Color.White.copy(alpha = 0.2f),
             )
         }
-        if (failed) FileError(if (missing) onRemoveMissing else null)
+        AnimatedVisibility(visible = failed, enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = 0.9f)) {
+            FileError(if (missing) onRemoveMissing else null)
+        }
     }
 }
 
@@ -459,15 +467,17 @@ internal fun Modifier.pose(pose: PagePose, content: Size, dismissing: Boolean): 
     val w = content.width.roundToInt().coerceAtLeast(1)
     val h = content.height.roundToInt().coerceAtLeast(1)
     val drag = if (dismissing) pose.drag.value else Offset.Zero
-    val fit = SheetMath.photoFit(pose.sheet.value, pose.height.value, content.height, pose.sheetHalf.value, pose.topChrome.value)
-    val s = DismissMath.scale(drag.y, pose.height.value) * fit.scale
+    val sheet = pose.sheet.value
+    val fitScale = SheetMath.photoScale(sheet, pose.height.value, content.height, pose.sheetHalf.value, pose.topChrome.value)
+    val shift = SheetMath.photoShift(sheet, pose.height.value, pose.sheetHalf.value, pose.topChrome.value)
+    val s = DismissMath.scale(drag.y, pose.height.value) * fitScale
     val sw = (w * s).roundToInt().coerceAtLeast(1)
     val sh = (h * s).roundToInt().coerceAtLeast(1)
     val placeable = measurable.measure(Constraints.fixed(sw, sh))
     val lw = w.coerceAtMost(constraints.maxWidth)
     val lh = h.coerceAtMost(constraints.maxHeight)
     layout(lw, lh) {
-        placeable.place(((lw - sw) / 2f + drag.x).roundToInt(), ((lh - sh) / 2f + drag.y + fit.translationY).roundToInt())
+        placeable.place(((lw - sw) / 2f + drag.x).roundToInt(), ((lh - sh) / 2f + drag.y + shift).roundToInt())
     }
 }
 
