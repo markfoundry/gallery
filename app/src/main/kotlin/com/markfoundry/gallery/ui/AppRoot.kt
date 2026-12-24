@@ -2,8 +2,6 @@ package com.markfoundry.gallery.ui
 
 import android.content.Context
 import android.view.accessibility.AccessibilityManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -36,6 +34,8 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -45,7 +45,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,9 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -75,9 +72,7 @@ import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.LibraryViewModel
-import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaItem
-import com.markfoundry.gallery.data.MediaManage
 import com.markfoundry.gallery.domain.CollectionKind
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.NavBarStyle
@@ -86,9 +81,6 @@ import com.markfoundry.gallery.ui.albums.AlbumDetailScreen
 import com.markfoundry.gallery.ui.albums.AlbumsTab
 import com.markfoundry.gallery.ui.albums.CollectionScreen
 import com.markfoundry.gallery.ui.albums.HiddenAlbumsScreen
-import com.markfoundry.gallery.ui.common.AccessBanners
-import com.markfoundry.gallery.ui.common.CenterMessage
-import com.markfoundry.gallery.ui.common.PermissionPrompt
 import com.markfoundry.gallery.ui.components.BarHost
 import com.markfoundry.gallery.ui.components.DockedNavBar
 import com.markfoundry.gallery.ui.components.EmptyState
@@ -109,12 +101,17 @@ import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberBarHostState
 import com.markfoundry.gallery.ui.components.rememberHaptics
 import com.markfoundry.gallery.ui.library.PhotosTab
+import com.markfoundry.gallery.ui.onboarding.LibraryLoading
+import com.markfoundry.gallery.ui.onboarding.ManageMediaOffer
+import com.markfoundry.gallery.ui.onboarding.PermissionGate
+import com.markfoundry.gallery.ui.onboarding.rememberOnboarding
 import com.markfoundry.gallery.ui.search.SearchTab
 import com.markfoundry.gallery.ui.settings.SettingsScreen
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.MotionTokens
+import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
 import com.markfoundry.gallery.ui.viewer.ViewerScreen
 
@@ -217,7 +214,8 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
     val canManage by vm.canManageMedia.collectAsStateWithLifecycle()
     val session by vm.viewer.collectAsStateWithLifecycle()
 
-    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
+    val messages = remember { SnackbarHostState() }
+    val onboarding = rememberOnboarding(access, canManage, settings, onSettings, messages, onAccessChanged = vm::refresh)
     // Access can change in system settings and photos change while we are away.
     LifecycleResumeEffect(Unit) {
         vm.refresh()
@@ -270,8 +268,8 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when {
-            access == Access.NONE -> PermissionPrompt(onAllow = { request.launch(MediaAccess.permissionsToRequest()) })
-            items == null -> CenterMessage("Loading your library...")
+            access == Access.NONE -> Unit // PermissionGate below shows the welcome.
+            items == null -> LibraryLoading()
             else -> CompositionLocalProvider(
                 LocalBarHost provides barHost,
                 LocalHaptics provides rememberHaptics(settings.haptics),
@@ -280,10 +278,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
             ) {
                 val fullScreen = route in Route.fullScreen
                 val onTab = Route.isTab(route)
-                var bannersPx by remember { mutableIntStateOf(0) }
-                val density = LocalDensity.current
-                val banners = with(density) { (if (onTab) bannersPx else 0).toDp() }
-                val bottom = if (fullScreen || route in padsItsOwnBottom) PaddingValues() else PaddingValues(bottom = barHost.clearance + banners)
+                val bottom = if (fullScreen || route in padsItsOwnBottom) PaddingValues() else PaddingValues(bottom = barHost.clearance)
                 Row(Modifier.fillMaxSize()) {
                     if (rail && !fullScreen) {
                         NavRail(
@@ -319,27 +314,18 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                             docked = tokens.navBarStyle == NavBarStyle.DOCKED,
                             hideOnScroll = tokens.hideBarsOnScroll && !touchExploration,
                             modifier = Modifier.align(Alignment.BottomCenter),
-                            above = {
-                                if (onTab) {
-                                    Box(Modifier.onSizeChanged { bannersPx = it.height }) {
-                                        AccessBanners(
-                                            partialAccess = access == Access.PARTIAL,
-                                            askManageMedia = MediaManage.supported() && !canManage && !settings.manageMediaPrompted,
-                                            onSelectMore = { request.launch(MediaAccess.permissionsToRequest()) },
-                                            onAllowManage = {
-                                                onSettings { it.copy(manageMediaPrompted = true) }
-                                                context.startActivity(MediaManage.settingsIntent(context))
-                                            },
-                                            onNotNow = { onSettings { it.copy(manageMediaPrompted = true) } },
-                                        )
-                                    }
-                                }
-                            },
+                            above = { SnackbarHost(messages, Modifier.padding(bottom = Spacing.sm)) },
                         )
                     }
                 }
             }
         }
+        ManageMediaOffer(
+            eligible = onboarding.state.offerManageMedia(gridShown = items != null && Route.isTab(route)),
+            onAllow = onboarding::allowManageMedia,
+            onNotNow = onboarding::declineManageMedia,
+        )
+        PermissionGate(onboarding.state.welcome, ready = items != null, onWelcomeAction = onboarding::onWelcomeAction)
     }
 }
 
