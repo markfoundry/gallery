@@ -20,7 +20,8 @@ then People shows "Face models are not installed" after consent, and no scan run
 Notes
 - The OpenCV Zoo stores weights in Git LFS. A clone without LFS gives a text pointer of about 130 bytes
   instead of the model. The app detects that (`ModelFiles.inspect`) and shows the error state; it does
-  not crash. Use the direct links above (they redirect to the LFS file) or `git lfs pull`.
+  not crash. Use `git lfs pull`, or the direct links above (UNVERIFIED: that GitHub's `/raw/` URL serves
+  the LFS object rather than the pointer; check the size after fetching).
 - The OpenCV organisation also mirrors zoo models on Hugging Face (`huggingface.co/opencv/...`).
   UNVERIFIED: that both files are there with the same names and bytes. Prefer the GitHub source.
 - When the files are approved and added: put their SHA-256 in `ModelFiles.DETECTOR_SHA256` and
@@ -124,8 +125,16 @@ regression tests and update them on purpose.
   engine refuses late writes (new epoch) and closes the database, `SQLiteDatabase.deleteDatabase` removes
   the file with its journal files, then the wrapped key and the Keystore key are deleted. If the process
   dies half way, the next start finishes the delete (People is off, so any face file is a leftover).
-- A photo that is deleted, trashed, moved into a hidden album or the Vault, or no longer visible under
-  partial access, loses its faces at the next scan pass. Names of people who lose every photo go too.
+- A photo that is deleted, trashed, moved into a hidden album or the Vault loses its faces at once (the
+  screens reconcile on every library change; the worker does too). People who lose every photo go,
+  names included.
+- Partial access (Android 14 "selected photos"), an owner decision to confirm: unselected photos KEEP
+  their faces (they may just be unselected; principle 5, nothing lost by surprise), but are not shown;
+  counts can then include photos the app cannot show. The alternative is to forget them (stricter
+  privacy, but switching back to full access starts from zero). One line in `ScanPlanner.plan`.
+- Known gap: when a photo's file changes it is scanned again with new face rows. "Not X" survives (it
+  is keyed by photo and box), but positive corrections on that photo (a Yes in review, a move to a
+  person) do not, and a user-made person whose only face was there disappears.
 - Not scanned, ever: videos, the Trash, hidden albums, Vault items (`ScanRules.isScannable`).
 
 ## 6. Manifest: what WorkManager adds, and a foreground "Scan now"
