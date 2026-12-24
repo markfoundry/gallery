@@ -80,7 +80,10 @@ import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.NavBarStyle
 import com.markfoundry.gallery.settings.StartTab
 import com.markfoundry.gallery.ui.albums.AlbumDetailScreen
+import com.markfoundry.gallery.ui.albums.AlbumHubSheets
 import com.markfoundry.gallery.ui.albums.AlbumsTab
+import com.markfoundry.gallery.ui.albums.LocalAlbumHub
+import com.markfoundry.gallery.ui.albums.rememberAlbumHub
 import com.markfoundry.gallery.ui.albums.CollectionScreen
 import com.markfoundry.gallery.ui.albums.HiddenAlbumsScreen
 import com.markfoundry.gallery.ui.cleanup.CleanupScreen
@@ -228,6 +231,8 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
         onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } },
         messages = messages,
     )
+    // albums3: the user's own albums, and Add to album / Move and Copy to folder for every screen.
+    val albumHub = rememberAlbumHub(vm, actions, messages)
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val startRoute = remember { Route.startOf(settings.startTab) }
@@ -279,6 +284,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                 LocalHaptics provides rememberHaptics(settings.haptics),
                 LocalTabReselects provides reselects,
                 LocalOpenSettings provides if (rail) null else openSettings,
+                LocalAlbumHub provides albumHub, // albums3
             ) {
                 val fullScreen = route in Route.fullScreen
                 val onTab = Route.isTab(route)
@@ -338,6 +344,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                             modifier = Modifier.align(Alignment.BottomCenter),
                             above = { SnackbarHost(messages, Modifier.padding(bottom = Spacing.sm)) },
                         )
+                        AlbumHubSheets(albumHub, vm) // albums3
                     }
                 }
             }
