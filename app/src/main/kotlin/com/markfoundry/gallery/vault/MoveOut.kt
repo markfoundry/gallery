@@ -41,7 +41,8 @@ fun moveOut(
     var moved = 0
     val failed = ArrayList<String>()
     for (item in items) {
-        if (shouldStop()) return MoveOutResult(moved, failed, stopped = true)
+        // Locked mid-way: stop here; what was not moved stays in the vault.
+        if (shouldStop() || !store.isOpen) return MoveOutResult(moved, failed, stopped = true)
         val write = try {
             writer.begin(item)
         } catch (_: Exception) {
@@ -70,7 +71,14 @@ fun moveOut(
             failed += item.name
             continue
         }
-        if (!keepInVault) store.remove(listOf(item.uuid))
+        if (!keepInVault) {
+            try {
+                store.remove(listOf(item.uuid))
+            } catch (_: VaultLockedException) {
+                // Locked during the removal: the item left the vault once its .meta is gone, else it is in both places.
+                return MoveOutResult(if (store.hasMeta(item.uuid)) moved else moved + 1, failed, stopped = true)
+            }
+        }
         moved++
     }
     return MoveOutResult(moved, failed)

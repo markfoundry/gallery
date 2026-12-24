@@ -395,10 +395,10 @@ class Vault(
         onBytes: (Int) -> Unit = {},
         shouldStop: () -> Boolean = { false },
     ): ExportOutcome {
-        val store = requireOpen().store
-        require(phrase == null || PassphraseRules.isAcceptable(phrase)) { "passphrase too weak" }
-        val snapshot = store.items.value
         return try {
+            val store = requireOpen().store
+            require(phrase == null || PassphraseRules.isAcceptable(phrase)) { "passphrase too weak" }
+            val snapshot = store.items.value
             val summary = open().use { out ->
                 ExportFile.write(store, snapshot, hierarchy.read().recovery, out, phrase, platform.kdf, platform.pinParams, platform.clock.wallMs(), onBytes, shouldStop)
                     .also { (out as? FileOutputStream)?.let(platform.durability::syncFile) }
@@ -431,9 +431,11 @@ class Vault(
         onBytes: (Int) -> Unit = {},
         shouldStop: () -> Boolean = { false },
     ): FileImportResult {
-        val store = requireOpen().store
         return try {
+            val store = requireOpen().store
             open().use { ExportFile.importInto(store, it, secret, platform.kdf, platform.clock::wallMs, onBytes, shouldStop) }
+        } catch (_: VaultLockedException) {
+            FileImportResult.Stopped(0) // locked before it began: nothing was added
         } catch (e: Exception) {
             FileImportResult.Damaged(e.message ?: e.javaClass.simpleName)
         }

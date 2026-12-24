@@ -265,6 +265,15 @@ class VaultTest {
     }
 
     @Test
+    fun exportAndFileImportOnALockedVaultReturnAResultInsteadOfThrowing() {
+        val (v, code) = env.created()
+        v.lock()
+        val out = java.io.ByteArrayOutputStream()
+        assertEquals(ExportOutcome.Failed("locked"), v.exportTo({ out }, { java.io.ByteArrayInputStream(out.toByteArray()) }))
+        assertEquals(FileImportResult.Stopped(0), v.importFile({ java.io.ByteArrayInputStream(ByteArray(0)) }, ExportSecret.Recovery(code)))
+    }
+
+    @Test
     fun lockingDropsHoldsTakenBeforeIt() {
         val (v, _) = env.created()
         v.holdAutoLock()

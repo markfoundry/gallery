@@ -63,6 +63,32 @@ class MoveOutTest {
     }
 
     @Test
+    fun aLockMidWayStopsWithoutThrowingAndLosesNothing() {
+        val (vault, lib) = filled()
+        val store = vault.store!!
+        val items = store.items.value
+        val w = object : LibraryWriter {
+            val inner = FakeWriter()
+            override fun begin(item: VaultItem): LibraryWrite {
+                val write = inner.begin(item)
+                return object : LibraryWrite by write {
+                    override fun publish() {
+                        write.publish()
+                        vault.lock() // the vault locks between publishing the copy and removing the vault item
+                    }
+                }
+            }
+        }
+        val r = moveOut(store, items, w)
+        assertTrue(r.stopped)
+        assertEquals(1, w.inner.published.size) // the second item was not started
+        assertEquals(UnlockResult.Opened, vault.unlockWithPin("135790"))
+        // The published item is in the library, and in the vault too unless it counts as moved: never in neither.
+        assertEquals(items.size - r.moved, vault.store!!.items.value.size)
+        assertTrue(lib.files.isNotEmpty())
+    }
+
+    @Test
     fun exportingACopyWritesTheSameVerifiedBytesAndKeepsTheVaultItem() {
         val (vault, lib) = filled()
         val w = FakeWriter()
