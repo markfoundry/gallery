@@ -82,6 +82,7 @@ import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.vault.ImportCandidate
+import com.markfoundry.gallery.vault.OriginalsTrasher
 import com.markfoundry.gallery.vault.VaultConfig
 import com.markfoundry.gallery.vault.VaultController
 import com.markfoundry.gallery.vault.VaultController.Task
@@ -89,6 +90,7 @@ import com.markfoundry.gallery.vault.VaultInbox
 import com.markfoundry.gallery.vault.VaultItem
 import com.markfoundry.gallery.vault.VaultState
 import com.markfoundry.gallery.vault.VaultStore
+import com.markfoundry.gallery.vault.android.LibraryLeftovers
 import com.markfoundry.gallery.vault.android.MediaStoreImportSource
 import com.markfoundry.gallery.vault.android.MediaStoreWriter
 import com.markfoundry.gallery.vault.android.VaultImages.vaultImage
@@ -147,7 +149,12 @@ internal fun VaultHome(
     val source = remember { MediaStoreImportSource(context) }
     val space = remember { VaultSpace(context) }
     val writer = remember { MediaStoreWriter(context) }
-    val trasher = rememberVaultTrasher()
+    val mediaTrasher = rememberVaultTrasher()
+    val libraryNow by rememberUpdatedState(library)
+    // Originals confirmed in Trash also leave the app's own plain copies and indexes (cache, People, places).
+    val trasher = remember(mediaTrasher) {
+        OriginalsTrasher { picked -> mediaTrasher.trash(picked).also { LibraryLeftovers.purge(context, it, libraryNow) } }
+    }
 
     /** True when [start] began a task; when another one still runs, says so instead (nothing is thrown). */
     fun started(start: VaultController.Start, busy: String = VaultCopy.BUSY): Boolean {
