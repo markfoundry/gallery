@@ -17,6 +17,8 @@
     <uses-permission
         android:name="android.permission.MANAGE_MEDIA"
         tools:ignore="ProtectedPermissions" />
+    <!-- Fingerprint or face unlock for the Vault (a normal permission: no prompt, no network). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- People "Scan now" (owner decision 10): a scan the user starts runs as a foreground service with a progress
          notification. WorkManager holds a wake lock while its worker is in the foreground (Processor.startForeground),

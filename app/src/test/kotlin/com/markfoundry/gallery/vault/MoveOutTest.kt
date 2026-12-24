@@ -63,6 +63,18 @@ class MoveOutTest {
     }
 
     @Test
+    fun exportingACopyWritesTheSameVerifiedBytesAndKeepsTheVaultItem() {
+        val (vault, lib) = filled()
+        val w = FakeWriter()
+        val before = vault.store!!.items.value
+        val r = moveOut(vault.store!!, before, w, keepInVault = true)
+        assertEquals(MoveOutResult(2, emptyList()), r)
+        assertArrayEquals(lib.files.getValue(1), w.published.getValue("IMG_1.jpg"))
+        assertEquals(before, vault.store!!.items.value)
+        for (item in before) assertTrue(vault.store!!.verify(item.uuid))
+    }
+
+    @Test
     fun aCopyThatDoesNotReadBackStaysInTheVault() {
         val (vault, _) = filled()
         val w = FakeWriter().apply { corruptReadBack = true }

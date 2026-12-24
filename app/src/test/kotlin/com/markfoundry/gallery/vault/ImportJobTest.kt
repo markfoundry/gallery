@@ -3,7 +3,6 @@ package com.markfoundry.gallery.vault
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
-import java.io.RandomAccessFile
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -133,7 +132,7 @@ class ImportJobTest {
         var checks = 0
         job.faults = { step, uuid ->
             if (step == ImportStep.VERIFY && checks++ == 0) {
-                RandomAccessFile(s.store().mediaFile(uuid), "rw").use { it.seek(100); it.write(it.read() xor 0x40) }
+                s.store().mediaFile(uuid).flipByte(100, 0x40)
             }
         }
         val r = job.start(s.picks)

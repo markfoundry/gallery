@@ -96,6 +96,22 @@ class TestEnv(
 
 fun bytesOf(size: Int, seed: Int): ByteArray = ByteArray(size) { ((it * 31 + seed * 7) xor (it shr 9)).toByte() }
 
+/**
+ * Flips the bits of [mask] in the byte at [position], in place. Reads, seeks back, then writes: a plain
+ * `seek; write(read() xor m)` writes one byte later (read moves the pointer) and leaves the file unchanged
+ * whenever that next byte already equals the flipped value, 1 run in 256 with random ciphertext.
+ */
+fun File.flipByte(position: Long, mask: Int) {
+    require(mask and 0xFF != 0) { "a zero mask changes nothing" }
+    java.io.RandomAccessFile(this, "rw").use { f ->
+        f.seek(position)
+        val b = f.read()
+        check(b >= 0) { "position $position is past the end" }
+        f.seek(position)
+        f.write(b xor mask)
+    }
+}
+
 fun File.containsBytes(needle: ByteArray): Boolean {
     val hay = readBytes()
     if (needle.isEmpty() || hay.size < needle.size) return false

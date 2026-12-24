@@ -2,12 +2,17 @@ package com.markfoundry.gallery.ui.vault
 
 import com.markfoundry.gallery.vault.ExportOutcome
 import com.markfoundry.gallery.vault.ImportResult
+import com.markfoundry.gallery.vault.MoveOutResult
 import com.markfoundry.gallery.vault.SpaceShortfall
 import com.markfoundry.gallery.vault.UnlockResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.reflect.Modifier
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
 
 class VaultCopyTest {
     @Test
@@ -67,5 +72,55 @@ class VaultCopyTest {
     fun wrongPinMentionsTheWaitOnlyWhenThereIsOne() {
         assertEquals("Wrong PIN", VaultCopy.unlockMessage(UnlockResult.WrongPin(3, 0)))
         assertEquals("Wrong PIN. Try again in 30 seconds.", VaultCopy.unlockMessage(UnlockResult.WrongPin(0, 30_000)))
+    }
+
+    @Test
+    fun noScreenTextClaimsMoreThanTheEngineDoes() {
+        // Every fixed line on the vault screens, plus the built ones.
+        val fixed = VaultCopy::class.java.declaredFields
+            .filter { Modifier.isStatic(it.modifiers) && it.type == String::class.java }
+            .map { it.isAccessible = true; it.get(null) as String }
+        val built = listOf(
+            VaultCopy.exportFileBody(86, 1_200_000_000), VaultCopy.exportReminder("Photos", 3, true), VaultCopy.exportReminder("Photos", 0, false),
+            VaultCopy.lastExport(0, 0), VaultCopy.recoveryFile("ABCD", 0, "Photos"), VaultCopy.copiedOut(MoveOutResult(2, emptyList())),
+        )
+        assertTrue(fixed.size > 40)
+        val all = (fixed + built).joinToString(" ").lowercase()
+        for (word in listOf("secure", "safe", "military", "unbreakable", "uncrackable", "hacker")) {
+            assertFalse(word, Regex("\\b$word\\b").containsMatchIn(all))
+        }
+    }
+
+    @Test
+    fun theExportSaysWhatOpensItAndNeverMentionsThePin() {
+        val body = VaultCopy.exportFileBody(86, 1_200_000_000)
+        assertEquals("One encrypted file with all 86 items (1.2 GB). It opens only with your recovery code, or with a passphrase if you add one.", body)
+        assertFalse(body.contains("PIN"))
+    }
+
+    @Test
+    fun theLastExportLineAndTheFileName() {
+        assertEquals("Last export: never", VaultCopy.lastExport(0, 0))
+        assertEquals("Last export: 24 December 2026, 86 items", VaultCopy.lastExport(1_798_113_600_000L, 86, ZoneId.of("UTC"), Locale.UK))
+        assertEquals("photos-vault-2026-12-24.pvault", VaultCopy.exportFileName(LocalDate.of(2026, 12, 24)))
+    }
+
+    @Test
+    fun theReminderNamesTheAppAndTheCountSinceTheLastExport() {
+        assertEquals("Not exported yet. If Photos is uninstalled, these are gone.", VaultCopy.exportReminder("Photos", 86, false))
+        assertEquals("50 items added since your last export. If Photos is uninstalled, they are gone.", VaultCopy.exportReminder("Photos", 50, true))
+    }
+
+    @Test
+    fun theSavedRecoveryFileHoldsTheCodeTheDateAndWhatItIs() {
+        val lines = VaultCopy.recoveryFile("ABCD-EFGH", 1_798_113_600_000L, "Photos", ZoneId.of("UTC"), Locale.UK).lines()
+        assertEquals(listOf("ABCD-EFGH", "24 December 2026", "Recovery code for the Vault in Photos on this phone.", ""), lines)
+    }
+
+    @Test
+    fun copiesAndDotsReadNaturally() {
+        assertEquals("Saved 1 copy to your library", VaultCopy.copiedOut(MoveOutResult(1, emptyList())))
+        assertEquals("Saved 2 copies to your library. 1 could not be saved.", VaultCopy.copiedOut(MoveOutResult(2, listOf("x"))))
+        assertEquals("PIN, 3 of 6 digits entered", VaultCopy.pinDotsLabel(3, 6))
     }
 }

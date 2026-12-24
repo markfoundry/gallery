@@ -56,6 +56,8 @@ class ReleaseHygieneTest {
                 "READ_EXTERNAL_STORAGE", "ACCESS_MEDIA_LOCATION", "MANAGE_MEDIA",
                 // People "Scan now" only (owner decision 10).
                 "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "POST_NOTIFICATIONS", "WAKE_LOCK",
+                // Vault fingerprint unlock.
+                "USE_BIOMETRIC",
             ),
             declared,
         )

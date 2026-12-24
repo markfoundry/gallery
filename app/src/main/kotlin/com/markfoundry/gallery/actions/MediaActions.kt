@@ -18,6 +18,8 @@ import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
+import com.markfoundry.gallery.vault.ImportCandidate
+import com.markfoundry.gallery.vault.VaultInbox
 import java.io.File
 
 /**
@@ -31,10 +33,30 @@ class MediaActions internal constructor(
     private val context: Context,
     private val launch: (IntentSender) -> Unit,
     private val changed: () -> Unit,
+    private val openVault: () -> (() -> Unit)? = { null },
 ) {
     private val resolver = context.contentResolver
 
     fun trash(items: List<MediaItem>) = setTrashed(items, true)
+
+    /**
+     * "Move to Vault" (design 5.32): hands [items] to the Vault and opens it. After the PIN the Vault copies,
+     * encrypts and checks every item, and only then sends the verified originals to Trash in one batch through
+     * [trash]: straight away with media management access, otherwise with one system dialog. Until the shell
+     * opens the Vault from here (`rememberMediaActions(onOpenVault = ...)`), the items wait a few minutes for the
+     * Vault to be opened from Library, and a toast says so.
+     */
+    fun moveToVault(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        VaultInbox.shared.offer(items.map(ImportCandidate::from))
+        val open = openVault()
+        if (open != null) {
+            open()
+        } else {
+            val n = items.size
+            Toast.makeText(context, "Open the Vault from Library to finish moving $n item${if (n == 1) "" else "s"}", Toast.LENGTH_LONG).show()
+        }
+    }
 
     fun restore(items: List<MediaItem>) = setTrashed(items, false)
 
@@ -132,11 +154,16 @@ class MediaActions internal constructor(
     }
 }
 
-/** [onChanged] runs after a change finished (also after the user confirmed a system dialog). */
+/**
+ * [onChanged] runs after a change finished (also after the user confirmed a system dialog). [onOpenVault] opens the
+ * Vault screen for [MediaActions.moveToVault] (the shell navigates to `vault`); without it the items wait for the
+ * user to open the Vault from Library.
+ */
 @Composable
-fun rememberMediaActions(onChanged: () -> Unit): MediaActions {
+fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = null): MediaActions {
     val context = LocalContext.current
     val latest = rememberUpdatedState(onChanged)
+    val openVault = rememberUpdatedState(onOpenVault)
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         latest.value()
     }
@@ -145,6 +172,7 @@ fun rememberMediaActions(onChanged: () -> Unit): MediaActions {
             context = context,
             launch = { launcher.launch(IntentSenderRequest.Builder(it).build()) },
             changed = { latest.value() },
+            openVault = { openVault.value },
         )
     }
 }

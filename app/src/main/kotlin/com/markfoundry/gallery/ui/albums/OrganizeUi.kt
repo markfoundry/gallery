@@ -320,7 +320,11 @@ fun SelectionActionsHost(
                     selection.clear()
                     onTrashed(chosen)
                 }),
-                ToolbarAction("Move to Vault", Icons.Outlined.Lock, {}, enabled = false),
+                // vault3: Move to Vault hands the selection to the vault, which opens to finish it.
+                ToolbarAction("Move to Vault", Icons.Outlined.Lock, {
+                    actions.moveToVault(selection.selected(items))
+                    selection.clear()
+                }),
                 ToolbarAction("Details", Icons.Outlined.Info, { details = selection.selected(items) }),
             ),
         )

@@ -278,7 +278,12 @@ fun SelectionChrome(
             Box(Modifier.align(Alignment.TopEnd).padding(end = Spacing.s).size(Spacing.touchTarget)) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     Coming("Add to album", Icons.Outlined.LibraryAdd)
-                    Coming("Move to Vault", Icons.Outlined.Lock)
+                    // vault3: Move to Vault hands the selection to the vault, which opens to finish it.
+                    MenuAction("Move to Vault", Icons.Outlined.Lock) {
+                        menu = false
+                        actions.moveToVault(selection.selected(items))
+                        selection.clear()
+                    }
                     if (selection.count == 1) {
                         val one = selection.selected(items).firstOrNull()
                         MenuAction("Set as...", Icons.Outlined.Wallpaper) {

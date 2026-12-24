@@ -108,6 +108,7 @@ internal fun MediaTile(
     lead: LeadText?,
     semantics: TileSemantics,
     modifier: Modifier = Modifier,
+    source: TileSource? = null,
 ) {
     val motion = LocalMotion.current
     val scheme = MaterialTheme.colorScheme
@@ -188,7 +189,7 @@ internal fun MediaTile(
                     drawTileBadges(full, badges, item.isVideo, heart.value, heartPop(heart.value, motion.reduced), duration)
                 },
         ) {
-            Thumb(item, thumbPx, fit)
+            Thumb(item, thumbPx, fit, source)
         }
     }
 }
@@ -234,15 +235,16 @@ private fun Modifier.sharedTile(id: Long, corner: State<Dp>): Modifier {
 
 /**
  * The thumbnail. While a new size loads (after a column change) the previous bitmap stays as the placeholder,
- * so zooming never flashes empty tiles. [fit] (ORIGINAL tiles) shows the whole photo inside the cell.
+ * so zooming never flashes empty tiles. [fit] (ORIGINAL tiles) shows the whole photo inside the cell. A [source]
+ * (the Vault) supplies the picture instead of the system thumbnail.
  */
 @Composable
-private fun Thumb(item: MediaItem, sizePx: Int, fit: Boolean) {
+private fun Thumb(item: MediaItem, sizePx: Int, fit: Boolean, source: TileSource?) {
     val context = LocalPlatformContext.current
     val last = remember { arrayOfNulls<MemoryCache.Key>(1) }
-    val request = remember(item.id, item.isVideo, sizePx) {
+    val request = remember(item.id, item.isVideo, sizePx, source) {
         ImageRequest.Builder(context)
-            .data(MediaThumb(item.uri, sizePx))
+            .let { b -> if (source != null) source.image(b, item, sizePx) else b.data(MediaThumb(item.uri, sizePx)) }
             .placeholderMemoryCacheKey(last[0])
             .crossfade(THUMB_FADE_MS)
             .build()

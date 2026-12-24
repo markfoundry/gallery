@@ -222,9 +222,11 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
         vm.refresh()
         onPauseOrDispose {}
     }
-    val actions = rememberMediaActions(onChanged = vm::refresh)
-
     val nav = rememberNavController()
+    val actions = rememberMediaActions(
+        onChanged = vm::refresh,
+        onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } },
+    )
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
     val startRoute = remember { Route.startOf(settings.startTab) }
@@ -469,7 +471,15 @@ private fun Routes(
                 for (route in listOf(Route.VAULT, Route.VAULT_SETUP)) {
                     screen(route) {
                         val library by vm.items.collectAsStateWithLifecycle()
-                        VaultEntry(library.orEmpty(), onClose = { nav.popBackStack() })
+                        VaultEntry(
+                            library.orEmpty(),
+                            onClose = { nav.popBackStack() },
+                            settings = settings,
+                            onOpenTrash = {
+                                nav.popBackStack()
+                                nav.navigate("collection/${CollectionKind.TRASH.name}")
+                            },
+                        )
                     }
                 }
                 for ((route, stub) in stubScreens) {

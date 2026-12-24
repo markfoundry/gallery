@@ -28,8 +28,16 @@ data class MoveOutResult(val moved: Int, val failed: List<String>, val stopped: 
  * "Move out of Vault": for each item, write a hidden library copy, read it back and compare hashes,
  * publish it, and only then delete the vault copy. A failure keeps the item in the vault; a crash between
  * publishing and deleting leaves it in both places, never in neither.
+ *
+ * With [keepInVault] ("Export a copy") the same verified copy goes to the library and the vault copy stays.
  */
-fun moveOut(store: VaultStore, items: List<VaultItem>, writer: LibraryWriter, shouldStop: () -> Boolean = { false }): MoveOutResult {
+fun moveOut(
+    store: VaultStore,
+    items: List<VaultItem>,
+    writer: LibraryWriter,
+    shouldStop: () -> Boolean = { false },
+    keepInVault: Boolean = false,
+): MoveOutResult {
     var moved = 0
     val failed = ArrayList<String>()
     for (item in items) {
@@ -62,7 +70,7 @@ fun moveOut(store: VaultStore, items: List<VaultItem>, writer: LibraryWriter, sh
             failed += item.name
             continue
         }
-        store.remove(listOf(item.uuid))
+        if (!keepInVault) store.remove(listOf(item.uuid))
         moved++
     }
     return MoveOutResult(moved, failed)

@@ -1,0 +1,204 @@
+package com.markfoundry.gallery.ui.vault
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.SaveAlt
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.sp
+import com.markfoundry.gallery.R
+import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.vault.RecoveryCode
+import com.markfoundry.gallery.vault.Vault
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * The recovery code, shown once (design 5.29): 8 groups of 4 in a monospace card, Copy (marked sensitive) and Save
+ * as file, then the last 4 characters typed back before [confirmLabel] ("Create Vault") turns on. Long press the code
+ * to copy it the same way. The code is never logged or stored by the app; "Save as file" writes it only where the
+ * user picks.
+ */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun RecoveryCodePage(
+    code: RecoveryCode,
+    vault: Vault,
+    session: VaultSession,
+    confirmLabel: String,
+    onConfirm: (lastFour: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val haptics = LocalHaptics.current
+    val scope = rememberCoroutineScope()
+    val appName = stringResource(R.string.app_name)
+    var typed by remember { mutableStateOf("") }
+    val matches = code.matchesLastFour(typed)
+    val wrong = typed.length == RecoveryCode.GROUP_SIZE && !matches
+    SideEffect { session.snackbarLift = AboveButton }
+
+    fun copy() {
+        copySensitive(context, "Recovery code", code.text)
+        scope.launch { session.say(VaultCopy.COPIED) }
+    }
+
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        vault.releaseAutoLock()
+        if (uri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri, "wt")?.use {
+                            it.write(VaultCopy.recoveryFile(code.text, System.currentTimeMillis(), appName).toByteArray())
+                        } ?: throw IOException("cannot write")
+                    }.isSuccess
+                }
+                session.say(if (ok) VaultCopy.RECOVERY_SAVED else "Could not save the file. Try another place.")
+            }
+        }
+    }
+
+    Column(modifier.fillMaxSize().imePadding()) {
+        Column(
+            Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Spacing.screenMargin),
+            verticalArrangement = Arrangement.spacedBy(Spacing.m),
+        ) {
+            Text(VaultCopy.RECOVERY_TITLE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+            Text(VaultCopy.RECOVERY_INTRO, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = GalleryShape.l,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClickLabel = null,
+                        onLongClickLabel = "Copy",
+                        onClick = {},
+                        onLongClick = {
+                            haptics.perform(HapticFeedbackType.LongPress)
+                            copy()
+                        },
+                    )
+                    // Read group by group, letters as letters ("K, 7, Q, M").
+                    .clearAndSetSemantics {
+                        contentDescription = "Recovery code. " + code.forSpeech().joinToString(". ")
+                        customActions = listOf(CustomAccessibilityAction("Copy") { copy(); true })
+                    },
+            ) {
+                FlowRow(
+                    Modifier.padding(Spacing.cardPadding),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.s),
+                ) {
+                    val style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, fontSize = CODE_SP.sp)
+                    for (group in code.groups) Text(group, style = style)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                FilledTonalButton(onClick = ::copy, modifier = Modifier.weight(1f), contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                    Text("Copy", modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+                }
+                FilledTonalButton(
+                    onClick = {
+                        vault.holdAutoLock()
+                        save.launch(VaultCopy.RECOVERY_FILE_NAME)
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                ) {
+                    Icon(Icons.Outlined.SaveAlt, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                    Text("Save as file", modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+                }
+            }
+            Text(VaultCopy.CONFIRM_LAST_FOUR, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Spacing.s))
+            OutlinedTextField(
+                value = typed,
+                onValueChange = { typed = RecoveryCode.normalize(it).take(RecoveryCode.GROUP_SIZE) },
+                singleLine = true,
+                isError = wrong,
+                label = { Text("Last 4 characters") },
+                supportingText = if (wrong) {
+                    { Text(VaultCopy.LAST_FOUR_MISMATCH, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+                } else {
+                    null
+                },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters,
+                    autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier.fillMaxWidth().padding(bottom = Spacing.m),
+            )
+        }
+        VaultButton(
+            confirmLabel,
+            onClick = { onConfirm(typed) },
+            enabled = matches,
+            modifier = Modifier
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = Spacing.screenMargin, vertical = Spacing.m),
+        )
+    }
+}
+
+/** The code card's monospace size (design 5.29). */
+private const val CODE_SP = 20
