@@ -32,7 +32,11 @@ object EditSource {
     /** Rows per decoded band for the export: bands of about 4 MP (16 MB) whatever the width. */
     private const val BAND_PIXELS = 4_000_000
 
-    fun loadPreview(resolver: ContentResolver, uri: Uri, mime: String, maxSide: Int): EditPreview {
+    /**
+     * The preview. Formats decoded whole are refused above [wholeBudget] pixels ([ImageTooLargeException]) before
+     * anything is allocated: the export would have to decode them at full size.
+     */
+    fun loadPreview(resolver: ContentResolver, uri: Uri, mime: String, maxSide: Int, wholeBudget: Long = DecodeBudget.DEFAULT_PIXELS): EditPreview {
         val features = readFeatures(resolver, uri)
         if (mime.lowercase() in regionMimes) {
             regionDecoder(resolver, uri)?.let { dec ->
@@ -53,6 +57,7 @@ object EditSource {
         }
         var full = SourceFrame(1, 1)
         val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { d, info, _ ->
+            DecodeBudget.check(info.size.width, info.size.height, wholeBudget)
             full = SourceFrame(info.size.width, info.size.height)
             val (w, h) = Resample.fit(info.size.width, info.size.height, maxSide)
             d.setTargetSize(w, h)
@@ -77,9 +82,10 @@ object EditSource {
 
     /**
      * Decodes the whole photo into a [SpillRaster] at [file], one band of rows at a time (about 16 MB of
-     * Bitmap plus the same in an IntArray at once). Formats without a region decoder are decoded whole.
+     * Bitmap plus the same in an IntArray at once). Formats without a region decoder are decoded whole, and refused
+     * above [wholeBudget] pixels ([ImageTooLargeException], from the header, before the pixels are allocated).
      */
-    fun spill(resolver: ContentResolver, uri: Uri, mime: String, file: File): Pair<SourceFrame, SpillRaster> {
+    fun spill(resolver: ContentResolver, uri: Uri, mime: String, file: File, wholeBudget: Long = DecodeBudget.DEFAULT_PIXELS): Pair<SourceFrame, SpillRaster> {
         if (mime.lowercase() in regionMimes) {
             regionDecoder(resolver, uri)?.let { dec ->
                 try {
@@ -109,7 +115,8 @@ object EditSource {
             }
         }
         // Whole-image fallback: needs the full Bitmap in memory once.
-        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { d, _, _ ->
+        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { d, info, _ ->
+            DecodeBudget.check(info.size.width, info.size.height, wholeBudget)
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
         try {

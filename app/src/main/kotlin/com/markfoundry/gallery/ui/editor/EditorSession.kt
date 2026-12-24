@@ -13,11 +13,13 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.edit.DecodeBudget
 import com.markfoundry.gallery.edit.EditOp
 import com.markfoundry.gallery.edit.EditPreview
 import com.markfoundry.gallery.edit.EditSource
 import com.markfoundry.gallery.edit.EditStack
 import com.markfoundry.gallery.edit.EditState
+import com.markfoundry.gallery.edit.ImageTooLargeException
 import com.markfoundry.gallery.edit.IntRaster
 import com.markfoundry.gallery.edit.Resample
 import com.markfoundry.gallery.edit.SaveFailedException
@@ -36,6 +38,9 @@ internal sealed interface EditorLoad {
     data object Loading : EditorLoad
     data object Failed : EditorLoad
 
+    /** Above this phone's decode budget, or out of memory while decoding (HEIC, AVIF and GIF are decoded whole). */
+    data object TooLarge : EditorLoad
+
     /** [original] is the unedited photo at preview size (press and hold); [thumbSource] a 128 px proxy for filter previews. */
     class Ready(val preview: EditPreview, val original: ImageBitmap, val thumbSource: IntRaster) : EditorLoad
 }
@@ -44,6 +49,38 @@ internal sealed interface EditorLoad {
 internal sealed interface SaveResult {
     class Saved(val copy: SavedCopy) : SaveResult
     data object Failed : SaveResult
+
+    /** The photo does not fit in memory for the export: the edit stays, nothing was written. */
+    data object TooLarge : SaveResult
+
+    companion object {
+        /** What a failed save tells the user: out of memory and the decode budget are "too large", the rest "failed". */
+        fun of(error: Throwable): SaveResult = when {
+            error is OutOfMemoryError || error is ImageTooLargeException -> TooLarge
+            error is SaveFailedException && error.tooLarge -> TooLarge
+            else -> Failed
+        }
+    }
+}
+
+/** What a failed load shows (5.46): "too large" for the budget and out of memory, else "could not be opened". */
+internal fun loadFailure(error: Throwable): EditorLoad =
+    if (error is OutOfMemoryError || error is ImageTooLargeException || error.cause is ImageTooLargeException) EditorLoad.TooLarge else EditorLoad.Failed
+
+/**
+ * System back in the editor (review P1 #8). While a save runs, back is held, not passed on: passing it would leave the
+ * screen, clear the session and cancel the save with no message.
+ */
+internal enum class EditorBack {
+    IGNORE, ASK_DISCARD, CLOSE;
+
+    companion object {
+        fun of(saving: Boolean, edited: Boolean): EditorBack = when {
+            saving -> IGNORE
+            edited -> ASK_DISCARD
+            else -> CLOSE
+        }
+    }
 }
 
 /**
@@ -110,10 +147,13 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
     fun load(context: Context, item: MediaItem) {
         if (loadJob != null) return
         val resolver = context.applicationContext.contentResolver
+        val budget = DecodeBudget.forTotalMemory(Saver.totalMemory(context))
         loadJob = viewModelScope.launch {
             load = try {
                 withContext(Dispatchers.IO) {
-                    val p = EditSource.loadPreview(resolver, item.uri, item.mime, PreviewRender.PREVIEW_SIDE)
+                    // Known too large from the library's size: say so before decoding anything.
+                    DecodeBudget.checkBefore(item.mime, item.width, item.height, budget)
+                    val p = EditSource.loadPreview(resolver, item.uri, item.mime, PreviewRender.PREVIEW_SIDE, budget)
                     val (tw, th) = Resample.fit(p.raster.width, p.raster.height, PreviewRender.THUMB_SIDE)
                     val thumbs = if (tw == p.raster.width && th == p.raster.height) p.raster else Resample.downscale(p.raster, tw, th)
                     EditorLoad.Ready(p, PreviewRender.output(p, EditState(), PreviewRender.PREVIEW_SIDE).image, thumbs)
@@ -122,7 +162,10 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "EditorSession.load: could not open ${item.id} (${item.mime})", e)
-                EditorLoad.Failed
+                loadFailure(e)
+            } catch (e: OutOfMemoryError) {
+                Log.w(TAG, "EditorSession.load: out of memory for ${item.id} (${item.width} x ${item.height})", e)
+                loadFailure(e)
             }
         }
     }
@@ -143,8 +186,11 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
             result = try {
                 SaveResult.Saved(Saver.saveCopy(app, item, target) { p -> saving = p.coerceIn(0f, 1f) })
             } catch (e: SaveFailedException) {
-                Log.w(TAG, "EditorSession.save: save failed for ${item.id}", e)
-                SaveResult.Failed
+                Log.w(TAG, "EditorSession.save: save failed for ${item.id} (tooLarge=${e.tooLarge})", e)
+                SaveResult.of(e)
+            } catch (e: OutOfMemoryError) {
+                Log.w(TAG, "EditorSession.save: out of memory for ${item.id}", e)
+                SaveResult.of(e)
             } finally {
                 saving = null
             }

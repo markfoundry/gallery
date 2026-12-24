@@ -22,7 +22,8 @@ data class SaveOptions(val quality: Int = SaveRules.DEFAULT_QUALITY, val stripLo
 /** The new file. [notes] are the facts the editor shows once (format change, dropped HDR or motion). */
 data class SavedCopy(val id: Long, val uri: Uri, val name: String, val relativePath: String, val notes: List<SaveNote>)
 
-class SaveFailedException(message: String, cause: Throwable? = null) : Exception(message, cause)
+/** [tooLarge]: the photo does not fit in this phone's memory ([DecodeBudget], or an [OutOfMemoryError]). */
+class SaveFailedException(message: String, cause: Throwable? = null, val tooLarge: Boolean = false) : Exception(message, cause)
 
 /**
  * Saves an edit as a new photo. Never writes to the original: it is only opened for reading.
@@ -53,16 +54,18 @@ object Saver {
         onProgress: (Float) -> Unit = {},
     ): SavedCopy = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
+        val budget = DecodeBudget.forTotalMemory(totalMemory(context))
         val canLocate = context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
         // Without setRequireOriginal the system hands out a copy with the GPS tags redacted.
         val readUri = if (canLocate) MediaStore.setRequireOriginal(item.uri) else item.uri
         val work = File(context.cacheDir, "edit-save-${System.nanoTime()}").apply { mkdirs() }
         try {
+            DecodeBudget.checkBefore(item.mime, item.width, item.height, budget)
             val features = EditSource.readFeatures(resolver, readUri)
             val exif = EditSource.readExif(resolver, readUri)
             val out = File(work, "copy.jpg")
             val job = coroutineContext[Job]
-            val (frame, spill) = EditSource.spill(resolver, readUri, item.mime, File(work, "source.px"))
+            val (frame, spill) = EditSource.spill(resolver, readUri, item.mime, File(work, "source.px"), budget)
             val (width, height) = spill.use {
                 val plan = Renderer.plan(state, frame, spill.width, spill.height, labels = TextLabels)
                 out.outputStream().buffered(256 * 1024).use { os ->
@@ -113,12 +116,24 @@ object Saver {
             throw e
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (e: ImageTooLargeException) {
+            throw SaveFailedException("Saver.saveCopy: ${e.message}", e, tooLarge = true)
+        } catch (e: OutOfMemoryError) {
+            // A whole decode (HEIC, AVIF, GIF) that did not fit after all: say so instead of crashing.
+            throw SaveFailedException("Saver.saveCopy: out of memory for ${item.width} x ${item.height}", e, tooLarge = true)
         } catch (e: Exception) {
             throw SaveFailedException("Saver.saveCopy: ${e.javaClass.simpleName}: ${e.message}", e)
         } finally {
             work.deleteRecursively()
         }
     }
+
+    /** The phone's memory, for [DecodeBudget.forTotalMemory]; 0 when unknown. */
+    fun totalMemory(context: Context): Long = runCatching {
+        val info = android.app.ActivityManager.MemoryInfo()
+        context.getSystemService(android.app.ActivityManager::class.java)?.getMemoryInfo(info)
+        info.totalMem
+    }.getOrDefault(0L)
 
     private fun insertPending(context: Context, name: String, folder: String, takenMs: Long): Uri {
         val values = ContentValues().apply {
