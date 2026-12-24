@@ -62,6 +62,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+    // Animated GIF / WebP in the viewer (Apache-2.0).
+    implementation("io.coil-kt.coil3:coil-gif:3.7.0")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.navigation:navigation-compose:2.10.2")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
