@@ -13,15 +13,16 @@ class AppSettingsTest {
             manageMediaPrompted = true, gridEdgeDp = 12, headerStyle = HeaderStyle.OVERLINE, badgeStyle = BadgeStyle.PLAIN,
             density = UiDensity.COMPACT, navBarStyle = NavBarStyle.DOCKED, navLabels = NavLabels.NEVER, motion = MotionPref.REDUCED,
             tileShape = TileShape.TALL, lookBase = Look.MINIMAL, vaultLockAfterSec = 60, onboardingDone = true, peopleEnabled = true,
-            gridDirection = GridDirection.BOTTOM_UP,
+            gridDirection = GridDirection.BOTTOM_UP, uiStyle = UiStyle.DOT,
         )
         assertEquals(s, AppSettings.fromJson(s.toJson()))
     }
 
     @Test
     fun theScrollDirectionIsAdditiveWithoutASchemaBump() {
-        // A schema-3 file from before the field reads the default; nothing else moves.
-        assertEquals(3, AppSettings.SCHEMA_VERSION)
+        // A schema-3 file from before the field reads the default; nothing else moves. (Schema 4 is the Dot style's
+        // uiStyle, DotSettingsTest; the direction itself never needed a bump.)
+        assertEquals(4, AppSettings.SCHEMA_VERSION)
         val before = JSONObject(AppSettings(themeMode = ThemeMode.DARK).toJson()).apply { remove("gridDirection") }.toString()
         assertEquals(AppSettings(themeMode = ThemeMode.DARK), AppSettings.fromJson(before))
         assertEquals(GridDirection.TOP_DOWN, AppSettings.fromJson("""{"gridDirection":"SIDEWAYS"}""").gridDirection)

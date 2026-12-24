@@ -31,8 +31,8 @@ class SettingsIndexTest {
         val all = shownSettings(advanced = true).map { it.key }.toSet()
         val visible = SettingsRegistry.settings.filter { SettingsRegistry.visible(it, defaults, phone) }.map { it.key }.toSet()
         assertEquals(visible, all)
-        // 16 in design 5.38, plus the owner's scroll direction (12-24).
-        assertEquals(17, shownSettings(advanced = false).size)
+        // 16 in design 5.38, plus the owner's scroll direction (12-24) and the Dot style (DESIGN-DOT 2.3).
+        assertEquals(18, shownSettings(advanced = false).size)
     }
 
     @Test

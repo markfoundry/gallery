@@ -16,10 +16,17 @@ enum class StartTab { PHOTOS, ALBUMS, SEARCH }
 
 enum class ViewerBackground { BLACK, THEME }
 
-enum class Look { CLASSIC, COMPACT, MAGAZINE, MINIMAL, CUSTOM }
+/** Stored by name, so DOT before CUSTOM is safe for old files. */
+enum class Look { CLASSIC, COMPACT, MAGAZINE, MINIMAL, DOT, CUSTOM }
 
-/** Section header styles of design section 3. */
-enum class HeaderStyle { STANDARD, COMPACT, LARGE, OVERLINE }
+/** Section header styles of design section 3; DOT is the dot-matrix date of the Dot look (DESIGN-DOT 4). */
+enum class HeaderStyle { STANDARD, COMPACT, LARGE, OVERLINE, DOT }
+
+/**
+ * The palette, type, shape and motion language (DESIGN-DOT 1). STANDARD follows the accent and wallpaper colours; DOT
+ * is black, white and one signal red, with dot-matrix display type, round controls and stepped motion.
+ */
+enum class UiStyle { STANDARD, DOT }
 
 /** Tile badges: a dark capsule, or a bare glyph with a shadow. */
 enum class BadgeStyle { PILL, PLAIN }
@@ -118,6 +125,9 @@ data class AppSettings(
     val onboardingDone: Boolean = false,
     // Added after schema 3 without a version bump: additive, and a file without the key reads the default.
     val gridDirection: GridDirection = GridDirection.TOP_DOWN,
+    // Schema 4
+    /** Palette, type, shape, motion and dot parts. Pinned by every look; editing it by hand makes the look Custom. */
+    val uiStyle: UiStyle = UiStyle.STANDARD,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -179,10 +189,11 @@ data class AppSettings(
         .put("vaultBiometric", vaultBiometric)
         .put("onboardingDone", onboardingDone)
         .put("gridDirection", gridDirection.name)
+        .put("uiStyle", uiStyle.name)
         .toString()
 
     companion object {
-        const val SCHEMA_VERSION = 3
+        const val SCHEMA_VERSION = 4
         const val MIN_COLUMNS = 2
         /** Portrait columns go up to here; landscape and wide windows to [MAX_COLUMNS_LANDSCAPE]. */
         const val MAX_COLUMNS = 8
@@ -210,6 +221,8 @@ data class AppSettings(
             }
             val read = read(o, d)
             val version = o.optInt("schemaVersion", SCHEMA_VERSION)
+            // v4 added uiStyle, Look.DOT and HeaderStyle.DOT: defaults only. A v3 file has no uiStyle and reads STANDARD,
+            // the value every v3 look pins, so its look stays what it was.
             return if (version < 3) SettingsMigration.toV3(read, o) else read
         }
 
@@ -272,6 +285,7 @@ data class AppSettings(
             vaultBiometric = o.optBoolean("vaultBiometric", d.vaultBiometric),
             onboardingDone = o.optBoolean("onboardingDone", d.onboardingDone),
             gridDirection = enumOr(o.optString("gridDirection"), d.gridDirection),
+            uiStyle = enumOr(o.optString("uiStyle"), d.uiStyle),
         )
 
         internal inline fun <reified E : Enum<E>> enumOr(name: String, fallback: E): E =
