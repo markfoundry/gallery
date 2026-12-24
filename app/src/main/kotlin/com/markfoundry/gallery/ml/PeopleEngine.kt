@@ -23,16 +23,23 @@ class UndoToken internal constructor(internal val undo: Undo, internal val epoch
  *
  * Scan writes carry the [epoch] they started in: after [wipe] the epoch moves on and late batches are
  * refused, so a worker still finishing a photo cannot recreate the database.
+ *
+ * [clock] times the partial-access grace ([ForgetGuard]); [log] gets one line when a pass starts or stops holding
+ * back photos it would have forgotten (counts only, never a name or an id).
  */
 class PeopleEngine(
     private val enabled: () -> Boolean,
     private val openStore: () -> FaceStore,
     val config: ClusterConfig = ClusterConfig(),
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val log: (String) -> Unit = {},
 ) {
     private val lock = Any()
     private var store: FaceStore? = null
     private var clusterer: Clusterer? = null
     private var markers = HashMap<Long, PhotoMarker>()
+    private var missing: Map<Long, Long> = emptyMap()
+    private var lastHold: Pair<HoldReason, Int>? = null
 
     @Volatile
     var epoch: Long = 0
@@ -64,7 +71,9 @@ class PeopleEngine(
             c.reset()
             c.drainChanges()
             s.clear()
+            s.missingSince = emptyMap()
             markers.clear()
+            missing = emptyMap()
             changed = true
         }
         if (stored != fingerprint) s.modelFingerprint = fingerprint
@@ -72,16 +81,44 @@ class PeopleEngine(
     }
 
     /**
-     * Forgets the faces of photos that left [view] (see [ScanPlanner.plan]) and returns what is left to
-     * scan. Null when [view] is null (library not loaded yet, or no access: nothing is forgotten then) or
-     * when [epoch] is stale. The screens call it on every library change, so a trashed or hidden photo
-     * leaves People at once, not at the next charging pass.
+     * Forgets the faces of photos that left [view] (see [ScanPlanner.plan] and [ForgetGuard]) and returns what is
+     * left to scan. Null when [view] is null (library not loaded yet, unreadable, or no access: nothing is forgotten
+     * then) or when [epoch] is stale. The screens call it on every library change, so a trashed or hidden photo
+     * leaves People at once, not at the next charging pass. Photos the guard holds stay until a call with
+     * [forgetHeld] (the user's "Forget them").
      */
-    fun reconcile(epoch: Long, view: LibraryView?): ScanPlan? {
+    fun reconcile(epoch: Long, view: LibraryView?, forgetHeld: Boolean = false): ScanPlan? {
         if (view == null) return null
-        val plan = ScanPlanner.plan(view, markers())
-        if (plan.toForget.isNotEmpty() && !forget(epoch, plan.toForget)) return null
-        return plan
+        synchronized(lock) {
+            if (epoch != this.epoch) return null
+            // People off or models not ready: nothing is stored, so there is nothing to forget either.
+            val c = state() ?: return ScanPlanner.plan(view, emptyMap())
+            val s = store!!
+            val plan = ScanPlanner.plan(view, markers, missing, clock(), forgetHeld)
+            noteHold(plan, forgetHeld)
+            if (plan.missingSince != missing) {
+                s.missingSince = plan.missingSince
+                missing = plan.missingSince
+            }
+            if (plan.toForget.isNotEmpty()) {
+                c.forgetPhotos(plan.toForget)
+                s.commit(c.drainChanges(), forgottenPhotos = plan.toForget)
+                plan.toForget.forEach(markers::remove)
+                changed()
+            }
+            return plan
+        }
+    }
+
+    private fun noteHold(plan: ScanPlan, forgetHeld: Boolean) {
+        val now = plan.hold?.let { it to plan.held.size }
+        if (now == lastHold) return
+        when {
+            now != null -> log("reconcile: kept the faces of ${now.second} of ${markers.size} stored photos that are missing (${now.first})")
+            forgetHeld -> log("reconcile: forgot missing photos on request (${plan.toForget.size} photos)")
+            else -> log("reconcile: no missing photos held any more")
+        }
+        lastHold = now
     }
 
     fun forget(epoch: Long, photoIds: Collection<Long>): Boolean = mutate(epoch) { c, s ->
@@ -195,6 +232,8 @@ class PeopleEngine(
         store = null
         clusterer = null
         markers = HashMap()
+        missing = emptyMap()
+        lastHold = null
         deleteFiles()
         _progress.value = ScanProgress(ScanPhase.NOT_ENABLED)
         changed()
@@ -216,6 +255,7 @@ class PeopleEngine(
         store = s
         clusterer = c
         markers = HashMap(loaded.markers)
+        missing = s.missingSince
         return c
     }
 

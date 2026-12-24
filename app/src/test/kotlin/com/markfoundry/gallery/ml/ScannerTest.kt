@@ -56,6 +56,56 @@ class ScannerTest {
     }
 
     @Test
+    fun anUnreadableLibraryForgetsNothingAndAsksForARetry() {
+        val h = EngineHarness()
+        val w = world(6)
+        val lib = FakeLibrary((6L downTo 1L).toList())
+        scanner(h, lib, w).run()
+        val p = h.engine.people().first().id
+        h.engine.rename(p, "Asha")
+        val faces = h.tables.faces.size
+        lib.unreadable = true
+        w.decodes = 0
+        assertEquals(ScanOutcome.LIBRARY_UNREADABLE, scanner(h, lib, w).run())
+        assertEquals(faces, h.tables.faces.size)
+        assertEquals(6, h.tables.photos.size)
+        assertEquals("Asha", h.engine.person(p)!!.summary.name)
+        assertEquals(0, w.decodes)
+        // Not reported as a wipe: the screens keep showing People.
+        assertEquals(ScanPhase.IDLE, h.engine.progress.value.phase)
+    }
+
+    @Test
+    fun aLibraryThatReadsAsEmptyKeepsEveryFace() {
+        val h = EngineHarness()
+        val w = world(9)
+        val lib = FakeLibrary((9L downTo 1L).toList())
+        scanner(h, lib, w).run()
+        val faces = h.tables.faces.size
+        lib.ids = emptyList()
+        assertEquals(ScanOutcome.DONE, scanner(h, lib, w).run())
+        assertEquals(faces, h.tables.faces.size)
+        assertEquals(listOf(9, 3), h.engine.people().map { it.photoCount })
+    }
+
+    @Test
+    fun underPartialAccessADeletedPhotoLosesItsFacesAfterTheGrace() {
+        val h = EngineHarness(now = 5_000_000_000L)
+        val w = world(9)
+        val lib = FakeLibrary((9L downTo 1L).toList())
+        scanner(h, lib, w).run()
+        lib.full = false
+        // Photos 1..3 were deleted in another app (or unselected: the app cannot tell).
+        lib.ids = (9L downTo 4L).toList()
+        scanner(h, lib, w).run()
+        assertEquals(9, h.tables.photos.size)
+        h.now += ForgetGuard.PARTIAL_GRACE_MS
+        scanner(h, lib, w).run()
+        assertEquals((4L..9L).toSet(), h.tables.photos.keys)
+        assertTrue(h.tables.faces.values.none { it.photoId <= 3L })
+    }
+
+    @Test
     fun scansInBatchesWithOneTransactionAndCheckpointEach() {
         val h = EngineHarness()
         val w = world(25)

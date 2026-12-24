@@ -132,13 +132,36 @@ regression tests and update them on purpose.
   engine refuses late writes (new epoch) and closes the database, `SQLiteDatabase.deleteDatabase` removes
   the file with its journal files, then the wrapped key and the Keystore key are deleted. If the process
   dies half way, the next start finishes the delete (People is off, so any face file is a leftover).
-- A photo that is deleted, trashed, moved into a hidden album or the Vault loses its faces at once (the
-  screens reconcile on every library change; the worker does too). People who lose every photo go,
-  names included.
-- Partial access (Android 14 "selected photos"), an owner decision to confirm: unselected photos KEEP
-  their faces (they may just be unselected; principle 5, nothing lost by surprise), but are not shown;
-  counts can then include photos the app cannot show. The alternative is to forget them (stricter
-  privacy, but switching back to full access starts from zero). One line in `ScanPlanner.plan`.
+- A photo that is trashed, moved into a hidden album or the Vault loses its faces at once, in any number:
+  it is still seen, so this is certain (the screens reconcile on every library change; the worker does
+  too). People who lose every photo go, names included.
+- A photo that is simply gone (in no list at all) was deleted, or the library did not load (MediaProvider
+  restarting, a volume not mounted, a read that failed). Fix of 25 Dec (review P0 3), `ForgetGuard` in
+  `ScanPlanner.kt`, shared by the worker and the screens:
+  - The worker reads the library with `MediaSource.read`; no cursor or an exception is
+    `MediaRead.Failed`, the pass forgets and scans nothing and asks WorkManager to retry
+    (`ScanOutcome.LIBRARY_UNREADABLE`).
+  - The screens get their list from the shell (`LibraryViewModel`, which still turns a failed read into an
+    empty list), so the planner refuses on its own: when nothing at all is seen it forgets nothing, at any
+    library size; otherwise a pass may forget any number of vanished photos up to `FLOOR` = 100, and above
+    that at most `MAX_FRACTION` = half of the stored photos. 100 covers clearing a folder of screenshots or
+    a trip in a normal library; half is far above what one deletion usually removes and far below what a
+    bad read removes.
+  - Anything over that is held: faces, names, merges and "Not X" stay. The People grid says how many
+    photos are missing, with "Forget them" (after a confirm). That is the only way a held photo is
+    forgotten, apart from "Delete all face data". The engine logs one line (counts only) when a hold
+    starts or ends.
+  - Known limit: an SD card that is unmounted for good, or a deletion below the limits while part of the
+    library failed to load, is treated as deleted.
+- Partial access (Android 14 "selected photos"): the app cannot tell a deleted photo from an unselected
+  one (MediaStore shows neither). A stored photo out of sight keeps its faces for
+  `PARTIAL_GRACE_MS` = 30 days, counted from the first time it was missed (stored in the `partial_missing`
+  meta row, so it survives restarts with no schema change), then goes through the same guard. A photo
+  that comes back in that time keeps its faces and its timer is cleared. A failed read (nothing seen)
+  starts no timer. So switching from full access to a few selected photos holds the rest (more than half)
+  after 30 days and asks, instead of dropping them; deselecting a few photos for 30 days forgets them.
+  Before 25 Dec unselected photos kept their faces forever, so a photo deleted in another app never left
+  People; that was an owner decision to confirm, and this changes it (owner may still choose otherwise).
 - Known gap: when a photo's file changes it is scanned again with new face rows. "Not X" survives (it
   is keyed by photo and box), but positive corrections on that photo (a Yes in review, a move to a
   person) do not, and a user-made person whose only face was there disappears.

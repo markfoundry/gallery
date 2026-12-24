@@ -4,8 +4,8 @@ package com.markfoundry.gallery.ml
 interface ScanLibrary {
     fun hasAccess(): Boolean
 
-    /** What can be seen and scanned now ([ScanRules.view]). */
-    fun view(): LibraryView
+    /** What can be seen and scanned now ([ScanRules.view]); null when the library could not be read (never an empty view). */
+    fun view(): LibraryView?
 }
 
 /** Decodes one photo, orientation applied, at analysis size. Null when it cannot be read. */
@@ -13,7 +13,8 @@ fun interface PhotoDecoder {
     fun decode(photoId: Long): ArgbImage?
 }
 
-enum class ScanOutcome { NOT_ENABLED, NO_ACCESS, MODEL_MISSING, MODEL_FAILED, DONE, STOPPED, WIPED }
+/** LIBRARY_UNREADABLE: MediaStore gave no answer; nothing was forgotten or scanned, try again later. */
+enum class ScanOutcome { NOT_ENABLED, NO_ACCESS, MODEL_MISSING, MODEL_FAILED, DONE, STOPPED, WIPED, LIBRARY_UNREADABLE }
 
 /**
  * One scan pass, resumable: forget photos that left the scannable set, then scan new and changed photos in
@@ -58,7 +59,12 @@ class Scanner(
         }
         val epoch = engine.epoch
         if (!engine.ensureModel(epoch, models.fingerprint())) return wiped(::report)
-        val plan = engine.reconcile(epoch, library.view()) ?: return wiped(::report)
+        val view = library.view()
+        if (view == null) {
+            report(ScanProgress(ScanPhase.IDLE, manual = manual))
+            return ScanOutcome.LIBRARY_UNREADABLE
+        }
+        val plan = engine.reconcile(epoch, view) ?: return wiped(::report)
         var done = plan.done
         if (plan.toScan.isEmpty()) {
             if (plan.toForget.isNotEmpty()) engine.mergePass(epoch)

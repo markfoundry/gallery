@@ -119,6 +119,14 @@ class FaceStore(private val tables: FaceTables, private val cipher: FaceCipher) 
         get() = tables.meta(META_MODEL)
         set(value) = tables.setMeta(META_MODEL, value)
 
+    /**
+     * Partial access: since when (epoch ms) each stored photo has been out of sight ([ScanPlan.missingSince]). Kept in
+     * one meta row, so it needs no schema change (a schema change drops every table, names included).
+     */
+    var missingSince: Map<Long, Long>
+        get() = decodeMissing(tables.meta(META_MISSING))
+        set(value) = tables.setMeta(META_MISSING, if (value.isEmpty()) null else encodeMissing(value))
+
     /** Empties every table (another model). Delete-all removes the files instead. */
     fun clear() = tables.transaction { tables.clear() }
 
@@ -141,7 +149,23 @@ class FaceStore(private val tables: FaceTables, private val cipher: FaceCipher) 
 
     companion object {
         const val META_MODEL = "model"
+        const val META_MISSING = "partial_missing"
         fun templateAad(faceId: Long) = "face/$faceId/template"
         fun nameAad(personId: Long) = "person/$personId/name"
+
+        /** "id:ms,id:ms". */
+        fun encodeMissing(m: Map<Long, Long>): String = m.entries.joinToString(",") { "${it.key}:${it.value}" }
+
+        /** The reverse of [encodeMissing]; a damaged entry is skipped (its timer simply starts again). */
+        fun decodeMissing(text: String?): Map<Long, Long> {
+            if (text.isNullOrEmpty()) return emptyMap()
+            val out = HashMap<Long, Long>()
+            for (part in text.split(',')) {
+                val id = part.substringBefore(':', "").toLongOrNull() ?: continue
+                val since = part.substringAfter(':', "").toLongOrNull() ?: continue
+                out[id] = since
+            }
+            return out
+        }
     }
 }

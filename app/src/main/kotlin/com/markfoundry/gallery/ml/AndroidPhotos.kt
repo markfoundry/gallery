@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import android.util.Log
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
+import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.data.OrganizeStores
 import kotlin.math.max
@@ -22,10 +23,22 @@ class MediaStoreScanLibrary(
 ) : ScanLibrary {
     override fun hasAccess(): Boolean = MediaAccess.current(context) != Access.NONE
 
-    override fun view(): LibraryView {
+    /** Null when either list could not be read: a failed read must not look like a library with no photos. */
+    override fun view(): LibraryView? {
         val full = MediaAccess.current(context) == Access.FULL
         val hidden = OrganizeStores.albumPrefs(context).flow.value.hidden
-        return ScanRules.view(MediaSource.load(context), MediaSource.load(context, trashed = true), hidden, vaultIds(), full)
+        val live = MediaSource.read(context)
+        val bin = MediaSource.read(context, trashed = true)
+        if (live !is MediaRead.Items || bin !is MediaRead.Items) {
+            val why = (live as? MediaRead.Failed ?: bin as MediaRead.Failed).reason
+            Log.w(TAG, "view: library could not be read ($why); nothing is forgotten")
+            return null
+        }
+        return ScanRules.view(live.items, bin.items, hidden, vaultIds(), full)
+    }
+
+    private companion object {
+        const val TAG = "PeopleScan"
     }
 }
 

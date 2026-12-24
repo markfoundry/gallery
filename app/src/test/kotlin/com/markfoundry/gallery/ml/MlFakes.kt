@@ -225,21 +225,25 @@ class FakeWorld(val faces: MutableMap<Long, List<FaceResult>>) : ModelProvider, 
 class FakeLibrary(var ids: List<Long>) : ScanLibrary {
     var access = true
     var full = true
+    /** The library read failed (MediaSource gave no cursor). */
+    var unreadable = false
     /** Seen but not scannable (a hidden album, the Trash). */
     var excluded = emptySet<Long>()
     val versions = HashMap<Long, Long>()
     override fun hasAccess() = access
-    override fun view() = LibraryView(ids.map { ScanItem(it, versions[it] ?: 1L) }, ids.toSet() + excluded, full)
+    override fun view() = if (unreadable) null else LibraryView(ids.map { ScanItem(it, versions[it] ?: 1L) }, ids.toSet() + excluded, full)
 }
 
-/** An engine over in-memory tables, enabled while [prefs] say so. */
+/** An engine over in-memory tables, enabled while [prefs] say so. [now] is its clock; [logs] what it logged. */
 class EngineHarness(
     var enabled: Boolean = true,
     config: ClusterConfig = ClusterConfig(),
     var tables: InMemoryFaceTables = InMemoryFaceTables(),
     val cipher: FaceCipher = testCipher(),
+    var now: Long = 0L,
 ) {
     var opens = 0
+    val logs = ArrayList<String>()
     val engine = PeopleEngine(
         enabled = { enabled },
         openStore = {
@@ -247,5 +251,7 @@ class EngineHarness(
             FaceStore(tables, cipher)
         },
         config = config,
+        clock = { now },
+        log = { logs += it },
     )
 }
