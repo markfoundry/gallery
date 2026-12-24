@@ -508,7 +508,8 @@ private fun PointerInputScope.center() = Offset(size.width / 2f, size.height / 2
  * Claims a gesture only when it is a pinch, or a pan of a zoomed photo that is not pushing against
  * the side the user is dragging towards. Otherwise it consumes nothing.
  */
-private suspend fun PointerInputScope.zoomGestures(state: ZoomState, scope: CoroutineScope) {
+// vault3: internal (was private) so the vault viewer zooms with the same gesture.
+internal suspend fun PointerInputScope.zoomGestures(state: ZoomState, scope: CoroutineScope) {
     awaitEachGesture {
         awaitFirstDown(requireUnconsumed = false)
         state.stop()

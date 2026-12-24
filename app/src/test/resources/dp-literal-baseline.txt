@@ -7,6 +7,5 @@ people/PeopleGrid.kt 15
 people/PeopleSettings.kt 6
 people/PersonScreen.kt 9
 people/ReviewScreen.kt 9
-vault/PlainVaultScreens.kt 14
 cleanup/CleanupScreen.kt 28
 editor/EditorScreen.kt 15
