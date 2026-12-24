@@ -5,7 +5,8 @@ import org.json.JSONArray
 
 /** Recent searches, newest first. Pure list operations plus the JSON the store writes. */
 object SearchHistory {
-    const val MAX = 10
+    /** Design 3: "Keep the last 8 searches". */
+    const val MAX = 8
 
     /** Puts [query] first, drops an older copy that differs only in case or spacing, keeps at most [max]. */
     fun add(list: List<String>, query: String, max: Int = MAX): List<String> {

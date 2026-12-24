@@ -1,36 +1,11 @@
 package com.markfoundry.gallery.domain
 
 import com.markfoundry.gallery.data.MediaItem
-import java.time.DayOfWeek
 import java.time.Instant
-import java.time.LocalDate
 import java.time.Month
 import java.time.ZoneId
 import java.time.format.TextStyle
-import java.time.temporal.TemporalAdjusters
-import java.time.temporal.WeekFields
 import java.util.Locale
-
-/** What kind of item a keyword or filter chip asks for. */
-enum class MediaKind(val label: String) {
-    PHOTO("Photos"),
-    VIDEO("Videos"),
-    SCREENSHOT("Screenshots"),
-    FAVORITE("Favorites"),
-    LARGE("Large files"),
-}
-
-/** Date words that depend on today ("last month"). Resolved with [Search.bounds] at search time. */
-enum class DatePreset(val label: String) {
-    TODAY("Today"),
-    YESTERDAY("Yesterday"),
-    THIS_WEEK("This week"),
-    LAST_WEEK("Last week"),
-    THIS_MONTH("This month"),
-    LAST_MONTH("Last month"),
-    THIS_YEAR("This year"),
-    LAST_YEAR("Last year"),
-}
 
 /** One understood piece of a search. Every term must match (AND); dates of the same kind are alternatives. */
 sealed interface Term {
@@ -66,6 +41,16 @@ sealed interface Term {
     /** One device folder, by album key. */
     data class Folder(val key: String, val name: String) : Term {
         override val label: String get() = name
+    }
+
+    /** A chosen date (chip, suggestion or the filter sheet). */
+    data class Date(val filter: DateFilter) : Term {
+        override val label: String get() = filter.label
+    }
+
+    /** Strictly larger than [bytes]. */
+    data class MinSize(val bytes: Long) : Term {
+        override val label: String get() = "Over ${SizeFormat.bytes(bytes, Locale.ENGLISH)}"
     }
 }
 
@@ -230,6 +215,20 @@ class SearchIndex private constructor(
         return counts.entries.sortedByDescending { it.key }.take(limit).map { Triple(it.key / 100, it.key % 100, it.value) }
     }
 
+    /** Items whose local day passes [test]. */
+    fun count(test: (Int) -> Boolean): Int {
+        var n = 0
+        for (d in ymd) if (test(d)) n++
+        return n
+    }
+
+    /** Items whose lower-cased file name contains [q] (already lower-cased). */
+    fun countNamesContaining(q: String): Int {
+        var n = 0
+        for (name in names) if (name.contains(q)) n++
+        return n
+    }
+
     internal fun name(i: Int) = names[i]
     internal fun folder(i: Int) = folders[i]
     internal fun key(i: Int) = keys[i]
@@ -267,38 +266,22 @@ class SearchIndex private constructor(
     }
 }
 
-enum class SearchOrder(val label: String) { NEWEST("Newest"), BEST("Best match") }
+
+/** The result orders of design 5.22. */
+enum class SearchOrder(val label: String) {
+    NEWEST("Newest first"),
+    OLDEST("Oldest first"),
+    LARGEST("Largest first"),
+}
 
 object Search {
     /** "Large" means bigger than this many bytes (5 MB, the same units the app shows sizes in). */
     const val LARGE_BYTES = 5_000_000L
 
-    /** Start (inclusive) and end (exclusive) of a relative date, in epoch ms. */
-    fun bounds(preset: DatePreset, nowMs: Long, zone: ZoneId, locale: Locale): LongRange {
-        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-        val firstDay: DayOfWeek = WeekFields.of(locale).firstDayOfWeek
-        val week = today.with(TemporalAdjusters.previousOrSame(firstDay))
-        val month = today.withDayOfMonth(1)
-        val year = today.withDayOfYear(1)
-        val (from, to) = when (preset) {
-            DatePreset.TODAY -> today to today.plusDays(1)
-            DatePreset.YESTERDAY -> today.minusDays(1) to today
-            DatePreset.THIS_WEEK -> week to week.plusWeeks(1)
-            DatePreset.LAST_WEEK -> week.minusWeeks(1) to week
-            DatePreset.THIS_MONTH -> month to month.plusMonths(1)
-            DatePreset.LAST_MONTH -> month.minusMonths(1) to month
-            DatePreset.THIS_YEAR -> year to year.plusYears(1)
-            DatePreset.LAST_YEAR -> year.minusYears(1) to year
-        }
-        return ms(from, zone) until ms(to, zone)
-    }
-
-    private fun ms(date: LocalDate, zone: ZoneId) = date.atStartOfDay(zone).toInstant().toEpochMilli()
-
     /**
-     * Items matching every term. NEWEST keeps the newest first; BEST ranks file-name hits above folder hits
-     * (exact name, then name start, then a word in the name, then anywhere), newest first among equals.
-     * No terms means no results: the screen shows suggestions instead.
+     * Items matching every term. Words match the file name or the folder; the date terms match the item's local
+     * day. NEWEST keeps the index order; OLDEST reverses it with undated items still last; LARGEST puts the biggest
+     * files first (newest first among equals). No terms means no results: the screen shows suggestions instead.
      */
     fun run(
         index: SearchIndex,
@@ -308,7 +291,26 @@ object Search {
         zone: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
     ): List<MediaItem> {
-        if (terms.isEmpty()) return emptyList()
+        val hits = matches(index, terms, nowMs, zone, locale) ?: return emptyList()
+        return when (order) {
+            SearchOrder.NEWEST -> hits.map { index.items[it] }
+            SearchOrder.OLDEST -> {
+                val dated = hits.filter { index.items[it].takenMs > 0 }
+                (dated.asReversed() + hits.filter { index.items[it].takenMs <= 0 }).map { index.items[it] }
+            }
+            // sortedBy is stable: equal sizes stay newest first.
+            SearchOrder.LARGEST -> hits.map { index.items[it] }.sortedByDescending { it.sizeBytes }
+        }
+    }
+
+    /** How many items [run] would return, without building the list (the filter sheet's live count). */
+    fun count(index: SearchIndex, terms: List<Term>, nowMs: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): Int =
+        matches(index, terms, nowMs, zone, locale)?.size ?: 0
+
+    /** Index positions (newest first) of the items matching every term, or null for no terms. */
+    private fun matches(index: SearchIndex, terms: List<Term>, nowMs: Long, zone: ZoneId, locale: Locale): List<Int>? {
+        if (terms.isEmpty()) return null
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
         val words = terms.filterIsInstance<Term.Word>().map { it.text.lowercase(Locale.ROOT) }.distinct()
         val kinds = terms.filterIsInstance<Term.Kind>().map { it.kind }.toSet()
         // Photos and videos together means both, not neither.
@@ -316,11 +318,13 @@ object Search {
         val video = MediaKind.VIDEO in kinds && MediaKind.PHOTO !in kinds
         val screenshot = MediaKind.SCREENSHOT in kinds
         val favorite = MediaKind.FAVORITE in kinds
-        val large = MediaKind.LARGE in kinds
+        val minBytes = (terms.filterIsInstance<Term.MinSize>().map { it.bytes } + if (MediaKind.LARGE in kinds) listOf(LARGE_BYTES) else emptyList()).maxOrNull()
         val years = terms.filterIsInstance<Term.Year>().map { it.year }.toSet()
         val months = terms.filterIsInstance<Term.InMonth>().map { it.month }.toSet()
         val days = terms.filterIsInstance<Term.Day>().map { it.day }.toSet()
-        val ranges = terms.filterIsInstance<Term.Range>().map { bounds(it.preset, nowMs, zone, locale) }.distinct()
+        // Typed relative dates are alternatives ("today yesterday"); chosen dates must all hold.
+        val ranges = terms.filterIsInstance<Term.Range>().map { DateQuery.matcher(DateFilter.Preset(it.preset), today, locale) }
+        val dates = terms.filterIsInstance<Term.Date>().map { DateQuery.matcher(it.filter, today, locale) }
         val folders = terms.filterIsInstance<Term.Folder>().map { it.key }.toSet()
         val needsDate = years.isNotEmpty() || months.isNotEmpty() || days.isNotEmpty()
 
@@ -331,14 +335,12 @@ object Search {
             if (video && !item.isVideo) continue
             if (screenshot && !index.isScreenshot(i)) continue
             if (favorite && !item.favorite) continue
-            if (large && item.sizeBytes <= LARGE_BYTES) continue
+            if (minBytes != null && item.sizeBytes <= minBytes) continue
             if (folders.isNotEmpty() && index.key(i) !in folders) continue
-            if (ranges.isNotEmpty()) {
-                val t = item.takenMs
-                if (t <= 0 || ranges.none { t in it }) continue
-            }
+            val d = index.ymd(i)
+            if (ranges.isNotEmpty() && ranges.none { it(d) }) continue
+            if (dates.isNotEmpty() && !dates.all { it(d) }) continue
             if (needsDate) {
-                val d = index.ymd(i)
                 if (d == 0) continue
                 if (years.isNotEmpty() && d / 10000 !in years) continue
                 if (months.isNotEmpty() && (d / 100) % 100 !in months) continue
@@ -351,68 +353,67 @@ object Search {
             }
             hits += i
         }
-        if (order == SearchOrder.NEWEST || words.isEmpty()) return hits.map { index.items[it] }
-        val scores = IntArray(hits.size) { k -> score(index, hits[k], words) }
-        // sortedBy is stable: equal scores stay newest first.
-        return hits.indices.sortedByDescending { scores[it] }.map { index.items[hits[it]] }
-    }
-
-    internal fun score(index: SearchIndex, i: Int, words: List<String>): Int {
-        val name = index.name(i)
-        val stem = name.substringBeforeLast('.')
-        val bucket = index.folder(i).substringBefore('\u0000')
-        var total = 0
-        for (w in words) {
-            total += when {
-                stem == w -> 100
-                name.startsWith(w) -> 60
-                atWordStart(name, w) -> 40
-                name.contains(w) -> 25
-                bucket == w -> 20
-                bucket.startsWith(w) || atWordStart(bucket, w) -> 12
-                else -> 5
-            }
-        }
-        return total
-    }
-
-    private fun atWordStart(text: String, w: String): Boolean {
-        var from = 0
-        while (true) {
-            val at = text.indexOf(w, from)
-            if (at < 0) return false
-            if (at == 0 || !text[at - 1].isLetterOrDigit()) return true
-            from = at + 1
-        }
+        return hits
     }
 }
 
-/** The filter chips under the search bar. Photos and videos exclude each other; the rest combine. */
-data class SearchFilters(
-    val kinds: Set<MediaKind> = emptySet(),
-    val date: DatePreset? = null,
-    /** An album key, or null for every folder. */
-    val folder: String? = null,
-) {
-    val active: Boolean get() = kinds.isNotEmpty() || date != null || folder != null
+/** A folder the suggestion list may offer: its album key, the name shown, and how many items it has. */
+data class FolderRef(val key: String, val name: String, val count: Int)
 
-    fun toggle(kind: MediaKind): SearchFilters {
-        if (kind in kinds) return copy(kinds = kinds - kind)
-        val other = when (kind) {
-            MediaKind.PHOTO -> MediaKind.VIDEO
-            MediaKind.VIDEO -> MediaKind.PHOTO
-            else -> null
-        }
-        return copy(kinds = kinds - setOfNotNull(other) + kind)
+/** One row of the typing suggestions (design 5.22). Each says what kind of thing it is. */
+sealed interface Suggestion {
+    val label: String
+    val kind: String
+    val count: Int
+
+    data class Folder(val key: String, override val label: String, override val count: Int) : Suggestion {
+        override val kind: String get() = "Folder"
     }
 
-    /** Picking the selected date again clears it. */
-    fun toggle(preset: DatePreset): SearchFilters = copy(date = if (date == preset) null else preset)
+    data class Date(val filter: DateFilter, override val count: Int) : Suggestion {
+        override val label: String get() = filter.label
+        override val kind: String get() = "Date"
+    }
 
-    /** [folderName] gives the label for the folder term. */
-    fun terms(folderName: (String) -> String = { it }): List<Term> = buildList {
-        MediaKind.entries.filter { it in kinds }.forEach { add(Term.Kind(it)) }
-        date?.let { add(Term.Range(it)) }
-        folder?.let { add(Term.Folder(it, folderName(it))) }
+    /** Runs the typed text as a search of file names (and folders). */
+    data class FileName(val text: String, override val count: Int) : Suggestion {
+        override val label: String get() = text
+        override val kind: String get() = "File name"
+    }
+}
+
+object Suggestions {
+    const val MAX = 6
+    private const val MAX_FOLDERS = 3
+
+    /**
+     * Up to [MAX] rows for the typed [text]: folders whose name contains it (those starting with it first), dates it
+     * could mean that have photos, then the file names containing it. Only rows with at least one item. Built for
+     * every keystroke: a few passes over the index's arrays, no allocation per item.
+     */
+    fun build(
+        text: String,
+        index: SearchIndex,
+        folders: List<FolderRef>,
+        nowMs: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): List<Suggestion> {
+        val q = text.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty()) return emptyList()
+        val out = ArrayList<Suggestion>(MAX)
+        folders.asSequence()
+            .filter { it.count > 0 && it.name.lowercase(Locale.ROOT).contains(q) }
+            .sortedWith(compareByDescending<FolderRef> { it.name.lowercase(Locale.ROOT).startsWith(q) }.thenByDescending { it.count })
+            .take(MAX_FOLDERS)
+            .forEach { out += Suggestion.Folder(it.key, it.name, it.count) }
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        for (filter in DateQuery.suggest(q, today, index.years().map { it.first })) {
+            val n = index.count(DateQuery.matcher(filter, today, locale))
+            if (n > 0) out += Suggestion.Date(filter, n)
+        }
+        val names = index.countNamesContaining(q)
+        if (names > 0) out += Suggestion.FileName(text.trim(), names)
+        return out.take(MAX)
     }
 }
