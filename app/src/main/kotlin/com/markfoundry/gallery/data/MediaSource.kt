@@ -42,7 +42,9 @@ object MediaSource {
             putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
         }
         val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        return readCursor { context.contentResolver.query(uri, projection, args, null) }
+        val name = if (trashed) "MediaSource.trashed" else "MediaSource.live"
+        // The query section ends when the first window of rows is filled; the rest of the read is the row loop.
+        return readCursor { traced("$name.query") { context.contentResolver.query(uri, projection, args, null)?.also { it.count } } }
     }
 
     /**

@@ -10,6 +10,7 @@ import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
 import coil3.key.Keyer
 import coil3.request.Options
+import com.markfoundry.gallery.data.traced
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -27,7 +28,9 @@ class MediaThumbKeyer : Keyer<MediaThumb> {
 class MediaThumbFetcher(private val data: MediaThumb, private val options: Options) : Fetcher {
     override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
         val bitmap = try {
-            options.context.contentResolver.loadThumbnail(data.uri, Size(data.sizePx, data.sizePx), null)
+            traced("MediaThumb.load") {
+                options.context.contentResolver.loadThumbnail(data.uri, Size(data.sizePx, data.sizePx), null)
+            }
         } catch (_: Exception) {
             return@withContext null
         }

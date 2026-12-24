@@ -83,13 +83,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.actions.rememberMediaActions
+import com.markfoundry.gallery.data.LastResult
 import com.markfoundry.gallery.data.LibraryViewModel
+import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.AlbumSort
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.CollectionKind
+import com.markfoundry.gallery.domain.CollectionSummary
 import com.markfoundry.gallery.domain.RowCard
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.ToolStatus
@@ -111,6 +114,10 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.launch
+
+/** "Recently added" moves with the clock, so the counts are kept for an hour at most. */
+private const val HOUR_MS = 3_600_000L
+private val summariesOf = LastResult<List<MediaItem>, List<MediaItem>, List<CollectionSummary>> { v, t -> Albums.summaries(v, t) }
 
 /**
  * Status lines the shell can give the tool cards, from areas the Library does not read itself: People's count or
@@ -141,7 +148,8 @@ fun AlbumsTab(
     val all by vm.items.collectAsStateWithLifecycle()
     val trashed by vm.trashed.collectAsStateWithLifecycle()
     val visible = remember(all, prefs.hidden) { Albums.visibleItems(all.orEmpty(), prefs.hidden) }
-    val summaries = remember(visible, trashed) { Albums.summaries(visible, trashed) }
+    // Kept across visits (a new load is a new list): switching back to Library does not count the library again.
+    val summaries = remember(visible, trashed) { summariesOf(visible, trashed, System.currentTimeMillis() / HOUR_MS) }
     val arranged = remember(albums, prefs) { Albums.arrange(albums, prefs) }
     val row = remember(summaries, albums, prefs, visible) { Albums.row(summaries, Albums.rowAlbums(albums, prefs), visible.firstOrNull()) }
     // The album list is derived from the library a moment after it loads: placeholders, not "No albums yet".
