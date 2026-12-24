@@ -46,9 +46,10 @@ class FakeFaceModels(private val delayMs: Long = 1200) : ModelProvider {
                 }.distinct()
                 pending.clear()
                 who.forEachIndexed { i, person ->
-                    // About one photo in three has a weak first face: it joins the person as a review suggestion.
+                    // About one photo in three has a weak first face. At 0.58 to the identity it scores about 0.55
+                    // against the person's centroid: a match, but under the confident threshold, so it is a review suggestion.
                     val weak = i == 0 && (h / 11) % 3 == 0
-                    pending += if (weak) lookalike(identity(person), 0.55f, h) else face(identity(person), h * 31 + i)
+                    pending += if (weak) lookalike(identity(person), 0.58f, h) else face(identity(person), h * 31 + i)
                 }
                 val side = min(image.width / (who.size + 1), image.height * 2 / 3).toFloat()
                 return who.indices.map { i ->
