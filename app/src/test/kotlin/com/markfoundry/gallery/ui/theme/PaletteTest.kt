@@ -40,9 +40,9 @@ class PaletteTest {
 
     @Test
     fun everyAccentGivesReadableSchemesInLightDarkAndAmoled() {
-        for (seed in AccentSeeds) {
+        for ((i, seed) in AccentSeeds.withIndex()) {
             for ((dark, amoled) in listOf(false to false, true to false, true to true)) {
-                val s = schemeFromAccent(seed.argb, dark, amoled)
+                val s = accentScheme(i, dark, amoled)
                 val pairs = mapOf(
                     "primary" to (s.primary to s.onPrimary),
                     "primaryContainer" to (s.primaryContainer to s.onPrimaryContainer),
@@ -66,9 +66,9 @@ class PaletteTest {
 
     @Test
     fun schemeKeepsTheAccentHueAndTurnsTertiary() {
-        val seed = AccentSeeds.first { it.name == "Verdigris" }.argb
-        val hue = ColorMath.toLch(seed).h
-        val s = schemeFromAccent(seed, dark = false)
+        val index = AccentSeeds.indexOfFirst { it.name == "Verdigris" }
+        val hue = ColorMath.toLch(AccentSeeds[index].argb).h
+        val s = accentScheme(index, dark = false)
         assertTrue(hueDistance(ColorMath.toLch(s.primary).h, hue) < 8)
         assertTrue(hueDistance(ColorMath.toLch(s.tertiary).h, hue) > 40)
         // Secondary is the same family but calmer than primary.
@@ -77,7 +77,7 @@ class PaletteTest {
 
     @Test
     fun amoledIsPureBlackWithContainersStillVisible() {
-        val s = schemeFromAccent(AccentSeeds[0].argb, dark = true, amoled = true)
+        val s = accentScheme(0, dark = true, amoled = true)
         assertEquals(black, s.background)
         assertEquals(black, s.surface)
         assertEquals(black, s.surfaceContainerLowest)

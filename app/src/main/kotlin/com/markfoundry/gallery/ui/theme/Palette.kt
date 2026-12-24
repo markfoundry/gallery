@@ -10,21 +10,24 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** An accent the user can pick when wallpaper colours are off. The index in [AccentSeeds] is what settings store. */
-data class AccentSeed(val name: String, val argb: Int)
+/**
+ * An accent the user can pick when wallpaper colours are off. The index in [AccentSeeds] is what settings store.
+ * [lightPrimary] and [darkPrimary] are the design's values (2.2); the other accent roles come from the seed's hue.
+ */
+data class AccentSeed(val name: String, val argb: Int, val lightPrimary: Int, val darkPrimary: Int)
 
 /**
  * Order matters: settings store the index (design 2.2). Only append. Schema 3 replaced the v2 list's last three
  * (Forest, Coral, Graphite); [com.markfoundry.gallery.settings.SettingsMigration] moves old indices.
  */
 val AccentSeeds = listOf(
-    AccentSeed("Blue", 0xFF5B8DEF.toInt()),
-    AccentSeed("Verdigris", 0xFF177C74.toInt()),
-    AccentSeed("Amber", 0xFFD9822B.toInt()),
-    AccentSeed("Rose", 0xFFC2456B.toInt()),
-    AccentSeed("Violet", 0xFF7A5BD6.toInt()),
-    AccentSeed("Persimmon", 0xFFCC4A1E.toInt()),
-    AccentSeed("Graphite", 0xFF5F5B58.toInt()),
+    AccentSeed("Blue", 0xFF5B8DEF.toInt(), 0xFF2F5FC4.toInt(), 0xFFB0C6FF.toInt()),
+    AccentSeed("Verdigris", 0xFF177C74.toInt(), 0xFF136B64.toInt(), 0xFF84D5CB.toInt()),
+    AccentSeed("Amber", 0xFFD9822B.toInt(), 0xFF8F4F00.toInt(), 0xFFFFB877.toInt()),
+    AccentSeed("Rose", 0xFFC2456B.toInt(), 0xFFA3305A.toInt(), 0xFFFFB1C5.toInt()),
+    AccentSeed("Violet", 0xFF7A5BD6.toInt(), 0xFF6146BE.toInt(), 0xFFCBBEFF.toInt()),
+    AccentSeed("Persimmon", 0xFFCC4A1E.toInt(), 0xFFA83E12.toInt(), 0xFFFFB599.toInt()),
+    AccentSeed("Graphite", 0xFF5F5B58.toInt(), 0xFF4C4744.toInt(), 0xFFD0C8C4.toInt()),
 )
 
 /**
@@ -124,11 +127,12 @@ class TonalPalette(private val hue: Double, private val chroma: Double) {
     fun tone(t: Int): Int = cache.getOrPut(t) { ColorMath.tone(hue, chroma, t.toDouble()) }
 }
 
-/** Every role of a Material colour scheme as ARGB, derived from one accent. */
+/** Every role of a Material colour scheme as ARGB (fixed roles are derived when converting, see [toColorScheme]). */
 data class SchemeArgb(
     val primary: Int, val onPrimary: Int, val primaryContainer: Int, val onPrimaryContainer: Int, val inversePrimary: Int,
     val secondary: Int, val onSecondary: Int, val secondaryContainer: Int, val onSecondaryContainer: Int,
     val tertiary: Int, val onTertiary: Int, val tertiaryContainer: Int, val onTertiaryContainer: Int,
+    val error: Int, val onError: Int, val errorContainer: Int, val onErrorContainer: Int,
     val background: Int, val onBackground: Int, val surface: Int, val onSurface: Int,
     val surfaceVariant: Int, val onSurfaceVariant: Int, val inverseSurface: Int, val inverseOnSurface: Int,
     val outline: Int, val outlineVariant: Int,
@@ -136,50 +140,3 @@ data class SchemeArgb(
     val surfaceContainerLowest: Int, val surfaceContainerLow: Int, val surfaceContainer: Int,
     val surfaceContainerHigh: Int, val surfaceContainerHighest: Int,
 )
-
-/**
- * Material's "tonal spot" recipe on CIELAB: primary keeps the accent's hue and most of its colour, secondary is the
- * same hue muted, tertiary is turned 60 degrees for contrast, and the neutrals carry a hint of the hue so greys
- * feel related. [amoled] makes the dark background pure black and keeps containers just above it.
- */
-fun schemeFromAccent(seed: Int, dark: Boolean, amoled: Boolean = false): SchemeArgb {
-    val lch = ColorMath.toLch(seed)
-    val c = lch.c.coerceAtMost(90.0)
-    val p = TonalPalette(lch.h, c)
-    val s = TonalPalette(lch.h, (c * 0.35).coerceIn(4.0, 22.0))
-    val t = TonalPalette((lch.h + 60) % 360, (c * 0.6).coerceIn(10.0, 40.0))
-    val n = TonalPalette(lch.h, (c * 0.08).coerceAtMost(5.0))
-    val nv = TonalPalette(lch.h, (c * 0.14).coerceAtMost(9.0))
-    return if (!dark) {
-        SchemeArgb(
-            primary = p.tone(40), onPrimary = p.tone(100), primaryContainer = p.tone(90), onPrimaryContainer = p.tone(10),
-            inversePrimary = p.tone(80),
-            secondary = s.tone(40), onSecondary = s.tone(100), secondaryContainer = s.tone(90), onSecondaryContainer = s.tone(10),
-            tertiary = t.tone(40), onTertiary = t.tone(100), tertiaryContainer = t.tone(90), onTertiaryContainer = t.tone(10),
-            background = n.tone(98), onBackground = n.tone(10), surface = n.tone(98), onSurface = n.tone(10),
-            surfaceVariant = nv.tone(90), onSurfaceVariant = nv.tone(30), inverseSurface = n.tone(20), inverseOnSurface = n.tone(95),
-            outline = nv.tone(50), outlineVariant = nv.tone(80),
-            surfaceDim = n.tone(87), surfaceBright = n.tone(98),
-            surfaceContainerLowest = n.tone(100), surfaceContainerLow = n.tone(96), surfaceContainer = n.tone(94),
-            surfaceContainerHigh = n.tone(92), surfaceContainerHighest = n.tone(90),
-        )
-    } else {
-        val black = 0xFF000000.toInt()
-        SchemeArgb(
-            primary = p.tone(80), onPrimary = p.tone(20), primaryContainer = p.tone(30), onPrimaryContainer = p.tone(90),
-            inversePrimary = p.tone(40),
-            secondary = s.tone(80), onSecondary = s.tone(20), secondaryContainer = s.tone(30), onSecondaryContainer = s.tone(90),
-            tertiary = t.tone(80), onTertiary = t.tone(20), tertiaryContainer = t.tone(30), onTertiaryContainer = t.tone(90),
-            background = if (amoled) black else n.tone(6), onBackground = n.tone(90),
-            surface = if (amoled) black else n.tone(6), onSurface = n.tone(90),
-            surfaceVariant = nv.tone(30), onSurfaceVariant = nv.tone(80), inverseSurface = n.tone(90), inverseOnSurface = n.tone(20),
-            outline = nv.tone(60), outlineVariant = nv.tone(30),
-            surfaceDim = if (amoled) black else n.tone(6), surfaceBright = n.tone(if (amoled) 20 else 24),
-            surfaceContainerLowest = if (amoled) black else n.tone(4),
-            surfaceContainerLow = n.tone(if (amoled) 4 else 10),
-            surfaceContainer = n.tone(if (amoled) 8 else 12),
-            surfaceContainerHigh = n.tone(if (amoled) 12 else 17),
-            surfaceContainerHighest = n.tone(if (amoled) 17 else 22),
-        )
-    }
-}
