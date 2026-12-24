@@ -1,71 +1,69 @@
 package com.markfoundry.gallery.ui.albums
 
-import android.content.res.Configuration
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteForever
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.RestoreFromTrash
-import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -75,20 +73,40 @@ import coil3.compose.AsyncImage
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
-import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.Trash
 import com.markfoundry.gallery.settings.AppSettings
-import com.markfoundry.gallery.settings.TileShape
-import com.markfoundry.gallery.ui.components.SelectionState
+import com.markfoundry.gallery.ui.components.Banner
+import com.markfoundry.gallery.ui.components.BannerTone
+import com.markfoundry.gallery.ui.components.BarToolbar
+import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.SelectionToolbar
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
+import com.markfoundry.gallery.ui.theme.Corners
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalThemeFlags
+import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
-/** Days an item stays in the trash when the screen shows "x days" in red. */
-private const val URGENT_DAYS = 3
+/** Trash tiles are bigger than the timeline's so the days-left pill fits (design 5.20). */
+private const val TRASH_COLUMNS = 3
+
+/** Long enough for the system's own confirmation when the app has no media management access. */
+private const val CONFIRM_TIMEOUT_MS = 60_000L
 
 /**
- * The trash: every item shows how long until the system deletes it. Restore or delete forever a selection,
- * or empty everything (always confirmed).
+ * The trash (design 5.20): a banner with the retention, a 3-column grid newest deletion first with a days-left pill on
+ * every tile (the last three days in the error container), and a floating toolbar with Restore all and Empty trash.
+ * While selecting: Restore and Delete permanently. Permanent deletes happen only here, after a confirm: Empty trash
+ * always asks; deleting a selection asks when `confirmPermanentDelete` is on and the app can delete by itself
+ * (otherwise the system's own dialog is the confirmation, design 5.46).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,299 +116,288 @@ internal fun TrashScreen(
     actions: MediaActions,
     onOpen: (items: List<MediaItem>, index: Int) -> Unit,
     onBack: () -> Unit,
+    onOpenRoute: (route: String) -> Unit = {},
 ) {
     val trashed by vm.trashed.collectAsStateWithLifecycle()
+    val library by vm.items.collectAsStateWithLifecycle()
+    val canManage by vm.canManageMedia.collectAsStateWithLifecycle()
     val shown = remember(trashed) { Trash.order(trashed) }
     val now = remember(trashed) { System.currentTimeMillis() }
     val selection = rememberSelectionState()
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val collapsed by remember { derivedStateOf { scroll.state.collapsedFraction > 0.6f } }
-    var confirmDelete by remember { mutableStateOf<List<MediaItem>?>(null) }
-    var confirmEmpty by remember { mutableStateOf(false) }
-    val longPress = rememberLongPressHaptic(settings)
-    BackHandler(enabled = selection.active) { selection.clear() }
+    val grid = rememberLazyGridState()
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHaptics.current
+    var confirm by remember { mutableStateOf<List<MediaItem>?>(null) }
+    val selecting by remember(selection) { derivedStateOf { selection.active } }
+    val key = remember { Any() }
 
-    fun deleteForever(items: List<MediaItem>) {
-        if (settings.confirmPermanentDelete) confirmDelete = items else actions.deletePermanently(items)
+    /** Waits until [items] have left the trash (the system dialog may be cancelled: then nothing is said). */
+    fun afterLeaving(items: List<MediaItem>, then: suspend () -> Unit) {
+        val ids = items.mapTo(HashSet()) { it.id }
+        scope.launch {
+            withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { snapshotFlow { vm.trashed.value }.first { list -> list.none { it.id in ids } } } ?: return@launch
+            then()
+        }
+    }
+
+    fun restore(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        actions.restore(items)
         selection.clear()
+        afterLeaving(items) {
+            snackbar.currentSnackbarData?.dismiss()
+            val r = snackbar.showSnackbar(Trash.restoredMessage(items.size), actionLabel = "View", duration = SnackbarDuration.Long)
+            if (r == SnackbarResult.ActionPerformed) {
+                val ids = items.mapTo(HashSet()) { it.id }
+                val back = library.orEmpty().filter { it.id in ids }
+                if (back.isNotEmpty()) onOpen(back, 0)
+            }
+        }
+    }
+
+    fun deleteNow(items: List<MediaItem>) {
+        if (items.isEmpty()) return
+        actions.deletePermanently(items)
+        selection.clear()
+        afterLeaving(items) {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(Trash.deletedMessage(items.size))
+        }
+    }
+
+    fun deleteSelection(items: List<MediaItem>) {
+        if (settings.confirmPermanentDelete && canManage) confirm = items else deleteNow(items)
     }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
+        snackbarHost = { SnackbarHost(snackbar, Modifier.aboveBar()) },
         topBar = {
-            when {
-                selection.active -> TrashSelectionBar(
-                    selection = selection,
-                    items = shown,
-                    onRestore = {
-                        actions.restore(it)
-                        selection.clear()
-                    },
-                    onDelete = ::deleteForever,
-                )
-                shown.isEmpty() -> TopAppBar(
-                    title = { Text("Trash") },
-                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
-                )
-                else -> CollapsingHeader(
-                    title = "Trash",
-                    state = scroll.state,
-                    onBack = onBack,
-                    actions = {
-                        AnimatedVisibility(collapsed, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-                            IconButton(onClick = { confirmEmpty = true }) { Icon(Icons.Outlined.DeleteSweep, contentDescription = "Empty trash") }
-                        }
-                    },
-                ) {
-                    TrashHero(count = shown.size, bytes = shown.sumOf { it.sizeBytes }, onEmpty = { confirmEmpty = true })
-                }
+            BarOrSelection(selection, shown) {
+                PushedTopBar("Trash", onBack, scroll, actions = {
+                    TrashMenu(
+                        canSelect = shown.isNotEmpty(),
+                        onSelect = { shown.firstOrNull()?.let { selection.add(it.id) } },
+                        onSettings = { onOpenRoute(TRASH_SETTINGS_ROUTE) },
+                    )
+                })
             }
         },
     ) { padding ->
         if (shown.isEmpty()) {
             EmptyState(
-                Icons.Outlined.Delete,
+                Icons.Outlined.DeleteOutline,
                 "Trash is empty",
-                "Photos and videos you delete wait here for about 30 days, so you can bring them back.",
-                modifier = Modifier.padding(top = padding.calculateTopPadding()),
+                Modifier.padding(padding),
+                body = "Deleted photos and videos wait here for ${Trash.RETENTION_DAYS} days.",
             )
-        } else {
-            TrashGrid(
-                items = shown,
-                settings = settings,
-                selection = selection,
-                nowMs = now,
-                onOpen = { onOpen(shown, it) },
-                onLongPress = longPress,
-                contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = 8.dp),
-            )
+            return@Scaffold
         }
-    }
-
-    confirmDelete?.let { items ->
-        ConfirmDialog(
-            title = if (items.size == 1) "Delete forever?" else "Delete ${items.size} items forever?",
-            body = (if (items.size == 1) "It" else "They") + " will be removed from this phone. This can't be undone.",
-            confirm = "Delete forever",
-            onConfirm = { actions.deletePermanently(items) },
-            onDismiss = { confirmDelete = null },
-        )
-    }
-    if (confirmEmpty) {
-        ConfirmDialog(
-            title = "Empty trash?",
-            body = "All ${SizeFormat.items(shown.size)} (${SizeFormat.bytes(shown.sumOf { it.sizeBytes })}) will be removed from this phone for good. This can't be undone.",
-            confirm = "Empty trash",
-            onConfirm = { actions.deletePermanently(shown) },
-            onDismiss = { confirmEmpty = false },
-        )
-    }
-}
-
-@Composable
-private fun TrashHero(count: Int, bytes: Long, onEmpty: () -> Unit) {
-    Column(
-        Modifier
-            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(28.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(20.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(56.dp).background(MaterialTheme.colorScheme.errorContainer, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Outlined.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(28.dp))
+        val tokens = LocalLookTokens.current
+        val tilePx = thumbPx(LocalConfiguration.current.screenWidthDp.dp / TRASH_COLUMNS)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(TRASH_COLUMNS),
+            state = grid,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = tokens.gridEdge,
+                end = tokens.gridEdge,
+                top = padding.calculateTopPadding(),
+                bottom = barClearance() + Spacing.m,
+            ),
+            verticalArrangement = Arrangement.spacedBy(tokens.gap),
+            horizontalArrangement = Arrangement.spacedBy(tokens.gap),
+        ) {
+            item(key = "banner", span = { GridItemSpan(maxLineSpan) }, contentType = "banner") {
+                Banner(
+                    "Items are removed for good ${Trash.RETENTION_DAYS} days after you delete them.",
+                    icon = Icons.Outlined.Schedule,
+                    tone = BannerTone.NEUTRAL,
+                    modifier = Modifier.padding(start = Spacing.screenMargin - tokens.gridEdge, end = Spacing.screenMargin - tokens.gridEdge, bottom = Spacing.s),
+                )
             }
-            Column(Modifier.padding(start = 16.dp)) {
-                Text("Trash", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    "${SizeFormat.items(count)} · ${SizeFormat.bytes(bytes)}",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            itemsIndexed(shown, key = { _, it -> it.id }, contentType = { _, _ -> "tile" }) { index, item ->
+                val selected by remember(selection, item.id) { derivedStateOf { selection.contains(item.id) } }
+                TrashTile(
+                    item = item,
+                    sizePx = tilePx,
+                    daysLeft = Trash.daysLeft(item.expiresSec, now),
+                    description = remember(item, now) { Trash.describe(item, now) },
+                    selected = selected,
+                    selecting = selecting,
+                    onClick = { if (selecting) selection.toggle(item.id) else onOpen(shown, index) },
+                    onLongClick = {
+                        if (!selecting) haptics.perform(HapticFeedbackType.LongPress)
+                        selection.toggle(item.id)
+                    },
+                    modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = LocalMotion.current.effects(), placementSpec = LocalMotion.current.spatial()),
                 )
             }
         }
-        Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.Top) {
-            Icon(Icons.Outlined.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-            Text(
-                "Android deletes items for good about 30 days after they were moved here. Each photo shows the days it has left.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 8.dp),
+    }
+
+    BarToolbar(key, visible = shown.isNotEmpty()) {
+        if (selecting) {
+            SelectionToolbar(
+                primary = ToolbarAction("Restore", Icons.Outlined.RestoreFromTrash, { restore(selection.selected(shown)) }),
+                actions = listOf(ToolbarAction("Delete permanently", Icons.Outlined.DeleteForever, { deleteSelection(selection.selected(shown)) }, destructive = true)),
             )
+        } else {
+            TrashToolbar(onRestoreAll = { restore(shown) }, onEmpty = { confirm = shown })
         }
-        OutlinedButton(
-            onClick = onEmpty,
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            modifier = Modifier.padding(top = 12.dp).align(Alignment.End),
-        ) {
-            Icon(Icons.Outlined.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Empty trash")
+    }
+
+    confirm?.let { items ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            icon = { Icon(Icons.Outlined.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text(Trash.deleteTitle(items.size)) },
+            text = { Text("This cannot be undone. They will be removed from this phone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirm = null
+                        deleteNow(items)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+                ) { Text("Delete permanently") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Settings > Delete and share (design 5.20 "Trash settings"). */
+internal const val TRASH_SETTINGS_ROUTE = "settings/delete"
+
+@Composable
+private fun TrashMenu(canSelect: Boolean, onSelect: () -> Unit, onSettings: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ToolbarIconButton(ToolbarAction("More options", Icons.Outlined.MoreVert, { open = true }))
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (canSelect) DropdownMenuItem(text = { Text("Select") }, onClick = { open = false; onSelect() })
+            DropdownMenuItem(text = { Text("Trash settings") }, onClick = { open = false; onSettings() })
         }
     }
 }
 
+/**
+ * The Trash toolbar (design 5.20): `surfaceContainerHigh`, a filled "Restore all" and "Empty trash" in the error
+ * colour. The foundation's `ScreenToolbar` draws text buttons only, so this one is built here on the same Material
+ * toolbar with the same shadow and pure-black border rule.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TrashSelectionBar(
-    selection: SelectionState,
-    items: List<MediaItem>,
-    onRestore: (List<MediaItem>) -> Unit,
-    onDelete: (List<MediaItem>) -> Unit,
-) {
-    TopAppBar(
-        title = { Text("${selection.count} selected") },
-        navigationIcon = {
-            IconButton(onClick = { selection.clear() }) { Icon(Icons.Filled.Close, contentDescription = "Clear selection") }
-        },
-        actions = {
-            IconButton(onClick = { selection.selectAll(items) }) { Icon(Icons.Outlined.SelectAll, contentDescription = "Select all") }
-            IconButton(onClick = { onRestore(selection.selected(items)) }) {
-                Icon(Icons.Outlined.RestoreFromTrash, contentDescription = "Restore")
-            }
-            IconButton(onClick = { onDelete(selection.selected(items)) }) {
-                Icon(Icons.Outlined.DeleteForever, contentDescription = "Delete forever", tint = MaterialTheme.colorScheme.error)
-            }
-        },
-    )
-}
-
-@Composable
-private fun ConfirmDialog(title: String, body: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Outlined.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-        title = { Text(title) },
-        text = { Text(body) },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onConfirm()
-                    onDismiss()
-                },
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) { Text(confirm) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-/** Like the shared grid, plus a days-left label on every tile. Follows the grid settings. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun TrashGrid(
-    items: List<MediaItem>,
-    settings: AppSettings,
-    selection: SelectionState,
-    nowMs: Long,
-    onOpen: (Int) -> Unit,
-    onLongPress: () -> Unit,
-    contentPadding: PaddingValues,
-) {
-    val configuration = LocalConfiguration.current
-    val columns = if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) settings.columnsLandscape else settings.columnsPortrait
-    val gap = settings.spacingDp.dp
-    val tilePx = with(LocalDensity.current) { (configuration.screenWidthDp.dp / columns).roundToPx() }.coerceAtLeast(96)
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(gap),
-        horizontalArrangement = Arrangement.spacedBy(gap),
+private fun TrashToolbar(onRestoreAll: () -> Unit, onEmpty: () -> Unit) {
+    val amoled = LocalThemeFlags.current.amoled
+    HorizontalFloatingToolbar(
+        expanded = true,
+        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        shape = GalleryShape.full,
+        expandedShadowElevation = if (amoled) Corners.none else OrganizeSizes.toolbarShadow,
+        modifier = if (amoled) Modifier.border(OrganizeSizes.hairline, MaterialTheme.colorScheme.outlineVariant, GalleryShape.full) else Modifier,
     ) {
-        itemsIndexed(items, key = { _, it -> it.id }) { index, item ->
-            TrashTile(
-                item = item,
-                settings = settings,
-                sizePx = tilePx,
-                daysLeft = Trash.daysLeft(item.expiresSec, nowMs),
-                selected = selection.contains(item.id),
-                selecting = selection.active,
-                onClick = { if (selection.active) selection.toggle(item.id) else onOpen(index) },
-                onLongClick = {
-                    onLongPress()
-                    selection.toggle(item.id)
-                },
-            )
+        Button(onClick = onRestoreAll, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+            Icon(Icons.Outlined.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+            Text("Restore all", modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
         }
+        TextButton(onClick = onEmpty, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Empty trash") }
     }
 }
 
+/** A trash tile: the photo, the days-left pill bottom start, a play glyph for videos, and the selection look of 2.9. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TrashTile(
     item: MediaItem,
-    settings: AppSettings,
     sizePx: Int,
     daysLeft: Int?,
+    description: String,
     selected: Boolean,
     selecting: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(settings.tileCornerDp.dp)
-    val inset by animateDpAsState(if (selected) 10.dp else 0.dp, label = "inset")
+    val tokens = LocalLookTokens.current
+    val motion = LocalMotion.current
+    val scale by animateFloatAsState(if (selected) SELECTED_SCALE else 1f, motion.spatialFast(), label = "tileScale")
+    val corner by animateDpAsState(if (selected) Corners.m else tokens.tileCorner, motion.spatialFast(), label = "tileCorner")
+    val shape = RoundedCornerShape(corner)
     val label = Trash.label(daysLeft)
-    val urgent = daysLeft != null && daysLeft <= URGENT_DAYS
+    val urgent = Trash.urgent(daysLeft)
     Box(
-        Modifier
+        modifier
             .aspectRatio(1f)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select")
             .semantics {
-                contentDescription = listOfNotNull(item.name, label?.let { "$it left" }).joinToString(", ")
+                contentDescription = description
                 if (selecting) this.selected = selected
             },
     ) {
-        AsyncImage(
-            model = MediaThumb(item.uri, sizePx),
-            contentDescription = null,
-            contentScale = if (settings.tileShape == TileShape.ORIGINAL) ContentScale.Fit else ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().padding(inset).clip(shape),
-        )
-        if (label != null) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (urgent) MaterialTheme.colorScheme.onError else Color.White,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(4.dp)
-                    .background(if (urgent) MaterialTheme.colorScheme.error else Color.Black.copy(alpha = 0.6f), RoundedCornerShape(50))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-        }
-        // Icon only: the bottom edge belongs to the days-left label.
-        if (item.isVideo && settings.showVideoBadge) {
-            Icon(
-                Icons.Filled.PlayArrow,
-                contentDescription = "Video",
-                tint = Color.White,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(20.dp)
-                    .background(Color.Black.copy(alpha = 0.6f), CircleShape)
-                    .padding(3.dp),
-            )
-        }
-        if (selecting) {
-            Icon(
-                Icons.Filled.CheckCircle,
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .then(if (selected) Modifier.border(OrganizeSizes.ringWidth, MaterialTheme.colorScheme.primary, RoundedCornerShape(corner + OrganizeSizes.ringWidth)).padding(OrganizeSizes.ringWidth) else Modifier)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainer),
+        ) {
+            AsyncImage(
+                model = MediaThumb(item.uri, sizePx),
                 contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.7f),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .size(22.dp)
-                    .background(if (selected) Color.White else Color.Black.copy(alpha = 0.2f), CircleShape),
+                contentScale = if (tokens.tileFit) ContentScale.Fit else ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
             )
+            if (label != null) {
+                Pill(
+                    label,
+                    Modifier.align(Alignment.BottomStart).padding(OrganizeSizes.pillInset),
+                    container = if (urgent) MaterialTheme.colorScheme.errorContainer else Color.Black.copy(alpha = 0.55f),
+                    content = if (urgent) MaterialTheme.colorScheme.onErrorContainer else Color.White,
+                )
+            }
+            if (item.isVideo && tokens.showVideoBadge) {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(OrganizeSizes.pillInset)
+                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                        .padding(Spacing.xs / 2)
+                        .size(Spacing.badgeIcon + Spacing.xs),
+                )
+            }
         }
+        if (selecting) CheckMark(selected, Modifier.align(Alignment.TopStart).padding(Spacing.s))
     }
 }
+
+/** The 22 dp filled check of a selected tile, or the 20 dp white ring of an unselected one (design 2.9). */
+@Composable
+private fun CheckMark(selected: Boolean, modifier: Modifier = Modifier) {
+    if (selected) {
+        Icon(
+            Icons.Filled.CheckCircle,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = modifier.size(OrganizeSizes.checkSize).background(MaterialTheme.colorScheme.onPrimary, CircleShape),
+        )
+    } else {
+        Box(
+            modifier
+                .size(OrganizeSizes.ringSize)
+                .border(OrganizeSizes.hairline, Color.Black.copy(alpha = 0.25f), CircleShape)
+                .border(OrganizeSizes.ringStroke, Color.White, CircleShape),
+        )
+    }
+}
+
+/** A selected tile shrinks to this (design 2.9). */
+private const val SELECTED_SCALE = 0.84f
