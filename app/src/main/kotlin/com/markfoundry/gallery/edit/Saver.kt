@@ -37,7 +37,10 @@ class SaveFailedException(message: String, cause: Throwable? = null) : Exception
  * - decode pass: one band of about 4 MP, i.e. a 16 MB Bitmap (native) plus a 16 MB IntArray (heap);
  * - render and encode pass: about 1 KB per output column (render band with sharpen halo and window
  *   sums, plus the encoder's 16-row strip), 8 MB at 8160 px wide.
- * So a 50 MP photo peaks at about 16 MB of heap and 16 MB of native memory, never a full-size Bitmap.
+ * - markup: 4 bytes per pixel of one render band for ink coverage (1 MB at 8160 px wide), and text labels
+ *   drawn at output size but capped together at [MarkPlan.LABEL_PIXEL_BUDGET] pixels (8 MB).
+ * So a 50 MP photo peaks at about 16 MB of heap and 16 MB of native memory (plus 9 MB with text), never a
+ * full-size Bitmap.
  * Disk: width x height x 4 bytes of temporary space (200 MB for 50 MP) plus the output, deleted
  * afterwards. HEIC and other formats without a region decoder are decoded whole (4 bytes a pixel once).
  */
@@ -61,7 +64,7 @@ object Saver {
             val job = coroutineContext[Job]
             val (frame, spill) = EditSource.spill(resolver, readUri, item.mime, File(work, "source.px"))
             val (width, height) = spill.use {
-                val plan = Renderer.plan(state, frame, spill.width, spill.height)
+                val plan = Renderer.plan(state, frame, spill.width, spill.height, labels = TextLabels)
                 out.outputStream().buffered(256 * 1024).use { os ->
                     val encoder = JpegEncoder(os, plan.width, plan.height, options.quality)
                     Renderer.renderBands(spill, plan, EXPORT_BAND_ROWS) { px, y0, count ->
