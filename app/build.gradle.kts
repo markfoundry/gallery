@@ -70,6 +70,10 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("androidx.media3:media3-exoplayer:1.11.2")
     implementation("androidx.media3:media3-ui:1.11.2")
+    // People: background face scan (Apache-2.0).
+    implementation("androidx.work:work-runtime-ktx:2.11.2")
+    // People: runs the YuNet and SFace face models on the device (MIT). Models are not bundled, see docs/models.md.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 
     testImplementation("junit:junit:4.13.2")
     // org.json is a stub on the JVM; this real implementation is for tests only and is not shipped.
