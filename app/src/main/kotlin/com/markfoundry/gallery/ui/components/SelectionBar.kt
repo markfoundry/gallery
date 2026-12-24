@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -256,8 +257,8 @@ fun SelectionChrome(
     var menu by remember { mutableStateOf(false) }
     var confirmShare by remember { mutableStateOf<List<MediaItem>?>(null) }
     var details by remember { mutableStateOf<List<MediaItem>?>(null) }
-    // dates4: the items whose date is being changed, by id (a rotation keeps the dialog).
-    var dateEdit by rememberSaveable { mutableStateOf<List<Long>?>(null) }
+    // dates4: the items whose date is being changed, by id (a rotation keeps the dialog, up to a size the bundle takes).
+    var dateEdit by rememberSaveable(stateSaver = DateEditIdsSaver) { mutableStateOf<LongArray?>(null) }
     LaunchedEffect(active) { if (!active) menu = false }
 
     fun share(chosen: List<MediaItem>) = actions.share(chosen, settings.stripLocationOnShare)
@@ -313,7 +314,7 @@ fun SelectionChrome(
                     // dates4: kept by Photos only, never written to the files.
                     MenuAction(DateEditText.MENU, Icons.Outlined.EditCalendar) {
                         menu = false
-                        dateEdit = selection.selected(items).map { it.id }
+                        dateEdit = selection.selected(items).let { chosen -> LongArray(chosen.size) { chosen[it].id } }
                     }
                     if (selection.count == 1) {
                         val one = selection.selected(items).firstOrNull()
@@ -379,6 +380,11 @@ fun SelectionChrome(
 }
 
 private const val NO_APP = "Could not open it. No app on this phone takes this file."
+
+/** The saved-state bundle has a hard size limit: a larger selection's date dialog is not kept across a rotation. */
+private const val MAX_SAVED_DATE_IDS = 10_000
+
+private val DateEditIdsSaver = Saver<LongArray?, LongArray>(save = { ids -> ids?.takeIf { it.size <= MAX_SAVED_DATE_IDS } }, restore = { it })
 
 /** "3 photos, 2 videos. 34.2 MB in total." */
 internal fun selectionDetails(items: List<MediaItem>): String {
