@@ -495,9 +495,12 @@ object SettingsRegistry {
         Page.DELETE_SHARE, true, listOf("confirm", "dialog", "delete", "warning", "ask", "forever", "permanently"),
         { it.confirmPermanentDelete }, { s, v -> s.copy(confirmPermanentDelete = v) },
     )
+    /** What [com.markfoundry.gallery.actions.LocationStrip] does, in words: photos and videos, GPS and place names. */
     val stripLocation = ToggleSetting(
         "stripLocationOnShare", "Remove location when sharing",
-        "Shared copies leave out where the photo was taken. Originals keep it.", Page.DELETE_SHARE, true,
+        "Shared photos and videos leave out GPS and place names; originals keep them. If one cannot be cleaned, " +
+            "you see \"Location kept on 1 item\".",
+        Page.DELETE_SHARE, true,
         listOf("gps", "location", "privacy", "exif", "metadata", "share", "place"),
         { it.stripLocationOnShare }, { s, v -> s.copy(stripLocationOnShare = v) },
     )

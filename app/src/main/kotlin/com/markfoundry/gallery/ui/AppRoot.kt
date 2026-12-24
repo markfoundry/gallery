@@ -226,6 +226,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
     val actions = rememberMediaActions(
         onChanged = vm::refresh,
         onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } },
+        messages = messages,
     )
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route

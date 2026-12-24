@@ -1,0 +1,216 @@
+package com.markfoundry.gallery.actions
+
+import com.markfoundry.gallery.data.MediaItem
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** The bulk changes [ActionEngine] runs. */
+enum class BulkKind { TRASH, RESTORE, FAVORITE, UNFAVORITE, DELETE, SHARE }
+
+/** A long action on screen: [done] of [total], and how to stop it. */
+class ActionProgress(val kind: BulkKind, val done: Int, val total: Int, val cancel: () -> Unit) {
+    val text: String get() = ActionText.progress(kind, done, total)
+}
+
+/** Direct library writes, one item each (MediaStore with media management on the phone, a fake in tests). */
+interface LibraryPort {
+    /** Media management access: writes go straight through; without it every change needs the system dialog. */
+    val canManage: Boolean
+
+    /** False when the system refused (another app's file): that item goes to the system dialog instead. */
+    fun setTrashed(item: MediaItem, trashed: Boolean): Boolean
+    fun setFavorite(item: MediaItem, favorite: Boolean): Boolean
+    fun delete(item: MediaItem): Boolean
+}
+
+/** What the engine asks of the screen. Always called on the main thread. */
+interface ActionUi {
+    /** The system's own confirmation for [items]; its answer must end in [changed]. */
+    fun request(kind: BulkKind, items: List<MediaItem>)
+    fun changed()
+
+    /** Null hides it. Shown for more than [ActionEngine.CHUNK] items at once, or after [ActionEngine.SHOW_AFTER_MS]. */
+    fun progress(progress: ActionProgress?)
+
+    /** The user stopped a bulk change after [done] of [total] items: say so and offer to undo those. */
+    fun stopped(kind: BulkKind, done: List<MediaItem>, total: Int)
+
+    /** The share sheet, once every item is ready. */
+    fun share(prepared: List<Prepared>)
+}
+
+/**
+ * Share, Trash, Restore, favourites and permanent delete for any number of items without freezing the screen
+ * (review P1 #6): the work runs on [io] in chunks of [CHUNK], one bulk action at a time for the whole app, with a
+ * progress line and Cancel (design 5.6). Rules every path keeps:
+ * - [ActionUi.changed] runs exactly once per call: after the direct writes, after the system dialog answers, or after
+ *   a Cancel. `MediaStoreTrasher` (the Vault) waits for it.
+ * - Without media management, or for items the system refused, there is ONE system dialog for all of them.
+ * - Cancel stops between items; what was done stays done and is reported ([ActionUi.stopped]); a cancelled share
+ *   deletes the copies it made and opens nothing.
+ */
+class ActionEngine(
+    private val port: LibraryPort,
+    private val ui: ActionUi,
+    private val scope: CoroutineScope,
+    private val io: CoroutineContext,
+    private val main: CoroutineContext,
+    private val preparer: () -> SharePreparer?,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    fun run(kind: BulkKind, items: List<MediaItem>, stripLocation: Boolean = false): Job? {
+        if (items.isEmpty()) return null
+        return scope.launch {
+            LOCK.withLock {
+                if (kind == BulkKind.SHARE) share(items, stripLocation) else write(kind, items)
+            }
+        }
+    }
+
+    private suspend fun write(kind: BulkKind, items: List<MediaItem>) {
+        val done = ArrayList<MediaItem>(items.size)
+        val refused = ArrayList<MediaItem>()
+        val stopped = try {
+            if (port.canManage) {
+                chunked(kind, items) { item -> if (direct(kind, item)) done += item else refused += item }
+            } else {
+                refused += items
+            }
+            false
+        } catch (e: CancellationException) {
+            true
+        }
+        finish {
+            ui.progress(null)
+            when {
+                stopped -> {
+                    ui.changed()
+                    ui.stopped(kind, done, items.size)
+                }
+                refused.isEmpty() -> ui.changed()
+                else -> ui.request(kind, refused)
+            }
+        }
+    }
+
+    /**
+     * The end of an action, run even after Cancel. `NonCancellable` without a dispatcher change first: switching
+     * dispatchers straight from a cancelled coroutine would throw on the way back and skip the rest.
+     */
+    private suspend fun finish(block: () -> Unit) = withContext(NonCancellable) { withContext(main) { block() } }
+
+    private fun direct(kind: BulkKind, item: MediaItem): Boolean = try {
+        when (kind) {
+            BulkKind.TRASH -> port.setTrashed(item, true)
+            BulkKind.RESTORE -> port.setTrashed(item, false)
+            BulkKind.FAVORITE -> port.setFavorite(item, true)
+            BulkKind.UNFAVORITE -> port.setFavorite(item, false)
+            BulkKind.DELETE -> port.delete(item)
+            BulkKind.SHARE -> true
+        }
+    } catch (_: Exception) {
+        // SecurityException (another app's file) or a row that just went: the system dialog gets it.
+        false
+    }
+
+    private suspend fun share(items: List<MediaItem>, strip: Boolean) {
+        val prep = preparer()
+        val prepared = ArrayList<Prepared>(items.size)
+        try {
+            if (prep == null || !strip) {
+                items.mapTo(prepared) { Prepared(it, null, ShareLocation.UNTOUCHED) }
+            } else {
+                withContext(io) { prep.cleanOld(now()) }
+                chunked(BulkKind.SHARE, items) { prepared += prep.prepare(it, strip) }
+            }
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) {
+                withContext(io) { prepared.forEach { it.copy?.delete() } }
+                withContext(main) { ui.progress(null) }
+            }
+            return
+        }
+        finish {
+            ui.progress(null)
+            ui.share(prepared)
+        }
+    }
+
+    /** Runs [each] on [io] for every item, checking for Cancel between items and showing progress per chunk. */
+    private suspend fun chunked(kind: BulkKind, items: List<MediaItem>, each: (MediaItem) -> Unit) {
+        val job = currentJob()
+        val cancel = { job.cancel() }
+        val done = AtomicInteger(0)
+        val shown = AtomicBoolean(items.size > CHUNK)
+        suspend fun show() = withContext(main) { ui.progress(ActionProgress(kind, done.get(), items.size, cancel)) }
+        if (shown.get()) show()
+        // Fewer items but slow (a large video copy): the progress appears after a moment.
+        val late = if (shown.get()) null else scope.launch(main) {
+            delay(SHOW_AFTER_MS)
+            shown.set(true)
+            ui.progress(ActionProgress(kind, done.get(), items.size, cancel))
+        }
+        try {
+            withContext(io) {
+                for (chunk in items.chunked(CHUNK)) {
+                    for (item in chunk) {
+                        ensureActive()
+                        each(item)
+                        done.incrementAndGet()
+                    }
+                    if (shown.get()) show()
+                }
+            }
+        } finally {
+            late?.cancel()
+        }
+    }
+
+    private suspend fun currentJob(): Job = kotlin.coroutines.coroutineContext[Job]!!
+
+    companion object {
+        /** Design 5.6: actions on more than 50 items show progress with Cancel. */
+        const val CHUNK = 50
+
+        /** Design 5.46: work longer than 400 ms shows progress. */
+        const val SHOW_AFTER_MS = 400L
+
+        /** One bulk action at a time for the whole app (two screens' MediaActions included). */
+        private val LOCK = Mutex()
+    }
+}
+
+/** Copy for bulk actions (design 5.6 and 5.46). */
+object ActionText {
+    private fun items(n: Int) = if (n == 1) "1 item" else "$n items"
+
+    fun progress(kind: BulkKind, done: Int, total: Int): String = when (kind) {
+        BulkKind.TRASH -> "Moving $done of $total to Trash"
+        BulkKind.RESTORE -> "Restoring $done of $total"
+        BulkKind.FAVORITE -> "Adding $done of $total to Favorites"
+        BulkKind.UNFAVORITE -> "Removing $done of $total from Favorites"
+        BulkKind.DELETE -> "Deleting $done of $total"
+        BulkKind.SHARE -> "Preparing $done of $total to share"
+    }
+
+    /** After Cancel: what was done, so the user knows where it stopped. Null for a share (nothing was sent). */
+    fun stopped(kind: BulkKind, done: Int, total: Int): String? = when (kind) {
+        BulkKind.TRASH -> "Moved $done of ${items(total)} to Trash"
+        BulkKind.RESTORE -> "Restored $done of ${items(total)}"
+        BulkKind.FAVORITE -> "Added $done of ${items(total)} to Favorites"
+        BulkKind.UNFAVORITE -> "Removed $done of ${items(total)} from Favorites"
+        BulkKind.DELETE -> "Deleted $done of ${items(total)}"
+        BulkKind.SHARE -> null
+    }
+}

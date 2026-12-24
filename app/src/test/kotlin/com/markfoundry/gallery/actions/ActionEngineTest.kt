@@ -1,0 +1,258 @@
+package com.markfoundry.gallery.actions
+
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.testItem
+import java.io.File
+import java.nio.file.Files
+import java.util.Collections
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Review P1 #6 and #14: share and trash off the main thread, in chunks, with progress and Cancel, and no lost callback. */
+class ActionEngineTest {
+    private val dir = Files.createTempDirectory("actions").toFile()
+
+    @After
+    fun cleanUp() {
+        dir.deleteRecursively()
+    }
+
+    private class FakeLibrary(override val canManage: Boolean = true, val refuse: Set<Long> = emptySet()) : LibraryPort {
+        val trashed: MutableList<Long> = Collections.synchronizedList(ArrayList())
+        val threads: MutableSet<String> = Collections.synchronizedSet(HashSet())
+        var onEach: (Int) -> Unit = {}
+
+        override fun setTrashed(item: MediaItem, trashed: Boolean): Boolean {
+            threads += Thread.currentThread().name
+            onEach(this.trashed.size)
+            if (item.id in refuse) return false
+            if (trashed) this.trashed += item.id else this.trashed -= item.id
+            return true
+        }
+
+        override fun setFavorite(item: MediaItem, favorite: Boolean) = item.id !in refuse
+        override fun delete(item: MediaItem) = item.id !in refuse
+    }
+
+    private class FakeScreen : ActionUi {
+        val requests = ArrayList<Pair<BulkKind, List<Long>>>()
+        var changed = 0
+        val progress = ArrayList<ActionProgress?>()
+        var stopped: Triple<BulkKind, List<Long>, Int>? = null
+        var shared: List<Prepared>? = null
+
+        override fun request(kind: BulkKind, items: List<MediaItem>) {
+            requests += kind to items.map { it.id }
+        }
+
+        override fun changed() {
+            changed++
+        }
+
+        override fun progress(progress: ActionProgress?) {
+            this.progress += progress
+        }
+
+        override fun stopped(kind: BulkKind, done: List<MediaItem>, total: Int) {
+            stopped = Triple(kind, done.map { it.id }, total)
+        }
+
+        override fun share(prepared: List<Prepared>) {
+            shared = prepared
+        }
+    }
+
+    private fun items(n: Int) = (1..n).map { testItem(it.toLong()) }
+
+    private fun engine(library: LibraryPort, screen: ActionUi, scope: CoroutineScope, share: SharePort? = null) = ActionEngine(
+        port = library,
+        ui = screen,
+        scope = scope,
+        io = Dispatchers.IO,
+        main = Dispatchers.Unconfined,
+        preparer = { share?.let { SharePreparer(it, File(dir, "share")) } },
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    @Test
+    fun aBigTrashRunsOffTheCallingThreadInChunksAndSaysChangedOnce() = runBlocking {
+        val library = FakeLibrary()
+        val screen = FakeScreen()
+        val caller = Thread.currentThread().name
+        engine(library, screen, scope).run(BulkKind.TRASH, items(120))!!.join()
+        assertEquals(120, library.trashed.size)
+        assertFalse(library.threads.contains(caller))
+        assertEquals(1, screen.changed)
+        assertTrue(screen.requests.isEmpty())
+        // More than 50 items: the progress shows at once, moves per chunk of 50 and goes away at the end.
+        val counts = screen.progress.map { it?.done }
+        assertEquals(listOf(0, 50, 100, 120, null), counts)
+        assertEquals("Moving 50 of 120 to Trash", screen.progress[1]!!.text)
+    }
+
+    @Test
+    fun fewItemsShowNoProgressAndStillSayChangedOnce() = runBlocking {
+        val screen = FakeScreen()
+        engine(FakeLibrary(), screen, scope).run(BulkKind.TRASH, items(3))!!.join()
+        assertEquals(listOf<ActionProgress?>(null), screen.progress)
+        assertEquals(1, screen.changed)
+    }
+
+    @Test
+    fun itemsTheSystemRefusesGoToOneDialog() = runBlocking {
+        val screen = FakeScreen()
+        engine(FakeLibrary(refuse = setOf(3L, 77L)), screen, scope).run(BulkKind.TRASH, items(120))!!.join()
+        assertEquals(listOf(BulkKind.TRASH to listOf(3L, 77L)), screen.requests)
+        // The dialog's answer calls changed(); the engine does not call it a second time.
+        assertEquals(0, screen.changed)
+    }
+
+    @Test
+    fun withoutMediaManagementEverythingGoesToOneDialogAndNothingIsWrittenFirst() = runBlocking {
+        val library = FakeLibrary(canManage = false)
+        val screen = FakeScreen()
+        engine(library, screen, scope).run(BulkKind.TRASH, items(500))!!.join()
+        assertTrue(library.trashed.isEmpty())
+        assertEquals(1, screen.requests.size)
+        assertEquals(500, screen.requests[0].second.size)
+    }
+
+    @Test
+    fun cancelStopsBetweenItemsKeepsWhatWasDoneAndReportsIt() = runBlocking {
+        val library = FakeLibrary()
+        val screen = FakeScreen()
+        library.onEach = { done -> if (done == 70) screen.progress.last { it != null }!!.cancel() }
+        engine(library, screen, scope).run(BulkKind.TRASH, items(120))!!.join()
+        val (kind, done, total) = screen.stopped!!
+        assertEquals(BulkKind.TRASH, kind)
+        assertEquals(120, total)
+        assertEquals(library.trashed.toList(), done)
+        assertTrue(done.size in 70..71)
+        assertEquals(1, screen.changed)
+        assertTrue(screen.requests.isEmpty())
+        assertNull(screen.progress.last())
+        assertEquals("Moved 70 of 120 items to Trash", ActionText.stopped(BulkKind.TRASH, 70, 120))
+    }
+
+    @Test
+    fun nothingToDoIsANoOp() {
+        val screen = FakeScreen()
+        assertNull(engine(FakeLibrary(), screen, scope).run(BulkKind.TRASH, emptyList()))
+        assertEquals(0, screen.changed)
+    }
+
+    /** Bytes per item id, read as the share would. */
+    private class FakeShare(val files: Map<Long, ByteArray>, override val canReadLocation: Boolean = true, val free: Long = Long.MAX_VALUE) : SharePort {
+        var onOpen: (Long) -> Unit = {}
+        override fun open(item: MediaItem): OpenSource? {
+            onOpen(item.id)
+            val bytes = files[item.id] ?: return null
+            val a = ArraySource(bytes)
+            return object : OpenSource, ByteSource by a {
+                override fun close() {}
+            }
+        }
+
+        override fun copy(item: MediaItem, to: File): Boolean {
+            to.writeBytes(files[item.id] ?: return false)
+            return true
+        }
+
+        override fun freeBytes() = free
+    }
+
+    @Test
+    fun shareStripsWhatItCanAndSaysWhatItCouldNot() = runBlocking {
+        val gps = MetadataFixtures.jpeg()
+        val files = mapOf(1L to gps, 2L to MetadataFixtures.png(exif = null, xmp = MetadataFixtures.XMP_PLAIN), 3L to MetadataFixtures.gif(MetadataFixtures.XMP_WITH_GPS))
+        val screen = FakeScreen()
+        engine(FakeLibrary(), screen, scope, FakeShare(files)).run(BulkKind.SHARE, items(3), stripLocation = true)!!.join()
+        val shared = screen.shared!!
+        assertEquals(listOf(ShareLocation.REMOVED, ShareLocation.NONE, ShareLocation.KEPT), shared.map { it.location })
+        val copy = shared[0].copy!!
+        assertEquals(gps.size.toLong(), copy.length())
+        assertEquals(StripPlan.Clean, FileSource(copy).use { LocationStrip.plan(it) })
+        // Only the photo with a location was copied; the others go out as they are.
+        assertNull(shared[1].copy)
+        assertNull(shared[2].copy)
+        assertEquals("Location kept on 1 item", ShareText.note(shared))
+        assertEquals(0, screen.changed)
+    }
+
+    @Test
+    fun withRemoveLocationOffNothingIsReadOrCopied() = runBlocking {
+        val share = FakeShare(mapOf(1L to MetadataFixtures.jpeg()))
+        var opened = 0
+        share.onOpen = { opened++ }
+        val screen = FakeScreen()
+        engine(FakeLibrary(), screen, scope, share).run(BulkKind.SHARE, items(1), stripLocation = false)!!.join()
+        assertEquals(0, opened)
+        assertEquals(listOf(ShareLocation.UNTOUCHED), screen.shared!!.map { it.location })
+        assertNull(ShareText.note(screen.shared!!))
+    }
+
+    @Test
+    fun aCancelledShareDeletesItsCopiesAndOpensNothing() = runBlocking {
+        val files = (1L..60L).associateWith { MetadataFixtures.jpeg() }
+        val share = FakeShare(files)
+        val screen = FakeScreen()
+        share.onOpen = { id -> if (id == 55L) screen.progress.last { it != null }!!.cancel() }
+        engine(FakeLibrary(), screen, scope, share).run(BulkKind.SHARE, items(60), stripLocation = true)!!.join()
+        assertNull(screen.shared)
+        assertTrue(File(dir, "share").listFiles().orEmpty().isEmpty())
+        assertNull(screen.progress.last())
+    }
+
+    @Test
+    fun withoutLocationPermissionEveryStripShareIsACopyOfTheRedactedBytes() {
+        val clean = MetadataFixtures.png(exif = null, xmp = MetadataFixtures.XMP_PLAIN)
+        val prep = SharePreparer(FakeShare(mapOf(1L to clean), canReadLocation = false), File(dir, "share"))
+        val p = prep.prepare(testItem(1), strip = true)
+        assertEquals(ShareLocation.REMOVED, p.location)
+        assertTrue(p.copy!!.readBytes().contentEquals(clean))
+    }
+
+    @Test
+    fun noRoomForACopyOrAPlatformThatStillSeesALocationMeansKept() {
+        val noRoom = SharePreparer(FakeShare(mapOf(1L to MetadataFixtures.jpeg()), free = 10), File(dir, "share"))
+        assertEquals(ShareLocation.KEPT, noRoom.prepare(testItem(1, sizeBytes = 5_000), strip = true).location)
+
+        val doubter = object : SharePort by FakeShare(mapOf(1L to MetadataFixtures.jpeg())) {
+            override fun platformSaysNoLocation(item: MediaItem, copy: File) = false
+        }
+        val p = SharePreparer(doubter, File(dir, "share")).prepare(testItem(1), strip = true)
+        assertEquals(ShareLocation.KEPT, p.location)
+        assertTrue(File(dir, "share").listFiles().orEmpty().isEmpty())
+        // An unreadable item is kept, not dropped from the share.
+        assertEquals(ShareLocation.KEPT, SharePreparer(FakeShare(emptyMap()), File(dir, "share")).prepare(testItem(9), strip = true).location)
+    }
+
+    @Test
+    fun oldShareCopiesAreCleanedAfterADay() {
+        val share = File(dir, "share").apply { mkdirs() }
+        val old = File(share, "old.jpg").apply { writeText("x"); setLastModified(1_000) }
+        val fresh = File(share, "new.jpg").apply { writeText("x"); setLastModified(SharePreparer.DAY_MS + 500) }
+        SharePreparer(FakeShare(emptyMap()), share).cleanOld(nowMs = SharePreparer.DAY_MS + 2_000)
+        assertFalse(old.exists())
+        assertTrue(fresh.exists())
+    }
+
+    @Test
+    fun shareNotesAreOneLineInTheDesignsWords() {
+        fun p(id: Long, loc: ShareLocation, video: Boolean = false) = Prepared(testItem(id, isVideo = video), null, loc)
+        assertEquals("Location removed from 2 photos", ShareText.note(listOf(p(1, ShareLocation.REMOVED), p(2, ShareLocation.REMOVED), p(3, ShareLocation.NONE))))
+        assertEquals("Location removed from 1 photo", ShareText.note(listOf(p(1, ShareLocation.REMOVED))))
+        assertEquals("Location removed from 2 items", ShareText.note(listOf(p(1, ShareLocation.REMOVED), p(2, ShareLocation.REMOVED, video = true))))
+        assertEquals("Location kept on 2 items", ShareText.note(listOf(p(1, ShareLocation.KEPT), p(2, ShareLocation.KEPT), p(3, ShareLocation.REMOVED))))
+        assertNull(ShareText.note(listOf(p(1, ShareLocation.NONE))))
+    }
+}
