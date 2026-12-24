@@ -226,7 +226,8 @@ private fun PreviewHeader(tokens: LookTokens, first: MediaItem?) {
 /** The Dot header in a preview: the signal dot today, the dot date, the count and the dotted rule (DESIGN-DOT 5). */
 @Composable
 private fun DotPreviewHeader(day: LocalDate, today: Boolean) {
-    Row(Modifier.fillMaxWidth().padding(top = Spacing.s, bottom = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
+    // The grid edge is 0 under Dot, but the header keeps its 16 dp sides (as in the grid).
+    Row(Modifier.fillMaxWidth().padding(start = Spacing.m, end = Spacing.m, top = Spacing.s, bottom = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
         DotHeaderContent(HeaderText(day.format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())).uppercase(), "$PREVIEW_ITEMS", now = today))
     }
 }

@@ -692,6 +692,7 @@ private fun ViewerContent(
                     if (item.favorite) "Remove from favourites" else "Add to favourites",
                     if (item.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     { actions.setFavorite(listOf(item), !item.favorite) },
+                    signal = item.favorite,
                 ),
                 ToolbarAction("Edit", Icons.Outlined.Tune, {
                     if (onEdit != null) onEdit(item) else if (!ViewerIntents.edit(context, item)) say("No app on this phone can edit this")

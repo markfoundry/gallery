@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.ui.theme.DotPalette
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
@@ -53,6 +54,8 @@ data class ToolbarAction(
     val onClick: () -> Unit,
     val enabled: Boolean = true,
     val destructive: Boolean = false,
+    /** Dot only: draw the icon in the signal red (a favourite that is on, DESIGN-DOT 5). */
+    val signal: Boolean = false,
 )
 
 /** The actions shown as icon buttons and the ones that go in the overflow menu. */
@@ -119,8 +122,9 @@ fun ViewerToolbar(actions: List<ToolbarAction>, onBlack: Boolean, modifier: Modi
         dot -> DotViewerHairline
         else -> ViewerPillHairline
     }
+    val signal = if (onBlack) Color(DotPalette.SIGNAL_DARK) else MaterialTheme.colorScheme.error
     GalleryFloatingToolbar(colors, modifier, border = !onBlack, hairline = hairline) {
-        for (a in split.visible) ToolbarIconButton(a, colors.toolbarContentColor)
+        for (a in split.visible) ToolbarIconButton(a, if (dot && a.signal) signal else colors.toolbarContentColor)
         if (split.overflow.isNotEmpty()) OverflowButton(split.overflow, colors.toolbarContentColor)
     }
 }
