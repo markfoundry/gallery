@@ -188,6 +188,9 @@ object SettingsRegistry {
     /** Why a colour setting is greyed out while the Dot style is on (DESIGN-DOT 2.3). */
     const val NOT_USED_BY_DOT = "Not used by the Dot style."
 
+    /** Under the Colour group while Dot is on (DESIGN-DOT 5, "Settings"). */
+    const val DOT_COLOURS_KEPT = "Your accent and wallpaper choices are kept and return when you pick another look."
+
     /**
      * Settings the Dot style overrides (DESIGN-DOT 2.3): kept, and shown disabled with the reason. A row [next] hides
      * (no wallpaper colours before Android 12) stays hidden; everything else reads [NOT_USED_BY_DOT] while Dot is on.

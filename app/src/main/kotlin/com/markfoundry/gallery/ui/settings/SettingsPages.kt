@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.settings.UiStyle
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.data.MediaItem
@@ -133,6 +135,7 @@ private sealed interface PageItem {
         override val key: String get() = entry.key
     }
     data class Bottom(override val key: String) : PageItem
+    data class Note(override val key: String, val text: String) : PageItem
 }
 
 private fun pageItems(page: Page, ctx: PageContext): List<PageItem> = buildList {
@@ -143,6 +146,9 @@ private fun pageItems(page: Page, ctx: PageContext): List<PageItem> = buildList 
         if (gi > 0 || page == Page.LOOK) add(PageItem.Gap("gap-$id"))
         shown.group.label?.let { add(PageItem.Label("label-$id", it)) }
         shown.entries.forEachIndexed { i, e -> add(PageItem.Row(e, i, shown.entries.size)) }
+        if (ctx.settings.uiStyle == UiStyle.DOT && SettingsRegistry.accent.key in shown.group.keys) {
+            add(PageItem.Note("note-$id", SettingsRegistry.DOT_COLOURS_KEPT))
+        }
     }
     if (page == Page.LOOK) add(PageItem.Bottom("look-footer"))
 }
@@ -173,6 +179,12 @@ fun SettingsPageList(page: Page, ctx: PageContext, state: LazyListState, modifie
                     is PageItem.Gap -> Spacer(Modifier.height(Spacing.groupGap - Spacing.groupItemGap * 2))
                     is PageItem.Label -> GroupLabel(item.text)
                     is PageItem.Row -> EntryRow(item.entry, segmentShape(item.index, item.count), ctx)
+                    is PageItem.Note -> Text(
+                        item.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = Spacing.xs, top = Spacing.xs, end = Spacing.xs),
+                    )
                     is PageItem.Bottom -> LookFooter(ctx.settings, ctx.advanced, onAdvanced = { ctx.actions.setAdvanced(true) }, onApply = ctx.actions.applyLook)
                 }
             }

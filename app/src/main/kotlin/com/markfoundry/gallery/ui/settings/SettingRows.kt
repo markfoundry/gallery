@@ -93,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.settings.SettingsRegistry
 import com.markfoundry.gallery.settings.Availability
 import com.markfoundry.gallery.settings.ChoiceSetting
 import com.markfoundry.gallery.settings.IntSetting
@@ -410,8 +411,12 @@ fun ChoiceRow(
     val selected = setting.selectedIndex(s)
     var menu by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
+    val haptics = LocalHaptics.current
     fun pick(i: Int) {
-        if (i != selected) env.onChange(SettingsIndex.change(anyOf(setting), setting.options[i].value))
+        if (i == selected) return
+        // The Style segment is confirmed by touch (DESIGN-DOT 6).
+        if (setting === SettingsRegistry.uiStyle) haptics.perform(HapticFeedbackType.Confirm)
+        env.onChange(SettingsIndex.change(anyOf(setting), setting.options[i].value))
     }
     Box {
         if (setting.menu) {

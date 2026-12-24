@@ -60,6 +60,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.markfoundry.gallery.ui.components.dot.DotDivider
+import com.markfoundry.gallery.ui.components.dot.DotText
+import com.markfoundry.gallery.ui.components.dot.DotType
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.HeaderText
 import com.markfoundry.gallery.ui.components.dot.DotHeaderContent
@@ -228,6 +231,20 @@ private fun DotPreviewHeader(day: LocalDate, today: Boolean) {
     }
 }
 
+/** The Dot Look card's header: the day in the smallest dot type, white on black, and a dotted rule to the end. */
+@Composable
+private fun DotCardHeader(first: MediaItem?) {
+    val zone = ZoneId.systemDefault()
+    val day = first?.takenMs?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: LocalDate.now(zone)
+    // Decoration: the card itself says "Dot, 5 of 5".
+    Row(Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        DotText(day.dayOfMonth.toString(), DotType.min, color = Color.White)
+        DotDivider(Modifier.weight(1f), color = Color.White.copy(alpha = DOT_CARD_RULE_ALPHA))
+    }
+}
+
+private const val DOT_CARD_RULE_ALPHA = 0.5f
+
 /**
  * The App look card on the home screen (design 5.38): four live previews at each Look's tokens, the current one
  * ringed; a tap applies at once. The title row opens the App look page.
@@ -274,16 +291,25 @@ fun HomeLookCard(s: AppSettings, items: List<MediaItem>, onApply: (Look) -> Unit
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     val shape = RoundedCornerShape(Corners.well)
+                    // The Dot card is always black, with a dot date and a dotted rule above its tiles (DESIGN-DOT 5).
+                    val dotCard = preset.look == Look.DOT
                     Box(
                         Modifier
                             .fillMaxWidth()
                             .height(SettingsDimens.lookPreviewHeight)
                             .clip(shape)
-                            .background(c.surface)
+                            .background(if (dotCard) Color.Black else c.surface)
                             .border(ring.coerceAtLeast(1.dp), ringColour, shape)
                             .padding(Spacing.xs),
                     ) {
-                        LookPreviewTiles(tokens, items, scale = 0.35f, count = PREVIEW_ITEMS * 3)
+                        if (dotCard) {
+                            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                DotCardHeader(items.firstOrNull())
+                                LookPreviewTiles(tokens, items, Modifier.weight(1f), scale = 0.35f, count = PREVIEW_ITEMS * 3)
+                            }
+                        } else {
+                            LookPreviewTiles(tokens, items, scale = 0.35f, count = PREVIEW_ITEMS * 3)
+                        }
                     }
                     val label by animateColorAsState(if (selected) c.onSurface else c.onSurfaceVariant, motion.effects(), label = "label")
                     Text(
