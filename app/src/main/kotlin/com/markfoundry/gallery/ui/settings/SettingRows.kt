@@ -324,7 +324,7 @@ class RowEnv(
 
 /** Long press on any setting row: "Reset to default" (design 5.38). */
 @Composable
-private fun ResetMenu(expanded: Boolean, changed: Boolean, onDismiss: () -> Unit, onReset: () -> Unit) {
+internal fun ResetMenu(expanded: Boolean, changed: Boolean, onDismiss: () -> Unit, onReset: () -> Unit) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
         DropdownMenuItem(
             text = { Text(if (changed) "Reset to default" else "Already the default") },

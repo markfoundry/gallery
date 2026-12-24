@@ -191,7 +191,10 @@ fun EntryRow(entry: Entry, shape: Shape, ctx: PageContext) {
             r.sortDescending -> ToggleRow(entry, s, ctx.rowEnv(entry), shape, title = SettingsIndex.descendingTitle(s.sortKey), supporting = null)
             else -> ToggleRow(entry, s, ctx.rowEnv(entry), shape)
         }
-        is ChoiceSetting<*> -> ChoiceRow(entry, s, ctx.rowEnv(entry), shape)
+        is ChoiceSetting<*> -> when (entry) {
+            r.gridDirection -> DirectionRow(r.gridDirection, s, ctx.rowEnv(entry), shape)
+            else -> ChoiceRow(entry, s, ctx.rowEnv(entry), shape)
+        }
         is IntSetting -> when {
             entry.style == IntStyle.ACCENT -> AccentRow(entry, s, ctx.rowEnv(entry), shape)
             entry.style == IntStyle.STEPPER -> StepperRow(entry, s, ctx.rowEnv(entry), shape)
