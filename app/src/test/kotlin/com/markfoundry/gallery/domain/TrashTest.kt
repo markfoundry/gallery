@@ -54,4 +54,38 @@ class TrashTest {
         assertEquals("0 items", SizeFormat.items(0))
         assertEquals("24 items", SizeFormat.items(24))
     }
+
+    @Test
+    fun groupingSeparatorsInCounts() {
+        assertEquals("9,412 items", SizeFormat.items(9412, Locale.US))
+        assertEquals("1,904", SizeFormat.count(1904, Locale.US))
+    }
+
+    @Test
+    fun theLastThreeDaysAreUrgent() {
+        assertEquals(false, Trash.urgent(4))
+        assertEquals(true, Trash.urgent(3))
+        assertEquals(true, Trash.urgent(0))
+        assertEquals(false, Trash.urgent(null))
+    }
+
+    @Test
+    fun tileDescriptionsSayWhenItWasDeletedAndWhatIsLeft() {
+        val zone = java.time.ZoneOffset.UTC
+        // Trashed on 21 Dec 2026 00:00 UTC: it expires 30 days later.
+        val deleted = java.time.LocalDate.of(2026, 12, 21).atStartOfDay(zone).toEpochSecond()
+        val expires = deleted + Trash.RETENTION_DAYS * day
+        val nowMs = (deleted + 3 * day) * 1000
+        assertEquals("Photo, deleted 21 December, 27 days left", Trash.describe(item(1, expiresSec = expires), nowMs, zone, Locale.UK))
+        assertEquals("Video, deleted 21 December, 1 day left", Trash.describe(item(2, video = true, expiresSec = expires), (expires - 60) * 1000, zone, Locale.UK))
+        assertEquals("Photo", Trash.describe(item(3), nowMs, zone, Locale.UK))
+    }
+
+    @Test
+    fun dialogAndSnackbarCopy() {
+        assertEquals("Delete 12 items permanently?", Trash.deleteTitle(12, Locale.US))
+        assertEquals("Delete 1 item permanently?", Trash.deleteTitle(1, Locale.US))
+        assertEquals("Restored 3 items", Trash.restoredMessage(3, Locale.US))
+        assertEquals("Deleted 1,200 items permanently", Trash.deletedMessage(1200, Locale.US))
+    }
 }

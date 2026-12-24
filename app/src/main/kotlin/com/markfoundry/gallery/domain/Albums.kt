@@ -31,6 +31,35 @@ enum class CollectionKind(val title: String) {
 /** A smart collection's tile on the Albums tab. [cover] is null when it is empty, and always for Trash. */
 data class CollectionSummary(val kind: CollectionKind, val count: Int, val cover: MediaItem?)
 
+/** One card of the Library's Collections row (design 5.16), in row order. */
+sealed interface RowCard {
+    val key: String
+
+    /** Memories (built by another area): the newest photo stands in as the cover. */
+    data class Memories(val cover: MediaItem) : RowCard {
+        override val key: String get() = "memories"
+    }
+
+    data class Collection(val summary: CollectionSummary) : RowCard {
+        override val key: String get() = "c:${summary.kind.name}"
+    }
+
+    /** An album the user added to the row ("Show in Collections row"). */
+    data class PinnedAlbum(val album: Album) : RowCard {
+        override val key: String get() = "a:${album.key}"
+    }
+}
+
+/** The chips under a collection's top bar (design 5.19). Single choice; ALL first. */
+enum class CollectionChip(val label: String) {
+    ALL("All"),
+    PHOTOS("Photos"),
+    VIDEOS("Videos"),
+    LONGER_THAN_A_MINUTE("Longer than 1 min"),
+    THIS_MONTH("This month"),
+    OLDER_THAN_A_YEAR("Older than a year"),
+}
+
 /** The Albums tab's folders after pins, hiding and sorting. */
 data class ArrangedAlbums(val pinned: List<Album>, val others: List<Album>, val hidden: List<Album>) {
     val visible: List<Album> get() = pinned + others
@@ -115,6 +144,61 @@ object Albums {
         )
     }
 
+    /** The library without the items of hidden albums (design 5.18: hidden albums leave the timeline and search). */
+    fun visibleItems(items: List<MediaItem>, hidden: Set<String>): List<MediaItem> =
+        if (hidden.isEmpty()) items else items.filter { keyOf(it) !in hidden }
+
+    /**
+     * The Collections row: Memories (when there is a photo to show), Favorites (always, even empty), then Videos,
+     * Screenshots and Recently added when they have items, then the albums added to the row in the order they were
+     * added. Trash is a tool card, not part of the row.
+     */
+    fun row(summaries: List<CollectionSummary>, rowAlbums: List<Album>, newest: MediaItem?): List<RowCard> = buildList {
+        if (newest != null) add(RowCard.Memories(newest))
+        for (s in summaries) {
+            if (s.kind == CollectionKind.TRASH) continue
+            if (s.kind == CollectionKind.FAVORITES || s.count > 0) add(RowCard.Collection(s))
+        }
+        rowAlbums.forEach { add(RowCard.PinnedAlbum(it)) }
+    }
+
+    /** The albums of [prefs]' Collections row that still exist and are not hidden, in the order they were added. */
+    fun rowAlbums(albums: List<Album>, prefs: AlbumPrefs): List<Album> {
+        val byKey = albums.associateBy { it.key }
+        return prefs.inRow.mapNotNull { key -> byKey[key]?.takeIf { key !in prefs.hidden } }
+    }
+
+    /** Chips a collection offers. "Slow motion" is left out: nothing in the index marks it. */
+    fun chips(kind: CollectionKind): List<CollectionChip> = when (kind) {
+        CollectionKind.FAVORITES -> listOf(CollectionChip.ALL, CollectionChip.PHOTOS, CollectionChip.VIDEOS)
+        CollectionKind.VIDEOS -> listOf(CollectionChip.ALL, CollectionChip.LONGER_THAN_A_MINUTE)
+        CollectionKind.SCREENSHOTS -> listOf(CollectionChip.ALL, CollectionChip.THIS_MONTH, CollectionChip.OLDER_THAN_A_YEAR)
+        CollectionKind.RECENT, CollectionKind.TRASH -> emptyList()
+    }
+
+    /** [items] narrowed by [chip]; dates are local to [zone]. Undated items are never "this month" or "older". */
+    fun applyChip(chip: CollectionChip, items: List<MediaItem>, nowMs: Long = System.currentTimeMillis(), zone: ZoneId = ZoneId.systemDefault()): List<MediaItem> {
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        val monthStart = today.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val yearAgo = today.minusYears(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return when (chip) {
+            CollectionChip.ALL -> items
+            CollectionChip.PHOTOS -> items.filter { !it.isVideo }
+            CollectionChip.VIDEOS -> items.filter { it.isVideo }
+            CollectionChip.LONGER_THAN_A_MINUTE -> items.filter { it.isVideo && it.durationMs > 60_000 }
+            CollectionChip.THIS_MONTH -> items.filter { it.takenMs >= monthStart }
+            CollectionChip.OLDER_THAN_A_YEAR -> items.filter { it.takenMs in 1 until yearAgo }
+        }
+    }
+
+    /** "9,412 items, DCIM/Camera": the album detail subtitle. */
+    fun detailLine(album: Album, locale: Locale = Locale.getDefault()): String =
+        listOf(SizeFormat.items(album.count, locale), album.path.trimEnd('/')).filter { it.isNotEmpty() }.joinToString(", ")
+
+    /** "Album, Camera, 9,412 items, pinned": what TalkBack reads for an album cover. */
+    fun describe(name: String, count: Int, pinned: Boolean, locale: Locale = Locale.getDefault()): String =
+        listOfNotNull("Album", name, SizeFormat.items(count, locale), if (pinned) "pinned" else null).joinToString(", ")
+
     /** Pinned folders first (in pin order), then the rest sorted by [AlbumPrefs.sort]; hidden ones aside. */
     fun arrange(albums: List<Album>, prefs: AlbumPrefs): ArrangedAlbums {
         val byKey = albums.associateBy { it.key }
@@ -154,5 +238,23 @@ object Albums {
         if (a.year == b.year && a.month == b.month) return a.format(DateTimeFormatter.ofPattern("MMMM yyyy", locale))
         val short = DateTimeFormatter.ofPattern("MMM yyyy", locale)
         return "${a.format(short)} – ${b.format(short)}"
+    }
+}
+
+/** The status lines of the Library's tool cards (design 5.16). Null when the app cannot know it yet: no line then. */
+object ToolStatus {
+    fun trash(count: Int, locale: Locale = Locale.getDefault()): String = if (count == 0) "Empty" else SizeFormat.items(count, locale)
+
+    /** Never the item count: a locked vault does not say what it holds. */
+    fun vault(setUp: Boolean?): String? = when (setUp) {
+        null -> null
+        true -> "Locked"
+        false -> "Not set up"
+    }
+
+    /** "Off" until People is turned on; the count and scan progress come from People itself. */
+    fun people(enabled: Boolean?, given: String? = null): String? = when (enabled) {
+        false -> "Off"
+        else -> given
     }
 }

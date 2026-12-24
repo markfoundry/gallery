@@ -1,39 +1,48 @@
 package com.markfoundry.gallery.ui.search
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,274 +50,371 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.MediaActions
+import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.domain.Albums
-import com.markfoundry.gallery.domain.DatePreset
-import com.markfoundry.gallery.domain.MediaKind
+import com.markfoundry.gallery.domain.FolderRef
 import com.markfoundry.gallery.domain.QueryParser
 import com.markfoundry.gallery.domain.Search
 import com.markfoundry.gallery.domain.SearchFilters
 import com.markfoundry.gallery.domain.SearchHistory
 import com.markfoundry.gallery.domain.SearchIndex
 import com.markfoundry.gallery.domain.SearchOrder
-import com.markfoundry.gallery.domain.Term
+import com.markfoundry.gallery.domain.SearchPrefs
+import com.markfoundry.gallery.domain.Suggestion
+import com.markfoundry.gallery.domain.Suggestions
 import com.markfoundry.gallery.settings.AppSettings
-import com.markfoundry.gallery.ui.albums.EmptyState
-import com.markfoundry.gallery.ui.components.MediaGrid
-import com.markfoundry.gallery.ui.components.SelectionBar
-import com.markfoundry.gallery.ui.components.SelectionState
+import com.markfoundry.gallery.ui.Route
+import com.markfoundry.gallery.ui.albums.OrganizeSizes
+import com.markfoundry.gallery.ui.albums.SelectionActionsHost
+import com.markfoundry.gallery.ui.albums.SelectionTopBar
+import com.markfoundry.gallery.ui.albums.aboveBar
+import com.markfoundry.gallery.ui.albums.fadeThrough
+import com.markfoundry.gallery.ui.albums.rememberPeopleOn
+import com.markfoundry.gallery.ui.components.OnTabReselected
 import com.markfoundry.gallery.ui.components.SettingsButton
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
+import com.markfoundry.gallery.ui.components.rememberTrashUndo
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
-import java.time.ZoneId
+import java.io.File
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Typing pauses this long before a search runs; chips apply at once. */
-private const val DEBOUNCE_MS = 180L
-
-private val FiltersSaver = listSaver<SearchFilters, String>(
-    save = { listOf(it.kinds.joinToString(",") { k -> k.name }, it.date?.name.orEmpty(), it.folder.orEmpty()) },
-    restore = { saved ->
-        SearchFilters(
-            kinds = saved[0].split(',').mapNotNull { n -> MediaKind.entries.firstOrNull { it.name == n } }.toSet(),
-            date = DatePreset.entries.firstOrNull { it.name == saved[1] },
-            folder = saved[2].ifEmpty { null },
-        )
-    },
-)
+/** What the Search tab shows: suggestions before anything is asked, a suggestion list while typing, or results. */
+internal enum class SearchMode { START, TYPING, RESULTS }
 
 /**
- * Instant search over names, folders, dates and kinds. Empty: suggestions from the library and recent
- * searches. The query, chips and sort survive opening a result and coming back.
+ * START with nothing asked; TYPING while the field has focus and text that has not been run yet; RESULTS otherwise
+ * (a run query, or chosen filters). Pure, so the rules are testable.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+internal fun searchMode(text: String, submitted: String?, focused: Boolean, filtersActive: Boolean): SearchMode {
+    val t = text.trim()
+    return when {
+        t.isEmpty() && !filtersActive -> SearchMode.START
+        focused && t.isNotEmpty() && t != submitted -> SearchMode.TYPING
+        else -> SearchMode.RESULTS
+    }
+}
+
+/** The Search screen's own file (the People card), next to the other organize files. */
+internal object SearchStores {
+    @Volatile private var prefs: JsonFileState<SearchPrefs>? = null
+
+    fun prefs(context: Context): JsonFileState<SearchPrefs> = prefs ?: synchronized(this) {
+        prefs ?: JsonFileState(File(context.applicationContext.filesDir, "search_prefs.json"), SearchPrefs::fromJson, SearchPrefs::toJson)
+            .also { prefs = it }
+    }
+}
+
+private val FiltersSaver = Saver<SearchFilters, String>(save = { it.encode() }, restore = { SearchFilters.decode(it) })
+
+/**
+ * Search (design 5.21 and 5.22). Before typing: type chips, recent searches, the People card, dates and folders. While
+ * typing: up to six suggestions (folders, dates, file names) per keystroke. Then results grouped by month with the
+ * active filters as removable chips, the count and the order. Hidden albums, Trash and the Vault never appear. The
+ * query and filters survive opening a result. [onOpenRoute] opens People's setup.
+ */
 @Composable
 fun SearchTab(
     vm: LibraryViewModel,
     settings: AppSettings,
     actions: MediaActions,
     onOpen: (items: List<MediaItem>, index: Int) -> Unit,
+    onOpenRoute: (route: String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val history = remember(context) { OrganizeStores.recentSearches(context) }
-    val recent by history.flow.collectAsStateWithLifecycle()
+    val recentAll by history.flow.collectAsStateWithLifecycle()
+    val recent = if (settings.saveRecentSearches) recentAll else emptyList()
+    val searchPrefs = remember(context) { SearchStores.prefs(context) }
+    val prefsNow by searchPrefs.flow.collectAsStateWithLifecycle()
     val albumStore = remember(context) { OrganizeStores.albumPrefs(context) }
-    val prefs by albumStore.flow.collectAsStateWithLifecycle()
+    val albumPrefs by albumStore.flow.collectAsStateWithLifecycle()
     val all by vm.items.collectAsStateWithLifecycle()
     val albums by vm.albums.collectAsStateWithLifecycle()
-    // Hidden folders are left out of the suggestions and the folder picker, not out of the results.
-    val folders = remember(albums, prefs) { Albums.arrange(albums, prefs).visible }
-    val names = remember(albums) { albums.associate { it.key to it.name } }
+    val folders = remember(albums, albumPrefs) {
+        Albums.arrange(albums, albumPrefs).visible.map { FolderRef(it.key, albumPrefs.nameOf(it), it.count) }
+    }
+    val names = remember(folders) { folders.associate { it.key to it.name } }
+    val peopleOn = rememberPeopleOn()
+
+    // Hidden albums are not searched at all (design 5.22).
+    val index by produceState<SearchIndex?>(null, all, albumPrefs.hidden) {
+        value = withContext(Dispatchers.Default) { SearchIndex.build(Albums.visibleItems(all.orEmpty(), albumPrefs.hidden)) }
+    }
 
     val query = rememberTextFieldState()
+    var submitted by rememberSaveable { mutableStateOf<String?>(null) }
     var filters by rememberSaveable(stateSaver = FiltersSaver) { mutableStateOf(SearchFilters()) }
     var orderName by rememberSaveable { mutableStateOf(SearchOrder.NEWEST.name) }
     val order = SearchOrder.valueOf(orderName)
-    var pickFolder by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf(false) }
+    var startShown by rememberSaveable { mutableStateOf(false) }
+    val text = query.text.toString()
+    val mode = searchMode(text, submitted, focused, filters.active)
 
-    val zone = remember { ZoneId.systemDefault() }
-    val index by produceState<SearchIndex?>(null, all) {
-        value = withContext(Dispatchers.Default) { SearchIndex.build(all.orEmpty(), zone) }
-    }
-    val years = remember(index) { index?.years().orEmpty() }
-    val months = remember(index) { index?.months(limit = 8).orEmpty() }
-    val parsed = remember(query.text) { QueryParser.parse(query.text.toString()) }
-    val hasWords = parsed.any { it is Term.Word }
-    val hasQuery = query.text.isNotBlank() || filters.active
-    var results by remember { mutableStateOf<List<MediaItem>?>(null) }
-
-    LaunchedEffect(index) {
-        val idx = index ?: return@LaunchedEffect
-        var lastText: String? = null
-        snapshotFlow { Triple(query.text.toString(), filters, orderName) }.collectLatest { (text, f, o) ->
-            if (lastText != null && text != lastText) delay(DEBOUNCE_MS)
-            lastText = text
-            val terms = QueryParser.parse(text) + f.terms { names[it] ?: it }
-            results = withContext(Dispatchers.Default) { Search.run(idx, terms, SearchOrder.valueOf(o), zone = zone) }
-        }
-    }
-
+    val focus = LocalFocusManager.current
+    val motion = LocalMotion.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val selection = rememberSelectionState()
-    val gridState = rememberLazyGridState()
-    // A new search starts at the top with nothing selected; coming back from the viewer keeps both.
+    val grid = rememberLazyGridState()
+    val start = rememberLazyListState()
+    val undo = rememberTrashUndo(snackbar, actions) { all }
+
+    val terms = remember(text, filters, names) { QueryParser.parse(text) + filters.terms { names[it] ?: it } }
+    val results by produceState<List<MediaItem>?>(null, index, terms, order, mode == SearchMode.RESULTS) {
+        val idx = index ?: return@produceState
+        if (mode == SearchMode.RESULTS) value = withContext(Dispatchers.Default) { Search.run(idx, terms, order) }
+    }
+    val suggestions by produceState(emptyList<Suggestion>(), index, text, folders, mode == SearchMode.TYPING) {
+        val idx = index ?: return@produceState
+        if (mode == SearchMode.TYPING) value = withContext(Dispatchers.Default) { Suggestions.build(text, idx, folders) }
+    }
+
+    // A new request starts at the top with nothing selected; coming back from the viewer keeps both.
     var lastRequest by rememberSaveable { mutableStateOf("") }
-    val request = "${query.text.trim()}|$filters|$orderName"
+    val request = "${submitted.orEmpty()}|${filters.encode()}|$orderName"
     LaunchedEffect(request) {
         if (request != lastRequest) {
             lastRequest = request
             selection.clear()
-            gridState.scrollToItem(0)
+            grid.scrollToItem(0)
         }
     }
-
-    fun saveQuery() {
-        if (query.text.isNotBlank()) history.update { SearchHistory.add(it, query.text.toString()) }
+    OnTabReselected(Route.SEARCH) {
+        if (mode == SearchMode.RESULTS) grid.animateScrollToItem(0) else start.animateScrollToItem(0)
     }
 
-    fun setQuery(text: String) = query.setTextAndPlaceCursorAtEnd(text)
+    fun record(label: String) {
+        if (settings.saveRecentSearches && label.isNotBlank()) history.update { SearchHistory.add(it, label) }
+    }
+
+    fun submit(textToRun: String = query.text.toString()) {
+        val t = textToRun.trim()
+        if (t != query.text.toString()) query.setTextAndPlaceCursorAtEnd(t)
+        submitted = t
+        record(t)
+        focus.clearFocus()
+    }
+
+    fun choose(newFilters: SearchFilters, label: String) {
+        query.clearText()
+        submitted = ""
+        filters = newFilters
+        record(label)
+        focus.clearFocus()
+    }
 
     fun clearAll() {
         query.clearText()
+        submitted = null
         filters = SearchFilters()
+        focus.clearFocus()
     }
 
-    BackHandler(enabled = hasQuery && !selection.active) { clearAll() }
-    BackHandler(enabled = selection.active) { selection.clear() }
+    BackHandler(enabled = mode != SearchMode.START && !selection.active) { clearAll() }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
+        snackbarHost = { SnackbarHost(snackbar, Modifier.aboveBar()) },
         topBar = {
-            val shown = results.orEmpty()
-            if (selection.active) {
-                SelectionBar(selection, shown, settings, actions)
-            } else {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .padding(top = 8.dp, bottom = 8.dp),
-                ) {
-                    Row(Modifier.padding(start = Spacing.m, end = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
-                        SearchField(query, onSearch = ::saveQuery, modifier = Modifier.weight(1f))
-                        SettingsButton()
-                    }
-                    Spacer(Modifier.padding(top = 12.dp))
-                    FilterRow(filters, filters.folder?.let { names[it] ?: it }, { filters = it }, onPickFolder = { pickFolder = true })
-                    AnimatedVisibility(
-                        visible = parsed.any { it !is Term.Word },
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically(),
-                    ) {
-                        Box(Modifier.padding(top = 10.dp)) { UnderstoodLine(parsed) }
+            AnimatedContent(selection.active, transitionSpec = { motion.fadeThrough() }, label = "searchBar") { selecting ->
+                if (selecting) {
+                    SelectionTopBar(selection, results.orEmpty())
+                } else {
+                    Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(top = Spacing.s)) {
+                        Row(Modifier.padding(start = Spacing.screenMargin, end = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
+                            SearchField(
+                                state = query,
+                                active = mode != SearchMode.START,
+                                onFocus = { focused = it },
+                                onSearch = { submit() },
+                                onBack = ::clearAll,
+                                onFilters = { sheet = true },
+                                modifier = Modifier.weight(1f),
+                            )
+                            SettingsButton()
+                        }
+                        // Type chips at the start, the active filters with results, nothing while typing: one row that
+                        // cross-fades and resizes between them.
+                        AnimatedContent(
+                            targetState = mode,
+                            transitionSpec = { motion.fadeThrough().using(SizeTransform(clip = false) { _, _ -> motion.spatial(IntSize.VisibilityThreshold) }) },
+                            label = "searchChips",
+                        ) { m ->
+                            when (m) {
+                                SearchMode.START -> TypeChips(filters) { filters = it }
+                                SearchMode.RESULTS -> ActiveFilterRow(filters, names, onFilters = { filters = it }, onMore = { sheet = true })
+                                SearchMode.TYPING -> Box(Modifier.fillMaxWidth())
+                            }
+                        }
                     }
                 }
             }
         },
     ) { padding ->
+        // The start screen, suggestions and results fade through each other (design 7, `effects`).
         AnimatedContent(
-            targetState = hasQuery,
-            transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
+            targetState = mode,
+            transitionSpec = { motion.fadeThrough() },
             modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
-            label = "search-body",
-        ) { searching ->
-            when {
-                all.orEmpty().isEmpty() -> EmptyState(
-                    Icons.Outlined.PhotoLibrary,
-                    "Nothing to search yet",
-                    "Photos and videos you take or save will show up here.",
-                )
-                !searching -> Suggestions(
+            label = "searchBody",
+        ) { m ->
+            when (m) {
+                SearchMode.START -> StartSections(
+                    state = start,
                     recent = recent,
-                    folders = folders.take(12),
-                    years = years,
-                    months = months,
-                    onQuery = ::setQuery,
-                    onFolder = { filters = filters.copy(folder = it) },
-                    onClearRecent = { history.update { emptyList() } },
+                    showPeopleCard = peopleOn == false && !prefsNow.peopleCardDismissed,
+                    years = index?.years()?.map { it.first }.orEmpty(),
+                    folders = folders,
+                    onRecent = { q -> submit(q) },
+                    onRemoveRecent = { q -> history.update { SearchHistory.remove(it, q) } },
+                    onClearRecent = {
+                        val before = recentAll
+                        history.update { emptyList() }
+                        scope.launch {
+                            val r = snackbar.showSnackbar("Recent searches cleared", actionLabel = "Undo", duration = SnackbarDuration.Long)
+                            if (r == SnackbarResult.ActionPerformed) history.update { before }
+                        }
+                    },
+                    onSetUpPeople = { onOpenRoute(Route.PEOPLE_CONSENT) },
+                    onDismissPeople = { searchPrefs.update { it.copy(peopleCardDismissed = true) } },
+                    onDate = { d -> choose(filters.copy(date = d), d.label) },
+                    onFolder = { f -> choose(filters.copy(folder = f.key), f.name) },
+                    stagger = !startShown,
+                    onStaggered = { startShown = true },
                 )
-                else -> Results(
+                SearchMode.TYPING -> SuggestionList(
+                    text = text,
+                    suggestions = suggestions,
+                    onPick = { s ->
+                        when (s) {
+                            is Suggestion.Folder -> choose(filters.copy(folder = s.key), s.label)
+                            is Suggestion.Date -> choose(filters.copy(date = s.filter), s.label)
+                            is Suggestion.FileName -> submit(s.text)
+                        }
+                    },
+                    onSearch = { submit() },
+                )
+                SearchMode.RESULTS -> Results(
                     results = results,
+                    query = text.trim(),
+                    filtersActive = filters.active,
                     order = order,
-                    showOrder = hasWords,
                     onOrder = { orderName = it.name },
                     settings = settings,
                     selection = selection,
-                    gridState = gridState,
+                    grid = grid,
                     onOpen = { list, i ->
-                        saveQuery()
+                        if (text.isNotBlank()) record(text)
                         onOpen(list, i)
                     },
-                    onClear = ::clearAll,
+                    onClearFilters = { filters = SearchFilters() },
+                    requestKey = request,
                 )
             }
         }
     }
+    SelectionActionsHost(selection, results.orEmpty(), settings, actions, snackbar, onTrashed = undo::onTrashed)
 
-    if (pickFolder) {
-        FolderPickerSheet(
+    if (sheet) {
+        FilterSheet(
+            initial = filters,
             folders = folders,
-            selected = filters.folder,
-            onPick = { filters = filters.copy(folder = it) },
-            onDismiss = { pickFolder = false },
+            count = { draft -> index?.let { Search.count(it, QueryParser.parse(text) + draft.terms { k -> names[k] ?: k }) } },
+            onApply = {
+                filters = it
+                submitted = text.trim()
+                focus.clearFocus()
+            },
+            onDismiss = { sheet = false },
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * The search bar (design 5.21): 56 dp, full round, `surfaceContainerHigh`. A search icon at rest and a back arrow once
+ * anything is asked; the filters icon while empty, a clear icon once there is text.
+ */
 @Composable
-private fun Results(
-    results: List<MediaItem>?,
-    order: SearchOrder,
-    showOrder: Boolean,
-    onOrder: (SearchOrder) -> Unit,
-    settings: AppSettings,
-    selection: SelectionState,
-    gridState: LazyGridState,
-    onOpen: (List<MediaItem>, Int) -> Unit,
-    onClear: () -> Unit,
+internal fun SearchField(
+    state: TextFieldState,
+    active: Boolean,
+    onFocus: (Boolean) -> Unit,
+    onSearch: () -> Unit,
+    onBack: () -> Unit,
+    onFilters: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                when (val n = results?.size) {
-                    null -> "Searching…"
-                    1 -> "1 result"
-                    else -> "${"%,d".format(n)} results"
-                },
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            AnimatedVisibility(showOrder, enter = fadeIn(), exit = fadeOut()) {
-                SingleChoiceSegmentedButtonRow {
-                    SearchOrder.entries.forEachIndexed { i, option ->
-                        SegmentedButton(
-                            selected = order == option,
-                            onClick = { onOrder(option) },
-                            shape = SegmentedButtonDefaults.itemShape(i, SearchOrder.entries.size),
-                            icon = {},
-                            label = { Text(option.label, maxLines = 1) },
-                        )
-                    }
+    val empty = state.text.isEmpty()
+    val motion = LocalMotion.current
+    val requester = remember { FocusRequester() }
+    Surface(
+        onClick = { requester.requestFocus() },
+        shape = GalleryShape.full,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.heightIn(min = OrganizeSizes.searchBar).padding(horizontal = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
+            AnimatedContent(active, transitionSpec = { fadeIn(motion.effectsFast()) togetherWith fadeOut(motion.effectsFast()) }, label = "leading") { on ->
+                if (on) {
+                    ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack), tint = MaterialTheme.colorScheme.onSurface)
+                } else {
+                    Box(Modifier.padding(horizontal = Spacing.sm)) { Icon(Icons.Outlined.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
-        }
-        val list = results
-        if (list != null && list.isEmpty()) {
-            EmptyState(
-                Icons.Outlined.SearchOff,
-                "No matches",
-                "Try fewer words, another date, or fewer filters.",
-                actionLabel = "Clear search",
-                onAction = onClear,
-            )
-        } else if (list != null) {
-            MediaGrid(
-                items = list,
-                settings = settings,
-                onOpen = { onOpen(list, it) },
-                modifier = Modifier.weight(1f),
-                selection = selection,
-                state = gridState,
-                contentPadding = PaddingValues(bottom = 8.dp),
-                // Date headers only fit the newest-first order.
-                grouped = order == SearchOrder.NEWEST || !showOrder,
-            )
+            Box(Modifier.weight(1f).padding(horizontal = Spacing.xs), contentAlignment = Alignment.CenterStart) {
+                if (empty) {
+                    Text("Search your photos", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                BasicTextField(
+                    state = state,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
+                    onKeyboardAction = { onSearch() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(requester)
+                        .onFocusChanged { onFocus(it.isFocused) }
+                        .semantics { contentDescription = "Search your photos" },
+                )
+            }
+            AnimatedVisibility(!empty, enter = fadeIn(motion.effectsFast()) + scaleIn(motion.spatialFast()), exit = fadeOut(motion.effectsFast()) + scaleOut(motion.spatialFast())) {
+                ToolbarIconButton(ToolbarAction("Clear search", Icons.Outlined.Close, { state.clearText() }))
+            }
+            AnimatedVisibility(empty, enter = fadeIn(motion.effectsFast()) + scaleIn(motion.spatialFast()), exit = fadeOut(motion.effectsFast()) + scaleOut(motion.spatialFast())) {
+                ToolbarIconButton(ToolbarAction("Filters", Icons.Outlined.Tune, onFilters))
+            }
         }
     }
 }

@@ -104,20 +104,32 @@ class SearchTest {
     }
 
     @Test
-    fun bestMatchRanksNameHitsAboveFolderHits() {
-        val items = listOf(
-            item(1, ms(2026, 12, 1), name = "IMG_1.jpg", bucket = "Beach", path = "Pictures/Beach/"),
-            item(2, ms(2026, 11, 1), name = "seabeach.jpg"),
-            item(3, ms(2026, 10, 1), name = "my-beach.jpg"),
-            item(4, ms(2026, 9, 1), name = "beach_party.jpg"),
-            item(5, ms(2026, 8, 1), name = "beach.jpg"),
-            item(6, ms(2026, 7, 1), name = "beach.png"),
-        )
-        val idx = SearchIndex.build(items, zone)
-        val terms = QueryParser.parse("beach", Locale.UK)
-        assertEquals(listOf(1L, 2L, 3L, 4L, 5L, 6L), Search.run(idx, terms, SearchOrder.NEWEST, now, zone).map { it.id })
-        // Exact names (newest first among them), then the name start, a word start, anywhere, then the folder.
-        assertEquals(listOf(5L, 6L, 4L, 3L, 2L, 1L), Search.run(idx, terms, SearchOrder.BEST, now, zone).map { it.id })
+    fun ordersOfDesign522() {
+        // "Best match" is gone: the design's orders are newest, oldest and largest first.
+        val terms = QueryParser.parse("img", Locale.UK)
+        assertEquals(listOf(2L, 8L, 6L, 5L), Search.run(index, terms, SearchOrder.NEWEST, now, zone).map { it.id })
+        assertEquals(listOf(5L, 6L, 8L, 2L), Search.run(index, terms, SearchOrder.OLDEST, now, zone).map { it.id })
+        assertEquals(listOf(6L, 2L, 8L, 5L), Search.run(index, terms, SearchOrder.LARGEST, now, zone).map { it.id })
+        // Undated items stay at the end when oldest comes first.
+        assertEquals(listOf(1L, 7L), Search.run(index, QueryParser.parse("beach", Locale.UK), SearchOrder.OLDEST, now, zone).map { it.id })
+    }
+
+    @Test
+    fun chosenDatesAndSizes() {
+        assertEquals(listOf(4L, 6L), ids(listOf(Term.Date(DateFilter.InMonth(2025, 12)))))
+        assertEquals(listOf(4L), ids(listOf(Term.Date(DateFilter.OnDay(java.time.LocalDate.of(2025, 12, 25))))))
+        // On this day: 24 Dec in earlier years only (none here), then a library that has one.
+        assertEquals(emptyList<Long>(), ids(listOf(Term.Date(DateFilter.OnThisDay))))
+        assertEquals(listOf(6L), ids(listOf(Term.MinSize(5_000_000))))
+        assertEquals(listOf(4L, 6L), ids(listOf(Term.Date(DateFilter.Between(java.time.LocalDate.of(2025, 12, 1), java.time.LocalDate.of(2025, 12, 31))))))
+        assertEquals(2, Search.count(index, listOf(Term.Date(DateFilter.Year(2025))), now, zone, Locale.UK))
+        assertEquals(0, Search.count(index, emptyList(), now, zone, Locale.UK))
+    }
+
+    @Test
+    fun onThisDayFindsTodaysDateInEarlierYears() {
+        val idx = SearchIndex.build(listOf(item(1, ms(2025, 12, 24)), item(2, ms(2024, 12, 24, 23)), item(3, ms(2026, 12, 24)), item(4, ms(2025, 12, 23))), zone)
+        assertEquals(listOf(1L, 2L), Search.run(idx, listOf(Term.Date(DateFilter.OnThisDay)), nowMs = now, zone = zone).map { it.id })
     }
 
     @Test
@@ -151,7 +163,7 @@ class SearchTest {
             "screenshot", "favorites 2023", "img_2021 telegram", "nothing-matches-this", "this week", "photos dec 2025",
         )
         // Warm the JIT first so the bound measures the search, not class loading.
-        queries.forEach { Search.run(idx, QueryParser.parse(it, Locale.UK), SearchOrder.BEST, now, zone, Locale.UK) }
+        queries.forEach { Search.run(idx, QueryParser.parse(it, Locale.UK), SearchOrder.LARGEST, now, zone, Locale.UK) }
         var worstMs = 0L
         for (q in queries) {
             val terms = QueryParser.parse(q, Locale.UK)

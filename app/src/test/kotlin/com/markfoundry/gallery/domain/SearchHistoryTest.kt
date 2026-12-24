@@ -23,7 +23,7 @@ class SearchHistoryTest {
         val h = (1..15).fold(emptyList<String>()) { acc, i -> SearchHistory.add(acc, "q$i") }
         assertEquals(SearchHistory.MAX, h.size)
         assertEquals("q15", h.first())
-        assertEquals("q6", h.last())
+        assertEquals("q${15 - SearchHistory.MAX + 1}", h.last())
     }
 
     @Test

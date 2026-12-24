@@ -94,4 +94,68 @@ class AlbumsTest {
         assertEquals("Jan 2024 – Dec 2026", Albums.spanLabel(ms(2024, 1, 5) to ms(2026, 12, 20), z, l))
         assertNull(Albums.spanLabel(null, z, l))
     }
+
+    @Test
+    fun hiddenAlbumsLeaveTheLibraryEverywhere() {
+        val all = camera + whatsapp + apples
+        assertEquals(all, Albums.visibleItems(all, emptySet()))
+        assertEquals(camera + apples, Albums.visibleItems(all, setOf("Pictures/WhatsApp Images/")))
+    }
+
+    @Test
+    fun collectionsRowOrder() {
+        val summaries = listOf(
+            CollectionSummary(CollectionKind.FAVORITES, 0, null),
+            CollectionSummary(CollectionKind.VIDEOS, 0, null),
+            CollectionSummary(CollectionKind.SCREENSHOTS, 4, camera[0]),
+            CollectionSummary(CollectionKind.RECENT, 2, camera[1]),
+            CollectionSummary(CollectionKind.TRASH, 9, null),
+        )
+        val prefs = AlbumPrefs().showInRow("Pictures/apples/").showInRow("gone/").showInRow("DCIM/Camera/")
+        val row = Albums.row(summaries, Albums.rowAlbums(albums, prefs), newest = camera[0])
+        // Memories, Favorites even when empty, the rest only with items, Trash never; then added albums in order.
+        assertEquals(listOf("memories", "c:FAVORITES", "c:SCREENSHOTS", "c:RECENT", "a:Pictures/apples/", "a:DCIM/Camera/"), row.map { it.key })
+        assertEquals(listOf("c:FAVORITES"), Albums.row(summaries.take(2), emptyList(), newest = null).map { it.key })
+        assertEquals(listOf("DCIM/Camera/"), Albums.rowAlbums(albums, prefs.hide("Pictures/apples/")).map { it.key })
+    }
+
+    @Test
+    fun collectionChips() {
+        val clip = item(1, ms(2026, 12, 23), video = true).copy(durationMs = 30_000)
+        val film = item(2, ms(2026, 12, 2), video = true).copy(durationMs = 61_000)
+        val photo = item(3, ms(2025, 12, 25))
+        val old = item(4, ms(2024, 1, 1))
+        val undated = item(5, 0)
+        val all = listOf(clip, film, photo, old, undated)
+        fun ids(chip: CollectionChip) = Albums.applyChip(chip, all, now, OrganizeFixtures.zone).map { it.id }
+        assertEquals(listOf(1L, 2L, 3L, 4L, 5L), ids(CollectionChip.ALL))
+        assertEquals(listOf(3L, 4L, 5L), ids(CollectionChip.PHOTOS))
+        assertEquals(listOf(1L, 2L), ids(CollectionChip.VIDEOS))
+        assertEquals(listOf(2L), ids(CollectionChip.LONGER_THAN_A_MINUTE))
+        assertEquals(listOf(1L, 2L), ids(CollectionChip.THIS_MONTH))
+        assertEquals(listOf(4L), ids(CollectionChip.OLDER_THAN_A_YEAR))
+        assertEquals(CollectionChip.ALL, Albums.chips(CollectionKind.SCREENSHOTS).first())
+        assertEquals(emptyList<CollectionChip>(), Albums.chips(CollectionKind.RECENT))
+    }
+
+    @Test
+    fun linesAndDescriptionsUseGroupingSeparators() {
+        val l = java.util.Locale.US
+        val big = Album("DCIM/Camera/", "Camera", "DCIM/Camera/", List(9412) { item(it.toLong()) })
+        assertEquals("9,412 items, DCIM/Camera", Albums.detailLine(big, l))
+        assertEquals("Album, Camera, 9,412 items, pinned", Albums.describe("Camera", 9412, pinned = true, locale = l))
+        assertEquals("Album, Camera, 1 item", Albums.describe("Camera", 1, pinned = false, locale = l))
+    }
+
+    @Test
+    fun toolStatusLines() {
+        assertEquals("Empty", ToolStatus.trash(0))
+        assertEquals("12 items", ToolStatus.trash(12))
+        assertEquals("Locked", ToolStatus.vault(true))
+        assertEquals("Not set up", ToolStatus.vault(false))
+        assertNull(ToolStatus.vault(null))
+        assertEquals("Off", ToolStatus.people(false, given = "8 people"))
+        assertEquals("8 people", ToolStatus.people(true, given = "8 people"))
+        assertNull(ToolStatus.people(null))
+    }
 }
