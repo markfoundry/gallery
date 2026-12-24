@@ -36,6 +36,9 @@ import androidx.compose.material.icons.outlined.North
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.SortByAlpha
 import androidx.compose.material.icons.outlined.South
+import androidx.compose.material.icons.outlined.SwapVert
+import androidx.compose.material.icons.outlined.VerticalAlignBottom
+import androidx.compose.material.icons.outlined.VerticalAlignTop
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -67,7 +70,10 @@ import androidx.compose.ui.unit.sp
 import com.markfoundry.gallery.domain.HeaderText
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.Granularity
+import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.settings.HeaderStyle
+import com.markfoundry.gallery.settings.SettingsIndex
+import com.markfoundry.gallery.settings.SettingsRegistry
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -276,9 +282,14 @@ private fun Granularity.icon(): ImageVector = when (this) {
 
 private val MenuWidth = 280.dp
 
+/** The pages of the header menu. */
+private enum class MenuPage { MAIN, SORT, DIRECTION }
+
 /**
  * The long-press menu on a header (design 5.4): "Group by day / month / year", then "Sort..." which turns the same
- * menu into the sort keys and the order. Every choice applies at once, so the grid behind it changes as you pick.
+ * menu into the sort keys and the order, and "Scroll direction..." (top to bottom, or bottom to top like iPhone).
+ * Every choice applies at once, so the grid behind it changes as you pick; a new direction also closes the menu, as
+ * the grid reorders under it.
  */
 @Composable
 internal fun HeaderMenu(
@@ -287,45 +298,62 @@ internal fun HeaderMenu(
     onSettings: ((AppSettings) -> AppSettings) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var sorting by remember(expanded) { mutableStateOf(false) }
+    var page by remember(expanded) { mutableStateOf(MenuPage.MAIN) }
     val motion = LocalMotion.current
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         AnimatedContent(
-            targetState = sorting,
+            targetState = page,
             transitionSpec = { (fadeIn(motion.effects()) togetherWith fadeOut(motion.effectsFast())).using(SizeTransform(clip = true)) },
             label = "headerMenu",
-        ) { sort ->
+        ) { shown ->
             Column(Modifier.widthIn(min = MenuWidth)) {
-                if (!sort) {
-                    for (g in Granularity.entries) {
-                        Choice(groupLabel(g), g.icon(), settings.grouping == g) {
-                            onSettings { it.copy(grouping = g) }
-                            onDismiss()
+                when (shown) {
+                    MenuPage.MAIN -> {
+                        for (g in Granularity.entries) {
+                            Choice(groupLabel(g), g.icon(), settings.grouping == g) {
+                                onSettings { it.copy(grouping = g) }
+                                onDismiss()
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = Spacing.xs))
+                        DropdownMenuItem(
+                            text = { Text("Sort...") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = null) },
+                            onClick = { page = MenuPage.SORT },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Scroll direction...") },
+                            leadingIcon = { Icon(Icons.Outlined.SwapVert, contentDescription = null) },
+                            onClick = { page = MenuPage.DIRECTION },
+                        )
+                    }
+                    MenuPage.SORT -> {
+                        SubPageTitle("Sort by") { page = MenuPage.MAIN }
+                        for (key in SortKey.entries) {
+                            Choice(key.label(), key.icon(), settings.sortKey == key) { onSettings { it.copy(sortKey = key) } }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = Spacing.xs))
+                        for (descending in listOf(true, false)) {
+                            Choice(
+                                orderLabel(settings.sortKey, descending),
+                                if (descending) Icons.Outlined.South else Icons.Outlined.North,
+                                settings.sortDescending == descending,
+                            ) { onSettings { it.copy(sortDescending = descending) } }
                         }
                     }
-                    HorizontalDivider(Modifier.padding(vertical = Spacing.xs))
-                    DropdownMenuItem(
-                        text = { Text("Sort...") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = null) },
-                        onClick = { sorting = true },
-                    )
-                } else {
-                    DropdownMenuItem(
-                        text = { Text("Sort by", style = MaterialTheme.typography.titleSmall) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") },
-                        onClick = { sorting = false },
-                    )
-                    HorizontalDivider(Modifier.padding(bottom = Spacing.xs))
-                    for (key in SortKey.entries) {
-                        Choice(key.label(), key.icon(), settings.sortKey == key) { onSettings { it.copy(sortKey = key) } }
-                    }
-                    HorizontalDivider(Modifier.padding(vertical = Spacing.xs))
-                    for (descending in listOf(true, false)) {
-                        Choice(
-                            orderLabel(settings.sortKey, descending),
-                            if (descending) Icons.Outlined.South else Icons.Outlined.North,
-                            settings.sortDescending == descending,
-                        ) { onSettings { it.copy(sortDescending = descending) } }
+                    MenuPage.DIRECTION -> {
+                        SubPageTitle("Scroll direction") { page = MenuPage.MAIN }
+                        for (d in GridDirection.entries) {
+                            Choice(
+                                directionLabel(d),
+                                if (d == GridDirection.BOTTOM_UP) Icons.Outlined.VerticalAlignBottom else Icons.Outlined.VerticalAlignTop,
+                                settings.gridDirection == d,
+                                line = SettingsIndex.directionLine(d, settings.sortKey, settings.sortDescending),
+                            ) {
+                                onSettings { it.copy(gridDirection = d) }
+                                onDismiss()
+                            }
+                        }
                     }
                 }
             }
@@ -333,11 +361,35 @@ internal fun HeaderMenu(
     }
 }
 
+/** "Top to bottom" / "Bottom to top", as Settings > Grid names them. */
+internal fun directionLabel(d: GridDirection): String =
+    SettingsRegistry.gridDirection.options.first { it.value == d }.label
+
+/** A sub-page's first line: its title, with back to the main page. */
 @Composable
-private fun Choice(text: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+private fun SubPageTitle(title: String, onBack: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(title, style = MaterialTheme.typography.titleSmall) },
+        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") },
+        onClick = onBack,
+    )
+    HorizontalDivider(Modifier.padding(bottom = Spacing.xs))
+}
+
+@Composable
+private fun Choice(text: String, icon: ImageVector, selected: Boolean, line: String? = null, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     DropdownMenuItem(
-        text = { Text(text) },
+        text = {
+            if (line == null) {
+                Text(text)
+            } else {
+                Column(Modifier.padding(vertical = Spacing.s)) {
+                    Text(text)
+                    Text(line, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                }
+            }
+        },
         leadingIcon = { Icon(icon, contentDescription = null, tint = if (selected) scheme.primary else scheme.onSurfaceVariant) },
         trailingIcon = {
             if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = scheme.primary) else Spacer(Modifier.width(Spacing.l))

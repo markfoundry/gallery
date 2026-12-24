@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalThemeFlags
@@ -97,7 +98,8 @@ internal class ScrollerMonths(val starts: () -> IntList, val spoken: (itemIndex:
  *
  * Dragging is direct ([LazyGridState.requestScrollToItem] through [geometry]'s prefix sums, so the thumb travels with
  * the content): a bubble names the month ([label]), a year rail fades in along the edge, and each new month ticks.
- * On release the grid lands on the first row of the shown month ([landingRow]).
+ * On release the grid lands where [landing] says (the first row of the shown month at the top). A BOTTOM_UP
+ * [direction] starts at the bottom: the bubble names the row at the bottom edge, next to where the thumb starts.
  */
 @Composable
 internal fun FastScroller(
@@ -108,9 +110,10 @@ internal fun FastScroller(
     bottomPadding: Dp,
     label: (itemIndex: Int) -> String,
     yearMarks: (minGap: Float) -> List<TrackMark>,
-    landingRow: (itemIndex: Int) -> Int,
+    landing: (itemIndex: Int) -> ScrollTarget,
     months: ScrollerMonths,
     modifier: Modifier = Modifier,
+    direction: GridDirection = GridDirection.TOP_DOWN,
 ) {
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
@@ -123,20 +126,32 @@ internal fun FastScroller(
     val latestViewport by rememberUpdatedState(viewportPx)
     val latestLabel by rememberUpdatedState(label)
     val latestMarks by rememberUpdatedState(yearMarks)
-    val latestLanding by rememberUpdatedState(landingRow)
+    val latestLanding by rememberUpdatedState(landing)
+    val latestDirection by rememberUpdatedState(direction)
     var marks by remember { mutableStateOf(emptyList<TrackMark>()) }
     val scope = rememberCoroutineScope()
     val hint = rememberScrollerHint(context, shown)
 
     fun currentFraction() = latestGeometry.fractionOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, latestViewport)
 
+    /** The item the bubble names at [fraction]: the top row's, or a bottom-up grid's bottom row's. */
+    fun itemAt(fraction: Float): Int {
+        val g = latestGeometry
+        return GridOrder.probeItem(g, g.scrollAt(fraction, latestViewport), latestViewport, latestDirection)
+    }
+
     // Kept after the drag ends so the bubble does not go blank while it fades out.
     val dragLabel by remember {
-        derivedStateOf { latestGeometry.itemAt(dragFraction, latestViewport).let { if (it >= 0) latestLabel(it) else "" } }
+        derivedStateOf { itemAt(dragFraction).let { if (it >= 0) latestLabel(it) else "" } }
     }
     LaunchedEffect(dragLabel) { if (dragging && dragLabel.isNotEmpty()) haptics.perform(HapticFeedbackType.SegmentFrequentTick) }
-    // What TalkBack reads: the month at the top of the screen.
-    val topItem by remember { derivedStateOf { latestGeometry.firstItemFrom(state.firstVisibleItemIndex) } }
+    // What TalkBack reads: the month at the top of the screen (at the bottom for a bottom-up grid).
+    val topItem by remember {
+        derivedStateOf {
+            val g = latestGeometry
+            GridOrder.probeItem(g, g.scrollOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset), latestViewport, latestDirection)
+        }
+    }
 
     BoxWithConstraints(modifier.fillMaxSize().padding(top = topPadding, bottom = bottomPadding)) {
         val density = LocalDensity.current
@@ -220,7 +235,8 @@ internal fun FastScroller(
                             progressBarRangeInfo = ProgressBarRangeInfo(now.toFloat(), 0f..(starts.size - 1).toFloat(), steps = starts.size - 2)
                             setProgress { v ->
                                 val i = v.roundToInt().coerceIn(0, starts.size - 1)
-                                state.requestScrollToItem(latestLanding(starts[i]), 0)
+                                val t = latestLanding(starts[i])
+                                state.requestScrollToItem(t.row, t.offset)
                                 true
                             }
                         }
@@ -254,8 +270,8 @@ internal fun FastScroller(
                                 } finally {
                                     // Land on the first row of the month the bubble showed (design 5.5).
                                     if (released) {
-                                        val item = latestGeometry.itemAt(dragFraction, latestViewport)
-                                        if (item >= 0) state.requestScrollToItem(latestLanding(item), 0)
+                                        val item = itemAt(dragFraction)
+                                        if (item >= 0) latestLanding(item).let { state.requestScrollToItem(it.row, it.offset) }
                                     }
                                     dragging = false
                                 }
