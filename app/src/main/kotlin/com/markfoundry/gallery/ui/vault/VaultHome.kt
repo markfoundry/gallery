@@ -165,12 +165,14 @@ internal fun VaultHome(
             turnOnBiometric(activity, controller.vault, "Not now") { on -> if (on) scope.launch { session.say("Fingerprint unlock is on") } }
         }
     }
-    // Moving out and exporting copies report with a message, not a page.
+    // Moving out and exporting copies report with a message, not a page. The message runs in [scope]: dismissing
+    // changes [task], which would cancel this effect (and the snackbar with it) if it waited here.
     LaunchedEffect(task) {
         val t = task
         if (t is Task.MovedOut) {
+            val message = if (t.keepInVault) VaultCopy.copiedOut(t.result) else VaultCopy.moveOutMessage(t.result)
+            scope.launch { session.say(message) }
             controller.dismissResult()
-            session.say(if (t.keepInVault) VaultCopy.copiedOut(t.result) else VaultCopy.moveOutMessage(t.result))
         }
     }
 
