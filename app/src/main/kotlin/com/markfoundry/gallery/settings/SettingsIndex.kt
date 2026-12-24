@@ -32,7 +32,7 @@ object SettingsIndex {
             g("Text and motion", r.textScale, r.motion, r.haptics),
         ),
         Page.GRID to listOf(
-            g(null, r.grouping, r.sortKey, r.sortDescending, r.hideScreenshots),
+            g(null, r.grouping, r.sortKey, r.sortDescending, r.gridDirection, r.hideScreenshots),
             g(null, r.pinchToZoom, r.autoGroupingOnZoom, r.fastScroller, r.dragSelect, r.startTab),
             g(null, c.lookLink),
         ),
@@ -119,6 +119,25 @@ object SettingsIndex {
     }
 
     /**
+     * The line under each scroll direction choice (Settings > Grid and the header menu). It follows the sort, so it
+     * stays true with "Newest first" off or a name or size sort: the list's first item sits at the grid's start edge.
+     */
+    fun directionLine(direction: GridDirection, key: SortKey, descending: Boolean): String {
+        val bottomUp = direction == GridDirection.BOTTOM_UP
+        val edge = if (bottomUp) "bottom" else "top"
+        val way = if (bottomUp) "up" else "down"
+        return when (key) {
+            SortKey.TAKEN, SortKey.ADDED, SortKey.MODIFIED -> when {
+                !descending -> "Oldest at the $edge. Scroll $way for newer photos."
+                bottomUp -> "Newest at the bottom, like iPhone. Scroll up to go back in time."
+                else -> "Newest at the top. Scroll down to go back in time."
+            }
+            SortKey.NAME -> "${if (descending) "Z" else "A"} at the $edge. Scroll $way for the rest."
+            SortKey.SIZE -> "${if (descending) "Largest" else "Smallest"} at the $edge. Scroll $way for the rest."
+        }
+    }
+
+    /**
      * The live summary under a page's row on the home screen (design 5.38: generated from values, never static).
      * [offline] is whether the installed app lacks the internet permission.
      */
@@ -132,6 +151,7 @@ object SettingsIndex {
             append("${s.columnsPortrait} columns, ")
             if (s.sortKey == SortKey.TAKEN) append("by ${r.grouping.label(s).lowercase()}") else append("sorted by ${r.sortKey.label(s).lowercase()}")
             if (s.hideScreenshots) append(", no screenshots")
+            if (s.gridDirection == GridDirection.BOTTOM_UP) append(", bottom to top")
         }
         Page.VIEWER -> "${r.viewerBackground.label(s)} background" + if (s.videoAutoplay) ", videos play on open" else ""
         Page.DELETE_SHARE -> "Trash first, location " + if (s.stripLocationOnShare) "removed when sharing" else "kept when sharing"

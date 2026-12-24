@@ -13,8 +13,21 @@ class AppSettingsTest {
             manageMediaPrompted = true, gridEdgeDp = 12, headerStyle = HeaderStyle.OVERLINE, badgeStyle = BadgeStyle.PLAIN,
             density = UiDensity.COMPACT, navBarStyle = NavBarStyle.DOCKED, navLabels = NavLabels.NEVER, motion = MotionPref.REDUCED,
             tileShape = TileShape.TALL, lookBase = Look.MINIMAL, vaultLockAfterSec = 60, onboardingDone = true, peopleEnabled = true,
+            gridDirection = GridDirection.BOTTOM_UP,
         )
         assertEquals(s, AppSettings.fromJson(s.toJson()))
+    }
+
+    @Test
+    fun theScrollDirectionIsAdditiveWithoutASchemaBump() {
+        // A schema-3 file from before the field reads the default; nothing else moves.
+        assertEquals(3, AppSettings.SCHEMA_VERSION)
+        val before = JSONObject(AppSettings(themeMode = ThemeMode.DARK).toJson()).apply { remove("gridDirection") }.toString()
+        assertEquals(AppSettings(themeMode = ThemeMode.DARK), AppSettings.fromJson(before))
+        assertEquals(GridDirection.TOP_DOWN, AppSettings.fromJson("""{"gridDirection":"SIDEWAYS"}""").gridDirection)
+        assertEquals(GridDirection.BOTTOM_UP, AppSettings.fromJson("""{"schemaVersion":3,"gridDirection":"BOTTOM_UP"}""").gridDirection)
+        // An old v2 file migrates with the default direction.
+        assertEquals(GridDirection.TOP_DOWN, load(v2Defaults).gridDirection)
     }
 
     @Test
