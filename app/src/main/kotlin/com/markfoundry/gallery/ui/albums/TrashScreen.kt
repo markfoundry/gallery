@@ -48,6 +48,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -337,7 +338,7 @@ private fun TrashTile(
         modifier
             .aspectRatio(1f)
             .pressScale(interaction)
-            .combinedClickable(interaction, indication = null, onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select")
+            .combinedClickable(interaction, ripple(), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select")
             .semantics {
                 contentDescription = description
                 if (selecting) this.selected = selected

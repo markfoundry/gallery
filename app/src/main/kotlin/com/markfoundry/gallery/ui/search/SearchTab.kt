@@ -176,6 +176,7 @@ fun SearchTab(
     val order = SearchOrder.valueOf(orderName)
     var focused by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(false) }
+    var startShown by rememberSaveable { mutableStateOf(false) }
     val text = query.text.toString()
     val mode = searchMode(text, submitted, focused, filters.active)
 
@@ -308,6 +309,8 @@ fun SearchTab(
                     onDismissPeople = { searchPrefs.update { it.copy(peopleCardDismissed = true) } },
                     onDate = { d -> choose(filters.copy(date = d), d.label) },
                     onFolder = { f -> choose(filters.copy(folder = f.key), f.name) },
+                    stagger = !startShown,
+                    onStaggered = { startShown = true },
                 )
                 SearchMode.TYPING -> SuggestionList(
                     text = text,

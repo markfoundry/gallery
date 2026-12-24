@@ -45,7 +45,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,13 +110,17 @@ internal fun StartSections(
     onDismissPeople: () -> Unit,
     onDate: (DateFilter) -> Unit,
     onFolder: (FolderRef) -> Unit,
+    stagger: Boolean = true,
+    onStaggered: () -> Unit = {},
 ) {
     val dates = remember(years) { listOf(DateFilter.Preset(DatePreset.THIS_MONTH), DateFilter.OnThisDay) + years.take(MAX_YEAR_CHIPS).map { DateFilter.Year(it) } }
     val bigFolders = remember(folders) { folders.sortedByDescending { it.count }.take(MAX_FOLDER_CHIPS) }
-    var staggered by rememberSaveable { mutableStateOf(false) }
+    // The caller keeps whether the start screen has been seen, so coming back to it does not replay the stagger.
     LaunchedEffect(Unit) {
-        delay(staggerDelayMs(STAGGER_MAX_STEPS) + STAGGER_MS)
-        staggered = true
+        if (stagger) {
+            delay(staggerDelayMs(STAGGER_MAX_STEPS) + STAGGER_MS)
+            onStaggered()
+        }
     }
     val sections = buildList<Pair<String, @Composable () -> Unit>> {
         if (recent.isNotEmpty()) add("recent" to {
@@ -170,7 +173,7 @@ internal fun StartSections(
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
         itemsIndexed(sections, key = { _, s -> s.first }) { i, (_, content) ->
-            Box(itemMotion().staggerIn(i, run = !staggered)) { content() }
+            Box(itemMotion().staggerIn(i, run = stagger)) { content() }
         }
     }
 }
