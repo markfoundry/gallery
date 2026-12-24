@@ -87,25 +87,9 @@ object Saver {
             }
             val folder = SaveRules.targetFolder(item.relativePath)
             val name = SaveRules.copyName(item.name, existingNames(context, folder, item.name))
-            val uri = insertPending(context, name, folder, item.takenMs)
-            try {
-                resolver.openOutputStream(uri, "w")?.use { os -> out.inputStream().use { it.copyTo(os, 256 * 1024) } }
-                    ?: throw SaveFailedException("Saver.saveCopy: no output stream for $uri")
-                val done = ContentValues().apply {
-                    put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    if (item.takenMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, item.takenMs)
-                }
-                // Clearing IS_PENDING makes MediaStore rescan the file, which re-derives DATE_TAKEN from the
-                // EXIF that ExifCarry wrote (a later update would be overwritten by that scan).
-                resolver.update(uri, done, null, null)
-            } catch (e: Exception) {
-                try {
-                    resolver.delete(uri, null, null)
-                } catch (cleanup: Exception) {
-                    e.addSuppressed(cleanup)
-                }
-                throw e
-            }
+            val pending = MediaStorePending(context, insertPending(context, name, folder, item.takenMs))
+            publish(pending, out, item.takenMs)
+            val uri = pending.uri
             // Transparency is known from the preview; the editor shows that note before saving.
             val notes = SaveRules.notes(item.mime, features, state, hasAlpha = false, canReadLocation = canLocate)
             // MediaStore renames on a collision it can see and we cannot (other apps' pending files).
@@ -125,6 +109,24 @@ object Saver {
             throw SaveFailedException("Saver.saveCopy: ${e.javaClass.simpleName}: ${e.message}", e)
         } finally {
             work.deleteRecursively()
+        }
+    }
+
+    /**
+     * Writes [from] into the hidden new row and shows it, or removes the row: a failed save never leaves a half-written
+     * or empty photo in the library. Never touches the original.
+     */
+    internal fun publish(pending: PendingCopy, from: File, takenMs: Long) {
+        try {
+            if (!pending.write(from)) throw SaveFailedException("Saver.publish: no output stream")
+            pending.publish(takenMs)
+        } catch (e: Exception) {
+            try {
+                pending.discard()
+            } catch (cleanup: Exception) {
+                e.addSuppressed(cleanup)
+            }
+            throw e
         }
     }
 
@@ -166,4 +168,31 @@ object Saver {
 
     /** Output rows per render band during export (a multiple of the encoder's 16-row strip). */
     private const val EXPORT_BAND_ROWS = 32
+}
+
+/** A new library row being written; other apps do not see it until [publish]. */
+internal interface PendingCopy {
+    /** False when the row cannot be opened for writing. */
+    fun write(from: File): Boolean
+    fun publish(takenMs: Long)
+    fun discard()
+}
+
+private class MediaStorePending(private val context: Context, val uri: Uri) : PendingCopy {
+    override fun write(from: File): Boolean =
+        context.contentResolver.openOutputStream(uri, "w")?.use { os -> from.inputStream().use { it.copyTo(os, 256 * 1024) } } != null
+
+    override fun publish(takenMs: Long) {
+        val done = ContentValues().apply {
+            put(MediaStore.MediaColumns.IS_PENDING, 0)
+            if (takenMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, takenMs)
+        }
+        // Clearing IS_PENDING makes MediaStore rescan the file, which re-derives DATE_TAKEN from the
+        // EXIF that ExifCarry wrote (a later update would be overwritten by that scan).
+        context.contentResolver.update(uri, done, null, null)
+    }
+
+    override fun discard() {
+        context.contentResolver.delete(uri, null, null)
+    }
 }
