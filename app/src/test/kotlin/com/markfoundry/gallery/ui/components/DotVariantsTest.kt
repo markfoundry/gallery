@@ -6,6 +6,7 @@ import com.markfoundry.gallery.ui.components.dot.bubbleDots
 import com.markfoundry.gallery.ui.components.dot.dotCheckStep
 import com.markfoundry.gallery.ui.components.dot.dotInsetStep
 import com.markfoundry.gallery.ui.components.dot.rollRows
+import com.markfoundry.gallery.ui.components.dot.shutterApplies
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -68,5 +69,16 @@ class DotVariantsTest {
         assertEquals("2026", bubbleDots("2026"))
         assertEquals("A", bubbleDots("a"))
         assertEquals("4.2 MB", bubbleDots("4.2 MB"))
+    }
+
+    @Test
+    fun theShutterIsForPushesAndPopsOnly() {
+        assertTrue(shutterApplies("albums", "albums/hidden"))
+        assertTrue(shutterApplies("settings", "photos"))
+        assertFalse(shutterApplies("photos", "viewer"))
+        assertFalse(shutterApplies("viewer", "photos"))
+        assertFalse(shutterApplies("photos", "albums"))
+        assertFalse(shutterApplies(null, "photos"))
+        assertFalse(shutterApplies("photos", "photos"))
     }
 }
