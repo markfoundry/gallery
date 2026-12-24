@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.ui.theme.BarSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 
@@ -159,7 +160,7 @@ private data class Shown(val key: Any?, val content: (@Composable () -> Unit)?, 
 private object NavKey
 
 /** Height Material's docked navigation bar takes above the system bar. */
-private val DOCKED_BAR_HEIGHT = 80.dp
+private val DOCKED_BAR_HEIGHT = BarSizes.docked
 
 /**
  * The bottom slot (design 6.2 and 7.7). Shows the newest toolbar request, else [navBar] (null on pushed screens),

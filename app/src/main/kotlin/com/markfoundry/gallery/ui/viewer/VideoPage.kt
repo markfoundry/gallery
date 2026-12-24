@@ -7,11 +7,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -71,19 +71,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.unit.Dp
-import com.markfoundry.gallery.ui.components.dot.DotProgress
-import com.markfoundry.gallery.ui.components.dot.SignalDot
-import com.markfoundry.gallery.ui.theme.LocalUiStyle
-import com.markfoundry.gallery.ui.theme.isDot
-import com.markfoundry.gallery.domain.ZoomMath
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -91,10 +85,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem as PlayerItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -103,12 +99,17 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.ZoomMath
+import com.markfoundry.gallery.ui.components.dot.DotProgress
+import com.markfoundry.gallery.ui.components.dot.SignalDot
 import com.markfoundry.gallery.ui.components.formatDuration
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.ViewerSizes
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.delay
-import androidx.media3.common.MediaItem as PlayerItem
 
 /** Playback speeds of the speed menu (design 5.8). */
 internal val VIDEO_SPEEDS = listOf(0.5f, 1f, 1.5f, 2f)
@@ -600,8 +601,8 @@ internal fun VideoControls(video: ViewerVideo, colors: ViewerColors, modifier: M
     val dragged by interaction.collectIsDraggedAsState()
     val pressed by interaction.collectIsPressedAsState()
     val motion = LocalMotion.current
-    val thumbW by animateDpAsState(if (dragged || pressed) 6.dp else 4.dp, motion.spatialFast(), label = "thumbW")
-    val thumbH by animateDpAsState(if (dragged || pressed) 28.dp else 20.dp, motion.spatialFast(), label = "thumbH")
+    val thumbW by animateDpAsState(if (dragged || pressed) ViewerSizes.seekThumbWidthActive else ViewerSizes.seekThumbWidth, motion.spatialFast(), label = "thumbW")
+    val thumbH by animateDpAsState(if (dragged || pressed) ViewerSizes.seekThumbHeightActive else ViewerSizes.seekThumbHeight, motion.spatialFast(), label = "thumbH")
     val tnum = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
     val dot = LocalUiStyle.current.isDot
     val sliderColors = SliderDefaults.colors(
@@ -642,7 +643,7 @@ internal fun VideoControls(video: ViewerVideo, colors: ViewerColors, modifier: M
                     }
                     SliderDefaults.Track(
                         sliderState = it,
-                        modifier = Modifier.height(4.dp),
+                        modifier = Modifier.height(ViewerSizes.seekTrack),
                         colors = sliderColors,
                         drawStopIndicator = null,
                         thumbTrackGapSize = 0.dp,
@@ -721,7 +722,7 @@ private fun SpeedButton(video: ViewerVideo, colors: ViewerColors) {
     }
 }
 
-private val PLAY_BUTTON = 72.dp
+private val PLAY_BUTTON = ViewerSizes.playButton
 /** Pills and chips pop in from this scale. */
 private const val POP_IN_SCALE = 0.9f
 private const val PLAY_BUTTON_MS = 1200L

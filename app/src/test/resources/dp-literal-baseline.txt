@@ -2,3 +2,8 @@
 # Counts may only go down. Lower a number (or delete its line) when you replace literals with tokens.
 albums/OrganizeUi.kt 14
 settings/SettingRows.kt 3
+# Covered since polish4 (components/ and viewer/ joined the scan). These three are perf4's grid files, counted as
+# they were on main 6556eb1 and left for their owner to move into ui/theme/PartSizes.kt.
+components/FastScroller.kt 12
+components/MediaGrid.kt 2
+components/MediaTile.kt 9

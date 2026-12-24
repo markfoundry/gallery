@@ -2,11 +2,11 @@ package com.markfoundry.gallery.ui.components.dot
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateValue
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,10 +27,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
@@ -42,28 +42,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.theme.DotCorners
+import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import kotlin.math.floor
 import kotlin.math.min
 
-/** Sizes of the dot parts (DESIGN-DOT 3.3 and 4). */
-object DotSizes {
-    /** Dotted dividers: 2 dp dots every 7 dp. */
-    val dividerDot = 2.dp
-    val dividerPitch = 7.dp
-    /** Dotted outlines (`dottedBorder`): a 1.5 dp stroke, a dot every 5 dp. */
-    val dottedStroke = 1.5.dp
-    val dottedGap = 5.dp
-    /** Outlined containers (`dotOutline`). */
-    val outline = 1.dp
-    /** The live signal dot before today's header, a running scan, a playing Motion chip. */
-    val signal = 7.dp
-    /** The empty-state field's cell. */
-    val fieldCell = 14.dp
-    val loader = 34.dp
-    /** Largest progress dot; rows shrink them to fit. */
-    val progressDot = 7.dp
-}
 
 /** An outlined Dot container's shape: 28 dp corners (DESIGN-DOT 3.3). */
 val DotContainerShape: Shape = RoundedCornerShape(DotCorners.large)

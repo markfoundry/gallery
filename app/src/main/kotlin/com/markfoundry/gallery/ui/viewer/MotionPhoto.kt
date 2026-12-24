@@ -5,9 +5,9 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -36,14 +36,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
-import com.markfoundry.gallery.ui.components.dot.SignalDot
-import com.markfoundry.gallery.ui.theme.DotPalette
-import com.markfoundry.gallery.ui.theme.LocalUiStyle
-import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MotionPhotoReader
+import com.markfoundry.gallery.ui.components.dot.SignalDot
+import com.markfoundry.gallery.ui.theme.DotPalette
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.ViewerSizes
+import com.markfoundry.gallery.ui.theme.isDot
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -171,9 +171,9 @@ internal fun MotionChip(playing: Boolean, progress: Float, onPlay: () -> Unit, m
                         modifier = Modifier.size(OVERLAY_CHIP_ICON),
                         color = content,
                         trackColor = content.copy(alpha = 0.2f),
-                        strokeWidth = 1.5.dp,
+                        strokeWidth = ViewerSizes.motionRingStroke,
                     )
-                    Icon(Icons.Outlined.MotionPhotosOn, contentDescription = null, tint = content, modifier = Modifier.size(12.dp))
+                    Icon(Icons.Outlined.MotionPhotosOn, contentDescription = null, tint = content, modifier = Modifier.size(ViewerSizes.motionIcon))
                 } else {
                     Icon(Icons.Outlined.MotionPhotosOn, contentDescription = null, tint = content, modifier = Modifier.size(OVERLAY_CHIP_ICON))
                 }

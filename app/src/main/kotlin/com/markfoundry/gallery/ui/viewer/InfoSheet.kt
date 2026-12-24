@@ -34,13 +34,13 @@ import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LocationOff
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Wallpaper
-import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
@@ -92,6 +92,7 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalThemeFlags
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.ViewerSizes
 import java.time.ZoneId
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
@@ -332,7 +333,7 @@ internal fun InfoSheet(
 
 @Composable
 private fun Handle() {
-    Box(Modifier.fillMaxWidth().padding(top = Spacing.sm + 2.dp, bottom = Spacing.s + 2.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().padding(top = ViewerSizes.handleTop, bottom = ViewerSizes.handleBottom), contentAlignment = Alignment.Center) {
         Box(
             Modifier
                 .size(width = HANDLE_W, height = HANDLE_H)
@@ -407,7 +408,7 @@ private fun InfoRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(Spacing.icon))
-        Spacer(Modifier.width(Spacing.sm + 2.dp))
+        Spacer(Modifier.width(ViewerSizes.rowIconGap))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrEmpty()) {
@@ -418,5 +419,5 @@ private fun InfoRow(
     }
 }
 
-private val HANDLE_W: Dp = 32.dp
-private val HANDLE_H: Dp = 4.dp
+private val HANDLE_W: Dp = ViewerSizes.handleWidth
+private val HANDLE_H: Dp = ViewerSizes.handleHeight

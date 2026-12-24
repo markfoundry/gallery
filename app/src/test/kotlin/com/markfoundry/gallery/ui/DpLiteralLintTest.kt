@@ -6,15 +6,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Design 10.1: screens take sizes from `LocalLookTokens`, `Spacing` and `MaterialTheme`, not raw numbers. This greps
- * `ui/` for `<number>.dp` outside `ui/theme`, `ui/components` and `ui/viewer` (0.dp and 1.dp are allowed) and fails
- * when a file has more than its count in `src/test/resources/dp-literal-baseline.txt`, the literals that predate the
- * rule. Lower counts pass: after removing literals, lower the file's number (or delete its line at 0). The current
- * counts are written to `build/reports/dp-literals.txt` for copying.
+ * Design 10.1: screens and shared components take sizes from `LocalLookTokens`, `Spacing`, the part sizes of
+ * `ui/theme/PartSizes.kt` and `MaterialTheme`, not raw numbers. This greps every folder of `ui/` but `ui/theme` (the
+ * token layer itself) for `<number>.dp` (0.dp and 1.dp are allowed) and fails when a file has more than its count in
+ * `src/test/resources/dp-literal-baseline.txt`, the literals that predate the rule. Lower counts pass: after removing
+ * literals, lower the file's number (or delete its line at 0). The current counts are written to
+ * `build/reports/dp-literals.txt` for copying.
  */
 class DpLiteralLintTest {
     private val ui = File("src/main/kotlin/com/markfoundry/gallery/ui")
-    private val excluded = setOf("theme", "components", "viewer")
+    private val excluded = setOf("theme")
     private val literal = Regex("""(?<![\w.])(\d+(?:\.\d+)?)\.dp\b""")
     private val allowed = setOf("0", "1")
 

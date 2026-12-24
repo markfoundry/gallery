@@ -36,30 +36,31 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.markfoundry.gallery.ui.theme.LocalUiStyle
-import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.settings.BadgeStyle
+import com.markfoundry.gallery.ui.theme.BadgeSizes
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 /** Black 55%: the lightest pill white text may sit on over any photo (4.7:1 on white, design 2.9). */
 private val BadgePill = Color.Black.copy(alpha = 0.55f)
 private val PlainShadow = Color.Black.copy(alpha = 0.7f)
-private val BadgeInset = 5.dp
-private val PlayGlyph = 12.dp
-private val HeartGlyph = 14.dp
-private val PillPadStart = 4.dp
-private val PillPadEnd = 7.dp
-private val PillGap = 2.dp
-private val PillPadVertical = 2.dp
-private val CirclePad = 3.dp
+private val BadgeInset = BadgeSizes.inset
+private val PlayGlyph = BadgeSizes.playGlyph
+private val HeartGlyph = BadgeSizes.heartGlyph
+private val PillPadStart = BadgeSizes.pillPadStart
+private val PillPadEnd = BadgeSizes.pillPadEnd
+private val PillGap = BadgeSizes.pillGap
+private val PillPadVertical = BadgeSizes.pillPadVertical
+private val CirclePad = BadgeSizes.circlePad
 private val ShadowOffset = 1.dp
 
 // Dot (DESIGN-DOT 5, "Badges"): black 70% pills, an 11 dp play glyph, a 16 dp signal-red heart with a 2 dp shadow.
 private val DotPill = Color.Black.copy(alpha = 0.7f)
-private val DotPlayGlyph = 11.dp
-private val DotHeartGlyph = 16.dp
-private val DotHeartShadow = 2.dp
+private val DotPlayGlyph = BadgeSizes.dotPlayGlyph
+private val DotHeartGlyph = BadgeSizes.dotHeartGlyph
+private val DotHeartShadow = BadgeSizes.dotHeartShadow
 
 /** Text on tile badges grows with the font up to 1.3 times (design 8), then stops. */
 private const val BADGE_MAX_FONT_SCALE = 1.3f

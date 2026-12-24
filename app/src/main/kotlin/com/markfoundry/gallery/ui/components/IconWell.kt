@@ -14,16 +14,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.components.dot.dotOutline
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.WellSizes
 import com.markfoundry.gallery.ui.theme.isDot
 
 /** Icon well sizes (design 2.8 and 6.5): lists and tool cards, medium cards, empty states. */
 enum class WellSize(val box: Dp, val corner: Dp, val icon: Dp) {
-    SMALL(40.dp, 14.dp, 24.dp),
-    MEDIUM(72.dp, 26.dp, 36.dp),
-    LARGE(112.dp, 40.dp, 48.dp),
+    SMALL(WellSizes.smallBox, WellSizes.smallCorner, WellSizes.smallIcon),
+    MEDIUM(WellSizes.mediumBox, WellSizes.mediumCorner, WellSizes.mediumIcon),
+    LARGE(WellSizes.largeBox, WellSizes.largeCorner, WellSizes.largeIcon),
 }
 
 /** Which container the well sits on: secondary for most, error for failures, tertiary for "the phone is working". */

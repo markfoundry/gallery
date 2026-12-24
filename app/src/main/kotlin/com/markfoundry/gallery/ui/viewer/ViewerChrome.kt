@@ -75,6 +75,7 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.ViewerSizes
 import com.markfoundry.gallery.ui.theme.isDot
 
 /**
@@ -130,10 +131,10 @@ private val DotViewerColors = ViewerColors(
 )
 
 /** Top scrim: 58% to 0% over 132 dp. Bottom: 0% to 60% over 150 dp (design 2.9). */
-internal val TOP_SCRIM_HEIGHT = 132.dp
-internal val BOTTOM_SCRIM_HEIGHT = 150.dp
+internal val TOP_SCRIM_HEIGHT = ViewerSizes.topScrim
+internal val BOTTOM_SCRIM_HEIGHT = ViewerSizes.bottomScrim
 /** The viewer top bar below the status bar (design 6.1). */
-internal val VIEWER_TOP_BAR_HEIGHT = 64.dp
+internal val VIEWER_TOP_BAR_HEIGHT = ViewerSizes.topBar
 
 internal fun topScrim(colors: ViewerColors) = Brush.verticalGradient(listOf(colors.scrim.copy(alpha = 0.58f), colors.scrim.copy(alpha = 0f)))
 internal fun bottomScrim(colors: ViewerColors) = Brush.verticalGradient(listOf(colors.scrim.copy(alpha = 0f), colors.scrim.copy(alpha = 0.6f)))
@@ -333,11 +334,11 @@ internal fun OverlayChip(
     }
 }
 
-internal val OVERLAY_CHIP_HEIGHT = 30.dp
+internal val OVERLAY_CHIP_HEIGHT = ViewerSizes.overlayChip
 private val DotChipBlack = Color.Black.copy(alpha = 0.45f)
 private val DOT_TITLE_SIZE = 13.sp
 private val DOT_SUBTITLE_SIZE = 11.sp
-internal val OVERLAY_CHIP_ICON = 18.dp
+internal val OVERLAY_CHIP_ICON = ViewerSizes.overlayChipIcon
 
 /**
  * Hides the status and navigation bars with the chrome (they come back with a swipe), and keeps their icons readable
