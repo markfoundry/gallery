@@ -56,7 +56,7 @@ class PrivacyReportTest {
         )
         assertEquals(4, rows.first().permissions.size)
         assertEquals("To show your library", rows.first().why)
-        assertEquals("To show where a photo was taken", rows[1].why)
+        assertEquals("To show where a photo was taken and to group trips; places stay in a local index on this phone", rows[1].why)
         assertEquals("To move and delete without a prompt each time", rows[2].why)
         assertTrue(rows.last().other)
         assertEquals(merged.toSet(), rows.flatMap { it.permissions }.toSet())
