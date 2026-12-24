@@ -6,12 +6,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.data.AppLibraryIndex
 import com.markfoundry.gallery.settings.SettingsStore
 import com.markfoundry.gallery.ui.AppRoot
 import com.markfoundry.gallery.ui.theme.GalleryTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The saved library index is read while the activity and its first frame are built (docs/PERFORMANCE.md).
+        AppLibraryIndex.preload(applicationContext)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val store = SettingsStore(applicationContext)
