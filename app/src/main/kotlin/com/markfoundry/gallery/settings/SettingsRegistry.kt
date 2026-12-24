@@ -372,7 +372,7 @@ object SettingsRegistry {
         },
     )
     val textScale = IntSetting(
-        "textScalePercent", "Text size", "On top of the phone's own font size", Page.THEME, false,
+        "textScalePercent", "Text size", "On top of the phone's own font size, up to 200% in all", Page.THEME, false,
         listOf("font", "text", "size", "bigger", "smaller", "accessibility", "large", "read"),
         min = AppSettings.MIN_TEXT_SCALE, max = AppSettings.MAX_TEXT_SCALE, step = 5, live = false, unit = "percent",
         format = { "$it%" }, get = { it.textScalePercent }, set = { s, v -> s.copy(textScalePercent = v) },
