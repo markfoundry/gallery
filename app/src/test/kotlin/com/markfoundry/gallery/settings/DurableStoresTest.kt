@@ -113,6 +113,21 @@ class DurableStoresTest {
     }
 
     @Test
+    fun theDefaultCheckKeepsAnyValidJsonSoNoOtherStoreLosesItsFile() {
+        // Stores that do not say what they hold (memories, search prefs, onboarding) keep an array or an object.
+        val list = File(dir, "list.json").apply { writeText("""["a","b"]""") }
+        assertEquals(listOf("a", "b"), JsonFileState(list, SearchHistory::fromJson, SearchHistory::toJson, writer = now).flow.value)
+        assertFalse(File(dir, "list.json.bak").exists())
+        val obj = File(dir, "obj.json").apply { writeText("""{"hidden":["x"]}""") }
+        JsonFileState(obj, { it }, { it ?: "" }, writer = now)
+        assertFalse(File(dir, "obj.json.bak").exists())
+        // Only text that is not JSON at all is moved aside.
+        val bad = File(dir, "bad.json").apply { writeText("not json") }
+        JsonFileState(bad, { it }, { it ?: "" }, writer = now)
+        assertTrue(File(dir, "bad.json.bak").exists())
+    }
+
+    @Test
     fun durableWriteReplacesTheWholeFile() {
         val file = File(dir, "x.json").apply { writeText("""{"a":"a much longer old value than the new one"}""") }
         assertTrue(DurableJson.write(file, """{"a":1}"""))

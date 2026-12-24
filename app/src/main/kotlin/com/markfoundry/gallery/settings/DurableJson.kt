@@ -32,6 +32,9 @@ internal object DurableJson {
         false
     }
 
+    /** Any JSON value a store writes (object or array): the safe default for a store that does not say. */
+    fun isJson(text: String): Boolean = isObject(text) || isArray(text)
+
     /** True when [text] is an object whose integer [key] is above [current] (a file from a newer version). */
     fun newerThan(text: String, key: String, current: Int): Boolean = try {
         JSONObject(text).optInt(key, current) > current

@@ -21,7 +21,7 @@ class JsonFileState<T>(
     private val file: File,
     decode: (String?) -> T,
     private val encode: (T) -> String,
-    isValid: (String) -> Boolean = DurableJson::isObject,
+    isValid: (String) -> Boolean = DurableJson::isJson,
     isNewer: (String) -> Boolean = { false },
     private val writer: Executor = SHARED_WRITER,
 ) {
