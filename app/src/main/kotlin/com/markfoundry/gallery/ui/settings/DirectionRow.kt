@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
@@ -146,14 +147,15 @@ private fun DirectionCard(
         Canvas(Modifier.fillMaxWidth().height(PREVIEW_HEIGHT)) {
             drawDirectionPreview(option.value, tint, frame, settle.value)
         }
-        Row(Modifier.padding(top = Spacing.s), verticalAlignment = Alignment.CenterVertically) {
+        // The row keeps the tick's height either way, so both cards' text lines up.
+        Row(Modifier.padding(top = Spacing.s).heightIn(min = TICK), verticalAlignment = Alignment.CenterVertically) {
             Text(option.label, style = MaterialTheme.typography.titleSmall, color = title, modifier = Modifier.weight(1f))
             AnimatedVisibility(
                 selected,
                 enter = scaleIn(motion.spatialFast(), initialScale = 0.5f) + fadeIn(motion.effects()),
                 exit = scaleOut(motion.spatialFast(), targetScale = 0.5f) + fadeOut(motion.effects()),
             ) {
-                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = c.primary, modifier = Modifier.size(Spacing.m + Spacing.xs))
+                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = c.primary, modifier = Modifier.size(TICK))
             }
         }
         Text(line, style = MaterialTheme.typography.bodySmall, color = body, modifier = Modifier.padding(top = Spacing.xs / 2))
@@ -161,6 +163,7 @@ private fun DirectionCard(
 }
 
 private val PREVIEW_HEIGHT = Spacing.xxl + Spacing.m
+private val TICK = Spacing.m + Spacing.xs
 
 /**
  * A phone outline with a little grid in it: the newest tiles strongest, fading with age, the bar's pill at the bottom,
