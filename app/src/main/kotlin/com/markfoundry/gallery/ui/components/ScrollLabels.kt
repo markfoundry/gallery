@@ -48,16 +48,32 @@ class ScrollLabels(private val locale: Locale = Locale.getDefault(), private val
     fun periodStart(items: List<MediaItem>, sort: SortKey, index: Int, grouping: Granularity): Int {
         val date = Grouping.dateOf(sort) ?: return index
         if (index !in items.indices) return index.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-        val ms = date(items[index])
-        val range = if (ms <= 0) Long.MIN_VALUE..0L else {
-            val day = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
-            val first = if (grouping == Granularity.YEAR) day.withDayOfYear(1) else day.withDayOfMonth(1)
-            val next = if (grouping == Granularity.YEAR) first.plusYears(1) else first.plusMonths(1)
-            first.atStartOfDay(zone).toInstant().toEpochMilli() until next.atStartOfDay(zone).toInstant().toEpochMilli()
-        }
+        val range = period(date(items[index]), grouping)
         var i = index
         while (i > 0 && date(items[i - 1]) in range) i--
         return i
+    }
+
+    /**
+     * The last item, in list order, of the month (or year) that holds item [index]: where a bottom-up grid's scroller
+     * lands, with that row at the bottom. Non-date sorts land on the item itself.
+     */
+    fun periodEnd(items: List<MediaItem>, sort: SortKey, index: Int, grouping: Granularity): Int {
+        val date = Grouping.dateOf(sort) ?: return index
+        if (index !in items.indices) return index.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        val range = period(date(items[index]), grouping)
+        var i = index
+        while (i < items.lastIndex && date(items[i + 1]) in range) i++
+        return i
+    }
+
+    /** The bounds of the month (the year for YEAR) holding [ms]; undated items share one period. */
+    private fun period(ms: Long, grouping: Granularity): LongRange {
+        if (ms <= 0) return Long.MIN_VALUE..0L
+        val day = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+        val first = if (grouping == Granularity.YEAR) day.withDayOfYear(1) else day.withDayOfMonth(1)
+        val next = if (grouping == Granularity.YEAR) first.plusYears(1) else first.plusMonths(1)
+        return first.atStartOfDay(zone).toInstant().toEpochMilli() until next.atStartOfDay(zone).toInstant().toEpochMilli()
     }
 
     /**
@@ -92,9 +108,11 @@ class ScrollLabels(private val locale: Locale = Locale.getDefault(), private val
     /**
      * Year labels along the scroller track while dragging: the fraction of the scroll range where each
      * year starts, dropping any closer than [minGap] to the one kept before it. Empty for non-date sorts.
-     * Years are found by comparing against the current year's bounds, so 50,000 items cost one pass.
+     * Years are found by comparing against the current year's bounds, so 50,000 items cost one pass. [probePx] is how
+     * far below the view's top the bubble reads (0, or the view's height for a bottom-up grid), so a mark sits where
+     * the bubble turns to its year.
      */
-    fun yearMarks(items: List<MediaItem>, sort: SortKey, geometry: GridGeometry, viewport: Int, minGap: Float): List<TrackMark> {
+    fun yearMarks(items: List<MediaItem>, sort: SortKey, geometry: GridGeometry, viewport: Int, minGap: Float, probePx: Int = 0): List<TrackMark> {
         val date = Grouping.dateOf(sort) ?: return emptyList()
         val max = geometry.maxScroll(viewport)
         if (max <= 0 || items.isEmpty() || geometry.rowCount == 0) return emptyList()
@@ -108,7 +126,7 @@ class ScrollLabels(private val locale: Locale = Locale.getDefault(), private val
             val year = Instant.ofEpochMilli(ms).atZone(zone).year
             start = LocalDate.of(year, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
             end = LocalDate.of(year + 1, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val f = (geometry.topOf(geometry.rowOfItem(i)).toFloat() / max).coerceIn(0f, 1f)
+            val f = ((geometry.topOf(geometry.rowOfItem(i)) - probePx).toFloat() / max).coerceIn(0f, 1f)
             if (out.isEmpty() || f - lastKept >= minGap) {
                 out += TrackMark(f, year.toString())
                 lastKept = f

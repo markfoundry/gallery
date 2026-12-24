@@ -1,0 +1,174 @@
+package com.markfoundry.gallery.ui.components
+
+import com.markfoundry.gallery.bestTimeMs
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.Grouping
+import com.markfoundry.gallery.domain.Row
+import com.markfoundry.gallery.settings.Granularity
+import com.markfoundry.gallery.settings.GridDirection
+import com.markfoundry.gallery.syntheticLibrary
+import com.markfoundry.gallery.testItem
+import java.time.ZoneId
+import java.util.Locale
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GridOrderTest {
+    private val up = GridDirection.BOTTOM_UP
+    private val down = GridDirection.TOP_DOWN
+    private val utc = ZoneId.of("UTC")
+    private val day = 86_400_000L
+
+    /** Newest first, as the timeline is sorted: [perDay] photos on each of [days] days, an hour apart. */
+    private fun library(days: Int, perDay: Int): List<MediaItem> = buildList {
+        var id = 1L
+        for (d in 0 until days) for (k in 0 until perDay) add(testItem(id++, takenMs = 1_800_000_000_000L - d * day - k * 3_600_000L))
+    }
+
+    private fun rows(items: List<MediaItem>) = Grouping.rows(items, Granularity.DAY, utc, Locale.ENGLISH, 0, date = { it.takenMs })
+
+    private fun geometry(items: List<MediaItem>) = GridGeometry.build(rows(items), 4, 400, 0, 50)
+
+    @Test
+    fun bottomUpRunsSectionsOldestToNewestAndReadsEachInOrder() {
+        val lib = library(days = 3, perDay = 5)
+        val shown = GridOrder.displayed(lib, up)
+        val r = rows(shown)
+        val headers = r.filterIsInstance<Row.Header>()
+        // Sections go from the oldest day down to the newest.
+        assertEquals(headers.map { it.day }.sorted(), headers.map { it.day })
+        // Inside a section, left to right and top to bottom, oldest first.
+        val first = headers.first()
+        val times = first.range.map { shown[it].takenMs }
+        assertEquals(times.sorted(), times)
+        // The newest photo is the very last tile, so it sits at the bottom right of the last row.
+        assertEquals(lib.first().id, (r.last() as Row.Tile).item.id)
+        // Top-down is the list as given.
+        assertTrue(GridOrder.displayed(lib, down) === lib)
+    }
+
+    @Test
+    fun indicesMapBackToTheCallersListBothWays() {
+        val lib = library(days = 2, perDay = 3)
+        val shown = GridOrder.displayed(lib, up)
+        for (i in shown.indices) {
+            val source = GridOrder.sourceIndex(i, lib.size, up)
+            assertEquals(shown[i].id, lib[source].id)
+            assertEquals(i, GridOrder.sourceIndex(source, lib.size, up))
+        }
+        assertEquals(4, GridOrder.sourceIndex(4, lib.size, down))
+    }
+
+    @Test
+    fun theViewerPagesInTheOrderOnScreen() {
+        val lib = library(days = 1, perDay = 4)
+        // The caller's index 0 is the newest; bottom-up it is the last page, so swiping back goes to older photos.
+        val (list, at) = GridOrder.forViewer(lib, 0, up)
+        assertEquals(lib.first().id, list[at].id)
+        assertEquals(lib.lastIndex, at)
+        assertEquals(lib[1].id, list[at - 1].id)
+        val (same, i) = GridOrder.forViewer(lib, 2, down)
+        assertTrue(same === lib)
+        assertEquals(2, i)
+        var opened: Pair<List<MediaItem>, Int>? = null
+        openInGridOrder(lib, 1, up) { l, x -> opened = l to x }
+        assertEquals(lib[1].id, opened!!.first[opened!!.second].id)
+    }
+
+    @Test
+    fun aBottomUpGridOpensOnItsLastRow() {
+        assertEquals(0, GridOrder.startRow(10, down))
+        assertEquals(9, GridOrder.startRow(10, up))
+        assertEquals(0, GridOrder.startRow(0, up))
+        val g = geometry(GridOrder.displayed(library(days = 4, perDay = 6), up))
+        val viewport = 300
+        assertTrue(GridOrder.isAtStart(g, g.maxScroll(viewport), viewport, up))
+        assertTrue(GridOrder.isAtStart(g, g.maxScroll(viewport) - GridOrder.END_SLACK, viewport, up))
+        assertFalse(GridOrder.isAtStart(g, g.maxScroll(viewport) - 50, viewport, up))
+        assertTrue(GridOrder.isAtStart(g, 0, viewport, down))
+        assertFalse(GridOrder.isAtStart(g, 1, viewport, down))
+    }
+
+    @Test
+    fun flippingKeepsTheMiddlePhotoAtTheSameHeight() {
+        val lib = library(days = 30, perDay = 7)
+        val viewport = 600
+        val before = geometry(lib)
+        for (scroll in listOf(900, 2_000, 3_333)) {
+            val anchor = GridOrder.anchorAt(before, scroll, viewport)
+            assertNotNull(anchor)
+            anchor!!
+            val y = before.topOf(before.rowOfItem(anchor.item)) - scroll
+            assertEquals(y, anchor.y)
+            // Its line is the one in the middle of the view.
+            assertTrue(anchor.y in 0..viewport)
+            // Flip: the same photo, found by id in the reversed list, goes back to the same height.
+            val shown = GridOrder.displayed(lib, up)
+            val after = geometry(shown)
+            val index = shown.indexOfFirst { it.id == lib[anchor.item].id }
+            val t = GridOrder.keep(after, index, anchor.y)
+            val newScroll = after.scrollOf(t.row, t.offset)
+            assertEquals(anchor.y, after.topOf(after.rowOfItem(index)) - newScroll)
+            // And back again lands where it started.
+            val again = GridOrder.keep(before, anchor.item, anchor.y)
+            assertEquals(after.topOf(after.rowOfItem(index)) - newScroll, before.topOf(before.rowOfItem(anchor.item)) - before.scrollOf(again.row, again.offset))
+        }
+        assertEquals(null, GridOrder.anchorAt(GridGeometry.EMPTY, 0, viewport))
+    }
+
+    @Test
+    fun theScrollerReadsTheBottomRowForABottomUpGrid() {
+        val shown = GridOrder.displayed(library(days = 20, perDay = 5), up)
+        val g = geometry(shown)
+        val viewport = 500
+        // At the end (the thumb at the bottom) it names the newest photo, the last one.
+        assertEquals(shown.lastIndex, GridOrder.probeItem(g, g.scrollAt(1f, viewport), viewport, up))
+        // Top-down at the top it names the first; bottom-up at the top the last tile of the first screen's bottom line.
+        assertEquals(0, GridOrder.probeItem(g, g.scrollAt(0f, viewport), viewport, down))
+        val bottomOfFirstScreen = GridOrder.probeItem(g, 0, viewport, up)
+        assertEquals(g.itemAtBottom(0, viewport), bottomOfFirstScreen)
+        assertTrue(bottomOfFirstScreen > 0)
+        assertEquals(viewport, GridOrder.probePx(viewport, up))
+        assertEquals(0, GridOrder.probePx(viewport, down))
+        // Landing puts the period's last item's line at the bottom of the view.
+        val item = 37
+        val t = GridOrder.bottomLanding(g, item, viewport)
+        val row = g.rowOfItem(item)
+        assertEquals(g.topOf(row) + g.height(row), g.scrollOf(t.row, t.offset) + viewport)
+        // Near the top it cannot scroll above 0.
+        assertEquals(ScrollTarget(0, 0), GridOrder.bottomLanding(g, 0, viewport))
+    }
+
+    @Test
+    fun comingBackFromTheViewerRevealsThePhotoAThirdFromTheStartEdge() {
+        assertEquals(1_000 - 300, GridOrder.revealScroll(1_000, 100, 900, down))
+        // Bottom-up: its line's bottom two thirds of the way down, a third of the view below it.
+        assertEquals(1_000 + 100 - 600, GridOrder.revealScroll(1_000, 100, 900, up))
+    }
+
+    @Test
+    fun fiftyThousandItemsStayFastBottomUp() {
+        val lib = syntheticLibrary(50_000)
+        val reversed = bestTimeMs { GridOrder.displayed(lib, up) }
+        assertTrue("reversing took $reversed ms", reversed < 5)
+        val shown = GridOrder.displayed(lib, up)
+        val r = Grouping.rows(shown, Granularity.DAY, utc, Locale.ENGLISH, 0)
+        assertEquals(50_000, r.count { it is Row.Tile })
+        val build = bestTimeMs { GridGeometry.build(r, 4, 1080, 4, 140) }
+        assertTrue("geometry took $build ms", build < 300)
+        val g = GridGeometry.build(r, 4, 1080, 4, 140)
+        val lookups = bestTimeMs {
+            for (i in 0..10_000) {
+                GridOrder.probeItem(g, g.scrollAt(i / 10_000f, 2000), 2000, up)
+                GridOrder.anchorAt(g, g.scrollAt(i / 10_000f, 2000), 2000)
+            }
+        }
+        assertTrue("lookups took $lookups ms", lookups < 100)
+        // Finding the anchor by id after a flip is one pass.
+        val find = bestTimeMs { shown.indexOfFirst { it.id == lib.last().id } }
+        assertTrue("find took $find ms", find < 50)
+    }
+}

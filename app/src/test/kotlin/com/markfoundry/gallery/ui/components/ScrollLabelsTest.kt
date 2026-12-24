@@ -86,4 +86,36 @@ class ScrollLabelsTest {
         // Names have no months: the item itself.
         assertEquals(3, labels.periodStart(list, SortKey.NAME, 3, Granularity.MONTH))
     }
+
+    @Test
+    fun aBottomUpGridLandsOnTheEndOfTheShownMonthOrYear() {
+        // Shown oldest first (bottom to top): the period's last item is its newest, the one that goes to the bottom.
+        val list = listOf(
+            testItem(4, takenMs = ms(2026, 11, 1)), testItem(3, takenMs = ms(2026, 11, 30)),
+            testItem(2, takenMs = ms(2026, 12, 2)), testItem(1, takenMs = ms(2026, 12, 20)),
+        )
+        assertEquals(1, labels.periodEnd(list, SortKey.TAKEN, 0, Granularity.MONTH))
+        assertEquals(3, labels.periodEnd(list, SortKey.TAKEN, 2, Granularity.MONTH))
+        assertEquals(3, labels.periodEnd(list, SortKey.TAKEN, 0, Granularity.YEAR))
+        assertEquals(1, labels.periodEnd(list, SortKey.NAME, 1, Granularity.MONTH))
+        // Out of range is clamped, an empty list gives 0.
+        assertEquals(3, labels.periodEnd(list, SortKey.TAKEN, 9, Granularity.MONTH))
+        assertEquals(0, labels.periodEnd(emptyList(), SortKey.TAKEN, 0, Granularity.MONTH))
+    }
+
+    @Test
+    fun yearMarksMoveToWhereABottomProbeTurnsToTheirYear() {
+        // One item per line (1 column, 100 px each), oldest first: 2024 at rows 0..2, 2025 at 3..5, 2026 at 6..9.
+        val years = listOf(2024, 2024, 2024, 2025, 2025, 2025, 2026, 2026, 2026, 2026)
+        val list = years.mapIndexed { i, y -> testItem(i + 1L, takenMs = ms(y, 1 + i % 12, 10)) }
+        val g = GridGeometry.build(list.map { com.markfoundry.gallery.domain.Row.Tile(it) }, 1, 100, 0, 50)
+        val viewport = 300
+        // max scroll = 1000 - 300 = 700. Top probe: 2025 starts at 300 (0.43); bottom probe: 300 - 300 = 0.
+        val top = labels.yearMarks(list, SortKey.TAKEN, g, viewport, minGap = 0f)
+        assertEquals(listOf("2024", "2025", "2026"), top.map { it.label })
+        assertEquals(300f / 700, top[1].fraction, 0.001f)
+        val bottom = labels.yearMarks(list, SortKey.TAKEN, g, viewport, minGap = 0f, probePx = viewport)
+        assertEquals(0f, bottom[1].fraction, 0.001f)
+        assertEquals(300f / 700, bottom[2].fraction, 0.001f)
+    }
 }
