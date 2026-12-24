@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -64,6 +66,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.JsonFileState
@@ -83,10 +86,11 @@ import com.markfoundry.gallery.domain.Suggestion
 import com.markfoundry.gallery.domain.Suggestions
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.Route
+import com.markfoundry.gallery.ui.albums.OrganizeSizes
 import com.markfoundry.gallery.ui.albums.SelectionActionsHost
 import com.markfoundry.gallery.ui.albums.SelectionTopBar
-import com.markfoundry.gallery.ui.albums.OrganizeSizes
 import com.markfoundry.gallery.ui.albums.aboveBar
+import com.markfoundry.gallery.ui.albums.fadeThrough
 import com.markfoundry.gallery.ui.albums.rememberPeopleOn
 import com.markfoundry.gallery.ui.components.OnTabReselected
 import com.markfoundry.gallery.ui.components.SettingsButton
@@ -95,6 +99,7 @@ import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -175,6 +180,7 @@ fun SearchTab(
     val mode = searchMode(text, submitted, focused, filters.active)
 
     val focus = LocalFocusManager.current
+    val motion = LocalMotion.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val selection = rememberSelectionState()
@@ -239,7 +245,7 @@ fun SearchTab(
         contentWindowInsets = WindowInsets(0),
         snackbarHost = { SnackbarHost(snackbar, Modifier.aboveBar()) },
         topBar = {
-            AnimatedContent(selection.active, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "searchBar") { selecting ->
+            AnimatedContent(selection.active, transitionSpec = { motion.fadeThrough() }, label = "searchBar") { selecting ->
                 if (selecting) {
                     SelectionTopBar(selection, results.orEmpty())
                 } else {
@@ -256,18 +262,32 @@ fun SearchTab(
                             )
                             SettingsButton()
                         }
-                        when (mode) {
-                            SearchMode.START -> TypeChips(filters) { filters = it }
-                            SearchMode.RESULTS -> ActiveFilterRow(filters, names, onFilters = { filters = it }, onMore = { sheet = true })
-                            SearchMode.TYPING -> Unit
+                        // Type chips at the start, the active filters with results, nothing while typing: one row that
+                        // cross-fades and resizes between them.
+                        AnimatedContent(
+                            targetState = mode,
+                            transitionSpec = { motion.fadeThrough().using(SizeTransform(clip = false) { _, _ -> motion.spatial(IntSize.VisibilityThreshold) }) },
+                            label = "searchChips",
+                        ) { m ->
+                            when (m) {
+                                SearchMode.START -> TypeChips(filters) { filters = it }
+                                SearchMode.RESULTS -> ActiveFilterRow(filters, names, onFilters = { filters = it }, onMore = { sheet = true })
+                                SearchMode.TYPING -> Box(Modifier.fillMaxWidth())
+                            }
                         }
                     }
                 }
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
-            when (mode) {
+        // The start screen, suggestions and results fade through each other (design 7, `effects`).
+        AnimatedContent(
+            targetState = mode,
+            transitionSpec = { motion.fadeThrough() },
+            modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
+            label = "searchBody",
+        ) { m ->
+            when (m) {
                 SearchMode.START -> StartSections(
                     state = start,
                     recent = recent,
@@ -315,6 +335,7 @@ fun SearchTab(
                         onOpen(list, i)
                     },
                     onClearFilters = { filters = SearchFilters() },
+                    requestKey = request,
                 )
             }
         }
@@ -351,6 +372,7 @@ internal fun SearchField(
     modifier: Modifier = Modifier,
 ) {
     val empty = state.text.isEmpty()
+    val motion = LocalMotion.current
     val requester = remember { FocusRequester() }
     Surface(
         onClick = { requester.requestFocus() },
@@ -359,7 +381,7 @@ internal fun SearchField(
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(Modifier.heightIn(min = OrganizeSizes.searchBar).padding(horizontal = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
-            AnimatedContent(active, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "leading") { on ->
+            AnimatedContent(active, transitionSpec = { fadeIn(motion.effectsFast()) togetherWith fadeOut(motion.effectsFast()) }, label = "leading") { on ->
                 if (on) {
                     ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack), tint = MaterialTheme.colorScheme.onSurface)
                 } else {
@@ -384,10 +406,10 @@ internal fun SearchField(
                         .semantics { contentDescription = "Search your photos" },
                 )
             }
-            AnimatedVisibility(!empty, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+            AnimatedVisibility(!empty, enter = fadeIn(motion.effectsFast()) + scaleIn(motion.spatialFast()), exit = fadeOut(motion.effectsFast()) + scaleOut(motion.spatialFast())) {
                 ToolbarIconButton(ToolbarAction("Clear search", Icons.Outlined.Close, { state.clearText() }))
             }
-            AnimatedVisibility(empty, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
+            AnimatedVisibility(empty, enter = fadeIn(motion.effectsFast()) + scaleIn(motion.spatialFast()), exit = fadeOut(motion.effectsFast()) + scaleOut(motion.spatialFast())) {
                 ToolbarIconButton(ToolbarAction("Filters", Icons.Outlined.Tune, onFilters))
             }
         }

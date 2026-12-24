@@ -1,10 +1,13 @@
 package com.markfoundry.gallery.ui.search
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +23,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
@@ -32,8 +34,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -47,7 +47,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -56,6 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.domain.DateFilter
 import com.markfoundry.gallery.domain.DatePreset
@@ -63,13 +63,16 @@ import com.markfoundry.gallery.domain.FolderRef
 import com.markfoundry.gallery.domain.SearchFilters
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.Suggestion
+import com.markfoundry.gallery.ui.albums.CheckChip
 import com.markfoundry.gallery.ui.albums.OrganizeSizes
 import com.markfoundry.gallery.ui.albums.barClearance
+import com.markfoundry.gallery.ui.albums.bleedHorizontally
+import com.markfoundry.gallery.ui.albums.itemMotion
 import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.components.SegmentedListItem
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.segmentShape
-import com.markfoundry.gallery.ui.components.SegmentedListItem
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -82,6 +85,12 @@ private const val MAX_YEAR_CHIPS = 3
 
 /** Sections stagger in this far apart, on the first show only (design 5.21). */
 private const val STAGGER_MS = 30L
+
+/** Sections after this many start together, so a long start screen is never slow to fill. */
+private const val STAGGER_MAX_STEPS = 5
+
+/** How long section [index] waits before it fades in on the first show. */
+internal fun staggerDelayMs(index: Int): Long = index.coerceIn(0, STAGGER_MAX_STEPS) * STAGGER_MS
 
 /**
  * The Search start (design 5.21): Recent (when searches are remembered), the People card while People is off, Dates
@@ -107,19 +116,25 @@ internal fun StartSections(
     val bigFolders = remember(folders) { folders.sortedByDescending { it.count }.take(MAX_FOLDER_CHIPS) }
     var staggered by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay(STAGGER_MS * 6)
+        delay(staggerDelayMs(STAGGER_MAX_STEPS) + STAGGER_MS)
         staggered = true
     }
     val sections = buildList<Pair<String, @Composable () -> Unit>> {
         if (recent.isNotEmpty()) add("recent" to {
             Section("Recent", action = "Clear", onAction = onClearRecent) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                FlowRow(
+                    // Removing a search lets the chips close up instead of jumping.
+                    Modifier.animateContentSize(LocalMotion.current.spatial(IntSize.VisibilityThreshold)),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.s),
+                ) {
                     for (q in recent) RecentChip(q, onClick = { onRecent(q) }, onRemove = { onRemoveRecent(q) })
                 }
             }
         })
         if (showPeopleCard) add("people" to { PeopleCard(onSetUpPeople, onDismissPeople) })
-        add("dates" to {
+        // With no photos yet there are no dates to offer.
+        if (years.isNotEmpty()) add("dates" to {
             Section("Dates") {
                 ChipScroller {
                     dates.forEachIndexed { i, d ->
@@ -155,7 +170,7 @@ internal fun StartSections(
         verticalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
         itemsIndexed(sections, key = { _, s -> s.first }) { i, (_, content) ->
-            Box(Modifier.staggerIn(i, run = !staggered).animateItem()) { content() }
+            Box(itemMotion().staggerIn(i, run = !staggered)) { content() }
         }
     }
 }
@@ -167,7 +182,7 @@ private fun Modifier.staggerIn(index: Int, run: Boolean): Modifier {
     val progress = remember { Animatable(if (run && !motion.reduced) 0f else 1f) }
     LaunchedEffect(Unit) {
         if (progress.value < 1f) {
-            delay(index * STAGGER_MS)
+            delay(staggerDelayMs(index))
             progress.animateTo(1f, motion.effectsSlow())
         }
     }
@@ -201,7 +216,7 @@ private fun Section(title: String, action: String? = null, onAction: () -> Unit 
 @Composable
 private fun ChipScroller(content: @Composable () -> Unit) {
     Row(
-        Modifier.horizontalScroll(rememberScrollState()),
+        Modifier.bleedHorizontally(Spacing.screenMargin).horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.screenMargin),
         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
     ) { content() }
 }
@@ -257,14 +272,7 @@ internal fun TypeChips(filters: SearchFilters, onFilters: (SearchFilters) -> Uni
         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
         for (kind in SearchFilters.typeChips) {
-            val on = kind in filters.kinds
-            FilterChip(
-                selected = on,
-                onClick = { onFilters(filters.toggle(kind)) },
-                label = { Text(kind.label) },
-                leadingIcon = if (on) ({ Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }) else null,
-                shape = GalleryShape.m,
-            )
+            CheckChip(kind in filters.kinds, onClick = { onFilters(filters.toggle(kind)) }, label = kind.label)
         }
     }
 }
@@ -292,7 +300,7 @@ internal fun SuggestionList(text: String, suggestions: List<Suggestion>, onPick:
                 },
                 shape = segmentShape(i, rows.size),
                 onClick = { if (s != null) onPick(s) else onSearch() },
-                modifier = Modifier.animateItem().semantics(mergeDescendants = true) {
+                modifier = itemMotion().semantics(mergeDescendants = true) {
                     contentDescription = if (s == null) "Search for ${text.trim()}" else "${s.label}, ${s.kind.lowercase()}, ${SizeFormat.count(s.count)}"
                 },
             )

@@ -14,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
@@ -26,11 +25,11 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDateRangePickerState
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +50,9 @@ import com.markfoundry.gallery.domain.FolderRef
 import com.markfoundry.gallery.domain.SearchFilters
 import com.markfoundry.gallery.domain.SizeFilter
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.ui.albums.CheckChip
 import com.markfoundry.gallery.ui.albums.OrganizeSizes
+import com.markfoundry.gallery.ui.albums.RollingCount
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
 import java.time.Instant
@@ -61,6 +62,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val ThisYear = DateFilter.Preset(DatePreset.THIS_YEAR)
+
+/** The live count while it is still being worked out. */
+private const val NO_COUNT = -1
 
 /** The filter sheet's button: "Show 214 results", "Show 1 result", "No results" (design 5.22). */
 internal fun showResultsLabel(count: Int?): String = when (count) {
@@ -123,7 +127,7 @@ internal fun FilterSheet(
                 onClick = { close { onApply(draft) } },
                 enabled = live != 0,
                 modifier = Modifier.fillMaxWidth().padding(top = Spacing.l).heightIn(min = Spacing.touchTarget).semantics { liveRegion = LiveRegionMode.Polite },
-            ) { Text(showResultsLabel(live)) }
+            ) { RollingCount(live ?: NO_COUNT) { Text(showResultsLabel(it.takeIf { n -> n != NO_COUNT })) } }
         }
     }
 
@@ -164,13 +168,7 @@ private fun FilterGroup(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = if (selected) ({ Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }) else null,
-        shape = GalleryShape.m,
-    )
+    CheckChip(selected, onClick, label)
 }
 
 /** "Any folder" or one folder, from a menu of every visible folder, largest first. */

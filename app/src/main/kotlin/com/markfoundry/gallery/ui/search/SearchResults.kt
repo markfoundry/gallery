@@ -1,12 +1,5 @@
 package com.markfoundry.gallery.ui.search
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,12 +51,15 @@ import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.SortKey
+import com.markfoundry.gallery.ui.albums.RollingCount
+import com.markfoundry.gallery.ui.albums.appear
 import com.markfoundry.gallery.ui.albums.barClearance
+import com.markfoundry.gallery.ui.albums.fadeInOnChange
+import com.markfoundry.gallery.ui.albums.itemMotion
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.MediaGrid
 import com.markfoundry.gallery.ui.components.SelectionState
 import com.markfoundry.gallery.ui.theme.GalleryShape
-import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.tabular
 
@@ -93,7 +89,7 @@ internal fun ActiveFilterRow(filters: SearchFilters, names: Map<String, String>,
                 label = { Text(chip.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 trailingIcon = { Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(InputChipDefaults.IconSize)) },
                 shape = GalleryShape.m,
-                modifier = Modifier.animateItem().semantics { contentDescription = "${chip.description}, remove" },
+                modifier = itemMotion().semantics { contentDescription = "${chip.description}, remove" },
             )
         }
         item(key = "more") {
@@ -102,7 +98,7 @@ internal fun ActiveFilterRow(filters: SearchFilters, names: Map<String, String>,
                 label = { Text("Filter") },
                 leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
                 shape = GalleryShape.m,
-                modifier = Modifier.animateItem(),
+                modifier = itemMotion(),
             )
         }
     }
@@ -125,6 +121,7 @@ internal fun Results(
     grid: LazyGridState,
     onOpen: (List<MediaItem>, Int) -> Unit,
     onClearFilters: () -> Unit,
+    requestKey: String = "",
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val hideKeyboard = remember(keyboard) {
@@ -137,20 +134,22 @@ internal fun Results(
     }
     val list = results ?: return
     Column(Modifier.fillMaxSize().nestedScroll(hideKeyboard)) {
-        Row(Modifier.fillMaxWidth().padding(start = Spacing.screenMargin + Spacing.xs, end = Spacing.s), verticalAlignment = Alignment.CenterVertically) {
-            ResultCount(list.size, Modifier.weight(1f))
-            OrderButton(order, onOrder)
-        }
         if (list.isEmpty()) {
             EmptyState(
                 Icons.Outlined.SearchOff,
                 noResultsTitle(query),
+                Modifier.appear(),
                 body = SEARCH_SCOPE_TEXT,
                 actionLabel = if (filtersActive) "Clear filters" else null,
                 onAction = if (filtersActive) onClearFilters else null,
             )
         } else {
-            Box(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth().padding(start = Spacing.screenMargin + Spacing.xs, end = Spacing.s), verticalAlignment = Alignment.CenterVertically) {
+                ResultCount(list.size, Modifier.weight(1f))
+                OrderButton(order, onOrder)
+            }
+            // A new query, filter or order brings its results in with a fade instead of a cut.
+            Box(Modifier.weight(1f).fadeInOnChange(requestKey)) {
                 MediaGrid(
                     items = list,
                     settings = resultGridSettings(settings, order),
@@ -168,23 +167,8 @@ internal fun Results(
 
 @Composable
 private fun ResultCount(n: Int, modifier: Modifier = Modifier) {
-    val motion = LocalMotion.current
     val label = if (n == 1) "1 result" else "${SizeFormat.count(n)} results"
-    AnimatedContent(
-        targetState = n,
-        transitionSpec = {
-            if (motion.reduced) {
-                fadeIn(motion.effects()) togetherWith fadeOut(motion.effects())
-            } else {
-                val up = targetState > initialState
-                (slideInVertically(motion.spatialFast()) { if (up) it / 2 else -it / 2 } + fadeIn(motion.effects()))
-                    .togetherWith(slideOutVertically(motion.spatialFast()) { if (up) -it / 2 else it / 2 } + fadeOut(motion.effects()))
-                    .using(SizeTransform(clip = false))
-            }
-        },
-        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite; contentDescription = label },
-        label = "resultCount",
-    ) { count ->
+    RollingCount(n, modifier.semantics { liveRegion = LiveRegionMode.Polite; contentDescription = label }) { count ->
         Text(
             if (count == 1) "1 result" else "${SizeFormat.count(count)} results",
             style = MaterialTheme.typography.bodyMedium.tabular,

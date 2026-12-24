@@ -41,4 +41,10 @@ class SearchScreenLogicTest {
         assertFalse(resultGridSettings(base, SearchOrder.OLDEST).sortDescending)
         assertEquals(base.columnsPortrait, newest.columnsPortrait)
     }
+
+    @Test
+    fun startSectionsStaggerThirtyMsApartUpToTheSixth() {
+        assertEquals(listOf(0L, 30L, 60L, 150L, 150L), listOf(0, 1, 2, 5, 9).map(::staggerDelayMs))
+        assertEquals(0L, staggerDelayMs(-1))
+    }
 }
