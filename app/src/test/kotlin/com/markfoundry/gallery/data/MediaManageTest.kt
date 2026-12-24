@@ -21,4 +21,11 @@ class MediaManageTest {
         // GPS is always requested, so location is never silently redacted.
         assertEquals(true, MediaAccess.permissionsToRequest(30).contains("android.permission.ACCESS_MEDIA_LOCATION"))
     }
+
+    @Test
+    fun statusSaysWhetherItCanBeUsed() {
+        assertEquals(ManageStatus.UNSUPPORTED, MediaManage.status(granted = true, sdk = 30))
+        assertEquals(ManageStatus.ALLOWED, MediaManage.status(granted = true, sdk = 31))
+        assertEquals(ManageStatus.NOT_ALLOWED, MediaManage.status(granted = false, sdk = 36))
+    }
 }

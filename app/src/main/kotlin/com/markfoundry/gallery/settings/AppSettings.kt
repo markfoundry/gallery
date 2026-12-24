@@ -100,6 +100,10 @@ data class AppSettings(
         const val SCHEMA_VERSION = 2
         const val MIN_COLUMNS = 2
         const val MAX_COLUMNS = 8
+        const val MIN_TEXT_SCALE = 80
+        const val MAX_TEXT_SCALE = 150
+        /** Accent presets in the theme; [accent] is an index into them. */
+        const val ACCENT_COUNT = 8
 
         /** Never throws: a missing, old or corrupt file gives defaults for whatever cannot be read. */
         fun fromJson(text: String?): AppSettings {
@@ -113,9 +117,9 @@ data class AppSettings(
                 themeMode = enumOr(o.optString("themeMode"), d.themeMode),
                 amoled = o.optBoolean("amoled", d.amoled),
                 dynamicColor = o.optBoolean("dynamicColor", d.dynamicColor),
-                accent = o.optInt("accent", d.accent).coerceAtLeast(0),
+                accent = o.optInt("accent", d.accent).coerceIn(0, ACCENT_COUNT - 1),
                 look = enumOr(o.optString("look"), d.look),
-                textScalePercent = o.optInt("textScalePercent", d.textScalePercent).coerceIn(80, 150),
+                textScalePercent = o.optInt("textScalePercent", d.textScalePercent).coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE),
                 columnsPortrait = o.optInt("columnsPortrait", d.columnsPortrait).coerceIn(MIN_COLUMNS, MAX_COLUMNS),
                 columnsLandscape = o.optInt("columnsLandscape", d.columnsLandscape).coerceIn(MIN_COLUMNS, MAX_COLUMNS),
                 spacingDp = o.optInt("spacingDp", d.spacingDp).coerceIn(0, 8),
