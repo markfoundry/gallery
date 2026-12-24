@@ -224,9 +224,12 @@ class FakeWorld(val faces: MutableMap<Long, List<FaceResult>>) : ModelProvider, 
 /** A library of [ids] (newest first), all scannable, version 1 unless changed. */
 class FakeLibrary(var ids: List<Long>) : ScanLibrary {
     var access = true
+    var full = true
+    /** Seen but not scannable (a hidden album, the Trash). */
+    var excluded = emptySet<Long>()
     val versions = HashMap<Long, Long>()
     override fun hasAccess() = access
-    override fun scannable() = ids.map { ScanItem(it, versions[it] ?: 1L) }
+    override fun view() = LibraryView(ids.map { ScanItem(it, versions[it] ?: 1L) }, ids.toSet() + excluded, full)
 }
 
 /** An engine over in-memory tables, enabled while [prefs] say so. */

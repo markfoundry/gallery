@@ -43,6 +43,25 @@ class EngineTest {
     }
 
     @Test
+    fun reconcileForgetsNothingBeforeTheLibraryLoadsAndAtOnceAfter() {
+        val h = EngineHarness()
+        filled(h)
+        assertNull(h.engine.reconcile(h.engine.epoch, null))
+        assertEquals(6, h.tables.photos.size)
+        // Photos 5 and 6 were trashed: gone from People right away, without a scan.
+        val view = LibraryView((4L downTo 1L).map { ScanItem(it, 1) }, setOf(1L, 2L, 3L, 4L, 5L, 6L), full = true)
+        val plan = h.engine.reconcile(h.engine.epoch, view)!!
+        assertEquals(setOf(5L, 6L), plan.toForget)
+        assertTrue(plan.toScan.isEmpty())
+        assertEquals(4, h.tables.photos.size)
+        assertEquals(listOf(4, 3), h.engine.people().map { it.photoCount })
+        // A second call with the same view changes nothing (no refresh loop).
+        val v = h.engine.version.value
+        h.engine.reconcile(h.engine.epoch, view)
+        assertEquals(v, h.engine.version.value)
+    }
+
+    @Test
     fun readingWhileOffOpensNothing() {
         val h = EngineHarness(enabled = false)
         assertTrue(h.engine.people().isEmpty())

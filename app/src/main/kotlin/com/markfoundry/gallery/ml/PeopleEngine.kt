@@ -71,6 +71,19 @@ class PeopleEngine(
         changed
     }
 
+    /**
+     * Forgets the faces of photos that left [view] (see [ScanPlanner.plan]) and returns what is left to
+     * scan. Null when [view] is null (library not loaded yet, or no access: nothing is forgotten then) or
+     * when [epoch] is stale. The screens call it on every library change, so a trashed or hidden photo
+     * leaves People at once, not at the next charging pass.
+     */
+    fun reconcile(epoch: Long, view: LibraryView?): ScanPlan? {
+        if (view == null) return null
+        val plan = ScanPlanner.plan(view, markers())
+        if (plan.toForget.isNotEmpty() && !forget(epoch, plan.toForget)) return null
+        return plan
+    }
+
     fun forget(epoch: Long, photoIds: Collection<Long>): Boolean = mutate(epoch) { c, s ->
         if (photoIds.isEmpty()) return@mutate false
         c.forgetPhotos(photoIds)

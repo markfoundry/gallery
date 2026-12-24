@@ -22,9 +22,10 @@ class MediaStoreScanLibrary(
 ) : ScanLibrary {
     override fun hasAccess(): Boolean = MediaAccess.current(context) != Access.NONE
 
-    override fun scannable(): List<ScanItem> {
+    override fun view(): LibraryView {
+        val full = MediaAccess.current(context) == Access.FULL
         val hidden = OrganizeStores.albumPrefs(context).flow.value.hidden
-        return ScanRules.eligible(MediaSource.load(context), hidden, vaultIds())
+        return ScanRules.view(MediaSource.load(context), MediaSource.load(context, trashed = true), hidden, vaultIds(), full)
     }
 }
 

@@ -48,11 +48,27 @@ class ScanRulesTest {
             2L to PhotoMarker(2, 1, 2), // trashed, hidden or deleted since
             1L to PhotoMarker(1, 1, 0, failed = true), // unreadable, same version: not retried
         )
-        val plan = ScanPlanner.plan(eligible, markers)
+        val plan = ScanPlanner.plan(LibraryView(eligible, eligible.map { it.photoId }.toSet(), full = true), markers)
         assertEquals(listOf(5L, 4L), plan.toScan.map { it.photoId })
         assertEquals(setOf(2L), plan.toForget)
         assertEquals(4, plan.total)
         assertEquals(2, plan.done)
+    }
+
+    @Test
+    fun partialAccessForgetsOnlyWhatIsSeenButExcluded() {
+        val markers = (1L..3L).associateWith { PhotoMarker(it, 1, 1) }
+        // Photo 2 is visible but now in a hidden album; photo 3 is simply not selected.
+        val view = LibraryView(listOf(ScanItem(1, 1)), seen = setOf(1L, 2L), full = false)
+        assertEquals(setOf(2L), ScanPlanner.plan(view, markers).toForget)
+        assertEquals(setOf(2L, 3L), ScanPlanner.plan(view.copy(full = true), markers).toForget)
+    }
+
+    @Test
+    fun theViewSeesTrashAndVaultButScansNeither() {
+        val v = ScanRules.view(listOf(testItem(1), testItem(2)), listOf(testItem(3)), emptySet(), setOf(2L), full = true)
+        assertEquals(listOf(1L), v.eligible.map { it.photoId })
+        assertEquals(setOf(1L, 2L, 3L), v.seen)
     }
 
     @Test

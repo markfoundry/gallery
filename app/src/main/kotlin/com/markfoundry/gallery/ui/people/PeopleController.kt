@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.people
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.ml.FaceRef
@@ -14,7 +15,6 @@ import com.markfoundry.gallery.ml.PersonSummary
 import com.markfoundry.gallery.ml.ScanBanner
 import com.markfoundry.gallery.ml.ScanBannerModel
 import com.markfoundry.gallery.ml.ScanPhase
-import com.markfoundry.gallery.ml.ScanPlanner
 import com.markfoundry.gallery.ml.ScanProgress
 import com.markfoundry.gallery.ml.ScanRules
 import com.markfoundry.gallery.ml.ScanScheduler
@@ -31,6 +31,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** The library as the app shell has it: [items] newest first, the Trash, and the access level. */
+data class LibraryInput(val items: List<MediaItem>, val trashed: List<MediaItem>, val access: Access)
 
 /** A snackbar after an action: [message] and, when it can be undone, the token. */
 data class PeopleNotice(val message: String, val undo: UndoToken? = null, val id: Long = System.nanoTime())
@@ -53,7 +56,8 @@ data class PeopleState(
  */
 class PeopleController(app: Application) : AndroidViewModel(app) {
     private val rt = PeopleRuntime.get(app)
-    private val library = MutableStateFlow<List<MediaItem>>(emptyList())
+    /** Null until the shell has loaded the library: nothing is reconciled against an empty list by mistake. */
+    private val library = MutableStateFlow<LibraryInput?>(null)
 
     // Start from the stored consent, so an enabled People never flashes the consent screen.
     private val _state = MutableStateFlow(PeopleState(prefs = rt.prefs.value))
@@ -66,16 +70,19 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            combine(rt.prefs.flow, rt.engine.version, rt.engine.progress, work, library) { p, _, progress, w, lib -> Inputs(p, progress, w, lib) }
-                .collectLatest { refresh(it) }
+            // Hiding or showing an album changes what People may show, so it is an input too.
+            val libraryAndAlbums = combine(library, OrganizeStores.albumPrefs(app).flow) { lib, albums -> lib to albums.hidden }
+            combine(rt.prefs.flow, rt.engine.version, rt.engine.progress, work, libraryAndAlbums) { p, _, progress, w, (lib, hidden) ->
+                Inputs(p, progress, w, lib, hidden)
+            }.collectLatest { refresh(it) }
         }
     }
 
-    private class Inputs(val prefs: PeoplePrefs, val progress: ScanProgress, val work: ScanWorkState, val library: List<MediaItem>)
+    private class Inputs(val prefs: PeoplePrefs, val progress: ScanProgress, val work: ScanWorkState, val library: LibraryInput?, val hiddenAlbums: Set<String>)
 
-    /** The screens pass the library in (newest first), so counts and photos match what the app shows. */
-    fun setLibrary(items: List<MediaItem>) {
-        library.value = items
+    /** The screens pass the library in (null while it loads), so counts and photos match what the app shows. */
+    fun setLibrary(input: LibraryInput?) {
+        library.value = input
     }
 
     private suspend fun refresh(i: Inputs) = withContext(Dispatchers.IO) {
@@ -84,17 +91,21 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
             return@withContext
         }
         val models = rt.models.status()
-        val hiddenAlbums = OrganizeStores.albumPrefs(getApplication()).flow.value.hidden
-        val plan = ScanPlanner.plan(ScanRules.eligible(i.library, hiddenAlbums, emptySet()), rt.engine.markers())
+        // Trashed, hidden or vaulted photos leave People now, not at the next charging pass.
+        val view = i.library?.takeIf { it.access != Access.NONE }?.let {
+            ScanRules.view(it.items, it.trashed, i.hiddenAlbums, emptySet(), full = it.access == Access.FULL)
+        }
+        val plan = rt.engine.reconcile(rt.engine.epoch, view)
         // The worker's progress while it runs; otherwise what is stored against the current library.
-        val progress = if (i.work.running && i.progress.phase == ScanPhase.RUNNING) i.progress else ScanProgress(ScanPhase.IDLE, plan.done, plan.total, i.work.manual)
+        val progress = if (i.work.running && i.progress.phase == ScanPhase.RUNNING) i.progress
+        else ScanProgress(ScanPhase.IDLE, plan?.done ?: 0, plan?.total ?: 0, i.work.manual)
         _state.value = PeopleState(
             prefs = i.prefs,
             models = models,
             people = rt.engine.people(),
             hidden = rt.engine.hiddenPeople(),
             banner = if (models == ModelStatus.READY) ScanBanner.of(progress.copy(manual = i.work.manual), i.work.running, i.prefs.onlyWhileCharging) else null,
-            scanComplete = plan.toScan.isEmpty(),
+            scanComplete = plan?.toScan?.isEmpty() == true,
             modelFailed = models == ModelStatus.BROKEN || i.progress.phase == ScanPhase.MODEL_FAILED,
             storageBytes = rt.storageBytes(),
         )

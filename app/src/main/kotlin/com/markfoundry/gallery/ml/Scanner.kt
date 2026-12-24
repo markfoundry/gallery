@@ -4,8 +4,8 @@ package com.markfoundry.gallery.ml
 interface ScanLibrary {
     fun hasAccess(): Boolean
 
-    /** Scannable photos ([ScanRules.isScannable]), newest first. */
-    fun scannable(): List<ScanItem>
+    /** What can be seen and scanned now ([ScanRules.view]). */
+    fun view(): LibraryView
 }
 
 /** Decodes one photo, orientation applied, at analysis size. Null when it cannot be read. */
@@ -58,8 +58,7 @@ class Scanner(
         }
         val epoch = engine.epoch
         if (!engine.ensureModel(epoch, models.fingerprint())) return wiped(::report)
-        val plan = ScanPlanner.plan(library.scannable(), engine.markers())
-        if (plan.toForget.isNotEmpty() && !engine.forget(epoch, plan.toForget)) return wiped(::report)
+        val plan = engine.reconcile(epoch, library.view()) ?: return wiped(::report)
         var done = plan.done
         if (plan.toScan.isEmpty()) {
             if (plan.toForget.isNotEmpty()) engine.mergePass(epoch)

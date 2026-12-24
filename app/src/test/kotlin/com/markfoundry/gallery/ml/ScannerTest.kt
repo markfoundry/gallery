@@ -123,6 +123,22 @@ class ScannerTest {
     }
 
     @Test
+    fun underPartialAccessUnselectedPhotosKeepTheirFaces() {
+        val h = EngineHarness()
+        val w = world(9)
+        val lib = FakeLibrary((9L downTo 1L).toList())
+        scanner(h, lib, w).run()
+        // The user picks "selected photos only": 1..3 are no longer visible, 4 is in a hidden album.
+        lib.full = false
+        lib.ids = (9L downTo 5L).toList()
+        lib.excluded = setOf(4L)
+        scanner(h, lib, w).run()
+        assertEquals(8, h.tables.photos.size)
+        assertFalse(4L in h.tables.photos)
+        assertEquals(8, h.engine.people().first().photoCount)
+    }
+
+    @Test
     fun anEditedPhotoIsScannedAgainAndUnreadableOnesAreNotRetried() {
         val h = EngineHarness()
         val w = world(6)
