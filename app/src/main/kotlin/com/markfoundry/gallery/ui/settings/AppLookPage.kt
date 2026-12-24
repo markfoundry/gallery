@@ -87,6 +87,9 @@ import java.util.Locale
 /** One thumbnail size for every preview, so the home card and App look share Coil's memory cache. */
 private const val PREVIEW_THUMB_PX = 160
 
+/** The lead photo spans the full 220 dp preview, so it asks for a bigger thumbnail than the tiles. */
+private const val PREVIEW_LEAD_PX = 640
+
 /** The previews draw the newest dozen photos (design 5.39). */
 internal const val PREVIEW_ITEMS = 12
 
@@ -126,7 +129,10 @@ fun LookPreviewTiles(
             var index = 0
             fun item(i: Int) = if (real) items[i % items.size] else null
             if (tokens.sectionLead) {
-                PreviewTile(item(0), standIns[0], tokens, RoundedCornerShape(corner), Modifier.fillMaxWidth().aspectRatio(1.5f))
+                PreviewTile(
+                    item(0), standIns[0], tokens, RoundedCornerShape(corner), Modifier.fillMaxWidth().aspectRatio(1.5f),
+                    px = if (scale >= 1f) PREVIEW_LEAD_PX else PREVIEW_THUMB_PX,
+                )
                 index = 1
             }
             while (index < count) {
@@ -148,11 +154,11 @@ fun LookPreviewTiles(
 }
 
 @Composable
-private fun PreviewTile(item: MediaItem?, standIn: Color, tokens: LookTokens, shape: Shape, modifier: Modifier) {
+private fun PreviewTile(item: MediaItem?, standIn: Color, tokens: LookTokens, shape: Shape, modifier: Modifier, px: Int = PREVIEW_THUMB_PX) {
     Box(modifier.clip(shape).background(if (item == null) standIn else MaterialTheme.colorScheme.surfaceContainer)) {
         if (item != null) {
             AsyncImage(
-                model = MediaThumb(item.uri, PREVIEW_THUMB_PX),
+                model = MediaThumb(item.uri, px),
                 contentDescription = null,
                 contentScale = if (tokens.tileFit) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
