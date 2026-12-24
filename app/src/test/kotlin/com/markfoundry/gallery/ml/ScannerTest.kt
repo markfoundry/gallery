@@ -1,0 +1,198 @@
+package com.markfoundry.gallery.ml
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ScannerTest {
+    private val s = Synth(7)
+    private val asha = s.unit()
+    private val rohan = s.unit()
+
+    /** Photos 1..n, Asha in every photo, Rohan in every third. */
+    private fun world(n: Int) = FakeWorld(
+        (1L..n).associateWith { p -> listOfNotNull(result(s.face(asha), slot(0)), if (p % 3 == 0L) result(s.face(rohan), slot(1)) else null) }.toMutableMap(),
+    )
+
+    private fun scanner(h: EngineHarness, lib: FakeLibrary, w: FakeWorld, batch: Int = 10) =
+        Scanner({ h.enabled }, lib, w, w, h.engine, batchSize = batch, mergeEvery = 2)
+
+    @Test
+    fun nothingRunsBeforeConsent() {
+        val h = EngineHarness(enabled = false)
+        val w = world(5)
+        val lib = FakeLibrary((5L downTo 1L).toList())
+        assertEquals(ScanOutcome.NOT_ENABLED, scanner(h, lib, w).run())
+        assertEquals(0, w.opened)
+        assertEquals(0, w.decodes)
+        assertEquals(0, h.opens)
+        assertEquals(ScanPhase.NOT_ENABLED, h.engine.progress.value.phase)
+    }
+
+    @Test
+    fun missingModelsStopBeforeAnyWork() {
+        val h = EngineHarness()
+        val w = world(5).also { it.status = ModelStatus.MISSING }
+        assertEquals(ScanOutcome.MODEL_MISSING, scanner(h, FakeLibrary(listOf(1L)), w).run())
+        assertEquals(0, w.decodes)
+        assertEquals(0, h.opens)
+        w.status = ModelStatus.BROKEN
+        assertEquals(ScanOutcome.MODEL_FAILED, scanner(h, FakeLibrary(listOf(1L)), w).run())
+    }
+
+    @Test
+    fun withoutPhotoAccessNothingIsForgotten() {
+        val h = EngineHarness()
+        val w = world(6)
+        val lib = FakeLibrary((6L downTo 1L).toList())
+        scanner(h, lib, w).run()
+        val before = h.tables.faces.size
+        lib.access = false
+        lib.ids = emptyList()
+        assertEquals(ScanOutcome.NO_ACCESS, scanner(h, lib, w).run())
+        assertEquals(before, h.tables.faces.size)
+    }
+
+    @Test
+    fun scansInBatchesWithOneTransactionAndCheckpointEach() {
+        val h = EngineHarness()
+        val w = world(25)
+        val seen = ArrayList<ScanProgress>()
+        assertEquals(ScanOutcome.DONE, scanner(h, FakeLibrary((25L downTo 1L).toList()), w).run(onProgress = { seen += it }))
+        assertEquals(25, h.tables.photos.size)
+        assertEquals(listOf(0, 10, 20, 25), seen.filter { it.phase == ScanPhase.RUNNING }.map { it.done })
+        assertEquals(ScanProgress(ScanPhase.DONE, 25, 25), seen.last())
+        val people = h.engine.people()
+        assertEquals(listOf(25, 8), people.map { it.photoCount })
+        assertEquals(1, w.opened)
+    }
+
+    @Test
+    fun aStoppedScanResumesFromItsCheckpoint() {
+        val h = EngineHarness()
+        val w = world(30)
+        val lib = FakeLibrary((30L downTo 1L).toList())
+        var decodes = 0
+        assertEquals(ScanOutcome.STOPPED, scanner(h, lib, w).run(shouldStop = { ++decodes > 14 }))
+        // The batch in progress was kept (14 photos), nothing else.
+        assertEquals(14, h.tables.photos.size)
+        assertEquals(ScanPhase.IDLE, h.engine.progress.value.phase)
+        assertEquals(14, h.engine.progress.value.done)
+        w.decodes = 0
+        assertEquals(ScanOutcome.DONE, scanner(h, lib, w).run())
+        assertEquals(16, w.decodes)
+        assertEquals(30, h.tables.photos.size)
+    }
+
+    @Test
+    fun aKilledProcessLosesOnlyTheBatchInProgress() {
+        val h = EngineHarness()
+        val w = world(30)
+        val lib = FakeLibrary((30L downTo 1L).toList())
+        w.beforeDecode = { if (it == 15L) throw OutOfMemoryError("killed") }
+        try {
+            scanner(h, lib, w).run()
+        } catch (_: OutOfMemoryError) {
+        }
+        // Photos 30..21 were one committed batch; 20..16 were in memory only.
+        assertEquals((21L..30L).toSet(), h.tables.photos.keys)
+        // A new process loads only what was committed and carries on.
+        val h2 = EngineHarness(tables = h.tables, cipher = h.cipher)
+        w.beforeDecode = {}
+        w.decodes = 0
+        assertEquals(ScanOutcome.DONE, scanner(h2, lib, w).run())
+        assertEquals(20, w.decodes)
+        assertEquals(30, h2.tables.photos.size)
+    }
+
+    @Test
+    fun photosThatLeaveTheLibraryLoseTheirFaces() {
+        val h = EngineHarness()
+        val w = world(9)
+        val lib = FakeLibrary((9L downTo 1L).toList())
+        scanner(h, lib, w).run()
+        assertEquals(listOf(9, 3), h.engine.people().map { it.photoCount })
+        // Trashed, hidden or vaulted photos are simply no longer scannable.
+        lib.ids = (9L downTo 4L).toList()
+        assertEquals(ScanOutcome.DONE, scanner(h, lib, w).run())
+        assertEquals(6, h.engine.people().first().photoCount)
+        assertTrue(h.tables.faces.values.none { it.photoId <= 3L })
+        assertFalse(3L in h.tables.photos)
+    }
+
+    @Test
+    fun anEditedPhotoIsScannedAgainAndUnreadableOnesAreNotRetried() {
+        val h = EngineHarness()
+        val w = world(6)
+        w.unreadable += 2L
+        val lib = FakeLibrary((6L downTo 1L).toList())
+        scanner(h, lib, w).run()
+        assertTrue(h.tables.photos.getValue(2L).failed)
+        w.decodes = 0
+        scanner(h, lib, w).run()
+        assertEquals(0, w.decodes)
+        lib.versions[4L] = 2
+        scanner(h, lib, w).run()
+        assertEquals(1, w.decodes)
+        assertEquals(2L, h.tables.photos.getValue(4L).version)
+    }
+
+    @Test
+    fun deleteAllDuringAScanNeverRecreatesData() {
+        val h = EngineHarness()
+        val w = world(30)
+        val lib = FakeLibrary((30L downTo 1L).toList())
+        w.beforeDecode = { photo ->
+            if (photo == 15L) {
+                // The user confirms "Delete all face data" while photo 15 is being read.
+                h.enabled = false
+                h.engine.wipe { h.tables = InMemoryFaceTables() }
+            }
+        }
+        assertEquals(ScanOutcome.WIPED, scanner(h, lib, w).run())
+        assertTrue(h.tables.faces.isEmpty())
+        assertTrue(h.tables.photos.isEmpty())
+        assertTrue(h.engine.people().isEmpty())
+    }
+
+    @Test
+    fun aLateBatchFromBeforeTheWipeIsRefused() {
+        val h = EngineHarness()
+        val oldEpoch = h.engine.epoch
+        h.engine.wipe { h.tables = InMemoryFaceTables() }
+        val batch = listOf(PhotoOutcome(ScanItem(1, 1), listOf(result(s.face(asha)))))
+        assertFalse(h.engine.applyBatch(oldEpoch, batch))
+        assertTrue(h.tables.faces.isEmpty())
+        assertTrue(h.engine.applyBatch(h.engine.epoch, batch))
+        assertEquals(1, h.tables.faces.size)
+    }
+
+    @Test
+    fun anotherEmbeddingModelStartsOver() {
+        val h = EngineHarness()
+        val w = world(6)
+        val lib = FakeLibrary((6L downTo 1L).toList())
+        scanner(h, lib, w).run()
+        val p = h.engine.people().first().id
+        h.engine.rename(p, "Asha")
+        w.fingerprintValue = "sface-v2"
+        w.decodes = 0
+        scanner(h, lib, w).run()
+        assertEquals(6, w.decodes)
+        assertNull(h.engine.people().firstOrNull { it.name == "Asha" })
+        assertEquals("sface-v2", h.tables.meta[FaceStore.META_MODEL])
+    }
+
+    @Test
+    fun aModelErrorMidScanKeepsWhatWasDone() {
+        val h = EngineHarness()
+        val w = world(12).also { it.modelErrorOn = 5L }
+        val lib = FakeLibrary((12L downTo 1L).toList())
+        assertEquals(ScanOutcome.MODEL_FAILED, scanner(h, lib, w, batch = 4).run())
+        // 12..9 was a full batch; 8..6 were done before photo 5 failed and are kept too.
+        assertEquals((6L..12L).toSet(), h.tables.photos.keys)
+        assertEquals(ScanPhase.MODEL_FAILED, h.engine.progress.value.phase)
+    }
+}

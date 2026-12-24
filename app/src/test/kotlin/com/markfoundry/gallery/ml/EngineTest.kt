@@ -1,0 +1,161 @@
+package com.markfoundry.gallery.ml
+
+import java.io.File
+import java.nio.file.Files
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EngineTest {
+    private val s = Synth(9)
+    private val asha = s.unit()
+    private val rohan = s.unit()
+    private val dir: File = Files.createTempDirectory("people-engine").toFile()
+
+    @After
+    fun cleanUp() {
+        dir.deleteRecursively()
+    }
+
+    private fun filled(h: EngineHarness): Pair<Long, Long> {
+        val batch = (1L..6L).map { p ->
+            PhotoOutcome(ScanItem(p, 1), listOf(result(s.face(if (p <= 4) asha else rohan))) + if (p <= 3) listOf(result(s.face(rohan), slot(2))) else emptyList())
+        }
+        assertTrue(h.engine.applyBatch(h.engine.epoch, batch))
+        h.engine.mergePass(h.engine.epoch)
+        val people = h.engine.people()
+        return people[0].id to people[1].id
+    }
+
+    @Test
+    fun readingWhileOffOpensNothing() {
+        val h = EngineHarness(enabled = false)
+        assertTrue(h.engine.people().isEmpty())
+        assertTrue(h.engine.markers().isEmpty())
+        assertNull(h.engine.rename(1, "x"))
+        assertEquals(0, h.opens)
+        assertFalse(h.engine.isOpen)
+    }
+
+    @Test
+    fun actionsPersistAndUndoRestoresThem() {
+        val h = EngineHarness()
+        val (a, r) = filled(h)
+        assertEquals(listOf(5, 4), h.engine.people().map { it.photoCount })
+        val v = h.engine.version.value
+        h.engine.rename(a, "Asha")
+        assertTrue(h.engine.version.value > v)
+        val undo = h.engine.merge(a, listOf(r))!!
+        assertEquals(1, h.engine.people().size)
+        assertEquals(6, h.engine.people().single().photoCount)
+        assertTrue(h.engine.undo(undo))
+        assertEquals(listOf(5, 4), h.engine.people().map { it.photoCount })
+        // What is stored matches what is shown: a fresh engine on the same tables agrees.
+        val h2 = EngineHarness(tables = h.tables, cipher = h.cipher)
+        assertEquals(h.engine.people(), h2.engine.people())
+        assertEquals("Asha", h2.engine.person(a)!!.summary.name)
+    }
+
+    @Test
+    fun notThisPersonFromThePersonPageUsesPhotos() {
+        val h = EngineHarness()
+        val (a, _) = filled(h)
+        val detail = h.engine.person(a)!!
+        assertEquals(5, detail.photoIds.size)
+        val chosen = detail.photoIds.take(2)
+        h.engine.notThisPerson(a, chosen)
+        val after = h.engine.person(a)!!
+        assertEquals(3, after.photoIds.size)
+        assertTrue(after.photoIds.none { it in chosen })
+        assertEquals(2, h.tables.links.size)
+    }
+
+    @Test
+    fun moveToANewPersonMakesAShownGroupBelowTheMinimum() {
+        val h = EngineHarness()
+        val (a, _) = filled(h)
+        val photo = h.engine.person(a)!!.photoIds.first()
+        h.engine.moveToPerson(a, listOf(photo), null)
+        val made = h.engine.people().single { it.photoCount == 1 }
+        assertTrue(made.userMade)
+    }
+
+    @Test
+    fun removingTheLastPhotosOfAPersonDeletesThePerson() {
+        val h = EngineHarness()
+        val (_, r) = filled(h)
+        h.engine.notThisPerson(r, h.engine.person(r)!!.photoIds)
+        assertNull(h.engine.person(r))
+    }
+
+    @Test
+    fun anUndoFromBeforeAWipeDoesNothing() {
+        val h = EngineHarness()
+        val (a, _) = filled(h)
+        val undo = h.engine.rename(a, "Asha")!!
+        h.engine.wipe { h.tables = InMemoryFaceTables() }
+        assertFalse(h.engine.undo(undo))
+        assertTrue(h.tables.persons.isEmpty())
+    }
+
+    @Test
+    fun eraseAllRunsInASafeOrderAndHealsLeftovers() {
+        val events = ArrayList<String>()
+        val prefs = PeoplePrefsFile(File(dir, "people.json"))
+        prefs.update(Consent::turnOn)
+        val wrapper = FakeKeyWrapper()
+        val keys = DataKeyFile(File(dir, "face.key"), wrapper)
+        keys.loadOrCreate()
+        val h = EngineHarness()
+        val engine = PeopleEngine(
+            enabled = { prefs.value.enabled },
+            openStore = {
+                events += "open"
+                FaceStore(h.tables, h.cipher)
+            },
+        )
+        engine.people()
+        var dbExists = true
+        val eraser = FaceDataEraser(
+            prefs, engine, keys,
+            cancelScans = { events += "cancel(enabled=${prefs.value.enabled})" },
+            deleteDatabase = {
+                events += "delete(open=${engine.isOpen})"
+                dbExists = false
+            },
+            databaseExists = { dbExists },
+        )
+        eraser.eraseAll()
+        assertEquals(listOf("open", "cancel(enabled=false)", "delete(open=false)"), events)
+        assertFalse(PeoplePrefsFile(File(dir, "people.json")).value.enabled)
+        assertFalse(keys.exists())
+        assertTrue(wrapper.destroyed)
+        assertTrue(h.tables.closed)
+        // Nothing reopens it while People is off.
+        assertTrue(engine.people().isEmpty())
+        assertEquals(1, events.count { it == "open" })
+        // A crash after consent went off but before the files went: the next start finishes it.
+        dbExists = true
+        assertTrue(eraser.healIfNeeded())
+        assertFalse(dbExists)
+        assertFalse(eraser.healIfNeeded())
+    }
+
+    @Test
+    fun turningPeopleOnAgainStartsFromZero() {
+        val h = EngineHarness()
+        val (a, _) = filled(h)
+        h.engine.rename(a, "Asha")
+        h.enabled = false
+        h.engine.wipe { h.tables = InMemoryFaceTables() }
+        h.enabled = true
+        assertTrue(h.engine.people().isEmpty())
+        assertTrue(h.engine.namedPeople().isEmpty())
+        assertNotNull(h.engine.markers())
+        assertTrue(h.engine.markers().isEmpty())
+    }
+}
