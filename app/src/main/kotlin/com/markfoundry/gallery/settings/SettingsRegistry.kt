@@ -17,7 +17,9 @@ enum class Page(val key: String, val title: String) {
     PEOPLE("people", "People"),
     VAULT("vault", "Vault"),
     BACKUP("backup", "Back up settings"),
-    ABOUT("about", "About");
+    ABOUT("about", "About"),
+    /** Reached from About: every library inside the app and its licence in full. */
+    LICENCES("licences", "Open source licences");
 
     companion object {
         fun of(key: String?): Page? = entries.firstOrNull { it.key == key }
@@ -624,11 +626,15 @@ object SettingsRegistry {
         )
         val licences = CardEntry(
             "licences", "Open source licences", "The libraries inside the app", Page.ABOUT,
-            listOf("licence", "license", "open source", "apache", "mit", "libraries", "third party"),
+            listOf("licence", "license", "open source", "libraries", "third party", "credits"),
+        )
+        val licenceTexts = CardEntry(
+            "licenceTexts", "Licence texts", "Each library, who made it, and its licence in full", Page.LICENCES,
+            listOf("apache", "mit", "bsd", "bouncy castle", "protobuf", "notice", "licence text", "license text"),
         )
         val all = listOf(
             lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, noInternet, permissions, onDevice,
-            clearRecentSearches, backup, resetAll, about, licences, rebuildIndex,
+            clearRecentSearches, backup, resetAll, about, licences, licenceTexts, rebuildIndex,
         )
     }
 

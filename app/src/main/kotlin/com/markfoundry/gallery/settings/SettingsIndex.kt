@@ -58,6 +58,7 @@ object SettingsIndex {
         ),
         Page.BACKUP to listOf(g(null, c.backup), g(null, c.resetAll)),
         Page.ABOUT to listOf(g(null, c.about), g(null, c.licences)),
+        Page.LICENCES to listOf(g(null, c.licenceTexts)),
     )
 
     private val groupOf: Map<String, Pair<Page, Group>> = buildMap {
@@ -163,6 +164,6 @@ object SettingsIndex {
         Page.DELETE_SHARE -> "Trash first, location " + if (s.stripLocationOnShare) "removed when sharing" else "kept when sharing"
         Page.PRIVACY -> if (offline) "No internet permission" else "Has the internet permission"
         Page.BACKUP -> "Save or restore a settings file"
-        Page.HOME, Page.PEOPLE, Page.VAULT, Page.ABOUT -> ""
+        Page.HOME, Page.PEOPLE, Page.VAULT, Page.ABOUT, Page.LICENCES -> ""
     }
 }

@@ -154,7 +154,7 @@ private val Page.icon: ImageVector
         Page.PEOPLE -> Icons.Outlined.Face
         Page.VAULT -> Icons.Outlined.Lock
         Page.BACKUP -> Icons.Outlined.SettingsBackupRestore
-        Page.ABOUT, Page.HOME, Page.LOOK -> Icons.Outlined.Info
+        Page.ABOUT, Page.HOME, Page.LOOK, Page.LICENCES -> Icons.Outlined.Info
     }
 
 /**

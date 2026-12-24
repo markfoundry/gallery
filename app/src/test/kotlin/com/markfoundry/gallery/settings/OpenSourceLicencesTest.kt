@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.settings
 
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,7 +16,37 @@ class OpenSourceLicencesTest {
         assertTrue(groups.isNotEmpty())
         val missing = groups.filterNot(OpenSourceLicences::covers)
         assertTrue("add these to OpenSourceLicences: $missing", missing.isEmpty())
-        // Only licences the project allows (Apache-2.0, MIT, BSD).
-        assertTrue(OpenSourceLicences.all.all { it.licence.startsWith("Apache") || it.licence.startsWith("MIT") || it.licence.startsWith("BSD") })
+    }
+
+    @Test
+    fun everyGroupOnTheReleaseClasspathIsListed() {
+        // What `./gradlew --offline :app:dependencies --configuration releaseRuntimeClasspath` resolved on 25 Dec
+        // (transitive libraries included). Refresh this file when a dependency changes.
+        val shipped = javaClass.classLoader!!.getResource("shipped-dependency-groups.txt")!!.readText().lines()
+            .map { it.substringBefore('#').trim() }
+            .filter { it.isNotEmpty() }
+        assertTrue(shipped.size > 40)
+        val missing = shipped.filterNot(OpenSourceLicences::covers)
+        assertTrue("add these to OpenSourceLicences: $missing", missing.isEmpty())
+    }
+
+    @Test
+    fun eachLicenceHasItsFullText() {
+        // Only licences the project allows: Apache-2.0, MIT (and Bouncy Castle's MIT text), BSD-3-Clause.
+        assertEquals(OpenSourceLicences.Licence.entries.toSet(), OpenSourceLicences.all.map { it.licence }.toSet())
+        for (licence in OpenSourceLicences.Licence.entries) {
+            val text = File("src/main/res/raw/${licence.file}.txt")
+            assertTrue("${licence.file}.txt is missing", text.isFile)
+            assertTrue(licence.name, licence.marker in text.readText())
+        }
+        assertTrue(File("src/main/res/raw/licence_apache_2_0.txt").readText().contains("END OF TERMS AND CONDITIONS"))
+    }
+
+    @Test
+    fun thePageGroupsLibrariesByLicence() {
+        val byLicence = OpenSourceLicences.byLicence()
+        assertEquals(OpenSourceLicences.Licence.APACHE_2, byLicence.first().first)
+        assertEquals(OpenSourceLicences.all.size, byLicence.sumOf { it.second.size })
+        assertTrue(byLicence.all { (_, libs) -> libs.isNotEmpty() })
     }
 }

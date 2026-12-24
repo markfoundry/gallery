@@ -1,13 +1,22 @@
 package com.markfoundry.gallery.ui.settings
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.Copyright
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.WifiOff
@@ -15,18 +24,31 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.settings.OpenSourceLicences
 import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.WellSize
 import com.markfoundry.gallery.ui.components.WellTone
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Version, the working name, the licence and the offline promise. Nothing here opens a link. */
 @Composable
@@ -63,14 +85,87 @@ private fun AboutLine(icon: ImageVector, title: String, text: String) {
     }
 }
 
-/** The libraries inside the app, each with its licence (design 5.38 group 3). */
+/** About's link to the licences page (design 5.38 group 3): how many libraries and licences, then the page. */
 @Composable
-fun LicenceRows(flash: Boolean) {
-    val all = OpenSourceLicences.all
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
-        GroupLabel("Open source licences")
-        all.forEachIndexed { i, lib ->
-            RowSurface(segmentShape(i, all.size), highlight = flash && i == 0) { RowContent(lib.name, lib.licence) }
+fun LicencesLink(shape: Shape, flash: Boolean, onOpen: () -> Unit) {
+    val groups = remember { OpenSourceLicences.byLicence() }
+    NavRow(
+        "Open source licences",
+        "${OpenSourceLicences.all.size} libraries under ${groups.size} licences",
+        shape,
+        onClick = onOpen,
+        icon = Icons.Outlined.Gavel,
+        highlight = flash,
+    )
+}
+
+/**
+ * Settings > About > Open source licences: each licence with the libraries under it (name and maker), and its full
+ * text one tap away. Texts are read from `res/raw` off the main thread; nothing here opens a link.
+ */
+@Composable
+fun LicenceTexts(flash: Boolean) {
+    val groups = remember { OpenSourceLicences.byLicence() }
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupGap)) {
+        Text(
+            "Photos is built with these libraries. Each one is used under the licence shown with it.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = Spacing.xs),
+        )
+        groups.forEachIndexed { gi, (licence, libraries) ->
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
+                GroupLabel(licence.title)
+                val rows = libraries.size + 1
+                libraries.forEachIndexed { i, lib ->
+                    RowSurface(segmentShape(i, rows), highlight = flash && gi == 0 && i == 0) { RowContent(lib.name, lib.by) }
+                }
+                LicenceText(licence, segmentShape(rows - 1, rows))
+            }
         }
     }
+}
+
+/** "Show licence text": expands to the licence in full (monospace, selectable), read once from `res/raw`. */
+@Composable
+private fun LicenceText(licence: OpenSourceLicences.Licence, shape: Shape) {
+    val context = LocalContext.current
+    val motion = LocalMotion.current
+    var open by rememberSaveable(licence) { mutableStateOf(false) }
+    val text by produceState<String?>(null, licence, open) {
+        if (open && value == null) value = withContext(Dispatchers.IO) { context.resources.openRawResource(licence.raw()).bufferedReader().use { it.readText() } }
+    }
+    RowSurface(shape, onClick = { open = !open }, role = Role.Button, onClickLabel = if (open) "Hide licence text" else "Show licence text") {
+        RowContent(if (open) "Hide licence text" else "Show licence text", null, icon = Icons.Outlined.Description) {
+            val turn by animateFloatAsState(if (open) HALF_TURN else 0f, motion.spatialFast(), label = "chevron")
+            Icon(
+                Icons.Outlined.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.graphicsLayer { rotationZ = turn },
+            )
+        }
+        AnimatedVisibility(
+            visible = open && text != null,
+            enter = expandVertically(motion.spatial()) + fadeIn(motion.effects()),
+            exit = shrinkVertically(motion.spatial()) + fadeOut(motion.effectsFast()),
+        ) {
+            SelectionContainer {
+                Text(
+                    text.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = Spacing.listItemHorizontal, end = Spacing.listItemHorizontal, bottom = Spacing.m),
+                )
+            }
+        }
+    }
+}
+
+private const val HALF_TURN = 180f
+
+/** The text file of a licence (R8 keeps raw files only when they are referenced like this). */
+private fun OpenSourceLicences.Licence.raw(): Int = when (this) {
+    OpenSourceLicences.Licence.APACHE_2 -> R.raw.licence_apache_2_0
+    OpenSourceLicences.Licence.MIT -> R.raw.licence_mit_onnxruntime
+    OpenSourceLicences.Licence.BSD_3 -> R.raw.licence_bsd_3_protobuf
+    OpenSourceLicences.Licence.BOUNCY_CASTLE -> R.raw.licence_bouncy_castle
 }

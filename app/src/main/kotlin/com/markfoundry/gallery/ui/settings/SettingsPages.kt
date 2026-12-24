@@ -241,7 +241,8 @@ private fun CardRow(card: CardEntry, shape: Shape, ctx: PageContext) {
         c.backup -> BackupButtons(flash, ctx.fileWork, ctx.actions.saveFile, ctx.actions.restoreFile)
         c.resetAll -> ResetAllButton(flash, ctx.actions.resetAll)
         c.about -> AboutCard(ctx.facts, shape, flash)
-        c.licences -> LicenceRows(flash)
+        c.licences -> LicencesLink(shape, flash, onOpen = { ctx.actions.openPage(Page.LICENCES, null) })
+        c.licenceTexts -> LicenceTexts(flash)
     }
 }
 
