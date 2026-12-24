@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.HeaderText
+import com.markfoundry.gallery.ui.components.dot.DotHeaderContent
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.HeaderStyle
 import com.markfoundry.gallery.settings.Look
@@ -214,6 +216,15 @@ private fun PreviewHeader(tokens: LookTokens, first: MediaItem?) {
             color = c.onSurfaceVariant,
             modifier = Modifier.padding(top = Spacing.s, bottom = Spacing.xs),
         )
+        HeaderStyle.DOT -> DotPreviewHeader(day, today = day == LocalDate.now(zone))
+    }
+}
+
+/** The Dot header in a preview: the signal dot today, the dot date, the count and the dotted rule (DESIGN-DOT 5). */
+@Composable
+private fun DotPreviewHeader(day: LocalDate, today: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(top = Spacing.s, bottom = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
+        DotHeaderContent(HeaderText(day.format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())).uppercase(), "$PREVIEW_ITEMS", now = today))
     }
 }
 
