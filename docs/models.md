@@ -145,8 +145,8 @@ regression tests and update them on purpose.
     `MediaRead.Failed`, the pass forgets and scans nothing and asks WorkManager to retry
     (`ScanOutcome.LIBRARY_UNREADABLE`).
   - The screens get their list from the shell (`LibraryViewModel`, which still turns a failed read into an
-    empty list), so the planner refuses on its own: when nothing at all is seen it forgets nothing, at any
-    library size; otherwise a pass may forget any number of vanished photos up to `FLOOR` = 100, and above
+    empty list), so the planner refuses on its own: when the library itself reads as empty it forgets no
+    vanished photo, at any library size, even if the Trash list answered (`LibraryView.anyLive`); otherwise a pass may forget any number of vanished photos up to `FLOOR` = 100, and above
     that at most `MAX_FRACTION` = half of the stored photos. 100 covers clearing a folder of screenshots or
     a trip in a normal library; half is far above what one deletion usually removes and far below what a
     bad read removes.

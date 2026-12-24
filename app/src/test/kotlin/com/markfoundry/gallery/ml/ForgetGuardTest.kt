@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ml
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,6 +27,24 @@ class ForgetGuardTest {
             assertEquals(n.toInt(), plan.held.size)
             assertEquals(HoldReason.EMPTY_LIBRARY, plan.hold)
         }
+    }
+
+    @Test
+    fun aFailedLiveReadNextToAGoodTrashReadForgetsOnlyTheTrash() {
+        // The live query gave no cursor (an empty list) but the Trash query answered: something is seen, yet the
+        // library itself is not. 50 stored photos, 41..50 in the Trash.
+        val view = LibraryView(emptyList(), (41L..50L).toSet(), full = true, anyLive = false)
+        val plan = ScanPlanner.plan(view, markers(1L..50L))
+        assertEquals((41L..50L).toSet(), plan.toForget)
+        assertEquals((1L..40L).toSet(), plan.held)
+        assertEquals(HoldReason.EMPTY_LIBRARY, plan.hold)
+    }
+
+    @Test
+    fun theViewKnowsWhetherTheLibraryItselfHadAnything() {
+        val trashed = listOf(com.markfoundry.gallery.testItem(3))
+        assertFalse(ScanRules.view(emptyList(), trashed, emptySet(), emptySet(), full = true).anyLive)
+        assertTrue(ScanRules.view(listOf(com.markfoundry.gallery.testItem(1)), trashed, emptySet(), emptySet(), full = true).anyLive)
     }
 
     @Test

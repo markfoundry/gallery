@@ -10,9 +10,10 @@ data class ScanItem(val photoId: Long, val version: Long)
  * The library as People sees it now. [seen]: every id the app can see, scannable or not (hidden albums,
  * the Trash, videos, Vault imports). [full]: the app can see the whole library, so a stored photo missing
  * from [seen] was deleted (or did not load: see [ForgetGuard]). Under partial access a missing photo may just be
- * unselected, and keeps its faces for [ForgetGuard.PARTIAL_GRACE_MS].
+ * unselected, and keeps its faces for [ForgetGuard.PARTIAL_GRACE_MS]. [anyLive]: the library itself (not the Trash or
+ * the Vault) had at least one item; a failed library read next to a good Trash read leaves it false.
  */
-data class LibraryView(val eligible: List<ScanItem>, val seen: Set<Long>, val full: Boolean)
+data class LibraryView(val eligible: List<ScanItem>, val seen: Set<Long>, val full: Boolean, val anyLive: Boolean = seen.isNotEmpty())
 
 /** Why a pass kept faces it would otherwise have forgotten (see [ForgetGuard]). */
 enum class HoldReason {
@@ -43,7 +44,8 @@ data class ScanPlan(
  * How much a pass may forget at once (review 25 Dec, P0 3). A stored photo that is still seen but excluded (Trash,
  * hidden album, Vault) is positive evidence and always goes. One that is in no list at all is either deleted or did
  * not load (MediaProvider restarting, a volume not mounted), so those go only in amounts a deletion explains:
- * - none at all when nothing was seen (whatever the library's size, so a 3-photo library is safe too);
+ * - none at all when the library itself read as empty, even if the Trash answered (whatever its size: a 3-photo
+ *   library is safe too);
  * - any number up to [FLOOR]; above it, at most [MAX_FRACTION] of the stored photos.
  * Anything else is held until the user confirms. Under partial access a photo out of sight may just be unselected, so
  * it is due only after [PARTIAL_GRACE_MS], and then passes the same guard.
@@ -83,7 +85,7 @@ object ScanRules {
         library.forEach { seen += it.id }
         trashed.forEach { seen += it.id }
         seen += vaultIds
-        return LibraryView(eligible(library, hiddenAlbums, vaultIds), seen, full)
+        return LibraryView(eligible(library, hiddenAlbums, vaultIds), seen, full, anyLive = library.isNotEmpty())
     }
 
     /** The scannable part of the library, in library order (newest first: recent people appear first). */
@@ -118,7 +120,8 @@ object ScanPlanner {
             if (id in ids) continue
             if (id in view.seen) excluded += id else vanished += id
         }
-        val seenNothing = view.seen.isEmpty()
+        // An empty library is what a failed read looks like, even when the Trash (or Vault) list answered.
+        val seenNothing = !view.anyLive
         val since: Map<Long, Long> = when {
             view.full -> emptyMap()
             // A failed read starts no timer: only ones already running carry on.
