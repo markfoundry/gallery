@@ -59,9 +59,15 @@ fun VaultLifecycleEffect(vault: Vault) {
     }
 }
 
-/** A strong fingerprint or face is enrolled and usable now (setup shows its fingerprint switch only then). */
-fun strongBiometricReady(context: Context): Boolean =
+/**
+ * A strong fingerprint or face is enrolled and usable now (setup shows its fingerprint switch only then). False,
+ * not a crash, while the app does not hold USE_BIOMETRIC.
+ */
+fun strongBiometricReady(context: Context): Boolean = try {
     context.getSystemService(BiometricManager::class.java)?.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
+} catch (_: SecurityException) {
+    false
+}
 
 sealed interface BiometricOutcome {
     /** Pass [cipher] to the vault (unlockWithBiometric or enableBiometric). */
@@ -92,21 +98,22 @@ fun showVaultBiometricPrompt(
         .setNegativeButton(negative, executor) { _, _ -> onResult(BiometricOutcome.UsePin) }
         .build()
     val cancel = CancellationSignal()
-    prompt.authenticate(
-        BiometricPrompt.CryptoObject(cipher),
-        cancel,
-        executor,
-        object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                val c = result.cryptoObject?.cipher
-                onResult(if (c != null) BiometricOutcome.Success(c) else BiometricOutcome.Error(-1, "no cipher"))
-            }
+    // Without USE_BIOMETRIC the system refuses; that reads as an error, and the PIN stays the way in.
+    val callback = object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            val c = result.cryptoObject?.cipher
+            onResult(if (c != null) BiometricOutcome.Success(c) else BiometricOutcome.Error(-1, "no cipher"))
+        }
 
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                val dismissed = errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED || errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
-                onResult(if (dismissed) BiometricOutcome.UsePin else BiometricOutcome.Error(errorCode, errString.toString()))
-            }
-        },
-    )
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            val dismissed = errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED || errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+            onResult(if (dismissed) BiometricOutcome.UsePin else BiometricOutcome.Error(errorCode, errString.toString()))
+        }
+    }
+    try {
+        prompt.authenticate(BiometricPrompt.CryptoObject(cipher), cancel, executor, callback)
+    } catch (e: SecurityException) {
+        onResult(BiometricOutcome.Error(-1, e.message ?: "biometric not allowed"))
+    }
     return cancel
 }
