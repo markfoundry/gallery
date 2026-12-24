@@ -33,11 +33,13 @@ class SaveFailedException(message: String, cause: Throwable? = null) : Exception
  * 4. Insert a MediaStore row with IS_PENDING = 1 in the original's folder (or [SaveRules.FALLBACK_FOLDER])
  *    and DATE_TAKEN of the original, copy the bytes, then clear IS_PENDING. Any failure deletes the row.
  *
- * Memory bound (JPEG, PNG, WebP): heap about 2 x 16 MB for one decoded band, plus about
- * width x 104 x 16 bytes for render and encoder buffers (13 MB at 8160 px wide), independent of the
- * height; 50 MP needs about 50 MB of heap at the peak. Disk: width x height x 4 bytes of temporary
- * space (200 MB for 50 MP) plus the output, deleted afterwards. HEIC and other formats without a
- * region decoder are decoded whole (width x height x 4 bytes of Bitmap once).
+ * Memory bound (JPEG, PNG, WebP), independent of the height:
+ * - decode pass: one band of about 4 MP, i.e. a 16 MB Bitmap (native) plus a 16 MB IntArray (heap);
+ * - render and encode pass: about 1 KB per output column (render band with sharpen halo and window
+ *   sums, plus the encoder's 16-row strip), 8 MB at 8160 px wide.
+ * So a 50 MP photo peaks at about 16 MB of heap and 16 MB of native memory, never a full-size Bitmap.
+ * Disk: width x height x 4 bytes of temporary space (200 MB for 50 MP) plus the output, deleted
+ * afterwards. HEIC and other formats without a region decoder are decoded whole (4 bytes a pixel once).
  */
 object Saver {
     suspend fun saveCopy(
@@ -88,8 +90,17 @@ object Saver {
                     if (item.takenMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, item.takenMs)
                 }
                 resolver.update(uri, done, null, null)
+                // Clearing IS_PENDING rescans the file and re-derives DATE_TAKEN from its EXIF; set it once
+                // more so the copy sorts exactly where the original does.
+                if (item.takenMs > 0) {
+                    resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.DATE_TAKEN, item.takenMs) }, null, null)
+                }
             } catch (e: Exception) {
-                runCatching { resolver.delete(uri, null, null) }
+                try {
+                    resolver.delete(uri, null, null)
+                } catch (cleanup: Exception) {
+                    e.addSuppressed(cleanup)
+                }
                 throw e
             }
             // Transparency is known from the preview; the editor shows that note before saving.

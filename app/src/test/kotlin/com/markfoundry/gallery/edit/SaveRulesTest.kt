@@ -92,6 +92,26 @@ class SaveRulesTest {
     }
 
     @Test
+    fun aDateWithoutOffsetGetsTheOneThatMatchesTheLibrary() {
+        // 19:02:10 wall clock that the library shows as 13:32:10 UTC: the photo was taken at +05:30.
+        val taken = java.time.Instant.parse("2026-08-11T13:32:10Z").toEpochMilli()
+        val source = mapOf("DateTimeOriginal" to "2026:08:11 19:02:10")
+        assertEquals("+05:30", ExifCarry.plan(source, false, taken, ZoneId.of("UTC"), 1, 1)["OffsetTimeOriginal"])
+        // Unknown library time: the phone's zone at that date.
+        assertEquals("+05:30", ExifCarry.plan(source, false, 0, ZoneId.of("Asia/Kolkata"), 1, 1)["OffsetTimeOriginal"])
+        assertEquals("+00:00", ExifCarry.offsetFor("2026:08:11 19:02:10", 0, ZoneId.of("UTC")))
+        assertEquals("-07:00", ExifCarry.offsetFor("2026:08:11 19:02:10", 0, ZoneId.of("America/Los_Angeles")))
+    }
+
+    @Test
+    fun anExistingOffsetIsKeptAndBadDatesAreLeftAlone() {
+        val p = ExifCarry.plan(mapOf("DateTimeOriginal" to "2026:08:11 19:02:10", "OffsetTimeOriginal" to "-03:00"), false, 0, ZoneId.of("UTC"), 1, 1)
+        assertEquals("-03:00", p["OffsetTimeOriginal"])
+        assertEquals(null, ExifCarry.offsetFor("not a date", 0, ZoneId.of("UTC")))
+        assertFalse("OffsetTimeOriginal" in ExifCarry.plan(mapOf("DateTimeOriginal" to "0000:00:00 00:00:00"), false, 0, ZoneId.of("UTC"), 1, 1))
+    }
+
+    @Test
     fun everyReadTagIsWrittenUnderTheSameName() {
         // A tag read but never written would be silently lost.
         val all = ExifCarry.READ.associateWith { "1" }

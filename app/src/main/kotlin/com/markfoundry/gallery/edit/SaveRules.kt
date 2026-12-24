@@ -1,9 +1,14 @@
 package com.markfoundry.gallery.edit
 
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToLong
 
 /** Something the user should know about a saved copy. [text] is the line the editor shows. */
 enum class SaveNote(val text: String) {
@@ -88,6 +93,26 @@ object ExifCarry {
     private val exifDate = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.ROOT)
     private val exifOffset = DateTimeFormatter.ofPattern("xxx", Locale.ROOT)
 
+    /**
+     * The offset that makes wall-clock [dateTimeOriginal] mean [takenMs] (the library's instant for the
+     * original), rounded to 15 minutes; when [takenMs] is unknown or more than 18 hours away, the offset
+     * of [zone] at that wall time. Null if the date does not parse.
+     */
+    fun offsetFor(dateTimeOriginal: String, takenMs: Long, zone: ZoneId): String? {
+        val wall = try {
+            LocalDateTime.parse(dateTimeOriginal.trim().take(19), exifDate)
+        } catch (_: DateTimeParseException) {
+            return null
+        }
+        val diffMs = wall.toInstant(ZoneOffset.UTC).toEpochMilli() - takenMs
+        val offset = if (takenMs > 0 && abs(diffMs) <= 18 * 3_600_000L) {
+            ZoneOffset.ofTotalSeconds(((diffMs / 900_000.0).roundToLong() * 900).toInt())
+        } else {
+            zone.rules.getOffset(wall)
+        }
+        return exifOffset.format(wall.atOffset(offset))
+    }
+
     /** Tags to read from the original. */
     val READ: List<String> get() = COPIED + GPS
 
@@ -105,6 +130,10 @@ object ExifCarry {
             out["DateTimeOriginal"] = exifDate.format(t)
             out["OffsetTimeOriginal"] = exifOffset.format(t)
         }
+        // Without an offset the media scanner only trusts DateTimeOriginal when the file's modified time is
+        // within a day of it, which a fresh copy never is: it then clears DATE_TAKEN. So always write one.
+        val dto = out["DateTimeOriginal"]
+        if (dto != null && "OffsetTimeOriginal" !in out) offsetFor(dto, takenMs, zone)?.let { out["OffsetTimeOriginal"] = it }
         out["Orientation"] = "1"
         out["PixelXDimension"] = width.toString()
         out["PixelYDimension"] = height.toString()
