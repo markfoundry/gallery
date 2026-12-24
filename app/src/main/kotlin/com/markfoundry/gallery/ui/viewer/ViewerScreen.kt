@@ -154,9 +154,9 @@ fun ViewerScreen(
     onShowInFolder: ((String) -> Unit)? = null,
 ) {
     val session by vm.viewer.collectAsStateWithLifecycle()
-    val live by vm.items.collectAsStateWithLifecycle()
+    // Built with each load off the main thread: opening a photo in a large library does not index it again.
+    val liveById by vm.itemsById.collectAsStateWithLifecycle()
     val trashed by vm.trashed.collectAsStateWithLifecycle()
-    val liveById = remember(live) { live.orEmpty().associateBy { it.id } }
     val trashById = remember(trashed) { trashed.associateBy { it.id } }
     // The shell clears the session before it pops the route: keep drawing the last one while the route animates out,
     // so the photo has something to fly back from.
