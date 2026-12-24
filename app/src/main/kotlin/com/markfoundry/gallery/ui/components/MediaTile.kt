@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.components
 
 import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -111,6 +112,7 @@ internal fun MediaTile(
     val scheme = MaterialTheme.colorScheme
     val picked by animateFloatAsState(if (selected) 1f else 0f, motion.spatialFast(), label = "picked")
     val press by animateFloatAsState(if (pressed) PRESS_SCALE_CARD else 1f, motion.spatialFast(), label = "press")
+    val heart = animateFloatAsState(if (item.favorite) 1f else 0f, motion.tweenOrFade(HEART_POP_MS, easing = LinearEasing), label = "heart")
     val primary = scheme.primary
     val onPrimary = scheme.onPrimary
 
@@ -180,7 +182,7 @@ internal fun MediaTile(
                     drawContent()
                     val full = Rect(Offset.Zero, size)
                     if (lead != null) drawLead(lead)
-                    drawTileBadges(full, badges, item.isVideo, item.favorite, duration)
+                    drawTileBadges(full, badges, item.isVideo, heart.value, heartPop(heart.value, motion.reduced), duration)
                 },
         ) {
             Thumb(item, thumbPx, fit)

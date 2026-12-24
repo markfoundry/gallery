@@ -7,6 +7,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -183,7 +185,11 @@ fun PhotosTab(
                     modifier = Modifier.onSizeChanged { barHeight = it.height },
                 )
                 // Same height as the title bar under it, so nothing below moves when selection starts.
-                AnimatedVisibility(selecting, enter = fadeIn(motion.effects()), exit = fadeOut(motion.effects())) {
+                AnimatedVisibility(
+                    selecting,
+                    enter = fadeIn(motion.effects()) + slideInVertically(motion.spatialFast()) { -it / 4 },
+                    exit = fadeOut(motion.effectsFast()) + slideOutVertically(motion.spatialFast()) { -it / 4 },
+                ) {
                     Box(
                         contentAlignment = Alignment.BottomStart,
                         modifier = Modifier
@@ -221,13 +227,13 @@ fun PhotosTab(
                     )
                 }
             }
-            if (slowSync && all != null) {
-                LinearProgressIndicator(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = padding.calculateTopPadding())
-                        .height(Spacing.xs / 2),
-                )
+            AnimatedVisibility(
+                slowSync && all != null,
+                enter = fadeIn(motion.effects()),
+                exit = fadeOut(motion.effectsSlow()),
+                modifier = Modifier.padding(top = padding.calculateTopPadding()),
+            ) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().height(Spacing.xs / 2))
             }
         }
     }

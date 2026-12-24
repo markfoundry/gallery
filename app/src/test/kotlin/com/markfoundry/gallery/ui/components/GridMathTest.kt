@@ -56,4 +56,15 @@ class GridMathTest {
         val base = ids.toSet()
         assertEquals(setOf(10L, 14L), GridMath.selectRange(base, ids::get, 3, 1, select = false))
     }
+
+    @Test
+    fun aFavouriteHeartPopsPastFullSizeAndSettles() {
+        assertEquals(0.5f, heartPop(0f), 1e-5f)
+        assertEquals(1.3f, heartPop(0.6f), 1e-5f)
+        assertEquals(1f, heartPop(1f), 1e-5f)
+        assertEquals(0.9f, heartPop(0.3f), 1e-5f)
+        assertEquals(1f, heartPop(2f), 1e-5f)
+        // Reduced motion only fades.
+        assertEquals(1f, heartPop(0.3f, reduced = true), 0f)
+    }
 }

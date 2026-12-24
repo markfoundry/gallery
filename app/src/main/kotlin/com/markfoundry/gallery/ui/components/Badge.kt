@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -100,7 +101,14 @@ internal fun TileBadges.durationLayout(durationMs: Long, roomy: Boolean): TextLa
  * PILL: a black 55% capsule (circle for the heart) behind white glyphs and the duration. PLAIN: white glyphs with a
  * small black shadow, no duration.
  */
-internal fun DrawScope.drawTileBadges(box: Rect, badges: TileBadges, video: Boolean, favorite: Boolean, duration: TextLayoutResult?) {
+internal fun DrawScope.drawTileBadges(
+    box: Rect,
+    badges: TileBadges,
+    video: Boolean,
+    favorite: Float,
+    favoriteScale: Float,
+    duration: TextLayoutResult?,
+) {
     val inset = BadgeInset.toPx()
     val rtl = layoutDirection == LayoutDirection.Rtl
     if (video && badges.showVideo) {
@@ -123,20 +131,42 @@ internal fun DrawScope.drawTileBadges(box: Rect, badges: TileBadges, video: Bool
             drawShadowedGlyph(badges.play, x, box.bottom - inset - glyph, glyph)
         }
     }
-    if (favorite && badges.showFavorite) {
+    if (favorite > 0f && badges.showFavorite) {
         val glyph = HeartGlyph.toPx()
-        if (badges.style == BadgeStyle.PILL) {
-            val d = glyph + CirclePad.toPx() * 2
-            val left = if (rtl) box.right - inset - d else box.left + inset
-            val top = box.bottom - inset - d
-            drawCircle(BadgePill, d / 2, Offset(left + d / 2, top + d / 2))
-            drawGlyph(badges.heart, left + CirclePad.toPx(), top + CirclePad.toPx(), glyph, Color.White)
-        } else {
-            val x = if (rtl) box.right - inset - glyph else box.left + inset
-            drawShadowedGlyph(badges.heart, x, box.bottom - inset - glyph, glyph)
+        val d = if (badges.style == BadgeStyle.PILL) glyph + CirclePad.toPx() * 2 else glyph
+        val left = if (rtl) box.right - inset - d else box.left + inset
+        val top = box.bottom - inset - d
+        scale(favoriteScale, Offset(left + d / 2, top + d / 2)) {
+            if (badges.style == BadgeStyle.PILL) {
+                drawCircle(BadgePill, d / 2, Offset(left + d / 2, top + d / 2), alpha = favorite)
+                drawGlyph(badges.heart, left + CirclePad.toPx(), top + CirclePad.toPx(), glyph, Color.White, favorite)
+            } else {
+                drawShadowedGlyph(badges.heart, left, top, glyph, favorite)
+            }
         }
     }
 }
+
+/** How long a favourite heart takes to pop in or out. */
+internal const val HEART_POP_MS = 260
+
+/**
+ * The heart's scale at [amount] of the way in (0 hidden, 1 shown): from half size up to 1.3 by 60%, then back to 1
+ * (design 7.8, "heart 1 to 1.3 to 1"). Going out it runs backwards. Under reduced motion it stays at 1 and only fades.
+ */
+fun heartPop(amount: Float, reduced: Boolean = false): Float {
+    if (reduced) return 1f
+    val a = amount.coerceIn(0f, 1f)
+    return if (a <= HEART_PEAK_AT) {
+        HEART_FROM + (HEART_PEAK - HEART_FROM) * (a / HEART_PEAK_AT)
+    } else {
+        HEART_PEAK + (1f - HEART_PEAK) * ((a - HEART_PEAK_AT) / (1f - HEART_PEAK_AT))
+    }
+}
+
+private const val HEART_FROM = 0.5f
+internal const val HEART_PEAK = 1.3f
+private const val HEART_PEAK_AT = 0.6f
 
 internal fun DrawScope.drawGlyph(painter: Painter, left: Float, top: Float, size: Float, color: Color, alpha: Float = 1f) {
     translate(left, top) {
@@ -144,9 +174,9 @@ internal fun DrawScope.drawGlyph(painter: Painter, left: Float, top: Float, size
     }
 }
 
-private fun DrawScope.drawShadowedGlyph(painter: Painter, left: Float, top: Float, size: Float) {
-    drawGlyph(painter, left, top + ShadowOffset.toPx(), size, PlainShadow)
-    drawGlyph(painter, left, top, size, Color.White)
+private fun DrawScope.drawShadowedGlyph(painter: Painter, left: Float, top: Float, size: Float, alpha: Float = 1f) {
+    drawGlyph(painter, left, top + ShadowOffset.toPx(), size, PlainShadow, alpha)
+    drawGlyph(painter, left, top, size, Color.White, alpha)
 }
 
 /**

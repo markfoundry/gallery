@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -48,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -159,7 +161,7 @@ fun SelectionActions(
 
     ToolbarIconButton(ToolbarAction("Share", Icons.Outlined.Share, { actions.share(selection.selected(items), settings.stripLocationOnShare) }))
     IconButton(onClick = { actions.setFavorite(selection.selected(items), favorite = !allFavorite) }) {
-        Crossfade(allFavorite, animationSpec = LocalMotion.current.effects(), label = "favorite") { fav ->
+        Crossfade(allFavorite, animationSpec = LocalMotion.current.effects(), label = "favorite", modifier = Modifier.popOnChange(allFavorite)) { fav ->
             Icon(
                 if (fav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                 contentDescription = if (fav) "Remove from Favorites" else "Add to Favorites",
@@ -358,5 +360,24 @@ private fun rememberAllFavorite(selection: SelectionState, items: List<MediaItem
     derivedStateOf {
         val s = selection.ids
         s.isNotEmpty() && items.none { it.id in s && !it.favorite }
+    }
+}
+
+/** Scales 1 to [HEART_PEAK] to 1 each time [key] changes after the first composition (design 7.8); none when reduced. */
+@Composable
+private fun Modifier.popOnChange(key: Boolean): Modifier {
+    val motion = LocalMotion.current
+    val scale = remember { Animatable(1f) }
+    val last = remember { mutableStateOf(key) }
+    LaunchedEffect(key) {
+        if (last.value == key) return@LaunchedEffect
+        last.value = key
+        if (motion.reduced) return@LaunchedEffect
+        scale.animateTo(HEART_PEAK, motion.spatialFast())
+        scale.animateTo(1f, motion.spatialFast())
+    }
+    return graphicsLayer {
+        scaleX = scale.value
+        scaleY = scale.value
     }
 }

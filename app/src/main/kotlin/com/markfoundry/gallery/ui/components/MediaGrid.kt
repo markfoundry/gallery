@@ -384,17 +384,22 @@ fun MediaGrid(
             }
         }
 
-        // The pinned header: drawn over the grid (design 10.4.3), pushed up by the next one, hidden mid-pinch. It has
-        // no pointer input; the grid's gesture handler maps touches on it to its header row.
+        // The pinned header: drawn over the grid (design 10.4.3), pushed up by the next one, faded out mid-pinch (the
+        // fade is read in the layer only, so it never recomposes the grid). It has no pointer input; the grid's
+        // gesture handler maps touches on it to its header row.
         val pinnedRow = pinned.row
-        if (sticky && pinnedRow >= 0 && !zoom.pinching) {
+        val pinnedShown = animateFloatAsState(if (zoom.pinching) 0f else 1f, motion.effectsFast(), label = "pinned")
+        if (sticky && pinnedRow >= 0) {
             val header = rows.getOrNull(pinnedRow) as? Row.Header
             if (header != null) {
                 Box(Modifier.padding(top = padTop).fillMaxWidth().clipToBounds()) {
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .graphicsLayer { translationY = pinned.push().toFloat() }
+                            .graphicsLayer {
+                                translationY = pinned.push().toFloat()
+                                alpha = pinnedShown.value
+                            }
                             .background(surface.copy(alpha = PINNED_ALPHA))
                             .clearAndSetSemantics {},
                     ) {

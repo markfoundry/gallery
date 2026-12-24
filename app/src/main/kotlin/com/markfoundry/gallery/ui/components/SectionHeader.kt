@@ -227,7 +227,14 @@ private fun SelectCircle(visible: Boolean, selected: Boolean) {
                 .background(fill, GalleryShape.full)
                 .then(if (selected) Modifier else Modifier.border(CircleStroke, scheme.outline, GalleryShape.full)),
         ) {
-            if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(Spacing.m))
+            // The check pops in from half size, like a tile's (design 7.5).
+            AnimatedVisibility(
+                visible = selected,
+                enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = 0.5f),
+                exit = fadeOut(motion.effectsFast()),
+            ) {
+                Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(Spacing.m))
+            }
         }
     }
 }
