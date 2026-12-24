@@ -89,7 +89,11 @@ fun FaceCrop(face: FaceRef?, size: Dp, shape: Shape, modifier: Modifier = Modifi
     val context = LocalContext.current
     val motion = LocalMotion.current
     val cached = remember(face?.faceId) { face?.let { FaceCrops.cached(it.faceId) } }
-    val image by produceState(cached, face?.faceId) { if (value == null) value = face?.let { FaceCrops.load(context, it) } }
+    // produceState keeps its old value when the key changes (a new cover), so start each face from its own cache entry.
+    val image by produceState(cached, face?.faceId) {
+        value = cached
+        if (cached == null) value = face?.let { FaceCrops.load(context, it) }
+    }
     val shown = remember(face?.faceId) { Animatable(if (cached != null) 1f else 0f) }
     LaunchedEffect(image) { if (image != null && shown.value < 1f) shown.animateTo(1f, motion.tweenOrFade(FADE_IN_MS)) }
     Box(

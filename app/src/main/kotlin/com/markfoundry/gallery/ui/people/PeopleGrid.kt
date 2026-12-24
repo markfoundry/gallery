@@ -16,6 +16,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -79,6 +80,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -240,7 +242,8 @@ fun PeopleGridScreen(
                             controller, p,
                             selected = p.id in selected,
                             selecting = selecting,
-                            onClick = { if (selecting) toggle(p.id) else onPerson(p.id, p.name == null) },
+                            onClick = { if (selecting) toggle(p.id) else onPerson(p.id, false) },
+                            onAddName = { onPerson(p.id, true) },
                             onLongClick = {
                                 if (!selecting) haptics.perform(HapticFeedbackType.LongPress)
                                 selecting = true
@@ -296,6 +299,7 @@ private fun PersonCell(
     selecting: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onAddName: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val motion = LocalMotion.current
@@ -334,7 +338,17 @@ private fun PersonCell(
             style = MaterialTheme.typography.titleSmall,
             color = if (p.name == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = Spacing.s),
+            // Design 5.24: tapping "Add name" opens the person page with the name field focused.
+            modifier = Modifier
+                .padding(top = Spacing.xs)
+                .then(
+                    if (p.name == null && !selecting) {
+                        Modifier.clip(GalleryShape.s).clickable(onClickLabel = "Add name", role = Role.Button, onClick = onAddName)
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(horizontal = Spacing.s, vertical = Spacing.xs),
         )
         Text(
             PeopleText.number(p.photoCount),
