@@ -1,0 +1,221 @@
+package com.markfoundry.gallery.data
+
+import com.markfoundry.gallery.edit.IntRaster
+import com.markfoundry.gallery.edit.Raster
+import com.markfoundry.gallery.edit.TestImages
+import com.markfoundry.gallery.testItem
+import java.io.ByteArrayInputStream
+import java.io.InputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class CleanupScannerTest {
+    /** A library in memory: bytes per id, thumbnails per id, generations per id. */
+    private class FakeSource : ScanSource {
+        val bytes = HashMap<Long, ByteArray>()
+        val thumbs = HashMap<Long, IntRaster>()
+        val gens = HashMap<Long, Long>()
+        val gps = HashSet<Long>()
+        var opens = 0
+        var thumbsRead = 0
+        var onOpen: (Long) -> Unit = {}
+
+        override fun generations(): Map<Long, Long> = gens
+        override fun open(item: MediaItem): InputStream? {
+            opens++
+            onOpen(item.id)
+            return bytes[item.id]?.let(::ByteArrayInputStream)
+        }
+        override fun thumbnail(item: MediaItem): Raster? {
+            thumbsRead++
+            return thumbs[item.id]
+        }
+        override fun hasLocation(item: MediaItem) = item.id in gps
+    }
+
+    private val burst = TestImages.scene(96, 72, seed = 3)
+
+    /** 1, 2, 3 are byte-identical; 4 is the same size but different bytes; 5 and 6 are a burst; 7 is unique. */
+    private fun library(source: FakeSource): List<MediaItem> {
+        val same = ByteArray(1000) { (it % 7).toByte() }
+        val other = ByteArray(1000) { (it % 5).toByte() }
+        val items = listOf(
+            testItem(1, sizeBytes = 1000, takenMs = 10_000_000).copy(relativePath = "Pictures/WhatsApp/"),
+            testItem(2, sizeBytes = 1000, takenMs = 20_000_000),
+            testItem(3, sizeBytes = 1000, takenMs = 30_000_000).copy(relativePath = "Download/"),
+            testItem(4, sizeBytes = 1000, takenMs = 40_000_000),
+            testItem(5, sizeBytes = 5000, takenMs = 50_000_000),
+            testItem(6, sizeBytes = 6000, takenMs = 50_002_000),
+            testItem(7, sizeBytes = 7000, takenMs = 90_000_000),
+        )
+        listOf(1L, 2L, 3L).forEach { source.bytes[it] = same }
+        source.bytes[4] = other
+        for (it in items) {
+            source.gens[it.id] = 1
+            source.thumbs[it.id] = TestImages.scene(96, 72, seed = 100 + it.id.toInt())
+        }
+        source.thumbs[5] = burst
+        source.thumbs[6] = TestImages.recompress(burst, 0.5f)
+        return items
+    }
+
+    @Test
+    fun findsExactDuplicatesAndKeepsTheCameraCopy() = runBlocking {
+        val source = FakeSource()
+        val report = CleanupScanner(source, MemoryHashStore()).scan(library(source))
+        val set = report.duplicates.single()
+        assertEquals(2L, set.keeper.id)
+        assertEquals(setOf(1L, 3L), set.others.map { it.id }.toSet())
+        assertEquals(2000L, report.defaultBytes)
+        // Only the four same-size files were read; 5, 6 and 7 never were.
+        assertEquals(4, source.opens)
+    }
+
+    @Test
+    fun findsTheBurstButNotTheDuplicateCopiesAgain() = runBlocking {
+        val source = FakeSource()
+        val report = CleanupScanner(source, MemoryHashStore()).scan(library(source))
+        assertEquals(listOf(listOf(5L, 6L)), report.similar.map { s -> s.items.map { it.id } })
+        val inSimilar = report.similar.flatMap { it.items }.map { it.id }
+        assertFalse(1L in inSimilar || 3L in inSimilar)
+    }
+
+    @Test
+    fun aRescanReadsNothingThatDidNotChange() = runBlocking {
+        val source = FakeSource()
+        val store = MemoryHashStore()
+        val items = library(source)
+        CleanupScanner(source, store).scan(items)
+        val scanner = CleanupScanner(source, store)
+        val again = scanner.scan(items)
+        assertEquals(0, scanner.lastReads)
+        assertEquals(1, again.duplicates.size)
+    }
+
+    @Test
+    fun aNewOrChangedFileIsTheOnlyOneReadAgain() = runBlocking {
+        val source = FakeSource()
+        val store = MemoryHashStore()
+        val items = library(source)
+        CleanupScanner(source, store).scan(items)
+        // Item 4 is rewritten in place (new bytes, new generation, new time); item 8 is new.
+        source.bytes[4] = ByteArray(1000) { (it % 7).toByte() }
+        source.gens[4] = 2
+        source.gens[8] = 1
+        source.thumbs[8] = TestImages.scene(96, 72, seed = 8)
+        val changed = items.map { if (it.id == 4L) it.copy(modifiedSec = it.modifiedSec + 60) else it } + testItem(8, sizeBytes = 8000)
+        val scanner = CleanupScanner(source, store)
+        val report = scanner.scan(changed)
+        // Item 4: hash + thumbnail; item 8: thumbnail only.
+        assertEquals(3, scanner.lastReads)
+        assertEquals(setOf(1L, 2L, 3L, 4L), report.duplicates.single().items.map { it.id }.toSet())
+    }
+
+    @Test
+    fun aFavouriteToggleDoesNotCauseARehash() = runBlocking {
+        val source = FakeSource()
+        val store = MemoryHashStore()
+        val items = library(source)
+        CleanupScanner(source, store).scan(items)
+        // Any row update bumps the generation; size and modified time stay.
+        source.gens[2] = 9
+        val scanner = CleanupScanner(source, store)
+        scanner.scan(items.map { if (it.id == 2L) it.copy(favorite = true) else it })
+        assertEquals(0, scanner.lastReads)
+    }
+
+    @Test
+    fun removedItemsLeaveTheIndex() = runBlocking {
+        val source = FakeSource()
+        val store = MemoryHashStore()
+        val items = library(source)
+        CleanupScanner(source, store).scan(items)
+        CleanupScanner(source, store).scan(items.filter { it.id != 3L })
+        assertFalse(3L in store.records)
+    }
+
+    @Test
+    fun aCancelledScanKeepsItsWorkAndResumes() = runBlocking {
+        val source = FakeSource()
+        val store = MemoryHashStore()
+        val items = library(source)
+        source.onOpen = { id -> if (id == 3L) throw CancellationException("left the screen") }
+        try {
+            CleanupScanner(source, store, batchSize = 2).scan(items)
+            fail("expected cancellation")
+        } catch (_: CancellationException) {
+        }
+        val hashed = store.records.values.count { it.sha256 != null }
+        assertTrue("kept $hashed", hashed >= 2)
+        source.onOpen = {}
+        source.opens = 0
+        val report = CleanupScanner(source, store, batchSize = 2).scan(items)
+        assertEquals(4 - hashed, source.opens)
+        assertEquals(1, report.duplicates.size)
+    }
+
+    @Test
+    fun unreadableFilesAreSkippedNotFatal() = runBlocking {
+        val source = FakeSource()
+        val items = library(source)
+        source.bytes.remove(4)
+        source.onOpen = { id -> if (id == 1L) throw java.io.IOException("gone") }
+        val report = CleanupScanner(source, MemoryHashStore()).scan(items)
+        assertEquals(setOf(2L, 3L), report.duplicates.single().items.map { it.id }.toSet())
+    }
+
+    @Test
+    fun progressRisesToDoneInOrder() = runBlocking {
+        val source = FakeSource()
+        val seen = ArrayList<ScanProgress>()
+        CleanupScanner(source, MemoryHashStore(), batchSize = 2).scan(library(source)) { seen += it }
+        assertEquals(ScanPhase.DONE, seen.last().phase)
+        val phases = seen.map { it.phase }
+        assertEquals(phases.sortedBy { it.ordinal }, phases)
+        for (phase in ScanPhase.entries) {
+            val done = seen.filter { it.phase == phase }.map { it.done }
+            assertEquals(done.sorted(), done)
+        }
+    }
+
+    @Test
+    fun locationIsReadOnlyForDuplicateMembersAndCanDecideTheKeeper() = runBlocking {
+        val source = FakeSource()
+        val items = library(source)
+        source.gps += 3L
+        val store = MemoryHashStore()
+        val report = CleanupScanner(source, store).scan(items)
+        assertEquals(3L, report.duplicates.single().keeper.id)
+        assertEquals(null, store.records.getValue(7).hasLocation)
+    }
+
+    @Test
+    fun upToCountsEachItemOnceAndNeverAKeeper() {
+        val a = testItem(1, sizeBytes = 100)
+        val b = testItem(2, sizeBytes = 100)
+        val big = testItem(3, sizeBytes = 20_000_000)
+        val report = CleanupReport(
+            duplicates = listOf(com.markfoundry.gallery.domain.DuplicateSet("x", a, listOf(b))),
+            large = listOf(big, b),
+            screenshots = listOf(b),
+        )
+        assertEquals(20_000_100L, report.upToBytes)
+        assertEquals(100L, report.defaultBytes)
+    }
+
+    @Test
+    fun freshnessNeedsTheSizeAndOneOfGenerationOrTime() {
+        val item = testItem(1, sizeBytes = 10, modifiedSec = 5)
+        val r = HashRecord(1, generation = 3, size = 10, modifiedSec = 5)
+        assertTrue(ScanDiff.isFresh(r, item, 3))
+        assertTrue(ScanDiff.isFresh(r, item, 4))
+        assertFalse(ScanDiff.isFresh(r, item.copy(modifiedSec = 6), 4))
+        assertFalse(ScanDiff.isFresh(r, item.copy(sizeBytes = 11), 3))
+        assertFalse(ScanDiff.isFresh(null, item, 3))
+    }
+}

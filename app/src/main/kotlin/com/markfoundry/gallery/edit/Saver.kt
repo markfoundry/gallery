@@ -1,0 +1,151 @@
+package com.markfoundry.gallery.edit
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
+import com.markfoundry.gallery.data.MediaItem
+import java.io.File
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+data class SaveOptions(val quality: Int = SaveRules.DEFAULT_QUALITY, val stripLocation: Boolean = false)
+
+/** The new file. [notes] are the facts the editor shows once (format change, dropped HDR or motion). */
+data class SavedCopy(val id: Long, val uri: Uri, val name: String, val relativePath: String, val notes: List<SaveNote>)
+
+class SaveFailedException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/**
+ * Saves an edit as a new photo. Never writes to the original: it is only opened for reading.
+ *
+ * 1. Decode the original band by band into a temporary [SpillRaster] (cache dir, 4 bytes a pixel).
+ * 2. Render with the same [Renderer] as the preview, 32 output rows at a time, into [JpegEncoder].
+ * 3. Write EXIF on the temporary JPEG ([ExifCarry]: date, GPS unless stripped, Orientation = 1).
+ * 4. Insert a MediaStore row with IS_PENDING = 1 in the original's folder (or [SaveRules.FALLBACK_FOLDER])
+ *    and DATE_TAKEN of the original, copy the bytes, then clear IS_PENDING. Any failure deletes the row.
+ *
+ * Memory bound (JPEG, PNG, WebP), independent of the height:
+ * - decode pass: one band of about 4 MP, i.e. a 16 MB Bitmap (native) plus a 16 MB IntArray (heap);
+ * - render and encode pass: about 1 KB per output column (render band with sharpen halo and window
+ *   sums, plus the encoder's 16-row strip), 8 MB at 8160 px wide.
+ * So a 50 MP photo peaks at about 16 MB of heap and 16 MB of native memory, never a full-size Bitmap.
+ * Disk: width x height x 4 bytes of temporary space (200 MB for 50 MP) plus the output, deleted
+ * afterwards. HEIC and other formats without a region decoder are decoded whole (4 bytes a pixel once).
+ */
+object Saver {
+    suspend fun saveCopy(
+        context: Context,
+        item: MediaItem,
+        state: EditState,
+        options: SaveOptions = SaveOptions(),
+        onProgress: (Float) -> Unit = {},
+    ): SavedCopy = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val canLocate = context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+        // Without setRequireOriginal the system hands out a copy with the GPS tags redacted.
+        val readUri = if (canLocate) MediaStore.setRequireOriginal(item.uri) else item.uri
+        val work = File(context.cacheDir, "edit-save-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val features = EditSource.readFeatures(resolver, readUri)
+            val exif = EditSource.readExif(resolver, readUri)
+            val out = File(work, "copy.jpg")
+            val job = coroutineContext[Job]
+            val (frame, spill) = EditSource.spill(resolver, readUri, item.mime, File(work, "source.px"))
+            val (width, height) = spill.use {
+                val plan = Renderer.plan(state, frame, spill.width, spill.height)
+                out.outputStream().buffered(256 * 1024).use { os ->
+                    val encoder = JpegEncoder(os, plan.width, plan.height, options.quality)
+                    Renderer.renderBands(spill, plan, EXPORT_BAND_ROWS) { px, y0, count ->
+                        job?.ensureActive()
+                        encoder.writeRows(px, 0, count)
+                        onProgress((y0 + count).toFloat() / plan.height)
+                    }
+                    encoder.finish()
+                }
+                plan.width to plan.height
+            }
+            ExifInterface(out).apply {
+                for ((tag, value) in ExifCarry.plan(exif, options.stripLocation, item.takenMs, ZoneId.systemDefault(), width, height)) {
+                    setAttribute(tag, value)
+                }
+                saveAttributes()
+            }
+            val folder = SaveRules.targetFolder(item.relativePath)
+            val name = SaveRules.copyName(item.name, existingNames(context, folder, item.name))
+            val uri = insertPending(context, name, folder, item.takenMs)
+            try {
+                resolver.openOutputStream(uri, "w")?.use { os -> out.inputStream().use { it.copyTo(os, 256 * 1024) } }
+                    ?: throw SaveFailedException("Saver.saveCopy: no output stream for $uri")
+                val done = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    if (item.takenMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, item.takenMs)
+                }
+                // Clearing IS_PENDING makes MediaStore rescan the file, which re-derives DATE_TAKEN from the
+                // EXIF that ExifCarry wrote (a later update would be overwritten by that scan).
+                resolver.update(uri, done, null, null)
+            } catch (e: Exception) {
+                try {
+                    resolver.delete(uri, null, null)
+                } catch (cleanup: Exception) {
+                    e.addSuppressed(cleanup)
+                }
+                throw e
+            }
+            // Transparency is known from the preview; the editor shows that note before saving.
+            val notes = SaveRules.notes(item.mime, features, state, hasAlpha = false, canReadLocation = canLocate)
+            // MediaStore renames on a collision it can see and we cannot (other apps' pending files).
+            val stored = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            SavedCopy(ContentUris.parseId(uri), uri, stored ?: name, folder, notes)
+        } catch (e: SaveFailedException) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw SaveFailedException("Saver.saveCopy: ${e.javaClass.simpleName}: ${e.message}", e)
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    private fun insertPending(context: Context, name: String, folder: String, takenMs: Long): Uri {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, SaveRules.OUTPUT_MIME)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+            if (takenMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, takenMs)
+        }
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        return context.contentResolver.insert(collection, values)
+            ?: throw SaveFailedException("Saver.insertPending: MediaStore refused $folder$name")
+    }
+
+    /** Names in [folder] that a new copy of [original] could collide with (pending rows included). */
+    private fun existingNames(context: Context, folder: String, original: String): List<String> {
+        val stem = original.substringBeforeLast('.').replace(Regex("""_edit\d*$""", RegexOption.IGNORE_CASE), "")
+        val args = Bundle().apply {
+            putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?")
+            putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(folder, "${stem}_edit%"))
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+        }
+        val names = ArrayList<String>()
+        context.contentResolver.query(
+            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), args, null,
+        )?.use { c -> while (c.moveToNext()) c.getString(0)?.let(names::add) }
+        return names
+    }
+
+    /** Output rows per render band during export (a multiple of the encoder's 16-row strip). */
+    private const val EXPORT_BAND_ROWS = 32
+}
