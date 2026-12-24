@@ -120,10 +120,10 @@ fun EditorScreen(
     modifier: Modifier = Modifier,
     settings: AppSettings? = null,
 ) {
-    EditorTheme(settings) {
+    EditorTheme(settings) { handBack ->
         Surface(modifier.fillMaxSize(), color = EditorBackground, contentColor = MaterialTheme.colorScheme.onSurface) {
             val session: EditorSession = viewModel(key = "editor-${item.id}") { EditorSession(createSavedStateHandle()) }
-            EditorContent(item, session, onClose, onSaved)
+            EditorContent(item, session, onClose = { handBack(); onClose() }, onSaved = { handBack(); onSaved(it) })
         }
     }
 }

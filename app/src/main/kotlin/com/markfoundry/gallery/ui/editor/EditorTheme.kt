@@ -9,7 +9,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -37,8 +39,9 @@ internal val EditorBackground = Color(0xFF0B0B0A)
  * wallpaper's light scheme; anything else falls back to the default accent.
  */
 @Composable
-internal fun EditorTheme(settings: AppSettings?, content: @Composable () -> Unit) {
+internal fun EditorTheme(settings: AppSettings?, content: @Composable (handBack: () -> Unit) -> Unit) {
     val outer = MaterialTheme.colorScheme
+    val appLight = outer.background.luminance() >= 0.5f
     val context = LocalContext.current
     val scheme = remember(settings, outer.primary, outer.background) {
         val base = when {
@@ -59,18 +62,23 @@ internal fun EditorTheme(settings: AppSettings?, content: @Composable () -> Unit
         }
         base.editorSurfaces()
     }
-    LightSystemBarIcons()
-    MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes, content = content)
+    val handBack = lightSystemBarIcons(appLight)
+    MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) { content(handBack) }
 }
 
 private fun ColorScheme.editorSurfaces(): ColorScheme = copy(background = EditorBackground, surface = EditorBackground, surfaceDim = EditorBackground)
 
-/** White status and navigation bar icons while the editor is open; the app's own choice comes back on leaving. */
+/**
+ * White status and navigation bar icons while the editor is open. Returns the hand-back to call just before leaving:
+ * it puts the app's icons ([appLight] = dark icons) back and stops holding ours, so the screen we return to (the
+ * viewer, which notes the icons when it comes back and restores them when it goes) notes the app's, not the editor's.
+ */
 @Composable
-private fun LightSystemBarIcons() {
+private fun lightSystemBarIcons(appLight: Boolean): () -> Unit {
     val view = LocalView.current
-    val activity = LocalActivity.current ?: return
+    val activity = LocalActivity.current ?: return {}
     val controller = remember(activity) { WindowCompat.getInsetsController(activity.window, view) }
+    val held = remember { BooleanArray(1) { true } }
     DisposableEffect(controller) {
         val status = controller.isAppearanceLightStatusBars
         val nav = controller.isAppearanceLightNavigationBars
@@ -80,6 +88,7 @@ private fun LightSystemBarIcons() {
         }
     }
     fun lightIcons() {
+        if (!held[0]) return
         controller.isAppearanceLightStatusBars = false
         controller.isAppearanceLightNavigationBars = false
     }
@@ -90,10 +99,18 @@ private fun LightSystemBarIcons() {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(controller, lifecycle) {
         var settled = 0
-        while (settled < SETTLE_FRAMES) {
+        while (settled < SETTLE_FRAMES && held[0]) {
             lightIcons()
             withFrameNanos { }
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) settled++
+        }
+    }
+    val latestAppLight by rememberUpdatedState(appLight)
+    return remember(controller) {
+        {
+            held[0] = false
+            controller.isAppearanceLightStatusBars = latestAppLight
+            controller.isAppearanceLightNavigationBars = latestAppLight
         }
     }
 }

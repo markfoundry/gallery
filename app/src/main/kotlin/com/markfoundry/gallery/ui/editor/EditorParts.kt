@@ -181,7 +181,9 @@ private fun ToolTab(tool: EditorTool, selected: Boolean, enabled: Boolean, verti
     val scheme = MaterialTheme.colorScheme
     val motion = LocalMotion.current
     val pill by animateColorAsState(if (selected) scheme.secondaryContainer else Color.Transparent, motion.effects(), label = "tabPill")
+    // The icon sits on the pill; the label sits on the editor background, so it takes onSurface (M3 navigation).
     val ink by animateColorAsState(if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant, motion.effects(), label = "tabInk")
+    val labelInk by animateColorAsState(if (selected) scheme.onSurface else scheme.onSurfaceVariant, motion.effects(), label = "tabLabel")
     // The pill grows out from the icon when its tab is chosen.
     val width by animateDpAsState(if (selected) EditorMetrics.toolPillWidth else EditorMetrics.toolPillHeight, motion.spatialFast(), label = "tabWidth")
     val (outlined, filled) = toolIcons.getValue(tool)
@@ -205,7 +207,7 @@ private fun ToolTab(tool: EditorTool, selected: Boolean, enabled: Boolean, verti
             }
         }
         Spacer(Modifier.height(Spacing.xs))
-        Text(tool.label, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(tool.label, style = MaterialTheme.typography.labelMedium, color = labelInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
