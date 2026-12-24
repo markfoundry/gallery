@@ -449,6 +449,8 @@ private fun ViewerContent(
                             springBack.value?.cancel()
                             dismissing = true
                             dragOffset.value = Offset.Zero
+                            // The tile stays out of the match while the finger holds the photo (see DismissBridge).
+                            target.id = null
                             bridge.start(at.x, at.y)
                         },
                         onDismissDrag = { delta, crossed ->
@@ -462,9 +464,11 @@ private fun ViewerContent(
                             dismissing = false
                             if (DismissMath.shouldDismiss(dragOffset.value.y, velocityY, dismissPx, flingPx)) {
                                 closing = true
-                                if (bridge.dragging) scope.launch { bridge.complete() } else onClose()
+                                target.id = currentItems.getOrNull(pager.settledPage)?.id
+                                bridge.close(onClose)
                             } else {
                                 bridge.cancel()
+                                target.id = currentItems.getOrNull(pager.settledPage)?.id
                                 springBack.value = scope.launch {
                                     animate(Offset.VectorConverter, dragOffset.value, Offset.Zero, animationSpec = motion.spatial(Offset.VisibilityThreshold)) { v, _ -> dragOffset.value = v }
                                 }
@@ -497,7 +501,7 @@ private fun ViewerContent(
                     pose = pose,
                     dismissing = index == page,
                     tileCorner = tileCorner,
-                    shared = index == pager.settledPage && !bridge.detached,
+                    shared = index == pager.settledPage,
                     onTap = toggleChrome,
                     onOpenWith = { if (!ViewerIntents.openWith(context, item)) say("No app on this phone can open this") },
                     modifier = pageModifier,
@@ -517,7 +521,7 @@ private fun ViewerContent(
                     pose = pose,
                     dismissing = index == page,
                     tileCorner = tileCorner,
-                    shared = index == pager.settledPage && !bridge.detached,
+                    shared = index == pager.settledPage,
                     onTap = toggleChrome,
                     onPrevious = { scope.launch { pager.animateScrollToPage((page - 1).coerceAtLeast(0)) } },
                     onNext = { scope.launch { pager.animateScrollToPage((page + 1).coerceAtMost(items.lastIndex)) } },

@@ -15,8 +15,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -30,17 +28,16 @@ import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventTransitionState
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
-import com.markfoundry.gallery.ui.components.LocalSharedMediaTarget
 import com.markfoundry.gallery.ui.components.LocalSharedTransitionScope
 import com.markfoundry.gallery.ui.components.sharedMediaKey
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
 
 /**
- * The page side of the grid-to-viewer shared element (design 7.1, contract in the round-3 brief). Only the photo whose
- * id is `LocalSharedMediaTarget.current.id` registers, so the tile it came from (or the tile of the photo the user
- * paged to) is the one it flies to and from. No shared element when the scopes are missing (previews, tests), with
- * reduced motion (7.10: the route's fade stands in) or while [enabled] is false (zoomed in).
+ * The page side of the grid-to-viewer shared element (design 7.1, contract in the round-3 brief). The caller enables
+ * it for the settled page only, whose id the viewer keeps in `LocalSharedMediaTarget` so the matching tile registers
+ * the other side. No shared element when the scopes are missing (previews, tests), with reduced motion (7.10: the
+ * route's fade stands in) or while [enabled] is false (zoomed in).
  *
  * The clip's corner animates from the tile corner to 0 on the way in and back on the way out; [dragCorner] adds the
  * corner that grows while the photo is dragged down.
@@ -51,7 +48,7 @@ internal fun Modifier.viewerSharedBounds(id: Long, enabled: Boolean, tileCorner:
     val shared = LocalSharedTransitionScope.current ?: return this
     val visibility = LocalNavAnimatedVisibilityScope.current ?: return this
     val motion = LocalMotion.current
-    if (!enabled || motion.reduced || LocalSharedMediaTarget.current.id != id) return this
+    if (!enabled || motion.reduced) return this
     val entered by visibility.transition.animateFloat(
         transitionSpec = { motion.hero() },
         label = "viewerCorner",
@@ -80,24 +77,21 @@ private class FlightShape(private val tileCorner: Dp, private val entered: () ->
 /**
  * Connects the viewer's own gestures to the app's back navigation (design 4.4 and 7.2). The shell's navigation host
  * shows the screen underneath only while a back gesture is in progress, so the swipe-down drag is fed to it as one:
- * [start] when the drag begins, [complete] to close, [cancel] to stay. [systemProgress] is the progress of a system
+ * [start] when the drag begins, [close] to close, [cancel] to stay. [systemProgress] is the progress of a system
  * back swipe that the navigation host is handling (0 when none), so the photo can take its dismiss pose as the preview.
+ *
+ * While the drag runs, the viewer clears the shared target so the tile stays out of the match and the photo follows
+ * the finger (a matched pair is held at its starting bounds while the back is seeking). [close] ends the seek and
+ * pops as an ordinary back in the same frame; the tile joins at the start of that transition and the photo flies
+ * from where the finger left it, the same way as a back press.
  */
 @Stable
 internal class DismissBridge {
     internal val input = DirectNavigationEventInput()
     internal var dispatcher: NavigationEventDispatcher? = null
 
-    /** True between [start] and [complete] or [cancel]. */
+    /** True between [start] and [close] or [cancel]. */
     var dragging by mutableStateOf(false)
-        private set
-
-    /**
-     * True while the page must stay out of the shared bounds, so the photo follows the finger rather than the seek:
-     * from [start] until [complete] re-joins them, or until a [cancel] has [settled] (re-joining while the screen
-     * underneath animates away makes the photo jump to its tile and back).
-     */
-    var detached by mutableStateOf(false)
         private set
 
     var systemProgress by mutableFloatStateOf(0f)
@@ -112,26 +106,16 @@ internal class DismissBridge {
     fun start(x: Float, y: Float) {
         if (dragging) return
         dragging = true
-        detached = true
         runCatching { input.backStarted(NavigationEvent(NavigationEvent.EDGE_NONE, 0f, x, y)) }
     }
 
-    /**
-     * Re-joins the shared bounds while the back is still at 0, waits for them to be matched (a frame to compose, one
-     * to measure), then completes: the flight to the tile is part of the closing transition from its first frame. A
-     * shared element that joins a transition already under way is snapped to its end instead.
-     */
-    suspend fun complete() {
-        if (!dragging) return
-        dragging = false
-        detached = false
-        repeat(JOIN_FRAMES) { withFrameNanos { } }
-        runCatching { input.backCompleted() }
-    }
-
-    /** The back was cancelled and the viewer is fully back: the page may join the shared bounds again. */
-    fun settled() {
-        if (!dragging) detached = false
+    /** Closes after a drag: ends the seek and runs [pop] in the same frame, before the screen underneath can leave. */
+    fun close(pop: () -> Unit) {
+        if (dragging) {
+            dragging = false
+            runCatching { input.backCancelled() }
+        }
+        pop()
     }
 
     fun cancel() {
@@ -140,8 +124,6 @@ internal class DismissBridge {
         runCatching { input.backCancelled() }
     }
 }
-
-private const val JOIN_FRAMES = 2
 
 @Composable
 internal fun rememberDismissBridge(): DismissBridge {
@@ -155,12 +137,6 @@ internal fun rememberDismissBridge(): DismissBridge {
             dispatcher?.removeInput(bridge.input)
             bridge.dispatcher = null
         }
-    }
-    val visibility = LocalNavAnimatedVisibilityScope.current
-    LaunchedEffect(visibility) {
-        val t = visibility?.transition
-        snapshotFlow { bridge.detached && !bridge.dragging && (t == null || (!t.isRunning && t.targetState == EnterExitState.Visible)) }
-            .collect { if (it) bridge.settled() }
     }
     val latest by rememberUpdatedState(bridge)
     LaunchedEffect(dispatcher) {
