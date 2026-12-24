@@ -27,6 +27,7 @@ import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
+import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.edit.DecodeBudget
 import com.markfoundry.gallery.edit.Saver
 import com.markfoundry.gallery.vault.ImportCandidate
@@ -113,6 +114,8 @@ class MediaActions internal constructor(
 
     /** Removes the files for good. Call only from the trash screen, or after the user confirmed. */
     fun deletePermanently(items: List<MediaItem>) {
+        // albums3: albums of the user's own drop these at their next reconcile instead of after the grace.
+        OrganizeStores.recentlyDeleted.add(items.map { it.id })
         engine.run(BulkKind.DELETE, items)
     }
 
@@ -134,14 +137,59 @@ class MediaActions internal constructor(
 
     /** Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. */
     suspend fun copyTo(item: MediaItem, folder: String): WriteResult = withContext(Dispatchers.IO) {
+        if (copyInto(item, folder)) WriteResult.DONE else WriteResult.FAILED
+    }
+
+    private fun copyInto(item: MediaItem, folder: String): Boolean {
         val temp = File(app.cacheDir, "copy-${System.nanoTime()}")
         try {
             val copied = runCatching { resolver.openInputStream(readUri(item))?.use { input -> temp.outputStream().use { input.copyTo(it) } } != null }.getOrDefault(false)
             val into = if (MediaFolders.anyType(folder)) FILES else collectionOf(item)
-            val uri = if (copied) LibraryCopies.insert(app, into, item.name, item.mime, listOf(folder), item.takenMs, temp) else null
-            if (uri != null) WriteResult.DONE else WriteResult.FAILED
+            return copied && LibraryCopies.insert(app, into, item.name, item.mime, listOf(folder), item.takenMs, temp) != null
         } finally {
             temp.delete()
+        }
+    }
+
+    // albums3: selection mode's "Move to folder..." and "Copy to folder..." (design 5.6) for many items at once.
+
+    /**
+     * Moves every item into [folder], skipping those already there: straight away with media management, else after
+     * ONE system dialog for all of them. [stop] (checked between items) cancels; [progress] counts. Not for
+     * Download/ or Documents/ (see [moveTo]). The library is refreshed afterwards.
+     */
+    suspend fun moveAll(items: List<MediaItem>, folder: String, stop: () -> Boolean = { false }, progress: (Int) -> Unit = {}): FolderOutcome =
+        FolderTransfer(Folders(), Dispatchers.IO).move(items, folder, stop, progress).also { withContext(Dispatchers.Main.immediate) { changed() } }
+
+    /** Copies every item into [folder] as new items (no dialog: the copies are the app's own), then refreshes. */
+    suspend fun copyAll(items: List<MediaItem>, folder: String, stop: () -> Boolean = { false }, progress: (Int) -> Unit = {}): FolderOutcome =
+        FolderTransfer(Folders(), Dispatchers.IO).copy(items, folder, stop, progress).also { withContext(Dispatchers.Main.immediate) { changed() } }
+
+    /** MediaStore for [FolderTransfer]. */
+    private inner class Folders : FolderPort {
+        override val canManage: Boolean get() = MediaManage.isGranted(context)
+
+        override fun move(item: MediaItem, folder: String): Boolean {
+            val values = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, folder) }
+            return try {
+                resolver.update(item.uri, values, null, null) > 0
+            } catch (e: IllegalArgumentException) {
+                // The type does not belong in that folder (a photo into Movies/): refused before the file moves.
+                false
+            }
+        }
+
+        override fun copy(item: MediaItem, folder: String): Boolean = copyInto(item, folder)
+
+        override suspend fun allowWrites(items: List<MediaItem>): Boolean {
+            val request = runCatching { MediaStore.createWriteRequest(resolver, items.map { it.uri }) }.getOrNull() ?: return false
+            val answer = CompletableDeferred<Boolean>()
+            withContext(Dispatchers.Main.immediate) {
+                waiting?.complete(false)
+                waiting = answer
+                if (runCatching { launch(request.intentSender) }.isFailure) answer.complete(false)
+            }
+            return answer.await()
         }
     }
 
