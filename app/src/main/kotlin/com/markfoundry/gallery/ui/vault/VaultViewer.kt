@@ -3,7 +3,6 @@ package com.markfoundry.gallery.ui.vault
 import android.content.Context
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animate
@@ -22,16 +21,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.Info
@@ -65,8 +63,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -75,7 +71,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -83,9 +78,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as PlayerItem
@@ -97,6 +89,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.markfoundry.gallery.settings.ViewerBackground
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
@@ -105,16 +98,23 @@ import com.markfoundry.gallery.ui.components.formatDuration
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.viewer.DismissMath
+import com.markfoundry.gallery.ui.viewer.TOP_SCRIM_HEIGHT
+import com.markfoundry.gallery.ui.viewer.ViewerColors
+import com.markfoundry.gallery.ui.viewer.ViewerSystemBars
+import com.markfoundry.gallery.ui.viewer.ViewerTopBar
 import com.markfoundry.gallery.ui.viewer.ZoomLimits
 import com.markfoundry.gallery.ui.viewer.ZoomState
+import com.markfoundry.gallery.ui.viewer.bottomScrim
 import com.markfoundry.gallery.ui.viewer.rememberZoomState
+import com.markfoundry.gallery.ui.viewer.topScrim
+import com.markfoundry.gallery.ui.viewer.viewerColors
 import com.markfoundry.gallery.ui.viewer.zoomGestures
 import com.markfoundry.gallery.vault.VaultItem
 import com.markfoundry.gallery.vault.VaultStore
 import com.markfoundry.gallery.vault.android.VaultDataSource
 import com.markfoundry.gallery.vault.android.VaultImages.vaultImage
-import kotlinx.coroutines.delay
 import kotlin.math.max
+import kotlinx.coroutines.delay
 
 /**
  * The vault viewer: black, swipe between items, pinch and double tap to zoom, swipe down to close. Photos are
@@ -151,6 +151,8 @@ internal fun VaultViewer(
     val dismissPx = with(density) { DismissMath.DISMISS_DP.dp.toPx() }
     val flingPx = with(density) { DismissMath.FLING_DP_PER_S.dp.toPx() }
     val current = items.getOrNull(pager.currentPage)
+    // The library viewer's black palette, scrims and bars (design 2.9), so the two viewers look and behave as one.
+    val colors = viewerColors(ViewerBackground.BLACK)
 
     // Everything moved out or deleted: nothing left to show.
     LaunchedEffect(items.isEmpty()) { if (items.isEmpty()) onClose() }
@@ -160,7 +162,7 @@ internal fun VaultViewer(
     }
     SideEffect { session.snackbarLift = if (chrome) AboveToolbar else Spacing.m }
     BackHandler(onBack = onClose)
-    ViewerBarsEffect(visible = chrome)
+    ViewerSystemBars(visible = chrome, lightIcons = colors.lightIcons)
 
     val dragState = rememberDraggableState { d ->
         drag += d
@@ -172,7 +174,7 @@ internal fun VaultViewer(
         Modifier
             .fillMaxSize()
             .onSizeChanged { height = it.height.toFloat().coerceAtLeast(1f) }
-            .background(Color.Black.copy(alpha = DismissMath.backgroundAlpha(drag, height))),
+            .background(colors.background.copy(alpha = DismissMath.backgroundAlpha(drag, height))),
     ) {
         HorizontalPager(
             state = pager,
@@ -206,9 +208,9 @@ internal fun VaultViewer(
             val onTap = { chrome = !chrome }
             val onRemove = { confirmDelete = item }
             if (item.isVideo) {
-                VaultVideoPage(store, item, player, isCurrent, chrome, onTap, onRemove)
+                VaultVideoPage(store, item, player, isCurrent, chrome, colors, onTap, onRemove)
             } else {
-                VaultPhotoPage(store, item, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), onTap, onRemove, onClose)
+                VaultPhotoPage(store, item, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, onTap, onRemove, onClose)
             }
         }
 
@@ -219,7 +221,20 @@ internal fun VaultViewer(
             exit = fadeOut(motion.effects()),
             modifier = Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = chromeAlpha },
         ) {
-            ViewerTopBar(current, onClose)
+            Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().height(TOP_SCRIM_HEIGHT).background(topScrim(colors)))
+                ViewerTopBar(
+                    title = current?.let { VaultCopy.date(it.takenMs) }.orEmpty(),
+                    subtitle = "",
+                    page = pager.currentPage,
+                    itemId = pager.currentPage.toLong(),
+                    colors = colors,
+                    favorite = null,
+                    menu = emptyList(),
+                    onBack = onClose,
+                    onFavorite = {},
+                )
+            }
         }
     }
 
@@ -253,34 +268,12 @@ internal fun VaultViewer(
 }
 
 @Composable
-private fun ViewerTopBar(item: VaultItem?, onClose: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent)))
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(horizontal = Spacing.xs, vertical = Spacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = Color.White) }
-        if (item != null) {
-            Text(
-                VaultCopy.date(item.takenMs),
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-                maxLines = 1,
-                modifier = Modifier.padding(start = Spacing.xs),
-            )
-        }
-    }
-}
-
-@Composable
 private fun VaultPhotoPage(
     store: VaultStore,
     item: VaultItem,
     zoom: ZoomState?,
     doubleTap: Float,
+    colors: ViewerColors,
     onTap: () -> Unit,
     onRemove: () -> Unit,
     onClose: () -> Unit,
@@ -348,22 +341,22 @@ private fun VaultPhotoPage(
                 )
             }
         }
-        if (damaged) DamagedNotice(onRemove)
+        if (damaged) DamagedNotice(colors, onRemove)
     }
 }
 
 /** Design 5.31: an item that fails to decrypt or decode says so and offers to remove it; it never crashes. */
 @Composable
-private fun DamagedNotice(onRemove: () -> Unit) {
+private fun DamagedNotice(colors: ViewerColors, onRemove: () -> Unit) {
     Column(
         Modifier
-            .background(Color.Black.copy(alpha = 0.7f), MaterialTheme.shapes.large)
+            .background(colors.scrim.copy(alpha = NOTICE_ALPHA), MaterialTheme.shapes.large)
             .padding(Spacing.m),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
-        Icon(Icons.Outlined.BrokenImage, contentDescription = null, tint = Color.White)
-        Text(VaultCopy.DAMAGED_ITEM, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+        Icon(Icons.Outlined.BrokenImage, contentDescription = null, tint = colors.content)
+        Text(VaultCopy.DAMAGED_ITEM, color = colors.content, style = MaterialTheme.typography.bodyMedium)
         FilledTonalButton(onClick = onRemove) { Text("Remove") }
     }
 }
@@ -375,6 +368,7 @@ private fun VaultVideoPage(
     player: VaultPlayer,
     isCurrent: Boolean,
     chrome: Boolean,
+    colors: ViewerColors,
     onTap: () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -409,19 +403,19 @@ private fun VaultVideoPage(
             }
         }
         if (loaded && player.failed) {
-            DamagedNotice(onRemove)
+            DamagedNotice(colors, onRemove)
         } else {
             AnimatedVisibility(chrome || !player.playing, enter = fadeIn(motion.effects()), exit = fadeOut(motion.effects())) {
                 IconButton(
                     onClick = player::toggle,
                     enabled = loaded,
-                    modifier = Modifier.size(Spacing.touchTarget + Spacing.l).background(Color.Black.copy(alpha = 0.45f), CircleShape),
+                    modifier = Modifier.size(Spacing.touchTarget + Spacing.l).background(colors.scrim.copy(alpha = PLAY_ALPHA), CircleShape),
                 ) {
                     Crossfade(player.playing, animationSpec = motion.effectsFast(), label = "play") { playing ->
                         Icon(
                             if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                             contentDescription = if (playing) "Pause" else "Play",
-                            tint = Color.White,
+                            tint = colors.content,
                         )
                     }
                 }
@@ -436,30 +430,30 @@ private fun VaultVideoPage(
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(bottom = AboveToolbar),
         ) {
-            VideoBar(player)
+            VideoBar(player, colors)
         }
     }
 }
 
 @Composable
-private fun VideoBar(player: VaultPlayer) {
+private fun VideoBar(player: VaultPlayer, colors: ViewerColors) {
     val duration = player.durationMs.coerceAtLeast(1L)
     val time = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
     Row(
         Modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
+            .background(bottomScrim(colors))
             .padding(horizontal = Spacing.m),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(formatDuration(player.positionMs), style = time, color = Color.White)
+        Text(formatDuration(player.positionMs), style = time, color = colors.content)
         Slider(
             value = (player.positionMs.toFloat() / duration).coerceIn(0f, 1f),
             onValueChange = { player.seekTo((it * duration).toLong()) },
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f)),
+            colors = SliderDefaults.colors(thumbColor = colors.content, activeTrackColor = colors.content, inactiveTrackColor = colors.content.copy(alpha = TRACK_ALPHA)),
             modifier = Modifier.weight(1f).padding(horizontal = Spacing.s).semantics { contentDescription = "Seek" },
         )
-        Text(formatDuration(player.durationMs), style = time, color = Color.White)
+        Text(formatDuration(player.durationMs), style = time, color = colors.content)
     }
 }
 
@@ -499,33 +493,6 @@ private fun VaultInfo(item: VaultItem) {
                 Text(value, style = MaterialTheme.typography.bodyLarge)
             }
         }
-    }
-}
-
-/** Hides the system bars with the chrome (a swipe brings them back) and keeps their icons light on black. */
-@Composable
-private fun ViewerBarsEffect(visible: Boolean) {
-    val view = LocalView.current
-    val activity = LocalActivity.current ?: return
-    val controller = remember(activity) { WindowCompat.getInsetsController(activity.window, view) }
-    DisposableEffect(controller) {
-        val status = controller.isAppearanceLightStatusBars
-        val nav = controller.isAppearanceLightNavigationBars
-        val behavior = controller.systemBarsBehavior
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        onDispose {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-            controller.systemBarsBehavior = behavior
-            controller.isAppearanceLightStatusBars = status
-            controller.isAppearanceLightNavigationBars = nav
-        }
-    }
-    SideEffect {
-        controller.isAppearanceLightStatusBars = false
-        controller.isAppearanceLightNavigationBars = false
-    }
-    LaunchedEffect(visible) {
-        if (visible) controller.show(WindowInsetsCompat.Type.systemBars()) else controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 }
 
@@ -638,3 +605,6 @@ private fun rememberVaultPlayer(store: VaultStore): VaultPlayer {
 
 private const val THUMB_PX = 512
 private const val POSITION_POLL_MS = 250L
+private const val NOTICE_ALPHA = 0.7f
+private const val PLAY_ALPHA = 0.45f
+private const val TRACK_ALPHA = 0.3f

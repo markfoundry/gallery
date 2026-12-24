@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.viewer
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
@@ -37,8 +38,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,24 +54,28 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.markfoundry.gallery.ui.components.dot.dottedBorder
-import com.markfoundry.gallery.ui.theme.DotPalette
-import com.markfoundry.gallery.ui.theme.LocalUiStyle
-import com.markfoundry.gallery.ui.theme.isDot
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.markfoundry.gallery.settings.ViewerBackground
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.dottedBorder
+import com.markfoundry.gallery.ui.theme.DotPalette
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 /**
  * Colours for the viewer (design 2.9): white on black scrims for BLACK, theme roles for THEME. [heart] is the filled
@@ -331,3 +338,34 @@ private val DotChipBlack = Color.Black.copy(alpha = 0.45f)
 private val DOT_TITLE_SIZE = 13.sp
 private val DOT_SUBTITLE_SIZE = 11.sp
 internal val OVERLAY_CHIP_ICON = 18.dp
+
+/**
+ * Hides the status and navigation bars with the chrome (they come back with a swipe), and keeps their icons readable
+ * ([lightIcons] on a dark viewer). Shared by the library viewer and the Vault's.
+ */
+@Composable
+internal fun ViewerSystemBars(visible: Boolean, lightIcons: Boolean) {
+    val view = LocalView.current
+    val activity = LocalActivity.current ?: return
+    val controller = remember(activity) { WindowCompat.getInsetsController(activity.window, view) }
+    DisposableEffect(controller) {
+        val status = controller.isAppearanceLightStatusBars
+        val nav = controller.isAppearanceLightNavigationBars
+        val behavior = controller.systemBarsBehavior
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        onDispose {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior = behavior
+            controller.isAppearanceLightStatusBars = status
+            controller.isAppearanceLightNavigationBars = nav
+        }
+    }
+    // Every recomposition: the app theme sets these too, and the viewer must win while it is open.
+    SideEffect {
+        controller.isAppearanceLightStatusBars = !lightIcons
+        controller.isAppearanceLightNavigationBars = !lightIcons
+    }
+    LaunchedEffect(visible) {
+        if (visible) controller.show(WindowInsetsCompat.Type.systemBars()) else controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+}
