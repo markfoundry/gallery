@@ -2,57 +2,54 @@ package com.markfoundry.gallery.ui.albums
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.FolderOpen
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Screenshot
-import androidx.compose.material.icons.outlined.Videocam
-import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -66,20 +63,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.domain.Album
@@ -87,16 +86,39 @@ import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.AlbumSort
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.CollectionKind
-import com.markfoundry.gallery.domain.CollectionSummary
+import com.markfoundry.gallery.domain.RowCard
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.domain.ToolStatus
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.Route
+import com.markfoundry.gallery.ui.components.CoverCard
+import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.OnTabReselected
+import com.markfoundry.gallery.ui.components.SegmentedListItem
 import com.markfoundry.gallery.ui.components.SettingsButton
+import com.markfoundry.gallery.ui.components.ToolCard
+import com.markfoundry.gallery.ui.components.pressScale
+import com.markfoundry.gallery.ui.components.rememberTrashUndo
+import com.markfoundry.gallery.ui.theme.Corners
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.launch
 
-private val CardShape = RoundedCornerShape(20.dp)
+/**
+ * Status lines the shell can give the tool cards, from areas the Library does not read itself: People's count or
+ * scan progress ("8 people", "Scanning 40%") and Cleanup's total ("6.2 GB found"). Null leaves the line out.
+ */
+data class LibraryToolStatus(val people: String? = null, val cleanup: String? = null)
 
-/** Collections (favorites, videos, ...) as a row of rich cards, then every device folder as a grid. */
+/**
+ * The Library tab (design 5.16): the Collections row (Memories, Favorites, Videos, Screenshots, Recently added and
+ * albums added to the row), the four tool cards (People, Vault, Cleanup, Trash), then every device folder, pinned
+ * ones first, and a link to hidden albums. Long press an album for its options. Content scrolls under the floating
+ * bar. [onOpenRoute] opens another area's screen by its [Route] (People, Vault, Cleanup, Memories, hidden albums).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlbumsTab(
@@ -104,6 +126,8 @@ fun AlbumsTab(
     settings: AppSettings,
     onOpenAlbum: (key: String) -> Unit,
     onOpenCollection: (CollectionKind) -> Unit,
+    onOpenRoute: (route: String) -> Unit = {},
+    toolStatus: LibraryToolStatus = LibraryToolStatus(),
 ) {
     val context = LocalContext.current
     val store = remember(context) { OrganizeStores.albumPrefs(context) }
@@ -111,93 +135,166 @@ fun AlbumsTab(
     val albums by vm.albums.collectAsStateWithLifecycle()
     val all by vm.items.collectAsStateWithLifecycle()
     val trashed by vm.trashed.collectAsStateWithLifecycle()
-    val summaries = remember(all, trashed) { Albums.summaries(all.orEmpty(), trashed) }
+    val visible = remember(all, prefs.hidden) { Albums.visibleItems(all.orEmpty(), prefs.hidden) }
+    val summaries = remember(visible, trashed) { Albums.summaries(visible, trashed) }
     val arranged = remember(albums, prefs) { Albums.arrange(albums, prefs) }
-    var sheetKey by remember { mutableStateOf<String?>(null) }
-    var showHidden by remember { mutableStateOf(false) }
-    val longPress = rememberLongPressHaptic(settings)
+    val row = remember(summaries, albums, prefs, visible) { Albums.row(summaries, Albums.rowAlbums(albums, prefs), visible.firstOrNull()) }
+    // The album list is derived from the library a moment after it loads: placeholders, not "No albums yet".
+    val loading = albums.isEmpty() && !all.isNullOrEmpty()
+    val peopleOn = rememberPeopleOn()
+    val vaultSetUp = rememberVaultSetUp()
+
+    val tokens = LocalLookTokens.current
+    val haptics = LocalHaptics.current
+    val actions = rememberMediaActions(onChanged = vm::refresh)
+    val snackbar = remember { SnackbarHostState() }
+    val undoTrash = rememberTrashUndo(snackbar, actions) { all }
+    val scope = rememberCoroutineScope()
+    val grid = rememberLazyGridState()
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var sheetKey by remember { mutableStateOf<String?>(null) }
+
+    OnTabReselected(Route.ALBUMS) {
+        grid.animateScrollToItem(0)
+        scroll.state.heightOffset = 0f
+    }
+
+    fun notify(message: String, undo: (() -> Unit)?) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val r = snackbar.showSnackbar(message, actionLabel = undo?.let { "Undo" }, duration = if (undo != null) SnackbarDuration.Long else SnackbarDuration.Short)
+            if (r == SnackbarResult.ActionPerformed) undo?.invoke()
+        }
+    }
+
+    // Hiding an album from its own screen comes back here with Undo.
+    val notice by OrganizeNotices.flow.collectAsStateWithLifecycle()
+    LaunchedEffect(notice) {
+        val n = notice ?: return@LaunchedEffect
+        OrganizeNotices.consumed(n)
+        notify(n.message, n.action)
+    }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
-        topBar = { LargeTopAppBar(title = { Text("Library") }, actions = { SettingsButton() }, scrollBehavior = scroll) },
+        snackbarHost = { SnackbarHost(snackbar, Modifier.aboveBar()) },
+        topBar = {
+            LargeTopAppBar(
+                title = { Text("Library", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                actions = { SettingsButton() },
+                collapsedHeight = tokens.topBarHeight,
+                expandedHeight = tokens.topBarHeight + OrganizeSizes.largeTitleExtra,
+                scrollBehavior = scroll,
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+            )
+        },
     ) { padding ->
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(150.dp),
+            columns = GridCells.Fixed(tokens.albumColumns),
+            state = grid,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding(), bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(
+                start = Spacing.screenMargin,
+                end = Spacing.screenMargin,
+                top = padding.calculateTopPadding() + Spacing.xs,
+                bottom = barClearance() + Spacing.m,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(OrganizeSizes.albumRowGap),
         ) {
-            fullSpan("collections-title") { SectionTitle("Collections") }
-            fullSpan("collections") { CollectionsRow(summaries, bleed = 16.dp, onOpen = onOpenCollection) }
-            fullSpan("folders-title") {
-                SectionTitle("Folders", Modifier.padding(top = 8.dp)) {
-                    if (albums.isNotEmpty()) {
-                        Text(
-                            "${arranged.visible.size}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        SortButton(prefs.sort) { sort -> store.update { it.copy(sort = sort) } }
-                    }
+            if (row.isNotEmpty()) {
+                fullSpan("collections") {
+                    CollectionsRow(
+                        cards = row,
+                        names = prefs,
+                        onOpen = { card ->
+                            when (card) {
+                                is RowCard.Memories -> onOpenRoute(Route.MEMORIES)
+                                is RowCard.Collection -> onOpenCollection(card.summary.kind)
+                                is RowCard.PinnedAlbum -> onOpenAlbum(card.album.key)
+                            }
+                        },
+                        onUnpin = { album ->
+                            val before = prefs
+                            store.update { it.removeFromRow(album.key) }
+                            notify("${prefs.nameOf(album)} removed from Collections", undo = { store.update { it.restore(album.key, before) } })
+                        },
+                    )
                 }
             }
-            if (arranged.visible.isEmpty()) {
-                fullSpan("folders-empty") {
-                    if (albums.isEmpty()) {
-                        EmptyState(
-                            Icons.Outlined.FolderOpen,
-                            "No folders yet",
-                            "Folders appear here when you take, download or save photos and videos.",
-                        )
-                    } else {
-                        EmptyState(
-                            Icons.Outlined.VisibilityOff,
-                            "All folders are hidden",
-                            "They are still on your phone and in search.",
-                            actionLabel = "Show hidden folders",
-                            onAction = { showHidden = true },
-                        )
-                    }
-                }
-            }
-            items(arranged.visible, key = { it.key }, contentType = { "album" }) { album ->
-                AlbumCard(
-                    album = album,
-                    pinned = prefs.isPinned(album.key),
-                    showSize = prefs.sort == AlbumSort.SIZE,
-                    onClick = { onOpenAlbum(album.key) },
-                    onLongClick = {
-                        longPress()
-                        sheetKey = album.key
-                    },
-                    modifier = Modifier.animateItem(),
+            fullSpan("tools") {
+                Tools(
+                    people = ToolStatus.people(peopleOn, toolStatus.people),
+                    vault = ToolStatus.vault(vaultSetUp),
+                    cleanup = toolStatus.cleanup,
+                    trash = ToolStatus.trash(trashed.size),
+                    onPeople = { onOpenRoute(if (peopleOn == true) Route.PEOPLE else Route.PEOPLE_CONSENT) },
+                    onVault = { onOpenRoute(if (vaultSetUp == false) Route.VAULT_SETUP else Route.VAULT) },
+                    onCleanup = { onOpenRoute(Route.CLEANUP) },
+                    onTrash = { onOpenCollection(CollectionKind.TRASH) },
                 )
             }
-            if (arranged.hidden.isNotEmpty() && arranged.visible.isNotEmpty()) {
-                fullSpan("hidden-entry") { HiddenEntry(arranged.hidden.size) { showHidden = true } }
+            fullSpan("albums-header") {
+                AlbumsHeader(prefs.sort, showSort = arranged.visible.size > 1) { sort -> store.update { it.copy(sort = sort) } }
+            }
+            when {
+                loading -> items(tokens.albumColumns * 2, key = { "placeholder-$it" }, contentType = { "placeholder" }) { AlbumPlaceholder() }
+                arranged.visible.isEmpty() -> fullSpan("albums-empty") {
+                    EmptyState(
+                        Icons.Outlined.Folder,
+                        if (albums.isEmpty()) "No albums yet" else "All albums are hidden",
+                        body = if (albums.isEmpty()) "Folders with photos or videos appear here." else "Hidden albums stay on this phone. Open them from the list below.",
+                        modifier = Modifier.heightIn(max = OrganizeSizes.emptyInList),
+                    )
+                }
+                else -> items(arranged.visible, key = { it.key }, contentType = { "album" }) { album ->
+                    AlbumCover(
+                        album = album,
+                        name = prefs.nameOf(album),
+                        pinned = prefs.isPinned(album.key),
+                        onClick = { onOpenAlbum(album.key) },
+                        onLongClick = {
+                            haptics.perform(HapticFeedbackType.LongPress)
+                            sheetKey = album.key
+                        },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
+            if (arranged.hidden.isNotEmpty()) {
+                fullSpan("hidden") {
+                    SegmentedListItem(
+                        headline = "Hidden albums (${SizeFormat.count(arranged.hidden.size)})",
+                        shape = GalleryShape.l,
+                        icon = Icons.Outlined.VisibilityOff,
+                        onClick = { onOpenRoute(Route.HIDDEN_ALBUMS) },
+                        trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        modifier = Modifier.padding(top = Spacing.s),
+                    )
+                }
             }
         }
     }
 
     val sheetAlbum = sheetKey?.let { key -> albums.firstOrNull { it.key == key } }
     if (sheetAlbum != null) {
-        AlbumActionsSheet(
+        AlbumOptionsSheet(
             album = sheetAlbum,
             prefs = prefs,
+            advanced = settings.settingsAdvanced,
             onDismiss = { sheetKey = null },
-            onOpen = { onOpenAlbum(sheetAlbum.key) },
-            onChange = { change -> store.update(change) },
-        )
-    }
-    if (showHidden) {
-        HiddenFoldersSheet(
-            hidden = arranged.hidden,
-            onDismiss = { showHidden = false },
-            onOpen = onOpenAlbum,
-            onChange = { change -> store.update(change) },
+            onChange = store::update,
+            onHidden = { before ->
+                notify("${before.nameOf(sheetAlbum)} is hidden", undo = { store.update { it.restore(sheetAlbum.key, before) } })
+            },
+            onTrashAll = {
+                actions.trash(sheetAlbum.items)
+                undoTrash.onTrashed(sheetAlbum.items)
+            },
         )
     }
 }
@@ -205,307 +302,198 @@ fun AlbumsTab(
 private fun LazyGridScope.fullSpan(key: String, content: @Composable () -> Unit) =
     item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { content() }
 
-fun CollectionKind.icon(): ImageVector = when (this) {
-    CollectionKind.FAVORITES -> Icons.Filled.Favorite
-    CollectionKind.VIDEOS -> Icons.Outlined.Videocam
-    CollectionKind.SCREENSHOTS -> Icons.Outlined.Screenshot
-    CollectionKind.RECENT -> Icons.Outlined.Schedule
-    CollectionKind.TRASH -> Icons.Outlined.Delete
-}
-
-/** A horizontal row that reaches the screen edges although the grid around it is padded by [bleed]. */
-@Composable
-private fun CollectionsRow(summaries: List<CollectionSummary>, bleed: Dp, onOpen: (CollectionKind) -> Unit) {
-    LazyRow(
-        modifier = Modifier.bleedHorizontally(bleed),
-        contentPadding = PaddingValues(horizontal = bleed),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        items(summaries, key = { it.kind.name }) { CollectionCard(it, onClick = { onOpen(it.kind) }) }
-    }
-}
+/** A section the eye sees but TalkBack should still announce: "Collections", "Tools" (design 5.16). */
+private fun Modifier.hiddenHeading(name: String) = semantics { heading(); contentDescription = name }
 
 @Composable
-private fun CollectionCard(summary: CollectionSummary, onClick: () -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    val scale = rememberPressScale(source)
-    val cover = summary.cover
-    val countText = if (summary.count == 0) "Empty" else SizeFormat.items(summary.count)
-    Box(
-        Modifier
-            .width(140.dp)
-            .aspectRatio(0.8f)
-            .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh, CardShape)
-            .graphicsLayer { clip = true; shape = CardShape }
-            .clickable(interactionSource = source, indication = ripple(), onClick = onClick)
-            .semantics(mergeDescendants = true) { contentDescription = "${summary.kind.title}, $countText" },
-    ) {
-        if (cover != null) {
-            AsyncImage(
-                model = MediaThumb(cover.uri, 420),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f)),
-                ),
-            )
-        }
-        val onPhoto = cover != null
-        Box(
-            Modifier
-                .padding(12.dp)
-                .size(36.dp)
-                .background(
-                    if (onPhoto) Color.Black.copy(alpha = 0.35f) else MaterialTheme.colorScheme.primaryContainer,
-                    CircleShape,
-                ),
-            contentAlignment = Alignment.Center,
+private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (RowCard) -> Unit, onUnpin: (Album) -> Unit) {
+    val px = thumbPx(OrganizeSizes.collectionCard)
+    Column(Modifier.hiddenHeading("Collections")) {
+        LazyRow(
+            modifier = Modifier.bleedHorizontally(Spacing.screenMargin),
+            contentPadding = PaddingValues(horizontal = Spacing.screenMargin),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
         ) {
-            Icon(
-                summary.kind.icon(),
-                contentDescription = null,
-                tint = if (onPhoto) Color.White else MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-            Text(
-                summary.kind.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (onPhoto) Color.White else MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                countText,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (onPhoto) Color.White.copy(alpha = 0.82f) else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun AlbumCard(
-    album: Album,
-    pinned: Boolean,
-    showSize: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val source = remember { MutableInteractionSource() }
-    val scale = rememberPressScale(source)
-    val subtitle = if (showSize) "${SizeFormat.items(album.count)} · ${SizeFormat.bytes(album.totalBytes)}" else SizeFormat.items(album.count)
-    Column(
-        modifier
-            .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-            .graphicsLayer { clip = true; shape = CardShape }
-            .combinedClickable(
-                interactionSource = source,
-                indication = ripple(),
-                onClick = onClick,
-                onLongClick = onLongClick,
-                onLongClickLabel = "Folder options",
-            )
-            .semantics(mergeDescendants = true) {
-                contentDescription = buildString {
-                    append(album.name).append(", ").append(subtitle)
-                    if (pinned) append(", pinned")
+            items(cards, key = { it.key }) { card ->
+                val size = Modifier.size(OrganizeSizes.collectionCard).animateItem()
+                when (card) {
+                    is RowCard.Memories -> CoverCard("Memories", MediaThumb(card.cover.uri, px), onClick = { onOpen(card) }, modifier = size)
+                    is RowCard.Collection -> {
+                        val s = card.summary
+                        val cover = s.cover
+                        if (cover == null) {
+                            EmptyCollectionCard(s.kind.title, onClick = { onOpen(card) }, modifier = size)
+                        } else {
+                            CoverCard(s.kind.title, MediaThumb(cover.uri, px), onClick = { onOpen(card) }, subtitle = SizeFormat.count(s.count), modifier = size)
+                        }
+                    }
+                    is RowCard.PinnedAlbum -> {
+                        var menu by remember { mutableStateOf(false) }
+                        Box {
+                            CoverCard(
+                                names.nameOf(card.album),
+                                MediaThumb(card.album.cover.uri, px),
+                                onClick = { onOpen(card) },
+                                subtitle = SizeFormat.count(card.album.count),
+                                onLongClick = { menu = true },
+                                modifier = size,
+                            )
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Unpin from Library") },
+                                    onClick = {
+                                        menu = false
+                                        onUnpin(card.album)
+                                    },
+                                )
+                            }
+                        }
+                    }
                 }
-            },
-    ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-            CoverImage(album.cover, 512, CardShape, Modifier.fillMaxSize())
-            if (pinned) {
-                Icon(
-                    Icons.Filled.PushPin,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(28.dp)
-                        .background(Color.Black.copy(alpha = 0.45f), CircleShape)
-                        .padding(6.dp),
-                )
             }
         }
+    }
+}
+
+/** Favorites with nothing in it yet: an outlined heart on the tonal container and "0" (design 5.16). */
+@Composable
+private fun EmptyCollectionCard(title: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier
+            .pressScale(interaction)
+            .clip(GalleryShape.l)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = "$title, 0" },
+    ) {
+        Icon(
+            Icons.Outlined.FavoriteBorder,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.align(Alignment.Center).padding(bottom = Spacing.m),
+        )
+        Column(Modifier.align(Alignment.BottomStart).padding(Spacing.sm)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** People, Vault, Cleanup and Trash in a 2 x 2 grid, 8 dp apart (design 5.16). Each card is one button. */
+@Composable
+private fun Tools(
+    people: String?,
+    vault: String?,
+    cleanup: String?,
+    trash: String,
+    onPeople: () -> Unit,
+    onVault: () -> Unit,
+    onCleanup: () -> Unit,
+    onTrash: () -> Unit,
+) {
+    Column(Modifier.hiddenHeading("Tools"), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            ToolCard(Icons.Outlined.Face, "People", onPeople, Modifier.weight(1f).fillMaxHeight(), status = people)
+            ToolCard(Icons.Outlined.Lock, "Vault", onVault, Modifier.weight(1f).fillMaxHeight(), status = vault)
+        }
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            ToolCard(Icons.Outlined.CleaningServices, "Cleanup", onCleanup, Modifier.weight(1f).fillMaxHeight(), status = cleanup)
+            ToolCard(Icons.Outlined.Delete, "Trash", onTrash, Modifier.weight(1f).fillMaxHeight(), status = trash)
+        }
+    }
+}
+
+@Composable
+private fun AlbumsHeader(sort: AlbumSort, showSort: Boolean, onSort: (AlbumSort) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = Spacing.s), verticalAlignment = Alignment.CenterVertically) {
+        Text("Albums", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
+        if (showSort) {
+            var open by remember { mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Sort albums, ${sort.label}" }) { Text("Sort") }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    for (option in AlbumSort.entries) {
+                        DropdownMenuItem(
+                            text = { Text(option.label) },
+                            onClick = {
+                                open = false
+                                onSort(option)
+                            },
+                            leadingIcon = { if (option == sort) Icon(Icons.Filled.Check, contentDescription = "Selected") else Spacer(Modifier.size(Spacing.icon)) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** An album in the Library grid: a square cover with the album corner, a "Pinned" pill, the name and count under it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
+    val corner = LocalLookTokens.current.albumCorner
+    val interaction = remember { MutableInteractionSource() }
+    val px = thumbPx(OrganizeSizes.albumThumb)
+    Column(
+        modifier
+            .pressScale(interaction)
+            .clip(RoundedCornerShape(corner))
+            .combinedClickable(interaction, ripple(), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Album options")
+            .semantics(mergeDescendants = true) { contentDescription = Albums.describe(name, album.count, pinned) },
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainer)) {
+            AsyncImage(model = MediaThumb(album.cover.uri, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (pinned) Pill("Pinned", Modifier.align(Alignment.TopStart).padding(Spacing.s))
+        }
         Text(
-            album.name,
+            name,
             style = MaterialTheme.typography.titleSmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp),
+            modifier = Modifier.padding(start = Spacing.xs / 2, end = Spacing.xs / 2, top = Spacing.s),
         )
         Text(
-            subtitle,
+            SizeFormat.count(album.count),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
-            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
+            modifier = Modifier.padding(horizontal = Spacing.xs / 2),
         )
     }
 }
 
 @Composable
-private fun SortButton(sort: AlbumSort, onSort: (AlbumSort) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        TextButton(
-            onClick = { open = true },
-            modifier = Modifier.semantics { contentDescription = "Sort folders by ${sort.label}" },
-        ) {
-            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(sort.label)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(16.dp)) {
-            for (option in AlbumSort.entries) {
-                DropdownMenuItem(
-                    text = { Text(option.menuLabel()) },
-                    onClick = {
-                        onSort(option)
-                        open = false
-                    },
-                    leadingIcon = {
-                        if (option == sort) Icon(Icons.Filled.Check, contentDescription = "Selected") else Spacer(Modifier.size(24.dp))
-                    },
-                )
-            }
-        }
+private fun AlbumPlaceholder() {
+    val corner = LocalLookTokens.current.albumCorner
+    Column {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainer))
+        Box(Modifier.padding(top = Spacing.s).fillMaxWidth(0.6f).height(Spacing.sm).clip(GalleryShape.full).background(MaterialTheme.colorScheme.surfaceContainer))
     }
 }
 
-private fun AlbumSort.menuLabel() = when (this) {
-    AlbumSort.RECENT -> "Most recent photo"
-    AlbumSort.NAME -> "Name"
-    AlbumSort.SIZE -> "Size on phone"
-}
-
+/** White text on a black 55% capsule, for labels over photos ("Pinned", days left). */
 @Composable
-private fun HiddenEntry(count: Int, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CardShape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.padding(top = 8.dp)) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.VisibilityOff, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-                Text("Hidden folders", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    if (count == 1) "1 folder" else "$count folders",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+internal fun Pill(text: String, modifier: Modifier = Modifier, container: Color = Color.Black.copy(alpha = 0.55f), content: Color = Color.White) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelSmall,
+        color = content,
+        maxLines = 1,
+        modifier = modifier
+            .background(container, GalleryShape.full)
+            .padding(horizontal = Spacing.s, vertical = OrganizeSizes.pillVertical),
+    )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AlbumActionsSheet(
-    album: Album,
-    prefs: AlbumPrefs,
-    onDismiss: () -> Unit,
-    onOpen: () -> Unit,
-    onChange: ((AlbumPrefs) -> AlbumPrefs) -> Unit,
-) {
-    val state = rememberFullSheetState()
-    val scope = rememberCoroutineScope()
-    fun close(then: () -> Unit) {
-        then()
-        scope.launch { state.hide() }.invokeOnCompletion { onDismiss() }
-    }
-    val pinned = prefs.isPinned(album.key)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            CoverImage(album.cover, 256, RoundedCornerShape(16.dp), Modifier.size(64.dp))
-            Column(Modifier.padding(start = 16.dp)) {
-                Text(album.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${SizeFormat.items(album.count)} · ${SizeFormat.bytes(album.totalBytes)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(album.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 24.dp))
-        SheetAction(Icons.Outlined.PhotoLibrary, "Open") {
-            onDismiss()
-            onOpen()
-        }
-        SheetAction(
-            if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-            if (pinned) "Unpin" else "Pin to top",
-            if (pinned) null else "Keep it first in the list",
-        ) { close { onChange { if (pinned) it.unpin(album.key) else it.pin(album.key) } } }
-        SheetAction(Icons.Outlined.VisibilityOff, "Hide from Albums", "It stays on your phone and in search") {
-            close { onChange { it.hide(album.key) } }
-        }
-        Spacer(Modifier.size(16.dp))
-    }
+/** Lets a horizontal row reach the screen edges although its parent is padded by [padding] on each side. */
+internal fun Modifier.bleedHorizontally(padding: Dp): Modifier = layout { measurable, constraints ->
+    val extra = padding.roundToPx() * 2
+    val width = constraints.maxWidth + extra
+    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
 }
 
-@Composable
-private fun SheetAction(icon: ImageVector, label: String, supporting: String? = null, onClick: () -> Unit) {
-    SheetRow(label, onClick, supporting = supporting, leading = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) })
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HiddenFoldersSheet(
-    hidden: List<Album>,
-    onDismiss: () -> Unit,
-    onOpen: (String) -> Unit,
-    onChange: ((AlbumPrefs) -> AlbumPrefs) -> Unit,
-) {
-    val state = rememberFullSheetState()
-    val scope = rememberCoroutineScope()
-    // The list empties as folders are shown again: close with it.
-    LaunchedEffect(hidden.isEmpty()) { if (hidden.isEmpty()) onDismiss() }
-    if (hidden.isEmpty()) return
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
-        Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Hidden folders", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    "Not listed in Albums. Their photos stay on your phone, in Photos and in search.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (hidden.size > 1) {
-                TextButton(onClick = { onChange { p -> hidden.fold(p) { acc, a -> acc.unhide(a.key) } } }) { Text("Show all") }
-            }
-        }
-        LazyColumn(Modifier.padding(top = 8.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
-            items(hidden, key = { it.key }) { album ->
-                SheetRow(
-                    headline = album.name,
-                    supporting = SizeFormat.items(album.count),
-                    modifier = Modifier.animateItem(),
-                    onClick = {
-                        scope.launch { state.hide() }.invokeOnCompletion {
-                            onDismiss()
-                            onOpen(album.key)
-                        }
-                    },
-                    leading = { CoverImage(album.cover, 192, RoundedCornerShape(12.dp), Modifier.size(48.dp)) },
-                    trailing = {
-                        TextButton(onClick = { onChange { it.unhide(album.key) } }) {
-                            Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Show")
-                        }
-                    },
-                )
-            }
-        }
-    }
-}
+/** Corner of thumbnails in list rows (design 2.5: small thumbnails in lists are 10). */
+internal val ListThumbShape = RoundedCornerShape(Corners.thumb)

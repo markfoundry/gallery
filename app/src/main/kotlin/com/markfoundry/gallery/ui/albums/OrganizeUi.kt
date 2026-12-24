@@ -1,162 +1,398 @@
 package com.markfoundry.gallery.ui.albums
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LibraryAdd
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.SheetState
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.State
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.ml.PeopleRuntime
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.components.BarToolbar
+import com.markfoundry.gallery.ui.components.LocalBarHost
+import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.SelectionCount
+import com.markfoundry.gallery.ui.components.SelectionState
+import com.markfoundry.gallery.ui.components.SelectionToolbar
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
+import com.markfoundry.gallery.vault.VaultState
+import com.markfoundry.gallery.vault.android.VaultHolder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-/** An icon in a tonal circle, a short title, one sentence and an optional action. Used for every empty state here. */
-@Composable
-fun EmptyState(
-    icon: ImageVector,
-    title: String,
-    body: String,
-    modifier: Modifier = Modifier,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 360.dp)) {
-            Box(
-                Modifier.size(88.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(40.dp))
-            }
-            Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 20.dp))
-            Text(
-                body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            if (actionLabel != null && onAction != null) {
-                FilledTonalButton(onClick = onAction, modifier = Modifier.padding(top = 20.dp)) { Text(actionLabel) }
-            }
-        }
+/**
+ * Sizes the design names for organize screens that are not on the shared spacing or shape scales (design 5.16 to
+ * 5.22). Kept here, in one place, so screens use names instead of numbers.
+ */
+internal object OrganizeSizes {
+    /** Collections row cards are 104 dp squares. */
+    val collectionCard: Dp = 104.dp
+    /** The album options sheet header cover. */
+    val sheetCover: Dp = 56.dp
+    /** Thumbnails in list rows (hidden albums, folder picker). */
+    val listThumb: Dp = 48.dp
+    /** Row gap of the Library album grid. */
+    val albumRowGap: Dp = 14.dp
+    /** The subtitle under a pushed screen's title fades out over this much scroll (design 6.1). */
+    val subtitleFade: Dp = 32.dp
+    /** The search bar is 56 dp high (design 5.21). */
+    val searchBar: Dp = 56.dp
+    /** Width of the Library's expanded title over the collapsed bar (96 = 64 + 32). */
+    val largeTitleExtra: Dp = Spacing.xl
+    /** Album covers in the Library grid are about this wide (two columns on a phone): the thumbnail size asked for. */
+    val albumThumb: Dp = 192.dp
+    /** An empty state inside a scrolling list gets at most this much height (it scrolls inside when text is huge). */
+    val emptyInList: Dp = 400.dp
+    /** The days-left and "Pinned" pills sit this far in from the tile edge (design 2.9). */
+    val pillInset: Dp = 5.dp
+    /** Vertical padding inside small pills. */
+    val pillVertical: Dp = 3.dp
+    /** A selected tile's ring is 3 dp wide at a 3 dp offset; its check is 22 dp, an unselected ring 20 dp with a 2 dp stroke (2.9). */
+    val ringWidth: Dp = 3.dp
+    val checkSize: Dp = 22.dp
+    val ringSize: Dp = 20.dp
+    val ringStroke: Dp = 2.dp
+    val hairline: Dp = 1.dp
+    /** Level 3 of design 2.7, as the foundation's toolbars use it. */
+    val toolbarShadow: Dp = com.markfoundry.gallery.ui.components.FLOATING_SHADOW
+}
+
+/** A message for the Library from a screen that is closing (hiding an album returns to Library with Undo). */
+@Immutable
+data class OrganizeNotice(val message: String, val actionLabel: String? = null, val action: (() -> Unit)? = null, val id: Long = System.nanoTime())
+
+/** Snackbars that outlive the screen that caused them: the Library collects and shows them. */
+object OrganizeNotices {
+    private val state = MutableStateFlow<OrganizeNotice?>(null)
+    val flow: StateFlow<OrganizeNotice?> = state.asStateFlow()
+
+    fun post(notice: OrganizeNotice) {
+        state.value = notice
+    }
+
+    /** Takes [notice] off the queue once shown (a newer one stays). */
+    fun consumed(notice: OrganizeNotice) {
+        state.compareAndSet(notice, null)
     }
 }
 
-/** A section title with optional trailing content (a count, a sort button). */
+/** The system thumbnail of [item] filling its box, on the tonal placeholder (design 2.9). */
 @Composable
-fun SectionTitle(title: String, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
-    Row(
-        modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        trailing()
-    }
-}
-
-/** The system thumbnail of [item] filling its box, on a tonal placeholder. */
-@Composable
-fun CoverImage(item: MediaItem?, sizePx: Int, shape: Shape, modifier: Modifier = Modifier, contentDescription: String? = null) {
-    Box(modifier.graphicsLayer { clip = true; this.shape = shape }.background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+fun CoverThumb(item: MediaItem?, sizePx: Int, shape: Shape, modifier: Modifier = Modifier) {
+    Box(modifier.graphicsLayer { clip = true; this.shape = shape }.background(MaterialTheme.colorScheme.surfaceContainer)) {
         if (item != null) {
-            AsyncImage(
-                model = MediaThumb(item.uri, sizePx),
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
+            AsyncImage(model = MediaThumb(item.uri, sizePx), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
     }
 }
 
-/** A tappable row for bottom sheets: leading visual, a headline with optional supporting text, optional trailing action. */
+/** Pixels for a square thumbnail [size] dp wide, at least 96 so tiny covers stay sharp enough. */
 @Composable
-fun SheetRow(
+fun thumbPx(size: Dp): Int = with(LocalDensity.current) { size.roundToPx() }.coerceAtLeast(96)
+
+/** How far the subtitle has faded (1 = gone) after the grid scrolled (design 6.1: over the first 32 dp). */
+@Composable
+fun rememberSubtitleFade(state: LazyGridState): () -> Float {
+    val fadePx = with(LocalDensity.current) { OrganizeSizes.subtitleFade.toPx() }
+    val fade by remember(state, fadePx) {
+        derivedStateOf { if (state.firstVisibleItemIndex > 0) 1f else (state.firstVisibleItemScrollOffset / fadePx).coerceIn(0f, 1f) }
+    }
+    return { fade }
+}
+
+/**
+ * A pushed screen's bar (design 6.1 `PushedTopBar`): back arrow, titleLarge, an optional bodySmall subtitle that fades
+ * out over the first 32 dp of scroll, then the actions, and an optional row [below] it (filter chips). Bar and row sit
+ * on the canvas colour together and take `surfaceContainer` together, in 150 ms, when content scrolls under them.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PushedTopBar(
+    title: String,
+    onBack: () -> Unit,
+    scroll: TopAppBarScrollBehavior,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    subtitleFade: () -> Float = { 0f },
+    actions: @Composable RowScope.() -> Unit = {},
+    below: (@Composable () -> Unit)? = null,
+) {
+    ScrolledSurface(scroll, modifier) {
+        TopAppBar(
+            title = {
+                Column {
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (subtitle != null) {
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.graphicsLayer { alpha = 1f - subtitleFade() },
+                        )
+                    }
+                }
+            },
+            navigationIcon = { ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack)) },
+            actions = actions,
+            scrollBehavior = scroll,
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
+        )
+        below?.invoke()
+    }
+}
+
+/** The canvas colour, or `surfaceContainer` once content scrolls under it (design 2.7), for a bar and what hangs under it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScrolledSurface(scroll: TopAppBarScrollBehavior, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val scrolled by remember(scroll) { derivedStateOf { scroll.state.overlappedFraction > 0.01f } }
+    val color by animateColorAsState(
+        if (scrolled) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.background,
+        LocalMotion.current.effects(),
+        label = "barContainer",
+    )
+    Column(modifier.fillMaxWidth().background(color)) { content() }
+}
+
+/**
+ * The contextual bar while photos are selected (design 5.6): close, "{n} selected" (the count rolls, and TalkBack
+ * hears it change), and "Select all" or "Select none".
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SelectionTopBar(selection: SelectionState, items: List<MediaItem>, modifier: Modifier = Modifier) {
+    val all by remember(selection, items) { derivedStateOf { selection.isAllSelected(items) } }
+    TopAppBar(
+        title = { SelectionCount(selection, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) },
+        navigationIcon = { ToolbarIconButton(ToolbarAction("Clear selection", Icons.Outlined.Close, selection::clear)) },
+        actions = {
+            TextButton(onClick = { if (all) selection.clear() else selection.selectAll(items) }) {
+                Text(if (all) "Select none" else "Select all")
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = modifier,
+    )
+}
+
+/** The screen's own bar, or the selection bar while anything is selected, with the design's 150 ms cross-fade. */
+@Composable
+fun BarOrSelection(selection: SelectionState, items: List<MediaItem>, bar: @Composable () -> Unit) {
+    val selecting by remember(selection) { derivedStateOf { selection.active } }
+    AnimatedContent(selecting, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "selectionBar") { on ->
+        if (on) SelectionTopBar(selection, items) else bar()
+    }
+}
+
+/**
+ * The floating selection toolbar for library grids (design 5.6), shown in the shell's bottom slot while anything is
+ * selected: Share, then Add to album, Favourite, Move to Trash, and More (Move to Vault, Details). Add to album and
+ * Move to Vault come with later steps and show disabled. Every write goes through [actions].
+ */
+@Composable
+fun SelectionActionsHost(
+    selection: SelectionState,
+    items: List<MediaItem>,
+    settings: AppSettings,
+    actions: MediaActions,
+    snackbar: SnackbarHostState,
+    onTrashed: (List<MediaItem>) -> Unit,
+) {
+    val haptics = LocalHaptics.current
+    val scope = rememberCoroutineScope()
+    val key = remember { Any() }
+    val selecting by remember(selection) { derivedStateOf { selection.active } }
+    val allFavorite by remember(items, selection) {
+        derivedStateOf { selection.ids.isNotEmpty() && items.none { it.id in selection.ids && !it.favorite } }
+    }
+    var confirmShare by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var details by remember { mutableStateOf<List<MediaItem>?>(null) }
+
+    fun share(chosen: List<MediaItem>) = actions.share(chosen, settings.stripLocationOnShare)
+
+    BarToolbar(key, visible = selecting) {
+        SelectionToolbar(
+            primary = ToolbarAction("Share", Icons.Outlined.Share, {
+                val chosen = selection.selected(items)
+                if (chosen.size > SHARE_WARN_OVER) confirmShare = chosen else share(chosen)
+            }),
+            actions = listOf(
+                ToolbarAction("Add to album", Icons.Outlined.LibraryAdd, {}, enabled = false),
+                ToolbarAction(if (allFavorite) "Remove from Favorites" else "Add to Favorites", if (allFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, {
+                    val chosen = selection.selected(items)
+                    val on = !allFavorite
+                    actions.setFavorite(chosen, on)
+                    haptics.perform(if (on) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                    scope.launch { snackbar.showSnackbar(if (on) "Added to Favorites" else "Removed from Favorites") }
+                }),
+                ToolbarAction("Move to Trash", Icons.Outlined.Delete, {
+                    val chosen = selection.selected(items)
+                    actions.trash(chosen)
+                    selection.clear()
+                    onTrashed(chosen)
+                }),
+                ToolbarAction("Move to Vault", Icons.Outlined.Lock, {}, enabled = false),
+                ToolbarAction("Details", Icons.Outlined.Info, { details = selection.selected(items) }),
+            ),
+        )
+    }
+
+    confirmShare?.let { chosen ->
+        AlertDialog(
+            onDismissRequest = { confirmShare = null },
+            title = { Text("Share ${SizeFormat.items(chosen.size)}?") },
+            text = { Text("Some apps cannot receive this many at once.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmShare = null
+                    share(chosen)
+                }) { Text("Share") }
+            },
+            dismissButton = { TextButton(onClick = { confirmShare = null }) { Text("Cancel") } },
+        )
+    }
+    details?.let { chosen ->
+        AlertDialog(
+            onDismissRequest = { details = null },
+            title = { Text(SizeFormat.items(chosen.size)) },
+            text = { Text("${SizeFormat.bytes(chosen.sumOf { it.sizeBytes })} on this phone") },
+            confirmButton = { TextButton(onClick = { details = null }) { Text("Close") } },
+        )
+    }
+}
+
+/** Over this many items, sharing asks first (design 5.6). */
+private const val SHARE_WARN_OVER = 100
+
+/** Bottom padding that lets a list scroll clear of whatever floats in the shell's bottom slot. */
+@Composable
+fun barClearance(): Dp = LocalBarHost.current.clearance
+
+/** Snackbars sit just above the floating bar or toolbar (design 6.6). */
+@Composable
+fun Modifier.aboveBar(): Modifier = padding(bottom = (barClearance() - Spacing.xs).coerceAtLeast(0.dp))
+
+/**
+ * A segmented-list row (design 6.5) with a picture at the start instead of an icon well: hidden albums, folder
+ * pickers. Same container, corners, padding and minimum height as `SegmentedListItem`.
+ */
+@Composable
+fun ThumbRow(
     headline: String,
+    shape: Shape,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     supporting: String? = null,
     leading: @Composable () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        leading()
-        Column(Modifier.weight(1f).padding(start = 16.dp, end = 8.dp)) {
-            Text(headline, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (supporting != null) {
-                Text(supporting, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Surface(onClick = onClick, shape = shape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .heightIn(min = LocalLookTokens.current.listItemMinHeight)
+                .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            leading()
+            Column(Modifier.weight(1f)) {
+                Text(headline, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (supporting != null) {
+                    Text(supporting, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
+            trailing?.invoke()
         }
-        trailing?.invoke()
     }
 }
 
-/** A bottom sheet that opens fully (no half-open stop). */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Whether People is turned on (its own consent file, read off the main thread); null until known. */
 @Composable
-fun rememberFullSheetState(): SheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
-
-/** Lets a horizontal row reach the screen edges although its parent is padded by [padding] on each side. */
-fun Modifier.bleedHorizontally(padding: Dp): Modifier = layout { measurable, constraints ->
-    val extra = padding.roundToPx() * 2
-    val width = constraints.maxWidth + extra
-    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
-    layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
+fun rememberPeopleOn(): Boolean? {
+    val context = LocalContext.current
+    val on by produceState<Boolean?>(null, context) {
+        val people = withContext(Dispatchers.IO) { PeopleRuntime.get(context) }
+        people.prefs.flow.collect { value = it.enabled }
+    }
+    return on
 }
 
-/** Long-press feedback that respects the haptics setting. */
+/** Whether a vault exists on this phone (never what is in it); null until known. */
 @Composable
-fun rememberLongPressHaptic(settings: AppSettings): () -> Unit {
-    val haptic = LocalHapticFeedback.current
-    val enabled = settings.haptics
-    return remember(haptic, enabled) { { if (enabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress) } }
-}
-
-/** A gentle spring press-in for cards; read it in `graphicsLayer`. Pass the same source to the clickable. */
-@Composable
-fun rememberPressScale(source: MutableInteractionSource): State<Float> {
-    val pressed by source.collectIsPressedAsState()
-    return animateFloatAsState(if (pressed) 0.96f else 1f, spring(dampingRatio = 0.6f, stiffness = 800f), label = "press")
+fun rememberVaultSetUp(): Boolean? {
+    val context = LocalContext.current
+    val setUp by produceState<Boolean?>(null, context) {
+        val vault = withContext(Dispatchers.IO) { VaultHolder.get(context) }
+        vault.state.collect { value = it != VaultState.NotSetUp }
+    }
+    return setUp
 }
