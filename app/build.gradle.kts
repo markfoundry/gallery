@@ -1,4 +1,7 @@
+import com.android.build.api.artifact.SingleArtifact
+import javax.xml.parsers.DocumentBuilderFactory
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.w3c.dom.Element
 
 plugins {
     id("com.android.application")
@@ -49,6 +52,65 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_17
+    }
+}
+
+/**
+ * The privacy promise, checked on what ships: the MERGED release manifest (after every library's manifest is merged
+ * in), not the source one. Fails on INTERNET, ACCESS_NETWORK_STATE, RECEIVE_BOOT_COMPLETED or any permission that is
+ * not on the allow-list, and on any custom permission other than the one androidx.core declares for its own
+ * not-exported receivers. Runs before every unit test task, so `testDebugUnitTest` fails when a dependency sneaks one in.
+ */
+abstract class MergedManifestPermissionCheck : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val mergedManifest: RegularFileProperty
+
+    @get:Input
+    abstract val applicationId: Property<String>
+
+    @TaskAction
+    fun check() {
+        val android = "http://schemas.android.com/apk/res/android"
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(mergedManifest.get().asFile)
+        fun names(tag: String): List<String> {
+            val nodes = doc.getElementsByTagName(tag)
+            return (0 until nodes.length).map { (nodes.item(it) as Element).getAttributeNS(android, "name") }
+        }
+        val receiverPermission = "${applicationId.get()}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        val allowed = setOf(
+            "android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO",
+            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED", "android.permission.READ_EXTERNAL_STORAGE",
+            "android.permission.ACCESS_MEDIA_LOCATION", "android.permission.MANAGE_MEDIA",
+            // People "Scan now" (owner decision 10).
+            "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+            "android.permission.POST_NOTIFICATIONS", "android.permission.WAKE_LOCK",
+            // Vault fingerprint unlock.
+            "android.permission.USE_BIOMETRIC",
+            // androidx.core: a signature permission for the app's own not-exported dynamic receivers.
+            receiverPermission,
+        )
+        val never = setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.RECEIVE_BOOT_COMPLETED")
+        val used = names("uses-permission") + names("uses-permission-sdk-23")
+        val problems = used.filter { it in never }.map { "$it must never be in the release manifest" } +
+            used.filter { it !in never && it !in allowed }.map { "$it is not on the allow-list (app/build.gradle.kts)" } +
+            names("permission").filter { it != receiverPermission }.map { "custom permission $it is not on the allow-list" }
+        if (problems.isNotEmpty()) {
+            throw GradleException("Merged release manifest ${mergedManifest.get().asFile}:\n" + problems.joinToString("\n") { "- $it" })
+        }
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val check = tasks.register<MergedManifestPermissionCheck>("check${variant.name.replaceFirstChar(Char::uppercase)}MergedManifest") {
+            group = "verification"
+            description = "Fails when the merged ${variant.name} manifest asks for a permission outside the allow-list."
+            mergedManifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+            applicationId.set(variant.applicationId)
+        }
+        tasks.withType<Test>().configureEach { dependsOn(check) }
     }
 }
 
