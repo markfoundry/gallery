@@ -2,7 +2,6 @@ package com.markfoundry.gallery.vault
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.RandomAccessFile
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -125,9 +124,21 @@ class ExportFileTest {
     fun aDamagedVaultItemFailsTheExport() {
         val (a, _, _) = filled()
         val item = a.store!!.items.value.first { it.sizeBytes > 1_000_000 }
-        RandomAccessFile(a.store!!.mediaFile(item.uuid), "rw").use { it.seek(500_000); it.write(it.read() xor 2) }
+        val file = a.store!!.mediaFile(item.uuid)
+        val before = file.readBytes()
+        file.flipByte(500_000, 2)
+        assertTrue("the damage step must change the file", !before.contentEquals(file.readBytes()))
         val out = ByteArrayOutputStream()
         assertTrue(a.exportTo({ out }, { ByteArrayInputStream(out.toByteArray()) }) is ExportOutcome.Failed)
+    }
+
+    @Test
+    fun theDamageStepChangesTheByteEvenWhenTheNextOneMatches() {
+        // The old step (seek, then write(read() xor m)) wrote to the next byte: here that is already 0x02, so the
+        // file stayed the same and the test that relies on damage passed or failed by chance.
+        val f = env().dir.resolve("flip.bin").apply { writeBytes(byteArrayOf(0x00, 0x02, 0x07)) }
+        f.flipByte(0, 2)
+        assertTrue(f.readBytes().contentEquals(byteArrayOf(0x02, 0x02, 0x07)))
     }
 
     @Test
