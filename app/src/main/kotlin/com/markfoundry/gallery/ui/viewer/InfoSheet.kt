@@ -156,6 +156,7 @@ internal fun InfoSheet(
     onShowInFolder: (() -> Unit)?,
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onMoveToVault: (() -> Unit)? = null, // vault3
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -251,7 +252,7 @@ internal fun InfoSheet(
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Spacing.xs))
                 }
             }
-            QuickActions(item, onSetAs, onPrint, onCopyTo)
+            QuickActions(item, onSetAs, onPrint, onCopyTo, onMoveToVault)
 
             InfoRow(
                 Icons.AutoMirrored.Outlined.InsertDriveFile,
@@ -324,7 +325,7 @@ private fun Handle() {
 
 /** Design 5.10 quick actions: a scrolling row of chips. Those that come with the Vault and albums step are disabled. */
 @Composable
-private fun QuickActions(item: MediaItem, onSetAs: () -> Unit, onPrint: (() -> Unit)?, onCopyTo: () -> Unit) {
+private fun QuickActions(item: MediaItem, onSetAs: () -> Unit, onPrint: (() -> Unit)?, onCopyTo: () -> Unit, onMoveToVault: (() -> Unit)?) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -333,7 +334,8 @@ private fun QuickActions(item: MediaItem, onSetAs: () -> Unit, onPrint: (() -> U
         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
     ) {
         QuickChip("Add to album", Icons.Outlined.PhotoAlbum, enabled = false) {}
-        QuickChip("Move to Vault", Icons.Outlined.Lock, enabled = false) {}
+        // vault3: active when the viewer passes the vault hand-off.
+        QuickChip("Move to Vault", Icons.Outlined.Lock, enabled = onMoveToVault != null) { onMoveToVault?.invoke() }
         QuickChip("Copy to", Icons.Outlined.ContentCopy, onClick = onCopyTo)
         if (!item.isVideo) QuickChip("Set as", Icons.Outlined.Wallpaper, onClick = onSetAs)
         if (onPrint != null) QuickChip("Print", Icons.Outlined.Print, onClick = onPrint)

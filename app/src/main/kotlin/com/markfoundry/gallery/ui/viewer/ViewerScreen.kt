@@ -639,6 +639,7 @@ private fun ViewerContent(
                 onSetAs = { if (!ViewerIntents.setAs(context, current)) say("No app on this phone can use this") },
                 onPrint = if (current.isVideo) null else ({ if (!ViewerPrint.print(context, current)) say("Could not print. Printing is not available on this phone.") }),
                 onCopyTo = { folderPick = FolderAction.COPY to current },
+                onMoveToVault = { actions.moveToVault(listOf(current)) }, // vault3
                 onShowInFolder = onShowInFolder?.let { open -> { open(Albums.keyOf(current)) } },
                 onMessage = ::say,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -684,8 +685,8 @@ private fun ViewerContent(
                     if (onEdit != null) onEdit(item) else if (!ViewerIntents.edit(context, item)) say("No app on this phone can edit this")
                 }),
                 ToolbarAction("Details", Icons.Outlined.Info, { if (sheet.isOpen) sheet.close() else sheet.open() }),
-                // Vault moves come with the Vault screens (a later step): shown, named, not yet active.
-                ToolbarAction("Move to Vault", Icons.Outlined.Lock, {}, enabled = false),
+                // vault3: Move to Vault hands the item to the vault, which opens to finish it.
+                ToolbarAction("Move to Vault", Icons.Outlined.Lock, { actions.moveToVault(listOf(item)) }),
                 ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, { trash(item) }),
             )
         }
