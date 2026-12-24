@@ -69,10 +69,10 @@ internal class KeyHierarchy(private val file: File, private val platform: VaultP
                     vaultId = o.getString("vaultId"),
                     createdMs = o.getLong("createdMs"),
                     pin = PinWrap(
-                    requireNotNull(Argon2Params.bounded(p.getInt("m"), p.getInt("t"), p.getInt("p"))) { "PIN cost out of range" },
-                    B64.decode(p.getString("salt")),
-                    B64.decode(p.getString("blob")),
-                ),
+                        requireNotNull(Argon2Params.bounded(p.getInt("m"), p.getInt("t"), p.getInt("p"))) { "PIN cost out of range" },
+                        B64.decode(p.getString("salt")),
+                        B64.decode(p.getString("blob")),
+                    ),
                     biometric = bio?.let { BiometricWrap(B64.decode(it.getString("iv")), B64.decode(it.getString("blob"))) },
                     recovery = RecoveryWrap.fromJson(o.getJSONObject("recovery")),
                 )
