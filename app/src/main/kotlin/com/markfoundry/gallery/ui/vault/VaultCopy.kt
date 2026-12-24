@@ -7,11 +7,16 @@ import com.markfoundry.gallery.vault.MoveOutResult
 import com.markfoundry.gallery.vault.PinRules
 import com.markfoundry.gallery.vault.UnlockResult
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** Vault wording from DESIGN 5.28 to 5.33, as plain functions (unit-tested). Shared by the placeholder and designed screens. */
+/**
+ * Vault wording from DESIGN 5.28 to 5.33, as plain functions (unit-tested). Claims stay what the engine does: the
+ * words "secure", "safe", "military-grade" and "unbreakable" never appear (5.28), and nothing says the PIN opens an
+ * export file (it does not).
+ */
 object VaultCopy {
     fun uninstallWarning(appName: String) =
         "If you uninstall $appName or clear its data, the Vault is deleted with it. Export a copy first."
@@ -102,6 +107,149 @@ object VaultCopy {
 
     /** "86 items, 1.2 GB". */
     fun countAndSize(items: Int, bytes: Long) = "$items item${s(items)}, ${size(bytes)}"
+
+    // ---- Setup, unlock, PIN (5.28, 5.30) ----
+
+    const val SETUP_TITLE = "A locked place for photos"
+    const val SETUP_BODY = "Photos you move here are encrypted on this phone and leave your library. Opening the Vault needs your PIN or fingerprint."
+    const val CHOOSE_PIN = "Choose a 6-digit PIN"
+    const val CONFIRM_TITLE = "Enter the PIN again"
+    const val PIN_MISMATCH = "The PINs did not match. Try again."
+    const val BIOMETRIC_ROW = "Unlock with fingerprint or face"
+    const val BIOMETRIC_ROW_BODY = "Your PIN always works too"
+    const val STOP_SETUP = "Stop setting up the Vault?"
+    const val STOP_SETUP_BODY = "Nothing is saved until you create the Vault."
+    const val UNLOCK_TITLE = "Vault is locked"
+    const val UNLOCK_BODY = "Enter your 6-digit PIN"
+    const val USE_RECOVERY = "Use recovery code"
+    const val RECOVERY_ENTRY_TITLE = "Open with your recovery code"
+    const val RECOVERY_ENTRY_BODY = "Type the 32 characters of your recovery code. The dashes are added for you."
+    const val NEW_PIN_TITLE = "Choose a new PIN"
+    const val NEW_PIN_BODY = "You opened the Vault with your recovery code. Choose a new PIN to keep using it."
+    const val PROMPT_TITLE = "Open Vault"
+    const val PROMPT_NEGATIVE = "Use PIN"
+    const val ENROLL_TITLE = "Turn on fingerprint unlock"
+
+    fun step(n: Int, of: Int) = "$n of $of"
+
+    /** What TalkBack says for the dots: how many digits, never which. */
+    fun pinDotsLabel(entered: Int, length: Int) = "PIN, $entered of $length digits entered"
+
+    // ---- Recovery code (5.29) ----
+
+    const val RECOVERY_TITLE = "Save your recovery code"
+    const val CONFIRM_LAST_FOUR = "Type the last 4 characters to confirm you saved it"
+    const val CREATE = "Create Vault"
+    const val RECOVERY_FILE_NAME = "photos-vault-recovery.txt"
+    const val RECOVERY_SAVED = "Saved the recovery code to a file"
+    const val NEW_CODE_LEAVE = "Leave without saving the new code?"
+    const val NEW_CODE_LEAVE_BODY = "The old code no longer works. Without this one, only your PIN opens the Vault."
+
+    /** The text of "Save as file": the code, the date and one line saying what it is. */
+    fun recoveryFile(code: String, createdMs: Long, appName: String, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()) =
+        "$code\n${date(createdMs, zone, locale)}\nRecovery code for the Vault in $appName on this phone.\n"
+
+    // ---- Grid (5.31) ----
+
+    const val EMPTY_TITLE = "Nothing in the Vault yet"
+    const val EMPTY_BODY = "Add photos and videos to lock them away from your library and other apps."
+    const val TIP = "Tip: in Photos, select photos, open More and choose Move to Vault."
+
+    /** The reminder card: until the first export, and again once 50 items were added since the last one. */
+    fun exportReminder(appName: String, added: Int, everExported: Boolean): String =
+        if (!everExported) {
+            "Not exported yet. If $appName is uninstalled, these are gone."
+        } else {
+            "$added item${s(added)} added since your last export. If $appName is uninstalled, ${if (added == 1) "it is" else "they are"} gone."
+        }
+
+    fun pendingImport(n: Int) = "Finish adding $n item${s(n)}?"
+
+    fun deleted(n: Int) = "Deleted $n item${s(n)} from the Vault"
+
+    fun copiedOut(r: MoveOutResult): String =
+        "Saved ${r.moved} cop${if (r.moved == 1) "y" else "ies"} to your library" + if (r.failed.isNotEmpty()) ". ${r.failed.size} could not be saved." else ""
+
+    // ---- Import (5.32) ----
+
+    fun moving(total: Int) = "Moving $total item${s(total)}"
+
+    fun ofTotal(done: Int, total: Int) = "$done of $total"
+
+    const val CHECK_COPIED = "Copied and encrypted"
+    const val CHECK_VERIFIED = "Checked against original"
+    const val CHECK_TRASHED = "Originals moved to Trash"
+    const val KEEP_OPEN = "Keep the app open. You can stop safely at any point."
+    const val STOP_ADDING = "Stop adding?"
+    const val STOP_ADDING_BODY = "Items already copied and checked go into the Vault. The rest stay in your library."
+
+    /** Announced every 10% (5.32). */
+    fun progressSpoken(verb: String, tenth: Int) = "$verb, ${tenth * 10} percent"
+
+    // ---- Export (5.33) ----
+
+    const val EXPORT_TITLE = "Export Vault"
+    const val EXPORT_WARNING_TITLE = "The Vault lives only inside this app"
+    const val EXPORT_FILE = "Export file"
+    const val CHOOSE_WHERE = "Choose where to save"
+    const val IMPORT_FILE = "Import an export file"
+    const val CHECKING_FILE = "Checking the file"
+    const val PASSPHRASE_ROW = "Add a passphrase"
+    const val PASSPHRASE_BODY = "Lets the file open without the recovery code. At least 12 characters, not only digits."
+    const val PASSPHRASE_WEAK = "Use at least 12 characters with at least 6 different ones, not only digits"
+
+    /**
+     * Honest about what opens the file: the export never opens with the PIN (it leaves the phone, where nothing limits
+     * guesses), only with the recovery code or the passphrase given when it was made.
+     */
+    fun exportFileBody(items: Int, bytes: Long) =
+        "One encrypted file with all $items item${s(items)} (${size(bytes)}). It opens only with your recovery code, or with a passphrase if you add one."
+
+    /** "Last export: never" or "Last export: 24 December 2026, 86 items". */
+    fun lastExport(lastMs: Long, items: Int, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()) =
+        "Last export: " + if (lastMs <= 0) "never" else "${date(lastMs, zone, locale)}, $items item${s(items)}"
+
+    fun exportFileName(day: LocalDate) = "photos-vault-$day.pvault"
+
+    fun exportTitle(o: ExportOutcome) = when (o) {
+        is ExportOutcome.Saved -> "Export saved"
+        is ExportOutcome.Failed -> "The export did not finish"
+        ExportOutcome.Stopped -> "Export stopped"
+    }
+
+    fun exportBody(o: ExportOutcome) = when (o) {
+        is ExportOutcome.Saved -> "${countAndSize(o.items, o.bytes)}. Keep this file somewhere other than this phone."
+        is ExportOutcome.Failed, ExportOutcome.Stopped -> "The Vault is unchanged."
+    }
+
+    fun percent(verb: String, fraction: Float) = "$verb ${(fraction.coerceIn(0f, 1f) * 100).toInt()}%"
+
+    /** What the chosen file holds, read without any secret. */
+    fun fileInfo(items: Int, bytes: Long, createdMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()) =
+        "An export with ${countAndSize(items, bytes)}, made ${date(createdMs, zone, locale)}"
+
+    fun secretLabel(hasPassphrase: Boolean) = if (hasPassphrase) "Recovery code or passphrase" else "Recovery code of the Vault that made it"
+
+    // ---- Settings ----
+
+    const val SETTINGS_TITLE = "Vault settings"
+    const val CHANGE_PIN = "Change PIN"
+    const val CURRENT_PIN = "Enter your current PIN"
+    const val NEW_PIN_AGAIN = "Enter the new PIN again"
+    const val PIN_CHANGED = "PIN changed"
+    const val LOCK_ROW = "Lock the Vault"
+    const val NEW_CODE_ROW = "Make a new recovery code"
+    const val NEW_CODE_ROW_BODY = "The old code stops working. Export files made before still open with the old code."
+    const val WIPE_ROW = "Erase after wrong PINs"
+    const val WIPE_BODY = "When on, that many wrong PINs in a row delete the Vault for good. Off unless you turn it on."
+    const val DELETE_VAULT = "Delete Vault"
+    const val DELETE_VAULT_ROW_BODY = "Deletes every item in the Vault for good"
+    const val DELETE_VAULT_TITLE = "Delete the Vault?"
+    const val DELETE_VAULT_BODY = "Every item in the Vault is deleted for good. They are not in Trash. This cannot be undone."
+    const val DELETE_PIN = "Enter your PIN to delete the Vault"
+    const val NO_BIOMETRIC = "Add a fingerprint or face in the phone's settings first"
+
+    fun wipeLabel(n: Int?) = if (n == null) "Off" else "After $n wrong PINs in a row"
 
     fun size(bytes: Long): String {
         val units = listOf("B", "KB", "MB", "GB", "TB")
