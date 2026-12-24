@@ -55,6 +55,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import coil3.request.ImageRequest
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Grouping
 import com.markfoundry.gallery.domain.Row
@@ -83,6 +84,16 @@ class TileActions(
     val setFavorite: (MediaItem, favorite: Boolean) -> Unit,
 )
 
+/**
+ * Tiles of items that are not in the system library (the Vault, design 5.31): [image] points each tile's request at
+ * its picture (instead of the system thumbnail), [describe] is what TalkBack says for it.
+ */
+@Immutable
+class TileSource(
+    val image: ImageRequest.Builder.(item: MediaItem, sizePx: Int) -> ImageRequest.Builder,
+    val describe: (MediaItem) -> String,
+)
+
 /** Edge auto-scroll while drag-selecting (design 7.5): a 64 dp band, up to 1,600 dp/s. */
 private val AutoScrollZone = 64.dp
 private val AutoScrollMax = 1_600.dp
@@ -102,6 +113,7 @@ private const val PINNED_ALPHA = 0.94f
  * given. Pinch steps through the zoom ladder; with [onSettings] the new count is saved for this window, without it
  * the change lasts for this screen. Back clears a selection first. A fast scroller appears on long lists
  * ([fastScroll] and `fastScroller`). [tileActions] adds Share, Move to Trash and favourite to TalkBack's actions.
+ * [tileSource] gives tiles their pictures and labels when the items are not library items (the Vault).
  */
 @Composable
 fun MediaGrid(
@@ -118,6 +130,7 @@ fun MediaGrid(
     fastScroll: Boolean = true,
     topContent: (@Composable () -> Unit)? = null,
     tileActions: TileActions? = null,
+    tileSource: TileSource? = null,
 ) {
     val tokens = LocalLookTokens.current
     val motion = LocalMotion.current
@@ -378,7 +391,7 @@ fun MediaGrid(
                             duration = duration,
                             lead = leadText,
                             semantics = TileSemantics(
-                                description = { tileDescription(item) },
+                                description = { tileSource?.describe?.invoke(item) ?: tileDescription(item) },
                                 clickLabel = when {
                                     !selecting -> "Open"
                                     selected -> "Deselect"
@@ -389,6 +402,7 @@ fun MediaGrid(
                                 actions = { tileAccessibilityActions(item, itemIndex, items, selection, tileActions) },
                             ),
                             modifier = animated,
+                            source = tileSource,
                         )
                     }
                 }
