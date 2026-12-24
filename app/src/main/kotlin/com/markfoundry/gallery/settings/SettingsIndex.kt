@@ -1,0 +1,142 @@
+package com.markfoundry.gallery.settings
+
+/**
+ * How the settings pages are laid out (design 5.38 to 5.45): each page is groups of entries, an optional label above
+ * each group. The registry says what a setting is; this says where it sits. Pure Kotlin so the layout, the search
+ * breadcrumbs, the summaries and the Custom rule are unit tested.
+ */
+object SettingsIndex {
+    /** One segmented group on a page. [label] is the small heading above it, and the second part of a breadcrumb. */
+    data class Group(val label: String?, val keys: List<String>)
+
+    /** A visible group, with the entries left after Simple mode and availability are applied. */
+    data class Shown(val group: Group, val entries: List<Entry>)
+
+    private val r = SettingsRegistry
+    private val c = SettingsRegistry.Cards
+
+    private fun g(label: String?, vararg entries: Entry) = Group(label, entries.map { it.key })
+
+    /** The pages that list entries. HOME, PEOPLE and VAULT have none: home is drawn on its own, the others are links. */
+    val layout: Map<Page, List<Group>> = linkedMapOf(
+        Page.LOOK to listOf(
+            g(null, r.look),
+            g("Tiles", r.columnsPortrait, r.columnsLandscape, r.spacing, r.tileCorner, r.gridEdge, r.tileShape),
+            g("Headers", r.headerStyle, r.headerSerif, r.stickyHeaders, r.sectionLead),
+            g("Badges", r.videoBadge, r.favoriteBadge, r.badgeStyle),
+            g("Bar and layout", r.density, r.navBarStyle, r.navLabels, r.hideBarsOnScroll, r.memoriesStrip),
+        ),
+        Page.THEME to listOf(
+            g(null, r.themeMode, r.amoled),
+            g("Colour", r.dynamicColor, r.accent, r.neutralSurfaces),
+            g("Text and motion", r.textScale, r.motion, r.haptics),
+        ),
+        Page.GRID to listOf(
+            g(null, r.grouping, r.sortKey, r.sortDescending, r.hideScreenshots),
+            g(null, r.pinchToZoom, r.autoGroupingOnZoom, r.fastScroller, r.dragSelect, r.startTab),
+            g(null, c.lookLink),
+        ),
+        Page.VIEWER to listOf(
+            g(null, r.viewerBackground, r.tapToHideUi, r.swipeDownToClose, r.viewerInfoOnSwipeUp, r.doubleTapZoom, r.keepScreenOn),
+            g("Video", r.videoAutoplay, r.videoMute, r.videoLoop),
+            g("Motion Photos", r.motionPhotoAutoplay),
+        ),
+        Page.DELETE_SHARE to listOf(
+            g(null, c.trashFirst),
+            g(null, r.trashRetention, r.confirmPermanentDelete, c.openTrash, c.freeUpSpace),
+            g("Sharing", r.stripLocation),
+            g(null, c.mediaManagement),
+        ),
+        Page.PRIVACY to listOf(
+            g(null, c.noInternet),
+            g("Permissions Photos asks for", c.permissions),
+            g("On this phone only", c.onDevice),
+            g("Search", r.saveRecentSearches, c.clearRecentSearches),
+        ),
+        Page.BACKUP to listOf(g(null, c.backup), g(null, c.resetAll)),
+        Page.ABOUT to listOf(g(null, c.about), g(null, c.licences)),
+    )
+
+    private val groupOf: Map<String, Pair<Page, Group>> = buildMap {
+        for ((page, groups) in layout) for (group in groups) for (key in group.keys) put(key, page to group)
+    }
+
+    /** The page an entry is shown on (its registry page; the layout test keeps the two in step). */
+    fun pageOf(key: String): Page? = groupOf[key]?.first ?: SettingsRegistry.entry(key)?.page
+
+    /** "Viewer > Video" for a search result, or just the page. */
+    fun breadcrumb(key: String): String {
+        val (page, group) = groupOf[key] ?: return SettingsRegistry.entry(key)?.page?.title.orEmpty()
+        return if (group.label != null) "${page.title} > ${group.label}" else page.title
+    }
+
+    /**
+     * The groups [page] shows: Simple mode drops the advanced entries, unless one of them is [reveal] (the row a search
+     * result opened, shown without switching the mode). Empty groups are left out.
+     */
+    fun shown(page: Page, s: AppSettings, env: Env, advanced: Boolean, reveal: String? = null): List<Shown> =
+        layout[page].orEmpty().mapNotNull { group ->
+            val entries = group.keys
+                .mapNotNull { SettingsRegistry.entry(it) }
+                .filter { (advanced || it.simple || it.key == reveal) && SettingsRegistry.visible(it, s, env) }
+            if (entries.isEmpty()) null else Shown(group, entries)
+        }
+
+    /** Keys a Look pins: editing one by hand in Settings makes the look Custom (design 3 and 5.39). */
+    val lookKeys: Set<String> = LookPresets.of(Look.CLASSIC)!!.keys
+
+    /**
+     * The change a Settings control makes: [setting] set to [value], and the look marked Custom when the setting is
+     * one a Look pins (columns included, unlike a pinch on the grid). The store's normalize then names a preset again
+     * if the values match one exactly.
+     */
+    fun <T> change(setting: Setting<T>, value: T): (AppSettings) -> AppSettings = { s ->
+        val next = setting.set(s, value)
+        if (next != s && setting.key in lookKeys) LookPresets.customized(next) else next
+    }
+
+    /** Long press, "Reset to default": the same rule as [change]. */
+    fun <T> resetChange(setting: Setting<T>): (AppSettings) -> AppSettings = { s ->
+        val next = setting.reset(s)
+        if (next != s && setting.key in lookKeys && setting !is LookSetting) LookPresets.customized(next) else next
+    }
+
+    /** "Custom (based on Classic)", or the look's name. */
+    fun lookName(s: AppSettings): String = when (s.look) {
+        Look.CUSTOM -> "Custom (based on ${LookPresets.of(s.lookBase)?.title ?: "Classic"})"
+        else -> LookPresets.of(s.look)?.title ?: "Custom"
+    }
+
+    /** The accent's name, or "Wallpaper colours" while those are on. */
+    fun colourName(s: AppSettings, env: Env): String =
+        if (env.sdk >= 31 && s.dynamicColor) "Wallpaper colours" else r.accent.format(s.accent)
+
+    /** "Newest first", "Z to A" or "Largest first": the descending switch names what it does for the sort key. */
+    fun descendingTitle(key: SortKey): String = when (key) {
+        SortKey.TAKEN, SortKey.ADDED, SortKey.MODIFIED -> "Newest first"
+        SortKey.NAME -> "Z to A"
+        SortKey.SIZE -> "Largest first"
+    }
+
+    /**
+     * The live summary under a page's row on the home screen (design 5.38: generated from values, never static).
+     * [offline] is whether the installed app lacks the internet permission.
+     */
+    fun summary(page: Page, s: AppSettings, env: Env, offline: Boolean = true): String = when (page) {
+        Page.LOOK -> lookName(s)
+        Page.THEME -> buildString {
+            append(r.themeMode.label(s)).append(", ").append(colourName(s, env))
+            if (s.amoled && r.amoled.availability(s, env) == Availability.Enabled) append(", pure black")
+        }
+        Page.GRID -> buildString {
+            append("${s.columnsPortrait} columns, ")
+            if (s.sortKey == SortKey.TAKEN) append("by ${r.grouping.label(s).lowercase()}") else append("sorted by ${r.sortKey.label(s).lowercase()}")
+            if (s.hideScreenshots) append(", no screenshots")
+        }
+        Page.VIEWER -> "${r.viewerBackground.label(s)} background" + if (s.videoAutoplay) ", videos play on open" else ""
+        Page.DELETE_SHARE -> "Trash first, location " + if (s.stripLocationOnShare) "removed when sharing" else "kept when sharing"
+        Page.PRIVACY -> if (offline) "No internet permission" else "Has the internet permission"
+        Page.BACKUP -> "Save or restore a settings file"
+        Page.HOME, Page.PEOPLE, Page.VAULT, Page.ABOUT -> ""
+    }
+}

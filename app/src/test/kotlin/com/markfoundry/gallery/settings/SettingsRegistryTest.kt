@@ -8,7 +8,7 @@ import org.junit.Test
 
 class SettingsRegistryTest {
     private val defaults = AppSettings()
-    private val phone = Env(sdk = 36)
+    private val phone = Env(sdk = 36, systemDark = true)
 
     private fun json(s: AppSettings): JSONObject = JSONObject(s.toJson())
 
@@ -77,27 +77,58 @@ class SettingsRegistryTest {
     }
 
     @Test
-    fun simpleModeShowsAboutTwelveEverydaySettings() {
+    fun simpleModeShowsSixteenEverydaySettings() {
         val simple = SettingsRegistry.settings.filter { it.simple && SettingsRegistry.visible(it, defaults, phone) }
-        assertEquals(12, simple.size)
+        // Design 5.38: "Simple shows about 16 settings in total across pages".
+        assertEquals(16, simple.size)
         // Android 11 has no wallpaper colours: that one is hidden, not broken.
         assertFalse(SettingsRegistry.visible(SettingsRegistry.dynamicColor, defaults, Env(30)))
-        assertTrue(Section.entries.all { s -> SettingsRegistry.sectionEntries(s, defaults, phone, advanced = true).isNotEmpty() })
     }
 
     @Test
-    fun fieldsWhoseScreensDoNotExistYetHaveNoRow() {
+    fun onlyFieldsWhoseRealStateLivesElsewhereHaveNoRow() {
         val hidden = SettingsRegistry.settings.filter { SettingsRegistry.visible(it, defaults, phone).not() }.map { it.key }.toSet()
-        // Each owning area removes its key from here when it wires the field (design 10.3).
+        // settingsAdvanced is the home screen's Simple / Advanced control, not a row. Trash retention has no effect
+        // (Android sets it). People and the Vault keep their own state and screens for these.
+        assertEquals(setOf("settingsAdvanced", "trashRetentionDays", "peopleEnabled", "vaultLockAfterSec", "vaultBiometric"), hidden)
+        assertEquals("fastScroller", SettingsRegistry.search("fast scroller", defaults, phone).first().key)
+        assertTrue(SettingsRegistry.search("retention", defaults, phone).none { it.key == "trashRetentionDays" })
+    }
+
+    @Test
+    fun accentNamesMatchTheThemeAndPersimmonComesFirst() {
+        assertEquals(com.markfoundry.gallery.ui.theme.AccentSeeds.map { it.name }, SettingsRegistry.accentNames)
+        assertEquals(AppSettings.ACCENT_COUNT, SettingsRegistry.accentNames.size)
+        assertEquals((0 until AppSettings.ACCENT_COUNT).toSet(), SettingsRegistry.accentOrder.toSet())
+        assertEquals(AppSettings.DEFAULT_ACCENT, SettingsRegistry.accentOrder.first())
+        assertEquals("Persimmon", SettingsRegistry.accent.label(defaults))
         assertEquals(
-            setOf(
-                "settingsAdvanced", "gridEdgeDp", "headerStyle", "headerSerif", "stickyHeaders", "sectionLead", "badgeStyle",
-                "showMemoriesStrip", "fastScroller", "dragSelect", "autoGroupingOnZoom", "viewerInfoOnSwipeUp",
-                "motionPhotoAutoplay", "saveRecentSearches", "peopleEnabled", "vaultLockAfterSec", "vaultBiometric",
-            ),
-            hidden,
+            listOf("Persimmon", "Blue", "Verdigris", "Amber", "Rose", "Violet", "Graphite"),
+            SettingsRegistry.accentOrder.map { SettingsRegistry.accentNames[it] },
         )
-        assertTrue(SettingsRegistry.search("fast scroller", defaults, phone).isEmpty())
+    }
+
+    @Test
+    fun accentsWaitWhileWallpaperColoursAreOn() {
+        assertTrue(SettingsRegistry.accent.availability(defaults, phone) is Availability.Disabled)
+        assertEquals(Availability.Enabled, SettingsRegistry.accent.availability(defaults.copy(dynamicColor = false), phone))
+        // Android 11 has only accents.
+        assertEquals(Availability.Enabled, SettingsRegistry.accent.availability(defaults, Env(30)))
+    }
+
+    @Test
+    fun groupingNeedsSortingByDateTaken() {
+        assertEquals(Availability.Enabled, SettingsRegistry.grouping.availability(defaults, phone))
+        val byName = SettingsRegistry.grouping.availability(defaults.copy(sortKey = SortKey.NAME), phone)
+        assertEquals(Availability.Disabled("Grouping needs sorting by date taken"), byName)
+    }
+
+    @Test
+    fun linkRowsShowOnlyWhenTheScreenCanOpenThem() {
+        val trash = SettingsRegistry.Cards.openTrash
+        assertFalse(SettingsRegistry.visible(trash, defaults, phone))
+        assertTrue(SettingsRegistry.visible(trash, defaults, phone.copy(canOpenRoutes = true)))
+        assertTrue(SettingsRegistry.visible(SettingsRegistry.Cards.trashFirst, defaults, phone))
     }
 
     @Test
@@ -108,10 +139,13 @@ class SettingsRegistryTest {
     }
 
     @Test
-    fun pureBlackIsDisabledWhenTheThemeIsLight() {
+    fun pureBlackIsDisabledWhenTheEffectiveThemeIsLight() {
         val light = defaults.copy(themeMode = ThemeMode.LIGHT)
         assertTrue(SettingsRegistry.amoled.availability(light, phone) is Availability.Disabled)
         assertEquals(Availability.Enabled, SettingsRegistry.amoled.availability(defaults, phone))
+        // System theme on a phone in light mode is light too.
+        assertTrue(SettingsRegistry.amoled.availability(defaults, phone.copy(systemDark = false)) is Availability.Disabled)
+        assertEquals(Availability.Enabled, SettingsRegistry.amoled.availability(defaults.copy(themeMode = ThemeMode.DARK), phone.copy(systemDark = false)))
     }
 
     @Test
@@ -125,7 +159,7 @@ class SettingsRegistryTest {
         // Option names count: "magazine" finds the look picker.
         assertTrue("look" in keys("magazine"))
         // Cards are searchable too.
-        assertTrue("privacy" in keys("internet"))
+        assertTrue("noInternet" in keys("internet"))
         assertTrue("backup" in keys("export"))
         // Every word must match; order and case do not matter.
         assertEquals(keys("columns landscape").first(), "columnsLandscape")
@@ -139,18 +173,22 @@ class SettingsRegistryTest {
     @Test
     fun changedCountsPerSection() {
         val s = defaults.copy(themeMode = ThemeMode.DARK, amoled = true, videoMute = true)
-        assertEquals(2, SettingsRegistry.changedCount(Section.APPEARANCE, s))
-        assertEquals(1, SettingsRegistry.changedCount(Section.VIEWER, s))
-        assertEquals(0, SettingsRegistry.changedCount(Section.GRID, s))
+        assertEquals(2, SettingsRegistry.changedCount(Page.THEME, s))
+        assertEquals(1, SettingsRegistry.changedCount(Page.VIEWER, s))
+        assertEquals(0, SettingsRegistry.changedCount(Page.GRID, s))
     }
 
     @Test
     fun labelsReadAsWords() {
-        assertEquals("4 columns", SettingsRegistry.columnsPortrait.label(defaults))
-        assertEquals("2.5x", SettingsRegistry.doubleTapZoom.label(defaults))
+        assertEquals("4", SettingsRegistry.columnsPortrait.label(defaults))
+        assertEquals("250%", SettingsRegistry.doubleTapZoom.label(defaults))
         assertEquals("System", SettingsRegistry.themeMode.label(defaults))
         assertEquals("30 days", SettingsRegistry.trashRetention.label(defaults))
-        assertEquals("None", SettingsRegistry.spacing.format(0))
-        assertEquals(6, SettingsRegistry.textScale.steps)
+        assertEquals("0", SettingsRegistry.spacing.format(0))
+        assertEquals("Classic", SettingsRegistry.look.label(defaults))
+        // Text size moves in steps of 5 (design 5.40): 80, 85 ... 150.
+        assertEquals(13, SettingsRegistry.textScale.steps)
+        assertEquals(105, SettingsRegistry.textScale.snap(103.2f))
+        assertEquals(150, SettingsRegistry.textScale.snap(999f))
     }
 }

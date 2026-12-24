@@ -3,6 +3,7 @@ package com.markfoundry.gallery.settings
 import java.io.ByteArrayInputStream
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -49,14 +50,20 @@ class SettingsBackupTest {
 
     @Test
     fun garbageIsRefusedWithAPlainReason() {
-        assertTrue(error(SettingsBackup.parse("", defaults)).contains("empty"))
-        assertTrue(error(SettingsBackup.parse("   \n", defaults)).contains("empty"))
-        assertTrue(error(SettingsBackup.parse("\u0089PNG\r\n binary", defaults)).contains("not a settings backup"))
-        assertTrue(error(SettingsBackup.parse("[1,2,3]", defaults)).contains("not a settings backup"))
-        assertTrue(error(SettingsBackup.parse("""{"name":"holiday","items":[1]}""", defaults)).contains("No Photos settings"))
-        assertTrue(error(SettingsBackup.parse("""{"format":"other-app","settings":{"amoled":true}}""", defaults)).contains("another app"))
-        assertTrue(error(SettingsBackup.parse(null, defaults)).contains("too large"))
-        assertTrue(error(SettingsBackup.parse("{" + " ".repeat(SettingsBackup.MAX_BYTES) + "}", defaults)).contains("too large"))
+        // Design 5.45: every refusal starts "This is not a Photos settings file." and adds the reason.
+        fun refused(text: String?, reason: String) {
+            val m = error(SettingsBackup.parse(text, defaults))
+            assertTrue(m, m.startsWith(SettingsBackup.NOT_A_FILE))
+            assertTrue(m, m.contains(reason))
+        }
+        refused("", "empty")
+        refused("   \n", "empty")
+        refused("\u0089PNG\r\n binary", "could not be read")
+        refused("[1,2,3]", "could not be read")
+        refused("""{"name":"holiday","items":[1]}""", "no Photos settings")
+        refused("""{"format":"other-app","settings":{"amoled":true}}""", "another app")
+        refused(null, "too large")
+        refused("{" + " ".repeat(SettingsBackup.MAX_BYTES) + "}", "too large")
     }
 
     @Test
@@ -71,7 +78,8 @@ class SettingsBackupTest {
         val text = """{"format":"photos-settings","formatVersion":4,"settings":{"schemaVersion":9,"amoled":true,"aiMagic":true,"cloudSync":"on"}}"""
         val r = ok(SettingsBackup.parse(text, defaults))
         assertEquals(true, r.settings.amoled)
-        assertTrue(r.notes.any { it.contains("newer version") })
+        assertTrue(r.newer)
+        assertFalse(ok(SettingsBackup.parse(SettingsBackup.export(defaults), defaults)).newer)
         assertTrue(r.notes.any { it.contains("aiMagic") && it.contains("cloudSync") && it.contains("2 settings") })
     }
 
@@ -85,7 +93,7 @@ class SettingsBackupTest {
         assertEquals(AppSettings.ACCENT_COUNT - 1, r.settings.accent)
         assertEquals(1, r.settings.trashRetentionDays)
         assertEquals(5, r.notes.size)
-        assertTrue(r.notes.any { it == "Columns: 99 is out of range, used 8 columns." })
+        assertTrue(r.notes.toString(), r.notes.any { it == "Columns: 99 is out of range, used 8 columns." })
         // Clamped columns no longer match Classic.
         assertEquals(Look.CUSTOM, r.settings.look)
     }
@@ -164,6 +172,38 @@ class SettingsBackupTest {
         assertNull(SettingsBackup.readLimited(ByteArrayInputStream(ByteArray(SettingsBackup.MAX_BYTES + 10) { 'a'.code.toByte() })))
         val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "{\"amoled\":true}".toByteArray()
         assertEquals("{\"amoled\":true}", SettingsBackup.readLimited(ByteArrayInputStream(bom)))
+    }
+
+    @Test
+    fun theRestorePreviewListsEachChangeAsWords() {
+        val incoming = LookPresets.apply(defaults, Look.MAGAZINE).copy(themeMode = ThemeMode.DARK)
+        val changes = SettingsBackup.changes(defaults, incoming)
+        val byKey = changes.associateBy { it.key }
+        assertEquals(SettingsBackup.Change("look", "Look", "Classic", "Magazine"), byKey["look"])
+        assertEquals(SettingsBackup.Change("columnsPortrait", "Columns", "4 columns", "3 columns"), byKey["columnsPortrait"])
+        assertEquals(SettingsBackup.Change("themeMode", "Theme", "System", "Dark"), byKey["themeMode"])
+        assertEquals("6 dp", byKey.getValue("spacingDp").to)
+        // In screen order, one line per changed setting, nothing for unchanged ones.
+        assertEquals(SettingsRegistry.settings.count { it.get(defaults) != it.get(incoming) }, changes.size)
+        assertEquals(changes.map { it.key }, SettingsRegistry.settings.map { it.key }.filter { it in byKey })
+        assertTrue(SettingsBackup.changes(defaults, defaults).isEmpty())
+        val order = SettingsBackup.changes(defaults, defaults.copy(sortDescending = false)).single()
+        assertEquals(SettingsBackup.Change("sortDescending", "Order", "Newest first", "Oldest first"), order)
+    }
+
+    @Test
+    fun resetAndUndoKeepThisPhonesBookkeeping() {
+        val now = defaults.copy(onboardingDone = true, manageMediaPrompted = true, amoled = true)
+        val reset = SettingsBackup.keepBookkeeping(AppSettings(), now)
+        assertEquals(AppSettings().copy(onboardingDone = true, manageMediaPrompted = true), reset)
+    }
+
+    @Test
+    fun theFileHoldsSettingsOnly() {
+        // Design 5.45: no PIN, recovery code, face data, search history or file paths; only registry keys.
+        val keys = JSONObject(SettingsBackup.export(defaults.copy(onboardingDone = true))).getJSONObject("settings").keys().asSequence().toSet()
+        assertEquals(SettingsRegistry.settings.map { it.key }.toSet() + "schemaVersion", keys)
+        assertTrue((keys intersect SettingsRegistry.internalKeys) == setOf("schemaVersion"))
     }
 
     @Test

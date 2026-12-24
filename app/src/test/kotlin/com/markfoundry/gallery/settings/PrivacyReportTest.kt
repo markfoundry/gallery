@@ -1,12 +1,14 @@
 package com.markfoundry.gallery.settings
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrivacyReportTest {
-    /** Exactly what the merged debug manifest requests today (media3 adds network state and wake lock). */
+    /** Exactly what the merged debug manifest requests today. */
     private val merged = listOf(
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.READ_MEDIA_VIDEO",
@@ -14,48 +16,82 @@ class PrivacyReportTest {
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.ACCESS_MEDIA_LOCATION",
         "android.permission.MANAGE_MEDIA",
-        "android.permission.ACCESS_NETWORK_STATE",
-        "android.permission.WAKE_LOCK",
         "com.markfoundry.gallery.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
     )
 
+    /** The permissions the app's own manifest declares (not the ones it removes from libraries). */
+    private fun declared(): List<String> = Regex("""<uses-permission[^>]*android:name="([^"]+)"[^>]*>""")
+        .findAll(File("src/main/AndroidManifest.xml").readText())
+        .filter { !it.value.contains("tools:node=\"remove\"") }
+        .map { it.groupValues[1] }
+        .toList()
+
     @Test
-    fun internetComesFirstAndSaysNotRequested() {
-        val lines = PrivacyReport.lines(merged)
-        assertEquals("Internet", lines.first().title)
-        assertFalse(lines.first().requested)
-        assertTrue(lines.first().why.startsWith("Not requested"))
-        assertTrue(PrivacyReport.offline(merged))
+    fun theScreensListCoversTheManifestWithPlainNames() {
+        // Design 5.44: the list cannot drift from the manifest. Every declared permission gets a named row of its own
+        // kind (not the raw-name fallback), and nothing else appears.
+        val declared = declared()
+        assertTrue(declared.isNotEmpty())
+        val rows = PrivacyReport.rows(declared)
+        assertEquals(declared.toSet(), rows.flatMap { it.permissions }.toSet())
+        assertTrue(rows.toString(), rows.none { it.other })
+        assertFalse(rows.any { it.kind == PrivacyReport.Kind.INTERNET })
+        assertTrue(PrivacyReport.offline(declared))
     }
 
     @Test
-    fun everyRequestedPermissionIsListedInPlainWords() {
-        val lines = PrivacyReport.lines(merged)
-        assertEquals(merged.size + 1, lines.size)
-        assertEquals(merged.toSet(), lines.drop(1).map { it.permission }.toSet())
-        // Nothing falls through to the raw-name fallback today.
-        assertTrue(lines.none { it.kind == PrivacyReport.Kind.UNKNOWN })
-        val network = lines.first { it.permission.endsWith("ACCESS_NETWORK_STATE") }
-        assertTrue(network.why.contains("cannot connect"))
-        assertEquals("Internal messages", lines.first { it.permission.endsWith("NOT_EXPORTED_PERMISSION") }.title)
-        // Photo permissions come before library extras.
-        val kinds = lines.drop(1).map { it.kind.ordinal }
-        assertEquals(kinds.sorted(), kinds)
+    fun photoPermissionsShareOneRowAndLibraryOnesGoUnderOther() {
+        val rows = PrivacyReport.rows(merged)
+        assertEquals(listOf("Photos and videos", "Photo locations", "Media management", "Internal messages"), rows.map { it.title })
+        assertEquals(4, rows.first().permissions.size)
+        assertEquals("To show your library", rows.first().why)
+        assertEquals("To show where a photo was taken", rows[1].why)
+        assertEquals("To move and delete without a prompt each time", rows[2].why)
+        assertTrue(rows.last().other)
+        assertEquals(merged.toSet(), rows.flatMap { it.permissions }.toSet())
     }
 
     @Test
-    fun anUnknownPermissionIsShownByName() {
-        val lines = PrivacyReport.lines(merged + "android.permission.READ_CONTACTS")
-        val unknown = lines.single { it.kind == PrivacyReport.Kind.UNKNOWN }
+    fun anUnknownPermissionIsShownByNameUnderOther() {
+        val unknown = PrivacyReport.rows(merged + "android.permission.READ_CONTACTS").single { it.kind == PrivacyReport.Kind.OTHER }
         assertEquals("READ_CONTACTS", unknown.title)
+        assertTrue(unknown.other)
     }
 
     @Test
-    fun internetIsReportedHonestlyIfItEverAppears() {
-        val lines = PrivacyReport.lines(merged + PrivacyReport.INTERNET)
-        assertTrue(lines.first().requested)
-        assertTrue(lines.first().why.startsWith("Requested"))
+    fun internetIsReportedFirstIfItEverAppears() {
+        val rows = PrivacyReport.rows(merged + PrivacyReport.INTERNET)
+        assertEquals(PrivacyReport.Kind.INTERNET, rows.first().kind)
+        assertTrue(rows.first().why.startsWith("Requested"))
         assertFalse(PrivacyReport.offline(merged + PrivacyReport.INTERNET))
-        assertEquals(1, lines.count { it.permission == PrivacyReport.INTERNET })
+        assertEquals(1, rows.count { it.kind == PrivacyReport.Kind.INTERNET })
+    }
+
+    @Test
+    fun statesAreRead() {
+        val rows = PrivacyReport.rows(merged).associateBy { it.kind }
+        val full = PrivacyReport.Facts("FULL", setOf("android.permission.ACCESS_MEDIA_LOCATION"), canManageMedia = false)
+        assertEquals("Allowed", PrivacyReport.state(rows.getValue(PrivacyReport.Kind.PHOTOS), full))
+        assertEquals("Allowed", PrivacyReport.state(rows.getValue(PrivacyReport.Kind.LOCATION), full))
+        assertEquals("Off", PrivacyReport.state(rows.getValue(PrivacyReport.Kind.MEDIA_MANAGEMENT), full))
+        assertNull(PrivacyReport.state(rows.getValue(PrivacyReport.Kind.LIBRARY), full))
+        val partial = PrivacyReport.Facts("PARTIAL", emptySet(), canManageMedia = true)
+        assertEquals("Selected photos", PrivacyReport.state(rows.getValue(PrivacyReport.Kind.PHOTOS), partial))
+        assertEquals("Off", PrivacyReport.state(rows.getValue(PrivacyReport.Kind.LOCATION), partial))
+        assertEquals("On", PrivacyReport.state(rows.getValue(PrivacyReport.Kind.MEDIA_MANAGEMENT), partial))
+        assertEquals("Needs Android 12", PrivacyReport.state(rows.getValue(PrivacyReport.Kind.MEDIA_MANAGEMENT), partial.copy(canManageMedia = null)))
+    }
+
+    @Test
+    fun scanNowPermissionsAreDescribedNotClaimed() {
+        val notYet = PrivacyReport.notYet(merged)
+        assertEquals(2, notYet.size)
+        assertTrue(notYet.all { it.contains("Scan now") })
+        // Once they are requested they become real rows and the notes go.
+        val later = merged + "android.permission.POST_NOTIFICATIONS" + "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
+        assertTrue(PrivacyReport.notYet(later).isEmpty())
+        val rows = PrivacyReport.rows(later).map { it.kind }
+        assertTrue(PrivacyReport.Kind.NOTIFICATIONS in rows)
+        assertTrue(PrivacyReport.Kind.BACKGROUND in rows)
     }
 }

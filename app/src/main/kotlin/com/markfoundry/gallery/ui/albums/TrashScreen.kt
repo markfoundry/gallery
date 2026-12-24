@@ -76,7 +76,6 @@ import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Trash
 import com.markfoundry.gallery.settings.AppSettings
-import com.markfoundry.gallery.ui.Route
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.gallery.ui.components.BarToolbar
@@ -274,11 +273,8 @@ internal fun TrashScreen(
     }
 }
 
-/**
- * "Trash settings" (design 5.20) opens Settings: `settings/{page}` has no page keys yet, so a deep link to Delete and
- * share would land on a placeholder. Point this at that page once it has a key.
- */
-internal const val TRASH_SETTINGS_ROUTE = Route.SETTINGS
+/** "Trash settings" (design 5.20) opens the Delete and share page of Settings. */
+internal const val TRASH_SETTINGS_ROUTE = "settings/delete"
 
 @Composable
 private fun TrashMenu(canSelect: Boolean, onSelect: () -> Unit, onSettings: () -> Unit) {

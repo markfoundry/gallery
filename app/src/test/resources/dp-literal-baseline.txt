@@ -4,10 +4,7 @@ albums/OrganizeUi.kt 14
 library/PhotosEmptyState.kt 14
 library/PhotosTab.kt 1
 library/ViewOptionsMenu.kt 13
-settings/InfoCards.kt 35
-settings/LookPicker.kt 36
-settings/SettingRows.kt 52
-settings/SettingsScreen.kt 29
+settings/SettingRows.kt 3
 people/ConsentScreen.kt 15
 people/PeopleGrid.kt 15
 people/PeopleSettings.kt 6

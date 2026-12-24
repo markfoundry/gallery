@@ -169,7 +169,6 @@ object Route {
 data class StubScreen(val title: String, val icon: ImageVector)
 
 val stubScreens: Map<String, StubScreen> = mapOf(
-    Route.SETTINGS_PAGE to StubScreen("Settings", Icons.Outlined.Settings),
     Route.EDITOR to StubScreen("Editor", Icons.Outlined.Edit),
     Route.MEMORIES to StubScreen("Memories", Icons.Outlined.AutoAwesome),
     Route.MEMORY to StubScreen("Memory", Icons.Outlined.AutoAwesome),
@@ -363,7 +362,15 @@ private fun Routes(
                     )
                 }
                 screen(Route.SEARCH) { SearchTab(vm, settings, actions, open, onOpenRoute = { nav.navigate(it) }) }
-                screen(Route.SETTINGS) { SettingsScreen(settings, onSettings, vm, onBack = { nav.popBackStack() }) }
+                screen(Route.SETTINGS) { SettingsScreen(settings, onSettings, vm, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) }
+                screen(Route.SETTINGS_PAGE, listOf(navArgument("page") { type = NavType.StringType })) { entry ->
+                    SettingsScreen(
+                        settings, onSettings, vm,
+                        onBack = { nav.popBackStack() },
+                        startPage = entry.arguments?.getString("page"),
+                        onOpenRoute = { nav.navigate(it) },
+                    )
+                }
                 screen(Route.ALBUM, listOf(navArgument("key") { type = NavType.StringType })) { entry ->
                     val key = entry.arguments?.getString("key").orEmpty()
                     AlbumDetailScreen(vm, settings, actions, key, open, onBack = { nav.popBackStack() })
