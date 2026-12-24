@@ -85,7 +85,11 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                     _trashed.value = emptyList()
                     return@launch
                 }
-                val (live, bin) = withContext(Dispatchers.IO) { MediaSource.load(app) to MediaSource.load(app, trashed = true) }
+                val (liveRead, binRead) = withContext(Dispatchers.IO) { MediaSource.read(app) to MediaSource.read(app, trashed = true) }
+                // A failed read (the media provider restarting) keeps the lists on screen instead of blanking the grid.
+                if (liveRead !is MediaRead.Items || binRead !is MediaRead.Items) return@launch
+                val live = liveRead.items
+                val bin = binRead.items
                 _items.value = live
                 _trashed.value = bin
                 // The viewer may be showing something that just disappeared (deleted elsewhere).
