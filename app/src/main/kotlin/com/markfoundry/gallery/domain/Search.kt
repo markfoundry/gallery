@@ -386,3 +386,33 @@ object Search {
         }
     }
 }
+
+/** The filter chips under the search bar. Photos and videos exclude each other; the rest combine. */
+data class SearchFilters(
+    val kinds: Set<MediaKind> = emptySet(),
+    val date: DatePreset? = null,
+    /** An album key, or null for every folder. */
+    val folder: String? = null,
+) {
+    val active: Boolean get() = kinds.isNotEmpty() || date != null || folder != null
+
+    fun toggle(kind: MediaKind): SearchFilters {
+        if (kind in kinds) return copy(kinds = kinds - kind)
+        val other = when (kind) {
+            MediaKind.PHOTO -> MediaKind.VIDEO
+            MediaKind.VIDEO -> MediaKind.PHOTO
+            else -> null
+        }
+        return copy(kinds = kinds - setOfNotNull(other) + kind)
+    }
+
+    /** Picking the selected date again clears it. */
+    fun toggle(preset: DatePreset): SearchFilters = copy(date = if (date == preset) null else preset)
+
+    /** [folderName] gives the label for the folder term. */
+    fun terms(folderName: (String) -> String = { it }): List<Term> = buildList {
+        MediaKind.entries.filter { it in kinds }.forEach { add(Term.Kind(it)) }
+        date?.let { add(Term.Range(it)) }
+        folder?.let { add(Term.Folder(it, folderName(it))) }
+    }
+}
