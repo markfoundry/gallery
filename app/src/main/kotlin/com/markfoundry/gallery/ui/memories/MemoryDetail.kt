@@ -63,6 +63,7 @@ import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.ui.albums.BarOrSelection
+import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.albums.ScrolledSurface
 import com.markfoundry.gallery.ui.albums.SelectionActionsHost
 import com.markfoundry.gallery.ui.albums.appear
@@ -135,9 +136,12 @@ internal fun MemoryDetailScreen(
                         navigationIcon = { ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack)) },
                         actions = {
                             if (memory != null) {
+                                // albums3's picker, from the shell (null in previews: the entry is left out).
+                                val albums = LocalAlbumHub.current
                                 DetailMenu(
                                     onChangeCover = { picking = true },
                                     onHide = { onHide(memory) },
+                                    onAddAll = albums?.let { hub -> { hub.addToAlbum(items) } },
                                 )
                             }
                         },
@@ -284,9 +288,9 @@ private fun HeroPlaceholder(modifier: Modifier = Modifier) {
     }
 }
 
-/** More: Change cover, Hide this memory, Add all to album... (disabled: adding to albums comes in a later step). */
+/** More: Change cover, Hide this memory, Add all to album... (design 5.37). */
 @Composable
-private fun DetailMenu(onChangeCover: () -> Unit, onHide: () -> Unit) {
+private fun DetailMenu(onChangeCover: () -> Unit, onHide: () -> Unit, onAddAll: (() -> Unit)?) {
     var open by remember { mutableStateOf(false) }
     Box {
         ToolbarIconButton(ToolbarAction("More options", Icons.Outlined.MoreVert, { open = true }))
@@ -307,12 +311,16 @@ private fun DetailMenu(onChangeCover: () -> Unit, onHide: () -> Unit) {
                     onHide()
                 },
             )
-            DropdownMenuItem(
-                text = { Text("Add all to album...") },
-                leadingIcon = { Icon(Icons.Outlined.LibraryAdd, contentDescription = null) },
-                enabled = false,
-                onClick = {},
-            )
+            if (onAddAll != null) {
+                DropdownMenuItem(
+                    text = { Text("Add all to album...") },
+                    leadingIcon = { Icon(Icons.Outlined.LibraryAdd, contentDescription = null) },
+                    onClick = {
+                        open = false
+                        onAddAll()
+                    },
+                )
+            }
         }
     }
 }

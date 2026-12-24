@@ -141,7 +141,7 @@ internal fun bottomScrim(colors: ViewerColors) = Brush.verticalGradient(listOf(c
 @Immutable
 private data class TitleLines(val title: String, val subtitle: String, val page: Int, val itemId: Long)
 
-/** A menu entry of the top bar's More menu. Disabled entries are shown, named, for actions that come in a later step. */
+/** A menu entry of the top bar's More menu; [enabled] false greys it out (an action this item cannot take). */
 @Immutable
 internal data class MenuEntry(val label: String, val icon: ImageVector, val enabled: Boolean = true, val onClick: () -> Unit)
 
