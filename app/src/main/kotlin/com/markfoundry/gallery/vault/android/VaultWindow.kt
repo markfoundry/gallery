@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.vault.android
 
 import android.app.Activity
+import android.content.Context
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
@@ -57,6 +58,10 @@ fun VaultLifecycleEffect(vault: Vault) {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
 }
+
+/** A strong fingerprint or face is enrolled and usable now (setup shows its fingerprint switch only then). */
+fun strongBiometricReady(context: Context): Boolean =
+    context.getSystemService(BiometricManager::class.java)?.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
 
 sealed interface BiometricOutcome {
     /** Pass [cipher] to the vault (unlockWithBiometric or enableBiometric). */

@@ -38,9 +38,10 @@ class VaultController(
 
         data class FileImported(val result: FileImportResult) : Task
 
-        data class MovingOut(val done: Int, val total: Int) : Task
+        /** [keepInVault]: "Export a copy" (the items stay in the vault) rather than "Move out". */
+        data class MovingOut(val done: Int, val total: Int, val keepInVault: Boolean = false) : Task
 
-        data class MovedOut(val result: MoveOutResult) : Task
+        data class MovedOut(val result: MoveOutResult, val keepInVault: Boolean = false) : Task
     }
 
     val state: StateFlow<VaultState> get() = vault.state
@@ -66,6 +67,8 @@ class VaultController(
         withContext(io) { vault.changePin(currentPin, pin, confirm) }
 
     suspend fun newRecoveryCode(currentPin: String): Vault.PinGated<RecoveryCode> = withContext(io) { vault.newRecoveryCode(currentPin) }
+
+    suspend fun confirmPin(currentPin: String): Vault.PinGated<Unit> = withContext(io) { vault.confirmPin(currentPin) }
 
     suspend fun deleteVault(currentPin: String): Vault.PinGated<Unit> = withContext(io) {
         stop()
@@ -107,12 +110,20 @@ class VaultController(
     }
 
     /** "Move out of Vault" for [items]: verified copies go back to the library, then leave the vault. */
-    fun moveOut(items: List<VaultItem>, writer: LibraryWriter) = launchTask {
+    fun moveOut(items: List<VaultItem>, writer: LibraryWriter) = writeOut(items, writer, keepInVault = false)
+
+    /** "Export a copy": verified plain copies of [items] go to the library; the vault keeps its own. */
+    fun copyOut(items: List<VaultItem>, writer: LibraryWriter) = writeOut(items, writer, keepInVault = true)
+
+    /** Deletes [items] for good (there is no Trash in the vault), off the main thread. */
+    suspend fun delete(items: List<VaultItem>) = withContext(io) { vault.store?.remove(items.map { it.uuid }) }
+
+    private fun writeOut(items: List<VaultItem>, writer: LibraryWriter, keepInVault: Boolean) = launchTask {
         val store = vault.store ?: return@launchTask
         var done = 0
-        _task.value = Task.MovingOut(0, items.size)
-        val counting = LibraryWriter { item -> writer.begin(item).also { _task.value = Task.MovingOut(done++, items.size) } }
-        _task.value = Task.MovedOut(moveOut(store, items, counting, stopRequested::get))
+        _task.value = Task.MovingOut(0, items.size, keepInVault)
+        val counting = LibraryWriter { item -> writer.begin(item).also { _task.value = Task.MovingOut(++done, items.size, keepInVault) } }
+        _task.value = Task.MovedOut(moveOut(store, items, counting, stopRequested::get, keepInVault), keepInVault)
     }
 
     /** Stop the running task at its next safe point (never mid-commit). */

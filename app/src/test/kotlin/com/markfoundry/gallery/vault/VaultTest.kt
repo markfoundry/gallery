@@ -6,6 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -148,6 +149,19 @@ class VaultTest {
         repeat(5) { v.newRecoveryCode("000001") }
         val denied = v.newRecoveryCode("135790") as Vault.PinGated.Denied
         assertTrue(denied.reason is UnlockResult.Wait)
+    }
+
+    @Test
+    fun confirmingTheCurrentPinChangesNothingAndCountsWrongTries() {
+        val (v, _) = env.created()
+        assertEquals(Vault.PinGated.Done(Unit), v.confirmPin("135790"))
+        assertTrue(v.store!!.isOpen)
+        repeat(5) { assertTrue(v.confirmPin("000001") is Vault.PinGated.Denied) }
+        assertTrue((v.confirmPin("135790") as Vault.PinGated.Denied).reason is UnlockResult.Wait)
+        env.clock.advance(AttemptThrottle.FIRST_WAIT_MS)
+        assertEquals(Vault.PinGated.Done(Unit), v.confirmPin("135790"))
+        v.lock()
+        assertThrows(VaultLockedException::class.java) { v.confirmPin("135790") }
     }
 
     @Test

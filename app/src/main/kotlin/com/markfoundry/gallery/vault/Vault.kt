@@ -295,6 +295,19 @@ class Vault(
         return PinChange.Changed
     }
 
+    /**
+     * Checks [currentPin] while open, so "Change PIN" and "Delete Vault" can refuse a wrong one before asking for
+     * anything else. Counted and throttled like every PIN try.
+     */
+    @Synchronized
+    fun confirmPin(currentPin: String): PinGated<Unit> {
+        requireOpen()
+        return when (val c = checkPin(currentPin)) {
+            is PinCheck.Good -> PinGated.Done(Unit)
+            is PinCheck.Bad -> PinGated.Denied(c.result)
+        }
+    }
+
     /** A cipher to show in the "Turn on fingerprint unlock" prompt, or null when no strong biometric is enrolled. */
     fun biometricEnrollCipher(): Cipher? {
         requireOpen()
