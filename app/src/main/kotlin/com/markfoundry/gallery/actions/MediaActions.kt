@@ -40,26 +40,16 @@ class MediaActions internal constructor(
 
     fun setFavorite(items: List<MediaItem>, favorite: Boolean) {
         if (items.isEmpty()) return
-        val uris = items.map { it.uri }
-        if (MediaManage.isGranted(context)) {
-            val v = ContentValues().apply { put(MediaStore.MediaColumns.IS_FAVORITE, if (favorite) 1 else 0) }
-            uris.forEach { runCatching { resolver.update(it, v, null, null) } }
-            changed()
-        } else {
-            launch(MediaStore.createFavoriteRequest(resolver, uris, favorite).intentSender)
-        }
+        val v = ContentValues().apply { put(MediaStore.MediaColumns.IS_FAVORITE, if (favorite) 1 else 0) }
+        val rest = directWrite(items, v)
+        if (rest.isEmpty()) changed() else launch(MediaStore.createFavoriteRequest(resolver, rest.map { it.uri }, favorite).intentSender)
     }
 
     /** Removes the files for good. Call only from the trash screen, after the user confirmed. */
     fun deletePermanently(items: List<MediaItem>) {
         if (items.isEmpty()) return
-        val uris = items.map { it.uri }
-        if (MediaManage.isGranted(context)) {
-            uris.forEach { runCatching { resolver.delete(it, null, null) } }
-            changed()
-        } else {
-            launch(MediaStore.createDeleteRequest(resolver, uris).intentSender)
-        }
+        val rest = if (MediaManage.isGranted(context)) items.filterNot { tryDelete(it) } else items
+        if (rest.isEmpty()) changed() else launch(MediaStore.createDeleteRequest(resolver, rest.map { it.uri }).intentSender)
     }
 
     /** Opens the system share sheet. With [stripLocation], JPEG copies without GPS are shared instead of the originals. */
@@ -91,14 +81,29 @@ class MediaActions internal constructor(
 
     private fun setTrashed(items: List<MediaItem>, trashed: Boolean) {
         if (items.isEmpty()) return
-        val uris = items.map { it.uri }
-        if (MediaManage.isGranted(context)) {
-            val v = ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, if (trashed) 1 else 0) }
-            uris.forEach { runCatching { resolver.update(it, v, null, null) } }
-            changed()
-        } else {
-            launch(MediaStore.createTrashRequest(resolver, uris, trashed).intentSender)
-        }
+        val v = ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, if (trashed) 1 else 0) }
+        val rest = directWrite(items, v)
+        if (rest.isEmpty()) changed() else launch(MediaStore.createTrashRequest(resolver, rest.map { it.uri }, trashed).intentSender)
+    }
+
+    /**
+     * With media management access, try to write straight away. Returns the items that still need the
+     * system dialog: all of them without access, and any the system refused even with access (files
+     * other apps own can still throw a SecurityException on some devices).
+     */
+    private fun directWrite(items: List<MediaItem>, values: ContentValues): List<MediaItem> =
+        if (!MediaManage.isGranted(context)) items else items.filterNot { tryUpdate(it, values) }
+
+    private fun tryUpdate(item: MediaItem, values: ContentValues): Boolean = try {
+        resolver.update(item.uri, values, null, null) > 0
+    } catch (_: SecurityException) { // includes RecoverableSecurityException
+        false
+    }
+
+    private fun tryDelete(item: MediaItem): Boolean = try {
+        resolver.delete(item.uri, null, null) > 0
+    } catch (_: SecurityException) {
+        false
     }
 
     /** A cache copy of the photo with every GPS tag removed. Null when the copy fails: the caller shares the original. */
