@@ -126,6 +126,7 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import java.time.ZoneId
 import kotlin.math.max
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -476,7 +477,7 @@ private fun ViewerContent(
                                 }
                             }
                         },
-                        onSheetDrag = { dyUp -> scope.launch { sheet.dragBy(dyUp) } },
+                        onSheetDrag = { dyUp -> scope.launch(start = CoroutineStart.UNDISPATCHED) { sheet.dragBy(dyUp) } },
                         onSheetEnd = { velocityUp -> sheet.release(velocityUp) },
                     )
                 },

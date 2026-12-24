@@ -466,27 +466,35 @@ private fun FileError(onRemoveMissing: (() -> Unit)?) {
 }
 
 /**
- * Places the photo for its pose: shrunk about its centre and moved with the finger while dragged down, or scaled and
- * lifted above the info sheet. Done in layout (not a graphics layer) so the shared element flies from where the photo
- * really is when the drag lets go.
+ * Places the photo for its pose: shrunk about its centre and moved with the finger while dragged down (done in
+ * layout, so the shared element flies from where the photo really is when the drag lets go), or scaled and lifted
+ * above the info sheet (done in a graphics layer: the sheet moves every frame, and a layout read here made the whole
+ * photo subtree re-measure on each of them, which is what made the swipe up laggy).
  */
-internal fun Modifier.pose(pose: PagePose, content: Size, dismissing: Boolean): Modifier = layout { measurable, constraints ->
-    val w = content.width.roundToInt().coerceAtLeast(1)
-    val h = content.height.roundToInt().coerceAtLeast(1)
-    val drag = if (dismissing) pose.drag.value else Offset.Zero
-    val sheet = pose.sheet.value
-    val fitScale = SheetMath.photoScale(sheet, pose.height.value, content.height, pose.sheetHalf.value, pose.topChrome.value)
-    val shift = SheetMath.photoShift(sheet, pose.height.value, pose.sheetHalf.value, pose.topChrome.value)
-    val s = DismissMath.scale(drag.y, pose.height.value) * fitScale
-    val sw = (w * s).roundToInt().coerceAtLeast(1)
-    val sh = (h * s).roundToInt().coerceAtLeast(1)
-    val placeable = measurable.measure(Constraints.fixed(sw, sh))
-    val lw = w.coerceAtMost(constraints.maxWidth)
-    val lh = h.coerceAtMost(constraints.maxHeight)
-    layout(lw, lh) {
-        placeable.place(((lw - sw) / 2f + drag.x).roundToInt(), ((lh - sh) / 2f + drag.y + shift).roundToInt())
+internal fun Modifier.pose(pose: PagePose, content: Size, dismissing: Boolean): Modifier = this
+    .layout { measurable, constraints ->
+        val w = content.width.roundToInt().coerceAtLeast(1)
+        val h = content.height.roundToInt().coerceAtLeast(1)
+        val drag = if (dismissing) pose.drag.value else Offset.Zero
+        val s = DismissMath.scale(drag.y, pose.height.value)
+        val sw = (w * s).roundToInt().coerceAtLeast(1)
+        val sh = (h * s).roundToInt().coerceAtLeast(1)
+        val placeable = measurable.measure(Constraints.fixed(sw, sh))
+        val lw = w.coerceAtMost(constraints.maxWidth)
+        val lh = h.coerceAtMost(constraints.maxHeight)
+        layout(lw, lh) {
+            placeable.place(((lw - sw) / 2f + drag.x).roundToInt(), ((lh - sh) / 2f + drag.y).roundToInt())
+        }
     }
-}
+    .graphicsLayer {
+        val sheet = pose.sheet.value
+        if (sheet > 0f) {
+            val fit = SheetMath.photoScale(sheet, pose.height.value, content.height, pose.sheetHalf.value, pose.topChrome.value)
+            scaleX = fit
+            scaleY = fit
+            translationY = SheetMath.photoShift(sheet, pose.height.value, pose.sheetHalf.value, pose.topChrome.value)
+        }
+    }
 
 /** The largest grid thumbnail of [item] already in the memory cache, if any (design 7.1: same bitmap, first frame). */
 private fun gridThumbKey(context: android.content.Context, item: MediaItem): MemoryCache.Key? {

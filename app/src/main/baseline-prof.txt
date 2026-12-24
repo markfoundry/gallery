@@ -1,0 +1,5 @@
+# Baseline profile (hand-written, wildcard): every class and method of the app is treated as startup/hot, so a fresh
+# install is compiled ahead of time instead of running interpreted (the first-run lag of a Compose app). A measured
+# profile from a macrobenchmark (design step 4) can replace this and shrink the compiled size.
+HSPLcom/markfoundry/gallery/**;->**(**)**
+Lcom/markfoundry/gallery/**;

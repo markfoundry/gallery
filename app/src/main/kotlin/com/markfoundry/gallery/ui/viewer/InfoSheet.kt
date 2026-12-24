@@ -91,6 +91,7 @@ import com.markfoundry.gallery.ui.theme.LocalThemeFlags
 import com.markfoundry.gallery.ui.theme.Spacing
 import java.time.ZoneId
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -193,7 +194,7 @@ internal fun InfoSheet(
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 // Finger up while the sheet can still grow: grow it before the content scrolls.
                 if (available.y < 0f && state.visible.value < state.anchors.full - 0.5f) {
-                    scope.launch { state.dragBy(-available.y) }
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { state.dragBy(-available.y) }
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
@@ -202,7 +203,7 @@ internal fun InfoSheet(
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 // Content at its top and the finger still going down: the sheet follows.
                 if (available.y > 0f && source == NestedScrollSource.UserInput) {
-                    scope.launch { state.dragBy(-available.y) }
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { state.dragBy(-available.y) }
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
@@ -215,7 +216,7 @@ internal fun InfoSheet(
             }
         }
     }
-    val drag = rememberDraggableState { delta -> scope.launch { state.dragBy(-delta) } }
+    val drag = rememberDraggableState { delta -> scope.launch(start = CoroutineStart.UNDISPATCHED) { state.dragBy(-delta) } }
     val amoled = LocalThemeFlags.current.amoled
 
     Surface(
