@@ -127,8 +127,13 @@ class PeopleEngine(
 
     fun face(faceId: Long): FaceRef? = read(null) { c -> c.face(faceId)?.let { FaceRef(it.id, it.photoId, it.box) } }
 
-    /** Every photo id that has at least one face in a visible person (for search and the info sheet later). */
+    /** The photos of a person (for Search: "photos of Asha"). */
     fun photosOfPerson(id: Long): Set<Long> = read(emptySet()) { it.photosOf(id) }
+
+    /** Visible people in one photo, for the info sheet. Hidden people and small unnamed groups are left out. */
+    fun peopleInPhoto(photoId: Long): List<PersonSummary> = read(emptyList()) { c ->
+        c.facesInPhoto(photoId).mapNotNull { it.personId }.distinct().filter(c::isVisible).mapNotNull(c::summary)
+    }
 
     // ---- User actions ----
 

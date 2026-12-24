@@ -32,6 +32,17 @@ class EngineTest {
     }
 
     @Test
+    fun theInfoSheetSeesOnlyVisiblePeopleInAPhoto() {
+        val h = EngineHarness()
+        val (a, r) = filled(h)
+        // Photo 1 has both people.
+        assertEquals(setOf(a, r), h.engine.peopleInPhoto(1).map { it.id }.toSet())
+        h.engine.setHidden(r, true)
+        assertEquals(listOf(a), h.engine.peopleInPhoto(1).map { it.id })
+        assertEquals(h.engine.person(a)!!.photoIds.toSet(), h.engine.photosOfPerson(a))
+    }
+
+    @Test
     fun readingWhileOffOpensNothing() {
         val h = EngineHarness(enabled = false)
         assertTrue(h.engine.people().isEmpty())
