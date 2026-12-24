@@ -192,36 +192,26 @@ class Vault(
     @Synchronized
     fun unlockWithPin(pin: String): UnlockResult {
         if (!hierarchy.exists()) return UnlockResult.NotSetUp
-        val gate = throttle.begin()
-        if (gate is AttemptThrottle.Gate.Wait) return UnlockResult.Wait(gate.remainingMs).also { refreshClosed() }
-        val count = (gate as AttemptThrottle.Gate.Open).failuresIncludingThis
-        return try {
-            val keys = hierarchy.openWithPin(pin)
-            throttle.succeeded()
-            open(keys, mustChangePin = false)
-            UnlockResult.Opened
-        } catch (_: WrongSecretException) {
-            val wipeAt = _config.value.wipeAfterFailures
-            if (wipeAt != null && count >= wipeAt) {
-                deleteVault()
-                return UnlockResult.Wiped
+        return when (val c = checkPin(pin)) {
+            is PinCheck.Good -> {
+                open(c.keys, mustChangePin = false)
+                UnlockResult.Opened
             }
-            refreshClosed()
-            UnlockResult.WrongPin((AttemptThrottle.FREE_TRIES - count).coerceAtLeast(0), AttemptThrottle.lockoutMs(count))
-        } catch (_: KeyUnavailableException) {
-            refreshClosed()
-            UnlockResult.PinUnavailable
+            is PinCheck.Bad -> c.result.also { refreshClosed() }
         }
     }
 
-    /** Opens with the recovery code; the UI must then ask for a new PIN ([VaultState.Open.mustChangePin]). */
+    /**
+     * Opens with the recovery code, also during a PIN lockout. The UI must then ask for a new PIN
+     * ([VaultState.Open.mustChangePin]); a successful open clears the wrong-PIN count.
+     */
     @Synchronized
     fun unlockWithRecoveryCode(text: String): UnlockResult {
         if (!hierarchy.exists()) return UnlockResult.NotSetUp
         val parsed = RecoveryCode.parse(text)
         if (parsed !is RecoveryCode.Parsed.Ok) return UnlockResult.BadCode(parsed)
-        val gate = throttle.begin()
-        if (gate is AttemptThrottle.Gate.Wait) return UnlockResult.Wait(gate.remainingMs).also { refreshClosed() }
+        // Not throttled and not counted toward wipe: 128 random bits cannot be guessed, and a PIN lockout
+        // must never close the way back in.
         return try {
             val keys = hierarchy.openWithRecovery(parsed.code)
             throttle.succeeded()
@@ -276,13 +266,30 @@ class Vault(
         data object Changed : PinChange
         data class Refused(val problem: PinRules.Problem) : PinChange
         data object Mismatch : PinChange
+
+        /** The current PIN was not accepted (WrongPin, Wait, PinUnavailable or Wiped). */
+        data class Denied(val reason: UnlockResult) : PinChange
     }
 
+    /** An action that needs the current PIN even while open: done, or why the PIN was refused. */
+    sealed interface PinGated<out T> {
+        data class Done<T>(val value: T) : PinGated<T>
+        data class Denied(val reason: UnlockResult) : PinGated<Nothing>
+    }
+
+    /**
+     * Sets a new PIN. Needs [currentPin], except right after a recovery-code unlock
+     * ([VaultState.Open.mustChangePin]), when the old PIN is the thing that was forgotten.
+     */
     @Synchronized
-    fun changePin(pin: String, confirm: String): PinChange {
+    fun changePin(currentPin: String?, pin: String, confirm: String): PinChange {
         val open = requireOpen()
         PinRules.check(pin)?.let { return PinChange.Refused(it) }
         if (pin != confirm) return PinChange.Mismatch
+        if (!open.mustChangePin) {
+            val c = checkPin(currentPin.orEmpty())
+            if (c is PinCheck.Bad) return PinChange.Denied(c.result)
+        }
         hierarchy.changePin(open.store.keys(), pin)
         _state.value = open.copy(mustChangePin = false)
         return PinChange.Changed
@@ -307,9 +314,18 @@ class Vault(
 
     val biometricOn: Boolean get() = hierarchy.biometricIv() != null
 
-    /** Replaces the recovery code and returns the new one, to show once. Older export files keep the old code. */
+    /**
+     * Replaces the recovery code and returns the new one, to show once. Needs the current PIN: whoever holds an
+     * unlocked phone must not be able to swap the owner's way back in. Older export files keep the old code.
+     */
     @Synchronized
-    fun newRecoveryCode(): RecoveryCode = hierarchy.rotateRecovery(requireOpen().store.keys())
+    fun newRecoveryCode(currentPin: String): PinGated<RecoveryCode> {
+        val open = requireOpen()
+        return when (val c = checkPin(currentPin)) {
+            is PinCheck.Good -> PinGated.Done(hierarchy.rotateRecovery(open.store.keys()))
+            is PinCheck.Bad -> PinGated.Denied(c.result)
+        }
+    }
 
     @Synchronized
     fun updateConfig(change: (VaultConfig) -> VaultConfig) {
@@ -318,9 +334,19 @@ class Vault(
         autoLock.lockAfterMs = next.lockAfterSec * 1000L
     }
 
+    /** "Delete Vault" in settings: needs the current PIN, then [wipe]s. */
+    @Synchronized
+    fun deleteVault(currentPin: String): PinGated<Unit> {
+        requireOpen()
+        return when (val c = checkPin(currentPin)) {
+            is PinCheck.Good -> PinGated.Done(wipe())
+            is PinCheck.Bad -> PinGated.Denied(c.result)
+        }
+    }
+
     /** Deletes the vault for good: key wrappers and keys first (so the files cannot be opened), then the files. */
     @Synchronized
-    fun deleteVault() {
+    internal fun wipe() {
         (_state.value as? VaultState.Open)?.store?.close()
         hierarchy.destroy()
         throttle.reset()
@@ -426,6 +452,31 @@ class Vault(
     fun releaseAutoLock() = autoLock.release()
 
     // ---- Internals ----
+
+    private sealed interface PinCheck {
+        class Good(val keys: VaultKeys) : PinCheck
+        class Bad(val result: UnlockResult) : PinCheck
+    }
+
+    /** The one place a PIN is checked: throttled, counted before the check, and subject to wipe-after-failures. */
+    private fun checkPin(pin: String): PinCheck {
+        val gate = throttle.begin()
+        if (gate is AttemptThrottle.Gate.Wait) return PinCheck.Bad(UnlockResult.Wait(gate.remainingMs))
+        val count = (gate as AttemptThrottle.Gate.Open).failuresIncludingThis
+        return try {
+            PinCheck.Good(hierarchy.openWithPin(pin)).also { throttle.succeeded() }
+        } catch (_: WrongSecretException) {
+            val wipeAt = _config.value.wipeAfterFailures
+            if (wipeAt != null && count >= wipeAt) {
+                wipe()
+                PinCheck.Bad(UnlockResult.Wiped)
+            } else {
+                PinCheck.Bad(UnlockResult.WrongPin((AttemptThrottle.FREE_TRIES - count).coerceAtLeast(0), AttemptThrottle.lockoutMs(count)))
+            }
+        } catch (_: KeyUnavailableException) {
+            PinCheck.Bad(UnlockResult.PinUnavailable)
+        }
+    }
 
     private fun open(keys: VaultKeys, mustChangePin: Boolean) {
         val w = hierarchy.read()

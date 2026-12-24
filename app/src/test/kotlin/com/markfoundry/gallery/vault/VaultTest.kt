@@ -101,12 +101,53 @@ class VaultTest {
         assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(RecoveryCode.generate().text))
         assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text.lowercase()))
         assertTrue((v.state.value as VaultState.Open).mustChangePin)
-        assertEquals(Vault.PinChange.Refused(PinRules.Problem.TOO_SIMPLE), v.changePin("111111", "111111"))
-        assertEquals(Vault.PinChange.Changed, v.changePin("246813", "246813"))
+        assertEquals(Vault.PinChange.Refused(PinRules.Problem.TOO_SIMPLE), v.changePin(null, "111111", "111111"))
+        assertEquals(Vault.PinChange.Changed, v.changePin(null, "246813", "246813"))
         assertFalse((v.state.value as VaultState.Open).mustChangePin)
         v.lock()
         assertTrue(v.unlockWithPin("135790") is UnlockResult.WrongPin)
         assertEquals(UnlockResult.Opened, v.unlockWithPin("246813"))
+    }
+
+    @Test
+    fun aPinLockoutNeverBlocksTheRecoveryCode() {
+        val (v, code) = env.created()
+        v.lock()
+        v.wrong(5)
+        assertTrue(v.unlockWithPin("135790") is UnlockResult.Wait)
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text))
+        assertEquals(0L, v.waitMs()) // a recovery open clears the wrong-PIN count
+    }
+
+    @Test
+    fun wrongRecoveryCodesNeverCountTowardWipe() {
+        val (v, code) = env.created()
+        v.updateConfig { it.copy(wipeAfterFailures = 10) }
+        v.lock()
+        repeat(30) { assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(RecoveryCode.generate().text)) }
+        assertTrue(v.exists())
+        assertEquals(0, (v.state.value as VaultState.Locked).failures)
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text))
+    }
+
+    @Test
+    fun aNewRecoveryCodeOrPinNeedsTheCurrentPinWhileOpen() {
+        val (v, old) = env.created()
+        assertTrue(v.newRecoveryCode("000001") is Vault.PinGated.Denied)
+        assertTrue(v.changePin("000001", "246813", "246813") is Vault.PinChange.Denied)
+        assertTrue(v.changePin(null, "246813", "246813") is Vault.PinChange.Denied)
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(old.text)) // the old code still works
+        assertEquals(UnlockResult.Opened, v.also { it.lock() }.unlockWithPin("135790")) // and the old PIN
+        assertEquals(Vault.PinChange.Changed, v.changePin("135790", "246813", "246813"))
+    }
+
+    @Test
+    fun wrongCurrentPinsInSettingsAreThrottledLikeUnlock() {
+        val (v, _) = env.created()
+        repeat(5) { v.newRecoveryCode("000001") }
+        val denied = v.newRecoveryCode("135790") as Vault.PinGated.Denied
+        assertTrue(denied.reason is UnlockResult.Wait)
     }
 
     @Test
@@ -124,7 +165,7 @@ class VaultTest {
         env.device.lose()
         assertEquals(UnlockResult.PinUnavailable, v.unlockWithPin("135790"))
         assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text))
-        v.changePin("246813", "246813")
+        v.changePin(null, "246813", "246813")
         v.lock()
         assertEquals(UnlockResult.Opened, v.unlockWithPin("246813"))
     }
@@ -162,7 +203,9 @@ class VaultTest {
     @Test
     fun deleteVaultRemovesKeysFirstAndThenEveryFile() {
         val (v, code) = env.created()
-        v.deleteVault()
+        assertTrue(v.deleteVault("000001") is Vault.PinGated.Denied)
+        assertTrue(v.exists())
+        assertEquals(Vault.PinGated.Done(Unit), v.deleteVault("135790"))
         assertEquals(VaultState.NotSetUp, v.state.value)
         assertTrue(v.dir.list()!!.isEmpty())
         assertEquals(UnlockResult.NotSetUp, v.unlockWithPin("135790"))
@@ -196,7 +239,7 @@ class VaultTest {
     @Test
     fun aNewRecoveryCodeReplacesTheOldOne() {
         val (v, old) = env.created()
-        val fresh = v.newRecoveryCode()
+        val fresh = (v.newRecoveryCode("135790") as Vault.PinGated.Done).value
         v.lock()
         assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(old.text))
         assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(fresh.text))

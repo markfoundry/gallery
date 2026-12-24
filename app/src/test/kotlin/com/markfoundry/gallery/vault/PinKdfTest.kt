@@ -89,5 +89,8 @@ class PinKdfTest {
         assertTrue(PassphraseRules.isAcceptable("correct horse battery".toCharArray()))
         assertTrue(!PassphraseRules.isAcceptable("short".toCharArray()))
         assertTrue(!PassphraseRules.isAcceptable("aaaaaaaaaaaaaaaa".toCharArray()))
+        assertTrue(!PassphraseRules.isAcceptable("1234567890".toCharArray()))
+        assertTrue(!PassphraseRules.isAcceptable("123456789012345".toCharArray()))
+        assertTrue(!PassphraseRules.isAcceptable("abcabcabcabc".toCharArray()))
     }
 }

@@ -68,10 +68,13 @@ object PinRules {
     }
 }
 
-/** An export passphrase: the file leaves the phone, so there is no attempt limit to lean on. */
+/**
+ * An export passphrase: the file leaves the phone, so there is no attempt limit to lean on. At least 12
+ * characters, not only digits, at least 6 different characters. A floor, not a strength meter.
+ */
 object PassphraseRules {
-    const val MIN_LENGTH = 10
+    const val MIN_LENGTH = 12
 
     fun isAcceptable(passphrase: CharArray): Boolean =
-        passphrase.size >= MIN_LENGTH && passphrase.toSet().size >= 4
+        passphrase.size >= MIN_LENGTH && !passphrase.all(Char::isDigit) && passphrase.toSet().size >= 6
 }
