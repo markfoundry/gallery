@@ -73,6 +73,8 @@ import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.CleanupEngine
+import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.domain.CollectionKind
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.NavBarStyle
@@ -82,6 +84,7 @@ import com.markfoundry.gallery.ui.albums.AlbumsTab
 import com.markfoundry.gallery.ui.albums.CollectionScreen
 import com.markfoundry.gallery.ui.albums.HiddenAlbumsScreen
 import com.markfoundry.gallery.ui.cleanup.CleanupScreen
+import com.markfoundry.gallery.ui.albums.LibraryToolStatus
 import com.markfoundry.gallery.ui.components.BarHost
 import com.markfoundry.gallery.ui.components.DockedNavBar
 import com.markfoundry.gallery.ui.components.EmptyState
@@ -180,7 +183,6 @@ val stubScreens: Map<String, StubScreen> = mapOf(
     Route.PERSON_REVIEW to StubScreen("Review faces", Icons.Outlined.Face),
     Route.VAULT_IMPORT to StubScreen("Add to the Vault", Icons.Outlined.Lock),
     Route.VAULT_EXPORT to StubScreen("Export the Vault", Icons.Outlined.Lock),
-    Route.CLEANUP_KIND to StubScreen("Cleanup", Icons.Outlined.CleaningServices),
     Route.ONBOARDING to StubScreen("Welcome", Icons.Outlined.PhotoLibrary),
 )
 
@@ -195,7 +197,7 @@ private val navItems = listOf(
  * floating bar. Every other non-full-screen route is padded by the shell. A builder adds its route here when its
  * screen applies the clearance.
  */
-private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS)
+private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND)
 
 /**
  * The shell (design 4): three tabs in the floating bar (or a rail on wide windows), Settings behind the gear, the
@@ -365,8 +367,11 @@ private fun Routes(
             ) {
                 screen(Route.PHOTOS) { PhotosTab(vm, settings, actions, open, onSettings, topContent = photosTopContent) }
                 screen(Route.ALBUMS) {
+                    val context = LocalContext.current
+                    val cleanup by remember(context) { CleanupEngine.get(context).state }.collectAsStateWithLifecycle()
                     AlbumsTab(
                         vm, settings,
+                        toolStatus = LibraryToolStatus(cleanup = cleanup.toolStatus()),
                         onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
                         onOpenCollection = { nav.navigate("collection/${it.name}") },
                         onOpenRoute = { nav.navigate(it) },
@@ -418,7 +423,13 @@ private fun Routes(
                         EmptyState(Icons.Outlined.Edit, "Photo not found", body = "It may have been moved or deleted.")
                     }
                 }
-                screen(Route.CLEANUP) { CleanupScreen(vm, actions, onBack = { nav.popBackStack() }) }
+                screen(Route.CLEANUP) { CleanupScreen(vm, actions, onBack = { nav.popBackStack() }, settings = settings, onOpen = open) }
+                screen(Route.CLEANUP_KIND, listOf(navArgument("kind") { type = NavType.StringType })) { entry ->
+                    CleanupScreen(
+                        vm, actions, onBack = { nav.popBackStack() }, settings = settings,
+                        startKind = CleanupKind.fromRoute(entry.arguments?.getString("kind")), onOpen = open,
+                    )
+                }
                 for (route in listOf(Route.PEOPLE, Route.PEOPLE_CONSENT)) {
                     screen(route) { PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }) }
                 }
