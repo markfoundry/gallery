@@ -701,7 +701,7 @@ private fun ViewerContent(
             listOfNotNull(
                 ToolbarAction("Share", Icons.Outlined.Share, { actions.share(listOf(item), settings.stripLocationOnShare) }),
                 ToolbarAction(
-                    if (item.favorite) "Remove from favourites" else "Add to favourites",
+                    if (item.favorite) "Remove from Favorites" else "Add to Favorites",
                     if (item.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     { actions.setFavorite(listOf(item), !item.favorite) },
                     signal = item.favorite,

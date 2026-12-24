@@ -286,12 +286,12 @@ object SettingsRegistry {
         { it.showVideoBadge }, { s, v -> s.copy(showVideoBadge = v) },
     )
     val favoriteBadge = ToggleSetting(
-        "showFavoriteBadge", "Favourite badge", "A heart on your favourites", Page.LOOK, false,
+        "showFavoriteBadge", "Favorite badge", "A heart on your favorites", Page.LOOK, false,
         listOf("favorite", "favourite", "heart", "badge", "overlay"),
         { it.showFavoriteBadge }, { s, v -> s.copy(showFavoriteBadge = v) },
     )
     val badgeStyle = ChoiceSetting(
-        "badgeStyle", "Badge style", "Video and favourite marks on a dark pill, or plain", Page.LOOK, false,
+        "badgeStyle", "Badge style", "Video and favorite marks on a dark pill, or plain", Page.LOOK, false,
         listOf("badge", "pill", "plain", "overlay", "icon"),
         listOf(Option(BadgeStyle.PILL, "Pill"), Option(BadgeStyle.PLAIN, "Plain")),
         { it.badgeStyle }, { s, v -> s.copy(badgeStyle = v) },
