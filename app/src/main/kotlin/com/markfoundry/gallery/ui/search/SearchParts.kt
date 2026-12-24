@@ -77,7 +77,11 @@ import com.markfoundry.gallery.domain.Term
 import com.markfoundry.gallery.ui.albums.CoverImage
 import com.markfoundry.gallery.ui.albums.SectionTitle
 import com.markfoundry.gallery.ui.albums.SheetRow
+import com.markfoundry.gallery.ui.albums.bleedHorizontally
 import com.markfoundry.gallery.ui.albums.rememberFullSheetState
+import java.time.Month
+import java.time.format.TextStyle
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 internal val ChipKinds = listOf(MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.FAVORITE, MediaKind.SCREENSHOT)
@@ -206,65 +210,80 @@ internal fun Suggestions(
     onFolder: (String) -> Unit,
     onClearRecent: () -> Unit,
 ) {
-    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         if (recent.isNotEmpty()) {
-            item(key = "recent-title") {
-                SectionTitle("Recent") { TextButton(onClick = onClearRecent) { Text("Clear") } }
-            }
             item(key = "recent") {
+                Section("Recent", trailing = { TextButton(onClick = onClearRecent) { Text("Clear") } }) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (q in recent) {
+                            AssistChip(
+                                onClick = { onQuery(q) },
+                                label = { Text(q, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = { Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
+                                shape = CircleShape,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (folders.isNotEmpty()) {
+            item(key = "folders") {
+                Section("Folders") {
+                    LazyRow(
+                        modifier = Modifier.bleedHorizontally(16.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(folders, key = { it.key }) { album -> FolderSuggestion(album) { onFolder(album.key) } }
+                    }
+                }
+            }
+        }
+        if (years.isNotEmpty()) {
+            item(key = "years") {
+                Section("Years") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((year, count) in years) CountChip(year.toString(), count) { onQuery(year.toString()) }
+                    }
+                }
+            }
+        }
+        if (months.isNotEmpty()) {
+            item(key = "months") {
+                Section("Months") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((year, month, count) in months) {
+                            val name = Month.of(month).getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+                            CountChip("$name $year", count) { onQuery("${name.lowercase(Locale.ROOT)} $year") }
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "try") {
+            Section("Try") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (q in recent) {
+                    val year = years.firstOrNull()?.first
+                    for (q in listOfNotNull("videos", "last month", "large", "screenshots this year", year?.let { "favorites $it" })) {
                         AssistChip(
                             onClick = { onQuery(q) },
-                            label = { Text(q, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingIcon = { Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
+                            label = { Text(q) },
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
                             shape = CircleShape,
                         )
                     }
                 }
             }
         }
-        if (folders.isNotEmpty()) {
-            item(key = "folders-title") { SectionTitle("Folders") }
-            item(key = "folders") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(folders, key = { it.key }) { album -> FolderSuggestion(album) { onFolder(album.key) } }
-                }
-            }
-        }
-        if (years.isNotEmpty()) {
-            item(key = "years-title") { SectionTitle("Years") }
-            item(key = "years") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((year, count) in years) CountChip(year.toString(), count) { onQuery(year.toString()) }
-                }
-            }
-        }
-        if (months.isNotEmpty()) {
-            item(key = "months-title") { SectionTitle("Months") }
-            item(key = "months") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((year, month, count) in months) {
-                        val name = java.time.Month.of(month).getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH)
-                        CountChip("$name $year", count) { onQuery("${name.lowercase()} $year") }
-                    }
-                }
-            }
-        }
-        item(key = "try-title") { SectionTitle("Try") }
-        item(key = "try") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val year = years.firstOrNull()?.first
-                for (q in listOfNotNull("videos", "last month", "large", "screenshots this year", year?.let { "favorites $it" })) {
-                    AssistChip(
-                        onClick = { onQuery(q) },
-                        label = { Text(q) },
-                        leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
-                        shape = CircleShape,
-                    )
-                }
-            }
-        }
+    }
+}
+
+@Composable
+private fun Section(title: String, trailing: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
+    Column {
+        SectionTitle(title, trailing = trailing)
+        content()
     }
 }
 

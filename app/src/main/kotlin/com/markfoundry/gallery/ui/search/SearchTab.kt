@@ -276,6 +276,7 @@ private fun Results(
                             selected = order == option,
                             onClick = { onOrder(option) },
                             shape = SegmentedButtonDefaults.itemShape(i, SearchOrder.entries.size),
+                            icon = {},
                             label = { Text(option.label, maxLines = 1) },
                         )
                     }

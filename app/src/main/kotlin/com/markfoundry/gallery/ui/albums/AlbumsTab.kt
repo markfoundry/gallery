@@ -72,7 +72,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -217,11 +216,7 @@ fun CollectionKind.icon(): ImageVector = when (this) {
 @Composable
 private fun CollectionsRow(summaries: List<CollectionSummary>, bleed: Dp, onOpen: (CollectionKind) -> Unit) {
     LazyRow(
-        modifier = Modifier.layout { measurable, constraints ->
-            val extra = bleed.roundToPx() * 2
-            val placeable = measurable.measure(constraints.copy(minWidth = constraints.maxWidth + extra, maxWidth = constraints.maxWidth + extra))
-            layout(constraints.maxWidth, placeable.height) { placeable.place(-extra / 2, 0) }
-        },
+        modifier = Modifier.bleedHorizontally(bleed),
         contentPadding = PaddingValues(horizontal = bleed),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

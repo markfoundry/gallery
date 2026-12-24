@@ -171,7 +171,7 @@ internal fun TrashScreen(
     confirmDelete?.let { items ->
         ConfirmDialog(
             title = if (items.size == 1) "Delete forever?" else "Delete ${items.size} items forever?",
-            body = "They will be removed from this phone. This can't be undone.",
+            body = (if (items.size == 1) "It" else "They") + " will be removed from this phone. This can't be undone.",
             confirm = "Delete forever",
             onConfirm = { actions.deletePermanently(items) },
             onDismiss = { confirmDelete = null },
@@ -366,18 +366,19 @@ private fun TrashTile(
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
+        // Icon only: the bottom edge belongs to the days-left label.
         if (item.isVideo && settings.showVideoBadge) {
-            Row(
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(4.dp)
-                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(50))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
-                Text(duration(item.durationMs), color = Color.White, style = MaterialTheme.typography.labelSmall)
-            }
+            Icon(
+                Icons.Filled.PlayArrow,
+                contentDescription = "Video",
+                tint = Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(20.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+                    .padding(3.dp),
+            )
         }
         if (selecting) {
             Icon(
@@ -392,10 +393,4 @@ private fun TrashTile(
             )
         }
     }
-}
-
-private fun duration(ms: Long): String {
-    val total = (ms / 1000).coerceAtLeast(0)
-    val h = total / 3600
-    return if (h > 0) "%d:%02d:%02d".format(h, total % 3600 / 60, total % 60) else "%d:%02d".format(total / 60, total % 60)
 }
