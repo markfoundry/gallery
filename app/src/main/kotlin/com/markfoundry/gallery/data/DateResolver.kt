@@ -3,15 +3,53 @@ package com.markfoundry.gallery.data
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 
 data class ResolvedDate(val millis: Long, val source: DateSource)
 
 /**
- * MediaStore leaves DATE_TAKEN empty for many files (screenshots, downloads, chat apps).
- * Order: DATE_TAKEN, a date in the file name, DATE_MODIFIED, DATE_ADDED. Dates before 1990 or
- * more than a day in the future are ignored.
+ * A date found in a file name, kept as the name says it: a wall-clock time with no zone yet ([local]: [ms] is that
+ * wall clock read as UTC), or an instant (a 13-digit epoch name). The library index stores it, so a later time zone
+ * gives the same answer as reading the name again.
+ */
+data class NameDate(val ms: Long, val local: Boolean) {
+    fun at(zone: ZoneId): Long = if (local) DateResolver.wallClockAt(ms, zone) else ms
+}
+
+/** Whether a photo's EXIF DateTimeOriginal was read: not yet, read with no usable date, or found. */
+enum class ExifState { UNCHECKED, NONE, FOUND }
+
+/**
+ * A photo's EXIF DateTimeOriginal: the camera's wall clock ([localMs], read as UTC) and, when the file says, its offset
+ * from UTC (OffsetTimeOriginal). Without an offset the time is read in the phone's zone, as file-name dates are.
+ */
+data class ExifDate(val state: ExifState, val localMs: Long = 0, val offsetMinutes: Int? = null) {
+    fun at(zone: ZoneId): Long? = when {
+        state != ExifState.FOUND -> null
+        offsetMinutes != null -> localMs - offsetMinutes * 60_000L
+        else -> DateResolver.wallClockAt(localMs, zone)
+    }
+
+    companion object {
+        val UNCHECKED = ExifDate(ExifState.UNCHECKED)
+        val NONE = ExifDate(ExifState.NONE)
+    }
+}
+
+/**
+ * MediaStore leaves DATE_TAKEN empty for many files (screenshots, downloads, chat apps, and photos copied from another
+ * device without an offset in their EXIF: MediaStore then cannot place the camera's wall clock in time).
+ * Order: DATE_TAKEN, a date in the file name, EXIF DateTimeOriginal (read later by the library index, only for files
+ * with neither: see [LibraryIndex]), DATE_MODIFIED, DATE_ADDED. Dates before 1990 or more than a day in the future are
+ * ignored. A date from EXIF counts as [DateSource.TAKEN]: it is the camera's own capture time.
  */
 object DateResolver {
+    /**
+     * Bump when the file-name rules below change: the library index stores parsed name dates and rebuilds when this
+     * differs from the version it was built with.
+     */
+    const val NAME_RULES_VERSION = 1
+
     private const val MIN_MS = 631_152_000_000L // 1990-01-01
     private const val DAY_MS = 86_400_000L
 
@@ -34,22 +72,38 @@ object DateResolver {
         addedSec: Long,
         nowMs: Long = System.currentTimeMillis(),
         zone: ZoneId = ZoneId.systemDefault(),
+    ): ResolvedDate = resolve(takenMs, nameDate(name), null, modifiedSec, addedSec, nowMs, zone)
+
+    /** As [resolve], from a name already parsed with [nameDate] and, when read, the photo's EXIF date. */
+    fun resolve(
+        takenMs: Long,
+        name: NameDate?,
+        exif: ExifDate?,
+        modifiedSec: Long,
+        addedSec: Long,
+        nowMs: Long,
+        zone: ZoneId,
     ): ResolvedDate {
-        fun ok(ms: Long) = ms in MIN_MS..(nowMs + DAY_MS)
-        if (ok(takenMs)) return ResolvedDate(takenMs, DateSource.TAKEN)
-        fromName(name, zone)?.takeIf { ok(it) }?.let { return ResolvedDate(it, DateSource.FILENAME) }
-        (modifiedSec * 1000).takeIf { ok(it) }?.let { return ResolvedDate(it, DateSource.MODIFIED) }
-        (addedSec * 1000).takeIf { ok(it) }?.let { return ResolvedDate(it, DateSource.ADDED) }
+        if (usable(takenMs, nowMs)) return ResolvedDate(takenMs, DateSource.TAKEN)
+        name?.at(zone)?.takeIf { usable(it, nowMs) }?.let { return ResolvedDate(it, DateSource.FILENAME) }
+        exif?.at(zone)?.takeIf { usable(it, nowMs) }?.let { return ResolvedDate(it, DateSource.TAKEN) }
+        (modifiedSec * 1000).takeIf { usable(it, nowMs) }?.let { return ResolvedDate(it, DateSource.MODIFIED) }
+        (addedSec * 1000).takeIf { usable(it, nowMs) }?.let { return ResolvedDate(it, DateSource.ADDED) }
         return ResolvedDate(0, DateSource.UNKNOWN)
     }
 
-    fun fromName(name: String, zone: ZoneId): Long? {
+    /** A capture time worth showing: from 1990 to a day from now. */
+    fun usable(ms: Long, nowMs: Long): Boolean = ms in MIN_MS..(nowMs + DAY_MS)
+
+    fun fromName(name: String, zone: ZoneId): Long? = nameDate(name)?.at(zone)
+
+    /** The date in [name], before any time zone is applied (the first rule that matches decides, as in [fromName]). */
+    fun nameDate(name: String): NameDate? {
         for (re in listOf(compact, dashed)) {
             val m = re.find(name) ?: continue
             val (y, mo, d, h, mi, s) = m.destructured
             return try {
-                LocalDateTime.of(y.toInt(), mo.toInt(), d.toInt(), h.toInt(), mi.toInt(), s.toInt())
-                    .atZone(zone).toInstant().toEpochMilli()
+                NameDate(LocalDateTime.of(y.toInt(), mo.toInt(), d.toInt(), h.toInt(), mi.toInt(), s.toInt()).wallClockMs(), local = true)
             } catch (_: Exception) {
                 null
             }
@@ -57,11 +111,19 @@ object DateResolver {
         dateOnly.find(name)?.let { m ->
             val (y, mo, d) = m.destructured
             return try {
-                LocalDate.of(y.toInt(), mo.toInt(), d.toInt()).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+                NameDate(LocalDate.of(y.toInt(), mo.toInt(), d.toInt()).atTime(12, 0).wallClockMs(), local = true)
             } catch (_: Exception) {
                 null
             }
         }
-        return epochMs.find(name)?.value?.toLongOrNull()
+        return epochMs.find(name)?.value?.toLongOrNull()?.let { NameDate(it, local = false) }
     }
+
+    /** A wall-clock time kept as UTC milliseconds, placed in [zone]. */
+    fun wallClockAt(wallMs: Long, zone: ZoneId): Long {
+        val local = LocalDateTime.ofEpochSecond(Math.floorDiv(wallMs, 1000L), (Math.floorMod(wallMs, 1000L) * 1_000_000).toInt(), ZoneOffset.UTC)
+        return local.atZone(zone).toInstant().toEpochMilli()
+    }
+
+    internal fun LocalDateTime.wallClockMs(): Long = toInstant(ZoneOffset.UTC).toEpochMilli()
 }

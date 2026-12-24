@@ -162,7 +162,9 @@ internal fun rememberMemoryBook(vm: LibraryViewModel): MemoryBook? {
     val zone = remember(now) { ZoneId.systemDefault() }
     val day = remember(now, zone) { Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toEpochDay() }
     val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
-    LaunchedEffect(items, index) { items?.let(index::sync) }
+    // index3: the place index forgets photos that are gone, so it syncs only with a read checked against MediaStore.
+    val confirmed by vm.confirmedItems.collectAsStateWithLifecycle()
+    LaunchedEffect(confirmed, index) { confirmed?.let(index::sync) }
     val library = items
     val book by produceState(MemoriesHub.latest, library, albums.hidden, prefs, table, loaded, day, zone, locale) {
         if (library == null || !loaded) return@produceState

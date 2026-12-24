@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.data.Access
+import com.markfoundry.gallery.data.IndexStatus
 import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.settings.AppSettings
@@ -99,6 +100,8 @@ class SettingsActions(
     val restoreFile: () -> Unit,
     val resetAll: () -> Unit,
     val clearSearches: () -> Unit,
+    /** index3: asks to rebuild the library index (the screen confirms first). */
+    val rebuildIndex: () -> Unit = {},
 )
 
 /** Everything a page draws from: the values, the phone, the mode, the row to flash, and how to change things. */
@@ -118,6 +121,8 @@ class PageContext(
     val recentSearches: Int,
     /** A settings file being written or read, or just done (the Backup buttons show it). */
     val fileWork: FileWork? = null,
+    /** index3: the library index, for "Rebuild library index". */
+    val indexStatus: IndexStatus = IndexStatus(),
 ) {
     fun rowEnv(setting: Setting<*>) = RowEnv(setting.availability(settings, env), onChange, onReset, highlight == setting.key)
 }
@@ -221,6 +226,7 @@ private fun CardRow(card: CardEntry, shape: Shape, ctx: PageContext) {
         c.permissions -> PermissionRows(ctx, flash)
         c.onDevice -> OnDeviceRows(ctx, flash)
         c.clearRecentSearches -> ClearSearchesRow(ctx.recentSearches, shape, flash, ctx.actions.clearSearches)
+        c.rebuildIndex -> RebuildIndexRow(ctx.indexStatus, shape, flash, ctx.actions.rebuildIndex)
         c.backup -> BackupButtons(flash, ctx.fileWork, ctx.actions.saveFile, ctx.actions.restoreFile)
         c.resetAll -> ResetAllButton(flash, ctx.actions.resetAll)
         c.about -> AboutCard(ctx.facts, shape, flash)

@@ -85,7 +85,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class Content { LOADING, EMPTY, GRID }
+private enum class Content { LOADING, ERROR, EMPTY, GRID }
 
 /** A refresh slower than this shows the 2 dp progress line under the top bar (design 5.46). */
 private const val SLOW_SYNC_MS = 400L
@@ -115,6 +115,7 @@ fun PhotosTab(
     val all by vm.items.collectAsStateWithLifecycle()
     val access by vm.access.collectAsStateWithLifecycle()
     val syncing by vm.syncing.collectAsStateWithLifecycle()
+    val index by vm.indexStatus.collectAsStateWithLifecycle()
     // Sorted and grouped off the main thread, and kept while the tab is away (Timeline.kt, docs/PERFORMANCE.md).
     val shown = rememberTimeline(all.orEmpty(), settings)
     val selection = rememberSelectionState()
@@ -146,6 +147,25 @@ fun PhotosTab(
         } else {
             value = false
         }
+    }
+    // index3: a first build shows its first rows while it reads the rest; the line under the title counts them
+    // (design 5.4), only once the read takes longer than the slow-sync delay.
+    val firstBuild = index.reading != null && !index.rebuilding
+    val slowRead by produceState(false, firstBuild) {
+        if (firstBuild) {
+            delay(SLOW_SYNC_MS)
+            value = true
+        } else {
+            value = false
+        }
+    }
+    val gridTop: (@Composable () -> Unit)? = if (slowRead) {
+        {
+            ReadingLine(index.reading)
+            topContent?.invoke()
+        }
+    } else {
+        topContent
     }
 
     // Trashed or deleted items leave the selection even while the grid is not shown (empty state).
@@ -186,6 +206,7 @@ fun PhotosTab(
         )
     }
     val content = when {
+        all == null && index.failed -> Content.ERROR
         all == null -> Content.LOADING
         shown.isEmpty() -> Content.EMPTY
         else -> Content.GRID
@@ -244,7 +265,11 @@ fun PhotosTab(
         Box(Modifier.fillMaxSize()) {
             AnimatedContent(content, transitionSpec = { fadeIn(motion.effects()) togetherWith fadeOut(motion.effectsFast()) }, label = "photos") { c ->
                 when (c) {
-                    Content.LOADING -> PhotosLoading(Modifier.padding(top = padding.calculateTopPadding()))
+                    Content.LOADING -> PhotosLoading(Modifier.padding(top = padding.calculateTopPadding()), index.reading)
+                    Content.ERROR -> PhotosReadError(
+                        onRebuild = vm::rebuildIndex,
+                        modifier = Modifier.padding(top = padding.calculateTopPadding(), bottom = clearance),
+                    )
                     Content.EMPTY -> PhotosEmptyState(
                         onlyScreenshots = settings.hideScreenshots && !all.isNullOrEmpty(),
                         partialAccess = access == Access.PARTIAL,
@@ -260,7 +285,7 @@ fun PhotosTab(
                         state = grid,
                         contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = clearance),
                         onSettings = onSettings,
-                        topContent = topContent,
+                        topContent = gridTop,
                         tileActions = tileActions,
                         direction = direction,
                         startKey = order,

@@ -55,7 +55,8 @@ fun CleanupScreen(
     val engine = remember { CleanupEngine.get(context) }
     val state by engine.state.collectAsStateWithLifecycle()
     val ignored by engine.ignored.collectAsStateWithLifecycle()
-    val items by vm.items.collectAsStateWithLifecycle()
+    // index3: Cleanup forgets hashes of photos that are gone, so it waits for a read checked against MediaStore.
+    val items by vm.confirmedItems.collectAsStateWithLifecycle()
     LaunchedEffect(items) { items?.let { engine.start(it) } }
     val report = rememberLiveReport(state.report, items, ignored)
     var openName by rememberSaveable { mutableStateOf(startKind?.name) }

@@ -1,7 +1,6 @@
 package com.markfoundry.gallery.data
 
 import android.content.Context
-import android.provider.MediaStore
 
 /**
  * What the media store looked like when a load read it: the access level and, per volume, its version and
@@ -13,12 +12,11 @@ internal data class LibraryStamp(val access: Access, val volumes: List<String>) 
 
     companion object {
         /** Reads the stamp (a few provider calls: not on the main thread); null when the store will not say. */
-        fun read(context: Context, access: Access): LibraryStamp? = runCatching {
-            val volumes = MediaStore.getExternalVolumeNames(context).sorted().map { v ->
-                "$v:${MediaStore.getVersion(context, v)}:${MediaStore.getGeneration(context, v)}"
-            }
-            LibraryStamp(access, volumes)
-        }.getOrNull()
+        fun read(context: Context, access: Access): LibraryStamp? = MediaStoreProvider(context).volumes()?.let { of(access, it) }
+
+        /** The stamp of [volumes] as the library index read them before a sync. */
+        fun of(access: Access, volumes: List<VolumeStamp>): LibraryStamp =
+            LibraryStamp(access, volumes.sortedBy { it.name }.map { "${it.name}:${it.version}:${it.generation}" })
     }
 }
 

@@ -126,6 +126,76 @@ Checked and not a problem: Application and Activity init (nothing heavy; WorkMan
 the main thread); the place index EXIF scan (a `MIN_PRIORITY` thread); the Memories rebuild (`Dispatchers.Default`);
 the Coil memory cache (the placeholder key keeps the old bitmap during a column change, as designed).
 
+## Library index (index3, 25 Dec 2026)
+
+PLAN 2 and 4, review P1 #10. `data/LibraryIndex.kt` keeps every photo and video's MediaStore row in SQLite
+(`noBackupFilesDir/library-index.db`, `SqliteIndexStore`) and syncs it with MediaStore (`MediaStoreProvider`):
+
+- **Start.** `MainActivity.onCreate` starts reading the saved index on a background thread (`AppLibraryIndex.preload`).
+  It is shown at once (with full access, the same MediaStore version and volumes only), then a sync runs. The saved
+  copy is never `confirmed`: `LibraryViewModel.confirmedItems` stays null until a sync was checked against MediaStore
+  in this process, and Cleanup, People and the place index read that, not `items`.
+- **Sync.** One light pass reads every live id with its `generation_modified`; rows that are new or whose generation
+  moved are fetched by id (500 per query); ids that are gone are dropped. The volume stamp read before that pass is
+  kept. A full read replaces everything when the diff cannot be trusted: no saved index, partial access, another
+  MediaStore version or volume set, a generation that went back, a row the store says has not changed since the last
+  sync yet the index lacks, more rows to fetch than a full read costs, or a saved file that cannot be read (deleted and
+  rebuilt). Unchanged items keep their instances, so the whole-list compares of suspect 7 are mostly identity checks.
+- **First build.** The first 600 rows (newest files first) are shown before the rest is read; after 400 ms the line
+  under the title counts: "Reading 4,120 of 15,312" (design 5.4). It writes the file in one transaction.
+- **EXIF dates.** Photos with no DATE_TAKEN and no date in the name get their DateTimeOriginal read on a low-priority
+  thread, 25 at a time, at most 300 per pass with a 5 s pause, newest first; results (also "no date") are saved per row,
+  so a later start goes on where this one stopped. The grid regroups at most every 2 s while a pass runs.
+- **Trash.** Stays a plain MediaStore read on every sync (below: 15 to 37 ms, in parallel with the id pass, so it adds
+  no time), and is never taken from the saved copy: "Empty Trash" must not act on a stale list.
+- **Checks.** JVM tests drive the engine with a fake MediaStore (inserts, changes, deletes, trash and restore, pending
+  files, restarts, a version change, a damaged file, a generation going back, a missed row, failed reads and writes,
+  four threads syncing while the store changes, 2,000 random operations against a full read, and a 50k bound: the saved
+  index of 50,000 rows loads in about 5 ms and a sync with 150 changes takes about 7 ms on the host JVM; the test
+  allows 3 s and 1.5 s). Debug builds compare the index with a full read every minute (count, id checksum, content
+  checksum), log a difference as an error and take the full read.
+
+Verified on the emulator (API 35): a favourite, an unfavourite and a restore from Trash each move the row's
+`generation_modified`; a trashed row leaves the default query (the id pass sees it gone). Deletes were not checked: the
+id pass does not depend on them moving the generation.
+
+Library: 15,000 photos, 1,800 videos and the 24 sample items. Before = main `545be6e` (`.ibase`), after = `feat/index3`
+(`.ifix`), release builds side by side (a local `applicationIdSuffix` in the release build type, not committed),
+speed-compiled. `tools/perf/index_runs.py` plays the cold starts and reads
+`dumpsys meminfo`; "no saved index" = `pm clear` and the grants before the start. `tools/perf/sections.py` lists the
+app's sections in a trace with their start after bindApplication.
+
+| Flow | Metric | Before | After, saved index | After, no saved index |
+|---|---|---|---|---|
+| Cold start (5 interleaved rounds) | Fully drawn, median (range) | 529 ms (266 to 637) | 250 ms (228 to 315) | 253 ms (209 to 285), first 600 rows |
+| | Displayed (am start -W), median | 250 ms | 191 ms | 187 ms |
+| One traced start, ms after bindApplication | library read | 114 to 353 (MediaSource.load 239 ms, query 28 ms) | Index.load 53 to 83 (16,824 rows, 30 ms) | first 600 rows at 67 (query 24 ms) |
+| | grid published; reportFullyDrawn | 353; 443 | 95; 223 | 67; 176 |
+| | the rest | | sync 52 ms (id pass 45 ms) and Trash read 32 ms, in parallel | full read 198 ms, file write 88 ms, full list at 396 |
+| Memory 8 s after start (median of 5) | Java heap; native heap; total PSS | 39.5; 66.6; 149.1 MB | 18.8; 27.6; 89.9 MB | 19.6; 63.2; 128.9 MB |
+| Observer: two real changes mid-scroll (2 rounds each) | IO per reload | 134, 198, 238, 260 ms (full read) | 48, 61, 75, 116 ms (id pass 34 to 58, fetch of 1 row 6 to 13, write under 1) | |
+| | publish (IO thread) | 2 to 10 ms | 1 to 3 ms | |
+| | main-thread WORK total | 727, 598 ms | 697, 668 ms | |
+
+Reading the table: the saved index halves the time to the first grid and removes the full MediaStore read from every
+start and every reload. The memory columns are footprints, not live objects (no heap dump of a release build): most of
+the difference is native heap still held after a full MediaStore read (cursor windows), which a start from the saved
+index never does; a first build holds about as much as before. Main-thread WORK during the observer flow did not move:
+the frames are the scroll's, and the reload was already off the main thread after perf3. Index file: 3.6 MB for
+17,824 rows (read in Settings after the 1,000 EXIF photos below were added).
+
+EXIF step: 1,000 photos named `DSC01234.JPG` with a DateTimeOriginal from 2015 to 2019, no offset and a file time of
+now (`tools/perf/make_exif.py 1000`; `make_library.py --clean` removes them too). MediaStore left DATE_TAKEN empty
+for all 1,000 (it cannot place an offset-less EXIF time more than a day from the file time). Passes of 300 took 1.0 to
+1.2 s, about 3.5 ms a photo; the app was killed after one pass and the next start went on (400, then 100, then 0 left).
+Afterwards main still showed them under Today; the index build no longer did (the top of its grid was the newest
+synthetic day). At that rate the owner's 6,000 undated items take about 2 minutes of background passes; how many of
+them carry a DateTimeOriginal is unknown (screenshots and chat images usually do not, and many have a date in the name
+already).
+
+Not measured: the phone (S24) itself, a Macrobenchmark run (no `androidx.benchmark` in the cache), memory as live
+objects, a real SQLite corruption (the corrupt-file path is tested against the store interface only).
+
 ## Remaining suspects
 
 1. **Fast-scroller drag.** Each drag event jumps the grid with `requestScrollToItem`, so every frame composes a
@@ -161,8 +231,8 @@ the Coil memory cache (the placeholder key keeps the old bitmap during a column 
    library is therefore probably compared again with `equals` on the main thread, once per collector. That would
    explain why observer WORK totals did not drop even though the named sections left the main thread. A possible
    fix: collect into a state with `referentialEqualityPolicy`, or publish a wrapper whose `equals` is identity.
-8. **First load time.** Reading 16,800 rows takes about 250 ms on the IO thread after a 25 to 50 ms query. The first
-   screen could come from a first page before the full read.
-9. Whether a delete bumps the MediaStore generation is unverified (`get_generation` is not callable from the
-   shell). It matters little: the content observer stays registered while the process lives and always reloads,
-   and the stamp only decides whether a resume reloads.
+8. **First load time.** Done by the library index (above): a start reads the saved index (30 ms) and a first build
+   shows its first 600 rows before the full read.
+9. Whether a delete bumps the MediaStore generation is still unverified (`get_generation` is not callable from the
+   shell). It no longer matters for the index, whose id pass finds deletions by comparing ids; favourites, trash and
+   restore do move `generation_modified` (checked on API 35).
