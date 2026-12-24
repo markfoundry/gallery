@@ -207,10 +207,12 @@ class MediaActions internal constructor(
                 }
                 launch(pending.intentSender)
             }
-            // No dialog could open (the screen went): the answer that would have come is "nothing changed".
+            // No dialog could open (the screen went, or too many items for one request): nothing changed, and the
+            // user is told so instead of nothing happening.
             if (sent.isFailure) {
                 Log.w(TAG, "request: could not ask for ${kind.name} of ${items.size} items", sent.exceptionOrNull())
                 changed()
+                say(ActionText.couldNotAsk(kind))
             }
         }
 
@@ -228,13 +230,12 @@ class MediaActions internal constructor(
                 else -> null
             }
             val host = status()
-            if (host == null) {
-                Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-            } else if (undo != null && done.isNotEmpty()) {
-                host.message(text, ActionStatus.UNDO, undo)
-            } else {
-                host.message(text)
-            }
+            if (host != null && undo != null && done.isNotEmpty()) host.message(text, ActionStatus.UNDO, undo) else say(text)
+        }
+
+        /** One line in the shell's snackbar, or a toast when there is none. */
+        private fun say(text: String) {
+            status()?.message(text) ?: Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
         }
 
         override fun share(prepared: List<Prepared>) {

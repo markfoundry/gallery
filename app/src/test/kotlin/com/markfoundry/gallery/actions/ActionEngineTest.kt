@@ -144,6 +144,17 @@ class ActionEngineTest {
     }
 
     @Test
+    fun aRowThatThrowsIsARefusalForTheSystemDialogNotACrash() = runBlocking {
+        val failing = object : LibraryPort by FakeLibrary() {
+            override fun setTrashed(item: MediaItem, trashed: Boolean): Boolean = if (item.id == 2L) error("row went") else true
+        }
+        val second = FakeScreen()
+        engine(failing, second, scope).run(BulkKind.TRASH, items(3))!!.join()
+        assertEquals(listOf(BulkKind.TRASH to listOf(2L)), second.requests)
+        assertEquals("Could not move to Trash. Try fewer items at once.", ActionText.couldNotAsk(BulkKind.TRASH))
+    }
+
+    @Test
     fun nothingToDoIsANoOp() {
         val screen = FakeScreen()
         assertNull(engine(FakeLibrary(), screen, scope).run(BulkKind.TRASH, emptyList()))

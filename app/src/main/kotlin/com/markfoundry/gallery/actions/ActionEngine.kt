@@ -90,6 +90,9 @@ class ActionEngine(
             false
         } catch (e: CancellationException) {
             true
+        } catch (e: Exception) {
+            // Never leave a caller (the Vault waits for changed()) hanging: report what was done, like a stop.
+            true
         }
         finish {
             ui.progress(null)
@@ -202,6 +205,15 @@ object ActionText {
         BulkKind.UNFAVORITE -> "Removing $done of $total from Favorites"
         BulkKind.DELETE -> "Deleting $done of $total"
         BulkKind.SHARE -> "Preparing $done of $total to share"
+    }
+
+    /** The system dialog could not be opened (design 5.46: "Could not {verb}. {next step}"). */
+    fun couldNotAsk(kind: BulkKind): String = when (kind) {
+        BulkKind.TRASH -> "Could not move to Trash. Try fewer items at once."
+        BulkKind.RESTORE -> "Could not restore. Try fewer items at once."
+        BulkKind.FAVORITE, BulkKind.UNFAVORITE -> "Could not change Favorites. Try fewer items at once."
+        BulkKind.DELETE -> "Could not delete. Try fewer items at once."
+        BulkKind.SHARE -> "Could not share. Try fewer items at once."
     }
 
     /** After Cancel: what was done, so the user knows where it stopped. Null for a share (nothing was sent). */
