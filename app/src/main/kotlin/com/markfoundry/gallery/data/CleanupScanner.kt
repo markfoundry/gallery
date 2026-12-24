@@ -1,0 +1,217 @@
+package com.markfoundry.gallery.data
+
+import com.markfoundry.gallery.domain.BlurScore
+import com.markfoundry.gallery.domain.BlurryItem
+import com.markfoundry.gallery.domain.CleanupLists
+import com.markfoundry.gallery.domain.DuplicateCandidate
+import com.markfoundry.gallery.domain.DuplicateSet
+import com.markfoundry.gallery.domain.Duplicates
+import com.markfoundry.gallery.domain.Similar
+import com.markfoundry.gallery.domain.SimilarCandidate
+import com.markfoundry.gallery.domain.SimilarSet
+import com.markfoundry.gallery.edit.Raster
+import java.io.InputStream
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.ensureActive
+
+/**
+ * What the index keeps per item. A record is valid for the item's current [generation]
+ * (MediaStore GENERATION_MODIFIED) and [size]; see [ScanDiff.isFresh]. Fields stay null until computed.
+ */
+data class HashRecord(
+    val id: Long,
+    val generation: Long,
+    val size: Long,
+    val modifiedSec: Long,
+    val sha256: String? = null,
+    val dHash: Long? = null,
+    val pHash: Long? = null,
+    val blur: Float? = null,
+    val detail: Float? = null,
+    val hasLocation: Boolean? = null,
+)
+
+/** The hash index (SQLite on the phone, [MemoryHashStore] in tests). Writes are per batch. */
+interface HashStore {
+    fun loadAll(): Map<Long, HashRecord>
+    fun upsert(records: Collection<HashRecord>)
+    fun delete(ids: Collection<Long>)
+}
+
+class MemoryHashStore : HashStore {
+    val records = LinkedHashMap<Long, HashRecord>()
+    override fun loadAll(): Map<Long, HashRecord> = synchronized(records) { HashMap(records) }
+    override fun upsert(records: Collection<HashRecord>) = synchronized(this.records) { records.forEach { this.records[it.id] = it } }
+    override fun delete(ids: Collection<Long>) = synchronized(records) { ids.forEach { records.remove(it) } }
+}
+
+/** Where the scanner reads from: MediaStore on the phone, fakes in tests. */
+interface ScanSource {
+    /** id -> GENERATION_MODIFIED for every item the scanner may see. */
+    fun generations(): Map<Long, Long>
+    fun open(item: MediaItem): InputStream?
+    /** A small upright thumbnail (about 256 px), or null when the system has none. */
+    fun thumbnail(item: MediaItem): Raster?
+    fun hasLocation(item: MediaItem): Boolean
+}
+
+object ScanDiff {
+    /**
+     * A stored record still describes the file when the size is the same and either the generation
+     * or the file's modified time is unchanged. Generation alone would rehash after every favourite
+     * toggle (any row update bumps it); size + modified time alone would miss an in-place rewrite
+     * that keeps the time. Requiring the size and one of the two avoids both.
+     */
+    fun isFresh(record: HashRecord?, item: MediaItem, generation: Long): Boolean =
+        record != null && record.size == item.sizeBytes && (record.generation == generation || record.modifiedSec == item.modifiedSec)
+
+    /** Stored ids no longer in the library. */
+    fun gone(stored: Map<Long, HashRecord>, items: List<MediaItem>): List<Long> {
+        val live = items.mapTo(HashSet()) { it.id }
+        return stored.keys.filter { it !in live }
+    }
+}
+
+enum class ScanPhase { EXACT, SIMILAR, DONE }
+
+/** [done] of [total] in [phase]; for the progress line and the "Checking..." rows. */
+data class ScanProgress(val phase: ScanPhase, val done: Int, val total: Int)
+
+/** One full analysis. Every list is already in display order. */
+data class CleanupReport(
+    val duplicates: List<DuplicateSet> = emptyList(),
+    val similar: List<SimilarSet> = emptyList(),
+    val screenshots: List<MediaItem> = emptyList(),
+    val large: List<MediaItem> = emptyList(),
+    val blurry: List<BlurryItem> = emptyList(),
+) {
+    /**
+     * "You could free up to" (5.34): every item that could go, each counted once even when it is in
+     * two lists. Keepers of duplicate sets and best shots of similar sets are never counted.
+     */
+    val upToBytes: Long
+        get() {
+            val seen = HashMap<Long, Long>()
+            duplicates.forEach { s -> s.others.forEach { seen[it.id] = it.sizeBytes } }
+            similar.forEach { s -> s.others.forEach { seen[it.id] = it.sizeBytes } }
+            (screenshots + large + blurry.map { it.item }).forEach { seen[it.id] = it.sizeBytes }
+            val keep = duplicates.mapTo(HashSet()) { it.keeper.id } + similar.map { it.best.id }
+            return seen.filterKeys { it !in keep }.values.sum()
+        }
+
+    /** What the default selections remove: only duplicate copies are pre-selected. */
+    val defaultBytes: Long get() = duplicates.sumOf { it.reclaimBytes }
+}
+
+/**
+ * Hashes what is new or changed, reuses everything else from the [store], and builds a [CleanupReport].
+ * Exact duplicates come first (only items sharing a size are read), then perceptual hashes and blur
+ * for photos from their thumbnails. Results are written every [batchSize] items, so a cancelled scan
+ * (screen left, app killed) resumes where it stopped. Cancellation is cooperative between items.
+ */
+class CleanupScanner(private val source: ScanSource, private val store: HashStore, private val batchSize: Int = 50) {
+    /** How many files were read or thumbnails decoded in the last [scan] (tests check rescans are cheap). */
+    var lastReads = 0
+        private set
+
+    suspend fun scan(items: List<MediaItem>, onProgress: (ScanProgress) -> Unit = {}): CleanupReport {
+        lastReads = 0
+        val gens = source.generations()
+        val records = HashMap(store.loadAll())
+        ScanDiff.gone(records, items).takeIf { it.isNotEmpty() }?.let { gone ->
+            store.delete(gone)
+            gone.forEach(records::remove)
+        }
+        /** The stored record if it still describes the file, else null (never read a stale hash). */
+        fun fresh(item: MediaItem): HashRecord? = records[item.id]?.takeIf { ScanDiff.isFresh(it, item, gens[item.id] ?: 0L) }
+        fun base(item: MediaItem): HashRecord =
+            fresh(item)?.copy(generation = gens[item.id] ?: 0L) ?: HashRecord(item.id, gens[item.id] ?: 0L, item.sizeBytes, item.modifiedSec)
+
+        // 1. Exact duplicates: hash only items that share a size with another.
+        val sameSize = Duplicates.sizeCollisions(items)
+        val needSha = sameSize.filter { base(it).sha256 == null }
+        runBatches(needSha, ScanPhase.EXACT, sameSize.size - needSha.size, sameSize.size, onProgress, records) { item ->
+            val sha = source.open(item)?.use { Hashing.hex(Hashing.sha256(it)) }
+            lastReads++
+            base(item).copy(sha256 = sha)
+        }
+        val roughSets = Duplicates.find(sameSize.map { DuplicateCandidate(it, fresh(it)?.sha256) })
+        // Location only matters for choosing a keeper, so it is read for duplicate members only.
+        val members = roughSets.flatMap { it.items }.filter { base(it).hasLocation == null }
+        if (members.isNotEmpty()) {
+            val updated = members.map { base(it).copy(hasLocation = source.hasLocation(it)) }
+            store.upsert(updated)
+            updated.forEach { records[it.id] = it }
+        }
+        val duplicates = Duplicates.find(sameSize.map { DuplicateCandidate(it, fresh(it)?.sha256, fresh(it)?.hasLocation == true) })
+
+        // 2. Perceptual hashes and blur for photos.
+        val photos = items.filter { !it.isVideo && !it.mime.equals("image/gif", ignoreCase = true) }
+        val needPerceptual = photos.filter { base(it).pHash == null }
+        runBatches(needPerceptual, ScanPhase.SIMILAR, photos.size - needPerceptual.size, photos.size, onProgress, records) { item ->
+            val p = source.thumbnail(item)?.let(Hashing::perceptual)
+            lastReads++
+            // A photo with no thumbnail gets 0s so it is not retried on every scan; detail 0 = not judged.
+            base(item).copy(dHash = p?.dHash ?: 0L, pHash = p?.pHash ?: 0L, blur = p?.blur ?: 0f, detail = p?.detail ?: 0f)
+        }
+        val repeats = duplicates.flatMapTo(HashSet()) { s -> s.others.map { it.id } }
+        val similar = Similar.cluster(
+            photos.filter { it.id !in repeats }.mapNotNull { item ->
+                val r = fresh(item) ?: return@mapNotNull null
+                if ((r.detail ?: 0f) <= 0f) null else SimilarCandidate(item, r.pHash ?: return@mapNotNull null, r.blur ?: 0f)
+            },
+        )
+        val blurry = CleanupLists.blurry(
+            photos.mapNotNull { item ->
+                val r = fresh(item) ?: return@mapNotNull null
+                val score = r.blur ?: return@mapNotNull null
+                BlurryItem(item, score, BlurScore.level(score, r.detail ?: 0f))
+            },
+        )
+        onProgress(ScanProgress(ScanPhase.DONE, items.size, items.size))
+        return CleanupReport(
+            duplicates = duplicates,
+            similar = similar,
+            screenshots = CleanupLists.screenshots(items),
+            large = CleanupLists.large(items),
+            blurry = blurry,
+        )
+    }
+
+    private suspend fun runBatches(
+        todo: List<MediaItem>,
+        phase: ScanPhase,
+        already: Int,
+        total: Int,
+        onProgress: (ScanProgress) -> Unit,
+        records: MutableMap<Long, HashRecord>,
+        compute: (MediaItem) -> HashRecord,
+    ) {
+        onProgress(ScanProgress(phase, already, total))
+        var done = already
+        for (chunk in todo.chunked(batchSize)) {
+            val out = ArrayList<HashRecord>(chunk.size)
+            try {
+                for (item in chunk) {
+                    coroutineContext.ensureActive()
+                    out += try {
+                        compute(item)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Unreadable file (deleted while scanning, corrupt): skip it this time.
+                        continue
+                    }
+                }
+            } finally {
+                // Also on cancellation: whatever was hashed is kept, so the next scan resumes here.
+                if (out.isNotEmpty()) {
+                    store.upsert(out)
+                    out.forEach { records[it.id] = it }
+                }
+            }
+            done += chunk.size
+            onProgress(ScanProgress(phase, done, total))
+        }
+    }
+}
