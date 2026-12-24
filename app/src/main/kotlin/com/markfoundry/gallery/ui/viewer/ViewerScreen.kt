@@ -748,7 +748,7 @@ private fun ViewerContent(
     folderPick?.let { (action, item) ->
         FolderPickerSheet(
             title = if (action == FolderAction.COPY) "Copy to folder" else "Move to folder",
-            albums = if (action == FolderAction.COPY) albums else albums.filterNot { MediaFolders.anyType(it.path) },
+            albums = albums.filter { MediaFolders.takes(it.path, move = action == FolderAction.MOVE) }, // albums3
             currentKey = Albums.keyOf(item),
             onPick = { album: Album ->
                 folderPick = null
