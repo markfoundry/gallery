@@ -125,6 +125,7 @@ import com.markfoundry.gallery.ui.theme.Spacing
 import java.time.ZoneId
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -277,6 +278,7 @@ private fun ViewerContent(
     val dragOffset = remember { mutableStateOf(Offset.Zero) }
     var dismissing by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
+    val springBack = remember { Holder<Job?>(null) }
     val height = remember { mutableFloatStateOf(1f) }
     val topChrome = remember { mutableFloatStateOf(0f) }
     val bridge = rememberDismissBridge()
@@ -284,7 +286,8 @@ private fun ViewerContent(
     val pose = remember {
         val drag = derivedStateOf {
             when {
-                dismissing || closing -> dragOffset.value
+                // Also while a cancelled drag springs back.
+                dismissing || closing || dragOffset.value != Offset.Zero -> dragOffset.value
                 bridge.systemProgress > 0f && !sheet.isOpen && !zoomed -> Offset(0f, DismissMath.backPreviewDy(bridge.systemProgress, height.floatValue))
                 else -> Offset.Zero
             }
@@ -443,6 +446,7 @@ private fun ViewerContent(
                         downEnabled = { swipeDown },
                         upEnabled = { swipeUp },
                         onDismissStart = { at ->
+                            springBack.value?.cancel()
                             dismissing = true
                             dragOffset.value = Offset.Zero
                             bridge.start(at.x, at.y)
@@ -458,10 +462,10 @@ private fun ViewerContent(
                             dismissing = false
                             if (DismissMath.shouldDismiss(dragOffset.value.y, velocityY, dismissPx, flingPx)) {
                                 closing = true
-                                if (bridge.dragging) bridge.complete() else onClose()
+                                if (bridge.dragging) scope.launch { bridge.complete() } else onClose()
                             } else {
                                 bridge.cancel()
-                                scope.launch {
+                                springBack.value = scope.launch {
                                     animate(Offset.VectorConverter, dragOffset.value, Offset.Zero, animationSpec = motion.spatial(Offset.VisibilityThreshold)) { v, _ -> dragOffset.value = v }
                                 }
                             }
@@ -493,7 +497,7 @@ private fun ViewerContent(
                     pose = pose,
                     dismissing = index == page,
                     tileCorner = tileCorner,
-                    shared = index == pager.settledPage && !bridge.dragging,
+                    shared = index == pager.settledPage && !bridge.detached,
                     onTap = toggleChrome,
                     onOpenWith = { if (!ViewerIntents.openWith(context, item)) say("No app on this phone can open this") },
                     modifier = pageModifier,
@@ -513,7 +517,7 @@ private fun ViewerContent(
                     pose = pose,
                     dismissing = index == page,
                     tileCorner = tileCorner,
-                    shared = index == pager.settledPage && !bridge.dragging,
+                    shared = index == pager.settledPage && !bridge.detached,
                     onTap = toggleChrome,
                     onPrevious = { scope.launch { pager.animateScrollToPage((page - 1).coerceAtLeast(0)) } },
                     onNext = { scope.launch { pager.animateScrollToPage((page + 1).coerceAtMost(items.lastIndex)) } },

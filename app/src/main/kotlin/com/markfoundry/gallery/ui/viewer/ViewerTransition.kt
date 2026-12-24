@@ -15,6 +15,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -90,6 +92,14 @@ internal class DismissBridge {
     var dragging by mutableStateOf(false)
         private set
 
+    /**
+     * True while the page must stay out of the shared bounds, so the photo follows the finger rather than the seek:
+     * from [start] until [complete] re-joins them, or until a [cancel] has [settled] (re-joining while the screen
+     * underneath animates away makes the photo jump to its tile and back).
+     */
+    var detached by mutableStateOf(false)
+        private set
+
     var systemProgress by mutableFloatStateOf(0f)
         internal set
 
@@ -102,13 +112,26 @@ internal class DismissBridge {
     fun start(x: Float, y: Float) {
         if (dragging) return
         dragging = true
+        detached = true
         runCatching { input.backStarted(NavigationEvent(NavigationEvent.EDGE_NONE, 0f, x, y)) }
     }
 
-    fun complete() {
+    /**
+     * Re-joins the shared bounds while the back is still at 0, waits for them to be matched (a frame to compose, one
+     * to measure), then completes: the flight to the tile is part of the closing transition from its first frame. A
+     * shared element that joins a transition already under way is snapped to its end instead.
+     */
+    suspend fun complete() {
         if (!dragging) return
         dragging = false
+        detached = false
+        repeat(JOIN_FRAMES) { withFrameNanos { } }
         runCatching { input.backCompleted() }
+    }
+
+    /** The back was cancelled and the viewer is fully back: the page may join the shared bounds again. */
+    fun settled() {
+        if (!dragging) detached = false
     }
 
     fun cancel() {
@@ -117,6 +140,8 @@ internal class DismissBridge {
         runCatching { input.backCancelled() }
     }
 }
+
+private const val JOIN_FRAMES = 2
 
 @Composable
 internal fun rememberDismissBridge(): DismissBridge {
@@ -130,6 +155,12 @@ internal fun rememberDismissBridge(): DismissBridge {
             dispatcher?.removeInput(bridge.input)
             bridge.dispatcher = null
         }
+    }
+    val visibility = LocalNavAnimatedVisibilityScope.current
+    LaunchedEffect(visibility) {
+        val t = visibility?.transition
+        snapshotFlow { bridge.detached && !bridge.dragging && (t == null || (!t.isRunning && t.targetState == EnterExitState.Visible)) }
+            .collect { if (it) bridge.settled() }
     }
     val latest by rememberUpdatedState(bridge)
     LaunchedEffect(dispatcher) {
