@@ -144,6 +144,13 @@ class Clusterer(val config: ClusterConfig = ClusterConfig()) {
 
     private var journal: Journal? = null
 
+    /** People whose faces, exemplars or constraints changed since the last merge pass. */
+    private val changedSinceMerge = HashSet<Long>()
+
+    /** Group pairs the last merge pass compared (for tests: passes are incremental). */
+    internal var lastMergeComparisons = 0
+        private set
+
     // ---- Loading and reading ----
 
     /** Replaces everything with stored rows. Faces pointing at unknown people are placed again. */
@@ -289,17 +296,23 @@ class Clusterer(val config: ClusterConfig = ClusterConfig()) {
      */
     fun mergePass(): Int {
         val ids = persons.keys.filter { !persons.getValue(it).hidden && !members[it].isNullOrEmpty() }.sorted()
+        // Only pairs with a group that changed since the last pass: the others were already compared.
+        val changed = ids.filterTo(HashSet()) { it in changedSinceMerge }
         val version = HashMap<Long, Int>()
         val queue = PriorityQueue<MergeCandidate>()
         val units = HashMap<Long, FloatArray>(ids.size * 2)
         for (id in ids) units[id] = Vec.normalized(sums.getValue(id))
-        for (i in ids.indices) {
-            val ui = units.getValue(ids[i])
-            for (j in i + 1 until ids.size) {
-                if (Vec.dot(ui, units.getValue(ids[j])) < config.mergePrefilter) continue
-                candidate(ids[i], ids[j], version)?.let(queue::add)
+        var comparisons = 0
+        for (a in changed.sorted()) {
+            val ua = units.getValue(a)
+            for (b in ids) {
+                if (b == a || (b in changed && b < a)) continue
+                comparisons++
+                if (Vec.dot(ua, units.getValue(b)) < config.mergePrefilter) continue
+                candidate(minOf(a, b), maxOf(a, b), version)?.let(queue::add)
             }
         }
+        lastMergeComparisons = comparisons
         var merges = 0
         while (queue.isNotEmpty()) {
             val c = queue.poll()
@@ -322,6 +335,7 @@ class Clusterer(val config: ClusterConfig = ClusterConfig()) {
                 candidate(x, y, version)?.let(queue::add)
             }
         }
+        changedSinceMerge.clear()
         return merges
     }
 
@@ -706,21 +720,28 @@ class Clusterer(val config: ClusterConfig = ClusterConfig()) {
             sums.remove(id)
             dirtyPersons.remove(id)
             deletedPersons += id
+            changedSinceMerge -= id
         } else {
             persons[id] = rec
             dirtyPersons += id
             deletedPersons.remove(id)
+            changedSinceMerge += id
             if (id >= nextPersonId) nextPersonId = id + 1
         }
     }
 
     private fun setLinks(all: List<CannotLink>) {
+        for (l in links.values.flatten() + all) if (l.personId in persons) changedSinceMerge += l.personId
         links.clear()
         for (l in all) links.getOrPut(l.photoId) { ArrayList() } += l
         linksDirty = true
     }
 
     private fun setNotSame(all: Set<PersonPair>) {
+        for (p in notSame + all) {
+            if (p.a in persons) changedSinceMerge += p.a
+            if (p.b in persons) changedSinceMerge += p.b
+        }
         notSame.clear()
         notSame += all
         notSameDirty = true
@@ -729,6 +750,7 @@ class Clusterer(val config: ClusterConfig = ClusterConfig()) {
     private fun index(f: FaceRecord) {
         byPhoto.getOrPut(f.photoId) { ArrayList() } += f.id
         val pid = f.personId ?: return
+        changedSinceMerge += pid
         members.getOrPut(pid) { LinkedHashSet() } += f.id
         Vec.addInto(sums.getOrPut(pid) { FloatArray(f.embedding.size) }, f.embedding)
     }
@@ -739,6 +761,7 @@ class Clusterer(val config: ClusterConfig = ClusterConfig()) {
             if (it.isEmpty()) byPhoto.remove(f.photoId)
         }
         val pid = f.personId ?: return
+        changedSinceMerge += pid
         members[pid]?.remove(f.id)
         sums[pid]?.let { Vec.addInto(it, f.embedding, -1f) }
     }
@@ -757,6 +780,7 @@ class Clusterer(val config: ClusterConfig = ClusterConfig()) {
 
     private fun clearAll() {
         faces.clear(); persons.clear(); members.clear(); sums.clear(); byPhoto.clear(); links.clear(); notSame.clear()
+        changedSinceMerge.clear()
         newFaces.clear(); dirtyFaces.clear(); deletedFaces.clear(); dirtyPersons.clear(); deletedPersons.clear()
         linksDirty = false
         notSameDirty = false

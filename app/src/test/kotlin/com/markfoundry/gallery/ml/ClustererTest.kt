@@ -197,6 +197,20 @@ class ClustererTest {
     }
 
     @Test
+    fun theMergePassOnlyComparesGroupsThatChanged() {
+        val s = Synth(41)
+        val c = Clusterer()
+        for (p in 1L..200L) c.add(p, s.unit())
+        c.mergePass()
+        assertEquals(200 * 199 / 2, c.lastMergeComparisons)
+        assertEquals(0, c.mergePass())
+        assertEquals(0, c.lastMergeComparisons)
+        c.add(1000, s.unit())
+        c.mergePass()
+        assertEquals(200, c.lastMergeComparisons)
+    }
+
+    @Test
     fun mergePassNeverJoinsTwoNamedPeopleOrHiddenOnes() {
         val s = Synth(32)
         val id = s.unit()
