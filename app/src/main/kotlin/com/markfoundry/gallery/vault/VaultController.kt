@@ -73,6 +73,9 @@ class VaultController(
 
     suspend fun confirmPin(currentPin: String): Vault.PinGated<Unit> = withContext(io) { vault.confirmPin(currentPin) }
 
+    /** "Start a new Vault" from the damaged page; false when the vault is not damaged. */
+    suspend fun discardDamaged(): Boolean = withContext(io) { vault.discardDamaged() }
+
     suspend fun deleteVault(currentPin: String): Vault.PinGated<Unit> = withContext(io) {
         stop()
         vault.deleteVault(currentPin)

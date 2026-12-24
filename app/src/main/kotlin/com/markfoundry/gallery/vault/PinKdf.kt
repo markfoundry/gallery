@@ -23,6 +23,22 @@ data class Argon2Params(val memoryKiB: Int, val iterations: Int, val parallelism
 
         /** The app's heap limit decides: Argon2's memory lives on the Java heap, next to the image caches. */
         fun forHeap(maxHeapBytes: Long): Argon2Params = if (maxHeapBytes >= 256L * 1024 * 1024) DEFAULT else LOW_MEMORY
+
+        /**
+         * The most a stored or received cost may ask for (twice [DEFAULT]'s memory). Costs are read from files an
+         * attacker can craft (an export file): without a ceiling, one header could ask for gigabytes or hours.
+         */
+        const val MAX_MEMORY_KIB = 128 * 1024
+        const val MAX_ITERATIONS = 10
+        const val MAX_PARALLELISM = 4
+
+        /** The cost read from a file, or null when it is out of range (malformed, or more than this app ever asks for). */
+        fun bounded(memoryKiB: Int, iterations: Int, parallelism: Int): Argon2Params? =
+            if (parallelism in 1..MAX_PARALLELISM && iterations in 1..MAX_ITERATIONS && memoryKiB in 8 * parallelism..MAX_MEMORY_KIB) {
+                Argon2Params(memoryKiB, iterations, parallelism)
+            } else {
+                null
+            }
     }
 }
 

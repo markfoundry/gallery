@@ -273,6 +273,66 @@ class VaultTest {
         assertEquals(FileImportResult.Stopped(0), v.importFile({ java.io.ByteArrayInputStream(ByteArray(0)) }, ExportSecret.Recovery(code)))
     }
 
+    private val keysFile get() = File(env.dir, "vault/keys.json")
+
+    @Test
+    fun aDamagedKeyFileIsAStateNotACrash() {
+        val (v, code) = env.created()
+        v.lock()
+        keysFile.writeText("{\"format\":1,\"vaultId\":") // cut short
+        val again = env.vault() // the next start of the app: this used to throw from the constructor
+        assertEquals(VaultState.Damaged, again.state.value)
+        assertEquals(UnlockResult.Damaged, again.unlockWithPin("135790"))
+        assertEquals(UnlockResult.Damaged, again.unlockWithRecoveryCode(code.text))
+        assertEquals(BiometricStart.Off, again.biometricStart())
+        assertTrue(again.exists())
+    }
+
+    @Test
+    fun damageFoundAtUnlockMovesToTheDamagedState() {
+        val (v, _) = env.created()
+        v.lock()
+        keysFile.writeText("not json")
+        assertEquals(UnlockResult.Damaged, v.unlockWithPin("135790"))
+        assertEquals(VaultState.Damaged, v.state.value)
+    }
+
+    @Test
+    fun aKeyFileAskingForHugeKeyDerivationCostIsDamaged() {
+        val (v, _) = env.created()
+        v.lock()
+        keysFile.writeText(keysFile.readText().replace(Regex("\"m\":\\d+"), "\"m\":2000000000"))
+        assertEquals(VaultState.Damaged, env.vault().state.value)
+    }
+
+    @Test
+    fun startingOverReplacesADamagedVaultAndItsExportFileStillOpens() {
+        val (v, code) = env.created()
+        val lib = FakeLibrary()
+        assertEquals(1, kotlinx.coroutines.runBlocking { v.importer(lib, lib) { Long.MAX_VALUE }.start(listOf(lib.add(1, bytesOf(4_000, 1)))) }.moved)
+        val out = java.io.ByteArrayOutputStream()
+        assertTrue(v.exportTo({ out }, { java.io.ByteArrayInputStream(out.toByteArray()) }) is ExportOutcome.Saved)
+        v.lock()
+        keysFile.writeBytes(ByteArray(40))
+        val again = env.vault()
+        assertTrue(again.discardDamaged())
+        assertEquals(VaultState.NotSetUp, again.state.value)
+        assertTrue(File(env.dir, "vault").list().orEmpty().isEmpty())
+        val draft = (again.beginSetup("246813", "246813") as SetupStart.Ready).draft
+        assertTrue(again.finishSetup(draft, draft.recoveryCode.lastFour))
+        // The old recovery code opens the old export file in the new vault.
+        assertEquals(FileImportResult.Imported(1, 0), again.importFile({ java.io.ByteArrayInputStream(out.toByteArray()) }, ExportSecret.Recovery(code)))
+    }
+
+    @Test
+    fun startingOverIsRefusedForAVaultThatIsNotDamaged() {
+        val (v, _) = env.created()
+        v.lock()
+        assertFalse(v.discardDamaged())
+        assertTrue(v.state.value is VaultState.Locked)
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+    }
+
     @Test
     fun lockingDropsHoldsTakenBeforeIt() {
         val (v, _) = env.created()

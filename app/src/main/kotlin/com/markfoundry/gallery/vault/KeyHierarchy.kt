@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.vault
 
 import java.io.File
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.util.UUID
 import javax.crypto.Cipher
@@ -8,6 +9,12 @@ import org.json.JSONObject
 
 /** The PIN, code or biometric was checked and is wrong (as opposed to a missing or damaged key). */
 class WrongSecretException : GeneralSecurityException("wrong secret")
+
+/**
+ * `keys.json` cannot be read or makes no sense. It holds every wrapper of the vault's keys (PIN, recovery code,
+ * biometric), so nothing on this phone can open the vault's items any more.
+ */
+class VaultDamagedException(cause: Throwable) : IOException("vault key file damaged", cause)
 
 /**
  * One random set of [VaultKeys], wrapped three ways in `keys.json`:
@@ -61,7 +68,11 @@ internal class KeyHierarchy(private val file: File, private val platform: VaultP
                 return Wrappers(
                     vaultId = o.getString("vaultId"),
                     createdMs = o.getLong("createdMs"),
-                    pin = PinWrap(Argon2Params(p.getInt("m"), p.getInt("t"), p.getInt("p")), B64.decode(p.getString("salt")), B64.decode(p.getString("blob"))),
+                    pin = PinWrap(
+                    requireNotNull(Argon2Params.bounded(p.getInt("m"), p.getInt("t"), p.getInt("p"))) { "PIN cost out of range" },
+                    B64.decode(p.getString("salt")),
+                    B64.decode(p.getString("blob")),
+                ),
                     biometric = bio?.let { BiometricWrap(B64.decode(it.getString("iv")), B64.decode(it.getString("blob"))) },
                     recovery = RecoveryWrap.fromJson(o.getJSONObject("recovery")),
                 )
@@ -71,7 +82,20 @@ internal class KeyHierarchy(private val file: File, private val platform: VaultP
 
     fun exists(): Boolean = file.isFile
 
-    fun read(): Wrappers = Wrappers.fromJson(file.readText())
+    /** Throws [VaultDamagedException] when the file cannot be read or parsed. */
+    fun read(): Wrappers = try {
+        Wrappers.fromJson(file.readText())
+    } catch (e: Exception) { // IOException, JSONException, IllegalArgumentException (bad base64, format or cost)
+        throw VaultDamagedException(e)
+    }
+
+    /** The file exists but [read] fails. */
+    fun isDamaged(): Boolean = exists() && try {
+        read()
+        false
+    } catch (_: VaultDamagedException) {
+        true
+    }
 
     /** Writes the wrappers for new [keys]. Nothing exists on disk before this call. */
     fun create(keys: VaultKeys, pin: String, code: RecoveryCode): Wrappers {
@@ -110,7 +134,12 @@ internal class KeyHierarchy(private val file: File, private val platform: VaultP
         return unwrapRecovery(w.vaultId, w.recovery, code)
     }
 
-    fun biometricIv(): ByteArray? = if (exists()) read().biometric?.iv else null
+    /** Null when biometric unlock is off, and when the file is damaged (nothing can be unwrapped then anyway). */
+    fun biometricIv(): ByteArray? = try {
+        if (exists()) read().biometric?.iv else null
+    } catch (_: VaultDamagedException) {
+        null
+    }
 
     /** [cipher] came back authenticated from the biometric prompt (decrypt mode, IV from [biometricIv]). */
     fun openWithBiometric(cipher: Cipher): VaultKeys {
@@ -134,7 +163,7 @@ internal class KeyHierarchy(private val file: File, private val platform: VaultP
     }
 
     fun removeBiometric() {
-        if (exists()) {
+        if (exists() && !isDamaged()) {
             val w = read()
             if (w.biometric != null) write(w.copy(biometric = null))
         }
