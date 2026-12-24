@@ -21,6 +21,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -359,8 +360,14 @@ internal fun ZoomableImage(
             .pointerInput(item.id) { zoomGestures(state, scope) },
         contentAlignment = Alignment.Center,
     ) {
-        val c = state.content
-        if (c.width > 0f && c.height > 0f) {
+        // The fitted box exists from the first frame (the item's stored size until a decode reports its own), so the
+        // shared element has its target at once rather than a frame or two later, after onSizeChanged and an effect.
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val maxW = constraints.maxWidth.toFloat()
+            val maxH = constraints.maxHeight.toFloat()
+            val known = state.imageSize.takeIf { it.width > 0f && it.height > 0f }
+                ?: item.takeIf { it.width > 0 && it.height > 0 }?.let { Size(it.width.toFloat(), it.height.toFloat()) }
+            val c = if (known != null) ZoomMath.fit(known.width, known.height, maxW, maxH).let { (w, h) -> Size(w, h) } else Size(maxW, maxH)
             Box(
                 Modifier
                     .pose(pose, c, dismissing)
