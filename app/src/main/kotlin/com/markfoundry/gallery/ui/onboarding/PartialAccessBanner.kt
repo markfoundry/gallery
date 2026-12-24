@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -48,6 +49,7 @@ fun PartialAccessBanner(
         modifier = modifier,
     ) {
         val swipe = rememberSwipeToDismissBoxState()
+        val text = remember(count) { OnboardingCopy.partialBanner(count) }
         SwipeToDismissBox(
             state = swipe,
             backgroundContent = {},
@@ -55,7 +57,7 @@ fun PartialAccessBanner(
             modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
         ) {
             Banner(
-                text = OnboardingCopy.partialBanner(count),
+                text = text,
                 icon = Icons.Outlined.Info,
                 tone = BannerTone.INFO,
                 actions = listOf(

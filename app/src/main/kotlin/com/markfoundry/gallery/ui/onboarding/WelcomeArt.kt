@@ -83,23 +83,25 @@ private data class ArtPalette(val top: Color, val bottom: Color)
 
 /**
  * The four tilted cards of the welcome (design 5.1). [appear] is each card's entrance (0 hidden 24 dp low, 1 in place);
- * [leaving] (0 to 1) sends them flying apart; with [reduced] motion they stay put and only the screen fades. Decorative:
- * hidden from TalkBack.
+ * [leaving] (0 to 1) sends them flying apart; with [reduced] motion they neither rise nor fly, they only fade.
+ * Decorative: hidden from TalkBack.
  */
 @Composable
 internal fun WelcomeArt(appear: (Int) -> Float, leaving: () -> Float, reduced: Boolean, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val palettes = remember(scheme) {
         fun sky(container: Color, accent: Color) = ArtPalette(container, lerp(container, accent, SKY_DEPTH))
-        listOf(
-            sky(scheme.primaryContainer, scheme.primary),
-            sky(scheme.tertiaryContainer, scheme.tertiary),
-            sky(scheme.secondaryContainer, scheme.secondary),
-            sky(scheme.surfaceContainerHighest, scheme.outline),
-        )
+        ArtScene.entries.associateWith { scene ->
+            when (scene) {
+                ArtScene.PEAKS -> sky(scheme.primaryContainer, scheme.primary)
+                ArtScene.SEA -> sky(scheme.tertiaryContainer, scheme.tertiary)
+                ArtScene.HILLS -> sky(scheme.secondaryContainer, scheme.secondary)
+                ArtScene.PEAK -> sky(scheme.surfaceContainerHighest, scheme.outline)
+            }
+        }
     }
     val density = LocalDensity.current
-    val rise = with(density) { Spacing.l.toPx() }
+    val rise = if (reduced) 0f else with(density) { Spacing.l.toPx() }
     val shadow = with(density) { Spacing.s.toPx() }
     BoxWithConstraints(modifier.clearAndSetSemantics {}) {
         val scale = WelcomeArtSpec.scale(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
@@ -107,7 +109,7 @@ internal fun WelcomeArt(appear: (Int) -> Float, leaving: () -> Float, reduced: B
         val top = (constraints.maxHeight - WelcomeArtSpec.HEIGHT * scale) / 2
         val shape = remember(scale) { RoundedCornerShape(WelcomeArtSpec.CORNER * scale) }
         WelcomeArtSpec.cards.forEachIndexed { i, card ->
-            val palette = palettes[i]
+            val palette = palettes.getValue(card.scene)
             Box(
                 Modifier
                     .offset { IntOffset((left + card.x * scale).roundToInt(), (top + card.y * scale).roundToInt()) }

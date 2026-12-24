@@ -313,19 +313,17 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                             docked = tokens.navBarStyle == NavBarStyle.DOCKED,
                             hideOnScroll = tokens.hideBarsOnScroll && !touchExploration,
                             modifier = Modifier.align(Alignment.BottomCenter),
-                            above = {
-                                SnackbarHost(messages, Modifier.padding(bottom = Spacing.sm))
-                                ManageMediaOffer(
-                                    eligible = onboarding.state.offerManageMedia(gridShown = onTab),
-                                    onAllow = onboarding::allowManageMedia,
-                                    onNotNow = onboarding::declineManageMedia,
-                                )
-                            },
+                            above = { SnackbarHost(messages, Modifier.padding(bottom = Spacing.sm)) },
                         )
                     }
                 }
             }
         }
+        ManageMediaOffer(
+            eligible = onboarding.state.offerManageMedia(gridShown = items != null && Route.isTab(route)),
+            onAllow = onboarding::allowManageMedia,
+            onNotNow = onboarding::declineManageMedia,
+        )
         PermissionGate(onboarding.state.welcome, ready = items != null, onWelcomeAction = onboarding::onWelcomeAction)
     }
 }

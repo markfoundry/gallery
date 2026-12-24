@@ -99,8 +99,14 @@ data class OnboardingState(
         if (access == Access.NONE && !rationale && quick) OnboardingMemory(refusedBefore = true) else observed()
 
     companion object {
-        /** A permission result sooner than this after the request had no dialog behind it. */
+        /** A permission result sooner than this after the request had no dialog behind it (156 ms measured on API 35). */
         const val QUICK_RESULT_MS = 500L
+
+        /**
+         * Android refused without showing anything: an answer for [answered] permissions came back within [QUICK_RESULT_MS].
+         * An empty answer is a request Android dropped (another was already showing), never a refusal.
+         */
+        fun noDialogShown(elapsedMs: Long, answered: Int): Boolean = answered > 0 && elapsedMs < QUICK_RESULT_MS
 
         /** The permissions whose rationale says whether Android will ask again (never media location: it has no dialog). */
         fun accessPermissions(sdk: Int): List<String> =

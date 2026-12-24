@@ -106,10 +106,13 @@ fun rememberOnboarding(
     val activity = LocalActivity.current
     val store = remember(context) { OnboardingStore.memory(context) }
     val memory by store.flow.collectAsStateWithLifecycle()
-    var rationale by remember { mutableStateOf(activity.rationale()) }
+    // Only the welcome (access NONE) needs it, so the permission service is not asked otherwise.
+    var rationale by remember { mutableStateOf(access == Access.NONE && activity.rationale()) }
     var bannerDismissed by rememberSaveable { mutableStateOf(false) }
     var awaitingManage by rememberSaveable { mutableStateOf(false) }
     var requestedAt by rememberSaveable { mutableLongStateOf(0L) }
+    // One request at a time: a second tap while Android's dialog opens would come back empty at once.
+    var requesting by remember { mutableStateOf(false) }
     val latestOnSettings by rememberUpdatedState(onSettings)
     val latestOnAccessChanged by rememberUpdatedState(onAccessChanged)
     val scope = rememberCoroutineScope()
@@ -129,18 +132,21 @@ fun rememberOnboarding(
         scope.launch { snackbar.showSnackbar(OnboardingCopy.notice(notice)) }
     }
 
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answers ->
+        requesting = false
         val elapsed = SystemClock.elapsedRealtime() - requestedAt
         rationale = activity.rationale()
         val after = current.copy(access = MediaAccess.current(context), rationale = rationale)
-        Log.d(TAG, "rememberOnboarding: request result access=${after.access} rationale=$rationale elapsedMs=$elapsed")
-        store.update { after.copy(memory = it).afterRequest(quick = elapsed < OnboardingState.QUICK_RESULT_MS) }
+        val quick = OnboardingState.noDialogShown(elapsed, answers.size)
+        Log.d(TAG, "rememberOnboarding: request result access=${after.access} rationale=$rationale elapsedMs=$elapsed answered=${answers.size}")
+        // Written only when it changes, so a user Android never refused never gets the file.
+        if (after.afterRequest(quick) != after.memory) store.update { after.copy(memory = it).afterRequest(quick) }
         latestOnAccessChanged()
     }
 
     // Android's answer can change in system settings at any time: read it again whenever the app comes back.
     LifecycleResumeEffect(activity) {
-        rationale = activity.rationale()
+        if (current.access == Access.NONE) rationale = activity.rationale()
         if (awaitingManage) {
             OnboardingState.manageNotice(awaiting = true, nowAllowed = MediaManage.isGranted(context))?.let(::show)
             awaitingManage = false
@@ -167,8 +173,11 @@ fun rememberOnboarding(
         Onboarding(
             current = { current },
             request = {
-                requestedAt = SystemClock.elapsedRealtime()
-                launcher.launch(MediaAccess.permissionsToRequest())
+                if (!requesting) {
+                    requesting = true
+                    requestedAt = SystemClock.elapsedRealtime()
+                    launcher.launch(MediaAccess.permissionsToRequest())
+                }
             },
             openAppSettings = { context.tryStart(MediaManage.appDetailsIntent(context)) },
             answerManage = { allow ->
@@ -224,9 +233,12 @@ private const val TAG = "Onboarding"
 private fun Activity?.rationale(): Boolean =
     this != null && OnboardingState.accessPermissions(Build.VERSION.SDK_INT).any(::shouldShowRequestPermissionRationale)
 
+/** Starts [intent]; false when no app handles it or the system refuses (some OEM settings pages are not exported). */
 private fun Context.tryStart(intent: Intent): Boolean = try {
     startActivity(intent)
     true
 } catch (_: ActivityNotFoundException) {
+    false
+} catch (_: SecurityException) {
     false
 }

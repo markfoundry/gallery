@@ -85,6 +85,15 @@ class OnboardingStateTest {
     }
 
     @Test
+    fun onlyAFastNonEmptyAnswerMeansNoDialog() {
+        assertTrue("156 ms measured on API 35", OnboardingState.noDialogShown(elapsedMs = 156, answered = 5))
+        assertFalse("a person answered", OnboardingState.noDialogShown(elapsedMs = 4_000, answered = 5))
+        // A second tap while the dialog opens: Android drops it and answers at once with nothing.
+        assertFalse(OnboardingState.noDialogShown(elapsedMs = 20, answered = 0))
+        assertFalse(OnboardingState.noDialogShown(elapsedMs = OnboardingState.QUICK_RESULT_MS, answered = 5))
+    }
+
+    @Test
     fun aQuickGrantIsJustAGrant() {
         assertNull(fresh.answered(Access.FULL, rationale = false, quick = true).welcome)
     }
