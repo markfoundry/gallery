@@ -26,6 +26,7 @@ import com.markfoundry.gallery.vault.OriginalsTrasher
 import com.markfoundry.gallery.vault.SourceFingerprint
 import com.markfoundry.gallery.vault.SpaceProbe
 import com.markfoundry.gallery.vault.VaultItem
+import com.markfoundry.gallery.vault.confirmTrash
 import com.markfoundry.gallery.vault.restorePath
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -104,20 +105,20 @@ class MediaStoreTrasher internal constructor(context: Context) : OriginalsTrashe
     }
 
     override suspend fun trash(items: List<ImportCandidate>): Set<Long> {
-        val before = withContext(Dispatchers.IO) { trashedNow(items) }
-        val rest = items.filter { it.sourceId !in before }
         val act = actions
-        if (rest.isNotEmpty() && act != null) {
-            val done = CompletableDeferred<Unit>()
-            pending = done
-            try {
-                withContext(Dispatchers.Main) { act.trash(rest.map { it.toMediaItem() }) }
-                done.await()
-            } finally {
-                pending = null
+        val request: (suspend (List<ImportCandidate>) -> Unit)? = act?.let {
+            { rest ->
+                val done = CompletableDeferred<Unit>()
+                pending = done
+                try {
+                    withContext(Dispatchers.Main) { act.trash(rest.map { it.toMediaItem() }) }
+                    done.await()
+                } finally {
+                    pending = null
+                }
             }
         }
-        return withContext(Dispatchers.IO) { trashedNow(items) }
+        return confirmTrash(items, { withContext(Dispatchers.IO) { trashedNow(it) } }, request)
     }
 
     private fun trashedNow(items: List<ImportCandidate>): Set<Long> {
