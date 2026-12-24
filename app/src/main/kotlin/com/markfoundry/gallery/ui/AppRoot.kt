@@ -217,9 +217,9 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
 
     val messages = remember { SnackbarHostState() }
     val onboarding = rememberOnboarding(access, canManage, settings, onSettings, messages, onAccessChanged = vm::refresh)
-    // Access can change in system settings and photos change while we are away.
+    // Access can change in system settings and photos change while we are away (only then does it load again).
     LifecycleResumeEffect(Unit) {
-        vm.refresh()
+        vm.refreshIfChanged()
         onPauseOrDispose {}
     }
     val nav = rememberNavController()

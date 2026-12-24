@@ -1,0 +1,97 @@
+package com.markfoundry.gallery.data
+
+import android.content.Context
+import android.provider.MediaStore
+
+/**
+ * What the media store looked like when a load read it: the access level and, per volume, its version and
+ * generation (the generation grows with every insert and update). Two equal stamps mean the same library, except
+ * with partial access, where picking more photos changes what the app sees without touching the store.
+ */
+internal data class LibraryStamp(val access: Access, val volumes: List<String>) {
+    val comparable: Boolean get() = access == Access.FULL
+
+    companion object {
+        /** Reads the stamp (a few provider calls: not on the main thread); null when the store will not say. */
+        fun read(context: Context, access: Access): LibraryStamp? = runCatching {
+            val volumes = MediaStore.getExternalVolumeNames(context).sorted().map { v ->
+                "$v:${MediaStore.getVersion(context, v)}:${MediaStore.getGeneration(context, v)}"
+            }
+            LibraryStamp(access, volumes)
+        }.getOrNull()
+    }
+}
+
+/**
+ * When the library loads (docs/PERFORMANCE.md). A running load is never cancelled by a new request: its query would
+ * go on in the media provider anyway, so two full reads would compete. The request makes it run once more when it
+ * ends, which picks up whatever changed meanwhile. A check on resume ([covers]) needs no load at all when the store
+ * still has the stamp of the last finished load or of the one running now.
+ */
+internal class RefreshGate {
+    private var running = false
+    private var again = false
+    private var loadedStamp: LibraryStamp? = null
+    private var runningAccess: Access? = null
+    private var runningStamp: LibraryStamp? = null
+
+    /** True: start a load now. False: one is running and will run once more when it ends. */
+    @Synchronized
+    fun request(): Boolean {
+        if (running) {
+            again = true
+            return false
+        }
+        running = true
+        return true
+    }
+
+    /** The running load reads with [access]; its stamp follows in [read]. */
+    @Synchronized
+    fun started(access: Access) {
+        runningAccess = access
+        runningStamp = null
+    }
+
+    /** The running load read the store at [stamp] (null: the store would not say). */
+    @Synchronized
+    fun read(stamp: LibraryStamp?) {
+        runningStamp = stamp
+    }
+
+    /** A load ended with [stamp]. True: load again (asked for while it ran); false: the gate is idle. */
+    @Synchronized
+    fun finished(stamp: LibraryStamp?): Boolean {
+        loadedStamp = stamp
+        runningAccess = null
+        runningStamp = null
+        if (again) {
+            again = false
+            return true
+        }
+        running = false
+        return false
+    }
+
+    /** A load failed: forget what it read, so the next request loads. */
+    @Synchronized
+    fun failed() {
+        loadedStamp = null
+        runningAccess = null
+        runningStamp = null
+        again = false
+        running = false
+    }
+
+    /**
+     * True when the store at [stamp] needs no load: it is what the last load read, or a load with the same access is
+     * reading it now (one that has not read its stamp yet started a moment ago, so it sees at least as much; changes
+     * made meanwhile reach the content observer, which always loads).
+     */
+    @Synchronized
+    fun covers(stamp: LibraryStamp?): Boolean {
+        if (stamp == null || !stamp.comparable) return false
+        if (stamp == loadedStamp) return true
+        return running && runningAccess == stamp.access && (runningStamp == null || runningStamp == stamp)
+    }
+}

@@ -30,7 +30,9 @@ object MediaSource {
         }
         val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val out = ArrayList<MediaItem>()
-        context.contentResolver.query(uri, projection, args, null)?.use { c ->
+        val name = if (trashed) "MediaSource.trashed" else "MediaSource.live"
+        // The query section ends when the first window of rows is filled; the rest of the read is the loop below.
+        traced("$name.query") { context.contentResolver.query(uri, projection, args, null)?.also { it.count } }?.use { c ->
             val iId = c.getColumnIndexOrThrow(C._ID)
             val iType = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
             val iMime = c.getColumnIndexOrThrow(C.MIME_TYPE)
@@ -70,7 +72,7 @@ object MediaSource {
             }
         }
         // Newest first; id breaks ties so the order is stable between reloads.
-        out.sortWith(compareByDescending<MediaItem> { it.takenMs }.thenByDescending { it.id })
+        traced("$name.sort") { out.sortWith(compareByDescending<MediaItem> { it.takenMs }.thenByDescending { it.id }) }
         return out
     }
 }

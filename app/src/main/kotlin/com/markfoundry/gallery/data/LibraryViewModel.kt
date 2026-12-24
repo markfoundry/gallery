@@ -10,11 +10,13 @@ import androidx.lifecycle.viewModelScope
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.Albums
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -38,9 +40,16 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _trashed = MutableStateFlow<List<MediaItem>>(emptyList())
     val trashed: StateFlow<List<MediaItem>> = _trashed.asStateFlow()
 
+    // Grouped off the main thread: a new load costs the frames nothing here.
     val albums: StateFlow<List<Album>> = _items
-        .map { Albums.from(it.orEmpty()) }
+        .map { traced("Albums.from") { Albums.from(it.orEmpty()) } }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _byId = MutableStateFlow<Map<Long, MediaItem>>(emptyMap())
+
+    /** [items] by id, built with each load off the main thread (the viewer looks every page up in it). */
+    val itemsById: StateFlow<Map<Long, MediaItem>> = _byId.asStateFlow()
 
     private val _canManage = MutableStateFlow(MediaManage.isGranted(app))
     val canManageMedia: StateFlow<Boolean> = _canManage.asStateFlow()
@@ -53,8 +62,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     /** True while a load runs (the first and every refresh); screens show a progress line only when it is slow. */
     val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
 
-    private var loading: Job? = null
-    private var generation = 0
+    private val gate = RefreshGate()
     private val handler = Handler(Looper.getMainLooper())
     private val reloadSoon = Runnable { refresh() }
     private val observer = object : ContentObserver(handler) {
@@ -70,36 +78,84 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         refresh()
     }
 
-    /** Call on resume and after any change this app made. Safe to call often: a running load is replaced. */
+    /**
+     * Call after any change this app made, and whenever the library may have changed: it always loads. A load that is
+     * running is not restarted; it runs once more when it ends (docs/PERFORMANCE.md).
+     */
     fun refresh() {
-        loading?.cancel()
-        val run = ++generation
-        loading = viewModelScope.launch {
+        if (!gate.request()) return
+        viewModelScope.launch {
             _syncing.value = true
             try {
-                val access = MediaAccess.current(app)
-                _access.value = access
-                _canManage.value = MediaManage.isGranted(app)
-                if (access == Access.NONE) {
-                    _items.value = null
-                    _trashed.value = emptyList()
-                    return@launch
-                }
-                val (live, bin) = withContext(Dispatchers.IO) { MediaSource.load(app) to MediaSource.load(app, trashed = true) }
-                _items.value = live
-                _trashed.value = bin
-                // The viewer may be showing something that just disappeared (deleted elsewhere).
-                _viewer.value?.let { s ->
-                    val ids = live.mapTo(HashSet()) { it.id }
-                    val kept = s.items.filter { it.id in ids || it.expiresSec > 0 }
-                    if (kept.size != s.items.size) _viewer.value = if (kept.isEmpty()) null else ViewerSession(kept, s.index.coerceIn(0, kept.lastIndex))
-                }
+                do {
+                    val stamp = load()
+                } while (gate.finished(stamp))
+            } catch (e: Throwable) {
+                gate.failed()
+                throw e
             } finally {
-                // A newer refresh owns the flag once it has started.
-                if (run == generation) _syncing.value = false
+                _syncing.value = false
             }
         }
     }
+
+    /**
+     * Call on resume: loads only when something may have changed since the last load (or the one running now) read
+     * the store: a new generation, another access level, or partial access, which is always read again.
+     */
+    fun refreshIfChanged() {
+        viewModelScope.launch {
+            val access = MediaAccess.current(app)
+            _access.value = access
+            _canManage.value = MediaManage.isGranted(app)
+            val stamp = if (access == Access.NONE) null else withContext(Dispatchers.IO) { LibraryStamp.read(app, access) }
+            if (!gate.covers(stamp)) refresh()
+        }
+    }
+
+    /** One read of the library; returns the stamp of the store it read (null when unknown or without access). */
+    private suspend fun load(): LibraryStamp? {
+        val access = MediaAccess.current(app)
+        _access.value = access
+        _canManage.value = MediaManage.isGranted(app)
+        if (access == Access.NONE) {
+            _items.value = null
+            _trashed.value = emptyList()
+            _byId.value = emptyMap()
+            return null
+        }
+        val previous = _items.value
+        gate.started(access)
+        val read = withContext(Dispatchers.IO) {
+            val stamp = LibraryStamp.read(app, access)
+            gate.read(stamp)
+            // The trash is read alongside the library, not after it: the provider answers both at once.
+            val (live, bin) = coroutineScope {
+                val bin = async { MediaSource.load(app, trashed = true) }
+                traced("MediaSource.load") { MediaSource.load(app) } to bin.await()
+            }
+            // Compared here, not on the main thread: an unchanged library is not published again.
+            val same = live == previous
+            Loaded(stamp, if (same) null else live, if (same) null else live.associateBy { it.id }, bin)
+        }
+        val live = read.live
+        traced("Library.publish") {
+            if (live != null) {
+                _byId.value = read.byId!!
+                _items.value = live
+            }
+            _trashed.value = read.bin
+        }
+        // The viewer may be showing something that just disappeared (deleted elsewhere).
+        _viewer.value?.let { s ->
+            val ids = _byId.value
+            val kept = s.items.filter { it.id in ids || it.expiresSec > 0 }
+            if (kept.size != s.items.size) _viewer.value = if (kept.isEmpty()) null else ViewerSession(kept, s.index.coerceIn(0, kept.lastIndex))
+        }
+        return read.stamp
+    }
+
+    private class Loaded(val stamp: LibraryStamp?, val live: List<MediaItem>?, val byId: Map<Long, MediaItem>?, val bin: List<MediaItem>)
 
     fun openViewer(items: List<MediaItem>, index: Int) {
         if (items.isNotEmpty()) _viewer.value = ViewerSession(items, index.coerceIn(0, items.lastIndex))
