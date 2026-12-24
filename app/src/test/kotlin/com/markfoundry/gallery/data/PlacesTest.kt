@@ -58,6 +58,26 @@ class PlacesTest {
         assertEquals(0, LocationTable.EMPTY.size)
     }
 
+    @Test
+    fun fiftyThousandLocationsMergeAndRoundTripFast() {
+        val all = (1L..50_000L).associateWith { LocationTable.Entry(it, (it % 90).toFloat(), (it % 180).toFloat()) }
+        val table = LocationTable.of(all)
+        val batch = (50_001L..51_000L).associateWith { LocationTable.Entry.none(it) }
+        val keep = (1L..51_000L).toHashSet()
+        var merged = table
+        val mergeMs = com.markfoundry.gallery.bestTimeMs { merged = table.merge(batch, keep) }
+        assertTrue("merge took $mergeMs ms", mergeMs < 300)
+        assertEquals(51_000, merged.size)
+        var back: LocationTable? = null
+        val ioMs = com.markfoundry.gallery.bestTimeMs { back = LocationTable.decode(merged.encode()) }
+        assertTrue("encode and decode took $ioMs ms", ioMs < 300)
+        assertEquals(51_000, back!!.size)
+        assertEquals(7.0, back!![7]!!.lat, 1e-6)
+        assertFalse(merged.hasOthers(keep))
+        val lookups = com.markfoundry.gallery.bestTimeMs { for (id in 1L..50_000L) merged.knows(item(id, id * 1000)) }
+        assertTrue("lookups took $lookups ms", lookups < 300)
+    }
+
     private val geonamesRow = listOf(
         "1273294", "Madikeri", "Madikeri", "Mercara", "12.42602", "75.7382", "P", "PPL", "IN", "", "19", "", "", "",
         "33381", "", "1150", "Asia/Kolkata", "2020-06-10",
