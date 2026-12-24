@@ -43,6 +43,27 @@ class PeopleSafetyTest {
     }
 
     @Test
+    fun everyEncryptionClaimSaysWhatIsNotEncryptedToo() {
+        // FaceStore seals face vectors and names only; photo ids, face boxes, groups and "Not X" links are plain.
+        val claims = listOf(PeopleText.CONSENT_STAYS_BODY, PeopleText.SETTINGS_AT_REST, PeopleText.PRIVACY_AT_REST)
+        for (c in claims) {
+            assertTrue(c, c.contains("vectors and names", ignoreCase = true))
+            assertTrue(c, c.contains("encrypted"))
+            assertTrue(c, c.contains("not") && c.contains("grouped") || c.contains("groups are not"))
+            assertTrue(c, c.contains("Where faces are") || c.contains("face positions"))
+        }
+    }
+
+    @Test
+    fun theConsentPromiseMatchesWhenBackgroundScansRun() {
+        // The default background pass needs the charger AND an idle phone (ScanPolicy), so the consent copy says both.
+        val c = com.markfoundry.gallery.ml.ScanPolicy.background(onlyWhileCharging = true)
+        assertTrue(c.requiresCharging && c.requiresDeviceIdle)
+        assertTrue(PeopleText.CONSENT_SCAN_BODY.contains("charging"))
+        assertTrue(PeopleText.CONSENT_SCAN_BODY.contains("not in use"))
+    }
+
+    @Test
     fun theMissingBannerSaysHowManyAndWhy() {
         assertEquals(
             "No photos could be read just now, so People kept the faces from 1 photo.",

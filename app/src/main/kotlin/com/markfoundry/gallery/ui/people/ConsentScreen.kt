@@ -71,8 +71,8 @@ fun ConsentScreen(onTurnOn: () -> Unit, onNotNow: () -> Unit) {
                 modifier = Modifier.semantics { heading() }.appear(),
             )
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                Fact(Icons.Outlined.PhoneAndroid, "Stays on this phone", "Face data is stored only here, encrypted, and is never backed up or shared.", 0)
-                Fact(Icons.Outlined.BatteryChargingFull, "Works while charging", "Scanning runs in the background when the phone is charging.", 1)
+                Fact(Icons.Outlined.PhoneAndroid, "Stays on this phone", PeopleText.CONSENT_STAYS_BODY, 0)
+                Fact(Icons.Outlined.BatteryChargingFull, "Works while charging", PeopleText.CONSENT_SCAN_BODY, 1)
                 Fact(Icons.Outlined.DeleteOutline, "You can delete it any time", "Turning People off removes all face data.", 2)
             }
             Text(

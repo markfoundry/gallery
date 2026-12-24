@@ -60,14 +60,15 @@ object ScanBanner {
         return when {
             running && p.manual -> ScanBannerModel("Scanning $done of $total", "Scanning now. You can keep using the app.", BannerAction.PAUSE, fraction)
             waiting && !running -> ScanBannerModel("Scanning $done of $total", "Starting. Scan now waits while the battery is low.", BannerAction.CANCEL, fraction)
+            // Background passes wait for an idle phone as well as the charger (ScanPolicy.background): the copy says both.
             running || p.done == 0 -> ScanBannerModel(
                 "Scanning $done of $total",
-                if (onlyWhileCharging) "Runs on this phone while it charges." else "Runs on this phone in the background.",
+                if (onlyWhileCharging) "Runs on this phone while it charges and is not in use." else "Runs on this phone while it is not in use.",
                 BannerAction.SCAN_NOW, fraction,
             )
             else -> ScanBannerModel(
                 "Paused at $done of $total",
-                if (onlyWhileCharging) "Continues when charging." else "Continues in the background.",
+                if (onlyWhileCharging) "Continues when the phone is charging and not in use." else "Continues when the phone is not in use.",
                 BannerAction.SCAN_NOW, fraction,
             )
         }

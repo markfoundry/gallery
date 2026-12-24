@@ -136,7 +136,7 @@ fun PeopleSettingsScreen(
                             )
                             item(
                                 "Face data on this phone",
-                                supporting = "Encrypted, not backed up",
+                                supporting = PeopleText.SETTINGS_AT_REST,
                                 icon = Icons.Outlined.Storage,
                                 trailing = {
                                     Text(

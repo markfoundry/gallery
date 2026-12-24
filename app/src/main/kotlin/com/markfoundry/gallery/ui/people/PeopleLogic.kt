@@ -91,6 +91,22 @@ object PeopleText {
 
     fun allDone(name: String?): String = "Thanks. Grouping for ${name ?: "this person"} is up to date."
 
+    // What is encrypted, said exactly (review 25 Dec, P1 11): FaceStore seals each face vector and each name; which
+    // photos have faces, the face boxes, the grouping and the "Not X" links are plain SQLite so they can be queried.
+
+    /** Consent (design 5.23), "Stays on this phone". */
+    const val CONSENT_STAYS_BODY = "Face data is stored only here and is never backed up or shared. Face vectors and names are encrypted. " +
+        "Where faces are in your photos and how they are grouped are not."
+
+    /** Consent, "Works while charging": the background pass also waits for an idle phone (ScanPolicy.background). */
+    const val CONSENT_SCAN_BODY = "Scanning runs in the background while the phone is charging and not in use."
+
+    /** People settings, the "Face data on this phone" row. */
+    const val SETTINGS_AT_REST = "Face vectors and names encrypted; face positions and groups are not. Not backed up."
+
+    /** Settings > Privacy, "People face data" while People is on. */
+    const val PRIVACY_AT_REST = "Face vectors and names encrypted; face positions and groups are not"
+
     /** The grid's banner while [ForgetGuard] holds missing photos (review 25 Dec, P0 3). */
     fun missingBanner(m: MissingPhotos, locale: Locale = Locale.getDefault()): String = when {
         m.reason == HoldReason.EMPTY_LIBRARY -> "No photos could be read just now, so People kept the faces from ${photos(m.count, locale)}."

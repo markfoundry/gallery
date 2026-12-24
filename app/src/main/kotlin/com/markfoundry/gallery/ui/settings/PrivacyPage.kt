@@ -45,6 +45,7 @@ import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.ml.PeoplePrefs
 import com.markfoundry.gallery.settings.PrivacyReport
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.people.PeopleText
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -212,7 +213,8 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
             d.faceBytes > 0 -> size(d.faceBytes)
             else -> "None"
         }
-        val faceWhy = if (d?.peopleOn == true) "Encrypted, in the app's own storage" else "People is off. No face data is made"
+        // People's claim is exact (review 25 Dec, P1 11): only face vectors and names are encrypted.
+        val faceWhy = if (d?.peopleOn == true) PeopleText.PRIVACY_AT_REST else "People is off. No face data is made"
         val vault = when {
             d == null -> "..."
             d.vaultSetUp -> size(d.vaultBytes)
