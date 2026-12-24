@@ -142,6 +142,7 @@ internal fun VaultHome(
     val task by controller.task.collectAsStateWithLifecycle()
     val config by controller.config.collectAsStateWithLifecycle()
     val pages = remember { PageStack<VaultPage>(VaultPage.Grid) }
+    val exportForm = remember { ExportForm() }
     val source = remember { MediaStoreImportSource(context) }
     val space = remember { VaultSpace(context) }
     val writer = remember { MediaStoreWriter(context) }
@@ -183,10 +184,13 @@ internal fun VaultHome(
         when (page) {
             VaultPage.Grid -> VaultGridPage(
                 controller, store, items, config, settings, session,
-                busyFraction = (task as? Task.MovingOut)?.let { if (it.total == 0) 0f else it.done / it.total.toFloat() },
+                busyFraction = (task as? Task.MovingOut)?.let(VaultLogic::fraction),
                 onOpenItem = { pages.push(VaultPage.Viewer(it.uuid)) },
                 onAdd = { pages.push(VaultPage.Pick) },
-                onPage = pages::push,
+                onPage = { page ->
+                    if (page is VaultPage.Export) exportForm.reset(page.importFile)
+                    pages.push(page)
+                },
                 onClose = onClose,
                 onResume = { controller.resumeImport(source, trasher, space) },
                 onLeave = {
@@ -217,9 +221,11 @@ internal fun VaultHome(
                 startImport(picked.map(ImportCandidate::from))
             }
             is VaultPage.Export -> VaultExportPage(
-                controller, items, config, session,
-                importFile = page.importFile,
-                onBack = { pages.pop() },
+                controller, items, config, session, exportForm,
+                onBack = {
+                    exportForm.reset(false)
+                    pages.pop()
+                },
             )
             VaultPage.Settings -> VaultSettingsPage(controller, config, session, onBack = { pages.pop() })
             VaultPage.Task -> VaultTaskPage(
@@ -227,10 +233,15 @@ internal fun VaultHome(
                 onOpenTrash = onOpenTrash,
                 onDone = {
                     controller.dismissResult()
+                    exportForm.reset(false)
                     pages.reset()
                 },
+                // Back to the export page as it was: the same file (with the refusal shown) or the same settings.
                 onTryAgain = {
+                    val refused = (task as? Task.FileImported)?.result?.let(VaultCopy::fileImportMessage)
                     controller.dismissResult()
+                    exportForm.secret = ""
+                    if (refused != null) exportForm.secretError = refused
                     if (pages.top !is VaultPage.Export) pages.push(VaultPage.Export())
                 },
             )

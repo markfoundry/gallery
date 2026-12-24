@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,12 +77,39 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A chosen export file and what it says about itself (no secret needed); [info] null = not an export. */
-private data class PickedFile(val uri: Uri, val info: ExportInfo?)
+internal data class PickedFile(val uri: Uri, val info: ExportInfo?)
+
+/**
+ * What the export page holds, kept by the open vault so "Try again" after the task page comes back to the same
+ * file and mode. Memory only; [reset] clears the passphrase and secret when the page is opened anew or left.
+ */
+@Stable
+internal class ExportForm {
+    var reading by mutableStateOf(false)
+    var withPhrase by mutableStateOf(false)
+    var phrase by mutableStateOf("")
+    var picked by mutableStateOf<PickedFile?>(null)
+    var secret by mutableStateOf("")
+    var secretError by mutableStateOf<String?>(null)
+
+    /** Open the file picker as soon as the page shows (once). */
+    var autoPick = false
+
+    fun reset(importFile: Boolean) {
+        reading = importFile
+        autoPick = importFile
+        withPhrase = false
+        phrase = ""
+        picked = null
+        secret = ""
+        secretError = null
+    }
+}
 
 /**
  * Export (design 5.33): the uninstall warning first, what the file is and what opens it, when the last export was,
- * an optional passphrase, then "Choose where to save". "Import an export file" switches the page to reading one back;
- * [importFile] opens it that way (from the grid's menu). Both run on the task page.
+ * an optional passphrase, then "Choose where to save". "Import an export file" switches the page to reading one back
+ * (the grid's menu opens it that way through [form]). Both run on the task page.
  */
 @Composable
 internal fun VaultExportPage(
@@ -89,7 +117,7 @@ internal fun VaultExportPage(
     items: List<VaultItem>,
     config: VaultConfig,
     session: VaultSession,
-    importFile: Boolean,
+    form: ExportForm,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -97,13 +125,10 @@ internal fun VaultExportPage(
     val motion = LocalMotion.current
     val scope = rememberCoroutineScope()
     val appName = stringResource(R.string.app_name)
-    var reading by remember { mutableStateOf(importFile) }
-    var withPhrase by remember { mutableStateOf(false) }
-    var phrase by remember { mutableStateOf("") }
-    var picked by remember { mutableStateOf<PickedFile?>(null) }
     var checking by remember { mutableStateOf(false) }
-    var secret by remember { mutableStateOf("") }
-    var secretError by remember { mutableStateOf<String?>(null) }
+    val reading = form.reading
+    val withPhrase = form.withPhrase
+    val phrase = form.phrase
     val phraseOk = !withPhrase || PassphraseRules.isAcceptable(phrase.toCharArray())
 
     fun busy(): Boolean {
@@ -125,39 +150,44 @@ internal fun VaultExportPage(
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         controller.vault.releaseAutoLock()
         if (uri == null) return@rememberLauncherForActivityResult
-        secret = ""
-        secretError = null
+        form.secret = ""
+        form.secretError = null
         checking = true
         scope.launch {
             val info = withContext(Dispatchers.IO) { controller.vault.exportInfo { openOrFail(resolver, uri) } }
-            picked = PickedFile(uri, info)
+            form.picked = PickedFile(uri, info)
             checking = false
         }
     }
 
     fun pickFile() {
-        reading = true
+        form.reading = true
         controller.vault.holdAutoLock()
         open.launch(arrayOf("*/*"))
     }
 
     fun addFromFile(file: PickedFile) {
         val info = file.info ?: return
-        val code = RecoveryCode.parse(secret)
+        val code = RecoveryCode.parse(form.secret)
         val key = when {
             code is RecoveryCode.Parsed.Ok -> ExportSecret.Recovery(code.code)
-            info.hasPassphrase -> ExportSecret.Passphrase(secret.toCharArray())
+            info.hasPassphrase -> ExportSecret.Passphrase(form.secret.toCharArray())
             else -> null
         }
         if (key == null) {
-            secretError = "That code has a typo. Check each group of 4."
+            form.secretError = "That code has a typo. Check each group of 4."
             return
         }
         if (busy()) return
         controller.importFile({ openOrFail(resolver, file.uri) }, key)
     }
 
-    LaunchedEffect(Unit) { if (importFile) pickFile() }
+    LaunchedEffect(Unit) {
+        if (form.autoPick) {
+            form.autoPick = false
+            pickFile()
+        }
+    }
     SideEffect { session.snackbarLift = AboveButton }
 
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars).imePadding()) {
@@ -175,9 +205,9 @@ internal fun VaultExportPage(
                 verticalArrangement = Arrangement.spacedBy(Spacing.m),
             ) {
                 if (importing) {
-                    ImportFileBody(picked, checking, secret, secretError) {
-                        secret = it
-                        secretError = null
+                    ImportFileBody(form.picked, checking, form.secret, form.secretError) {
+                        form.secret = it
+                        form.secretError = null
                     }
                 } else {
                     WarningCard(VaultCopy.exportWarning(appName), title = VaultCopy.EXPORT_WARNING_TITLE)
@@ -190,20 +220,20 @@ internal fun VaultExportPage(
                         style = MaterialTheme.typography.bodyMedium,
                         color = if (config.lastExportMs > 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                     )
-                    SwitchRow(VaultCopy.PASSPHRASE_ROW, VaultCopy.PASSPHRASE_BODY, withPhrase) { withPhrase = it }
+                    SwitchRow(VaultCopy.PASSPHRASE_ROW, VaultCopy.PASSPHRASE_BODY, withPhrase) { form.withPhrase = it }
                     AnimatedVisibility(withPhrase, enter = fadeIn(motion.effects()) + expandVertically(motion.spatial()), exit = fadeOut(motion.effectsFast()) + shrinkVertically(motion.spatial())) {
                         SecretField(
                             value = phrase,
                             label = "Passphrase",
                             error = VaultCopy.PASSPHRASE_WEAK.takeIf { phrase.isNotEmpty() && !phraseOk },
-                            onChange = { phrase = it },
+                            onChange = { form.phrase = it },
                         )
                     }
                     TextButton(onClick = ::pickFile) { Text(VaultCopy.IMPORT_FILE) }
                 }
             }
         }
-        val file = picked
+        val file = form.picked
         val label = when {
             !reading -> VaultCopy.CHOOSE_WHERE
             file?.info != null -> "Add to Vault"
@@ -213,7 +243,7 @@ internal fun VaultExportPage(
             label = label,
             enabled = when {
                 !reading -> items.isNotEmpty() && phraseOk
-                file?.info != null -> secret.isNotBlank()
+                file?.info != null -> form.secret.isNotBlank()
                 else -> !checking
             },
             onClick = {
