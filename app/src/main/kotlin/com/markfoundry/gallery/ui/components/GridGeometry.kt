@@ -137,8 +137,33 @@ class GridGeometry private constructor(
         return itemOfRow[r]
     }
 
+    /** The last item at or before [row] (skipping headers), or the first one after when only headers precede; -1 when empty. */
+    fun lastItemUpTo(row: Int): Int {
+        if (rowCount == 0) return -1
+        var r = row.coerceIn(0, rowCount - 1)
+        while (r >= 0 && itemOfRow[r] < 0) r--
+        return if (r < 0) firstItemFrom(0) else itemOfRow[r]
+    }
+
+    /**
+     * The item at the bottom when scrolled to [scrollPx] with a [viewport] tall view: the last tile of the line the
+     * view's bottom edge is on (before a header there, the tile above it). The bottom-up grid's scroller names this one.
+     */
+    fun itemAtBottom(scrollPx: Int, viewport: Int): Int {
+        if (lineCount == 0) return -1
+        val line = lineAtY((scrollPx + viewport - 1).coerceIn(0, (contentHeight - 1).coerceAtLeast(0)))
+        val lastRow = if (line + 1 < lineCount) lineFirstRow[line + 1] - 1 else rowCount - 1
+        return lastItemUpTo(lastRow)
+    }
+
+    /** The scroll position that puts the top of [row]'s line [y] pixels below the top of the view. */
+    fun targetPutting(row: Int, y: Int): ScrollTarget = targetAt(topOf(row) - y)
+
     /** True when [row]'s whole line lies between [fromPx] and [toPx] (content coordinates). */
     fun isWithin(row: Int, fromPx: Int, toPx: Int): Boolean = topOf(row) >= fromPx && topOf(row) + heights[row] <= toPx
+
+    /** Pixels scrolled at [fraction] of the scroll range. */
+    fun scrollAt(fraction: Float, viewport: Int): Int = scrollPx(fraction, viewport)
 
     private fun scrollPx(fraction: Float, viewport: Int): Int = (fraction.coerceIn(0f, 1f) * maxScroll(viewport)).roundToInt()
 

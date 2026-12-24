@@ -35,6 +35,13 @@ enum class NavLabels { ALWAYS, SELECTED, NEVER }
 enum class MotionPref { SYSTEM, FULL, REDUCED }
 
 /**
+ * Which way the photo grids run. TOP_DOWN is Android's: the list starts at the top (newest first by default) and
+ * scrolling down goes back in time. BOTTOM_UP is iOS Photos': the list starts at the bottom, where the grid opens and
+ * stays, and scrolling up goes back in time. Either way a section reads left to right, top to bottom.
+ */
+enum class GridDirection { TOP_DOWN, BOTTOM_UP }
+
+/**
  * Every visual and behavioural choice lives here, with a default on each field.
  * Stored as one JSON file. [SCHEMA_VERSION] only goes up; [fromJson] reads old files (see [SettingsMigration])
  * and falls back to defaults. To add a setting: add the field with a default, write it in [toJson], read it in
@@ -109,6 +116,8 @@ data class AppSettings(
     val vaultBiometric: Boolean = true,
     /** True once the welcome screen has been shown. */
     val onboardingDone: Boolean = false,
+    // Added after schema 3 without a version bump: additive, and a file without the key reads the default.
+    val gridDirection: GridDirection = GridDirection.TOP_DOWN,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -169,6 +178,7 @@ data class AppSettings(
         .put("vaultLockAfterSec", vaultLockAfterSec)
         .put("vaultBiometric", vaultBiometric)
         .put("onboardingDone", onboardingDone)
+        .put("gridDirection", gridDirection.name)
         .toString()
 
     companion object {
@@ -261,6 +271,7 @@ data class AppSettings(
             vaultLockAfterSec = o.optInt("vaultLockAfterSec", d.vaultLockAfterSec).takeIf { it in VAULT_LOCK_CHOICES } ?: d.vaultLockAfterSec,
             vaultBiometric = o.optBoolean("vaultBiometric", d.vaultBiometric),
             onboardingDone = o.optBoolean("onboardingDone", d.onboardingDone),
+            gridDirection = enumOr(o.optString("gridDirection"), d.gridDirection),
         )
 
         internal inline fun <reified E : Enum<E>> enumOr(name: String, fallback: E): E =

@@ -388,6 +388,13 @@ object SettingsRegistry {
         listOf("descending", "ascending", "reverse", "oldest", "newest", "order", "largest", "z to a"),
         { it.sortDescending }, { s, v -> s.copy(sortDescending = v) },
     )
+    /** Drawn as two cards with a preview each (settings `DirectionRow`), not as a segmented control. */
+    val gridDirection = ChoiceSetting(
+        "gridDirection", "Scroll direction", "Where the newest photos sit, and where the grid opens", Page.GRID, true,
+        listOf("scroll", "direction", "bottom", "upside down", "iphone", "ios", "apple", "newest at the bottom", "flip"),
+        listOf(Option(GridDirection.TOP_DOWN, "Top to bottom"), Option(GridDirection.BOTTOM_UP, "Bottom to top")),
+        { it.gridDirection }, { s, v -> s.copy(gridDirection = v) },
+    )
     val hideScreenshots = ToggleSetting(
         "hideScreenshots", "Hide screenshots in timeline", "They stay in their album and in Screenshots", Page.GRID, true,
         listOf("screenshot", "screen capture", "hide", "clutter", "timeline"),
@@ -527,7 +534,7 @@ object SettingsRegistry {
         headerStyle, headerSerif, stickyHeaders, sectionLead, videoBadge, favoriteBadge, badgeStyle,
         density, navBarStyle, navLabels, hideBarsOnScroll, memoriesStrip,
         themeMode, amoled, dynamicColor, accent, neutralSurfaces, textScale, motion, haptics,
-        grouping, sortKey, sortDescending, hideScreenshots, pinchToZoom, autoGroupingOnZoom, fastScroller, dragSelect, startTab,
+        grouping, sortKey, sortDescending, gridDirection, hideScreenshots, pinchToZoom, autoGroupingOnZoom, fastScroller, dragSelect, startTab,
         viewerBackground, tapToHideUi, swipeDownToClose, viewerInfoOnSwipeUp, doubleTapZoom, keepScreenOn,
         videoAutoplay, videoMute, videoLoop, motionPhotoAutoplay,
         trashRetention, confirmPermanentDelete, stripLocation,

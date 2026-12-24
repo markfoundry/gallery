@@ -179,6 +179,33 @@ class GridGeometryTest {
     }
 
     @Test
+    fun theBottomEdgeNamesTheLastTileOfItsLine() {
+        val g = square()
+        // Lines (100 px each): header 0-100, tiles 1-4 100-200, tile 5 200-300, header 300-400, tiles 7-8 400-500.
+        assertEquals(3, g.itemAtBottom(0, 200))
+        assertEquals(4, g.itemAtBottom(0, 300))
+        // The bottom edge on a header: the tile above it.
+        assertEquals(4, g.itemAtBottom(0, 350))
+        assertEquals(6, g.itemAtBottom(400, 100))
+        assertEquals(6, g.itemAtBottom(10_000, 100))
+        // Above any tile: the first one.
+        assertEquals(0, g.itemAtBottom(0, 50))
+        assertEquals(-1, GridGeometry.EMPTY.itemAtBottom(0, 100))
+        assertEquals(4, g.lastItemUpTo(6))
+        assertEquals(0, g.lastItemUpTo(0))
+    }
+
+    @Test
+    fun targetPuttingPlacesARowAtAHeight() {
+        val g = square()
+        // Row 7 (tile 5) has its line top at 400: 150 px below the view's top means scrolled to 250.
+        val t = g.targetPutting(7, 150)
+        assertEquals(250, g.scrollOf(t.row, t.offset))
+        assertEquals(ScrollTarget(0, 0), g.targetPutting(1, 500))
+        assertEquals(250, g.scrollAt(0.5f, 0))
+    }
+
+    @Test
     fun fiftyThousandItemsBuildFast() {
         val lib = syntheticLibrary(50_000)
         val r = Grouping.rows(lib, Granularity.DAY, ZoneId.of("UTC"), Locale.ENGLISH, 0)

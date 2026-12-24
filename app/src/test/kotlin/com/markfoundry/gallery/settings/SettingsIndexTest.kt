@@ -31,7 +31,8 @@ class SettingsIndexTest {
         val all = shownSettings(advanced = true).map { it.key }.toSet()
         val visible = SettingsRegistry.settings.filter { SettingsRegistry.visible(it, defaults, phone) }.map { it.key }.toSet()
         assertEquals(visible, all)
-        assertEquals(16, shownSettings(advanced = false).size)
+        // 16 in design 5.38, plus the owner's scroll direction (12-24).
+        assertEquals(17, shownSettings(advanced = false).size)
     }
 
     @Test
@@ -116,6 +117,24 @@ class SettingsIndexTest {
         assertEquals("No internet permission", SettingsIndex.summary(Page.PRIVACY, defaults, phone, offline = true))
         assertEquals("Has the internet permission", SettingsIndex.summary(Page.PRIVACY, defaults, phone, offline = false))
         assertEquals("Classic", SettingsIndex.summary(Page.LOOK, defaults, phone))
+        assertEquals("4 columns, by day, bottom to top", SettingsIndex.summary(Page.GRID, defaults.copy(gridDirection = GridDirection.BOTTOM_UP), phone))
+    }
+
+    @Test
+    fun theScrollDirectionSitsWithTheOrderAndSaysWhatItDoes() {
+        val grid = SettingsIndex.shown(Page.GRID, defaults, phone, advanced = false).flatMap { it.entries }.map { it.key }
+        assertEquals(listOf("grouping", "sortKey", "sortDescending", "gridDirection", "hideScreenshots"), grid.take(5))
+        assertEquals("Grid", SettingsIndex.breadcrumb("gridDirection"))
+        fun line(d: GridDirection, key: SortKey = SortKey.TAKEN, descending: Boolean = true) = SettingsIndex.directionLine(d, key, descending)
+        assertEquals("Newest at the top. Scroll down to go back in time.", line(GridDirection.TOP_DOWN))
+        assertEquals("Newest at the bottom, like iPhone. Scroll up to go back in time.", line(GridDirection.BOTTOM_UP))
+        // With "Newest first" off the list starts with the oldest, at whichever edge the grid starts from.
+        assertEquals("Oldest at the bottom. Scroll up for newer photos.", line(GridDirection.BOTTOM_UP, descending = false))
+        assertEquals("Oldest at the top. Scroll down for newer photos.", line(GridDirection.TOP_DOWN, SortKey.ADDED, descending = false))
+        assertEquals("A at the bottom. Scroll up for the rest.", line(GridDirection.BOTTOM_UP, SortKey.NAME, descending = false))
+        assertEquals("Largest at the top. Scroll down for the rest.", line(GridDirection.TOP_DOWN, SortKey.SIZE))
+        // Not a look key: changing it never makes the look Custom.
+        assertEquals(Look.CLASSIC, apply(defaults, SettingsIndex.change(SettingsRegistry.gridDirection, GridDirection.BOTTOM_UP)).look)
     }
 
     @Test

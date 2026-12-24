@@ -71,16 +71,20 @@ class SettingsRegistryTest {
         assertEquals(NavBarStyle.entries.size, SettingsRegistry.navBarStyle.options.size)
         assertEquals(NavLabels.entries.size, SettingsRegistry.navLabels.options.size)
         assertEquals(MotionPref.entries.size, SettingsRegistry.motion.options.size)
+        assertEquals(GridDirection.entries.toList(), SettingsRegistry.gridDirection.options.map { it.value })
+        assertEquals("Bottom to top", SettingsRegistry.gridDirection.label(defaults.copy(gridDirection = GridDirection.BOTTOM_UP)))
         assertEquals(AppSettings.VAULT_LOCK_CHOICES, SettingsRegistry.vaultLockAfter.options.map { it.value })
         assertEquals("Library", SettingsRegistry.startTab.label(defaults.copy(startTab = StartTab.ALBUMS)))
         for (c in SettingsRegistry.settings.filterIsInstance<ChoiceSetting<*>>()) assertTrue(c.key, c.selectedIndex(defaults) >= 0)
     }
 
     @Test
-    fun simpleModeShowsSixteenEverydaySettings() {
+    fun simpleModeShowsSeventeenEverydaySettings() {
         val simple = SettingsRegistry.settings.filter { it.simple && SettingsRegistry.visible(it, defaults, phone) }
-        // Design 5.38: "Simple shows about 16 settings in total across pages".
-        assertEquals(16, simple.size)
+        // Design 5.38: "Simple shows about 16 settings in total across pages". The owner's scroll direction (12-24)
+        // made it 17: an iPhone switcher looks for it first.
+        assertEquals(17, simple.size)
+        assertTrue(SettingsRegistry.gridDirection in simple)
         // Android 11 has no wallpaper colours: that one is hidden, not broken.
         assertFalse(SettingsRegistry.visible(SettingsRegistry.dynamicColor, defaults, Env(30)))
     }
@@ -161,6 +165,9 @@ class SettingsRegistryTest {
         // Cards are searchable too.
         assertTrue("noInternet" in keys("internet"))
         assertTrue("backup" in keys("export"))
+        // Someone coming from an iPhone finds the scroll direction.
+        assertEquals("gridDirection", keys("scroll direction").first())
+        assertTrue("gridDirection" in keys("iphone"))
         // Every word must match; order and case do not matter.
         assertEquals(keys("columns landscape").first(), "columnsLandscape")
         assertTrue(keys("zzzz").isEmpty())

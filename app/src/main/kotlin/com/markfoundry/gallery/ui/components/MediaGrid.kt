@@ -34,12 +34,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -62,6 +64,7 @@ import com.markfoundry.gallery.domain.SectionText
 import com.markfoundry.gallery.domain.ZoomLadder
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.Granularity
+import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.settings.HeaderStyle
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -106,6 +109,14 @@ private const val PINNED_ALPHA = 0.94f
  * Cleanup review grids (design 5.36) add two things: [sectionRows] replaces the date sections with the screen's own
  * (headers and tiles in [items] order, header ranges indexing [items]), and [onLongPress] makes a long press open
  * the item (by index) instead of starting a selection.
+ *
+ * [direction] (callers pass `settings.gridDirection`; Trash and lists that are not a timeline keep the default):
+ * BOTTOM_UP lays [items] out reversed (see [GridOrder]), opens on the last row and stays pinned there while new photos
+ * arrive or the banners above the bar change, puts [topContent] at that end next to the bar, and runs the scroller
+ * from the bottom. [onOpen] still gets an index into [items] either way; [openInGridOrder] hands the viewer the order on
+ * screen. Changing [direction] keeps the photo in the middle of the view in view (cross-faded when it happens here,
+ * restored by id when it happened while the screen was away). A new [startKey] (a new sort, a new search) sends the
+ * grid to its start edge: the top, or the newest end at the bottom.
  */
 @Composable
 fun MediaGrid(
@@ -124,6 +135,8 @@ fun MediaGrid(
     tileActions: TileActions? = null,
     sectionRows: List<Row>? = null,
     onLongPress: ((index: Int) -> Unit)? = null,
+    direction: GridDirection = GridDirection.TOP_DOWN,
+    startKey: Any? = null,
 ) {
     val tokens = LocalLookTokens.current
     val motion = LocalMotion.current
@@ -138,9 +151,17 @@ fun MediaGrid(
     LaunchedEffect(ladder) { if (!zoom.pinching) zoom.pinched = null }
     val columns = zoom.pinched ?: tokens.columns
 
+    // The order on screen. A flip made here keeps the old order until its picture for the cross-fade is taken.
+    val placement = rememberGridPlacement(startKey?.toString())
+    val flip = remember { GridFlip() }
+    val switching = placement.live && placement.applied.let { it != null && it != direction }
+    val shownDirection = if (switching) placement.applied ?: direction else direction
+    val bottomUp = shownDirection == GridDirection.BOTTOM_UP
+    val shown = remember(items, shownDirection) { GridOrder.displayed(items, shownDirection) }
+
     val sortKey = settings.sortKey
     val grouping = ZoomLadder.grouping(settings.grouping, columns, ladder, settings.autoGroupingOnZoom)
-    val sections = remember(items, sortKey, grouped) { GridRows(items, Grouping.dateOf(sortKey)?.takeIf { grouped }) }
+    val sections = remember(shown, sortKey, grouped) { GridRows(shown, Grouping.dateOf(sortKey)?.takeIf { grouped }) }
     // The coarser groupings a pinch can reach are built in the background, so a regroup mid-pinch costs no frame.
     val prebuild = settings.autoGroupingOnZoom && settings.pinchToZoomColumns
     LaunchedEffect(sections, prebuild, settings.grouping) {
@@ -149,14 +170,15 @@ fun MediaGrid(
         }
     }
     val base = sectionRows ?: sections.rows(grouping)
-    val rows = remember(base, topContent != null) { if (topContent != null) RowsWithTop(base) else base }
+    // Top content sits at the start edge, so a bottom-up grid has it last, next to the bar.
+    val rows = remember(base, topContent != null, bottomUp) { if (topContent != null) RowsWithTop(base, atEnd = bottomUp) else base }
     val sectionText = remember(sections) { SectionText() }
 
     BackHandler(enabled = selection.active) { selection.clear() }
     LaunchedEffect(items, selection) { selection.retain(items) }
 
     val density = LocalDensity.current
-    val direction = LocalLayoutDirection.current
+    val layoutDirection = LocalLayoutDirection.current
     val typography = MaterialTheme.typography
     val surface = MaterialTheme.colorScheme.surface
     val scope = rememberCoroutineScope()
@@ -183,12 +205,32 @@ fun MediaGrid(
     val returning = remember { booleanArrayOf(opened.value) }
     var menuRow by remember { mutableIntStateOf(-1) }
     var menuPinned by remember { mutableStateOf(false) }
+    val flipLayer = rememberGraphicsLayer()
 
-    BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
+    // A direction changed while this grid is on screen: picture the old order, reorder under the picture keeping the
+    // photo in the middle of the view in place, then fade the picture out (reduced motion: a short fade).
+    LaunchedEffect(direction) {
+        val from = placement.applied
+        if (!placement.live || from == null || from == direction) return@LaunchedEffect
+        try {
+            val picture = flip.snapshot(flipLayer)
+            flip.pending = placement.capture()
+            flip.active = true
+            flip.picture = picture
+            flip.alpha.snapTo(1f)
+            placement.applied = direction
+            // Without a picture the reorder still skips the tile springs (two frames: compose, then lay out).
+            if (picture != null) flip.alpha.animateTo(0f, motion.effectsSlow()) else repeat(2) { withFrameNanos {} }
+        } finally {
+            flip.clear()
+        }
+    }
+
+    BoxWithConstraints(modifier.fillMaxSize().clipToBounds().flipCrossfade(flip, flipLayer)) {
         val widthPx = constraints.maxWidth
         val heightPx = constraints.maxHeight
-        val startPx = with(density) { contentPadding.calculateStartPadding(direction).roundToPx() } + edgePx
-        val endPx = with(density) { contentPadding.calculateEndPadding(direction).roundToPx() } + edgePx
+        val startPx = with(density) { contentPadding.calculateStartPadding(layoutDirection).roundToPx() } + edgePx
+        val endPx = with(density) { contentPadding.calculateEndPadding(layoutDirection).roundToPx() } + edgePx
         val innerPx = (widthPx - startPx - endPx).coerceAtLeast(1)
         val lead = tokens.sectionLead && sections.dated
         val geometry = remember(rows, columns, innerPx, gapPx, headerPx, topPx, tokens.tileAspect, lead) {
@@ -217,14 +259,14 @@ fun MediaGrid(
 
         SideEffect {
             touch.rows = rows
-            touch.items = items
+            touch.items = shown
             touch.geometry = geometry
             touch.baseColumns = tokens.columns
             touch.ladder = ladder
             touch.open = { index ->
                 opened.value = true
-                target.id = items[index].id
-                onOpen(index)
+                target.id = shown[index].id
+                onOpen(GridOrder.sourceIndex(index, shown.size, shownDirection))
             }
             touch.topEdge = padTopPx
             touch.bottomEdge = heightPx - padBottomPx
@@ -240,37 +282,105 @@ fun MediaGrid(
                 if (c == tokens.columns) zoom.pinched = null else onSettings?.invoke { it.withShownColumns(landscape, width, c) }
             }
             touch.settle = { from -> scope.launch { animate(from, 1f, animationSpec = motion.spatial()) { v, _ -> zoom.scale = v } } }
+            // Read at save time (leaving for Settings, say): the photo in the middle of the view, in this order.
+            placement.capture = {
+                val scroll = geometry.scrollOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
+                GridOrder.anchorAt(geometry, scroll, viewportPx)?.takeIf { it.item in shown.indices }?.let {
+                    SavedAnchor(shown[it.item].id, it.y, GridOrder.isAtStart(geometry, scroll, viewportPx, shownDirection))
+                }
+            }
+
+            // At most one scroll per frame, the first that applies: the pinch anchor, a new start key, a flip of
+            // direction (or the first placement), coming back from the viewer, then staying pinned to the newest end.
+            var plan: GridPlan? = null
             // After a mid-pinch column change, keep the item that was under the fingers under them.
             val anchor = zoom.anchor
-            if (anchor != null && anchor.columns == geometry.columns && anchor.item in items.indices) {
+            if (anchor != null && anchor.columns == geometry.columns && anchor.item in shown.indices) {
                 zoom.anchor = null
                 val row = geometry.rowOfItem(anchor.item)
-                val wantedTop = anchor.y - anchor.fraction * geometry.height(row)
-                val t = geometry.targetAt((geometry.topOf(row) - wantedTop).roundToInt())
-                state.requestScrollToItem(t.row, t.offset)
+                plan = GridPlan.To(geometry.targetPutting(row, (anchor.y - anchor.fraction * geometry.height(row)).roundToInt()))
+            }
+            val key = startKey?.toString()
+            if (key != placement.startKey) {
+                placement.startKey = key
+                if (plan == null) plan = GridPlan.Start
+            }
+
+            fun kept(a: SavedAnchor): GridPlan {
+                if (a.atStart) return GridPlan.Start
+                val index = shown.indexOfFirst { it.id == a.id }
+                return if (index < 0) GridPlan.Start else GridPlan.To(GridOrder.keep(geometry, index, a.y))
+            }
+            val lastGeometry = placement.lastGeometry
+            var restoredAtEnd = false
+            if (rows.isNotEmpty()) {
+                val pending = flip.pending
+                if (pending != null) {
+                    flip.pending = null
+                    if (plan == null) plan = kept(pending)
+                } else if (!switching && placement.applied != direction) {
+                    // The first placement (a bottom-up grid opens at its newest end), or a flip made while away.
+                    val from = placement.applied
+                    placement.applied = direction
+                    val saved = placement.saved
+                    if (plan == null) plan = when {
+                        from == null -> if (bottomUp) GridPlan.End else null
+                        saved == null -> GridPlan.Start
+                        else -> kept(saved)
+                    }
+                } else if (lastGeometry == null) {
+                    // Back on screen in the same direction: it was at the newest end, so new photos keep it there.
+                    restoredAtEnd = bottomUp && placement.saved?.atStart == true
+                }
+                placement.saved = null
+            }
+            // Pinned to the newest end: new photos, a taller banner or a new padding keep a bottom-up grid there.
+            if (bottomUp && rows.isNotEmpty() && !zoom.pinching && (geometry !== lastGeometry || viewportPx != placement.lastViewport)) {
+                val wasAtEnd = restoredAtEnd || lastGeometry != null && GridOrder.isAtStart(
+                    lastGeometry,
+                    lastGeometry.scrollOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset),
+                    placement.lastViewport,
+                    GridDirection.BOTTOM_UP,
+                )
+                if (wasAtEnd && plan == null) plan = GridPlan.End
             }
             if (returning[0]) {
                 returning[0] = false
                 opened.value = false
                 val id = target.id
-                val index = if (id == null) -1 else items.indexOfFirst { it.id == id }
-                if (index >= 0) {
+                val index = if (id == null) -1 else shown.indexOfFirst { it.id == id }
+                val planned = plan
+                if (index >= 0 && (planned == null || planned == GridPlan.End)) {
                     val row = geometry.rowOfItem(index)
-                    val scroll = geometry.scrollOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
+                    val scroll = if (planned == GridPlan.End) {
+                        geometry.maxScroll(viewportPx)
+                    } else {
+                        geometry.scrollOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
+                    }
                     val covered = if (sticky) headerPx else 0
                     if (!geometry.isWithin(row, scroll + covered, scroll + viewportPx)) {
-                        val t = geometry.targetAt(geometry.topOf(row) - viewportPx / 3)
-                        state.requestScrollToItem(t.row, t.offset)
+                        plan = GridPlan.To(geometry.targetAt(GridOrder.revealScroll(geometry.topOf(row), geometry.height(row), viewportPx, shownDirection)))
                     }
+                }
+            }
+            placement.lastGeometry = geometry
+            placement.lastViewport = viewportPx
+            placement.live = true
+            when (val p = plan) {
+                null -> Unit
+                is GridPlan.To -> state.requestScrollToItem(p.target.row, p.target.offset)
+                GridPlan.Start, GridPlan.End -> if (rows.isNotEmpty()) {
+                    val row = if (p == GridPlan.End) rows.lastIndex else GridOrder.startRow(rows.size, shownDirection)
+                    state.requestScrollToItem(row, 0)
                 }
             }
         }
 
         @Composable
         fun Header(index: Int, header: Row.Header, onPinned: Boolean, modifier: Modifier) {
-            val videos = remember(header, items, style) { if (style == HeaderStyle.LARGE) countVideos(items, header.range) else 0 }
+            val videos = remember(header, shown, style) { if (style == HeaderStyle.LARGE) countVideos(shown, header.range) else 0 }
             val text = remember(header, style, videos, sectionText) { sectionText.header(header, style, videos) }
-            val sectionSelected by remember(header, selection, items) { derivedStateOf { selection.isRangeSelected(items, header.range) } }
+            val sectionSelected by remember(header, selection, shown) { derivedStateOf { selection.isRangeSelected(shown, header.range) } }
             SectionHeader(
                 text = text,
                 style = style,
@@ -279,7 +389,7 @@ fun MediaGrid(
                 selecting = selecting,
                 sectionSelected = sectionSelected,
                 modifier = modifier,
-                onToggle = { selection.toggleRange(items, header.range) },
+                onToggle = { selection.toggleRange(shown, header.range) },
                 menu = {
                     if (onSettings != null) {
                         HeaderMenu(expanded = menuRow == index && menuPinned == onPinned, settings = settings, onSettings = onSettings) { menuRow = -1 }
@@ -334,11 +444,13 @@ fun MediaGrid(
                     }
                 },
             ) { index ->
-                // No placement springs mid-pinch: the column steps are anchored, not animated.
+                // No placement springs mid-pinch (the column steps are anchored, not animated), and nothing moves or
+                // fades under a flip's cross-fade.
+                val still = flip.active
                 val animated = Modifier.animateItem(
-                    fadeInSpec = fadeSpec,
-                    placementSpec = if (zoom.pinching) null else placementSpec,
-                    fadeOutSpec = fadeSpec,
+                    fadeInSpec = if (still) null else fadeSpec,
+                    placementSpec = if (zoom.pinching || still) null else placementSpec,
+                    fadeOutSpec = if (still) null else fadeSpec,
                 )
                 when (val row = rows[index]) {
                     Row.Top -> Box(animated.fillMaxWidth().bleed(startPx, endPx).onSizeChanged { topPx = it.height }) { topContent?.invoke() }
@@ -393,7 +505,7 @@ fun MediaGrid(
                                 },
                                 onClick = { touch.onTap(index) },
                                 onLongClick = { selection.toggle(id) },
-                                actions = { tileAccessibilityActions(item, itemIndex, items, selection, tileActions) },
+                                actions = { tileAccessibilityActions(item, itemIndex, shown, selection, tileActions) },
                             ),
                             modifier = animated,
                         )
@@ -432,12 +544,20 @@ fun MediaGrid(
                 viewportPx = viewportPx,
                 topPadding = padTop,
                 bottomPadding = padBottom,
-                label = { i -> labels.bubble(items[i], sortKey, grouping) },
-                yearMarks = { gap -> labels.yearMarks(items, sortKey, geometry, viewportPx, gap) },
-                landingRow = { i -> landingRow(geometry, labels.periodStart(items, sortKey, i, grouping)) },
-                months = remember(items, sortKey) {
-                    val starts by lazy { labels.monthStarts(items, sortKey) }
-                    ScrollerMonths(starts = { starts }, spoken = { i -> items.getOrNull(i)?.let { labels.spokenMonth(it, sortKey) } })
+                direction = shownDirection,
+                label = { i -> labels.bubble(shown[i], sortKey, grouping) },
+                yearMarks = { gap -> labels.yearMarks(shown, sortKey, geometry, viewportPx, gap, GridOrder.probePx(viewportPx, shownDirection)) },
+                // Release on a period: its first row at the top, or (bottom-up) its last row at the bottom.
+                landing = { i ->
+                    if (bottomUp) {
+                        GridOrder.bottomLanding(geometry, labels.periodEnd(shown, sortKey, i, grouping), viewportPx)
+                    } else {
+                        ScrollTarget(landingRow(geometry, labels.periodStart(shown, sortKey, i, grouping)), 0)
+                    }
+                },
+                months = remember(shown, sortKey) {
+                    val starts by lazy { labels.monthStarts(shown, sortKey) }
+                    ScrollerMonths(starts = { starts }, spoken = { i -> shown.getOrNull(i)?.let { labels.spokenMonth(it, sortKey) } })
                 },
             )
         }
@@ -524,10 +644,14 @@ internal class GridRows(private val items: List<MediaItem>, private val date: ((
     }
 }
 
-/** [rows] with [Row.Top] in front, without copying a 50,000-row list. */
-private class RowsWithTop(private val rows: List<Row>) : AbstractList<Row>(), RandomAccess {
+/** [rows] with [Row.Top] in front (or, [atEnd], after them), without copying a 50,000-row list. */
+private class RowsWithTop(private val rows: List<Row>, private val atEnd: Boolean = false) : AbstractList<Row>(), RandomAccess {
     override val size: Int get() = rows.size + 1
-    override fun get(index: Int): Row = if (index == 0) Row.Top else rows[index - 1]
+    override fun get(index: Int): Row = when {
+        atEnd -> if (index == rows.size) Row.Top else rows[index]
+        index == 0 -> Row.Top
+        else -> rows[index - 1]
+    }
 }
 
 /** Which header is pinned at the top, and how far the next one has pushed it, all from the geometry (no measuring). */

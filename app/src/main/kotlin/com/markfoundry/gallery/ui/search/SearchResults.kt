@@ -58,6 +58,7 @@ import com.markfoundry.gallery.ui.albums.fadeInOnChange
 import com.markfoundry.gallery.ui.albums.itemMotion
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.MediaGrid
+import com.markfoundry.gallery.ui.components.openInGridOrder
 import com.markfoundry.gallery.ui.components.SelectionState
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -153,12 +154,15 @@ internal fun Results(
                 MediaGrid(
                     items = list,
                     settings = resultGridSettings(settings, order),
-                    onOpen = { onOpen(list, it) },
+                    onOpen = { openInGridOrder(list, it, settings.gridDirection, onOpen) },
                     selection = selection,
                     state = grid,
                     contentPadding = PaddingValues(bottom = barClearance() + Spacing.m),
                     grouped = order != SearchOrder.LARGEST,
                     fastScroll = settings.fastScroller,
+                    direction = settings.gridDirection,
+                    // A new query, filter or order starts at the start edge (the newest end for bottom to top).
+                    startKey = requestKey,
                 )
             }
         }

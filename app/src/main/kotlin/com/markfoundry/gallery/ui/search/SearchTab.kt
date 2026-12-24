@@ -85,6 +85,7 @@ import com.markfoundry.gallery.domain.SearchPrefs
 import com.markfoundry.gallery.domain.Suggestion
 import com.markfoundry.gallery.domain.Suggestions
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.ui.Route
 import com.markfoundry.gallery.ui.albums.OrganizeSizes
 import com.markfoundry.gallery.ui.albums.SelectionActionsHost
@@ -93,6 +94,7 @@ import com.markfoundry.gallery.ui.albums.aboveBar
 import com.markfoundry.gallery.ui.albums.fadeThrough
 import com.markfoundry.gallery.ui.albums.rememberPeopleOn
 import com.markfoundry.gallery.ui.components.OnTabReselected
+import com.markfoundry.gallery.ui.components.scrollToStart
 import com.markfoundry.gallery.ui.components.SettingsButton
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
@@ -219,11 +221,12 @@ fun SearchTab(
         if (request != lastRequest) {
             lastRequest = request
             selection.clear()
-            grid.scrollToItem(0)
+            // A bottom-up grid goes to its own start edge, the newest end (Results passes the request as its startKey).
+            if (settings.gridDirection == GridDirection.TOP_DOWN) grid.scrollToItem(0)
         }
     }
     OnTabReselected(Route.SEARCH) {
-        if (mode == SearchMode.RESULTS) grid.animateScrollToItem(0) else start.animateScrollToItem(0)
+        if (mode == SearchMode.RESULTS) grid.scrollToStart(settings.gridDirection, motion.reduced) else start.animateScrollToItem(0)
     }
 
     fun record(label: String) {
