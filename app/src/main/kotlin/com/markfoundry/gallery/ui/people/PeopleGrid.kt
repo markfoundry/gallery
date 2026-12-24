@@ -208,6 +208,7 @@ private fun ScanBanner(b: ScanBannerModel, onScanNow: () -> Unit, onPause: () ->
                 when (b.action) {
                     BannerAction.SCAN_NOW -> TextButton(onClick = onScanNow) { Text("Scan now") }
                     BannerAction.PAUSE -> TextButton(onClick = onPause) { Text("Pause") }
+                    BannerAction.CANCEL -> TextButton(onClick = onPause) { Text("Cancel") }
                 }
             }
         }

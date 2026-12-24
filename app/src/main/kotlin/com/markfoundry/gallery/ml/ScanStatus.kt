@@ -32,7 +32,8 @@ object ScanPolicy {
     fun now() = ScanConstraints(requiresCharging = false, requiresBatteryNotLow = true, requiresDeviceIdle = false)
 }
 
-enum class BannerAction { SCAN_NOW, PAUSE }
+/** SCAN_NOW starts a foreground scan; PAUSE stops a running one; CANCEL drops a "Scan now" that has not started yet. */
+enum class BannerAction { SCAN_NOW, PAUSE, CANCEL }
 
 /** The People grid's progress banner (DESIGN 5.24). */
 data class ScanBannerModel(val title: String, val body: String, val action: BannerAction, val fraction: Float)
@@ -40,9 +41,16 @@ data class ScanBannerModel(val title: String, val body: String, val action: Bann
 object ScanBanner {
     /**
      * Null when there is nothing to say (scan complete, no photos, People off, or a state the screen shows
-     * as a full page instead: models missing or failed). [running] comes from WorkManager.
+     * as a full page instead: models missing or failed). [running] comes from WorkManager; [waiting] is a
+     * "Scan now" that is queued but not running (it waits while the battery is low).
      */
-    fun of(p: ScanProgress, running: Boolean, onlyWhileCharging: Boolean, locale: Locale = Locale.getDefault()): ScanBannerModel? {
+    fun of(
+        p: ScanProgress,
+        running: Boolean,
+        onlyWhileCharging: Boolean,
+        locale: Locale = Locale.getDefault(),
+        waiting: Boolean = false,
+    ): ScanBannerModel? {
         if (p.phase in setOf(ScanPhase.NOT_ENABLED, ScanPhase.NO_ACCESS, ScanPhase.MODEL_MISSING, ScanPhase.MODEL_FAILED)) return null
         if (p.total <= 0 || p.complete) return null
         val nf = NumberFormat.getIntegerInstance(locale)
@@ -51,6 +59,7 @@ object ScanBanner {
         val fraction = (p.done.toFloat() / p.total).coerceIn(0f, 1f)
         return when {
             running && p.manual -> ScanBannerModel("Scanning $done of $total", "Scanning now. You can keep using the app.", BannerAction.PAUSE, fraction)
+            waiting && !running -> ScanBannerModel("Scanning $done of $total", "Starting. Scan now waits while the battery is low.", BannerAction.CANCEL, fraction)
             running || p.done == 0 -> ScanBannerModel(
                 "Scanning $done of $total",
                 if (onlyWhileCharging) "Runs on this phone while it charges." else "Runs on this phone in the background.",
@@ -62,5 +71,27 @@ object ScanBanner {
                 BannerAction.SCAN_NOW, fraction,
             )
         }
+    }
+}
+
+/**
+ * The notification of a "Scan now" (owner decision 10). Counts only: it never names a person or shows a face, so it
+ * is safe on the lock screen. [total] 0 = not counted yet (an indeterminate bar).
+ */
+data class ScanNotice(val title: String, val text: String, val done: Int, val total: Int) {
+    val indeterminate: Boolean get() = total <= 0
+}
+
+object ScanNotices {
+    const val CHANNEL_NAME = "People scan"
+    const val CHANNEL_DESCRIPTION = "Progress of a People scan you started. Shown only while it runs."
+    const val PAUSE = "Pause"
+    const val TITLE = "Looking through your photos"
+
+    fun of(p: ScanProgress, locale: Locale = Locale.getDefault()): ScanNotice {
+        if (p.total <= 0) return ScanNotice(TITLE, "Getting ready", 0, 0)
+        val nf = NumberFormat.getIntegerInstance(locale)
+        val done = p.done.coerceIn(0, p.total)
+        return ScanNotice(TITLE, "${nf.format(done)} of ${nf.format(p.total)} photos", done, p.total)
     }
 }

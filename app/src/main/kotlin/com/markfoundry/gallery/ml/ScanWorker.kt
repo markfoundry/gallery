@@ -1,10 +1,18 @@
 package com.markfoundry.gallery.ml
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.util.Log
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
@@ -12,6 +20,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkQuery
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.markfoundry.gallery.R
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -21,31 +31,100 @@ import kotlinx.coroutines.flow.map
  * phone; "Scan now" waits for nothing but the battery. Both are resumable: each batch of 200 photos is a
  * checkpoint, and a stopped worker (charger unplugged, the system's time limit) picks up where it left off.
  *
- * This is plain background work, no foreground service and no notification: the permissions for those
- * are not in the manifest yet (docs/models.md, "Scan now as a foreground service", lists what to add).
+ * "Scan now" runs as a foreground service with a progress notification (owner decision 10; the manifest
+ * declares the dataSync type). Background passes never show a notification.
  */
 class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val manual = inputData.getBoolean(KEY_MANUAL, false)
+        val foreground = manual && goForeground()
         val outcome = PeopleRuntime.get(applicationContext).scanner().run(
             manual = manual,
             shouldStop = { isStopped },
-            onProgress = { p -> setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total, KEY_MANUAL to p.manual)) },
+            onProgress = { p ->
+                setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total, KEY_MANUAL to p.manual))
+                if (foreground && p.phase == ScanPhase.RUNNING) setForegroundAsync(ScanNotifications.info(applicationContext, id, p))
+            },
         )
         // Stopped: try again later from the checkpoint. Everything else waits for something to change
         // (consent, access, models, new photos), which the next periodic pass or "Scan now" picks up.
         return if (outcome == ScanOutcome.STOPPED) Result.retry() else Result.success()
     }
 
+    /** Asked for by WorkManager when it runs this work in the foreground itself. */
+    override suspend fun getForegroundInfo(): ForegroundInfo =
+        ScanNotifications.info(applicationContext, id, ScanProgress(ScanPhase.RUNNING, manual = true))
+
+    /**
+     * Android refuses a foreground start when the job began while the app was in the background (the scan waited
+     * for the battery), or when today's dataSync time is used up (Android 15). The scan then carries on as plain
+     * background work, which the system may stop sooner; the next run resumes from the checkpoint.
+     */
+    private suspend fun goForeground(): Boolean = try {
+        setForeground(ScanNotifications.info(applicationContext, id, ScanProgress(ScanPhase.RUNNING, manual = true)))
+        true
+    } catch (e: IllegalStateException) {
+        Log.w(TAG, "goForeground: not allowed now, scanning in the background", e)
+        false
+    } catch (e: SecurityException) {
+        Log.w(TAG, "goForeground: refused, scanning in the background", e)
+        false
+    }
+
     companion object {
         const val KEY_MANUAL = "manual"
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
+        private const val TAG = "PeopleScan"
     }
 }
 
-/** Whether a scan is running, and whether it was started from "Scan now". */
-data class ScanWorkState(val running: Boolean, val manual: Boolean)
+/** The "Scan now" notification: its own quiet channel, counts only, a Pause action, and a tap opens the app. */
+internal object ScanNotifications {
+    const val CHANNEL_ID = "people_scan"
+    const val NOTIFICATION_ID = 4107
+
+    fun info(context: Context, workId: UUID, p: ScanProgress): ForegroundInfo {
+        ensureChannel(context)
+        val n = ScanNotices.of(p)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_people_scan)
+            .setContentTitle(n.title)
+            .setContentText(n.text)
+            .setProgress(n.total, n.done, n.indeterminate)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(openApp(context))
+            .addAction(0, ScanNotices.PAUSE, WorkManager.getInstance(context).createCancelPendingIntent(workId))
+            .build()
+        return ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+    }
+
+    private fun ensureChannel(context: Context) {
+        val channel = NotificationChannelCompat.Builder(CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_LOW)
+            .setName(ScanNotices.CHANNEL_NAME)
+            .setDescription(ScanNotices.CHANNEL_DESCRIPTION)
+            .setShowBadge(false)
+            .build()
+        NotificationManagerCompat.from(context).createNotificationChannel(channel)
+    }
+
+    private fun openApp(context: Context): PendingIntent? {
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        } ?: return null
+        return PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+}
+
+/**
+ * Whether a scan is running, and whether it was started from "Scan now". [waiting]: a "Scan now" is queued but not
+ * running yet (it waits while the battery is low).
+ */
+data class ScanWorkState(val running: Boolean, val manual: Boolean, val waiting: Boolean = false)
 
 object ScanScheduler {
     fun constraints(c: ScanConstraints): Constraints = Constraints.Builder()
@@ -63,7 +142,7 @@ object ScanScheduler {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(ScanPolicy.UNIQUE_BACKGROUND, ExistingPeriodicWorkPolicy.UPDATE, request)
     }
 
-    /** "Scan now": starts at once (still not on a low battery). */
+    /** "Scan now": starts at once (still not on a low battery), in the foreground with a notification. */
     fun scanNow(context: Context) {
         val request = OneTimeWorkRequestBuilder<ScanWorker>()
             .setConstraints(constraints(ScanPolicy.now()))
@@ -89,6 +168,8 @@ object ScanScheduler {
         .getWorkInfosFlow(WorkQuery.fromUniqueWorkNames(ScanPolicy.UNIQUE_BACKGROUND, ScanPolicy.UNIQUE_NOW))
         .map { infos ->
             val running = infos.filter { it.state == WorkInfo.State.RUNNING }
-            ScanWorkState(running = running.isNotEmpty(), manual = running.any { ScanPolicy.UNIQUE_NOW in it.tags })
+            val manual = running.any { ScanPolicy.UNIQUE_NOW in it.tags }
+            val queuedNow = infos.any { ScanPolicy.UNIQUE_NOW in it.tags && it.state == WorkInfo.State.ENQUEUED }
+            ScanWorkState(running = running.isNotEmpty(), manual = manual, waiting = queuedNow && !manual)
         }
 }

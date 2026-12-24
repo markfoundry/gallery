@@ -18,12 +18,19 @@
         android:name="android.permission.MANAGE_MEDIA"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- People "Scan now" (owner decision 10): a scan the user starts runs as a foreground service with a progress
+         notification. WorkManager holds a wake lock while its worker is in the foreground (Processor.startForeground),
+         so WAKE_LOCK is needed too. None of these touches the network; all are listed on the Privacy page. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <!-- The app is offline by design: make sure no dependency can merge INTERNET back in. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <!-- Libraries (the video player) add these; the app needs neither, so they are removed from the merged manifest. -->
+    <!-- Libraries (the video player, WorkManager) add these; the app needs neither, so they are removed from the merged
+         manifest. Work after a reboot is rescheduled on the next app start instead. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
 
     <application
@@ -46,6 +53,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- WorkManager's foreground service, used only by People "Scan now". Android 14+ needs the type declared. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

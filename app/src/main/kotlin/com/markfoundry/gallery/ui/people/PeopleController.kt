@@ -104,7 +104,7 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
             models = models,
             people = rt.engine.people(),
             hidden = rt.engine.hiddenPeople(),
-            banner = if (models == ModelStatus.READY) ScanBanner.of(progress.copy(manual = i.work.manual), i.work.running, i.prefs.onlyWhileCharging) else null,
+            banner = if (models == ModelStatus.READY) ScanBanner.of(progress.copy(manual = i.work.manual), i.work.running, i.prefs.onlyWhileCharging, waiting = i.work.waiting) else null,
             scanComplete = plan?.toScan?.isEmpty() == true,
             modelFailed = models == ModelStatus.BROKEN || i.progress.phase == ScanPhase.MODEL_FAILED,
             storageBytes = rt.storageBytes(),

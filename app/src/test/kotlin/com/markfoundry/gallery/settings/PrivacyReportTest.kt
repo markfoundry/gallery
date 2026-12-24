@@ -8,8 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrivacyReportTest {
-    /** Exactly what the merged debug manifest requests today. */
-    private val merged = listOf(
+    /** What the merged manifest requested before People's "Scan now" shipped. */
+    private val beforeScanNow = listOf(
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.READ_MEDIA_VIDEO",
         "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
@@ -17,6 +17,14 @@ class PrivacyReportTest {
         "android.permission.ACCESS_MEDIA_LOCATION",
         "android.permission.MANAGE_MEDIA",
         "com.markfoundry.gallery.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+    )
+
+    /** Exactly what the merged debug manifest requests today (aapt2 dump permissions). */
+    private val merged = beforeScanNow + listOf(
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.WAKE_LOCK",
     )
 
     /** The permissions the app's own manifest declares (not the ones it removes from libraries). */
@@ -42,7 +50,10 @@ class PrivacyReportTest {
     @Test
     fun photoPermissionsShareOneRowAndLibraryOnesGoUnderOther() {
         val rows = PrivacyReport.rows(merged)
-        assertEquals(listOf("Photos and videos", "Photo locations", "Media management", "Internal messages"), rows.map { it.title })
+        assertEquals(
+            listOf("Photos and videos", "Photo locations", "Media management", "Notifications", "Work in the background", "Internal messages"),
+            rows.map { it.title },
+        )
         assertEquals(4, rows.first().permissions.size)
         assertEquals("To show your library", rows.first().why)
         assertEquals("To show where a photo was taken", rows[1].why)
@@ -84,14 +95,19 @@ class PrivacyReportTest {
 
     @Test
     fun scanNowPermissionsAreDescribedNotClaimed() {
-        val notYet = PrivacyReport.notYet(merged)
+        val notYet = PrivacyReport.notYet(beforeScanNow)
         assertEquals(2, notYet.size)
         assertTrue(notYet.all { it.contains("Scan now") })
-        // Once they are requested they become real rows and the notes go.
-        val later = merged + "android.permission.POST_NOTIFICATIONS" + "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
-        assertTrue(PrivacyReport.notYet(later).isEmpty())
-        val rows = PrivacyReport.rows(later).map { it.kind }
-        assertTrue(PrivacyReport.Kind.NOTIFICATIONS in rows)
-        assertTrue(PrivacyReport.Kind.BACKGROUND in rows)
+        // Now that they are requested they are real rows and the notes are gone.
+        assertTrue(PrivacyReport.notYet(merged).isEmpty())
+        val rows = PrivacyReport.rows(merged)
+        assertEquals("Only for a scan you start", rows.single { it.kind == PrivacyReport.Kind.NOTIFICATIONS }.why)
+        // The foreground service, its type and the wake lock WorkManager holds are one row with one reason.
+        val background = rows.single { it.kind == PrivacyReport.Kind.BACKGROUND }
+        assertEquals(
+            setOf("android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC", "android.permission.WAKE_LOCK"),
+            background.permissions.toSet(),
+        )
+        assertFalse(background.other)
     }
 }
