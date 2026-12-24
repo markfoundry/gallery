@@ -1,9 +1,17 @@
 package com.markfoundry.gallery.ui.settings
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -48,6 +57,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.ManageStatus
@@ -66,6 +76,8 @@ import com.markfoundry.gallery.settings.Setting
 import com.markfoundry.gallery.settings.SettingsIndex
 import com.markfoundry.gallery.settings.SettingsRegistry
 import com.markfoundry.gallery.settings.ToggleSetting
+import com.markfoundry.gallery.ui.components.PRESS_SCALE_KEY
+import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -104,6 +116,8 @@ class PageContext(
     val access: Access,
     val manage: ManageStatus,
     val recentSearches: Int,
+    /** A settings file being written or read, or just done (the Backup buttons show it). */
+    val fileWork: FileWork? = null,
 ) {
     fun rowEnv(setting: Setting<*>) = RowEnv(setting.availability(settings, env), onChange, onReset, highlight == setting.key)
 }
@@ -124,8 +138,10 @@ private sealed interface PageItem {
 private fun pageItems(page: Page, ctx: PageContext): List<PageItem> = buildList {
     if (page == Page.LOOK) add(PageItem.Top("preview"))
     SettingsIndex.shown(page, ctx.settings, ctx.env, ctx.advanced, reveal = ctx.highlight).forEachIndexed { gi, shown ->
-        if (gi > 0 || page == Page.LOOK) add(PageItem.Gap("gap-$gi"))
-        shown.group.label?.let { add(PageItem.Label("label-$gi", it)) }
+        // Keyed by the group, not its position, so a group that appears in Advanced animates in instead of renaming others.
+        val id = shown.group.keys.first()
+        if (gi > 0 || page == Page.LOOK) add(PageItem.Gap("gap-$id"))
+        shown.group.label?.let { add(PageItem.Label("label-$id", it)) }
         shown.entries.forEachIndexed { i, e -> add(PageItem.Row(e, i, shown.entries.size)) }
     }
     if (page == Page.LOOK) add(PageItem.Bottom("look-footer"))
@@ -138,6 +154,7 @@ private fun pageItems(page: Page, ctx: PageContext): List<PageItem> = buildList 
 @Composable
 fun SettingsPageList(page: Page, ctx: PageContext, state: LazyListState, modifier: Modifier = Modifier) {
     val list = pageItems(page, ctx)
+    val motion = LocalMotion.current
     LaunchedEffect(ctx.highlight) {
         val i = list.indexOfFirst { it.key == ctx.highlight }
         if (i >= 0) state.animateScrollToItem(i)
@@ -149,12 +166,15 @@ fun SettingsPageList(page: Page, ctx: PageContext, state: LazyListState, modifie
         verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
     ) {
         items(list, key = { it.key }, contentType = { it::class }) { item ->
-            when (item) {
-                is PageItem.Top -> LookPreviewCard(ctx.settings, ctx.items)
-                is PageItem.Gap -> Spacer(Modifier.height(Spacing.groupGap - Spacing.groupItemGap * 2))
-                is PageItem.Label -> GroupLabel(item.text)
-                is PageItem.Row -> EntryRow(item.entry, segmentShape(item.index, item.count), ctx)
-                is PageItem.Bottom -> LookFooter(ctx.settings, ctx.advanced, onAdvanced = { ctx.actions.setAdvanced(true) }, onApply = ctx.actions.applyLook)
+            // Rows that Simple hides, Advanced reveals or a rule adds fade in and the rest slide to make room.
+            Box(Modifier.animateItem(motion.effects(), motion.spatial(IntOffset.VisibilityThreshold), motion.effects())) {
+                when (item) {
+                    is PageItem.Top -> LookPreviewCard(ctx.settings, ctx.items)
+                    is PageItem.Gap -> Spacer(Modifier.height(Spacing.groupGap - Spacing.groupItemGap * 2))
+                    is PageItem.Label -> GroupLabel(item.text)
+                    is PageItem.Row -> EntryRow(item.entry, segmentShape(item.index, item.count), ctx)
+                    is PageItem.Bottom -> LookFooter(ctx.settings, ctx.advanced, onAdvanced = { ctx.actions.setAdvanced(true) }, onApply = ctx.actions.applyLook)
+                }
             }
         }
     }
@@ -198,7 +218,7 @@ private fun CardRow(card: CardEntry, shape: Shape, ctx: PageContext) {
         c.permissions -> PermissionRows(ctx, flash)
         c.onDevice -> OnDeviceRows(ctx, flash)
         c.clearRecentSearches -> ClearSearchesRow(ctx.recentSearches, shape, flash, ctx.actions.clearSearches)
-        c.backup -> BackupButtons(flash, ctx.actions.saveFile, ctx.actions.restoreFile)
+        c.backup -> BackupButtons(flash, ctx.fileWork, ctx.actions.saveFile, ctx.actions.restoreFile)
         c.resetAll -> ResetAllButton(flash, ctx.actions.resetAll)
         c.about -> AboutCard(ctx.facts, shape, flash)
         c.licences -> LicenceRows(flash)
@@ -258,9 +278,9 @@ private fun AccentRow(setting: IntSetting, s: AppSettings, env: RowEnv, shape: S
     val colours = remember(dark) { SettingsRegistry.accentNames.indices.map { accentScheme(it, dark) } }
     RowSurface(shape, highlight = env.highlight) {
         Column(Modifier.padding(vertical = Spacing.listItemVertical)) {
-            Column(Modifier.padding(horizontal = Spacing.listItemHorizontal).alpha(if (env.enabled) 1f else DISABLED)) {
+            Column(Modifier.padding(horizontal = Spacing.listItemHorizontal).alpha(enabledAlpha(env.enabled)).animateContentSize(LocalMotion.current.spatial())) {
                 Text(setting.title, style = MaterialTheme.typography.bodyLarge)
-                Text(env.supporting(setting.label(s)).orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                RollingText(env.supporting(setting.label(s)).orEmpty(), MaterialTheme.typography.bodyMedium, MaterialTheme.colorScheme.onSurfaceVariant, maxLines = Int.MAX_VALUE)
             }
             Row(
                 Modifier
@@ -286,31 +306,43 @@ private fun AccentRow(setting: IntSetting, s: AppSettings, env: RowEnv, shape: S
 
 @Composable
 private fun Swatch(name: String, colour: Color, check: Color, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val inset by animateDpAsState(if (selected) SettingsDimens.ring * 2 else 0.dp, LocalMotion.current.spatialFast(), label = "swatch")
+    val motion = LocalMotion.current
+    val c = MaterialTheme.colorScheme
+    val inset by animateDpAsState(if (selected) SettingsDimens.ring * 2 else 0.dp, motion.spatialFast(), label = "swatch")
+    // The ring fades in around the new swatch and out of the old one, so the choice never hard-cuts.
+    val ring by animateColorAsState(if (selected) c.onSurface else c.onSurface.copy(alpha = 0f), motion.effects(), label = "swatchRing")
+    val label by animateColorAsState(if (selected) c.onSurface else c.onSurfaceVariant, motion.effects(), label = "swatchLabel")
+    val interaction = remember { MutableInteractionSource() }
     Column(
         Modifier
             .widthIn(min = Spacing.touchTarget + Spacing.s)
-            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
+            .pressScale(interaction, PRESS_SCALE_KEY)
+            .selectable(selected = selected, enabled = enabled, interactionSource = interaction, indication = ripple(bounded = false), role = Role.RadioButton, onClick = onClick)
             .padding(vertical = Spacing.xs)
-            .alpha(if (enabled) 1f else DISABLED)
+            .alpha(enabledAlpha(enabled))
             .semantics(mergeDescendants = true) { contentDescription = name },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             Modifier
                 .size(Spacing.touchTarget)
-                .then(if (selected) Modifier.border(SettingsDimens.ring, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                .border(SettingsDimens.ring, ring, CircleShape)
                 // The spring can overshoot past zero on the way out.
                 .padding(inset.coerceAtLeast(0.dp))
                 .background(colour, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = check)
+            // Qualified: the swatch's Column scope would otherwise pick the column variant.
+            androidx.compose.animation.AnimatedVisibility(
+                selected,
+                enter = scaleIn(motion.spatialFast(), initialScale = 0.5f) + fadeIn(motion.effects()),
+                exit = scaleOut(motion.spatialFast(), targetScale = 0.5f) + fadeOut(motion.effects()),
+            ) { Icon(Icons.Filled.Check, contentDescription = null, tint = check) }
         }
         Text(
             name,
             style = MaterialTheme.typography.labelSmall,
-            color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = label,
             maxLines = 1,
             overflow = TextOverflow.Visible,
             modifier = Modifier.padding(top = Spacing.xs),

@@ -1,20 +1,29 @@
 package com.markfoundry.gallery.ui.settings
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -25,14 +34,32 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.markfoundry.gallery.settings.SettingsBackup
+import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 
-/** The explanation and the two file buttons (design 5.45). */
+/** What the settings file is doing: being written or read, or just finished (shown for [FileWork.DONE_MS]). */
+enum class FileWork {
+    SAVING, READING, SAVED, RESTORED;
+
+    val busy: Boolean get() = this == SAVING || this == READING
+
+    companion object {
+        const val DONE_MS = 2_000L
+    }
+}
+
+/**
+ * The explanation and the two file buttons (design 5.45). While a file is written or read its button shows a spinner
+ * and both are disabled; when it is done the button turns to a check and "Saved" or "Restored" for a moment.
+ */
 @Composable
-fun BackupButtons(flash: Boolean, onSave: () -> Unit, onRestore: () -> Unit) {
+fun BackupButtons(flash: Boolean, work: FileWork?, onSave: () -> Unit, onRestore: () -> Unit) {
     RowSurface(com.markfoundry.gallery.ui.theme.GalleryShape.l, highlight = flash) {
         Column(Modifier.padding(Spacing.cardPadding), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             Text(
@@ -42,14 +69,58 @@ fun BackupButtons(flash: Boolean, onSave: () -> Unit, onRestore: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = Spacing.s),
             )
-            FilledTonalButton(onClick = onSave, modifier = Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget)) {
-                Icon(Icons.Outlined.FileUpload, contentDescription = null, modifier = Modifier.padding(end = ButtonDefaults.IconSpacing))
-                Text("Save settings file")
+            val idle = work?.busy != true
+            val save = when (work) {
+                FileWork.SAVING -> FileWork.SAVING
+                FileWork.SAVED -> FileWork.SAVED
+                else -> null
             }
-            OutlinedButton(onClick = onRestore, modifier = Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget)) {
-                Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.padding(end = ButtonDefaults.IconSpacing))
-                Text("Restore from file")
+            val restore = when (work) {
+                FileWork.READING -> FileWork.READING
+                FileWork.RESTORED -> FileWork.RESTORED
+                else -> null
             }
+            FilledTonalButton(onClick = onSave, enabled = idle, modifier = Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget)) {
+                FileButtonContent(save, Icons.Outlined.FileUpload, "Save settings file")
+            }
+            OutlinedButton(onClick = onRestore, enabled = idle, modifier = Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget)) {
+                FileButtonContent(restore, Icons.Outlined.FileDownload, "Restore from file")
+            }
+        }
+    }
+}
+
+/** The icon and label of a file button: idle, a spinner while working, a check when done; each fades into the next. */
+@Composable
+private fun FileButtonContent(work: FileWork?, icon: ImageVector, label: String) {
+    val motion = LocalMotion.current
+    AnimatedContent(
+        work,
+        transitionSpec = {
+            val enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = 0.8f)
+            (enter togetherWith fadeOut(motion.effects())).using(SizeTransform(clip = false))
+        },
+        label = "fileButton",
+    ) { state ->
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+            val gap = Modifier.padding(end = ButtonDefaults.IconSpacing)
+            when (state) {
+                FileWork.SAVING, FileWork.READING -> CircularProgressIndicator(
+                    strokeWidth = SettingsDimens.ring,
+                    modifier = gap.size(ButtonDefaults.IconSize),
+                )
+                FileWork.SAVED, FileWork.RESTORED -> Icon(Icons.Outlined.Check, contentDescription = null, modifier = gap)
+                null -> Icon(icon, contentDescription = null, modifier = gap)
+            }
+            Text(
+                when (state) {
+                    FileWork.SAVING -> "Saving"
+                    FileWork.READING -> "Reading file"
+                    FileWork.SAVED -> "Saved"
+                    FileWork.RESTORED -> "Restored"
+                    null -> label
+                },
+            )
         }
     }
 }

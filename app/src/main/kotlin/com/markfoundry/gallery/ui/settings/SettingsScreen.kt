@@ -9,6 +9,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -89,6 +92,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.data.LibraryViewModel
@@ -119,6 +123,7 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -192,6 +197,22 @@ fun SettingsScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var forward by remember { mutableStateOf(true) }
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
+    val haptics = LocalHaptics.current
+    var fileWork by remember { mutableStateOf<FileWork?>(null) }
+    var fileWorkClear by remember { mutableStateOf<Job?>(null) }
+
+    // A file write or read shows on its button; "done" stays for a moment, and a new one replaces it at once.
+    fun work(state: FileWork?) {
+        fileWorkClear?.cancel()
+        fileWork = state
+        if (state == FileWork.SAVED || state == FileWork.RESTORED) {
+            haptics.perform(HapticFeedbackType.Confirm)
+            fileWorkClear = scope.launch {
+                delay(FileWork.DONE_MS)
+                fileWork = null
+            }
+        }
+    }
 
     // Snackbars (design 5.46): 4 s plain, 6 s with an action, 10 s after a restore.
     fun snack(message: String, action: String? = null, millis: Long = if (action != null) 6_000 else 4_000, onAction: (() -> Unit)? = null) {
@@ -245,18 +266,27 @@ fun SettingsScreen(
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(SettingsBackup.MIME)) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         val text = SettingsBackup.export(current)
+        work(FileWork.SAVING)
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching { context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } != null }.getOrDefault(false)
             }
-            if (ok) snack("Settings saved") else dialog = SettingsDialog.Problem("Could not save settings", "The file could not be written. Try another folder.")
+            if (ok) {
+                work(FileWork.SAVED)
+                snack("Settings saved")
+            } else {
+                work(null)
+                dialog = SettingsDialog.Problem("Could not save settings", "The file could not be written. Try another folder.")
+            }
         }
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
+        work(FileWork.READING)
         scope.launch {
             val read = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openInputStream(uri)?.use { SettingsBackup.readLimited(it) } } }
+            work(null)
             if (read.isFailure) {
                 dialog = SettingsDialog.Problem("Could not restore", "That file could not be opened.")
                 return@launch
@@ -306,6 +336,7 @@ fun SettingsScreen(
         access = access,
         manage = MediaManage.status(canManage),
         recentSearches = recent.size,
+        fileWork = fileWork,
     )
 
     BackHandler(enabled = stack.size > 1) { back() }
@@ -355,6 +386,7 @@ fun SettingsScreen(
                 dialog = null
                 val before = current
                 onSettings { now -> SettingsBackup.keepBookkeeping(d.result.settings, now) }
+                work(FileWork.RESTORED)
                 snack("Settings restored", "Undo", millis = 10_000) { onSettings { now -> SettingsBackup.keepBookkeeping(before, now) } }
             },
         )
@@ -431,12 +463,18 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
         add(listOf(page(Page.ABOUT, "Version ${ctx.facts.versionName}, licences")))
     }
 
+    val motion = LocalMotion.current
     LazyColumn(
         state = list,
         modifier = Modifier.fillMaxSize().imePadding(),
         contentPadding = PaddingValues(start = Spacing.screenMargin, end = Spacing.screenMargin, bottom = Spacing.xxl),
         verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
     ) {
+        // Every line fades in and out and the rest slide into place, so typing filters the results smoothly and
+        // clearing the query brings the home rows back the same way.
+        val animated: LazyItemScope.() -> Modifier = {
+            Modifier.animateItem(motion.effects(), motion.spatial(IntOffset.VisibilityThreshold), motion.effects())
+        }
         item(key = "search") { SearchField(query, onQuery, onDone) }
         if (query.isBlank()) {
             item(key = "mode") {
@@ -445,39 +483,43 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
                     selected = if (ctx.advanced) 1 else 0,
                     onSelect = { ctx.actions.setAdvanced(it == 1) },
                     description = "Settings shown",
-                    modifier = Modifier.padding(vertical = Spacing.s),
+                    modifier = animated().padding(vertical = Spacing.s),
                 )
             }
             item(key = "look") {
-                HomeLookCard(s, ctx.items, onApply = ctx.actions.applyLook, onOpen = { ctx.actions.openPage(Page.LOOK, null) }, highlight = false)
+                Box(animated()) {
+                    HomeLookCard(s, ctx.items, onApply = ctx.actions.applyLook, onOpen = { ctx.actions.openPage(Page.LOOK, null) }, highlight = false)
+                }
             }
             groups.forEachIndexed { gi, rows ->
-                item(key = "gap-$gi") { Spacer(Modifier.height(Spacing.groupGap - Spacing.groupItemGap * 2)) }
+                item(key = "gap-$gi") { Spacer(animated().height(Spacing.groupGap - Spacing.groupItemGap * 2)) }
                 itemsIndexed(rows, key = { _, r -> "home-${r.key}" }) { i, r ->
-                    NavRow(r.title, r.summary.ifEmpty { null }, segmentShape(i, rows.size), onClick = r.onClick, icon = r.icon)
+                    NavRow(r.title, r.summary.ifEmpty { null }, segmentShape(i, rows.size), onClick = r.onClick, modifier = animated(), icon = r.icon)
                 }
             }
         } else {
             item(key = "count") {
-                Text(
+                RollingText(
                     when (hits.size) {
                         0 -> "No results"
                         1 -> "1 result"
                         else -> "${hits.size} results"
                     },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = Spacing.xs, top = Spacing.s, bottom = Spacing.xs).semantics { liveRegion = LiveRegionMode.Polite },
+                    MaterialTheme.typography.labelLarge,
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                    animated().padding(start = Spacing.xs, top = Spacing.s, bottom = Spacing.xs).semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
             if (hits.isEmpty()) {
                 item(key = "none") {
-                    Box(Modifier.fillMaxWidth().fillParentMaxHeight(0.7f)) {
+                    Box(animated().fillMaxWidth().fillParentMaxHeight(0.7f)) {
                         EmptyState(Icons.Outlined.SearchOff, "No setting matches \"${query.trim()}\"", body = "Try a word like dark, columns, location or backup.")
                     }
                 }
             } else {
-                itemsIndexed(hits, key = { _, e -> "hit-${e.key}" }) { i, e -> ResultRow(e, segmentShape(i, hits.size), ctx) }
+                itemsIndexed(hits, key = { _, e -> "hit-${e.key}" }) { i, e ->
+                    Box(animated()) { ResultRow(e, segmentShape(i, hits.size), ctx) }
+                }
             }
         }
     }
@@ -536,7 +578,12 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, onDone: () -> 
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search settings" },
             )
         }
-        if (query.isNotEmpty()) {
+        val motion = LocalMotion.current
+        AnimatedVisibility(
+            query.isNotEmpty(),
+            enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = 0.6f),
+            exit = fadeOut(motion.effects()) + scaleOut(motion.spatialFast(), targetScale = 0.6f),
+        ) {
             IconButton(onClick = { onQuery("") }) { Icon(Icons.Outlined.Close, contentDescription = "Clear search") }
         }
     }
