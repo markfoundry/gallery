@@ -1,0 +1,214 @@
+package com.markfoundry.gallery.ui.search
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.SearchFilters
+import com.markfoundry.gallery.domain.SearchOrder
+import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.settings.Granularity
+import com.markfoundry.gallery.settings.SortKey
+import com.markfoundry.gallery.ui.albums.barClearance
+import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.MediaGrid
+import com.markfoundry.gallery.ui.components.SelectionState
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.tabular
+
+/** The no-results sentence of design 5.22 and 5.46, word for word: what search looks at, and what it does not. */
+const val SEARCH_SCOPE_TEXT = "Search looks at file names, folders, places, dates and people's names. It does not recognise what is in a photo."
+
+/** The title of the no-results state: with the query in quotes, or plain when only filters were chosen. */
+internal fun noResultsTitle(query: String): String = if (query.isBlank()) "No results" else "No results for \"${query.trim()}\""
+
+/** Result grids are grouped by month (design 5.22); newest or oldest first follow the chosen order, largest has no headers. */
+internal fun resultGridSettings(settings: AppSettings, order: SearchOrder): AppSettings =
+    settings.copy(sortKey = SortKey.TAKEN, sortDescending = order != SearchOrder.OLDEST, grouping = Granularity.MONTH)
+
+/** The active filters as removable input chips, then "Filter" for the sheet (design 5.22). */
+@Composable
+internal fun ActiveFilterRow(filters: SearchFilters, names: Map<String, String>, onFilters: (SearchFilters) -> Unit, onMore: () -> Unit) {
+    val chips = remember(filters, names) { filters.chips { names[it] ?: it } }
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = Spacing.screenMargin, vertical = Spacing.s),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items(chips, key = { it.key }) { chip ->
+            InputChip(
+                selected = true,
+                onClick = { onFilters(chip.without) },
+                label = { Text(chip.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                trailingIcon = { Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(InputChipDefaults.IconSize)) },
+                shape = GalleryShape.m,
+                modifier = Modifier.animateItem().semantics { contentDescription = "${chip.description}, remove" },
+            )
+        }
+        item(key = "more") {
+            AssistChip(
+                onClick = onMore,
+                label = { Text("Filter") },
+                leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
+                shape = GalleryShape.m,
+                modifier = Modifier.animateItem(),
+            )
+        }
+    }
+}
+
+/**
+ * Results (design 5.22): "{n} results" (it rolls, and TalkBack hears it) with the order, then the grid grouped by month
+ * with the fast scroller. No spinner: the previous results stay until the new ones are ready. Scrolling hides the
+ * keyboard.
+ */
+@Composable
+internal fun Results(
+    results: List<MediaItem>?,
+    query: String,
+    filtersActive: Boolean,
+    order: SearchOrder,
+    onOrder: (SearchOrder) -> Unit,
+    settings: AppSettings,
+    selection: SelectionState,
+    grid: LazyGridState,
+    onOpen: (List<MediaItem>, Int) -> Unit,
+    onClearFilters: () -> Unit,
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val hideKeyboard = remember(keyboard) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y != 0f) keyboard?.hide()
+                return Offset.Zero
+            }
+        }
+    }
+    val list = results ?: return
+    Column(Modifier.fillMaxSize().nestedScroll(hideKeyboard)) {
+        Row(Modifier.fillMaxWidth().padding(start = Spacing.screenMargin + Spacing.xs, end = Spacing.s), verticalAlignment = Alignment.CenterVertically) {
+            ResultCount(list.size, Modifier.weight(1f))
+            OrderButton(order, onOrder)
+        }
+        if (list.isEmpty()) {
+            EmptyState(
+                Icons.Outlined.SearchOff,
+                noResultsTitle(query),
+                body = SEARCH_SCOPE_TEXT,
+                actionLabel = if (filtersActive) "Clear filters" else null,
+                onAction = if (filtersActive) onClearFilters else null,
+            )
+        } else {
+            Box(Modifier.weight(1f)) {
+                MediaGrid(
+                    items = list,
+                    settings = resultGridSettings(settings, order),
+                    onOpen = { onOpen(list, it) },
+                    selection = selection,
+                    state = grid,
+                    contentPadding = PaddingValues(bottom = barClearance() + Spacing.m),
+                    grouped = order != SearchOrder.LARGEST,
+                    fastScroll = settings.fastScroller,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultCount(n: Int, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    val label = if (n == 1) "1 result" else "${SizeFormat.count(n)} results"
+    AnimatedContent(
+        targetState = n,
+        transitionSpec = {
+            if (motion.reduced) {
+                fadeIn(motion.effects()) togetherWith fadeOut(motion.effects())
+            } else {
+                val up = targetState > initialState
+                (slideInVertically(motion.spatialFast()) { if (up) it / 2 else -it / 2 } + fadeIn(motion.effects()))
+                    .togetherWith(slideOutVertically(motion.spatialFast()) { if (up) -it / 2 else it / 2 } + fadeOut(motion.effects()))
+                    .using(SizeTransform(clip = false))
+            }
+        },
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite; contentDescription = label },
+        label = "resultCount",
+    ) { count ->
+        Text(
+            if (count == 1) "1 result" else "${SizeFormat.count(count)} results",
+            style = MaterialTheme.typography.bodyMedium.tabular,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun OrderButton(order: SearchOrder, onOrder: (SearchOrder) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Order, ${order.label}" }) { Text(order.label) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (o in SearchOrder.entries) {
+                DropdownMenuItem(
+                    text = { Text(o.label) },
+                    leadingIcon = { if (o == order) Icon(Icons.Filled.Check, contentDescription = "Selected") else Box(Modifier.size(Spacing.icon)) },
+                    onClick = {
+                        open = false
+                        onOrder(o)
+                    },
+                )
+            }
+        }
+    }
+}

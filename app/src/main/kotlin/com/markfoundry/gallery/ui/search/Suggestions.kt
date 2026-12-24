@@ -1,0 +1,301 @@
+package com.markfoundry.gallery.ui.search
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.domain.DateFilter
+import com.markfoundry.gallery.domain.DatePreset
+import com.markfoundry.gallery.domain.FolderRef
+import com.markfoundry.gallery.domain.SearchFilters
+import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.domain.Suggestion
+import com.markfoundry.gallery.ui.albums.OrganizeSizes
+import com.markfoundry.gallery.ui.albums.barClearance
+import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.components.SegmentedListItem
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.Spacing
+import kotlinx.coroutines.delay
+
+/** At most this many recent searches and folder chips (design 5.21). */
+private const val MAX_FOLDER_CHIPS = 6
+private const val MAX_YEAR_CHIPS = 3
+
+/** Sections stagger in this far apart, on the first show only (design 5.21). */
+private const val STAGGER_MS = 30L
+
+/**
+ * The Search start (design 5.21): Recent (when searches are remembered), the People card while People is off, Dates
+ * ("This month", "On this day", the last three years with photos) and Folders (the six largest). A section with
+ * nothing to show is left out: no empty headings. Places and People rows need data the app does not have yet.
+ */
+@Composable
+internal fun StartSections(
+    state: LazyListState,
+    recent: List<String>,
+    showPeopleCard: Boolean,
+    years: List<Int>,
+    folders: List<FolderRef>,
+    onRecent: (String) -> Unit,
+    onRemoveRecent: (String) -> Unit,
+    onClearRecent: () -> Unit,
+    onSetUpPeople: () -> Unit,
+    onDismissPeople: () -> Unit,
+    onDate: (DateFilter) -> Unit,
+    onFolder: (FolderRef) -> Unit,
+) {
+    val dates = remember(years) { listOf(DateFilter.Preset(DatePreset.THIS_MONTH), DateFilter.OnThisDay) + years.take(MAX_YEAR_CHIPS).map { DateFilter.Year(it) } }
+    val bigFolders = remember(folders) { folders.sortedByDescending { it.count }.take(MAX_FOLDER_CHIPS) }
+    var staggered by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(STAGGER_MS * 6)
+        staggered = true
+    }
+    val sections = buildList<Pair<String, @Composable () -> Unit>> {
+        if (recent.isNotEmpty()) add("recent" to {
+            Section("Recent", action = "Clear", onAction = onClearRecent) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                    for (q in recent) RecentChip(q, onClick = { onRecent(q) }, onRemove = { onRemoveRecent(q) })
+                }
+            }
+        })
+        if (showPeopleCard) add("people" to { PeopleCard(onSetUpPeople, onDismissPeople) })
+        add("dates" to {
+            Section("Dates") {
+                ChipScroller {
+                    dates.forEachIndexed { i, d ->
+                        AssistChip(
+                            onClick = { onDate(d) },
+                            label = { Text(d.label) },
+                            leadingIcon = if (i == 0) ({ Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) }) else null,
+                            shape = GalleryShape.m,
+                        )
+                    }
+                }
+            }
+        })
+        if (bigFolders.isNotEmpty()) add("folders" to {
+            Section("Folders") {
+                ChipScroller {
+                    for (f in bigFolders) {
+                        AssistChip(
+                            onClick = { onFolder(f) },
+                            label = { Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
+                            shape = GalleryShape.m,
+                            modifier = Modifier.semantics { contentDescription = "${f.name}, folder, ${SizeFormat.items(f.count)}" },
+                        )
+                    }
+                }
+            }
+        })
+    }
+    LazyColumn(
+        state = state,
+        contentPadding = PaddingValues(top = Spacing.xs, bottom = barClearance() + Spacing.m),
+        verticalArrangement = Arrangement.spacedBy(Spacing.s),
+    ) {
+        itemsIndexed(sections, key = { _, s -> s.first }) { i, (_, content) ->
+            Box(Modifier.staggerIn(i, run = !staggered).animateItem()) { content() }
+        }
+    }
+}
+
+/** Fades and lifts an item in, [index] x 30 ms after the first frame; nothing under reduced motion or after the first show. */
+@Composable
+private fun Modifier.staggerIn(index: Int, run: Boolean): Modifier {
+    val motion = LocalMotion.current
+    val progress = remember { Animatable(if (run && !motion.reduced) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        if (progress.value < 1f) {
+            delay(index * STAGGER_MS)
+            progress.animateTo(1f, motion.effectsSlow())
+        }
+    }
+    return graphicsLayer {
+        alpha = progress.value
+        translationY = (1f - progress.value) * Spacing.s.toPx()
+    }
+}
+
+/** A section label (labelLarge, a heading) with an optional text button, over its content (design 5.21). */
+@Composable
+private fun Section(title: String, action: String? = null, onAction: () -> Unit = {}, content: @Composable () -> Unit) {
+    Column {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget).padding(start = Spacing.screenMargin + Spacing.xs, end = Spacing.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            if (action != null) TextButton(onClick = onAction) { Text(action) }
+        }
+        Box(Modifier.padding(horizontal = Spacing.screenMargin)) { content() }
+    }
+}
+
+/** A row of chips that scrolls sideways and reaches the screen edges. */
+@Composable
+private fun ChipScroller(content: @Composable () -> Unit) {
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+    ) { content() }
+}
+
+/** A recent search: tap runs it, long press offers "Remove" (design 5.21). Looks like an assist chip with a clock. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RecentChip(query: String, onClick: () -> Unit, onRemove: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    Box {
+        Row(
+            Modifier
+                .heightIn(min = LocalLookTokens.current.chipHeight)
+                .border(OrganizeSizes.hairline, MaterialTheme.colorScheme.outlineVariant, GalleryShape.m)
+                .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick, onLongClick = { menu = true }, onLongClickLabel = "Remove")
+                .padding(horizontal = Spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+        ) {
+            Icon(Icons.Outlined.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(AssistChipDefaults.IconSize))
+            Text(query, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Remove") }, onClick = {
+                menu = false
+                onRemove()
+            })
+        }
+    }
+}
+
+/** Shown once while People is off, until closed for good (design 5.21). Never shows a face. */
+@Composable
+private fun PeopleCard(onSetUp: () -> Unit, onClose: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = GalleryShape.l, modifier = Modifier.padding(horizontal = Spacing.screenMargin).fillMaxWidth()) {
+        Row(Modifier.padding(start = Spacing.m, top = Spacing.sm, bottom = Spacing.xs), verticalAlignment = Alignment.Top) {
+            IconWell(Icons.Outlined.Face, Modifier.padding(top = Spacing.xs))
+            Column(Modifier.weight(1f).padding(start = Spacing.sm, top = Spacing.xs)) {
+                Text("Find photos by who is in them", style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = onSetUp, contentPadding = PaddingValues(0.dp)) { Text("Set up People") }
+            }
+            ToolbarIconButton(ToolbarAction("Close", Icons.Outlined.Close, onClose))
+        }
+    }
+}
+
+/** The type chips under the bar on the start screen: a multi-select (design 5.21). */
+@Composable
+internal fun TypeChips(filters: SearchFilters, onFilters: (SearchFilters) -> Unit) {
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+    ) {
+        for (kind in SearchFilters.typeChips) {
+            val on = kind in filters.kinds
+            FilterChip(
+                selected = on,
+                onClick = { onFilters(filters.toggle(kind)) },
+                label = { Text(kind.label) },
+                leadingIcon = if (on) ({ Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }) else null,
+                shape = GalleryShape.m,
+            )
+        }
+    }
+}
+
+/**
+ * While typing (design 5.22): up to six rows, each saying what it is ("Coorg trip, folder, 214"). With nothing to
+ * suggest, one row runs the text as typed.
+ */
+@Composable
+internal fun SuggestionList(text: String, suggestions: List<Suggestion>, onPick: (Suggestion) -> Unit, onSearch: () -> Unit) {
+    val rows: List<Pair<Suggestion?, String>> = suggestions.map { it to "${it.kind} · ${SizeFormat.items(it.count)}" }.ifEmpty { listOf(null to "Search file names, folders and dates") }
+    LazyColumn(
+        contentPadding = PaddingValues(start = Spacing.screenMargin, end = Spacing.screenMargin, top = Spacing.s, bottom = barClearance() + Spacing.m),
+        verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
+    ) {
+        itemsIndexed(rows, key = { i, r -> r.first?.let { "${it.kind}:${it.label}" } ?: "run$i" }) { i, (s, supporting) ->
+            SegmentedListItem(
+                headline = s?.label ?: "Search for “${text.trim()}”",
+                supporting = supporting,
+                icon = when (s) {
+                    is Suggestion.Folder -> Icons.Outlined.Folder
+                    is Suggestion.Date -> Icons.Outlined.CalendarMonth
+                    is Suggestion.FileName -> Icons.Outlined.Description
+                    null -> Icons.Outlined.Search
+                },
+                shape = segmentShape(i, rows.size),
+                onClick = { if (s != null) onPick(s) else onSearch() },
+                modifier = Modifier.animateItem().semantics(mergeDescendants = true) {
+                    contentDescription = if (s == null) "Search for ${text.trim()}" else "${s.label}, ${s.kind.lowercase()}, ${SizeFormat.count(s.count)}"
+                },
+            )
+        }
+    }
+}
