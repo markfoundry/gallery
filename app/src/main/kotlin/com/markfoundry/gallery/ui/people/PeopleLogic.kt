@@ -117,7 +117,11 @@ object PeopleText {
 
     fun forgetMissingTitle(n: Int, locale: Locale = Locale.getDefault()): String = "Forget ${photos(n, locale)}?"
 
-    const val FORGET_MISSING_BODY = "Their faces leave People. Anyone found only in them goes too, with their name. Your photos are not touched."
+    /** The confirm's body; when nothing could be read it says to wait, because that is usually a read that failed. */
+    fun forgetMissingBody(reason: HoldReason): String {
+        val what = "Their faces leave People. Anyone found only in them goes too, with their name. Your photos are not touched."
+        return if (reason == HoldReason.EMPTY_LIBRARY) "$what If your photos are only not loading, cancel and try again later." else what
+    }
 
     fun forgotMissing(n: Int, locale: Locale = Locale.getDefault()): String = "Forgot ${photos(n, locale)}"
 

@@ -231,11 +231,11 @@ internal fun MissingPhotosBanner(m: MissingPhotos, onForget: () -> Unit, modifie
 
 /** "Forget {n} photos?": what goes (faces, and anyone seen only there with their name) and that photos are not touched. */
 @Composable
-internal fun ForgetMissingDialog(count: Int, onDismiss: () -> Unit, onForget: () -> Unit) {
+internal fun ForgetMissingDialog(m: MissingPhotos, onDismiss: () -> Unit, onForget: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(PeopleText.forgetMissingTitle(count)) },
-        text = { Text(PeopleText.FORGET_MISSING_BODY) },
+        title = { Text(PeopleText.forgetMissingTitle(m.count)) },
+        text = { Text(PeopleText.forgetMissingBody(m.reason)) },
         confirmButton = {
             Button(
                 onClick = onForget,

@@ -5,6 +5,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -78,6 +79,8 @@ class PeopleSafetyTest {
             PeopleText.missingBanner(MissingPhotos(980, HoldReason.TOO_MANY, partial = true), us),
         )
         assertEquals("Forget 1,204 photos?", PeopleText.forgetMissingTitle(1204, us))
+        assertTrue(PeopleText.forgetMissingBody(HoldReason.EMPTY_LIBRARY).contains("try again later"))
+        assertFalse(PeopleText.forgetMissingBody(HoldReason.TOO_MANY).contains("try again later"))
         assertEquals("Forgot 1 photo", PeopleText.forgotMissing(1, us))
     }
 }

@@ -306,7 +306,7 @@ fun PeopleGridScreen(
     val held = state.missing
     if (confirmForget && held != null) {
         ForgetMissingDialog(
-            held.count,
+            held,
             onDismiss = { confirmForget = false },
             onForget = {
                 confirmForget = false
