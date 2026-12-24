@@ -2,8 +2,10 @@ package com.markfoundry.gallery.ml
 
 import java.io.File
 import java.io.IOException
+import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import javax.crypto.Cipher
+import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
@@ -59,6 +61,32 @@ class FaceCipher(key: ByteArray) {
         const val OVERHEAD = IV_BYTES + TAG_BITS / 8
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private val random = SecureRandom()
+    }
+}
+
+/**
+ * AES-GCM with the IV the cipher picked stored in front (12-byte IV, ciphertext, 16-byte tag): the layout of a wrapped
+ * data key. [KeystoreKeyWrapper] runs it with its Keystore key (which picks its own IV), tests with a software key.
+ */
+object IvPrefixedGcm {
+    const val IV_BYTES = 12
+    const val TAG_BITS = 128
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+
+    fun seal(key: SecretKey, plain: ByteArray): ByteArray {
+        val c = Cipher.getInstance(TRANSFORMATION)
+        c.init(Cipher.ENCRYPT_MODE, key)
+        val iv: ByteArray? = c.iv
+        if (iv == null || iv.size != IV_BYTES) throw GeneralSecurityException("IvPrefixedGcm: unexpected IV size ${iv?.size}")
+        return iv + c.doFinal(plain)
+    }
+
+    /** Throws a GeneralSecurityException for a blob that is too short, changed, or sealed with another key. */
+    fun open(key: SecretKey, wrapped: ByteArray): ByteArray {
+        if (wrapped.size < IV_BYTES + TAG_BITS / 8) throw GeneralSecurityException("IvPrefixedGcm: blob too short")
+        val c = Cipher.getInstance(TRANSFORMATION)
+        c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, wrapped, 0, IV_BYTES))
+        return c.doFinal(wrapped, IV_BYTES, wrapped.size - IV_BYTES)
     }
 }
 
