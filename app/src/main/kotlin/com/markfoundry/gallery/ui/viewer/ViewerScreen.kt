@@ -41,11 +41,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.RotateLeft
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Movie
@@ -561,7 +563,7 @@ private fun ViewerContent(
                         page = page,
                         itemId = current.id,
                         colors = colors,
-                        favorite = if (trashItem) null else current.favorite,
+                        favorite = null, // the heart lives in the floating toolbar pill
                         menu = moreMenu(
                             item = current,
                             motionClip = motionPhotos.clipOf(current.id),
@@ -680,6 +682,11 @@ private fun ViewerContent(
         } else {
             listOf(
                 ToolbarAction("Share", Icons.Outlined.Share, { actions.share(listOf(item), settings.stripLocationOnShare) }),
+                ToolbarAction(
+                    if (item.favorite) "Remove from favourites" else "Add to favourites",
+                    if (item.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                    { actions.setFavorite(listOf(item), !item.favorite) },
+                ),
                 ToolbarAction("Edit", Icons.Outlined.Tune, {
                     if (onEdit != null) onEdit(item) else if (!ViewerIntents.edit(context, item)) say("No app on this phone can edit this")
                 }),

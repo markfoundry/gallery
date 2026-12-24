@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.theme.GalleryShape
@@ -86,19 +87,24 @@ fun SelectionToolbar(primary: ToolbarAction, actions: List<ToolbarAction>, modif
     }
 }
 
+// A charcoal pill on the BLACK viewer: white 14% over black (the two allowed literals), 94% opaque.
+private val ViewerPill = Color.White.copy(alpha = 0.14f).compositeOver(Color.Black).copy(alpha = 0.94f)
+private val ViewerPillHairline = Color.White.copy(alpha = 0.18f)
+
 /**
- * The viewer's toolbar (design 6.3): five icon buttons (more go to an overflow), black 90% over photos
- * ([onBlack], the BLACK viewer background) or `surfaceContainerHigh` on a THEME background.
+ * The viewer's toolbar (design 6.3): a floating pill like the navigation bar, five icon buttons (more go to an
+ * overflow). On the BLACK viewer ([onBlack]) it is a charcoal pill with a hairline so it stays visible; on a THEME
+ * background it is `surfaceContainerHigh`.
  */
 @Composable
 fun ViewerToolbar(actions: List<ToolbarAction>, onBlack: Boolean, modifier: Modifier = Modifier) {
-    val split = splitActions(actions, maxIcons = 5)
+    val split = splitActions(actions, maxIcons = 6)
     val colors = if (onBlack) {
-        FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = Color.Black.copy(alpha = 0.9f), toolbarContentColor = Color.White)
+        FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = ViewerPill, toolbarContentColor = Color.White)
     } else {
         FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
     }
-    GalleryFloatingToolbar(colors, modifier, border = !onBlack) {
+    GalleryFloatingToolbar(colors, modifier, border = !onBlack, hairline = if (onBlack) ViewerPillHairline else null) {
         for (a in split.visible) ToolbarIconButton(a, colors.toolbarContentColor)
         if (split.overflow.isNotEmpty()) OverflowButton(split.overflow, colors.toolbarContentColor)
     }
@@ -134,6 +140,7 @@ private fun GalleryFloatingToolbar(
     colors: FloatingToolbarColors,
     modifier: Modifier,
     border: Boolean = true,
+    hairline: Color? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
     val amoled = LocalThemeFlags.current.amoled
@@ -142,7 +149,11 @@ private fun GalleryFloatingToolbar(
         colors = colors,
         shape = GalleryShape.full,
         expandedShadowElevation = if (amoled) 0.dp else FLOATING_SHADOW,
-        modifier = if (amoled && border) modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, GalleryShape.full) else modifier,
+        modifier = when {
+            hairline != null -> modifier.border(1.dp, hairline, GalleryShape.full)
+            amoled && border -> modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, GalleryShape.full)
+            else -> modifier
+        },
         content = content,
     )
 }
