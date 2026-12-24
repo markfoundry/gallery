@@ -15,11 +15,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.onConsumedWindowInsetsChanged
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -40,7 +38,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,7 +52,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.MediaActions
@@ -150,7 +146,9 @@ fun PhotosTab(
     }
     OnTabReselected(Route.PHOTOS) { scrollToTop(grid, scrollBehavior) }
 
-    val bottom = rememberBarClearance()
+    // The grid draws under the floating bar (design 2.7, 6.2): its last row clears the bar by the host's clearance,
+    // and the shell leaves this route unpadded (Route.PHOTOS in padsItsOwnBottom).
+    val clearance = LocalBarHost.current.clearance
     val tileActions = remember(actions, snackbars, settings.stripLocationOnShare) {
         TileActions(
             share = { actions.share(listOf(it), settings.stripLocationOnShare) },
@@ -171,9 +169,9 @@ fun PhotosTab(
     }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection).then(bottom.modifier),
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = (bottom.value - Spacing.xs).coerceAtLeast(0.dp))) },
+        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = (clearance - Spacing.xs).coerceAtLeast(0.dp))) },
         topBar = {
             var barHeight by remember { mutableIntStateOf(0) }
             // Next to the rail (any width but compact) the rail already covers a start cutout, so the bars skip that
@@ -226,7 +224,7 @@ fun PhotosTab(
                         partialAccess = access == Access.PARTIAL,
                         onChoosePhotos = { request.launch(MediaAccess.permissionsToRequest()) },
                         onShowScreenshots = { onSettings { it.copy(hideScreenshots = false) } },
-                        modifier = Modifier.padding(top = padding.calculateTopPadding(), bottom = bottom.value),
+                        modifier = Modifier.padding(top = padding.calculateTopPadding(), bottom = clearance),
                     )
                     Content.GRID -> MediaGrid(
                         items = shown,
@@ -234,7 +232,7 @@ fun PhotosTab(
                         onOpen = { onOpen(shown, it) },
                         selection = selection,
                         state = grid,
-                        contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = bottom.value),
+                        contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = clearance),
                         onSettings = onSettings,
                         topContent = topContent,
                         tileActions = tileActions,
@@ -261,25 +259,6 @@ fun PhotosTab(
         onMessage = { scope.launch { snackbar.showSnackbar(it) } },
     )
 }
-
-/**
- * How much of the floating bar's clearance (design 2.6: 104 dp + the system bar) this screen must add itself. The
- * shell either pads the screen (and consumes that padding as insets) or lets it draw under the bar; the difference
- * is what is left, so the grid's last row clears the bar either way and never gets padded twice.
- */
-@Composable
-private fun rememberBarClearance(): BarClearance {
-    val host = LocalBarHost.current
-    val density = LocalDensity.current
-    var consumed by remember { mutableStateOf(0.dp) }
-    val value = (host.clearance - consumed).coerceAtLeast(0.dp)
-    val modifier = remember(density) {
-        Modifier.onConsumedWindowInsetsChanged { insets -> consumed = insets.asPaddingValues(density).calculateBottomPadding() }
-    }
-    return BarClearance(value, modifier)
-}
-
-private class BarClearance(val value: Dp, val modifier: Modifier)
 
 /** Design 4.4: the selected tab tapped again scrolls to the top (jumping most of a long way first); at the top it does nothing. */
 @OptIn(ExperimentalMaterial3Api::class)
