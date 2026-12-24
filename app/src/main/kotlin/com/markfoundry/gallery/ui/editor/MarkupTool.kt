@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -529,14 +531,16 @@ private fun ColourDots(selected: Int, onPick: (Int) -> Unit, enabled: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val motion = LocalMotion.current
     val fade by animateFloatAsState(if (enabled) 1f else DISABLED, motion.effects(), label = "dots")
+    // Seven 48 dp targets (design 8) fit a 360 dp phone; a narrower window scrolls the row instead of shrinking them.
     Row(
         Modifier
             .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
             .alpha(fade)
             .selectableGroup()
             .semantics { contentDescription = EditorCopy.COLOURS }
             .padding(horizontal = Spacing.s),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.Center,
     ) {
         for (ink in EditorCopy.inkColours) {
             val on = ink.argb == selected
@@ -544,20 +548,26 @@ private fun ColourDots(selected: Int, onPick: (Int) -> Unit, enabled: Boolean) {
             val grow by animateFloatAsState(if (on) 1f else DOT_REST, motion.spatialFast(), label = "dotSize")
             Box(
                 Modifier
-                    .size(EditorMetrics.colourDot + EditorMetrics.colourRing * 4)
+                    .size(Spacing.touchTarget)
                     .selectable(selected = on, enabled = enabled, role = Role.RadioButton, onClick = { onPick(ink.argb) })
-                    .semantics { contentDescription = ink.name }
-                    .border(EditorMetrics.colourRing, ring, CircleShape)
-                    .padding(EditorMetrics.colourRing * 2),
+                    .semantics { contentDescription = ink.name },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
                     Modifier
-                        .size(EditorMetrics.colourDot * grow)
-                        .background(Color(ink.argb), CircleShape)
-                        // A hairline so black on black and white on white still read as dots.
-                        .border(EditorMetrics.colourRing / 2, scheme.outlineVariant, CircleShape),
-                )
+                        .size(EditorMetrics.colourDot + EditorMetrics.colourRing * 4)
+                        .border(EditorMetrics.colourRing, ring, CircleShape)
+                        .padding(EditorMetrics.colourRing * 2),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .size(EditorMetrics.colourDot * grow)
+                            .background(Color(ink.argb), CircleShape)
+                            // A hairline so black on black and white on white still read as dots.
+                            .border(EditorMetrics.colourRing / 2, scheme.outlineVariant, CircleShape),
+                    )
+                }
             }
         }
     }

@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
@@ -322,9 +324,12 @@ private fun PersonHeader(
                                 s.name.orEmpty(),
                                 style = MaterialTheme.typography.headlineSmall,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                // A 48 dp target (design 8) that says it is a button.
                                 modifier = Modifier
                                     .clip(GalleryShape.s)
-                                    .clickable(onClickLabel = "Rename", onClick = onRename)
+                                    .clickable(onClickLabel = "Rename", role = Role.Button, onClick = onRename)
+                                    .heightIn(min = Spacing.touchTarget)
+                                    .wrapContentHeight()
                                     .semantics { heading() },
                             )
                         }

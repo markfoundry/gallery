@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -367,9 +368,9 @@ private fun PersonCell(
             style = MaterialTheme.typography.titleSmall,
             color = if (p.name == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-            // Design 5.24: tapping "Add name" opens the person page with the name field focused.
+            // Design 5.24: tapping "Add name" opens the person page with the name field focused. Named or not, the line
+            // is a 48 dp row (design 8), so "Add name" is a full target and the cells of a row line up.
             modifier = Modifier
-                .padding(top = Spacing.xs)
                 .then(
                     if (p.name == null && !selecting) {
                         Modifier.clip(GalleryShape.s).clickable(onClickLabel = "Add name", role = Role.Button, onClick = onAddName)
@@ -378,7 +379,8 @@ private fun PersonCell(
                         Modifier
                     },
                 )
-                .padding(vertical = Spacing.xs),
+                .heightIn(min = Spacing.touchTarget)
+                .wrapContentHeight(),
         )
         Text(
             PeopleText.number(p.photoCount),
