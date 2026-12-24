@@ -191,7 +191,11 @@ object CleanupText {
     fun largeDetails(item: MediaItem, locale: Locale = Locale.getDefault(), spoken: Boolean = false): String = listOfNotNull(
         if (spoken) CleanupFormat.spokenSize(item.sizeBytes, locale) else CleanupFormat.size(item.sizeBytes, locale),
         if (item.isVideo && item.durationMs > 0) duration(item.durationMs) else null,
-        if (item.isVideo) quality(item.width, item.height) else MediaFormat.resolution(item.width, item.height),
+        when {
+            item.isVideo -> quality(item.width, item.height)
+            spoken && item.width > 0 && item.height > 0 -> "${item.width} by ${item.height}"
+            else -> MediaFormat.resolution(item.width, item.height)
+        },
     ).joinToString(", ")
 
     /** A Large files row's third line: "11 Aug 2026, Camera". */
@@ -303,6 +307,21 @@ data class SetReview(
     fun trashable(sets: List<ReviewSet>): List<MediaItem> =
         sets.flatMap { set -> Duplicates.trashable(set.items, keeperOf(set), selected, insisted = set.key in insisted) }
 
+    /**
+     * Undo of a trash or an ignore: the [sets] as they were get back exactly the choices they had in [before]; every
+     * other set keeps the choices made since.
+     */
+    fun undo(before: SetReview, sets: List<ReviewSet>): SetReview {
+        val keys = sets.mapTo(HashSet()) { it.key }
+        val ids = sets.flatMapTo(HashSet()) { set -> set.items.map { it.id } }
+        return copy(
+            selected = selected.filterTo(HashSet()) { it !in ids }.also { out -> before.selected.filterTo(out) { it in ids } },
+            keepers = keepers.filterKeys { it !in keys } + before.keepers.filterKeys { it in keys },
+            warned = warned - keys + before.warned.intersect(keys),
+            insisted = insisted - keys + before.insisted.intersect(keys),
+        )
+    }
+
     /** A flat form for saved instance state. */
     fun save(): List<Any> = listOf(
         selected.toLongArray(),
@@ -326,6 +345,17 @@ data class SetReview(
                 seen = (saved[5] as Array<String>).toHashSet(),
             )
         }
+    }
+}
+
+/**
+ * An undone trash or ignore. The library reload that brings [ids] back comes later, and until then [SetReview.prepare]
+ * would forget the restored choices, so they are applied ([SetReview.undo]) only once [isBackIn] holds.
+ */
+class PendingUndo(val before: SetReview, val sets: List<ReviewSet>, private val ids: Set<Long>) {
+    fun isBackIn(shown: List<ReviewSet>): Boolean {
+        val present = shown.flatMapTo(HashSet()) { set -> set.items.map { it.id } }
+        return present.containsAll(ids)
     }
 }
 

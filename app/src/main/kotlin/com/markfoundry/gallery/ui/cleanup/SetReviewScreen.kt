@@ -137,9 +137,17 @@ internal fun SetReviewScreen(
     val stateHolder = rememberSaveable(saver = ReviewSaver) { mutableStateOf(SetReview()) }
     var stored by stateHolder
     val shown = sets.orEmpty()
+    var undoing by remember { mutableStateOf<PendingUndo?>(null) }
+    val back = remember(shown, undoing) { undoing?.takeIf { it.isBackIn(shown) } }
     // Seeding is part of reading, so the first frame already shows the pre-selection (no checks popping in late).
-    val review = remember(stored, shown) { stored.prepare(shown, preselect = duplicates) }
-    SideEffect { if (review != stored) stored = review }
+    // An undo lands in the same frame its items come back, so they return with the checks they had.
+    val review = remember(stored, shown, back) {
+        (back?.let { stored.undo(it.before, it.sets) } ?: stored).prepare(shown, preselect = duplicates)
+    }
+    SideEffect {
+        if (review != stored) stored = review
+        if (back != null) undoing = null
+    }
     var compare by remember { mutableStateOf<Pair<String, Int>?>(null) }
     val chosen = remember(review, shown) { review.trashable(shown) }
     val toolbarKey = remember { Any() }
@@ -147,9 +155,11 @@ internal fun SetReviewScreen(
     fun trash(items: List<MediaItem>) {
         if (items.isEmpty()) return
         val before = review
+        val ids = items.mapTo(HashSet(items.size)) { it.id }
+        val touched = shown.filter { set -> set.items.any { it.id in ids } }
         actions.trash(items)
         // The selection stays until the library confirms (5.46: a cancelled system dialog keeps it).
-        undo.onTrashed(items) { stored = before }
+        undo.onTrashed(items) { undoing = PendingUndo(before, touched, ids) }
     }
 
     Scaffold(
@@ -216,8 +226,12 @@ internal fun SetReviewScreen(
                             },
                             onTrashRest = { trash(review.rest(set)) },
                             onIgnore = {
+                                val before = review
                                 onIgnore(set.key, true)
-                                undo.notice("Ignored this set", "Undo") { onIgnore(set.key, false) }
+                                undo.notice("Ignored this set", "Undo") {
+                                    onIgnore(set.key, false)
+                                    undoing = PendingUndo(before, listOf(set), set.items.mapTo(HashSet()) { it.id })
+                                }
                             },
                             modifier = itemMotion(),
                         )

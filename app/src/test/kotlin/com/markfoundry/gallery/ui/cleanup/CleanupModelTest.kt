@@ -95,6 +95,7 @@ class CleanupTextTest {
         assertEquals("VID_20260811_1902.mp4, 412 megabytes, 3:41, 4K, 11 Aug 2026, Camera, selected for Trash", CleanupText.largeRow(v, true, zone, us))
         val pano = testItem(10, sizeBytes = 41_000_000, width = 15872, height = 3744)
         assertEquals("41 MB, 15872 × 3744", CleanupText.largeDetails(pano, us))
+        assertEquals("41 megabytes, 15872 by 3744", CleanupText.largeDetails(pano, us, spoken = true))
         assertEquals("1080p", CleanupText.quality(1080, 1920))
         assertEquals("720p", CleanupText.quality(1280, 720))
         assertEquals("1:02:07", CleanupText.duration(3_727_000))
@@ -171,6 +172,23 @@ class SetReviewTest {
         val after = r.prepare(listOf(set("d:a", 1, 3)), preselect = true)
         assertEquals(setOf(3L), after.selected)
         assertTrue(after.keepers.isEmpty())
+    }
+
+    @Test
+    fun undoBringsBackTheChoicesOnceTheItemsAreBack() {
+        // Copy 1 kept instead of the suggestion, the whole of set one insisted on, then moved to Trash.
+        val before = SetReview().prepare(listOf(one, two), preselect = true).keep(one, 3).toggle(one, 3).first.toggle(one, 3).first
+        assertEquals(listOf(1L, 2L, 3L), before.trashable(listOf(one)).map { it.id })
+        val pending = PendingUndo(before, listOf(one), setOf(1L, 2L, 3L))
+        // The set left the library, and meanwhile the user cleared a copy in set two.
+        val gone = before.prepare(listOf(two), preselect = true).toggle(two, 5).first
+        assertFalse(pending.isBackIn(listOf(two)))
+        // The reload brings set one back: it returns exactly as it was, set two keeps the later change.
+        assertTrue(pending.isBackIn(listOf(one, two)))
+        val undone = gone.undo(pending.before, pending.sets).prepare(listOf(one, two), preselect = true)
+        assertEquals(setOf(1L, 2L, 3L), undone.selected)
+        assertEquals(3L, undone.keeperOf(one))
+        assertEquals(listOf(1L, 2L, 3L), undone.trashable(listOf(one, two)).map { it.id })
     }
 
     @Test
