@@ -1,8 +1,8 @@
-# Gallery
+# Photos
 
 A fast, private, offline gallery for Android. No account, no ads, no analytics, and no internet permission: everything stays on the phone.
 
-Working name; the store name is not decided. Status: early (v0.1 in progress). The plan is in [docs/PLAN.md](docs/PLAN.md) and progress in [docs/PROGRESS.md](docs/PROGRESS.md).
+Working name "Photos" (repo `gallery`); the store name is not decided. Status: early (v0.1 in progress). The plan is in [docs/PLAN.md](docs/PLAN.md) and progress in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Build
 

@@ -1,6 +1,6 @@
 # Gallery: plan
 
-Working name `gallery` (package `com.markfoundry.gallery`). Final store name is open. Written 24 Dec 2026 from eight research passes (Google Photos, phone-maker galleries, Apple Photos and others, FOSS galleries, Android media internals, face recognition and on-device ML, customization, private vault). Sources are listed at the end.
+Working name: the app is called **Photos** for now (decided 24 Dec 2026, final store name later). The repo and package stay `gallery` / `com.markfoundry.gallery` until the real name is chosen. Written 24 Dec 2026 from eight research passes (Google Photos, phone-maker galleries, Apple Photos and others, FOSS galleries, Android media internals, face recognition and on-device ML, customization, private vault). Sources are listed at the end.
 
 ## 1. What it is
 
@@ -28,7 +28,8 @@ Test library: the owner's S24, 15,312 items (78.5 GB), 6,306 with no date taken.
 | Settings | One typed settings object, JSON file, `schemaVersion` + migrations, sparse presets | Research: Niagara/Immich pitfalls |
 | Vault | Tink streaming AEAD (AES-256-GCM-HKDF-1MB), Keystore-wrapped keys, app PIN (Argon2id) + biometric + recovery code | `security-crypto` is deprecated |
 | Dependencies | Only Apache/MIT/BSD libraries; no GPL/AGPL code copied (ideas only) | PolyForm Strict repo, Play distribution |
-| Deletes | `createTrashRequest` by default; `MANAGE_MEDIA` (API 31+) optional to skip prompts | Silent deletes are dangerous; Android 11 always prompts |
+| Deletes | Ask for `MANAGE_MEDIA` (special access, API 31+) at first run so trash, move and edit do not prompt every time. Declined or Android 11: fall back to `createTrashRequest` / `createWriteRequest` dialogs. Delete means move to trash (30-day own retention); permanent delete only from the trash screen, with a confirm | Owner decision 24 Dec. Silent power needs a safety net: trash first, never delete first |
+| Backup client | Standalone first. A backup client for the Vault app comes later as a separate build flavor, because it needs INTERNET and the standalone app promises none | Owner decision 24 Dec: works standalone and as the Vault client. See section 10 |
 
 ## 3. Features, in tiers
 
@@ -50,8 +51,10 @@ Test library: the owner's S24, 15,312 items (78.5 GB), 6,306 with no date taken.
 - Motion Photo playback, Ultra HDR display (API 34+), animated GIF/WebP, HEIC/AVIF display.
 - Offline places (GeoNames cities, CC BY 4.0), Trips and "On this day".
 
+**People is in v1 (owner decision 24 Dec).** It ships before the Play release (M8), opt-in and local, see section 6.
+
 **P2 (v0.5 and after)**
-- People (opt-in, local, see section 6), OCR text search (ML Kit bundled or PaddleOCR), labels.
+- OCR text search (ML Kit bundled or PaddleOCR), labels.
 - Hand-over mode, lock-screen shuffle, widgets, slideshow, shortcuts and alternate icons.
 - Memories as slideshows from date and place.
 
@@ -110,7 +113,7 @@ Rules
 | M5 | Vault | Round-trip tests, export/restore, leak checklist passes |
 | M6 | Cleanup tools: duplicates, similar, blur, screenshots | Duplicate sets shown with best pre-selected |
 | M7 | Places, Trips, Recent Days, smart albums, virtual albums | Offline place names on the test library |
-| M8 | People (opt-in) + OCR | Opt-in flow, scan, name, merge/split, delete-all |
+| M8 | People (opt-in, part of v1); OCR only if time allows | Opt-in flow, scan, name, merge/split, delete-all |
 | M9 | Play-ready | Console declarations (READ_MEDIA_*), privacy page, listing, icon, closed test |
 
 Each milestone ends with: tests green, `lint` clean, install on the emulator, a note in `docs/PROGRESS.md`. Real-phone checks (S24, moto) happen only with the owner's go.
@@ -128,19 +131,26 @@ Each milestone ends with: tests green, `lint` clean, install on the emulator, a 
 - **HEIC editing.** Android cannot encode HEIC and ExifInterface cannot write it: saved copies are JPEG (or HEIC via heifwriter later); warn when metadata would be lost.
 - **Ultra HDR / Motion Photo.** Edits can silently drop the gain map or video: detect and warn, preserve on crop/rotate only.
 - **Play review.** READ_MEDIA_* needs a Console declaration; face data needs a clear opt-in and an honest data-safety answer.
-- **Face licence.** Training-data provenance unresolved (see section 6).
+- **Face licence.** Training-data provenance unresolved (see section 6). People is now part of v1, so this must be settled before the Play release.
+- **MANAGE_MEDIA.** Chosen for deletes and edits without prompts. Play's rule for it is unverified (a search found only the photo/video and all-files declarations): confirm the Console declaration before M9. Fallback to system dialogs must always work (Android 11 has no MANAGE_MEDIA).
 - **Vault data loss.** Uninstall destroys it; the export and warnings are required, not optional.
 - **Search scope.** Semantic search is cut from the MVP: no small, licence-clean model verified.
 - **OEM quirks** (Samsung, Xiaomi): test on the moto and S24 before Play.
 
-## 10. Open questions
+## 10. Decisions and open questions
 
-1. Store name (`gallery` is generic and hard to find on Play).
-2. Compose (chosen) or plain Views for a smaller APK?
-3. People in v1.0, or after launch?
-4. Trash behaviour default: system dialog every time, or ask for `MANAGE_MEDIA` at first run?
-5. Does this gallery replace the Vault backup app's Android client later, or stay standalone?
-6. Icon and colour for the family (verdigris org tile stays; the gallery needs its own tile hue).
+Decided by the owner on 24 Dec 2026
+1. Name: "Photos" for now; the real store name is decided later.
+2. People: in v1.
+3. Deletes: use `MANAGE_MEDIA`, asked at first run.
+4. Vault: the app works standalone and can also be the Vault backup client.
+
+Consequence to settle before the backup client exists: the standalone app's promise is "no INTERNET permission, ever", and a backup client needs the network. Recommendation: one codebase, two build flavors. `standalone` (the Play app) never has INTERNET. `vault` adds INTERNET and the backup screens, and is a separate listing or sideloaded build. Keep the data layer backup-ready now (content hash per item, an upload-state column, a `BackupTarget` interface) so adding the flavor later is cheap. This also means the Vault app's own web side needs no changes to this plan.
+
+Still open
+1. Compose (chosen) or plain Views for a smaller APK? (Compose stays unless the APK size becomes a problem.)
+2. Icon and colour for the family (verdigris org tile stays; the app needs its own tile hue).
+3. Play policy for `MANAGE_MEDIA`: check whether a declaration is needed before M9 (unverified).
 
 ## Sources
 

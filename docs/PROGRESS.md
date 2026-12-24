@@ -7,3 +7,8 @@
 - Library: reads photos and videos from MediaStore (trashed excluded), resolves dates (taken, file name, modified, added), groups by day/month/year with stable keys, shows a pinch-free grid with system thumbnails through a Coil fetcher.
 - Checked on the emulator (API 35) with 15 sample photos that have no EXIF date: the permission prompt shows, then the grid groups by month with dates taken from file names (IMG_20240115_..., Screenshot_2025-03-06-..., WhatsApp IMG-2023...), and video badges show durations.
 - Not done yet in M1: SQLite index with generation sync, pinch zoom, scrubber, drag-select, viewer, video playback.
+
+## 2026-12-24 (later): owner decisions applied
+- App label is now "Photos" (repo and package stay `gallery`). People moved into v1. Vault: standalone first, backup client later as a separate build flavor.
+- MANAGE_MEDIA: one-time banner after access is granted ("Allow" opens the system page, "Not now" keeps system dialogs); the choice is saved. 23 unit tests green; banner checked on the emulator.
+- Debug build installed on the S24 (not launched, no permissions granted from our side).
