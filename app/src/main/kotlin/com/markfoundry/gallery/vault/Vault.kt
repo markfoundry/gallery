@@ -1,0 +1,519 @@
+package com.markfoundry.gallery.vault
+
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.GeneralSecurityException
+import javax.crypto.Cipher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+/** Vault-only preferences, kept in the vault folder (not in AppSettings or its backup). Nothing secret. */
+data class VaultConfig(
+    /** Lock this long after the app leaves the foreground; 0 = at once. One of [AutoLock.CHOICES_SEC]. */
+    val lockAfterSec: Int = 0,
+    /** Off by default. When set, this many wrong PINs in a row delete the vault for good. */
+    val wipeAfterFailures: Int? = null,
+    val lastExportMs: Long = 0,
+    val lastExportItems: Int = 0,
+) {
+    /** The grid's reminder card: until the first export, and again once [REMINDER_AFTER] items were added since. */
+    fun exportReminderDue(items: List<VaultItem>): Boolean =
+        items.isNotEmpty() && (lastExportMs == 0L || items.count { it.importedMs > lastExportMs } >= REMINDER_AFTER)
+
+    internal fun toJson() = JSONObject()
+        .put("lockAfterSec", lockAfterSec).put("wipeAfter", wipeAfterFailures ?: 0)
+        .put("lastExportMs", lastExportMs).put("lastExportItems", lastExportItems).toString()
+
+    companion object {
+        const val REMINDER_AFTER = 50
+        val WIPE_CHOICES: List<Int?> = listOf(null, 10, 15, 20)
+
+        internal fun fromJson(text: String): VaultConfig {
+            val o = JSONObject(text)
+            return VaultConfig(
+                lockAfterSec = o.optInt("lockAfterSec").takeIf { it in AutoLock.CHOICES_SEC } ?: 0,
+                wipeAfterFailures = o.optInt("wipeAfter").takeIf { it > 0 },
+                lastExportMs = o.optLong("lastExportMs"),
+                lastExportItems = o.optInt("lastExportItems"),
+            )
+        }
+    }
+}
+
+sealed interface VaultState {
+    data object NotSetUp : VaultState
+
+    data class Locked(
+        val biometricOn: Boolean,
+        /** New fingerprints were enrolled on the phone, so fingerprint unlock was turned off. */
+        val biometricInvalidated: Boolean,
+        val waitMs: Long,
+        val failures: Int,
+    ) : VaultState
+
+    data class Open(
+        val store: VaultStore,
+        /** Opened with the recovery code: the UI must ask for a new PIN before anything else. */
+        val mustChangePin: Boolean,
+        val biometricInvalidated: Boolean,
+    ) : VaultState
+}
+
+sealed interface UnlockResult {
+    data object Opened : UnlockResult
+
+    data class WrongPin(val freeTriesLeft: Int, val waitMs: Long) : UnlockResult
+
+    data class Wait(val remainingMs: Long) : UnlockResult
+
+    /** The phone's key for the PIN is gone or the PIN data is damaged: only the recovery code opens it now. */
+    data object PinUnavailable : UnlockResult
+
+    /** Wipe-after-failures was on and the limit was reached: the vault is gone. */
+    data object Wiped : UnlockResult
+
+    /** The code is mistyped (wrong length, a character outside the alphabet, or a failed checksum). Not counted. */
+    data class BadCode(val problem: RecoveryCode.Parsed) : UnlockResult
+
+    data object WrongCode : UnlockResult
+
+    data object BiometricFailed : UnlockResult
+
+    data object NotSetUp : UnlockResult
+}
+
+sealed interface SetupStart {
+    data class Ready(val draft: SetupDraft) : SetupStart
+
+    data class Refused(val problem: PinRules.Problem) : SetupStart
+
+    data object Mismatch : SetupStart
+}
+
+/** A vault that exists only in memory until [Vault.finishSetup]: closing setup early leaves nothing on disk. */
+class SetupDraft internal constructor(internal val pin: String, internal val keys: VaultKeys, val recoveryCode: RecoveryCode)
+
+sealed interface BiometricStart {
+    /** Show BiometricPrompt with this cipher in a CryptoObject, then call [Vault.unlockWithBiometric]. */
+    data class Prompt(val cipher: Cipher) : BiometricStart
+
+    data object Off : BiometricStart
+
+    /** The key was invalidated by a new enrollment; fingerprint unlock is now off. */
+    data object Invalidated : BiometricStart
+
+    data object Unavailable : BiometricStart
+}
+
+sealed interface ExportOutcome {
+    data class Saved(val items: Int, val bytes: Long) : ExportOutcome
+
+    /** "The export did not finish. The Vault is unchanged." */
+    data class Failed(val reason: String) : ExportOutcome
+
+    data object Stopped : ExportOutcome
+}
+
+/**
+ * The vault engine. One instance per process (see `vault/android/VaultHolder`). Calls that derive keys
+ * (setup, PIN unlock, PIN change, export with a passphrase) take hundreds of milliseconds: run them off the
+ * main thread. [state] is safe to collect from any thread.
+ */
+class Vault(
+    val dir: File,
+    private val platform: VaultPlatform,
+    /** Runs the background lock timer; null in tests (call [onAppForeground] to apply a due lock). */
+    private val scope: CoroutineScope? = null,
+) {
+    private val hierarchy = KeyHierarchy(File(dir, "keys.json"), platform)
+    private val configFile = File(dir, "vault.json")
+    private val journalFile = File(dir, "import.journal")
+    private val throttle = AttemptThrottle(File(dir, "attempts.json"), platform.clock, platform.durability)
+    private val lockListeners = mutableListOf<() -> Unit>()
+    private var biometricInvalidated = false
+    private var lockTimer: Job? = null
+
+    private val _config = MutableStateFlow(loadConfig())
+    val config: StateFlow<VaultConfig> = _config.asStateFlow()
+
+    val autoLock = AutoLock(platform.clock::elapsedMs, _config.value.lockAfterSec * 1000L)
+
+    private val _state = MutableStateFlow(closedState())
+    val state: StateFlow<VaultState> = _state.asStateFlow()
+
+    /** The open vault's files and items, or null while locked. */
+    val store: VaultStore? get() = (_state.value as? VaultState.Open)?.store
+
+    val hasBiometricHardware: Boolean get() = platform.biometric != null
+
+    fun exists(): Boolean = hierarchy.exists()
+
+    /** Milliseconds until another PIN try is allowed (0 = now). */
+    fun waitMs(): Long = throttle.remainingMs()
+
+    /** Called on every lock, for example to drop decrypted bitmaps from the image cache. */
+    fun addLockListener(listener: () -> Unit) {
+        synchronized(lockListeners) { lockListeners += listener }
+    }
+
+    // ---- Setup ----
+
+    /** Steps 1 and 2 of setup: validates and confirms the PIN, makes keys and the recovery code in memory only. */
+    fun beginSetup(pin: String, confirm: String): SetupStart {
+        PinRules.check(pin)?.let { return SetupStart.Refused(it) }
+        if (pin != confirm) return SetupStart.Mismatch
+        return SetupStart.Ready(SetupDraft(pin, VaultKeys.generate(), RecoveryCode.generate()))
+    }
+
+    /** Step 3: the user typed the code's last 4 characters. Writes the vault and opens it. False when they do not match. */
+    @Synchronized
+    fun finishSetup(draft: SetupDraft, typedLastFour: String): Boolean {
+        if (!draft.recoveryCode.matchesLastFour(typedLastFour)) return false
+        check(!hierarchy.exists()) { "a vault already exists" }
+        dir.mkdirs()
+        dir.listFiles()?.forEach { it.delete() } // leftovers of a deleted vault
+        hierarchy.create(draft.keys, draft.pin, draft.recoveryCode)
+        throttle.reset()
+        saveConfig(VaultConfig())
+        open(draft.keys, mustChangePin = false)
+        return true
+    }
+
+    // ---- Unlock and lock ----
+
+    @Synchronized
+    fun unlockWithPin(pin: String): UnlockResult {
+        if (!hierarchy.exists()) return UnlockResult.NotSetUp
+        return when (val c = checkPin(pin)) {
+            is PinCheck.Good -> {
+                open(c.keys, mustChangePin = false)
+                UnlockResult.Opened
+            }
+            is PinCheck.Bad -> c.result.also { refreshClosed() }
+        }
+    }
+
+    /**
+     * Opens with the recovery code, also during a PIN lockout. The UI must then ask for a new PIN
+     * ([VaultState.Open.mustChangePin]); a successful open clears the wrong-PIN count.
+     */
+    @Synchronized
+    fun unlockWithRecoveryCode(text: String): UnlockResult {
+        if (!hierarchy.exists()) return UnlockResult.NotSetUp
+        val parsed = RecoveryCode.parse(text)
+        if (parsed !is RecoveryCode.Parsed.Ok) return UnlockResult.BadCode(parsed)
+        // Not throttled and not counted toward wipe: 128 random bits cannot be guessed, and a PIN lockout
+        // must never close the way back in.
+        return try {
+            val keys = hierarchy.openWithRecovery(parsed.code)
+            throttle.succeeded()
+            open(keys, mustChangePin = true)
+            UnlockResult.Opened
+        } catch (_: WrongSecretException) {
+            refreshClosed()
+            UnlockResult.WrongCode
+        }
+    }
+
+    fun biometricStart(): BiometricStart {
+        val bio = platform.biometric ?: return BiometricStart.Unavailable
+        val iv = hierarchy.biometricIv() ?: return BiometricStart.Off
+        if (!bio.isAvailable()) return BiometricStart.Unavailable
+        return when (val c = bio.decryptCipher(iv)) {
+            is BiometricCipher.Ready -> BiometricStart.Prompt(c.cipher)
+            BiometricCipher.Invalidated, BiometricCipher.Missing -> {
+                hierarchy.removeBiometric()
+                biometricInvalidated = true
+                refreshClosed()
+                BiometricStart.Invalidated
+            }
+        }
+    }
+
+    /** [cipher] is the one from [BiometricStart.Prompt], returned authenticated by the prompt. */
+    @Synchronized
+    fun unlockWithBiometric(cipher: Cipher): UnlockResult = try {
+        val keys = hierarchy.openWithBiometric(cipher)
+        throttle.succeeded()
+        open(keys, mustChangePin = false)
+        UnlockResult.Opened
+    } catch (_: GeneralSecurityException) {
+        UnlockResult.BiometricFailed
+    } catch (_: IllegalStateException) { // cipher not authenticated
+        UnlockResult.BiometricFailed
+    }
+
+    /** Drops the keys and the decrypted item list. Running jobs stop at their next step and can be resumed. */
+    @Synchronized
+    fun lock() {
+        val open = _state.value as? VaultState.Open ?: return
+        open.store.close()
+        _state.value = closedState()
+        synchronized(lockListeners) { lockListeners.toList() }.forEach { runCatching(it) }
+    }
+
+    // ---- While open ----
+
+    sealed interface PinChange {
+        data object Changed : PinChange
+        data class Refused(val problem: PinRules.Problem) : PinChange
+        data object Mismatch : PinChange
+
+        /** The current PIN was not accepted (WrongPin, Wait, PinUnavailable or Wiped). */
+        data class Denied(val reason: UnlockResult) : PinChange
+    }
+
+    /** An action that needs the current PIN even while open: done, or why the PIN was refused. */
+    sealed interface PinGated<out T> {
+        data class Done<T>(val value: T) : PinGated<T>
+        data class Denied(val reason: UnlockResult) : PinGated<Nothing>
+    }
+
+    /**
+     * Sets a new PIN. Needs [currentPin], except right after a recovery-code unlock
+     * ([VaultState.Open.mustChangePin]), when the old PIN is the thing that was forgotten.
+     */
+    @Synchronized
+    fun changePin(currentPin: String?, pin: String, confirm: String): PinChange {
+        val open = requireOpen()
+        PinRules.check(pin)?.let { return PinChange.Refused(it) }
+        if (pin != confirm) return PinChange.Mismatch
+        if (!open.mustChangePin) {
+            val c = checkPin(currentPin.orEmpty())
+            if (c is PinCheck.Bad) return PinChange.Denied(c.result)
+        }
+        hierarchy.changePin(open.store.keys(), pin)
+        _state.value = open.copy(mustChangePin = false)
+        return PinChange.Changed
+    }
+
+    /** A cipher to show in the "Turn on fingerprint unlock" prompt, or null when no strong biometric is enrolled. */
+    fun biometricEnrollCipher(): Cipher? {
+        requireOpen()
+        return platform.biometric?.takeIf { it.isAvailable() }?.newEncryptCipher()
+    }
+
+    /** [cipher] is from [biometricEnrollCipher], returned authenticated by the prompt. */
+    @Synchronized
+    fun enableBiometric(cipher: Cipher) {
+        val open = requireOpen()
+        hierarchy.setBiometric(open.store.keys(), cipher)
+        biometricInvalidated = false
+        _state.value = open.copy(biometricInvalidated = false)
+    }
+
+    fun disableBiometric() = hierarchy.removeBiometric()
+
+    val biometricOn: Boolean get() = hierarchy.biometricIv() != null
+
+    /**
+     * Replaces the recovery code and returns the new one, to show once. Needs the current PIN: whoever holds an
+     * unlocked phone must not be able to swap the owner's way back in. Older export files keep the old code.
+     */
+    @Synchronized
+    fun newRecoveryCode(currentPin: String): PinGated<RecoveryCode> {
+        val open = requireOpen()
+        return when (val c = checkPin(currentPin)) {
+            is PinCheck.Good -> PinGated.Done(hierarchy.rotateRecovery(open.store.keys()))
+            is PinCheck.Bad -> PinGated.Denied(c.result)
+        }
+    }
+
+    @Synchronized
+    fun updateConfig(change: (VaultConfig) -> VaultConfig) {
+        val next = change(_config.value)
+        saveConfig(next)
+        autoLock.lockAfterMs = next.lockAfterSec * 1000L
+    }
+
+    /** "Delete Vault" in settings: needs the current PIN, then [wipe]s. */
+    @Synchronized
+    fun deleteVault(currentPin: String): PinGated<Unit> {
+        requireOpen()
+        return when (val c = checkPin(currentPin)) {
+            is PinCheck.Good -> PinGated.Done(wipe())
+            is PinCheck.Bad -> PinGated.Denied(c.result)
+        }
+    }
+
+    /** Deletes the vault for good: key wrappers and keys first (so the files cannot be opened), then the files. */
+    @Synchronized
+    internal fun wipe() {
+        (_state.value as? VaultState.Open)?.store?.close()
+        hierarchy.destroy()
+        throttle.reset()
+        dir.listFiles()?.forEach { it.delete() }
+        _config.value = VaultConfig()
+        biometricInvalidated = false
+        _state.value = VaultState.NotSetUp
+        synchronized(lockListeners) { lockListeners.toList() }.forEach { runCatching(it) }
+    }
+
+    // ---- Import from the library ----
+
+    fun importer(source: ImportSource, trasher: OriginalsTrasher, space: SpaceProbe): ImportJob {
+        val store = requireOpen().store
+        return ImportJob(store, journal(store), source, trasher, space, platform.clock)
+    }
+
+    /** For the "Finish adding {n} items?" banner after an interrupted import. */
+    fun pendingImport(): PendingImport? = store?.let { journal(it).pending(it) }
+
+    // ---- Export file ----
+
+    /**
+     * Writes the export to [open], then reads it back through [reopen] and checks every item. "Last export"
+     * changes only when that check passes. The file opens with the recovery code, or with the passphrase [phrase].
+     */
+    fun exportTo(
+        open: () -> OutputStream,
+        reopen: () -> InputStream,
+        phrase: CharArray? = null,
+        onBytes: (Int) -> Unit = {},
+        shouldStop: () -> Boolean = { false },
+    ): ExportOutcome {
+        val store = requireOpen().store
+        require(phrase == null || PassphraseRules.isAcceptable(phrase)) { "passphrase too weak" }
+        val snapshot = store.items.value
+        return try {
+            val summary = open().use { out ->
+                ExportFile.write(store, snapshot, hierarchy.read().recovery, out, phrase, platform.kdf, platform.pinParams, platform.clock.wallMs(), onBytes, shouldStop)
+                    .also { (out as? FileOutputStream)?.let(platform.durability::syncFile) }
+            }
+            when (val check = reopen().use { ExportFile.verify(store, it, snapshot) }) {
+                is ExportCheck.Ok -> {
+                    updateConfig { it.copy(lastExportMs = platform.clock.wallMs(), lastExportItems = summary.items) }
+                    ExportOutcome.Saved(summary.items, summary.bytes)
+                }
+                is ExportCheck.Damaged -> ExportOutcome.Failed("check failed: ${check.reason}")
+            }
+        } catch (_: StoppedException) {
+            ExportOutcome.Stopped
+        } catch (e: Exception) {
+            if (e is VaultLockedException) ExportOutcome.Failed("locked") else ExportOutcome.Failed(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    /** Counts and whether a passphrase exists, without any secret. Null when it is not an export file. */
+    fun exportInfo(open: () -> InputStream): ExportInfo? = try {
+        open().use(ExportFile::readInfo)
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Merges an export file (from this or another install) into the open vault, skipping duplicates by hash. */
+    fun importFile(
+        open: () -> InputStream,
+        secret: ExportSecret,
+        onBytes: (Int) -> Unit = {},
+        shouldStop: () -> Boolean = { false },
+    ): FileImportResult {
+        val store = requireOpen().store
+        return try {
+            open().use { ExportFile.importInto(store, it, secret, platform.kdf, platform.clock::wallMs, onBytes, shouldStop) }
+        } catch (e: Exception) {
+            FileImportResult.Damaged(e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    // ---- App lifecycle (auto-lock) ----
+
+    fun onAppBackground() {
+        val wait = autoLock.onBackground()
+        if (_state.value !is VaultState.Open) return
+        lockTimer?.cancel()
+        if (wait == 0L) {
+            lock()
+        } else {
+            lockTimer = scope?.launch {
+                delay(wait)
+                if (autoLock.isDue()) lock()
+            }
+        }
+    }
+
+    fun onAppForeground() {
+        lockTimer?.cancel()
+        lockTimer = null
+        if (autoLock.onForeground()) lock()
+    }
+
+    /** Before opening the system file picker or a system dialog from a vault screen. Pair with [releaseAutoLock]. */
+    fun holdAutoLock() = autoLock.hold()
+
+    fun releaseAutoLock() = autoLock.release()
+
+    // ---- Internals ----
+
+    private sealed interface PinCheck {
+        class Good(val keys: VaultKeys) : PinCheck
+        class Bad(val result: UnlockResult) : PinCheck
+    }
+
+    /** The one place a PIN is checked: throttled, counted before the check, and subject to wipe-after-failures. */
+    private fun checkPin(pin: String): PinCheck {
+        val gate = throttle.begin()
+        if (gate is AttemptThrottle.Gate.Wait) return PinCheck.Bad(UnlockResult.Wait(gate.remainingMs))
+        val count = (gate as AttemptThrottle.Gate.Open).failuresIncludingThis
+        return try {
+            PinCheck.Good(hierarchy.openWithPin(pin)).also { throttle.succeeded() }
+        } catch (_: WrongSecretException) {
+            val wipeAt = _config.value.wipeAfterFailures
+            if (wipeAt != null && count >= wipeAt) {
+                wipe()
+                PinCheck.Bad(UnlockResult.Wiped)
+            } else {
+                PinCheck.Bad(UnlockResult.WrongPin((AttemptThrottle.FREE_TRIES - count).coerceAtLeast(0), AttemptThrottle.lockoutMs(count)))
+            }
+        } catch (_: KeyUnavailableException) {
+            PinCheck.Bad(UnlockResult.PinUnavailable)
+        }
+    }
+
+    private fun open(keys: VaultKeys, mustChangePin: Boolean) {
+        val w = hierarchy.read()
+        val store = VaultStore(dir, w.vaultId, keys, platform.durability)
+        store.load(protectedUuids = journal(store).uuids())
+        _state.value = VaultState.Open(store, mustChangePin, biometricInvalidated)
+    }
+
+    private fun journal(store: VaultStore) = ImportJournal(journalFile, store.vaultId, { store.metaAead }, platform.durability)
+
+    private fun requireOpen(): VaultState.Open = _state.value as? VaultState.Open ?: throw VaultLockedException()
+
+    private fun closedState(): VaultState =
+        if (!hierarchy.exists()) {
+            VaultState.NotSetUp
+        } else {
+            VaultState.Locked(
+                biometricOn = platform.biometric != null && hierarchy.biometricIv() != null,
+                biometricInvalidated = biometricInvalidated,
+                waitMs = throttle.remainingMs(),
+                failures = throttle.failures,
+            )
+        }
+
+    private fun refreshClosed() {
+        if (_state.value !is VaultState.Open) _state.value = closedState()
+    }
+
+    private fun loadConfig(): VaultConfig = try {
+        VaultConfig.fromJson(configFile.readText())
+    } catch (_: Exception) {
+        VaultConfig()
+    }
+
+    private fun saveConfig(c: VaultConfig) {
+        _config.value = c
+        dir.mkdirs()
+        platform.durability.writeAtomically(configFile, c.toJson().toByteArray())
+    }
+}

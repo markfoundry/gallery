@@ -1,0 +1,157 @@
+package com.markfoundry.gallery.vault
+
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * The state holder for vault screens: the [Vault]'s own state plus the one long task that can run at a
+ * time (import from the library, export, import of an export file), with progress, Stop, and its result.
+ * Key derivation and file work run on [io]; results land in [task] for the UI to show.
+ */
+class VaultController(
+    val vault: Vault,
+    private val scope: CoroutineScope,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+) {
+    sealed interface Task {
+        data object Idle : Task
+
+        data class Importing(val progress: ImportProgress?) : Task
+
+        data class Imported(val result: ImportResult) : Task
+
+        data class Exporting(val bytesDone: Long, val bytesTotal: Long) : Task
+
+        data class Exported(val outcome: ExportOutcome) : Task
+
+        data class ReadingFile(val bytesDone: Long, val bytesTotal: Long) : Task
+
+        data class FileImported(val result: FileImportResult) : Task
+
+        data class MovingOut(val done: Int, val total: Int) : Task
+
+        data class MovedOut(val result: MoveOutResult) : Task
+    }
+
+    val state: StateFlow<VaultState> get() = vault.state
+    val config: StateFlow<VaultConfig> get() = vault.config
+
+    private val _task = MutableStateFlow<Task>(Task.Idle)
+    val task: StateFlow<Task> = _task.asStateFlow()
+
+    private val stopRequested = AtomicBoolean(false)
+    private var running: Job? = null
+
+    val isBusy: Boolean get() = running?.isActive == true
+
+    suspend fun beginSetup(pin: String, confirm: String): SetupStart = withContext(io) { vault.beginSetup(pin, confirm) }
+
+    suspend fun finishSetup(draft: SetupDraft, lastFour: String): Boolean = withContext(io) { vault.finishSetup(draft, lastFour) }
+
+    suspend fun unlockWithPin(pin: String): UnlockResult = withContext(io) { vault.unlockWithPin(pin) }
+
+    suspend fun unlockWithRecoveryCode(text: String): UnlockResult = withContext(io) { vault.unlockWithRecoveryCode(text) }
+
+    suspend fun changePin(currentPin: String?, pin: String, confirm: String): Vault.PinChange =
+        withContext(io) { vault.changePin(currentPin, pin, confirm) }
+
+    suspend fun newRecoveryCode(currentPin: String): Vault.PinGated<RecoveryCode> = withContext(io) { vault.newRecoveryCode(currentPin) }
+
+    suspend fun deleteVault(currentPin: String): Vault.PinGated<Unit> = withContext(io) {
+        stop()
+        vault.deleteVault(currentPin)
+    }
+
+    fun lock() {
+        stop()
+        vault.lock()
+    }
+
+    /** Moves [items] into the vault. The auto-lock is held only while the system Trash dialog may be up. */
+    fun import(items: List<ImportCandidate>, source: ImportSource, trasher: OriginalsTrasher, space: SpaceProbe) =
+        launchImport(source, trasher, space) { job, onProgress, stop -> job.start(items, onProgress, stop) }
+
+    fun resumeImport(source: ImportSource, trasher: OriginalsTrasher, space: SpaceProbe) =
+        launchImport(source, trasher, space) { job, onProgress, stop -> job.resume(onProgress, stop) }
+
+    /** "Leave them". */
+    suspend fun abandonImport(source: ImportSource, trasher: OriginalsTrasher, space: SpaceProbe): ImportResult =
+        withContext(io) { vault.importer(source, trasher, space).abandon() }
+
+    /** [onFailed] runs when the file is not a good export (failed or stopped), for example to delete it. */
+    fun export(open: () -> OutputStream, reopen: () -> InputStream, phrase: CharArray? = null, onFailed: () -> Unit = {}) = launchTask {
+        val total = vault.store?.items?.value?.sumOf { it.sizeBytes } ?: 0L
+        var done = 0L
+        _task.value = Task.Exporting(0, total)
+        val outcome = vault.exportTo(open, reopen, phrase, onBytes = { done += it; _task.value = Task.Exporting(done, total) }, shouldStop = stopRequested::get)
+        if (outcome !is ExportOutcome.Saved) onFailed()
+        _task.value = Task.Exported(outcome)
+    }
+
+    fun importFile(open: () -> InputStream, secret: ExportSecret) = launchTask {
+        val total = vault.exportInfo(open)?.bytes ?: 0L
+        var done = 0L
+        _task.value = Task.ReadingFile(0, total)
+        val result = vault.importFile(open, secret, onBytes = { done += it; _task.value = Task.ReadingFile(done, total) }, shouldStop = stopRequested::get)
+        _task.value = Task.FileImported(result)
+    }
+
+    /** "Move out of Vault" for [items]: verified copies go back to the library, then leave the vault. */
+    fun moveOut(items: List<VaultItem>, writer: LibraryWriter) = launchTask {
+        val store = vault.store ?: return@launchTask
+        var done = 0
+        _task.value = Task.MovingOut(0, items.size)
+        val counting = LibraryWriter { item -> writer.begin(item).also { _task.value = Task.MovingOut(done++, items.size) } }
+        _task.value = Task.MovedOut(moveOut(store, items, counting, stopRequested::get))
+    }
+
+    /** Stop the running task at its next safe point (never mid-commit). */
+    fun stop() = stopRequested.set(true)
+
+    /** Back to [Task.Idle] after the UI has shown a result. */
+    fun dismissResult() {
+        if (!isBusy) _task.value = Task.Idle
+    }
+
+    private fun launchImport(
+        source: ImportSource,
+        trasher: OriginalsTrasher,
+        space: SpaceProbe,
+        block: suspend (ImportJob, (ImportProgress) -> Unit, () -> Boolean) -> ImportResult,
+    ) = launchTask {
+        _task.value = Task.Importing(null)
+        var held = false
+        try {
+            val result = block(
+                vault.importer(source, trasher, space),
+                { p ->
+                    if (p.phase == ImportProgress.Phase.TRASHING && !held) {
+                        vault.holdAutoLock()
+                        held = true
+                    }
+                    _task.value = Task.Importing(p)
+                },
+                stopRequested::get,
+            )
+            _task.value = Task.Imported(result)
+        } finally {
+            if (held) vault.releaseAutoLock()
+        }
+    }
+
+    private fun launchTask(block: suspend () -> Unit): Job {
+        check(!isBusy) { "a vault task is already running" }
+        stopRequested.set(false)
+        return scope.launch(io) { block() }.also { running = it }
+    }
+}
