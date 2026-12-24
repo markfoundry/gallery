@@ -94,25 +94,33 @@ by side (`.base` and `.fix` suffixes) and run in interleaved rounds.
 | Cold start to first grid | Fully drawn, median of 5 interleaved | 353 ms | 265 ms |
 | | Displayed (am start -W), range | 142 to 323 ms | 138 to 182 ms |
 | | library loads per start | 2 | 1 |
-| Grid to viewer and back, 4 times | WORK total; frames over 8.3 ms; p99 | 464 ms; 10; 21.5 ms | 359 ms; 7; 16.9 ms |
+| Grid to viewer and back, 4 times (1 round) | WORK total; frames over 8.3 ms; p99 | 464 ms; 10; 21.5 ms | 359 ms; 7; 16.9 ms |
 | | the frame that shows the grid again | 18 to 24 ms, with `GridRows.rows` and `PhotosTab.shown` | about 11.5 ms, neither runs |
-| Settings and back, 3 times | max frame; app sections in return frames | 42.1 ms; 4 to 6 ms of rebuild | 27.1 ms; none |
-| Library tab open and fling | WORK total; max | 477 ms; 49.0 ms | 463 ms; 38.3 ms |
-| Viewer: 6 swipes, info sheet up and down, swipe down | WORK total; max | 418 ms; 37.5 ms | 421 ms; 24.3 ms |
-| Tab switches (Library, Search, Photos, 3 times) | WORK total | 224 ms | 261 ms (one round each; no app sections in either) |
-| Fast fling, 16 flings | WORK total, one round | 2,686 ms | 2,890 ms (noise; see suspect 2) |
-| Slow drags | WORK total, one round | 1,047 ms | 1,257 ms (the same 1.4 s of main-thread CPU in both) |
-| Fast-scroller drag | WORK p50; total | 14.1 ms; 4,379 ms | 19.1 ms; 4,380 ms (see suspect 1) |
+| Settings and back, 3 times (1 round) | max frame; app sections in return frames | 42.1 ms; 4 to 6 ms of rebuild | 27.1 ms; none |
+| Library tab open and fling (1 round) | WORK total; max | 477 ms; 49.0 ms | 463 ms; 38.3 ms |
+| Viewer: 6 swipes, info sheet up and down, swipe down (1 round) | WORK total; max | 418 ms; 37.5 ms | 421 ms; 24.3 ms |
+| Tab switches (Library, Search, Photos, 3 times; 1 round) | WORK total | 224 ms | 261 ms (no app sections in either) |
+| Fast fling, 16 flings (1 round) | WORK total | 2,686 ms | 2,890 ms (noise; see suspect 2) |
+| Slow drags (1 round) | WORK total | 1,047 ms | 1,257 ms (the same 1.4 s of main-thread CPU in both) |
+| Fast-scroller drag (1 round) | WORK p50; total | 14.1 ms; 4,379 ms | 19.1 ms; 4,380 ms (see suspect 1) |
 | Select: long press and drag, 3 taps (2 rounds) | WORK total | 110, 116 ms | 131, 98 ms |
 | Pinch out, out, in, in (2 rounds) | WORK total; max | 169, 212 ms; 21.8, 39.4 ms | 174, 172 ms; 16.2, 18.3 ms |
 | Scrolling during 2 content-observer changes (2 rounds) | library loads in the trace | 4 (2 at start) | 3 (1 at start) |
 | | app sections on the main thread | 20.5, 11.4 ms | 2.2, 1.4 ms (only `GridGeometry.build`) |
 | | WORK total; max | 705, 587 ms; 47.6, 18.5 ms | 728, 546 ms; 24.9, 17.2 ms |
 
-Only the start, return, open and reload paths moved, because those are the code paths the fixes touch. The scroll
-flows stay within the 20 to 30% host noise. The pinch, select and observer rows were measured with the dropped
-thumbnail lane in the build (suspect 4). The lane makes no difference to main-thread WORK, and every run started at
-4 columns (`--columns 4`).
+The robust results are structural: one library load per start instead of two, and no `GridRows.rows`,
+`PhotosTab.shown` or `Albums.from` on the main thread on a return or a reload. Rows marked "1 round" are single
+interleaved pairs, and their frame deltas sit inside the 20 to 30% host noise. The scroll flows did not move, since
+the fixes do not touch them.
+
+Which builds the "after" column used:
+
+- Every "after" build carried the thumbnail lane that was later dropped (suspect 4).
+- The pinch, select and observer rows also carry the publish from the IO thread (fix 5). Every one of those runs
+  started at 4 columns (`--columns 4`).
+- The final branch (no lane, IO publish) was not itself run on the emulator. The lane made no difference to
+  main-thread WORK in its own A/B, and the IO publish was measured in the observer rows.
 
 Checked and not a problem: Application and Activity init (nothing heavy; WorkManager init is about 26 ms of CPU off
 the main thread); the place index EXIF scan (a `MIN_PRIORITY` thread); the Memories rebuild (`Dispatchers.Default`);
@@ -148,8 +156,13 @@ the Coil memory cache (the placeholder key keeps the old bitmap during a column 
 5. **Viewer open composition.** The open frame itself is still 14 to 18 ms of `Compose:recompose`.
 6. **Other grids** (album, search, trash) rebuild their lists when opened; the row memo only helps a list instance
    that survives the destination change.
-7. **First load time.** Reading 16,800 rows takes about 250 ms on the IO thread after a 25 to 50 ms query. The first
+7. **A second whole-list compare on the main thread** (not traced, not verified). Each
+   `collectAsStateWithLifecycle` collector writes into a `mutableStateOf` with structural equality. A changed
+   library is therefore probably compared again with `equals` on the main thread, once per collector. That would
+   explain why observer WORK totals did not drop even though the named sections left the main thread. A possible
+   fix: collect into a state with `referentialEqualityPolicy`, or publish a wrapper whose `equals` is identity.
+8. **First load time.** Reading 16,800 rows takes about 250 ms on the IO thread after a 25 to 50 ms query. The first
    screen could come from a first page before the full read.
-8. Whether a delete bumps the MediaStore generation is unverified (`get_generation` is not callable from the
+9. Whether a delete bumps the MediaStore generation is unverified (`get_generation` is not callable from the
    shell). It matters little: the content observer stays registered while the process lives and always reloads,
    and the stamp only decides whether a resume reloads.
