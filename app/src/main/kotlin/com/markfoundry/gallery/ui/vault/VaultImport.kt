@@ -42,10 +42,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.WavyProgressIndicatorDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -219,7 +221,6 @@ private fun ProgressRing(fraction: Float, running: Boolean, ok: Boolean, kind: T
     val motion = LocalMotion.current
     val density = LocalDensity.current
     val progress by animateFloatAsState(fraction, motion.effects(), label = "ringProgress")
-    val wave by animateFloatAsState(if (running && !motion.reduced) 1f else 0f, motion.effectsSlow(), label = "ringWave")
     val color by animateColorAsState(
         if (running || ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
         motion.effects(),
@@ -239,15 +240,19 @@ private fun ProgressRing(fraction: Float, running: Boolean, ok: Boolean, kind: T
             },
         contentAlignment = Alignment.Center,
     ) {
-        CircularWavyProgressIndicator(
-            progress = { progress },
-            modifier = Modifier.fillMaxSize(),
-            color = color,
-            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            stroke = stroke,
-            trackStroke = stroke,
-            amplitude = { wave },
-        )
+        // M3 eases the wave in and out itself and flattens it at full progress, so a finished task's ring goes still
+        // (5.32). A task that ended short is a new, flat ring; reduced motion never waves.
+        key(running || ok) {
+            CircularWavyProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxSize(),
+                color = color,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                stroke = stroke,
+                trackStroke = stroke,
+                amplitude = if (running && !motion.reduced) WavyProgressIndicatorDefaults.indicatorAmplitude else FLAT,
+            )
+        }
         AnimatedContent(
             running,
             transitionSpec = { (fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = 0.6f)) togetherWith fadeOut(motion.effectsFast()) },
@@ -388,3 +393,5 @@ private fun FinishedButtons(task: Task, controller: VaultController, onOpenTrash
         VaultButton("Done", onDone)
     }
 }
+
+private val FLAT: (Float) -> Float = { 0f }
