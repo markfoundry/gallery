@@ -160,7 +160,10 @@ Verified on the emulator (API 35): a favourite, an unfavourite and a restore fro
 id pass does not depend on them moving the generation.
 
 Library: 15,000 photos, 1,800 videos and the 24 sample items. Before = main `545be6e` (`.ibase`), after = `feat/index3`
-(`.ifix`), release builds side by side, speed-compiled. "No saved index" = `pm clear` and the grants before the start.
+(`.ifix`), release builds side by side (a local `applicationIdSuffix` in the release build type, not committed),
+speed-compiled. `tools/perf/index_runs.py` plays the cold starts and reads
+`dumpsys meminfo`; "no saved index" = `pm clear` and the grants before the start. `tools/perf/sections.py` lists the
+app's sections in a trace with their start after bindApplication.
 
 | Flow | Metric | Before | After, saved index | After, no saved index |
 |---|---|---|---|---|
@@ -179,15 +182,16 @@ start and every reload. The memory columns are footprints, not live objects (no 
 the difference is native heap still held after a full MediaStore read (cursor windows), which a start from the saved
 index never does; a first build holds about as much as before. Main-thread WORK during the observer flow did not move:
 the frames are the scroll's, and the reload was already off the main thread after perf3. Index file: 3.6 MB for
-17,824 rows.
+17,824 rows (read in Settings after the 1,000 EXIF photos below were added).
 
 EXIF step: 1,000 photos named `DSC01234.JPG` with a DateTimeOriginal from 2015 to 2019, no offset and a file time of
-now (`tmp/perf/make_exif.py`, not committed). MediaStore left DATE_TAKEN empty for all 1,000 (it cannot place an
-offset-less EXIF time more than a day from the file time). Passes of 300 took 1.0 to 1.2 s, about 3.5 ms a photo; the
-app was killed after one pass and the next start went on (400, then 100, then 0 left). Afterwards main still showed
-them under Today; the index build no longer did (the top of its grid was the newest synthetic day). At that rate the owner's 6,000 undated items take about 2
-minutes of background passes; how many of them carry a DateTimeOriginal is unknown (screenshots and chat images
-usually do not, and many have a date in the name already).
+now (`tools/perf/make_exif.py 1000`; `make_library.py --clean` removes them too). MediaStore left DATE_TAKEN empty
+for all 1,000 (it cannot place an offset-less EXIF time more than a day from the file time). Passes of 300 took 1.0 to
+1.2 s, about 3.5 ms a photo; the app was killed after one pass and the next start went on (400, then 100, then 0 left).
+Afterwards main still showed them under Today; the index build no longer did (the top of its grid was the newest
+synthetic day). At that rate the owner's 6,000 undated items take about 2 minutes of background passes; how many of
+them carry a DateTimeOriginal is unknown (screenshots and chat images usually do not, and many have a date in the name
+already).
 
 Not measured: the phone (S24) itself, a Macrobenchmark run (no `androidx.benchmark` in the cache), memory as live
 objects, a real SQLite corruption (the corrupt-file path is tested against the store interface only).
