@@ -1,5 +1,10 @@
 package com.markfoundry.gallery.ui.people
 
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.Search
+import com.markfoundry.gallery.domain.SearchIndex
+import com.markfoundry.gallery.domain.SearchOrder
+import com.markfoundry.gallery.domain.Term
 import com.markfoundry.gallery.ml.ModelStatus
 import com.markfoundry.gallery.ml.PersonSummary
 import java.text.NumberFormat
@@ -194,6 +199,35 @@ object PeopleSearch {
     /** The Search start row: named people first (most photos first), then unnamed ones as "Add name", at most [max]. */
     fun row(people: List<PersonSummary>, max: Int = 12): List<PersonSummary> = PeopleOrder.sort(people).sortedBy { it.name == null }.take(max)
 }
+
+/**
+ * Search results with people's names (design 5.22: text matches file names, folders, places, dates "and people's
+ * names"): what [Search.run] finds, plus the photos of the people whose name was typed ([personPhotos]) that pass
+ * every other filter (type, date, folder, size). Ordered the way [Search.run] orders.
+ */
+object PeopleInSearch {
+    fun run(index: SearchIndex, terms: List<Term>, order: SearchOrder, personPhotos: Set<Long>): List<MediaItem> {
+        val base = Search.run(index, terms, order)
+        if (personPhotos.isEmpty()) return base
+        val others = terms.filterNot { it is Term.Word }
+        val pool = if (others.isEmpty()) index.items else Search.run(index, others, SearchOrder.NEWEST)
+        val have = base.mapTo(HashSet()) { it.id }
+        val extra = pool.filter { it.id in personPhotos && it.id !in have }
+        if (extra.isEmpty()) return base
+        // The index is newest first; put the union back in that order, then order it as Search.run does.
+        val position = HashMap<Long, Int>(index.size * 2)
+        index.items.forEachIndexed { i, item -> position[item.id] = i }
+        val newest = (base + extra).sortedBy { position[it.id] ?: Int.MAX_VALUE }
+        return when (order) {
+            SearchOrder.NEWEST -> newest
+            SearchOrder.OLDEST -> newest.filter { it.takenMs > 0 }.asReversed() + newest.filter { it.takenMs <= 0 }
+            SearchOrder.LARGEST -> newest.sortedByDescending { it.sizeBytes }
+        }
+    }
+}
+
+/** The shell's route for one person's page (design 4.3), as Search opens it. */
+fun personRoute(personId: Long): String = "person/$personId"
 
 /** First load staggers cells in 30 ms apart (at most 8 steps); later arrivals animate on their own, at once. */
 object Arrivals {

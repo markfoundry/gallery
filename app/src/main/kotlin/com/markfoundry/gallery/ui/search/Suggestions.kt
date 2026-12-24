@@ -62,12 +62,14 @@ import com.markfoundry.gallery.domain.FolderRef
 import com.markfoundry.gallery.domain.SearchFilters
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.Suggestion
+import com.markfoundry.gallery.ml.PersonSummary
 import com.markfoundry.gallery.ui.albums.CheckChip
 import com.markfoundry.gallery.ui.albums.OrganizeSizes
 import com.markfoundry.gallery.ui.albums.barClearance
 import com.markfoundry.gallery.ui.albums.bleedHorizontally
 import com.markfoundry.gallery.ui.albums.itemMotion
 import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.people.PeopleText
 import com.markfoundry.gallery.ui.components.SegmentedListItem
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
@@ -92,9 +94,10 @@ private const val STAGGER_MAX_STEPS = 5
 internal fun staggerDelayMs(index: Int): Long = index.coerceIn(0, STAGGER_MAX_STEPS) * STAGGER_MS
 
 /**
- * The Search start (design 5.21): Recent (when searches are remembered), the People card while People is off, Dates
- * ("This month", "On this day", the last three years with photos) and Folders (the six largest). A section with
- * nothing to show is left out: no empty headings. Places and People rows need data the app does not have yet.
+ * The Search start (design 5.21): Recent (when searches are remembered), the People card while People is off (or
+ * [peopleRow], People's own row, while it is on and has people), Dates ("This month", "On this day", the last three
+ * years with photos) and Folders (the six largest). A section with nothing to show is left out: no empty headings.
+ * Places need data the app does not have yet.
  */
 @Composable
 internal fun StartSections(
@@ -112,6 +115,7 @@ internal fun StartSections(
     onFolder: (FolderRef) -> Unit,
     stagger: Boolean = true,
     onStaggered: () -> Unit = {},
+    peopleRow: (@Composable () -> Unit)? = null,
 ) {
     val dates = remember(years) { listOf(DateFilter.Preset(DatePreset.THIS_MONTH), DateFilter.OnThisDay) + years.take(MAX_YEAR_CHIPS).map { DateFilter.Year(it) } }
     val bigFolders = remember(folders) { folders.sortedByDescending { it.count }.take(MAX_FOLDER_CHIPS) }
@@ -136,6 +140,8 @@ internal fun StartSections(
             }
         })
         if (showPeopleCard) add("people" to { PeopleCard(onSetUpPeople, onDismissPeople) })
+        // People (people3): the row of faces while People is on.
+        if (peopleRow != null) add("peopleRow" to peopleRow)
         // With no photos yet there are no dates to offer.
         if (years.isNotEmpty()) add("dates" to {
             Section("Dates") {
@@ -285,13 +291,34 @@ internal fun TypeChips(filters: SearchFilters, onFilters: (SearchFilters) -> Uni
  * suggest, one row runs the text as typed.
  */
 @Composable
-internal fun SuggestionList(text: String, suggestions: List<Suggestion>, onPick: (Suggestion) -> Unit, onSearch: () -> Unit) {
-    val rows: List<Pair<Suggestion?, String>> = suggestions.map { it to "${it.kind} · ${SizeFormat.items(it.count)}" }.ifEmpty { listOf(null to "Search file names, folders and dates") }
+internal fun SuggestionList(
+    text: String,
+    suggestions: List<Suggestion>,
+    onPick: (Suggestion) -> Unit,
+    onSearch: () -> Unit,
+    people: List<PersonSummary> = emptyList(),
+    onPerson: (Long) -> Unit = {},
+) {
+    val rows: List<Pair<Suggestion?, String>> = suggestions.map { it to "${it.kind} · ${SizeFormat.items(it.count)}" }
+        .ifEmpty { if (people.isEmpty()) listOf(null to "Search file names, folders and dates") else emptyList() }
+    val total = people.size + rows.size
     LazyColumn(
         contentPadding = PaddingValues(start = Spacing.screenMargin, end = Spacing.screenMargin, top = Spacing.s, bottom = barClearance() + Spacing.m),
         verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
     ) {
-        itemsIndexed(rows, key = { i, r -> r.first?.let { "${it.kind}:${it.label}" } ?: "run$i" }) { i, (s, supporting) ->
+        // People (people3): names that match come first and open the person's page.
+        itemsIndexed(people, key = { _, p -> "person:${p.id}" }) { i, p ->
+            SegmentedListItem(
+                headline = p.name.orEmpty(),
+                supporting = "Person · ${PeopleText.photos(p.photoCount)}",
+                icon = Icons.Outlined.Face,
+                shape = segmentShape(i, total),
+                onClick = { onPerson(p.id) },
+                modifier = itemMotion().semantics(mergeDescendants = true) { contentDescription = "${p.name}, person, ${PeopleText.photos(p.photoCount)}" },
+            )
+        }
+        itemsIndexed(rows, key = { i, r -> r.first?.let { "${it.kind}:${it.label}" } ?: "run$i" }) { j, (s, supporting) ->
+            val i = j + people.size
             SegmentedListItem(
                 headline = s?.label ?: "Search for “${text.trim()}”",
                 supporting = supporting,
@@ -301,7 +328,7 @@ internal fun SuggestionList(text: String, suggestions: List<Suggestion>, onPick:
                     is Suggestion.FileName -> Icons.Outlined.Description
                     null -> Icons.Outlined.Search
                 },
-                shape = segmentShape(i, rows.size),
+                shape = segmentShape(i, total),
                 onClick = { if (s != null) onPick(s) else onSearch() },
                 modifier = itemMotion().semantics(mergeDescendants = true) {
                     contentDescription = if (s == null) "Search for ${text.trim()}" else "${s.label}, ${s.kind.lowercase()}, ${SizeFormat.count(s.count)}"

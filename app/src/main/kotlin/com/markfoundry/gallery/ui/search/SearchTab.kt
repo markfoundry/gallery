@@ -98,6 +98,12 @@ import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
+import com.markfoundry.gallery.ui.people.PeopleInSearch
+import com.markfoundry.gallery.ui.people.PeopleSearch
+import com.markfoundry.gallery.ui.people.PeopleSearchRow
+import com.markfoundry.gallery.ui.people.personRoute
+import com.markfoundry.gallery.ui.people.photosOfPeople
+import com.markfoundry.gallery.ui.people.rememberVisiblePeople
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -163,6 +169,8 @@ fun SearchTab(
     }
     val names = remember(folders) { folders.associate { it.key to it.name } }
     val peopleOn = rememberPeopleOn()
+    // People (people3): who can be found by name; empty while People is off.
+    val people = rememberVisiblePeople()
 
     // Hidden albums are not searched at all (design 5.22).
     val index by produceState<SearchIndex?>(null, all, albumPrefs.hidden) {
@@ -190,9 +198,14 @@ fun SearchTab(
     val undo = rememberTrashUndo(snackbar, actions) { all }
 
     val terms = remember(text, filters, names) { QueryParser.parse(text) + filters.terms { names[it] ?: it } }
-    val results by produceState<List<MediaItem>?>(null, index, terms, order, mode == SearchMode.RESULTS) {
+    // People (people3): a person's name finds their photos too (design 5.22).
+    val namedPhotos by produceState(emptySet<Long>(), text.trim(), people, mode == SearchMode.RESULTS) {
+        val q = text.trim()
+        value = if (mode == SearchMode.RESULTS && q.isNotEmpty()) photosOfPeople(context, PeopleSearch.matches(q, people, max = Int.MAX_VALUE).map { it.id }) else emptySet()
+    }
+    val results by produceState<List<MediaItem>?>(null, index, terms, order, mode == SearchMode.RESULTS, namedPhotos) {
         val idx = index ?: return@produceState
-        if (mode == SearchMode.RESULTS) value = withContext(Dispatchers.Default) { Search.run(idx, terms, order) }
+        if (mode == SearchMode.RESULTS) value = withContext(Dispatchers.Default) { PeopleInSearch.run(idx, terms, order, namedPhotos) }
     }
     val suggestions by produceState(emptyList<Suggestion>(), index, text, folders, mode == SearchMode.TYPING) {
         val idx = index ?: return@produceState
@@ -311,19 +324,31 @@ fun SearchTab(
                     onFolder = { f -> choose(filters.copy(folder = f.key), f.name) },
                     stagger = !startShown,
                     onStaggered = { startShown = true },
-                )
-                SearchMode.TYPING -> SuggestionList(
-                    text = text,
-                    suggestions = suggestions,
-                    onPick = { s ->
-                        when (s) {
-                            is Suggestion.Folder -> choose(filters.copy(folder = s.key), s.label)
-                            is Suggestion.Date -> choose(filters.copy(date = s.filter), s.label)
-                            is Suggestion.FileName -> submit(s.text)
-                        }
+                    // People (people3): faces to open, while People is on and has found someone.
+                    peopleRow = if (peopleOn == true && people.isNotEmpty()) {
+                        { PeopleSearchRow(people, onPerson = { onOpenRoute(personRoute(it)) }, onSeeAll = { onOpenRoute(Route.PEOPLE) }) }
+                    } else {
+                        null
                     },
-                    onSearch = { submit() },
                 )
+                SearchMode.TYPING -> {
+                    // People (people3): at most two names, within the design's six rows.
+                    val matches = remember(text, people) { PeopleSearch.matches(text, people) }
+                    SuggestionList(
+                        text = text,
+                        suggestions = suggestions.take(Suggestions.MAX - matches.size),
+                        people = matches,
+                        onPerson = { onOpenRoute(personRoute(it)) },
+                        onPick = { s ->
+                            when (s) {
+                                is Suggestion.Folder -> choose(filters.copy(folder = s.key), s.label)
+                                is Suggestion.Date -> choose(filters.copy(date = s.filter), s.label)
+                                is Suggestion.FileName -> submit(s.text)
+                            }
+                        },
+                        onSearch = { submit() },
+                    )
+                }
                 SearchMode.RESULTS -> Results(
                     results = results,
                     query = text.trim(),
