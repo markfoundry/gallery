@@ -195,7 +195,11 @@ private fun RescanLine(working: Boolean) {
         }
     }
     AnimatedVisibility(shown, enter = fadeIn(LocalMotion.current.effects()), exit = fadeOut(LocalMotion.current.effects())) {
-        LinearProgressIndicator(Modifier.fillMaxWidth().height(Spacing.xs / 2), color = MaterialTheme.colorScheme.tertiary)
+        if (LocalUiStyle.current.isDot) {
+            DotProgress(null, Modifier.fillMaxWidth())
+        } else {
+            LinearProgressIndicator(Modifier.fillMaxWidth().height(Spacing.xs / 2), color = MaterialTheme.colorScheme.tertiary)
+        }
     }
 }
 

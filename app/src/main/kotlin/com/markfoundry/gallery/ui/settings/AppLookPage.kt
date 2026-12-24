@@ -280,7 +280,9 @@ fun HomeLookCard(s: AppSettings, items: List<MediaItem>, onApply: (Look) -> Unit
                 val interaction = remember { MutableInteractionSource() }
                 // The ring moves between previews instead of jumping (design 7.8).
                 val ring by animateDpAsState(if (selected) SettingsDimens.ring else 1.dp, motion.spatialFast(), label = "ring")
-                val ringColour by animateColorAsState(if (selected) c.primary else c.outlineVariant, motion.effects(), label = "ringColour")
+                // The Dot card is black in both themes, so its selection ring is white (DESIGN-DOT 5).
+                val selectedRing = if (preset.look == Look.DOT) Color.White else c.primary
+                val ringColour by animateColorAsState(if (selected) selectedRing else c.outlineVariant, motion.effects(), label = "ringColour")
                 Column(
                     Modifier
                         .weight(1f)
