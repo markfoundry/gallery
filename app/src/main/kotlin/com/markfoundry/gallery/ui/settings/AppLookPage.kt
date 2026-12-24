@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -82,8 +83,9 @@ private fun AppSettings.previewTokens(): LookTokens = toLookTokens(landscape = f
 
 /**
  * A small, non-interactive grid drawn with [tokens] (columns, gap, corners, edge, tile shape, lead photo, badges) from
- * [items]; tonal stand-ins when the library has fewer than [PREVIEW_ITEMS]. [scale] shrinks gap, corner and edge
- * with the tiles. [header] draws one date header in the Look's header style.
+ * [items]; tonal stand-ins when the library has fewer than [PREVIEW_ITEMS]. [count] tiles are drawn, repeating the
+ * photos when there are fewer, so a dense Look still fills its box. [scale] shrinks gap, corner and edge with the
+ * tiles. [header] draws one date header in the Look's header style.
  */
 @Composable
 fun LookPreviewTiles(
@@ -92,6 +94,7 @@ fun LookPreviewTiles(
     modifier: Modifier = Modifier,
     scale: Float = 1f,
     header: Boolean = false,
+    count: Int = PREVIEW_ITEMS,
 ) {
     val c = MaterialTheme.colorScheme
     val standIns = listOf(c.primaryContainer, c.tertiaryContainer, c.secondaryContainer, c.surfaceContainerHighest)
@@ -102,20 +105,25 @@ fun LookPreviewTiles(
     val corner = tokens.tileCorner * scale
     BoxWithConstraints(modifier.clipToBounds().clearAndSetSemantics {}) {
         val tile: Dp = (maxWidth - edge * 2 - gap * (cols - 1)) / cols
-        Column(Modifier.padding(horizontal = edge), verticalArrangement = Arrangement.spacedBy(gap)) {
+        // Measured at full height and clipped by the box, so the last visible row is never squeezed.
+        Column(
+            Modifier.wrapContentHeight(Alignment.Top, unbounded = true).padding(horizontal = edge),
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) {
             if (header) PreviewHeader(tokens, items.firstOrNull())
             var index = 0
+            fun item(i: Int) = if (real) items[i % items.size] else null
             if (tokens.sectionLead) {
-                PreviewTile(items.getOrNull(0).takeIf { real }, standIns[0], tokens, RoundedCornerShape(corner), Modifier.fillMaxWidth().aspectRatio(1.5f))
+                PreviewTile(item(0), standIns[0], tokens, RoundedCornerShape(corner), Modifier.fillMaxWidth().aspectRatio(1.5f))
                 index = 1
             }
-            while (index < PREVIEW_ITEMS) {
+            while (index < count) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     for (col in 0 until cols) {
                         val i = index + col
-                        if (i < PREVIEW_ITEMS) {
+                        if (i < count) {
                             PreviewTile(
-                                items.getOrNull(i).takeIf { real }, standIns[i % standIns.size], tokens, RoundedCornerShape(corner),
+                                item(i), standIns[i % standIns.size], tokens, RoundedCornerShape(corner),
                                 Modifier.width(tile).aspectRatio(tokens.tileAspect),
                             )
                         }
@@ -240,7 +248,7 @@ fun HomeLookCard(s: AppSettings, items: List<MediaItem>, onApply: (Look) -> Unit
                             .border(if (selected) SettingsDimens.ring else 1.dp, if (selected) c.primary else c.outlineVariant, shape)
                             .padding(Spacing.xs),
                     ) {
-                        LookPreviewTiles(tokens, items, scale = 0.35f)
+                        LookPreviewTiles(tokens, items, scale = 0.35f, count = PREVIEW_ITEMS * 3)
                     }
                     Text(
                         preset.title,
@@ -269,7 +277,7 @@ fun LookPreviewCard(s: AppSettings, items: List<MediaItem>) {
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, GalleryShape.l)
             .semantics { contentDescription = "Preview of the photo grid with these settings" },
     ) {
-        LookPreviewTiles(tokens, items, header = true, modifier = Modifier.padding(vertical = Spacing.s))
+        LookPreviewTiles(tokens, items, header = true, modifier = Modifier.padding(vertical = Spacing.s), count = PREVIEW_ITEMS * 2)
     }
 }
 

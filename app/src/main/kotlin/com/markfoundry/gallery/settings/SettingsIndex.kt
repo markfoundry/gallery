@@ -27,7 +27,7 @@ object SettingsIndex {
             g("Bar and layout", r.density, r.navBarStyle, r.navLabels, r.hideBarsOnScroll, r.memoriesStrip),
         ),
         Page.THEME to listOf(
-            g("Theme", r.themeMode, r.amoled),
+            g(null, r.themeMode, r.amoled),
             g("Colour", r.dynamicColor, r.accent, r.neutralSurfaces),
             g("Text and motion", r.textScale, r.motion, r.haptics),
         ),

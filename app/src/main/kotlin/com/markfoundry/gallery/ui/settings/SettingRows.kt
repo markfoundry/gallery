@@ -521,7 +521,7 @@ fun SegmentedChoice(
                 Box(
                     Modifier
                         .offset { IntOffset(x, 0) }
-                        .width(with(density) { w.toDp() })
+                        .width(with(density) { w.coerceAtLeast(0).toDp() })
                         .height(SettingsDimens.segmentThumb)
                         .shadow(1.dp, CircleShape)
                         .background(c.surface, CircleShape),

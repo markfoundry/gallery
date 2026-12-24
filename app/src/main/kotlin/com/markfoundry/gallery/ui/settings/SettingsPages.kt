@@ -300,7 +300,8 @@ private fun Swatch(name: String, colour: Color, check: Color, selected: Boolean,
             Modifier
                 .size(Spacing.touchTarget)
                 .then(if (selected) Modifier.border(SettingsDimens.ring, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
-                .padding(inset)
+                // The spring can overshoot past zero on the way out.
+                .padding(inset.coerceAtLeast(0.dp))
                 .background(colour, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
