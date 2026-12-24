@@ -254,6 +254,8 @@ class Vault(
     /** Drops the keys and the decrypted item list. Running jobs stop at their next step and can be resumed. */
     @Synchronized
     fun lock() {
+        // A picker or dialog that held the auto-lock belongs to the screens that are going away now.
+        autoLock.releaseAll()
         val open = _state.value as? VaultState.Open ?: return
         open.store.close()
         _state.value = closedState()
@@ -460,9 +462,11 @@ class Vault(
     }
 
     /** Before opening the system file picker or a system dialog from a vault screen. Pair with [releaseAutoLock]. */
-    fun holdAutoLock() = autoLock.hold()
+    fun holdAutoLock(): AutoLock.Hold = autoLock.hold()
 
-    fun releaseAutoLock() = autoLock.release()
+    fun releaseAutoLock(hold: AutoLock.Hold?) {
+        if (hold != null) autoLock.release(hold)
+    }
 
     // ---- Internals ----
 

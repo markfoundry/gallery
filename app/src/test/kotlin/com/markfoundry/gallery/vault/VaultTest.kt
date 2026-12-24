@@ -251,6 +251,30 @@ class VaultTest {
     }
 
     @Test
+    fun aPickerLeftOpenPastTheGraceDoesNotKeepTheVaultOpenLater() {
+        val (v, _) = env.created()
+        v.holdAutoLock() // "Choose where to save"; the picker's result never comes back
+        v.onAppBackground()
+        assertTrue(v.state.value is VaultState.Open)
+        env.clock.advance(AutoLock.HOLD_GRACE_MS + 1_000)
+        v.onAppForeground()
+        assertTrue(v.state.value is VaultState.Locked)
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        v.onAppBackground()
+        assertTrue(v.state.value is VaultState.Locked) // locks at once again
+    }
+
+    @Test
+    fun lockingDropsHoldsTakenBeforeIt() {
+        val (v, _) = env.created()
+        v.holdAutoLock()
+        v.lock() // "Lock now" while a picker hold was open
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        v.onAppBackground()
+        assertTrue(v.state.value is VaultState.Locked)
+    }
+
+    @Test
     fun aNewRecoveryCodeReplacesTheOldOne() {
         val (v, old) = env.created()
         val fresh = (v.newRecoveryCode("135790") as Vault.PinGated.Done).value

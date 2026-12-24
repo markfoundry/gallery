@@ -49,6 +49,8 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.tabular
+import com.markfoundry.gallery.vault.AutoLock
+import com.markfoundry.gallery.vault.Vault
 
 /**
  * Sizes the vault screens take from the design (5.28 to 5.33) that are not on the shared scales, built from the
@@ -218,6 +220,25 @@ internal fun MotionTokens.rollUp(): ContentTransform =
 /** A page appearing over another inside the vault: fade and grow from 0.96, as pushed screens do in the shell. */
 internal fun MotionTokens.pushPage(): ContentTransform =
     if (reduced) fadeIn(effects()) togetherWith fadeOut(effects()) else (fadeIn(effects()) + scaleIn(spatial(), initialScale = 0.96f)) togetherWith fadeOut(effectsFast())
+
+/**
+ * The auto-lock hold of one system picker: taken just before the picker opens, released when its result comes back.
+ * When the result never comes (the picker stayed open until the vault locked), the vault drops the hold itself on
+ * lock and when the app is back, so it cannot keep "lock right away" off.
+ */
+internal class PickerHold(private val vault: Vault) {
+    private var hold: AutoLock.Hold? = null
+
+    fun take() {
+        vault.releaseAutoLock(hold)
+        hold = vault.holdAutoLock()
+    }
+
+    fun release() {
+        vault.releaseAutoLock(hold)
+        hold = null
+    }
+}
 
 /**
  * Copies [text] with the clipboard's sensitive flag, so Android hides it from the clipboard preview and keyboard

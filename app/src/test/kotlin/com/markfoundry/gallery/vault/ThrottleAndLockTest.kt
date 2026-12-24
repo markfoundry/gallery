@@ -101,12 +101,61 @@ class ThrottleAndLockTest {
     @Test
     fun aHoldForTheSystemPickerGivesAGracePeriod() {
         val lock = AutoLock(env.clock::elapsedMs, 0)
-        lock.hold()
+        val hold = lock.hold()
         assertEquals(AutoLock.HOLD_GRACE_MS, lock.onBackground())
         env.clock.advance(10_000)
         assertFalse(lock.onForeground())
-        lock.release()
+        lock.release(hold)
         assertEquals(0, lock.onBackground())
+    }
+
+    @Test
+    fun anAbandonedPickerHoldIsGoneOnceTheAppIsBack() {
+        // The picker stays open past the grace, the vault locks and the picker's callback never runs.
+        val lock = AutoLock(env.clock::elapsedMs, 0)
+        lock.hold()
+        assertEquals(AutoLock.HOLD_GRACE_MS, lock.onBackground())
+        env.clock.advance(AutoLock.HOLD_GRACE_MS + 1_000)
+        assertTrue(lock.onForeground())
+        assertEquals(0, lock.onBackground())
+    }
+
+    @Test
+    fun aHoldGivesOneGraceOnly() {
+        val lock = AutoLock(env.clock::elapsedMs, 0)
+        lock.hold() // never released
+        lock.onBackground()
+        env.clock.advance(5_000)
+        assertFalse(lock.onForeground())
+        assertEquals(0, lock.onBackground())
+    }
+
+    @Test
+    fun releaseAllDropsEveryHold() {
+        val lock = AutoLock(env.clock::elapsedMs, 30_000)
+        lock.hold()
+        lock.hold()
+        lock.releaseAll()
+        assertEquals(30_000, lock.onBackground())
+    }
+
+    @Test
+    fun aLateReleaseOfADroppedHoldDoesNotEndANewOne() {
+        val lock = AutoLock(env.clock::elapsedMs, 0)
+        val old = lock.hold()
+        lock.releaseAll()
+        lock.hold()
+        lock.release(old) // the import's finally block, after a lock dropped its hold
+        assertEquals(AutoLock.HOLD_GRACE_MS, lock.onBackground())
+    }
+
+    @Test
+    fun aHoldTakenWhileAwayStillCountsForTheNextTrip() {
+        val lock = AutoLock(env.clock::elapsedMs, 0)
+        lock.onBackground()
+        assertTrue(lock.onForeground())
+        lock.hold()
+        assertEquals(AutoLock.HOLD_GRACE_MS, lock.onBackground())
     }
 
     @Test

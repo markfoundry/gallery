@@ -130,6 +130,7 @@ internal fun VaultExportPage(
     val withPhrase = form.withPhrase
     val phrase = form.phrase
     val phraseOk = !withPhrase || PassphraseRules.isAcceptable(phrase.toCharArray())
+    val pickerHold = remember(controller) { PickerHold(controller.vault) }
 
     fun busy(): Boolean {
         if (controller.isBusy) scope.launch { session.say("Wait for the current task to finish") }
@@ -137,7 +138,7 @@ internal fun VaultExportPage(
     }
 
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        controller.vault.releaseAutoLock()
+        pickerHold.release()
         if (uri == null || busy()) return@rememberLauncherForActivityResult
         controller.export(
             open = { resolver.openOutputStream(uri, "wt") ?: throw IOException("cannot write") },
@@ -148,7 +149,7 @@ internal fun VaultExportPage(
         )
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        controller.vault.releaseAutoLock()
+        pickerHold.release()
         if (uri == null) return@rememberLauncherForActivityResult
         form.secret = ""
         form.secretError = null
@@ -162,7 +163,7 @@ internal fun VaultExportPage(
 
     fun pickFile() {
         form.reading = true
-        controller.vault.holdAutoLock()
+        pickerHold.take()
         open.launch(arrayOf("*/*"))
     }
 
@@ -249,7 +250,7 @@ internal fun VaultExportPage(
             onClick = {
                 when {
                     !reading -> {
-                        controller.vault.holdAutoLock()
+                        pickerHold.take()
                         create.launch(VaultCopy.exportFileName(LocalDate.now()))
                     }
                     file?.info != null -> addFromFile(file)

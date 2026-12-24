@@ -88,6 +88,7 @@ internal fun RecoveryCodePage(
     var typed by remember { mutableStateOf("") }
     val matches = code.matchesLastFour(typed)
     val wrong = typed.length == RecoveryCode.GROUP_SIZE && !matches
+    val pickerHold = remember(vault) { PickerHold(vault) }
     SideEffect { session.snackbarLift = AboveButton }
 
     fun copy() {
@@ -96,7 +97,7 @@ internal fun RecoveryCodePage(
     }
 
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        vault.releaseAutoLock()
+        pickerHold.release()
         if (uri != null) {
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
@@ -157,7 +158,7 @@ internal fun RecoveryCodePage(
                 }
                 FilledTonalButton(
                     onClick = {
-                        vault.holdAutoLock()
+                        pickerHold.take()
                         save.launch(VaultCopy.RECOVERY_FILE_NAME)
                     },
                     modifier = Modifier.weight(1f),

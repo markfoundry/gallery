@@ -141,22 +141,19 @@ class VaultController(
         block: suspend (ImportJob, (ImportProgress) -> Unit, () -> Boolean) -> ImportResult,
     ) = launchTask {
         _task.value = Task.Importing(null)
-        var held = false
+        var held: AutoLock.Hold? = null
         try {
             val result = block(
                 vault.importer(source, trasher, space),
                 { p ->
-                    if (p.phase == ImportProgress.Phase.TRASHING && !held) {
-                        vault.holdAutoLock()
-                        held = true
-                    }
+                    if (p.phase == ImportProgress.Phase.TRASHING && held == null) held = vault.holdAutoLock()
                     _task.value = Task.Importing(p)
                 },
                 stopRequested::get,
             )
             _task.value = Task.Imported(result)
         } finally {
-            if (held) vault.releaseAutoLock()
+            vault.releaseAutoLock(held)
         }
     }
 
