@@ -1,0 +1,214 @@
+package com.markfoundry.gallery.vault
+
+import java.io.File
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class VaultTest {
+    private val env = TestEnv()
+
+    @After
+    fun tearDown() = env.cleanup()
+
+    private fun Vault.wrong(n: Int) = repeat(n) { unlockWithPin("000001") }
+
+    @Test
+    fun setupWritesNothingUntilTheRecoveryCodeIsConfirmed() {
+        val v = env.vault()
+        assertEquals(VaultState.NotSetUp, v.state.value)
+        val draft = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
+        assertFalse(v.exists())
+        assertFalse(File(v.dir, "keys.json").exists())
+        assertFalse(v.finishSetup(draft, "ZZZZ".takeIf { it != draft.recoveryCode.lastFour } ?: "YYYY"))
+        assertFalse(v.exists())
+        assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour.lowercase()))
+        assertTrue(v.state.value is VaultState.Open)
+    }
+
+    @Test
+    fun setupRefusesWeakAndMismatchedPins() {
+        val v = env.vault()
+        assertEquals(SetupStart.Refused(PinRules.Problem.TOO_SIMPLE), v.beginSetup("123456", "123456"))
+        assertEquals(SetupStart.Mismatch, v.beginSetup("135790", "135791"))
+    }
+
+    @Test
+    fun pinUnlocksAndLockForgetsEverything() {
+        val (v, _) = env.created()
+        val store = v.store!!
+        var locks = 0
+        v.addLockListener { locks++ }
+        v.lock()
+        assertTrue(v.state.value is VaultState.Locked)
+        assertNull(v.store)
+        assertFalse(store.isOpen)
+        assertEquals(1, locks)
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        assertNotNull(v.store)
+    }
+
+    @Test
+    fun fiveWrongPinsMeanAThirtySecondWaitThatSurvivesARestart() {
+        val (v, _) = env.created()
+        v.lock()
+        repeat(4) { assertTrue(v.unlockWithPin("000001") is UnlockResult.WrongPin) }
+        assertEquals(UnlockResult.WrongPin(freeTriesLeft = 0, waitMs = 30_000), v.unlockWithPin("000001"))
+        assertTrue(v.unlockWithPin("135790") is UnlockResult.Wait) // even the right PIN waits
+        val restarted = env.vault()
+        assertEquals(VaultState.Locked(biometricOn = false, biometricInvalidated = false, waitMs = 30_000, failures = 5), restarted.state.value)
+        env.clock.advance(30_000)
+        assertEquals(UnlockResult.Opened, restarted.unlockWithPin("135790"))
+        assertEquals(0, (restarted.apply { lock() }.state.value as VaultState.Locked).failures)
+    }
+
+    @Test
+    fun wipeAfterFailuresIsOffByDefault() {
+        val (v, _) = env.created()
+        v.lock()
+        repeat(25) {
+            env.clock.advance(AttemptThrottle.MAX_WAIT_MS)
+            v.unlockWithPin("000001")
+        }
+        assertTrue(v.exists())
+    }
+
+    @Test
+    fun wipeAfterFailuresDeletesTheVaultWhenTurnedOn() {
+        val (v, code) = env.created()
+        v.updateConfig { it.copy(wipeAfterFailures = 10) }
+        v.lock()
+        repeat(9) {
+            env.clock.advance(AttemptThrottle.MAX_WAIT_MS)
+            assertTrue(v.unlockWithPin("000001") is UnlockResult.WrongPin)
+        }
+        env.clock.advance(AttemptThrottle.MAX_WAIT_MS)
+        assertEquals(UnlockResult.Wiped, v.unlockWithPin("000001"))
+        assertEquals(VaultState.NotSetUp, v.state.value)
+        assertTrue(v.dir.list()!!.isEmpty())
+        assertEquals(UnlockResult.NotSetUp, v.unlockWithRecoveryCode(code.text))
+    }
+
+    @Test
+    fun theRecoveryCodeOpensAndForcesANewPin() {
+        val (v, code) = env.created()
+        v.lock()
+        assertTrue(v.unlockWithRecoveryCode(code.text.dropLast(1)) is UnlockResult.BadCode)
+        assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(RecoveryCode.generate().text))
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text.lowercase()))
+        assertTrue((v.state.value as VaultState.Open).mustChangePin)
+        assertEquals(Vault.PinChange.Refused(PinRules.Problem.TOO_SIMPLE), v.changePin("111111", "111111"))
+        assertEquals(Vault.PinChange.Changed, v.changePin("246813", "246813"))
+        assertFalse((v.state.value as VaultState.Open).mustChangePin)
+        v.lock()
+        assertTrue(v.unlockWithPin("135790") is UnlockResult.WrongPin)
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("246813"))
+    }
+
+    @Test
+    fun mistypedCodesAreNotCountedAsAttempts() {
+        val (v, code) = env.created()
+        v.lock()
+        repeat(10) { v.unlockWithRecoveryCode(code.text.replace('-', ' ').dropLast(2)) }
+        assertEquals(0, (v.state.value as VaultState.Locked).failures)
+    }
+
+    @Test
+    fun whenThePhonesKeyIsLostTheCodeRestoresPinUnlock() {
+        val (v, code) = env.created()
+        v.lock()
+        env.device.lose()
+        assertEquals(UnlockResult.PinUnavailable, v.unlockWithPin("135790"))
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text))
+        v.changePin("246813", "246813")
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("246813"))
+    }
+
+    @Test
+    fun biometricUnlockAndWhatHappensWhenFingerprintsChange() {
+        val (v, _) = env.created()
+        assertEquals(BiometricStart.Off, v.also { it.lock() }.biometricStart())
+        v.unlockWithPin("135790")
+        v.enableBiometric(v.biometricEnrollCipher()!!)
+        v.lock()
+        assertTrue((v.state.value as VaultState.Locked).biometricOn)
+        val prompt = v.biometricStart() as BiometricStart.Prompt
+        assertEquals(UnlockResult.Opened, v.unlockWithBiometric(prompt.cipher))
+        v.lock()
+
+        env.bio!!.invalidated = true // a new fingerprint was enrolled
+        assertEquals(BiometricStart.Invalidated, v.biometricStart())
+        val locked = v.state.value as VaultState.Locked
+        assertFalse(locked.biometricOn)
+        assertTrue(locked.biometricInvalidated)
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790")) // the PIN still works
+        assertTrue((v.state.value as VaultState.Open).biometricInvalidated)
+        v.enableBiometric(v.biometricEnrollCipher()!!)
+        assertFalse((v.state.value as VaultState.Open).biometricInvalidated)
+    }
+
+    @Test
+    fun withoutAnEnrolledBiometricThereIsNoEnrollCipher() {
+        val (v, _) = env.created()
+        env.bio!!.enrolled = false
+        assertNull(v.biometricEnrollCipher())
+    }
+
+    @Test
+    fun deleteVaultRemovesKeysFirstAndThenEveryFile() {
+        val (v, code) = env.created()
+        v.deleteVault()
+        assertEquals(VaultState.NotSetUp, v.state.value)
+        assertTrue(v.dir.list()!!.isEmpty())
+        assertEquals(UnlockResult.NotSetUp, v.unlockWithPin("135790"))
+        assertEquals(UnlockResult.NotSetUp, v.unlockWithRecoveryCode(code.text))
+        assertTrue(v.beginSetup("246813", "246813") is SetupStart.Ready) // a new vault can be made
+    }
+
+    @Test
+    fun leavingTheAppLocksAtOnceByDefault() {
+        val (v, _) = env.created()
+        assertEquals(0, v.config.value.lockAfterSec)
+        v.onAppBackground()
+        assertTrue(v.state.value is VaultState.Locked)
+    }
+
+    @Test
+    fun withALockDelayTheVaultLocksOnlyAfterIt() {
+        val (v, _) = env.created()
+        v.updateConfig { it.copy(lockAfterSec = 30) }
+        v.onAppBackground()
+        env.clock.advance(10_000)
+        v.onAppForeground()
+        assertTrue(v.state.value is VaultState.Open)
+        v.onAppBackground()
+        env.clock.advance(30_000)
+        v.onAppForeground()
+        assertTrue(v.state.value is VaultState.Locked)
+        assertEquals(30, env.vault().config.value.lockAfterSec) // saved in the vault folder
+    }
+
+    @Test
+    fun aNewRecoveryCodeReplacesTheOldOne() {
+        val (v, old) = env.created()
+        val fresh = v.newRecoveryCode()
+        v.lock()
+        assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(old.text))
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(fresh.text))
+    }
+
+    @Test
+    fun itemsReloadAfterUnlock() {
+        val (v, _) = env.created()
+        val lib = FakeLibrary()
+        kotlinx.coroutines.runBlocking { v.importer(lib, lib) { Long.MAX_VALUE }.start(listOf(lib.add(7, bytesOf(1_000, 7)))) }
+        v.lock()
+        v.unlockWithPin("135790")
+        assertEquals(listOf("IMG_7.jpg"), v.store!!.items.value.map { it.name })
+    }
+}
