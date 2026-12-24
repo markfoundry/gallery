@@ -49,7 +49,7 @@ class VirtualAlbumSearchTest {
 
     @Test
     fun suggestionsOfferTheAlbumAsAnAlbum() {
-        val refs = listOf(FolderRef("DCIM/Camera/", "Camera", 2), FolderRef(key, "Goa trip", 2, virtual = true))
+        val refs = listOf(FolderRef("DCIM/Camera/", "Camera", 2), FolderRef(key, "Goa trip", 2))
         val first = Suggestions.build("goa", index, refs, nowMs = now, zone = zone).first() as Suggestion.Folder
         assertEquals(key, first.key)
         assertEquals("Album", first.kind)

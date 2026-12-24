@@ -15,11 +15,12 @@ data class Album(
     val name: String,
     val path: String,
     val items: List<MediaItem>,
-    val virtual: Boolean = false,
     /** The photo the user chose as cover, while the album still shows it. */
     val chosenCover: MediaItem? = null,
 ) {
     val count: Int get() = items.size
+
+    val virtual: Boolean get() = VirtualAlbums.isKey(key)
 
     /** The chosen cover, else the newest item. Null only for an album of the user's own with nothing in it now. */
     val cover: MediaItem? get() = chosenCover ?: items.firstOrNull()

@@ -245,8 +245,12 @@ class SearchIndex private constructor(
             val sorted = items.sortedWith(compareByDescending<MediaItem> { it.takenMs }.thenByDescending { it.id })
             val n = sorted.size
             val names = Array(n) { sorted[it].name.lowercase(Locale.ROOT) }
-            val memberOf = HashMap<Long, MutableList<Album>>()
-            for (a in albums) if (a.virtual) for (item in a.items) memberOf.getOrPut(item.id) { ArrayList(1) } += a
+            // Each album's key and its lower-cased name behind the separator, worked out once.
+            val memberOf = HashMap<Long, MutableList<Pair<String, String>>>()
+            for (a in albums) {
+                val own = a.key to "\u0000" + a.name.lowercase(Locale.ROOT)
+                for (item in a.items) memberOf.getOrPut(item.id) { ArrayList(1) } += own
+            }
             val albumKeys = HashMap<Int, List<String>>()
             // A separator no one types, so a word cannot match across the folder name and the path (or an album's name).
             val folders = Array(n) { i ->
@@ -255,8 +259,8 @@ class SearchIndex private constructor(
                 if (own == null) {
                     base
                 } else {
-                    albumKeys[i] = own.map { it.key }
-                    base + own.joinToString("") { "\u0000" + it.name.lowercase(Locale.ROOT) }
+                    albumKeys[i] = own.map { it.first }
+                    base + own.joinToString("") { it.second }
                 }
             }
             val keys = Array(n) { Albums.keyOf(sorted[it]) }
@@ -343,6 +347,7 @@ object Search {
         val ranges = terms.filterIsInstance<Term.Range>().map { DateQuery.matcher(DateFilter.Preset(it.preset), today, locale) }
         val dates = terms.filterIsInstance<Term.Date>().map { DateQuery.matcher(it.filter, today, locale) }
         val folders = terms.filterIsInstance<Term.Folder>().map { it.key }.toSet()
+        val anyAlbum = folders.any(VirtualAlbums::isKey)
         val needsDate = years.isNotEmpty() || months.isNotEmpty() || days.isNotEmpty()
 
         val hits = ArrayList<Int>()
@@ -353,7 +358,7 @@ object Search {
             if (screenshot && !index.isScreenshot(i)) continue
             if (favorite && !item.favorite) continue
             if (minBytes != null && item.sizeBytes <= minBytes) continue
-            if (folders.isNotEmpty() && index.key(i) !in folders && !index.inAlbum(i, folders)) continue
+            if (folders.isNotEmpty() && index.key(i) !in folders && !(anyAlbum && index.inAlbum(i, folders))) continue
             val d = index.ymd(i)
             if (ranges.isNotEmpty() && ranges.none { it(d) }) continue
             if (dates.isNotEmpty() && !dates.all { it(d) }) continue
@@ -375,7 +380,9 @@ object Search {
 }
 
 /** A folder (or, [virtual], an album the user made) the suggestion list may offer: its key, the name shown, and how many items it has. */
-data class FolderRef(val key: String, val name: String, val count: Int, val virtual: Boolean = false)
+data class FolderRef(val key: String, val name: String, val count: Int) {
+    val virtual: Boolean get() = VirtualAlbums.isKey(key)
+}
 
 /** One row of the typing suggestions (design 5.22). Each says what kind of thing it is. */
 sealed interface Suggestion {
@@ -383,7 +390,8 @@ sealed interface Suggestion {
     val kind: String
     val count: Int
 
-    data class Folder(val key: String, override val label: String, override val count: Int, val virtual: Boolean = false) : Suggestion {
+    data class Folder(val key: String, override val label: String, override val count: Int) : Suggestion {
+        val virtual: Boolean get() = VirtualAlbums.isKey(key)
         override val kind: String get() = if (virtual) "Album" else "Folder"
     }
 
@@ -423,7 +431,7 @@ object Suggestions {
             .filter { it.count > 0 && it.name.lowercase(Locale.ROOT).contains(q) }
             .sortedWith(compareByDescending<FolderRef> { it.name.lowercase(Locale.ROOT).startsWith(q) }.thenByDescending { it.count })
             .take(MAX_FOLDERS)
-            .forEach { out += Suggestion.Folder(it.key, it.name, it.count, it.virtual) }
+            .forEach { out += Suggestion.Folder(it.key, it.name, it.count) }
         val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
         for (filter in DateQuery.suggest(q, today, index.years().map { it.first })) {
             val n = index.count(DateQuery.matcher(filter, today, locale))

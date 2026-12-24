@@ -168,7 +168,6 @@ data class VirtualAlbums(val albums: List<VirtualAlbum> = emptyList()) {
                 name = album.name,
                 path = "",
                 items = items,
-                virtual = true,
                 chosenCover = album.coverId?.let { c -> items.firstOrNull { it.id == c } },
             )
         }
@@ -199,12 +198,15 @@ data class VirtualAlbums(val albums: List<VirtualAlbum> = emptyList()) {
 
         fun seen(m: AlbumMember): MediaItem? = inLibrary[m.id]?.takeIf(m::matches) ?: inTrash[m.id]?.takeIf(m::matches)
 
-        // Name and size of members seen nowhere: one more pass over the library only when there are such members.
-        val lost = albums.flatMap { a -> a.members.filter { seen(it) == null } }
+        // Name and size of members seen nowhere: one more pass over the library only when there are such members,
+        // looking at the name only for an item of a size one of them had.
+        val prints = HashSet<Pair<String, Long>>()
+        albums.forEach { a -> a.members.forEach { if (seen(it) == null) prints += it.name to it.size } }
         val byFingerprint = HashMap<Pair<String, Long>, MutableList<MediaItem>>()
-        if (lost.isNotEmpty()) {
-            val prints = lost.mapTo(HashSet()) { it.name to it.size }
+        if (prints.isNotEmpty()) {
+            val sizes = prints.map { it.second }.toLongArray().also { it.sort() }
             for (item in live) {
+                if (sizes.binarySearch(item.sizeBytes) < 0) continue
                 val p = item.name to item.sizeBytes
                 if (p in prints) byFingerprint.getOrPut(p) { ArrayList(1) } += item
             }
@@ -215,21 +217,18 @@ data class VirtualAlbums(val albums: List<VirtualAlbum> = emptyList()) {
             val taken = album.members.mapTo(HashSet()) { it.id }
             album.members.map { m ->
                 val item = seen(m)
+                // Taken by the one library item with its name and size, when exactly one is free.
+                val again = if (item == null) byFingerprint[m.name to m.size]?.singleOrNull { it.id !in taken } else null
                 when {
                     item != null -> Plan(m, m.seenAs(item))
-                    else -> {
-                        val again = byFingerprint[m.name to m.size]?.filter { it.id !in taken }
-                        when {
-                            again != null && again.size == 1 -> {
-                                taken += again[0].id
-                                Plan(m, AlbumMember(again[0].id, m.addedMs, m.name, m.size))
-                            }
-                            m.id in deleted -> Plan(m, null)
-                            m.missingSinceMs == 0L -> Plan(m, m.copy(missingSinceMs = nowMs))
-                            nowMs - m.missingSinceMs >= PRUNE_GRACE_MS -> Plan(m, null, graceDrop = true).also { dropping++ }
-                            else -> Plan(m, m)
-                        }
+                    again != null -> {
+                        taken += again.id
+                        Plan(m, AlbumMember(again.id, m.addedMs, m.name, m.size))
                     }
+                    m.id in deleted -> Plan(m, null)
+                    m.missingSinceMs == 0L -> Plan(m, m.copy(missingSinceMs = nowMs))
+                    nowMs - m.missingSinceMs >= PRUNE_GRACE_MS -> Plan(m, null, graceDrop = true).also { dropping++ }
+                    else -> Plan(m, m)
                 }
             }
         }

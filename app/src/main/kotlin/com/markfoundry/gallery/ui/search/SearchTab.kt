@@ -172,7 +172,7 @@ fun SearchTab(
     val shownAlbums = remember(albums, mine, albumPrefs) { Albums.arrange(albums + mine, albumPrefs).visible }
     val ownShown = remember(shownAlbums) { shownAlbums.filter { it.virtual } }
     val folders = remember(shownAlbums, albumPrefs) {
-        shownAlbums.map { FolderRef(it.key, albumPrefs.nameOf(it), it.count, it.virtual) }
+        shownAlbums.map { FolderRef(it.key, albumPrefs.nameOf(it), it.count) }
     }
     val names = remember(folders) { folders.associate { it.key to it.name } }
     val peopleOn = rememberPeopleOn()
