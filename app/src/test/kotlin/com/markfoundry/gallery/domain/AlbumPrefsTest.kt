@@ -1,5 +1,8 @@
 package com.markfoundry.gallery.domain
 
+import com.markfoundry.gallery.settings.Granularity
+import com.markfoundry.gallery.settings.Look
+import com.markfoundry.gallery.settings.SortKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -51,5 +54,65 @@ class AlbumPrefsTest {
         val p = AlbumPrefs.fromJson("""{"pinned":["a","b"],"hidden":["a"]}""")
         assertEquals(listOf("b"), p.pinned)
         assertEquals(setOf("a"), p.hidden)
+    }
+
+    private val camera = Album("DCIM/Camera/", "Camera", "DCIM/Camera/", listOf(OrganizeFixtures.item(1)))
+
+    @Test
+    fun theCollectionsRowKeepsTheOrderAlbumsWereAddedIn() {
+        val p = AlbumPrefs().showInRow("a").showInRow("b").showInRow("a")
+        assertEquals(listOf("b", "a"), p.inRow)
+        assertEquals(listOf("b"), p.removeFromRow("a").inRow)
+        // Hiding takes the album out of the row and off the pins; showing it in the row unhides it.
+        val hidden = p.pin("a").hide("a")
+        assertEquals(listOf("b"), hidden.inRow)
+        assertFalse(hidden.isPinned("a"))
+        assertFalse(hidden.showInRow("a").isHidden("a"))
+    }
+
+    @Test
+    fun undoPutsOneAlbumBackWhereItWas() {
+        val before = AlbumPrefs().pin("x").pin("a").pin("y").showInRow("a").showInRow("z")
+        val hidden = before.hide("a").pin("w")
+        val undone = hidden.restore("a", before)
+        assertEquals(listOf("w", "a", "y", "x"), undone.pinned)
+        assertEquals(listOf("a", "z"), undone.inRow)
+        assertFalse(undone.isHidden("a"))
+        // And the other way: undo of an unhide hides it again.
+        assertTrue(before.hide("a").unhide("a").restore("a", before.hide("a")).isHidden("a"))
+    }
+
+    @Test
+    fun renamingIsAnInAppNameOnly() {
+        val p = AlbumPrefs().rename(camera, "  Phone camera ")
+        assertEquals("Phone camera", p.nameOf(camera))
+        assertEquals("Camera", p.rename(camera, "").nameOf(camera))
+        assertEquals(emptyMap<String, String>(), p.rename(camera, "Camera").names)
+    }
+
+    @Test
+    fun perAlbumViewsAreStoredOnlyWhenTheyDifferFromTheApp() {
+        val v = AlbumView(sortKey = SortKey.NAME, descending = false, grouping = Granularity.MONTH, look = Look.MAGAZINE)
+        val p = AlbumPrefs().withView("k", v)
+        assertEquals(v, p.viewOf("k"))
+        assertEquals(AlbumView(), p.viewOf("other"))
+        assertEquals(emptyMap<String, AlbumView>(), p.withView("k", AlbumView()).views)
+    }
+
+    @Test
+    fun newFieldsRoundTripAndOldFilesStillRead() {
+        val p = AlbumPrefs(
+            pinned = listOf("a"), hidden = setOf("h"), sort = AlbumSort.NAME, inRow = listOf("b", "a"),
+            names = mapOf("a" to "Mine"), views = mapOf("a" to AlbumView(grouping = Granularity.YEAR), "b" to AlbumView(look = Look.COMPACT, descending = true)),
+        )
+        assertEquals(p, AlbumPrefs.fromJson(p.toJson()))
+        // A version 1 file (before the row, names and views) reads with empty new fields.
+        val v1 = AlbumPrefs.fromJson("""{"version":1,"pinned":["a"],"hidden":["h"],"sort":"SIZE"}""")
+        assertEquals(AlbumPrefs(pinned = listOf("a"), hidden = setOf("h"), sort = AlbumSort.SIZE), v1)
+        // Junk inside the new fields falls back one by one; a hidden album never sits in the row.
+        val junk = AlbumPrefs.fromJson("""{"inRow":["h","c",3],"hidden":["h"],"names":{"a":"","b":5,"c":"Cee"},"views":{"a":{"look":"CUSTOM","sortKey":"NOPE"},"b":3}}""")
+        assertEquals(listOf("c"), junk.inRow)
+        assertEquals(mapOf("c" to "Cee"), junk.names)
+        assertEquals(emptyMap<String, AlbumView>(), junk.views)
     }
 }
