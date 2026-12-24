@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Placeholder mark: a 2x2 mosaic of tiles. The real icon comes from the brand work. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="@color/ic_foreground"
+        android:pathData="M30,30h22v26h-22z M56,30h22v14h-22z M56,48h22v30h-22z M30,60h22v18h-22z" />
+</vector>
