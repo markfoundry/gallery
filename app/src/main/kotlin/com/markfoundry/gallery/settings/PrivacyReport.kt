@@ -28,7 +28,7 @@ object PrivacyReport {
 
     private val known: Map<String, Known> = buildMap {
         for (p in photos) put(p, Known(Kind.PHOTOS, "Photos and videos", "To show your library"))
-        put(P + "ACCESS_MEDIA_LOCATION", Known(Kind.LOCATION, "Photo locations", "To show where a photo was taken"))
+        put(P + "ACCESS_MEDIA_LOCATION", Known(Kind.LOCATION, "Photo locations", "To show where a photo was taken and to group trips; places stay in a local index on this phone"))
         put(P + "MANAGE_MEDIA", Known(Kind.MEDIA_MANAGEMENT, "Media management", "To move and delete without a prompt each time"))
         for (p in listOf("USE_BIOMETRIC", "USE_FINGERPRINT")) put(P + p, Known(Kind.BIOMETRIC, "Fingerprint or face", "To open the Vault"))
         put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "Only for a scan you start"))

@@ -23,7 +23,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Face
@@ -106,6 +105,8 @@ import com.markfoundry.gallery.ui.components.rememberBarHostState
 import com.markfoundry.gallery.ui.components.rememberHaptics
 import com.markfoundry.gallery.ui.library.PhotosTab
 import com.markfoundry.gallery.ui.editor.EditorScreen
+import com.markfoundry.gallery.ui.memories.MemoriesEntry
+import com.markfoundry.gallery.ui.memories.MemoryStrip
 import com.markfoundry.gallery.ui.onboarding.LibraryLoading
 import com.markfoundry.gallery.ui.onboarding.ManageMediaOffer
 import com.markfoundry.gallery.ui.onboarding.PartialAccessBanner
@@ -178,8 +179,6 @@ object Route {
 data class StubScreen(val title: String, val icon: ImageVector)
 
 val stubScreens: Map<String, StubScreen> = mapOf(
-    Route.MEMORIES to StubScreen("Memories", Icons.Outlined.AutoAwesome),
-    Route.MEMORY to StubScreen("Memory", Icons.Outlined.AutoAwesome),
     Route.VAULT_IMPORT to StubScreen("Add to the Vault", Icons.Outlined.Lock),
     Route.VAULT_EXPORT to StubScreen("Export the Vault", Icons.Outlined.Lock),
     Route.ONBOARDING to StubScreen("Welcome", Icons.Outlined.PhotoLibrary),
@@ -196,7 +195,7 @@ private val navItems = listOf(
  * floating bar. Every other non-full-screen route is padded by the shell. A builder adds its route here when its
  * screen applies the clearance.
  */
-private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND)
+private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY)
 
 /**
  * The shell (design 4): three tabs in the floating bar (or a rail on wide windows), Settings behind the gear, the
@@ -292,13 +291,21 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                         Routes(
                             nav, startRoute, settings, onSettings, vm, actions, ::open,
                             photosTopContent = {
-                                PartialAccessBanner(
-                                    visible = onboarding.state.showPartialBanner,
-                                    count = items?.size ?: 0,
-                                    onSelectMore = onboarding::selectMore,
-                                    onAllowAll = onboarding::allowAll,
-                                    onHide = onboarding::hidePartialBanner,
-                                )
+                                Column {
+                                    PartialAccessBanner(
+                                        visible = onboarding.state.showPartialBanner,
+                                        count = items?.size ?: 0,
+                                        onSelectMore = onboarding::selectMore,
+                                        onAllowAll = onboarding::allowAll,
+                                        onHide = onboarding::hidePartialBanner,
+                                    )
+                                    MemoryStrip(
+                                        vm,
+                                        onOpenMemory = { nav.navigate("memory/${android.net.Uri.encode(it)}") },
+                                        onSeeAll = { nav.navigate(Route.MEMORIES) },
+                                        messages = messages,
+                                    )
+                                }
                             },
                             modifier = Modifier
                                 .fillMaxSize()
@@ -421,6 +428,10 @@ private fun Routes(
                     } else {
                         EmptyState(Icons.Outlined.Edit, "Photo not found", body = "It may have been moved or deleted.")
                     }
+                }
+                screen(Route.MEMORIES) { MemoriesEntry(vm, settings, open, onBack = { nav.popBackStack() }, actions = actions) }
+                screen(Route.MEMORY, listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                    MemoriesEntry(vm, settings, open, onBack = { nav.popBackStack() }, startId = entry.arguments?.getString("id"), actions = actions)
                 }
                 screen(Route.CLEANUP) { CleanupScreen(vm, actions, onBack = { nav.popBackStack() }, settings = settings, onOpen = open) }
                 screen(Route.CLEANUP_KIND, listOf(navArgument("kind") { type = NavType.StringType })) { entry ->
