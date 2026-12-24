@@ -89,6 +89,10 @@ object VaultCopy {
     fun moveOutMessage(r: MoveOutResult): String =
         "Moved ${r.moved} item${s(r.moved)} back to your library" + if (r.failed.isNotEmpty()) ". ${r.failed.size} stayed in the Vault." else ""
 
+    /** Only one long task runs at a time (moving, exporting, adding from a file). */
+    const val BUSY = "Wait for the current task to finish"
+    const val BUSY_ADD = "Wait for the current task to finish, then add them again"
+
     fun deleteTitle(n: Int) = "Delete $n item${s(n)} from the Vault?"
     const val DELETE_BODY = "They are not in Trash. This cannot be undone."
 

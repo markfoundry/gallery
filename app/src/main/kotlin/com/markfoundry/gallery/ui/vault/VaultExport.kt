@@ -132,21 +132,23 @@ internal fun VaultExportPage(
     val phraseOk = !withPhrase || PassphraseRules.isAcceptable(phrase.toCharArray())
     val pickerHold = remember(controller) { PickerHold(controller.vault) }
 
-    fun busy(): Boolean {
-        if (controller.isBusy) scope.launch { session.say("Wait for the current task to finish") }
-        return controller.isBusy
+    fun refused(start: VaultController.Start): Boolean {
+        if (start == VaultController.Start.BUSY) scope.launch { session.say(VaultCopy.BUSY) }
+        return start == VaultController.Start.BUSY
     }
 
     val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         pickerHold.release()
-        if (uri == null || busy()) return@rememberLauncherForActivityResult
-        controller.export(
+        if (uri == null) return@rememberLauncherForActivityResult
+        // A file that is not a good export is not left behind looking like one.
+        val discard = { runCatching { DocumentsContract.deleteDocument(resolver, uri) } }
+        val start = controller.export(
             open = { resolver.openOutputStream(uri, "wt") ?: throw IOException("cannot write") },
             reopen = { resolver.openInputStream(uri) ?: throw IOException("cannot read") },
             phrase = if (withPhrase) phrase.toCharArray() else null,
-            // A file that is not a good export is not left behind looking like one.
-            onFailed = { runCatching { DocumentsContract.deleteDocument(resolver, uri) } },
+            onFailed = { discard() },
         )
+        if (refused(start)) discard()
     }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         pickerHold.release()
@@ -179,8 +181,7 @@ internal fun VaultExportPage(
             form.secretError = "That code has a typo. Check each group of 4."
             return
         }
-        if (busy()) return
-        controller.importFile({ openOrFail(resolver, file.uri) }, key)
+        refused(controller.importFile({ openOrFail(resolver, file.uri) }, key))
     }
 
     LaunchedEffect(Unit) {
