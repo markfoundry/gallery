@@ -231,7 +231,7 @@ internal fun VaultViewer(
                 ToolbarAction("Export a copy", Icons.Outlined.SaveAlt, { onCopyOut(item) }, enabled = !movingOut),
                 ToolbarAction("Info", Icons.Outlined.Info, { info = item }),
                 ToolbarAction("Move out of Vault", Icons.Outlined.LockOpen, { onMoveOut(item) }, enabled = !movingOut),
-                ToolbarAction("Delete", Icons.Outlined.DeleteForever, { confirmDelete = item }, destructive = true),
+                ToolbarAction("Delete", Icons.Outlined.DeleteForever, { confirmDelete = item }, enabled = !movingOut, destructive = true),
             ),
             onBlack = true,
         )

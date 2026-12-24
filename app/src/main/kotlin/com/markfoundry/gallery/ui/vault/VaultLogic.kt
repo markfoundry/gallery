@@ -81,6 +81,13 @@ internal object VaultLogic {
 
     fun isRunning(task: Task): Boolean = task is Task.Importing || task is Task.Exporting || task is Task.ReadingFile || task is Task.MovingOut
 
+    /**
+     * The screen stays on while an import, export or file import runs: the default lock is "right away", so the screen
+     * going off would stop a 5 GB task. Those run on their own progress page; moving out does not (the grid or the
+     * viewer stays up), so it never pins the screen on over vault photos. Leaving the app still locks as before.
+     */
+    fun keepsScreenOn(task: Task): Boolean = task is Task.Importing || task is Task.Exporting || task is Task.ReadingFile
+
     /** How far a running task is, 0..1; null once it has ended. */
     fun fraction(task: Task): Float? = when (task) {
         is Task.Importing -> task.progress?.fraction ?: 0f

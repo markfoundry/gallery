@@ -61,6 +61,46 @@ class ExportFileTest {
         assertEquals(3, (b.importFile({ ByteArrayInputStream(file) }, ExportSecret.Passphrase("long enough phrase".toCharArray())) as FileImportResult.Imported).added)
     }
 
+    /** The file with its header JSON changed by [change] (the body is left as it was). */
+    private fun ByteArray.withHeader(change: (org.json.JSONObject) -> Unit): ByteArray {
+        val input = java.io.DataInputStream(ByteArrayInputStream(this))
+        val magic = ByteArray(8).also(input::readFully)
+        val header = org.json.JSONObject(String(ByteArray(input.readInt()).also(input::readFully))).also(change).toString().toByteArray()
+        val out = ByteArrayOutputStream()
+        java.io.DataOutputStream(out).apply {
+            write(magic)
+            writeInt(header.size)
+            write(header)
+            write(input.readBytes())
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun aCraftedFileCannotAskForUnboundedKeyDerivationCost() {
+        val (a, _, _) = filled()
+        val file = a.exportBytes(phrase = "long enough phrase")
+        val crafted = listOf(
+            file.withHeader { it.getJSONObject("passphrase").put("m", 4 * 1024 * 1024) }, // 4 GiB
+            file.withHeader { it.getJSONObject("passphrase").put("t", 1_000_000) },
+            file.withHeader { it.getJSONObject("passphrase").put("p", 64) },
+        )
+        val e = env()
+        var derivations = 0
+        val kdf = PasswordKdf { pw, salt, params -> derivations++; Argon2id.derive(pw, salt, params) }
+        val b = Vault(java.io.File(e.dir, "vault"), VaultPlatform(e.device, null, kdf, TEST_KDF_PARAMS, e.clock, e.durability))
+        val draft = (b.beginSetup("246813", "246813") as SetupStart.Ready).draft
+        assertTrue(b.finishSetup(draft, draft.recoveryCode.lastFour))
+        val before = derivations
+        for (bad in crafted) {
+            assertNull(b.exportInfo { ByteArrayInputStream(bad) })
+            val r = b.importFile({ ByteArrayInputStream(bad) }, ExportSecret.Passphrase("long enough phrase".toCharArray()))
+            assertTrue("$r", r is FileImportResult.Damaged)
+        }
+        assertEquals(before, derivations) // refused from the header, before any key derivation
+        assertTrue(b.store!!.items.value.isEmpty())
+    }
+
     @Test
     fun withoutAPassphraseOnlyTheRecoveryCodeOpensIt() {
         val (a, _, _) = filled()

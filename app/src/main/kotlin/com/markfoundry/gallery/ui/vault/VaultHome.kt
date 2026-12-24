@@ -82,6 +82,7 @@ import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.vault.ImportCandidate
+import com.markfoundry.gallery.vault.OriginalsTrasher
 import com.markfoundry.gallery.vault.VaultConfig
 import com.markfoundry.gallery.vault.VaultController
 import com.markfoundry.gallery.vault.VaultController.Task
@@ -89,9 +90,11 @@ import com.markfoundry.gallery.vault.VaultInbox
 import com.markfoundry.gallery.vault.VaultItem
 import com.markfoundry.gallery.vault.VaultState
 import com.markfoundry.gallery.vault.VaultStore
+import com.markfoundry.gallery.vault.android.LibraryLeftovers
 import com.markfoundry.gallery.vault.android.MediaStoreImportSource
 import com.markfoundry.gallery.vault.android.MediaStoreWriter
 import com.markfoundry.gallery.vault.android.VaultImages.vaultImage
+import com.markfoundry.gallery.vault.android.VaultKeepScreenOn
 import com.markfoundry.gallery.vault.android.VaultSpace
 import com.markfoundry.gallery.vault.android.rememberVaultTrasher
 import kotlinx.coroutines.launch
@@ -146,14 +149,42 @@ internal fun VaultHome(
     val source = remember { MediaStoreImportSource(context) }
     val space = remember { VaultSpace(context) }
     val writer = remember { MediaStoreWriter(context) }
-    val trasher = rememberVaultTrasher()
+    val mediaTrasher = rememberVaultTrasher()
+    val libraryNow by rememberUpdatedState(library)
+    // Originals confirmed in Trash also leave the app's own plain copies and indexes (cache, People, places).
+    val trasher = remember(mediaTrasher) {
+        OriginalsTrasher { picked -> mediaTrasher.trash(picked).also { LibraryLeftovers.purge(context, it, libraryNow) } }
+    }
+
+    /** True when [start] began a task; when another one still runs, says so instead (nothing is thrown). */
+    fun started(start: VaultController.Start, busy: String = VaultCopy.BUSY): Boolean {
+        if (start == VaultController.Start.BUSY) scope.launch { session.say(busy) }
+        return start == VaultController.Start.STARTED
+    }
+
+    /** For actions that are not tasks but must not overlap one (delete, "Leave them"): false, with the message, while one runs. */
+    fun idle(): Boolean {
+        val busy = controller.isBusy
+        if (busy) scope.launch { session.say(VaultCopy.BUSY) }
+        return !busy
+    }
+
+    /** Deletes for good (the strong dialog was confirmed); false when a task runs. */
+    fun delete(doomed: List<VaultItem>): Boolean = idle().also { ok ->
+        if (ok) {
+            scope.launch {
+                controller.delete(doomed)
+                session.say(VaultCopy.deleted(doomed.size))
+            }
+        }
+    }
 
     fun startImport(picked: List<ImportCandidate>) {
         if (picked.isEmpty()) return
         when {
-            controller.isBusy -> scope.launch { session.say("Wait for the current task to finish, then add them again") }
+            controller.isBusy -> scope.launch { session.say(VaultCopy.BUSY_ADD) }
             controller.vault.pendingImport() != null -> scope.launch { session.say("Finish or leave the earlier import first") }
-            else -> controller.import(picked, source, trasher, space)
+            else -> started(controller.import(picked, source, trasher, space), VaultCopy.BUSY_ADD)
         }
     }
 
@@ -177,6 +208,7 @@ internal fun VaultHome(
         }
     }
 
+    VaultKeepScreenOn(VaultLogic.keepsScreenOn(task))
     val taskPage = task.hasPage()
     BackHandler(enabled = pages.depth > 1 && !taskPage) { pages.pop() }
     val shown = if (taskPage) VaultPage.Task else pages.top
@@ -192,29 +224,27 @@ internal fun VaultHome(
                     pages.push(page)
                 },
                 onClose = onClose,
-                onResume = { controller.resumeImport(source, trasher, space) },
+                onResume = { started(controller.resumeImport(source, trasher, space)) },
                 onLeave = {
-                    scope.launch {
-                        val r = controller.abandonImport(source, trasher, space)
-                        session.say(VaultCopy.importSummary(r).firstOrNull() ?: "Left them in your library")
+                    if (idle()) {
+                        scope.launch {
+                            val r = controller.abandonImport(source, trasher, space)
+                            session.say(VaultCopy.importSummary(r).firstOrNull() ?: "Left them in your library")
+                        }
                     }
                 },
-                onMoveOut = { controller.moveOut(it, writer) },
-                onCopyOut = { controller.copyOut(it, writer) },
+                onMoveOut = { started(controller.moveOut(it, writer)) },
+                onCopyOut = { started(controller.copyOut(it, writer)) },
+                onDelete = ::delete,
             )
             is VaultPage.Viewer -> VaultViewer(
                 store, items, page.uuid, session,
                 movingOut = task is Task.MovingOut,
                 doubleTapPercent = settings.doubleTapZoomPercent,
                 onClose = { pages.pop() },
-                onMoveOut = { controller.moveOut(listOf(it), writer) },
-                onCopyOut = { controller.copyOut(listOf(it), writer) },
-                onDelete = { item ->
-                    scope.launch {
-                        controller.delete(listOf(item))
-                        session.say(VaultCopy.deleted(1))
-                    }
-                },
+                onMoveOut = { started(controller.moveOut(listOf(it), writer)) },
+                onCopyOut = { started(controller.copyOut(listOf(it), writer)) },
+                onDelete = { delete(listOf(it)) },
             )
             VaultPage.Pick -> VaultPicker(library, settings, onBack = { pages.pop() }) { picked ->
                 pages.pop()
@@ -280,8 +310,10 @@ private fun VaultGridPage(
     onClose: () -> Unit,
     onResume: () -> Unit,
     onLeave: () -> Unit,
-    onMoveOut: (List<VaultItem>) -> Unit,
-    onCopyOut: (List<VaultItem>) -> Unit,
+    /** Each returns false when it did not start (another task runs); the selection is kept then. */
+    onMoveOut: (List<VaultItem>) -> Boolean,
+    onCopyOut: (List<VaultItem>) -> Boolean,
+    onDelete: (List<VaultItem>) -> Boolean,
 ) {
     val context = LocalContext.current
     val motion = LocalMotion.current
@@ -440,19 +472,15 @@ private fun VaultGridPage(
         }
     }
 
+    // While items move out, the toolbar waits for that task (one at a time); the callers refuse a late tap too.
+    val idle = busyFraction == null
     val toolbarKey = remember { Any() }
     BarToolbar(toolbarKey, visible = selecting) {
         SelectionToolbar(
-            primary = ToolbarAction("Move out", Icons.Outlined.LockOpen, {
-                onMoveOut(chosen())
-                selection.clear()
-            }),
+            primary = ToolbarAction("Move out", Icons.Outlined.LockOpen, { if (onMoveOut(chosen())) selection.clear() }, enabled = idle),
             actions = listOf(
-                ToolbarAction("Export a copy", Icons.Outlined.SaveAlt, {
-                    onCopyOut(chosen())
-                    selection.clear()
-                }),
-                ToolbarAction("Delete", Icons.Outlined.DeleteForever, { confirmDelete = chosen() }, destructive = true),
+                ToolbarAction("Export a copy", Icons.Outlined.SaveAlt, { if (onCopyOut(chosen())) selection.clear() }, enabled = idle),
+                ToolbarAction("Delete", Icons.Outlined.DeleteForever, { confirmDelete = chosen() }, enabled = idle, destructive = true),
             ),
         )
     }
@@ -463,11 +491,7 @@ private fun VaultGridPage(
             onDismiss = { confirmDelete = null },
             onConfirm = {
                 confirmDelete = null
-                selection.clear()
-                scope.launch {
-                    controller.delete(doomed)
-                    session.say(VaultCopy.deleted(doomed.size))
-                }
+                if (onDelete(doomed)) selection.clear()
             },
         )
     }

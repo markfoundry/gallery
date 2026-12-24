@@ -73,6 +73,23 @@ fun interface OriginalsTrasher {
     suspend fun trash(items: List<ImportCandidate>): Set<Long>
 }
 
+/**
+ * How a trasher decides: ask ([request], at most one system dialog) only for items not in Trash yet, then believe
+ * only what the library says afterwards ([trashedNow]), since a dialog can be cancelled without saying so. Without a
+ * way to ask ([request] null), only what is already in Trash counts.
+ */
+internal suspend fun confirmTrash(
+    items: List<ImportCandidate>,
+    trashedNow: suspend (List<ImportCandidate>) -> Set<Long>,
+    request: (suspend (List<ImportCandidate>) -> Unit)?,
+): Set<Long> {
+    val before = trashedNow(items)
+    val rest = items.filter { it.sourceId !in before }
+    if (rest.isEmpty() || request == null) return before
+    request(rest)
+    return trashedNow(items)
+}
+
 fun interface SpaceProbe {
     fun usableBytes(): Long
 }

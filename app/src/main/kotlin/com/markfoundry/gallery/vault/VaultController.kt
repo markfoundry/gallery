@@ -44,6 +44,9 @@ class VaultController(
         data class MovedOut(val result: MoveOutResult, val keepInVault: Boolean = false) : Task
     }
 
+    /** Whether a long task was started, or refused because another one is still running. */
+    enum class Start { STARTED, BUSY }
+
     val state: StateFlow<VaultState> get() = vault.state
     val config: StateFlow<VaultConfig> get() = vault.config
 
@@ -69,6 +72,9 @@ class VaultController(
     suspend fun newRecoveryCode(currentPin: String): Vault.PinGated<RecoveryCode> = withContext(io) { vault.newRecoveryCode(currentPin) }
 
     suspend fun confirmPin(currentPin: String): Vault.PinGated<Unit> = withContext(io) { vault.confirmPin(currentPin) }
+
+    /** "Start a new Vault" from the damaged page; false when the vault is not damaged. */
+    suspend fun discardDamaged(): Boolean = withContext(io) { vault.discardDamaged() }
 
     suspend fun deleteVault(currentPin: String): Vault.PinGated<Unit> = withContext(io) {
         stop()
@@ -140,29 +146,48 @@ class VaultController(
         space: SpaceProbe,
         block: suspend (ImportJob, (ImportProgress) -> Unit, () -> Boolean) -> ImportResult,
     ) = launchTask {
+        // Locked between the tap and this line: nothing was started, so there is nothing to report.
+        val job = try {
+            vault.importer(source, trasher, space)
+        } catch (_: VaultLockedException) {
+            return@launchTask
+        }
         _task.value = Task.Importing(null)
-        var held = false
+        var held: AutoLock.Hold? = null
         try {
-            val result = block(
-                vault.importer(source, trasher, space),
-                { p ->
-                    if (p.phase == ImportProgress.Phase.TRASHING && !held) {
-                        vault.holdAutoLock()
-                        held = true
-                    }
-                    _task.value = Task.Importing(p)
-                },
-                stopRequested::get,
-            )
+            val result = try {
+                block(
+                    job,
+                    { p ->
+                        if (p.phase == ImportProgress.Phase.TRASHING && held == null) held = vault.holdAutoLock()
+                        _task.value = Task.Importing(p)
+                    },
+                    stopRequested::get,
+                )
+            } catch (_: VaultLockedException) {
+                ImportResult(interrupted = true) // the journal keeps the batch; Resume finishes it
+            }
             _task.value = Task.Imported(result)
         } finally {
-            if (held) vault.releaseAutoLock()
+            vault.releaseAutoLock(held)
         }
     }
 
-    private fun launchTask(block: suspend () -> Unit): Job {
-        check(!isBusy) { "a vault task is already running" }
+    /**
+     * Starts [block] unless a task is running (then [Start.BUSY]: the caller says so, nothing is thrown). A lock that
+     * lands mid-way ends the task at its next step; one that escapes it leaves [Task.Idle] rather than a stuck page.
+     */
+    @Synchronized
+    private fun launchTask(block: suspend () -> Unit): Start {
+        if (isBusy) return Start.BUSY
         stopRequested.set(false)
-        return scope.launch(io) { block() }.also { running = it }
+        running = scope.launch(io) {
+            try {
+                block()
+            } catch (_: VaultLockedException) {
+                _task.value = Task.Idle
+            }
+        }
+        return Start.STARTED
     }
 }

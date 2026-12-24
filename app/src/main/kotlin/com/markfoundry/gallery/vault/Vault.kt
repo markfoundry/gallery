@@ -51,6 +51,12 @@ data class VaultConfig(
 sealed interface VaultState {
     data object NotSetUp : VaultState
 
+    /**
+     * `keys.json` is damaged: it holds every way in (PIN, recovery code, fingerprint), so the items cannot be opened
+     * on this phone. An export file still opens in a new vault ([Vault.discardDamaged], then setup).
+     */
+    data object Damaged : VaultState
+
     data class Locked(
         val biometricOn: Boolean,
         /** New fingerprints were enrolled on the phone, so fingerprint unlock was turned off. */
@@ -88,6 +94,9 @@ sealed interface UnlockResult {
     data object BiometricFailed : UnlockResult
 
     data object NotSetUp : UnlockResult
+
+    /** The key file is damaged ([VaultState.Damaged]): nothing opens this vault now. */
+    data object Damaged : UnlockResult
 }
 
 sealed interface SetupStart {
@@ -192,12 +201,14 @@ class Vault(
     @Synchronized
     fun unlockWithPin(pin: String): UnlockResult {
         if (!hierarchy.exists()) return UnlockResult.NotSetUp
-        return when (val c = checkPin(pin)) {
-            is PinCheck.Good -> {
-                open(c.keys, mustChangePin = false)
-                UnlockResult.Opened
+        return damagedOr {
+            when (val c = checkPin(pin)) {
+                is PinCheck.Good -> {
+                    open(c.keys, mustChangePin = false)
+                    UnlockResult.Opened
+                }
+                is PinCheck.Bad -> c.result.also { refreshClosed() }
             }
-            is PinCheck.Bad -> c.result.also { refreshClosed() }
         }
     }
 
@@ -212,14 +223,16 @@ class Vault(
         if (parsed !is RecoveryCode.Parsed.Ok) return UnlockResult.BadCode(parsed)
         // Not throttled and not counted toward wipe: 128 random bits cannot be guessed, and a PIN lockout
         // must never close the way back in.
-        return try {
-            val keys = hierarchy.openWithRecovery(parsed.code)
-            throttle.succeeded()
-            open(keys, mustChangePin = true)
-            UnlockResult.Opened
-        } catch (_: WrongSecretException) {
-            refreshClosed()
-            UnlockResult.WrongCode
+        return damagedOr {
+            try {
+                val keys = hierarchy.openWithRecovery(parsed.code)
+                throttle.succeeded()
+                open(keys, mustChangePin = true)
+                UnlockResult.Opened
+            } catch (_: WrongSecretException) {
+                refreshClosed()
+                UnlockResult.WrongCode
+            }
         }
     }
 
@@ -240,20 +253,39 @@ class Vault(
 
     /** [cipher] is the one from [BiometricStart.Prompt], returned authenticated by the prompt. */
     @Synchronized
-    fun unlockWithBiometric(cipher: Cipher): UnlockResult = try {
-        val keys = hierarchy.openWithBiometric(cipher)
-        throttle.succeeded()
-        open(keys, mustChangePin = false)
-        UnlockResult.Opened
-    } catch (_: GeneralSecurityException) {
-        UnlockResult.BiometricFailed
-    } catch (_: IllegalStateException) { // cipher not authenticated
-        UnlockResult.BiometricFailed
+    fun unlockWithBiometric(cipher: Cipher): UnlockResult = damagedOr {
+        try {
+            val keys = hierarchy.openWithBiometric(cipher)
+            throttle.succeeded()
+            open(keys, mustChangePin = false)
+            UnlockResult.Opened
+        } catch (_: GeneralSecurityException) {
+            UnlockResult.BiometricFailed
+        } catch (_: IllegalStateException) { // cipher not authenticated
+            UnlockResult.BiometricFailed
+        }
+    }
+
+    /**
+     * "Start a new Vault" on the damaged page: deletes what is left of a vault whose key file is damaged (its items can
+     * never be opened), so setup can begin. Needs no PIN because nothing in it can be opened; refused (false) for a
+     * vault that is not damaged.
+     */
+    @Synchronized
+    fun discardDamaged(): Boolean {
+        if (!hierarchy.isDamaged()) {
+            refreshClosed() // the file reads again (the failure was passing): back to the lock page
+            return false
+        }
+        wipe()
+        return true
     }
 
     /** Drops the keys and the decrypted item list. Running jobs stop at their next step and can be resumed. */
     @Synchronized
     fun lock() {
+        // A picker or dialog that held the auto-lock belongs to the screens that are going away now.
+        autoLock.releaseAll()
         val open = _state.value as? VaultState.Open ?: return
         open.store.close()
         _state.value = closedState()
@@ -393,10 +425,10 @@ class Vault(
         onBytes: (Int) -> Unit = {},
         shouldStop: () -> Boolean = { false },
     ): ExportOutcome {
-        val store = requireOpen().store
-        require(phrase == null || PassphraseRules.isAcceptable(phrase)) { "passphrase too weak" }
-        val snapshot = store.items.value
         return try {
+            val store = requireOpen().store
+            require(phrase == null || PassphraseRules.isAcceptable(phrase)) { "passphrase too weak" }
+            val snapshot = store.items.value
             val summary = open().use { out ->
                 ExportFile.write(store, snapshot, hierarchy.read().recovery, out, phrase, platform.kdf, platform.pinParams, platform.clock.wallMs(), onBytes, shouldStop)
                     .also { (out as? FileOutputStream)?.let(platform.durability::syncFile) }
@@ -429,9 +461,11 @@ class Vault(
         onBytes: (Int) -> Unit = {},
         shouldStop: () -> Boolean = { false },
     ): FileImportResult {
-        val store = requireOpen().store
         return try {
+            val store = requireOpen().store
             open().use { ExportFile.importInto(store, it, secret, platform.kdf, platform.clock::wallMs, onBytes, shouldStop) }
+        } catch (_: VaultLockedException) {
+            FileImportResult.Stopped(0) // locked before it began: nothing was added
         } catch (e: Exception) {
             FileImportResult.Damaged(e.message ?: e.javaClass.simpleName)
         }
@@ -460,9 +494,11 @@ class Vault(
     }
 
     /** Before opening the system file picker or a system dialog from a vault screen. Pair with [releaseAutoLock]. */
-    fun holdAutoLock() = autoLock.hold()
+    fun holdAutoLock(): AutoLock.Hold = autoLock.hold()
 
-    fun releaseAutoLock() = autoLock.release()
+    fun releaseAutoLock(hold: AutoLock.Hold?) {
+        if (hold != null) autoLock.release(hold)
+    }
 
     // ---- Internals ----
 
@@ -488,6 +524,8 @@ class Vault(
             }
         } catch (_: KeyUnavailableException) {
             PinCheck.Bad(UnlockResult.PinUnavailable)
+        } catch (_: VaultDamagedException) {
+            PinCheck.Bad(UnlockResult.Damaged) // closed, the next state is Damaged; open, the action is refused
         }
     }
 
@@ -502,9 +540,19 @@ class Vault(
 
     private fun requireOpen(): VaultState.Open = _state.value as? VaultState.Open ?: throw VaultLockedException()
 
+    /** Runs an unlock; a damaged key file found on the way moves to [VaultState.Damaged] instead of throwing. */
+    private inline fun damagedOr(block: () -> UnlockResult): UnlockResult = try {
+        block()
+    } catch (_: VaultDamagedException) {
+        if (_state.value !is VaultState.Open) _state.value = VaultState.Damaged
+        UnlockResult.Damaged
+    }
+
     private fun closedState(): VaultState =
         if (!hierarchy.exists()) {
             VaultState.NotSetUp
+        } else if (hierarchy.isDamaged()) {
+            VaultState.Damaged
         } else {
             VaultState.Locked(
                 biometricOn = platform.biometric != null && hierarchy.biometricIv() != null,

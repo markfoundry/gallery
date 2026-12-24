@@ -251,6 +251,123 @@ class VaultTest {
     }
 
     @Test
+    fun aPickerLeftOpenPastTheGraceDoesNotKeepTheVaultOpenLater() {
+        val (v, _) = env.created()
+        v.holdAutoLock() // "Choose where to save"; the picker's result never comes back
+        v.onAppBackground()
+        assertTrue(v.state.value is VaultState.Open)
+        env.clock.advance(AutoLock.HOLD_GRACE_MS + 1_000)
+        v.onAppForeground()
+        assertTrue(v.state.value is VaultState.Locked)
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        v.onAppBackground()
+        assertTrue(v.state.value is VaultState.Locked) // locks at once again
+    }
+
+    @Test
+    fun exportAndFileImportOnALockedVaultReturnAResultInsteadOfThrowing() {
+        val (v, code) = env.created()
+        v.lock()
+        val out = java.io.ByteArrayOutputStream()
+        assertEquals(ExportOutcome.Failed("locked"), v.exportTo({ out }, { java.io.ByteArrayInputStream(out.toByteArray()) }))
+        assertEquals(FileImportResult.Stopped(0), v.importFile({ java.io.ByteArrayInputStream(ByteArray(0)) }, ExportSecret.Recovery(code)))
+    }
+
+    private val keysFile get() = File(env.dir, "vault/keys.json")
+
+    @Test
+    fun aDamagedKeyFileIsAStateNotACrash() {
+        val (v, code) = env.created()
+        v.lock()
+        keysFile.writeText("{\"format\":1,\"vaultId\":") // cut short
+        val again = env.vault() // the next start of the app: this used to throw from the constructor
+        assertEquals(VaultState.Damaged, again.state.value)
+        assertEquals(UnlockResult.Damaged, again.unlockWithPin("135790"))
+        assertEquals(UnlockResult.Damaged, again.unlockWithRecoveryCode(code.text))
+        assertEquals(BiometricStart.Off, again.biometricStart())
+        assertTrue(again.exists())
+    }
+
+    @Test
+    fun damageFoundAtUnlockMovesToTheDamagedState() {
+        val (v, _) = env.created()
+        v.lock()
+        keysFile.writeText("not json")
+        assertEquals(UnlockResult.Damaged, v.unlockWithPin("135790"))
+        assertEquals(VaultState.Damaged, v.state.value)
+    }
+
+    @Test
+    fun damageFoundWhileOpenRefusesPinActionsInsteadOfThrowing() {
+        val (v, _) = env.created()
+        keysFile.writeText("not json")
+        assertEquals(Vault.PinGated.Denied(UnlockResult.Damaged), v.confirmPin("135790"))
+        assertEquals(Vault.PinChange.Denied(UnlockResult.Damaged), v.changePin("135790", "246813", "246813"))
+        assertEquals(Vault.PinGated.Denied(UnlockResult.Damaged), v.deleteVault("135790"))
+        assertTrue(v.state.value is VaultState.Open) // what is open stays usable until it locks
+        v.lock()
+        assertEquals(VaultState.Damaged, v.state.value)
+    }
+
+    @Test
+    fun aKeyFileAskingForHugeKeyDerivationCostIsDamaged() {
+        val (v, _) = env.created()
+        v.lock()
+        keysFile.writeText(keysFile.readText().replace(Regex("\"m\":\\d+"), "\"m\":2000000000"))
+        assertEquals(VaultState.Damaged, env.vault().state.value)
+    }
+
+    @Test
+    fun startingOverReplacesADamagedVaultAndItsExportFileStillOpens() {
+        val (v, code) = env.created()
+        val lib = FakeLibrary()
+        assertEquals(1, kotlinx.coroutines.runBlocking { v.importer(lib, lib) { Long.MAX_VALUE }.start(listOf(lib.add(1, bytesOf(4_000, 1)))) }.moved)
+        val out = java.io.ByteArrayOutputStream()
+        assertTrue(v.exportTo({ out }, { java.io.ByteArrayInputStream(out.toByteArray()) }) is ExportOutcome.Saved)
+        v.lock()
+        keysFile.writeBytes(ByteArray(40))
+        val again = env.vault()
+        assertTrue(again.discardDamaged())
+        assertEquals(VaultState.NotSetUp, again.state.value)
+        assertTrue(File(env.dir, "vault").list().orEmpty().isEmpty())
+        val draft = (again.beginSetup("246813", "246813") as SetupStart.Ready).draft
+        assertTrue(again.finishSetup(draft, draft.recoveryCode.lastFour))
+        // The old recovery code opens the old export file in the new vault.
+        assertEquals(FileImportResult.Imported(1, 0), again.importFile({ java.io.ByteArrayInputStream(out.toByteArray()) }, ExportSecret.Recovery(code)))
+    }
+
+    @Test
+    fun aKeyFileThatReadsAgainLeavesTheDamagedPage() {
+        val (v, _) = env.created()
+        v.lock()
+        val good = keysFile.readText()
+        keysFile.writeText("not json")
+        assertEquals(UnlockResult.Damaged, v.unlockWithPin("135790"))
+        keysFile.writeText(good) // the read failure was passing
+        assertFalse(v.discardDamaged())
+        assertTrue(v.state.value is VaultState.Locked)
+    }
+
+    @Test
+    fun startingOverIsRefusedForAVaultThatIsNotDamaged() {
+        val (v, _) = env.created()
+        v.lock()
+        assertFalse(v.discardDamaged())
+        assertTrue(v.state.value is VaultState.Locked)
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+    }
+
+    @Test
+    fun lockingDropsHoldsTakenBeforeIt() {
+        val (v, _) = env.created()
+        v.holdAutoLock()
+        v.lock() // "Lock now" while a picker hold was open
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        v.onAppBackground()
+        assertTrue(v.state.value is VaultState.Locked)
+    }
+
+    @Test
     fun aNewRecoveryCodeReplacesTheOldOne() {
         val (v, old) = env.created()
         val fresh = (v.newRecoveryCode("135790") as Vault.PinGated.Done).value

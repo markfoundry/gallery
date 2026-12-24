@@ -79,6 +79,51 @@ class VaultControllerTest {
     }
 
     @Test
+    fun aSecondTaskWhileOneRunsIsRefusedNotThrown() {
+        val (vault, code) = env.created()
+        val c = VaultController(vault, scope)
+        val lib = FakeLibrary()
+        c.import(listOf(lib.add(1, bytesOf(1_000, 1))), lib, lib) { Long.MAX_VALUE }
+        c.await()
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val slow = FakeLibrary().apply { onOpen = { _, _ -> gate.await() } }
+        assertEquals(VaultController.Start.STARTED, c.import(listOf(slow.add(2, bytesOf(1_000, 2))), slow, slow) { Long.MAX_VALUE })
+        try {
+            val items = vault.store!!.items.value
+            val writer = LibraryWriter { throw java.io.IOException("not reached") }
+            assertEquals(VaultController.Start.BUSY, c.moveOut(items, writer))
+            assertEquals(VaultController.Start.BUSY, c.copyOut(items, writer))
+            assertEquals(VaultController.Start.BUSY, c.resumeImport(lib, lib) { Long.MAX_VALUE })
+            assertEquals(VaultController.Start.BUSY, c.export({ ByteArrayOutputStream() }, { ByteArrayInputStream(ByteArray(0)) }))
+            assertEquals(VaultController.Start.BUSY, c.importFile({ ByteArrayInputStream(ByteArray(0)) }, ExportSecret.Recovery(code)))
+        } finally {
+            gate.countDown()
+        }
+        c.await()
+        assertEquals(VaultController.Task.Imported(ImportResult(moved = 1)), c.task.value) // the first task was not disturbed
+    }
+
+    @Test
+    fun aTaskThatStartsJustAfterALockEndsWithAResultInsteadOfACrash() {
+        val (vault, code) = env.created()
+        val c = VaultController(vault, scope)
+        vault.lock()
+        c.export({ ByteArrayOutputStream() }, { ByteArrayInputStream(ByteArray(0)) })
+        c.await()
+        assertEquals(VaultController.Task.Exported(ExportOutcome.Failed("locked")), c.task.value)
+        c.dismissResult()
+        c.importFile({ ByteArrayInputStream(ByteArray(0)) }, ExportSecret.Recovery(code))
+        c.await()
+        assertEquals(VaultController.Task.FileImported(FileImportResult.Stopped(0)), c.task.value)
+        c.dismissResult()
+        val lib = FakeLibrary()
+        c.import(listOf(lib.add(1, bytesOf(100, 1))), lib, lib) { Long.MAX_VALUE }
+        c.await()
+        assertEquals(VaultController.Task.Idle, c.task.value) // nothing started, nothing to report
+        assertTrue(lib.inLibrary(1))
+    }
+
+    @Test
     fun stopEndsAnExportWithoutSavingIt() {
         val (vault, _) = env.created()
         val c = VaultController(vault, scope)

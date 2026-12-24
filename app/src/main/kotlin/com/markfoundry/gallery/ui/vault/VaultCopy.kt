@@ -27,6 +27,8 @@ object VaultCopy {
     const val SEPARATE_PIN = "This is separate from your phone's PIN."
     const val RECOVERY_INTRO = "If you forget your PIN, this code is the only way to open the Vault. Photos cannot reset it for you."
     const val COPIED = "Copied. Paste it somewhere only you can reach."
+    /** Under Copy on the recovery code page: what clearing does, and what it cannot reach. */
+    const val CLIPBOARD_NOTE = "Copy puts the code on the clipboard, which is cleared after 1 minute. Your keyboard may keep its own copy."
     const val LAST_FOUR_MISMATCH = "That does not match the end of the code"
     const val BIOMETRIC_CHANGED = "Fingerprints changed on this phone. Enter your PIN to turn fingerprint unlock back on."
     const val DAMAGED_FILE = "This file is damaged or is not a Vault export"
@@ -53,6 +55,7 @@ object VaultCopy {
         is UnlockResult.BadCode -> "That code has a typo. Check each group of 4."
         UnlockResult.WrongCode -> "That recovery code does not open this Vault."
         UnlockResult.BiometricFailed -> "Fingerprint unlock did not work. Enter your PIN."
+        UnlockResult.Damaged -> DAMAGED_TITLE
     }
 
     /** The import summary lines, most important first. */
@@ -86,8 +89,17 @@ object VaultCopy {
         is FileImportResult.Stopped -> "Stopped. Added ${r.added} item${s(r.added)}."
     }
 
+    /** A lock can cut a move out short ([MoveOutResult.stopped]): what was not moved stayed in the Vault. */
     fun moveOutMessage(r: MoveOutResult): String =
-        "Moved ${r.moved} item${s(r.moved)} back to your library" + if (r.failed.isNotEmpty()) ". ${r.failed.size} stayed in the Vault." else ""
+        "Moved ${r.moved} item${s(r.moved)} back to your library" + when {
+            r.failed.isNotEmpty() -> ". ${r.failed.size} stayed in the Vault."
+            r.stopped -> ". Stopped: the rest stayed in the Vault."
+            else -> ""
+        }
+
+    /** Only one long task runs at a time (moving, exporting, adding from a file). */
+    const val BUSY = "Wait for the current task to finish"
+    const val BUSY_ADD = "Wait for the current task to finish, then add them again"
 
     fun deleteTitle(n: Int) = "Delete $n item${s(n)} from the Vault?"
     const val DELETE_BODY = "They are not in Trash. This cannot be undone."
@@ -135,6 +147,18 @@ object VaultCopy {
     /** What TalkBack says for the dots: how many digits, never which. */
     fun pinDotsLabel(entered: Int, length: Int) = "PIN, $entered of $length digits entered"
 
+    // ---- Damaged key file ----
+
+    const val DAMAGED_TITLE = "The Vault cannot be opened"
+    const val DAMAGED_BODY =
+        "Its key file on this phone is damaged. That file is what your PIN, fingerprint and recovery code unlock, so none of them can open the items now, and Photos cannot repair it."
+    const val DAMAGED_EXPORT =
+        "If you saved an export file, start a new Vault, choose Import from export file and enter the recovery code or passphrase the file was made with."
+    const val DAMAGED_START_OVER = "Start a new Vault"
+    const val DAMAGED_CONFIRM_TITLE = "Delete the damaged Vault?"
+    const val DAMAGED_CONFIRM_BODY = "Its items cannot be opened and are deleted for good. Export files saved elsewhere are not touched."
+    const val DAMAGED_CONFIRM = "Delete and start over"
+
     // ---- Recovery code (5.29) ----
 
     const val RECOVERY_TITLE = "Save your recovery code"
@@ -168,7 +192,11 @@ object VaultCopy {
     fun deleted(n: Int) = "Deleted $n item${s(n)} from the Vault"
 
     fun copiedOut(r: MoveOutResult): String =
-        "Saved ${r.moved} cop${if (r.moved == 1) "y" else "ies"} to your library" + if (r.failed.isNotEmpty()) ". ${r.failed.size} could not be saved." else ""
+        "Saved ${r.moved} cop${if (r.moved == 1) "y" else "ies"} to your library" + when {
+            r.failed.isNotEmpty() -> ". ${r.failed.size} could not be saved."
+            r.stopped -> ". Stopped before the rest."
+            else -> ""
+        }
 
     // ---- Import (5.32) ----
 
@@ -179,7 +207,7 @@ object VaultCopy {
     const val CHECK_COPIED = "Copied and encrypted"
     const val CHECK_VERIFIED = "Checked against original"
     const val CHECK_TRASHED = "Originals moved to Trash"
-    const val KEEP_OPEN = "Keep the app open. You can stop safely at any point."
+    const val KEEP_OPEN = "Keep the app open. The screen stays on until this ends, and you can stop safely at any point."
     const val STOP_ADDING = "Stop adding?"
     const val STOP_ADDING_BODY = "Items already copied and checked go into the Vault. The rest stay in your library."
 

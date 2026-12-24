@@ -66,6 +66,12 @@ class FakeClock(var wall: Long = 1_800_000_000_000L, var elapsed: Long = 5_000L)
         wall += ms
         elapsed += ms
     }
+
+    /** The phone is off for [downMs] and has been up [uptimeMs] since: the monotonic clock starts again from boot. */
+    fun reboot(downMs: Long, uptimeMs: Long) {
+        wall += downMs + uptimeMs
+        elapsed = uptimeMs
+    }
 }
 
 /** fsync that can be told to fail, to test what a failed write leaves behind. */

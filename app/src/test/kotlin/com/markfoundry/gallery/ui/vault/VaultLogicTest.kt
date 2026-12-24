@@ -108,6 +108,15 @@ class VaultLogicTest {
     }
 
     @Test
+    fun theScreenStaysOnOnlyWhileATaskWithItsOwnPageRuns() {
+        val onPage = listOf(Task.Importing(null), Task.Exporting(1, 2), Task.ReadingFile(0, 9))
+        // Moving out leaves the grid or viewer up: the screen must still time out over vault photos.
+        val others = listOf(Task.MovingOut(1, 3), Task.Idle, Task.Imported(ImportResult(moved = 1)), Task.Exported(ExportOutcome.Stopped), Task.FileImported(FileImportResult.Stopped(0)))
+        assertTrue(onPage.all(VaultLogic::keepsScreenOn))
+        assertTrue(others.none(VaultLogic::keepsScreenOn))
+    }
+
+    @Test
     fun onlyACompleteTaskCountsAsSucceeded() {
         assertTrue(VaultLogic.succeeded(Task.Imported(ImportResult(moved = 3))))
         assertFalse(VaultLogic.succeeded(Task.Imported(ImportResult(moved = 3, left = 1))))

@@ -5,8 +5,10 @@ package com.markfoundry.gallery.vault
  * sleep, so changing the wall clock does nothing.
  *
  * While a [hold] is active (the app opened the system file picker or a confirm dialog for the vault),
- * leaving the app waits at least [HOLD_GRACE_MS] instead of locking at once, and never longer than that
- * grace if [lockAfterMs] is shorter.
+ * leaving the app waits at least [HOLD_GRACE_MS] instead of locking at once. A hold covers ONE trip away:
+ * it is spent once the app is back (the picker has closed by then, whether or not its result arrived), and
+ * [releaseAll] (every lock) drops them all, so a picker whose result never comes cannot keep "lock right
+ * away" off for the rest of the process.
  */
 class AutoLock(private val now: () -> Long, lockAfterMs: Long) {
     var lockAfterMs: Long = lockAfterMs.coerceAtLeast(0)
@@ -16,32 +18,48 @@ class AutoLock(private val now: () -> Long, lockAfterMs: Long) {
 
     private var backgroundSince: Long? = null
     private var deadline: Long? = null
-    private var holds = 0
+    private val holds = HashSet<Hold>()
+    /** The holds that were active when the app last left; they are spent when it comes back. */
+    private var away: Set<Hold> = emptySet()
 
     val isInBackground: Boolean get() = backgroundSince != null
 
-    fun hold() {
-        holds++
+    /** One hold, released by its owner with [release]; releasing a hold that was already dropped does nothing. */
+    class Hold internal constructor()
+
+    @Synchronized
+    fun hold(): Hold = Hold().also { holds += it }
+
+    @Synchronized
+    fun release(hold: Hold) {
+        holds -= hold
     }
 
-    fun release() {
-        holds = (holds - 1).coerceAtLeast(0)
+    @Synchronized
+    fun releaseAll() {
+        holds.clear()
+        away = emptySet()
     }
 
     /** The app went to the background. Returns ms until the vault must lock (0 = now). */
+    @Synchronized
     fun onBackground(): Long {
         val t = now()
         backgroundSince = t
-        val wait = if (holds > 0) maxOf(lockAfterMs, HOLD_GRACE_MS) else lockAfterMs
+        away = holds.toSet()
+        val wait = if (holds.isNotEmpty()) maxOf(lockAfterMs, HOLD_GRACE_MS) else lockAfterMs
         deadline = t + wait
         return wait
     }
 
     /** The app is back. True when it was away long enough that the vault must lock before showing anything. */
+    @Synchronized
     fun onForeground(): Boolean {
         val due = isDue()
         backgroundSince = null
         deadline = null
+        holds -= away
+        away = emptySet()
         return due
     }
 

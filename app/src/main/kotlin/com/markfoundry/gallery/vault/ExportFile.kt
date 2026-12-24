@@ -255,7 +255,11 @@ internal object ExportFile {
         }
         is ExportSecret.Passphrase -> {
             val blob = h.passBlob ?: throw WrongSecretException()
-            val kek = derive(kdf, secret.chars, h.passSalt!!, h.passParams!!)
+            val kek = try {
+                derive(kdf, secret.chars, h.passSalt!!, h.passParams!!)
+            } catch (_: OutOfMemoryError) { // within the bounds, but this phone's heap is smaller than the maker's
+                throw GeneralSecurityException("not enough memory to open the passphrase")
+            }
             try {
                 Gcm.open(kek, blob, Labels.exportPassphrase(h.exportId))
             } catch (_: GeneralSecurityException) {
@@ -286,7 +290,9 @@ internal object ExportFile {
                 items = o.getInt("items"), bytes = o.getLong("bytes"),
                 recovery = KeyHierarchy.RecoveryWrap.fromJson(o.getJSONObject("recovery")),
                 byVault = B64.decode(o.getString("byVault")),
-                passParams = p?.let { Argon2Params(it.getInt("m"), it.getInt("t"), it.getInt("p")) },
+                // From the file, so possibly crafted: a cost beyond what this app ever asks for is refused here, before
+                // anything is derived (an unbounded one could exhaust memory or run for hours).
+                passParams = p?.let { Argon2Params.bounded(it.getInt("m"), it.getInt("t"), it.getInt("p")) ?: throw IOException("passphrase cost out of range") },
                 passSalt = p?.let { B64.decode(it.getString("salt")) },
                 passBlob = p?.let { B64.decode(it.getString("blob")) },
             )

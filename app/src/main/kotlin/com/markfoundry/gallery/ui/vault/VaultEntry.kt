@@ -68,10 +68,11 @@ fun VaultEntry(
 }
 
 /** What is on screen: one of these, each with its own transition (design 5.30, 5.31). */
-private enum class Kind { SETUP, LOCKED, NEW_PIN, OPEN }
+private enum class Kind { SETUP, DAMAGED, LOCKED, NEW_PIN, OPEN }
 
 private fun VaultState.kind(): Kind = when (this) {
     VaultState.NotSetUp -> Kind.SETUP
+    VaultState.Damaged -> Kind.DAMAGED
     is VaultState.Locked -> Kind.LOCKED
     is VaultState.Open -> if (mustChangePin) Kind.NEW_PIN else Kind.OPEN
 }
@@ -107,6 +108,7 @@ fun VaultScreens(
             ) { s ->
                 when (s) {
                     VaultState.NotSetUp -> VaultSetup(controller, session, onClose)
+                    VaultState.Damaged -> VaultDamaged(controller, onClose)
                     is VaultState.Locked -> VaultUnlock(controller, s, session, onClose)
                     is VaultState.Open -> if (s.mustChangePin) {
                         NewPinFlow(controller, onClose)

@@ -1,8 +1,11 @@
 package com.markfoundry.gallery.ui.vault
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.PersistableBundle
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
@@ -49,6 +52,9 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.tabular
+import com.markfoundry.gallery.vault.AutoLock
+import com.markfoundry.gallery.vault.Vault
+import java.lang.ref.WeakReference
 
 /**
  * Sizes the vault screens take from the design (5.28 to 5.33) that are not on the shared scales, built from the
@@ -220,11 +226,60 @@ internal fun MotionTokens.pushPage(): ContentTransform =
     if (reduced) fadeIn(effects()) togetherWith fadeOut(effects()) else (fadeIn(effects()) + scaleIn(spatial(), initialScale = 0.96f)) togetherWith fadeOut(effectsFast())
 
 /**
- * Copies [text] with the clipboard's sensitive flag, so Android hides it from the clipboard preview and keyboard
- * suggestions (design 5.29).
+ * The auto-lock hold of one system picker: taken just before the picker opens, released when its result comes back.
+ * When the result never comes (the picker stayed open until the vault locked), the vault drops the hold itself on
+ * lock and when the app is back, so it cannot keep "lock right away" off.
  */
-internal fun copySensitive(context: Context, label: String, text: String) {
-    val clip = ClipData.newPlainText(label, text)
-    clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+internal class PickerHold(private val vault: Vault) {
+    private var hold: AutoLock.Hold? = null
+
+    fun take() {
+        vault.releaseAutoLock(hold)
+        hold = vault.holdAutoLock()
+    }
+
+    fun release() {
+        vault.releaseAutoLock(hold)
+        hold = null
+    }
+}
+
+/**
+ * The recovery code on the clipboard (design 5.29): copied with the sensitive flag, so Android hides it from the
+ * clipboard preview and keyboard suggestions, then cleared [CLEAR_AFTER_MS] later if it is still there. Best effort:
+ * the timer lives in this process, and a keyboard's own clipboard history may keep a copy the app cannot reach
+ * (the page says so, [VaultCopy.CLIPBOARD_NOTE]).
+ */
+internal object SensitiveClip {
+    const val CLEAR_AFTER_MS = 60_000L
+
+    /** What identifies a clip: its label and the time the system stamped on it. */
+    data class Stamp(val label: String, val timestampMs: Long)
+
+    private val main = Handler(Looper.getMainLooper())
+    private var pending: Runnable? = null
+
+    /**
+     * Whether to clear: when the clip is still [ours], not when something else was copied since or the clipboard is
+     * empty. Android hides the clipboard from an app that is not in front ([canSee] false); the code may still be
+     * there then, so it is cleared anyway.
+     */
+    fun shouldClear(ours: Stamp, current: Stamp?, canSee: Boolean): Boolean = if (!canSee) true else current == ours
+
+    fun copy(context: Context, activity: Activity?, label: String, text: String) {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        val clip = ClipData.newPlainText(label, text)
+        clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        clipboard.setPrimaryClip(clip)
+        // Read back while in front: the timestamp is the system's, set when the clip arrived.
+        val ours = clipboard.primaryClipDescription?.let { Stamp(it.label?.toString().orEmpty(), it.timestamp) } ?: Stamp(label, 0)
+        val focus = WeakReference(activity)
+        pending?.let(main::removeCallbacks)
+        pending = Runnable {
+            pending = null
+            val canSee = focus.get()?.hasWindowFocus() == true
+            val current = clipboard.primaryClipDescription?.let { Stamp(it.label?.toString().orEmpty(), it.timestamp) }
+            if (shouldClear(ours, current, canSee)) runCatching { clipboard.clearPrimaryClip() }
+        }.also { main.postDelayed(it, CLEAR_AFTER_MS) }
+    }
 }
