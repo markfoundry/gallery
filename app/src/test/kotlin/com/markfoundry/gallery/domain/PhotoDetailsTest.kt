@@ -23,6 +23,14 @@ class PhotoDetailsTest {
         assertEquals(ExifInterface.TAG_GPS_LATITUDE_REF, PhotoDetails.GPS_LATITUDE_REF)
         assertEquals(ExifInterface.TAG_GPS_LONGITUDE, PhotoDetails.GPS_LONGITUDE)
         assertEquals(ExifInterface.TAG_GPS_LONGITUDE_REF, PhotoDetails.GPS_LONGITUDE_REF)
+        assertEquals(ExifInterface.TAG_ORIENTATION, PhotoDetails.ORIENTATION)
+    }
+
+    @Test
+    fun quarterTurnFromOrientation() {
+        // 6 and 8 are the usual portrait phone photos; 5 and 7 are mirrored quarter turns.
+        for (o in listOf("5", "6", "7", "8")) assertTrue(PhotoDetails.fromExif { if (it == "Orientation") o else null }.quarterTurn)
+        for (o in listOf("1", "2", "3", "4", "0", "x")) assertFalse(PhotoDetails.fromExif { if (it == "Orientation") o else null }.quarterTurn)
     }
 
     @Test

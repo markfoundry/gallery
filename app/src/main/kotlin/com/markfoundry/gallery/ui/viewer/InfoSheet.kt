@@ -52,7 +52,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
-import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.MediaFormat
 import com.markfoundry.gallery.domain.PhotoDetails
@@ -108,8 +107,10 @@ internal fun InfoSheet(item: MediaItem, onDismiss: () -> Unit, onOpenMap: (Doubl
                 }
             }
 
+            // MediaStore reports the file's own pixel size; a photo stored sideways is shown (and sized) upright.
+            val turned = details?.quarterTurn == true
             val dims = listOfNotNull(
-                MediaFormat.resolution(item.width, item.height),
+                if (turned) MediaFormat.resolution(item.height, item.width) else MediaFormat.resolution(item.width, item.height),
                 MediaFormat.megapixels(item.width, item.height).takeIf { !item.isVideo },
             )
             val length = item.durationMs.takeIf { item.isVideo && it > 0 }?.let { "Length ${formatDuration(it)}" }
@@ -153,14 +154,6 @@ internal fun InfoSheet(item: MediaItem, onDismiss: () -> Unit, onOpenMap: (Doubl
                         }
                     }
                 }
-            }
-            if (item.dateSource != DateSource.TAKEN && item.dateSource != DateSource.UNKNOWN) {
-                Text(
-                    "This file has no capture date, so the date shown is an estimate.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
             }
         }
     }

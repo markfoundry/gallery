@@ -14,6 +14,8 @@ data class PhotoDetails(
     val flash: String? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,
+    /** True when the file is stored a quarter turn from how it is shown (EXIF orientation 5 to 8). */
+    val quarterTurn: Boolean = false,
 ) {
     val hasCamera: Boolean get() = listOfNotNull(camera, lens, aperture, exposure, iso, focalLength, flash).isNotEmpty()
     val hasLocation: Boolean get() = latitude != null && longitude != null
@@ -37,6 +39,7 @@ data class PhotoDetails(
         const val GPS_LATITUDE_REF = "GPSLatitudeRef"
         const val GPS_LONGITUDE = "GPSLongitude"
         const val GPS_LONGITUDE_REF = "GPSLongitudeRef"
+        const val ORIENTATION = "Orientation"
 
         /** [tag] returns the raw EXIF string for a tag name, or null. */
         fun fromExif(tag: (String) -> String?): PhotoDetails {
@@ -57,12 +60,8 @@ data class PhotoDetails(
                 flash = MediaFormat.flash(tag(FLASH)?.trim()?.toIntOrNull()),
                 latitude = if (located) lat else null,
                 longitude = if (located) lon else null,
+                quarterTurn = tag(ORIENTATION)?.trim()?.toIntOrNull() in 5..8,
             )
         }
-
-        val ALL_TAGS = listOf(
-            MAKE, MODEL, LENS_MODEL, F_NUMBER, APERTURE_VALUE, EXPOSURE_TIME, ISO, FOCAL_LENGTH, FLASH,
-            GPS_LATITUDE, GPS_LATITUDE_REF, GPS_LONGITUDE, GPS_LONGITUDE_REF,
-        )
     }
 }
