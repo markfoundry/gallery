@@ -202,7 +202,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         gate.started(access)
         val rebuild = rebuildAsked.getAndSet(false)
-        val (synced, binRead) = withContext(Dispatchers.IO) {
+        val synced = withContext(Dispatchers.IO) {
             // The saved index first (a cold start): the grid draws it while MediaStore is read.
             if (!rebuild) index.cached(access)?.let(::publish)
             // Progress is for a first build and a rebuild; any other full read happens under a grid that stays.
@@ -218,20 +218,26 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                     if (counted) _status.value = IndexStatus(IndexProgress(read, total), rebuilding = rebuild)
                 }
             }
-            traced("Index.sync") { index.sync(access, listener, rebuild) } to bin.await()
+            val synced = traced("Index.sync") { index.sync(access, listener, rebuild) }
+            val binRead = bin.await()
+            // Published here, not on the main thread: setting a StateFlow compares the old and new lists.
+            if (synced is SyncResult.Done) {
+                val trash = (binRead as? MediaRead.Items)?.items
+                if (trash != null) _trashed.value = trash
+                // Without the trash read, the live list shows but is not confirmed: People would take trashed photos
+                // for gone.
+                publish(synced.snapshot, confirm = trash != null)
+                if (trash == null) return@withContext null
+            }
+            synced
         }
         if (synced !is SyncResult.Done) {
             // A failed read (the media provider restarting) keeps the lists on screen instead of blanking the grid,
             // and the next resume reads again.
-            _status.value = idleStatus(failed = true)
+            _status.value = idleStatus(failed = synced != null)
             return null
         }
         _status.value = idleStatus(failed = false)
-        val bin = (binRead as? MediaRead.Items)?.items
-        if (bin != null) _trashed.value = bin
-        // Without the trash read, the live list shows but is not confirmed: People would take trashed photos for gone.
-        publish(synced.snapshot, confirm = bin != null)
-        if (bin == null) return null
         // The viewer may be showing something that just disappeared (deleted elsewhere).
         _viewer.value?.let { s ->
             val ids = _byId.value
