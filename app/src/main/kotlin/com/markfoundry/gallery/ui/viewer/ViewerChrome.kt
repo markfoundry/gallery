@@ -1,6 +1,14 @@
 package com.markfoundry.gallery.ui.viewer
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -105,6 +113,9 @@ internal val VIEWER_TOP_BAR_HEIGHT = 64.dp
 internal fun topScrim(colors: ViewerColors) = Brush.verticalGradient(listOf(colors.scrim.copy(alpha = 0.58f), colors.scrim.copy(alpha = 0f)))
 internal fun bottomScrim(colors: ViewerColors) = Brush.verticalGradient(listOf(colors.scrim.copy(alpha = 0f), colors.scrim.copy(alpha = 0.6f)))
 
+@Immutable
+private data class TitleLines(val title: String, val subtitle: String, val page: Int, val itemId: Long)
+
 /** A menu entry of the top bar's More menu. Disabled entries are shown, named, for actions that come in a later step. */
 @Immutable
 internal data class MenuEntry(val label: String, val icon: ImageVector, val enabled: Boolean = true, val onClick: () -> Unit)
@@ -118,6 +129,9 @@ internal data class MenuEntry(val label: String, val icon: ImageVector, val enab
 internal fun ViewerTopBar(
     title: String,
     subtitle: String,
+    /** The page shown; when it changes the title rolls in from the side the user paged towards. */
+    page: Int,
+    itemId: Long,
     colors: ViewerColors,
     favorite: Boolean?,
     menu: List<MenuEntry>,
@@ -134,16 +148,35 @@ internal fun ViewerTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack), colors.content)
-        Column(Modifier.weight(1f).padding(start = Spacing.xs).semantics(mergeDescendants = true) { heading() }) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.content,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitle.isNotEmpty()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.contentVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val motion = LocalMotion.current
+        AnimatedContent(
+            targetState = TitleLines(title, subtitle, page, itemId),
+            contentKey = { it.itemId },
+            transitionSpec = {
+                val dir = ViewerMotion.rollDirection(initialState.page, targetState.page)
+                if (motion.reduced || dir == 0) {
+                    fadeIn(motion.effects()) togetherWith fadeOut(motion.effects())
+                } else {
+                    // Design 7.8 counters: slide half a line and fade.
+                    (slideInVertically(motion.effects()) { dir * it / 2 } + fadeIn(motion.effects())) togetherWith
+                        (slideOutVertically(motion.effects()) { -dir * it / 2 } + fadeOut(motion.effectsFast()))
+                }.using(SizeTransform(clip = false))
+            },
+            contentAlignment = Alignment.CenterStart,
+            label = "viewerTitle",
+            modifier = Modifier.weight(1f).padding(start = Spacing.xs).semantics(mergeDescendants = true) { heading() },
+        ) { lines ->
+            Column {
+                Text(
+                    lines.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.content,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (lines.subtitle.isNotEmpty()) {
+                    Text(lines.subtitle, style = MaterialTheme.typography.bodySmall, color = colors.contentVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         if (favorite != null) FavoriteButton(favorite, colors, onFavorite)
@@ -156,6 +189,7 @@ internal fun ViewerTopBar(
 private fun FavoriteButton(favorite: Boolean, colors: ViewerColors, onToggle: () -> Unit) {
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
+    val tint by animateColorAsState(if (favorite) colors.heart else colors.content, motion.effects(), label = "heartTint")
     val scale = remember { Animatable(1f) }
     var seen by remember { mutableStateOf(favorite) }
     LaunchedEffect(favorite) {
@@ -174,7 +208,7 @@ private fun FavoriteButton(favorite: Boolean, colors: ViewerColors, onToggle: ()
                 onToggle()
             },
         ),
-        tint = if (favorite) colors.heart else colors.content,
+        tint = tint,
         modifier = Modifier.graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value

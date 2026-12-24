@@ -10,9 +10,14 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -89,6 +94,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -455,7 +462,7 @@ private fun ViewerContent(
                             } else {
                                 bridge.cancel()
                                 scope.launch {
-                                    animate(Offset.VectorConverter, dragOffset.value, Offset.Zero, animationSpec = spring(0.75f, 400f)) { v, _ -> dragOffset.value = v }
+                                    animate(Offset.VectorConverter, dragOffset.value, Offset.Zero, animationSpec = motion.spatial(Offset.VisibilityThreshold)) { v, _ -> dragOffset.value = v }
                                 }
                             }
                         },
@@ -486,7 +493,7 @@ private fun ViewerContent(
                     pose = pose,
                     dismissing = index == page,
                     tileCorner = tileCorner,
-                    shared = index == pager.settledPage,
+                    shared = index == pager.settledPage && !bridge.dragging,
                     onTap = toggleChrome,
                     onOpenWith = { if (!ViewerIntents.openWith(context, item)) say("No app on this phone can open this") },
                     modifier = pageModifier,
@@ -506,7 +513,7 @@ private fun ViewerContent(
                     pose = pose,
                     dismissing = index == page,
                     tileCorner = tileCorner,
-                    shared = index == pager.settledPage,
+                    shared = index == pager.settledPage && !bridge.dragging,
                     onTap = toggleChrome,
                     onPrevious = { scope.launch { pager.animateScrollToPage((page - 1).coerceAtLeast(0)) } },
                     onNext = { scope.launch { pager.animateScrollToPage((page + 1).coerceAtMost(items.lastIndex)) } },
@@ -528,11 +535,12 @@ private fun ViewerContent(
             }
         }
 
-        // Top chrome on its scrim (5.7): fades with taps (150 ms) and with the dismiss drag (gone after 48 dp).
+        // Top chrome on its scrim (5.7): fades and eases down a little with taps, and fades with the dismiss drag
+        // (gone after 48 dp). Reduced motion keeps the fade only (the slide snaps).
         AnimatedVisibility(
             visible = chromeShown,
-            enter = fadeIn(motion.effects()),
-            exit = fadeOut(motion.effects()),
+            enter = fadeIn(motion.effects()) + slideInVertically(motion.spatial(IntOffset.VisibilityThreshold)) { -it / CHROME_SLIDE_PARTS },
+            exit = fadeOut(motion.effects()) + slideOutVertically(motion.spatialFast(IntOffset.VisibilityThreshold)) { -it / CHROME_SLIDE_PARTS },
             modifier = Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = chromeAlpha() },
         ) {
             Box(Modifier.fillMaxWidth()) {
@@ -542,6 +550,8 @@ private fun ViewerContent(
                     ViewerTopBar(
                         title = ViewerText.titleDate(current.takenMs, current.dateSource, zone, locale, System.currentTimeMillis()),
                         subtitle = ViewerText.titleTime(current.takenMs, current.dateSource, zone, locale, is24h),
+                        page = page,
+                        itemId = current.id,
                         colors = colors,
                         favorite = if (trashItem) null else current.favorite,
                         menu = moreMenu(
@@ -569,7 +579,12 @@ private fun ViewerContent(
                         onFavorite = { actions.setFavorite(listOf(current), !current.favorite) },
                     )
                     ChipRow {
-                        if (motionPhotos.isMotion(current.id)) {
+                        // The chip pops in once the file is known to be a Motion Photo (the probe is async).
+                        AnimatedVisibility(
+                            visible = motionPhotos.isMotion(current.id),
+                            enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = CHIP_POP_SCALE),
+                            exit = fadeOut(motion.effectsFast()),
+                        ) {
                             val playing = motionPhotos.playingId == current.id
                             val progress = if (playing && video.durationMs > 0) video.positionMs.toFloat() / video.durationMs else 0f
                             MotionChip(playing, progress, onPlay = {
@@ -597,7 +612,11 @@ private fun ViewerContent(
                     .background(bottomScrim(colors)),
                 verticalArrangement = Arrangement.Bottom,
             ) {
-                if (current.isVideo && video.loadedId == current.id && !video.failed) VideoControls(video, colors)
+                AnimatedVisibility(
+                    visible = current.isVideo && video.loadedId == current.id && !video.failed,
+                    enter = fadeIn(motion.effects()) + expandVertically(motion.spatial(IntSize.VisibilityThreshold), Alignment.Top),
+                    exit = fadeOut(motion.effectsFast()) + shrinkVertically(motion.spatialFast(IntSize.VisibilityThreshold), Alignment.Top),
+                ) { VideoControls(video, colors) }
                 // Room for the toolbar in the shell's bottom slot.
                 Spacer(Modifier.height(inset + Spacing.barHeight + Spacing.barBottom + Spacing.xs))
             }
@@ -860,3 +879,6 @@ private const val VIEWER_TOOLBAR_KEY = "viewer"
 private const val SNACK_WITH_ACTION_MS = 6_000L
 private const val TRASH_SETTLE_MS = 1_500L
 private const val CLOSE_FALLBACK_MS = 800L
+/** The top chrome eases in from a quarter of its height above. */
+private const val CHROME_SLIDE_PARTS = 4
+private const val CHIP_POP_SCALE = 0.9f
