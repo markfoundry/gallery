@@ -1,0 +1,98 @@
+package com.markfoundry.gallery.ui.components
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.Spacing
+
+/** NEUTRAL for "nothing here", ERROR for "this failed", WORKING for "the phone is busy for you" (its well breathes). */
+enum class EmptyTone { NEUTRAL, ERROR, WORKING }
+
+internal fun EmptyTone.well(): WellTone = when (this) {
+    EmptyTone.NEUTRAL -> WellTone.SECONDARY
+    EmptyTone.ERROR -> WellTone.ERROR
+    EmptyTone.WORKING -> WellTone.TERTIARY
+}
+
+/**
+ * The one empty, error and "working" state (design 5.46): a 112 dp icon well, a title, an optional sentence (at most
+ * 280 dp wide) and an optional text button, centred in the space it is given. It scrolls when the text is very large.
+ */
+@Composable
+fun EmptyState(
+    icon: ImageVector,
+    title: String,
+    modifier: Modifier = Modifier,
+    body: String? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    tone: EmptyTone = EmptyTone.NEUTRAL,
+) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Spacing.l, vertical = Spacing.xl),
+        ) {
+            val breathing = tone == EmptyTone.WORKING && !LocalMotion.current.reduced
+            IconWell(icon, size = WellSize.LARGE, tone = tone.well(), modifier = if (breathing) Modifier.breathing() else Modifier)
+            Text(
+                title,
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = Spacing.l).semantics { heading() },
+            )
+            if (body != null) {
+                Text(
+                    body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = Spacing.s).widthIn(max = 280.dp),
+                )
+            }
+            if (actionLabel != null && onAction != null) {
+                TextButton(onClick = onAction, modifier = Modifier.padding(top = Spacing.sm)) { Text(actionLabel) }
+            }
+        }
+    }
+}
+
+/** Scale 1 to 1.03 and back over 2 s, for the WORKING tone. */
+@Composable
+private fun Modifier.breathing(): Modifier {
+    val scale by rememberInfiniteTransition(label = "breathing").animateFloat(
+        initialValue = 1f,
+        targetValue = 1.03f,
+        animationSpec = infiniteRepeatable(tween(1000), RepeatMode.Reverse),
+        label = "well",
+    )
+    return graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
