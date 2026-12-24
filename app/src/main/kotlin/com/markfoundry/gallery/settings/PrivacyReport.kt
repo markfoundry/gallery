@@ -93,12 +93,38 @@ object PrivacyReport {
         Kind.BACKGROUND, Kind.LIBRARY, Kind.OTHER -> null
     }
 
+    /** The app's own storage folders: `filesDir`, `noBackupFilesDir`, the SQLite `databases` folder and `cacheDir`. */
+    enum class Folder { FILES, NO_BACKUP, DATABASES, CACHE }
+
+    /** The rows of "On this phone only" (design 5.44). */
+    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY }
+
+    /** One file or folder the app keeps: [path] under [folder] (a trailing `*` is a name made at run time). */
+    data class Stored(val group: StoreGroup, val folder: Folder, val path: String, val what: String)
+
     /**
-     * Things the design lists that this version does not ask for. Shown as plain text, never as permissions, so the
-     * page cannot claim what the manifest does not have. Each disappears when its permission is requested.
+     * Everything the app writes in its own storage, none of it backed up by Android (the backup rules exclude every
+     * domain). `StoredDataTest` reads the source for every file the app makes and fails when one is not here.
      */
-    fun notYet(requested: List<String>): List<String> = buildList {
-        if (P + "POST_NOTIFICATIONS" !in requested) add("Notifications: added when People's Scan now ships, only for a scan you start.")
-        if (requested.none { it.startsWith(P + "FOREGROUND_SERVICE") }) add("Work in the background: added with Scan now, to finish a scan you start.")
-    }
+    val stored: List<Stored> = listOf(
+        Stored(StoreGroup.PEOPLE, Folder.NO_BACKUP, "people", "Face vectors and names (encrypted), face boxes, and the People switch"),
+        Stored(StoreGroup.VAULT, Folder.NO_BACKUP, "vault", "Encrypted photos and videos, their encrypted list and the locked keys"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "library-index.db", "A copy of Android's photo list for a fast start: names, folders, sizes, dates"),
+        Stored(StoreGroup.INDEXES, Folder.DATABASES, "cleanup_index.db", "Fingerprints of photos, to find duplicates, similar shots and blur"),
+        Stored(StoreGroup.INDEXES, Folder.FILES, "places/locations.bin", "Where photos were taken, read from the photos, for Trips"),
+        Stored(StoreGroup.INDEXES, Folder.DATABASES, "androidx.work.workdb", "Android's list of background work, for a scan you start"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "settings.json", "Settings"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "album_prefs.json", "Pinned, hidden and sorted albums"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "virtual_albums.json", "Albums you make and the photos in them"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "date_overrides.json", "Dates you set in Photos (the files are not changed)"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "recent_searches.json", "Recent searches"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "search_prefs.json", "Notes you closed in Search"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "memories.json", "Memories you hid and their covers"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "onboarding.json", "Whether photo access was refused before"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "share", "Copies made to share without location; the next such share removes any over a day old"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "motion", "Motion Photo clips while they play, only the latest few"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "edit-save-*", "An edited copy while it is saved"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "copy-*", "A photo or clip while it is copied into a folder"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "rotate-*", "A photo while its rotation is checked"),
+    )
 }

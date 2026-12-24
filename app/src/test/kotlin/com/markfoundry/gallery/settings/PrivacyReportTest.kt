@@ -8,8 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrivacyReportTest {
-    /** What the merged manifest requested before People's "Scan now" shipped. */
-    private val beforeScanNow = listOf(
+    /** The library, location and media-management permissions. */
+    private val library = listOf(
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.READ_MEDIA_VIDEO",
         "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
@@ -20,7 +20,8 @@ class PrivacyReportTest {
     )
 
     /** Exactly what the merged debug manifest requests today (aapt2 dump permissions). */
-    private val merged = beforeScanNow + listOf(
+    private val merged = library + listOf(
+        "android.permission.USE_BIOMETRIC",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
         "android.permission.POST_NOTIFICATIONS",
@@ -48,10 +49,24 @@ class PrivacyReportTest {
     }
 
     @Test
+    fun thePageNamesEveryPermissionOfTheMergedReleaseManifest() {
+        // What ships: the release manifest after every library is merged in (the build makes it before unit tests run,
+        // for its own permission check). Each permission is a named row; only androidx's internal one is under Other.
+        val manifest = File("build/intermediates/merged_manifest/release").walkTopDown().firstOrNull { it.name == "AndroidManifest.xml" }
+        assertTrue("the release merged manifest is built before unit tests (checkReleaseMergedManifest)", manifest != null)
+        val requested = Regex("""<uses-permission(?:-sdk-23)?[^>]*android:name="([^"]+)"""").findAll(manifest!!.readText()).map { it.groupValues[1] }.toList()
+        val rows = PrivacyReport.rows(requested)
+        assertEquals(requested.toSet(), rows.flatMap { it.permissions }.toSet())
+        assertTrue(rows.toString(), rows.none { it.kind == PrivacyReport.Kind.OTHER })
+        assertTrue(rows.filter { it.other }.all { it.title == "Internal messages" })
+        assertTrue(PrivacyReport.offline(requested))
+    }
+
+    @Test
     fun photoPermissionsShareOneRowAndLibraryOnesGoUnderOther() {
         val rows = PrivacyReport.rows(merged)
         assertEquals(
-            listOf("Photos and videos", "Photo locations", "Media management", "Notifications", "Work in the background", "Internal messages"),
+            listOf("Photos and videos", "Photo locations", "Media management", "Fingerprint or face", "Notifications", "Work in the background", "Internal messages"),
             rows.map { it.title },
         )
         assertEquals(4, rows.first().permissions.size)
@@ -94,13 +109,9 @@ class PrivacyReportTest {
     }
 
     @Test
-    fun scanNowPermissionsAreDescribedNotClaimed() {
-        val notYet = PrivacyReport.notYet(beforeScanNow)
-        assertEquals(2, notYet.size)
-        assertTrue(notYet.all { it.contains("Scan now") })
-        // Now that they are requested they are real rows and the notes are gone.
-        assertTrue(PrivacyReport.notYet(merged).isEmpty())
+    fun scanNowAndTheVaultAreRealRows() {
         val rows = PrivacyReport.rows(merged)
+        assertEquals("To open the Vault", rows.single { it.kind == PrivacyReport.Kind.BIOMETRIC }.why)
         assertEquals("Only for a scan you start", rows.single { it.kind == PrivacyReport.Kind.NOTIFICATIONS }.why)
         // The foreground service, its type and the wake lock WorkManager holds are one row with one reason.
         val background = rows.single { it.kind == PrivacyReport.Kind.BACKGROUND }

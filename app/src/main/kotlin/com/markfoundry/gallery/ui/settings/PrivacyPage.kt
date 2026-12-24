@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiOff
@@ -41,7 +43,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.markfoundry.gallery.data.Access
-import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.ml.PeoplePrefs
 import com.markfoundry.gallery.settings.PrivacyReport
@@ -135,14 +136,6 @@ fun PermissionRows(ctx: PageContext, flash: Boolean) {
             GroupLabel("Other")
             other.forEachIndexed { i, row -> PermissionRow(row, facts, segmentShape(i, other.size), false, ctx) }
         }
-        for (line in PrivacyReport.notYet(requested)) {
-            Text(
-                line,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = Spacing.xs, top = Spacing.xs),
-            )
-        }
     }
 }
 
@@ -178,62 +171,90 @@ private fun PermissionRow(row: PrivacyReport.Row, facts: PrivacyReport.Facts, sh
     }
 }
 
-/** What the app keeps on this phone, and how big it is. Read from the files, off the main thread. */
-data class OnDevice(val faceBytes: Long, val peopleOn: Boolean, val vaultBytes: Long, val vaultSetUp: Boolean, val appBytes: Long)
+/** What the app keeps on this phone ([PrivacyReport.stored]), how big each group is, and People's and the Vault's state. */
+data class OnDevice(val bytes: Map<PrivacyReport.StoreGroup, Long>, val peopleOn: Boolean, val vaultSetUp: Boolean)
 
 /**
- * Sizes from the folders People and the Vault use (`noBackupFilesDir/people`, `noBackupFilesDir/vault`), read
- * without opening either: opening them has side effects. People's switch is its own consent file.
+ * Sizes of everything in [PrivacyReport.stored], read without opening any store: opening People or the Vault has side
+ * effects. People's switch is its own consent file, which is not counted as face data.
  */
 fun readOnDevice(context: Context): OnDevice {
     fun size(f: File): Long = if (f.exists()) f.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L
+    fun root(folder: PrivacyReport.Folder): File = when (folder) {
+        PrivacyReport.Folder.FILES -> context.filesDir
+        PrivacyReport.Folder.NO_BACKUP -> context.noBackupFilesDir
+        PrivacyReport.Folder.DATABASES -> context.getDatabasePath("x").parentFile ?: context.filesDir
+        PrivacyReport.Folder.CACHE -> context.cacheDir
+    }
+    fun bytes(s: PrivacyReport.Stored): Long {
+        val dir = root(s.folder)
+        if (!s.path.endsWith("*")) {
+            // A SQLite file has its journal and write-ahead log next to it.
+            val main = File(dir, s.path)
+            return size(main) + listOf("-journal", "-wal", "-shm").sumOf { size(File(dir, s.path + it)) }
+        }
+        val prefix = s.path.removeSuffix("*")
+        return dir.listFiles().orEmpty().filter { it.name.startsWith(prefix) }.sumOf(::size)
+    }
     val people = File(context.noBackupFilesDir, "people")
     val prefsFile = File(people, "people.json")
-    val vault = File(context.noBackupFilesDir, "vault")
-    // albums3: virtual_albums.json holds the albums the user makes (ids and names of photos, nothing else).
-    // dates4: date_overrides.json holds the dates set in Photos (ids, names, folders and sizes of photos, and the dates).
-    val app = listOf("settings.json", "album_prefs.json", "virtual_albums.json", "recent_searches.json", DateOverrideStore.FILE_NAME)
-        .map { File(context.filesDir, it) }
+    val totals = PrivacyReport.stored.groupBy { it.group }.mapValues { (_, list) -> list.sumOf(::bytes) }.toMutableMap()
+    totals[PrivacyReport.StoreGroup.PEOPLE] = (totals[PrivacyReport.StoreGroup.PEOPLE] ?: 0L) - (if (prefsFile.isFile) prefsFile.length() else 0L)
     return OnDevice(
-        faceBytes = size(people) - (if (prefsFile.isFile) prefsFile.length() else 0L),
+        bytes = totals,
         peopleOn = PeoplePrefs.fromJson(prefsFile.takeIf { it.isFile }?.readText()).enabled,
-        vaultBytes = size(vault),
-        vaultSetUp = File(vault, "keys.json").isFile,
-        appBytes = app.sumOf { if (it.isFile) it.length() else 0L },
+        vaultSetUp = File(context.noBackupFilesDir, "vault/keys.json").isFile,
     )
 }
 
-/** "On this phone only" (design 5.44): face data, the Vault, the app's own files, and that Android backs none up. */
+/** What a group of [PrivacyReport.stored] holds, for its row: "Settings, pinned and hidden albums, ..." */
+internal fun storedSummary(group: PrivacyReport.StoreGroup): String =
+    PrivacyReport.stored.filter { it.group == group }.joinToString(". ") { it.what }
+
+/**
+ * "On this phone only" (design 5.44): face data, the Vault, the indexes, your choices and temporary copies, every one
+ * from [PrivacyReport.stored], and that Android backs none of it up.
+ */
 @Composable
 fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
     val context = LocalContext.current
     val data by produceState<OnDevice?>(null, ctx.settings) { value = withContext(Dispatchers.IO) { readOnDevice(context) } }
     val d = data
-    fun size(bytes: Long) = Formatter.formatShortFileSize(context, bytes)
+    fun size(group: PrivacyReport.StoreGroup): String = d?.let { Formatter.formatShortFileSize(context, it.bytes[group] ?: 0L) } ?: "..."
     val open = ctx.actions.openRoute
+    val rows = 5
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
+        val faceBytes = d?.bytes?.get(PrivacyReport.StoreGroup.PEOPLE) ?: 0L
         val face = when {
             d == null -> "..."
-            d.faceBytes > 0 -> size(d.faceBytes)
+            faceBytes > 0 -> size(PrivacyReport.StoreGroup.PEOPLE)
             else -> "None"
         }
         // People's claim is exact (review 25 Dec, P1 11): only face vectors and names are encrypted.
         val faceWhy = if (d?.peopleOn == true) PeopleText.PRIVACY_AT_REST else "People is off. No face data is made"
         val vault = when {
             d == null -> "..."
-            d.vaultSetUp -> size(d.vaultBytes)
+            d.vaultSetUp -> size(PrivacyReport.StoreGroup.VAULT)
             else -> "Not set up"
         }
         if (open != null) {
-            NavRow("People face data", faceWhy, segmentShape(0, 3), onClick = { open("people") }, icon = Icons.Outlined.Face, trailingText = face, highlight = flash)
-            NavRow("Vault", "Encrypted, in the app's own storage", segmentShape(1, 3), onClick = { open("vault") }, icon = Icons.Outlined.Lock, trailingText = vault)
+            NavRow("People face data", faceWhy, segmentShape(0, rows), onClick = { open("people") }, icon = Icons.Outlined.Face, trailingText = face, highlight = flash)
+            NavRow("Vault", "Encrypted, in the app's own storage", segmentShape(1, rows), onClick = { open("vault") }, icon = Icons.Outlined.Lock, trailingText = vault)
         } else {
-            InfoRow("People face data", faceWhy, face, Icons.Outlined.Face, segmentShape(0, 3), flash)
-            InfoRow("Vault", "Encrypted, in the app's own storage", vault, Icons.Outlined.Lock, segmentShape(1, 3), false)
+            InfoRow("People face data", faceWhy, face, Icons.Outlined.Face, segmentShape(0, rows), flash)
+            InfoRow("Vault", "Encrypted, in the app's own storage", vault, Icons.Outlined.Lock, segmentShape(1, rows), false)
         }
         InfoRow(
-            "Settings and album choices", "Settings, pinned and hidden albums, recent searches",
-            d?.let { size(it.appBytes) } ?: "...", Icons.Outlined.Tune, segmentShape(2, 3), false,
+            "Library index", storedSummary(PrivacyReport.StoreGroup.INDEXES),
+            size(PrivacyReport.StoreGroup.INDEXES), Icons.Outlined.Storage, segmentShape(2, rows), false,
+        )
+        InfoRow(
+            "Settings and your choices", storedSummary(PrivacyReport.StoreGroup.CHOICES),
+            size(PrivacyReport.StoreGroup.CHOICES), Icons.Outlined.Tune, segmentShape(3, rows), false,
+        )
+        InfoRow(
+            "Temporary copies", storedSummary(PrivacyReport.StoreGroup.TEMPORARY),
+            size(PrivacyReport.StoreGroup.TEMPORARY), Icons.Outlined.ContentCopy, segmentShape(4, rows), false,
         )
         Text(
             "Not backed up by Android. Uninstalling Photos removes all of it.",

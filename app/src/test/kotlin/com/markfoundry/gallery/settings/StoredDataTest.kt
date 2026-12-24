@@ -1,0 +1,89 @@
+package com.markfoundry.gallery.settings
+
+import com.markfoundry.gallery.settings.PrivacyReport.Folder
+import com.markfoundry.gallery.settings.PrivacyReport.StoreGroup
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Design 5.44: "On this phone only" must name everything the app keeps. This reads the app's source for every file
+ * or folder it makes in its own storage (`File(<context>.filesDir | noBackupFilesDir | cacheDir, name)` and
+ * `SQLiteOpenHelper(context, name, ...)`, with `const val` names resolved) and fails when one is not in
+ * [PrivacyReport.stored], so a new store cannot be added without the Privacy page saying so.
+ */
+class StoredDataTest {
+    private val main = File("src/main/kotlin/com/markfoundry/gallery")
+    private val inRoot = Regex("""File\(\s*[\w.()]*?\b(filesDir|noBackupFilesDir|cacheDir)\s*,\s*([^)]+?)\s*\)""")
+    private val database = Regex("""SQLiteOpenHelper\(\s*[\w.()]+\s*,\s*([A-Za-z_][\w.]*)\s*,""")
+    private val constant = Regex("""const val (\w+)\s*=\s*"([\w.\-/]+)"""")
+
+    private fun sources() = main.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+
+    /** Every (folder, name) the source makes; a name built at run time ("copy-${n}") keeps its fixed start + "*". */
+    private fun made(): Set<Pair<Folder, String>> {
+        val files = sources()
+        val texts = files.associateWith { it.readText() }
+        val constants = texts.mapValues { (_, t) -> constant.findAll(t).associate { it.groupValues[1] to it.groupValues[2] } }
+        val declaredIn = texts.flatMap { (f, t) -> Regex("""(?:class|object) (\w+)""").findAll(t).map { it.groupValues[1] to f } }.toMap()
+
+        /** A literal, or an UPPER_CASE constant (`Owner.NAME` from Owner's file, `NAME` from this file first). */
+        fun names(arg: String, file: File): List<String>? {
+            if (arg.startsWith("\"")) return listOf(arg.trim('"').let { if ('$' in it) it.substringBefore('$') + "*" else it })
+            val name = arg.substringAfterLast('.')
+            if (!name.matches(Regex("[A-Z][A-Z0-9_]*"))) return null // worked out by the caller, for example from this list
+            val owner = arg.substringBeforeLast('.', "").substringAfterLast('.').ifEmpty { null }
+            val home = owner?.let { declaredIn[it] } ?: file
+            return constants[home]?.get(name)?.let(::listOf) ?: constants.values.mapNotNull { it[name] }
+        }
+        val found = HashSet<Pair<Folder, String>>()
+        for ((f, text) in texts) {
+            for (m in inRoot.findAll(text)) {
+                val folder = when (m.groupValues[1]) {
+                    "filesDir" -> Folder.FILES
+                    "noBackupFilesDir" -> Folder.NO_BACKUP
+                    else -> Folder.CACHE
+                }
+                val arg = m.groupValues[2]
+                val resolved = names(arg, f) ?: continue
+                assertTrue("${f.name}: cannot work out the file name $arg", resolved.isNotEmpty())
+                resolved.forEach { found += folder to it }
+            }
+            for (m in database.findAll(text)) {
+                // A helper given a path of its own (file.path) was found above as the File it opens.
+                names(m.groupValues[1], f)?.forEach { found += Folder.DATABASES to it }
+            }
+        }
+        return found
+    }
+
+    @Test
+    fun everyFileTheAppMakesIsOnThePrivacyPage() {
+        val made = made()
+        assertTrue(made.size > 10)
+        val listed = PrivacyReport.stored.map { it.folder to it.path }.toSet()
+        // A file inside a listed folder ("vault/keys.json" in "vault") is that folder's.
+        val missing = made.filterNot { (folder, path) -> listed.any { it.first == folder && (it.second == path || path.startsWith(it.second + "/")) } }
+        assertTrue("add these to PrivacyReport.stored (design 5.44): $missing", missing.isEmpty())
+    }
+
+    @Test
+    fun theListNamesTheStoresTheReviewFoundMissing() {
+        val paths = PrivacyReport.stored.map { it.path }
+        for (p in listOf("library-index.db", "cleanup_index.db", "places/locations.bin", "search_prefs.json", "memories.json", "date_overrides.json", "virtual_albums.json")) {
+            assertTrue(p, p in paths)
+        }
+        // Every entry says what it holds, and each group the page shows has something in it.
+        assertTrue(PrivacyReport.stored.all { it.what.isNotBlank() })
+        assertEquals(StoreGroup.entries.toSet(), PrivacyReport.stored.map { it.group }.toSet())
+        assertEquals(PrivacyReport.stored.size, PrivacyReport.stored.map { it.folder to it.path }.toSet().size)
+    }
+
+    @Test
+    fun theScannerSeesAStore() {
+        val sample = """val f = File(context.applicationContext.filesDir, "new_store.json"); val t = File(app.cacheDir, "tmp-${'$'}{n}")"""
+        val hits = inRoot.findAll(sample).map { it.groupValues[1] to it.groupValues[2] }.toList()
+        assertEquals(listOf("filesDir" to "\"new_store.json\"", "cacheDir" to "\"tmp-${'$'}{n}\""), hits)
+    }
+}
