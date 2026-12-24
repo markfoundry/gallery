@@ -38,7 +38,7 @@ sealed interface Term {
         override val label: String get() = preset.label
     }
 
-    /** One device folder, by album key. */
+    /** One device folder, or one album the user made, by album key. */
     data class Folder(val key: String, val name: String) : Term {
         override val label: String get() = name
     }
@@ -188,7 +188,8 @@ object QueryParser {
 
 /**
  * The library prepared for fast search: lower-cased names and folders and the local date of every item,
- * computed once per library change (off the main thread). Items are kept newest first.
+ * computed once per library change (off the main thread). Items are kept newest first. Albums the user made
+ * ([build]'s `albums`) add their key and name to each of their photos, so the folder filter and typed words find them.
  */
 class SearchIndex private constructor(
     val items: List<MediaItem>,
@@ -198,6 +199,8 @@ class SearchIndex private constructor(
     /** year * 10000 + month * 100 + day in the index's zone, or 0 when the date is unknown. */
     private val ymd: IntArray,
     private val screenshot: BooleanArray,
+    /** Index position to the keys of the user's albums the item is in (only items in one). */
+    private val albumKeys: Map<Int, List<String>> = emptyMap(),
 ) {
     val size: Int get() = items.size
 
@@ -232,16 +235,30 @@ class SearchIndex private constructor(
     internal fun name(i: Int) = names[i]
     internal fun folder(i: Int) = folders[i]
     internal fun key(i: Int) = keys[i]
+    internal fun inAlbum(i: Int, wanted: Set<String>): Boolean = albumKeys[i]?.any { it in wanted } == true
     internal fun ymd(i: Int) = ymd[i]
     internal fun isScreenshot(i: Int) = screenshot[i]
 
     companion object {
-        fun build(items: List<MediaItem>, zone: ZoneId = ZoneId.systemDefault()): SearchIndex {
+        /** [albums]: the user's own albums to search too (virtual ones; folders are found by each item's own path). */
+        fun build(items: List<MediaItem>, zone: ZoneId = ZoneId.systemDefault(), albums: List<Album> = emptyList()): SearchIndex {
             val sorted = items.sortedWith(compareByDescending<MediaItem> { it.takenMs }.thenByDescending { it.id })
             val n = sorted.size
             val names = Array(n) { sorted[it].name.lowercase(Locale.ROOT) }
-            // A separator no one types, so a word cannot match across the folder name and the path.
-            val folders = Array(n) { "${sorted[it].bucket.lowercase(Locale.ROOT)}\u0000${sorted[it].relativePath.lowercase(Locale.ROOT)}" }
+            val memberOf = HashMap<Long, MutableList<Album>>()
+            for (a in albums) if (a.virtual) for (item in a.items) memberOf.getOrPut(item.id) { ArrayList(1) } += a
+            val albumKeys = HashMap<Int, List<String>>()
+            // A separator no one types, so a word cannot match across the folder name and the path (or an album's name).
+            val folders = Array(n) { i ->
+                val base = "${sorted[i].bucket.lowercase(Locale.ROOT)}\u0000${sorted[i].relativePath.lowercase(Locale.ROOT)}"
+                val own = if (memberOf.isEmpty()) null else memberOf[sorted[i].id]
+                if (own == null) {
+                    base
+                } else {
+                    albumKeys[i] = own.map { it.key }
+                    base + own.joinToString("") { "\u0000" + it.name.lowercase(Locale.ROOT) }
+                }
+            }
             val keys = Array(n) { Albums.keyOf(sorted[it]) }
             val ymd = IntArray(n)
             // Neighbours usually share a day: reuse the last conversion while the item stays inside it.
@@ -261,7 +278,7 @@ class SearchIndex private constructor(
                 ymd[i] = dayValue
             }
             val screenshot = BooleanArray(n) { Albums.isScreenshot(sorted[it]) }
-            return SearchIndex(sorted, names, folders, keys, ymd, screenshot)
+            return SearchIndex(sorted, names, folders, keys, ymd, screenshot, albumKeys)
         }
     }
 }
@@ -336,7 +353,7 @@ object Search {
             if (screenshot && !index.isScreenshot(i)) continue
             if (favorite && !item.favorite) continue
             if (minBytes != null && item.sizeBytes <= minBytes) continue
-            if (folders.isNotEmpty() && index.key(i) !in folders) continue
+            if (folders.isNotEmpty() && index.key(i) !in folders && !index.inAlbum(i, folders)) continue
             val d = index.ymd(i)
             if (ranges.isNotEmpty() && ranges.none { it(d) }) continue
             if (dates.isNotEmpty() && !dates.all { it(d) }) continue
@@ -357,8 +374,8 @@ object Search {
     }
 }
 
-/** A folder the suggestion list may offer: its album key, the name shown, and how many items it has. */
-data class FolderRef(val key: String, val name: String, val count: Int)
+/** A folder (or, [virtual], an album the user made) the suggestion list may offer: its key, the name shown, and how many items it has. */
+data class FolderRef(val key: String, val name: String, val count: Int, val virtual: Boolean = false)
 
 /** One row of the typing suggestions (design 5.22). Each says what kind of thing it is. */
 sealed interface Suggestion {
@@ -366,8 +383,8 @@ sealed interface Suggestion {
     val kind: String
     val count: Int
 
-    data class Folder(val key: String, override val label: String, override val count: Int) : Suggestion {
-        override val kind: String get() = "Folder"
+    data class Folder(val key: String, override val label: String, override val count: Int, val virtual: Boolean = false) : Suggestion {
+        override val kind: String get() = if (virtual) "Album" else "Folder"
     }
 
     data class Date(val filter: DateFilter, override val count: Int) : Suggestion {
@@ -406,7 +423,7 @@ object Suggestions {
             .filter { it.count > 0 && it.name.lowercase(Locale.ROOT).contains(q) }
             .sortedWith(compareByDescending<FolderRef> { it.name.lowercase(Locale.ROOT).startsWith(q) }.thenByDescending { it.count })
             .take(MAX_FOLDERS)
-            .forEach { out += Suggestion.Folder(it.key, it.name, it.count) }
+            .forEach { out += Suggestion.Folder(it.key, it.name, it.count, it.virtual) }
         val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
         for (filter in DateQuery.suggest(q, today, index.years().map { it.first })) {
             val n = index.count(DateQuery.matcher(filter, today, locale))

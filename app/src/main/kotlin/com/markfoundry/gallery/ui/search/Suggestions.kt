@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AssistChip
@@ -164,9 +165,10 @@ internal fun StartSections(
                         AssistChip(
                             onClick = { onFolder(f) },
                             label = { Text(f.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingIcon = { Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
+                            // albums3: an album the user made shows the album icon and says so.
+                            leadingIcon = { Icon(if (f.virtual) Icons.Outlined.PhotoAlbum else Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
                             shape = GalleryShape.m,
-                            modifier = Modifier.semantics { contentDescription = "${f.name}, folder, ${SizeFormat.items(f.count)}" },
+                            modifier = Modifier.semantics { contentDescription = "${f.name}, ${if (f.virtual) "album" else "folder"}, ${SizeFormat.items(f.count)}" },
                         )
                     }
                 }
@@ -323,7 +325,7 @@ internal fun SuggestionList(
                 headline = s?.label ?: "Search for “${text.trim()}”",
                 supporting = supporting,
                 icon = when (s) {
-                    is Suggestion.Folder -> Icons.Outlined.Folder
+                    is Suggestion.Folder -> if (s.virtual) Icons.Outlined.PhotoAlbum else Icons.Outlined.Folder
                     is Suggestion.Date -> Icons.Outlined.CalendarMonth
                     is Suggestion.FileName -> Icons.Outlined.Description
                     null -> Icons.Outlined.Search
