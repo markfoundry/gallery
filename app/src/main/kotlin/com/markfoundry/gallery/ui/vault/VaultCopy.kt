@@ -28,7 +28,7 @@ object VaultCopy {
     const val RECOVERY_INTRO = "If you forget your PIN, this code is the only way to open the Vault. Photos cannot reset it for you."
     const val COPIED = "Copied. Paste it somewhere only you can reach."
     /** Under Copy on the recovery code page: what clearing does, and what it cannot reach. */
-    const val CLIPBOARD_NOTE = "Copy keeps the code on the clipboard for 1 minute, then clears it. Your keyboard may keep its own copy."
+    const val CLIPBOARD_NOTE = "Copy puts the code on the clipboard, which is cleared after 1 minute. Your keyboard may keep its own copy."
     const val LAST_FOUR_MISMATCH = "That does not match the end of the code"
     const val BIOMETRIC_CHANGED = "Fingerprints changed on this phone. Enter your PIN to turn fingerprint unlock back on."
     const val DAMAGED_FILE = "This file is damaged or is not a Vault export"
@@ -89,8 +89,13 @@ object VaultCopy {
         is FileImportResult.Stopped -> "Stopped. Added ${r.added} item${s(r.added)}."
     }
 
+    /** A lock can cut a move out short ([MoveOutResult.stopped]): what was not moved stayed in the Vault. */
     fun moveOutMessage(r: MoveOutResult): String =
-        "Moved ${r.moved} item${s(r.moved)} back to your library" + if (r.failed.isNotEmpty()) ". ${r.failed.size} stayed in the Vault." else ""
+        "Moved ${r.moved} item${s(r.moved)} back to your library" + when {
+            r.failed.isNotEmpty() -> ". ${r.failed.size} stayed in the Vault."
+            r.stopped -> ". Stopped: the rest stayed in the Vault."
+            else -> ""
+        }
 
     /** Only one long task runs at a time (moving, exporting, adding from a file). */
     const val BUSY = "Wait for the current task to finish"
@@ -187,7 +192,11 @@ object VaultCopy {
     fun deleted(n: Int) = "Deleted $n item${s(n)} from the Vault"
 
     fun copiedOut(r: MoveOutResult): String =
-        "Saved ${r.moved} cop${if (r.moved == 1) "y" else "ies"} to your library" + if (r.failed.isNotEmpty()) ". ${r.failed.size} could not be saved." else ""
+        "Saved ${r.moved} cop${if (r.moved == 1) "y" else "ies"} to your library" + when {
+            r.failed.isNotEmpty() -> ". ${r.failed.size} could not be saved."
+            r.stopped -> ". Stopped before the rest."
+            else -> ""
+        }
 
     // ---- Import (5.32) ----
 

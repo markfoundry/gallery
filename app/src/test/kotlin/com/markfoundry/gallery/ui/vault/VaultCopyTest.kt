@@ -123,4 +123,11 @@ class VaultCopyTest {
         assertEquals("Saved 2 copies to your library. 1 could not be saved.", VaultCopy.copiedOut(MoveOutResult(2, listOf("x"))))
         assertEquals("PIN, 3 of 6 digits entered", VaultCopy.pinDotsLabel(3, 6))
     }
+
+    @Test
+    fun aMoveOutCutShortByALockSaysTheRestStayed() {
+        assertEquals("Moved 1 item back to your library. Stopped: the rest stayed in the Vault.", VaultCopy.moveOutMessage(MoveOutResult(1, emptyList(), stopped = true)))
+        assertEquals("Saved 0 copies to your library. Stopped before the rest.", VaultCopy.copiedOut(MoveOutResult(0, emptyList(), stopped = true)))
+        assertEquals("Moved 2 items back to your library. 1 stayed in the Vault.", VaultCopy.moveOutMessage(MoveOutResult(2, listOf("x"))))
+    }
 }
