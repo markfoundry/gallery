@@ -89,12 +89,9 @@ object Saver {
                     put(MediaStore.MediaColumns.IS_PENDING, 0)
                     if (item.takenMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, item.takenMs)
                 }
+                // Clearing IS_PENDING makes MediaStore rescan the file, which re-derives DATE_TAKEN from the
+                // EXIF that ExifCarry wrote (a later update would be overwritten by that scan).
                 resolver.update(uri, done, null, null)
-                // Clearing IS_PENDING rescans the file and re-derives DATE_TAKEN from its EXIF; set it once
-                // more so the copy sorts exactly where the original does.
-                if (item.takenMs > 0) {
-                    resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.DATE_TAKEN, item.takenMs) }, null, null)
-                }
             } catch (e: Exception) {
                 try {
                     resolver.delete(uri, null, null)
