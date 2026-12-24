@@ -84,7 +84,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -189,7 +191,7 @@ internal fun PlainUnlock(c: VaultController, s: VaultState.Locked, onClose: () -
     val scope = rememberCoroutineScope()
     val activity = LocalActivity.current
     var pin by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf(TextFieldValue()) }
     var useCode by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var waitMs by remember { mutableLongStateOf(0L) }
@@ -238,12 +240,12 @@ internal fun PlainUnlock(c: VaultController, s: VaultState.Locked, onClose: () -
         } else {
             OutlinedTextField(
                 value = code,
-                onValueChange = { code = RecoveryCode.formatPartial(it) },
+                onValueChange = { v -> RecoveryCode.formatPartial(v.text).let { code = TextFieldValue(it, TextRange(it.length)) } },
                 label = { Text("Recovery code") },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth(),
             )
-            Button(enabled = waitMs == 0L, onClick = { scope.launch { message = VaultCopy.unlockMessage(c.unlockWithRecoveryCode(code)) } }) { Text("Open with recovery code") }
+            Button(enabled = waitMs == 0L, onClick = { scope.launch { message = VaultCopy.unlockMessage(c.unlockWithRecoveryCode(code.text)) } }) { Text("Open with recovery code") }
             TextButton(onClick = { useCode = false; message = null }) { Text("Use PIN") }
         }
         if (waitMs > 0) Text(VaultCopy.waitText(waitMs), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
