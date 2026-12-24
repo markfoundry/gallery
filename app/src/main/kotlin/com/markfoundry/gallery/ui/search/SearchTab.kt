@@ -71,6 +71,7 @@ import com.markfoundry.gallery.ui.components.SelectionBar
 import com.markfoundry.gallery.ui.components.SelectionState
 import com.markfoundry.gallery.ui.components.SettingsButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
+import com.markfoundry.gallery.ui.theme.Spacing
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -182,7 +183,7 @@ fun SearchTab(
                         .windowInsetsPadding(WindowInsets.statusBars)
                         .padding(top = 8.dp, bottom = 8.dp),
                 ) {
-                    Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(start = Spacing.m, end = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
                         SearchField(query, onSearch = ::saveQuery, modifier = Modifier.weight(1f))
                         SettingsButton()
                     }
