@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil3.request.ImageRequest
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.traced
 import com.markfoundry.gallery.domain.Grouping
 import com.markfoundry.gallery.domain.Row
 import com.markfoundry.gallery.domain.SectionText
@@ -171,11 +172,12 @@ fun MediaGrid(
     val switching = placement.live && placement.applied.let { it != null && it != direction }
     val shownDirection = if (switching) placement.applied ?: direction else direction
     val bottomUp = shownDirection == GridDirection.BOTTOM_UP
-    val shown = remember(items, shownDirection) { GridOrder.displayed(items, shownDirection) }
 
     val sortKey = settings.sortKey
     val grouping = ZoomLadder.grouping(settings.grouping, columns, ladder, settings.autoGroupingOnZoom)
-    val sections = remember(shown, sortKey, grouped) { GridRows(shown, Grouping.dateOf(sortKey)?.takeIf { grouped }) }
+    // From GridRowsMemo: the same library list gets the same rows back after the screen was away (docs/PERFORMANCE.md).
+    val sections = remember(items, shownDirection, sortKey, grouped) { GridRowsMemo.of(items, shownDirection, sortKey, grouped, keep = tileSource == null) }
+    val shown = sections.items
     // The coarser groupings a pinch can reach are built in the background, so a regroup mid-pinch costs no frame.
     val prebuild = settings.autoGroupingOnZoom && settings.pinchToZoomColumns
     LaunchedEffect(sections, prebuild, settings.grouping) {
@@ -183,7 +185,7 @@ fun MediaGrid(
             withContext(Dispatchers.Default) { Granularity.entries.filter { it > settings.grouping }.forEach { sections.rows(it) } }
         }
     }
-    val base = sectionRows ?: sections.rows(grouping)
+    val base = sectionRows ?: traced("GridRows.rows") { sections.rows(grouping) }
     // Top content sits at the start edge, so a bottom-up grid has it last, next to the bar.
     val rows = remember(base, topContent != null, bottomUp) { if (topContent != null) RowsWithTop(base, atEnd = bottomUp) else base }
     val sectionText = remember(sections) { SectionText() }
@@ -248,7 +250,7 @@ fun MediaGrid(
         val innerPx = (widthPx - startPx - endPx).coerceAtLeast(1)
         val lead = tokens.sectionLead && sections.dated
         val geometry = remember(rows, columns, innerPx, gapPx, headerPx, topPx, tokens.tileAspect, lead) {
-            GridGeometry.build(rows, columns, innerPx, gapPx, headerPx, topPx, tokens.tileAspect, lead)
+            traced("GridGeometry.build") { GridGeometry.build(rows, columns, innerPx, gapPx, headerPx, topPx, tokens.tileAspect, lead) }
         }
         val padTop = contentPadding.calculateTopPadding()
         val padBottom = contentPadding.calculateBottomPadding()
@@ -646,7 +648,7 @@ private fun Modifier.bleed(startPx: Int, endPx: Int): Modifier = if (startPx == 
  * grouping is the plain list of tiles.
  */
 @Stable
-internal class GridRows(private val items: List<MediaItem>, private val date: ((MediaItem) -> Long)?) {
+internal class GridRows(val items: List<MediaItem>, private val date: ((MediaItem) -> Long)?) {
     private val built = ConcurrentHashMap<Granularity, List<Row>>(4)
     private val plain: List<Row> by lazy { items.map { Row.Tile(it) } }
 

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.library
 
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -61,8 +62,6 @@ import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaItem
-import com.markfoundry.gallery.domain.Albums
-import com.markfoundry.gallery.domain.Sorting
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.ui.Route
@@ -116,10 +115,8 @@ fun PhotosTab(
     val all by vm.items.collectAsStateWithLifecycle()
     val access by vm.access.collectAsStateWithLifecycle()
     val syncing by vm.syncing.collectAsStateWithLifecycle()
-    val shown = remember(all, settings.hideScreenshots, settings.sortKey, settings.sortDescending) {
-        val base = all.orEmpty().let { list -> if (settings.hideScreenshots) list.filterNot(Albums::isScreenshot) else list }
-        Sorting.apply(base, settings.sortKey, settings.sortDescending)
-    }
+    // Sorted and grouped off the main thread, and kept while the tab is away (Timeline.kt, docs/PERFORMANCE.md).
+    val shown = rememberTimeline(all.orEmpty(), settings)
     val selection = rememberSelectionState()
     val grid = rememberLazyGridState()
     val snackbar = remember { SnackbarHostState() }
@@ -193,6 +190,9 @@ fun PhotosTab(
         shown.isEmpty() -> Content.EMPTY
         else -> Content.GRID
     }
+    // Cold start ends at the first frame with the grid (or the empty state): `Fully drawn` in logcat, and what a
+    // startup benchmark reads as time to full display (docs/PERFORMANCE.md).
+    ReportDrawnWhen { content != Content.LOADING }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
