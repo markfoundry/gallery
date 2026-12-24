@@ -89,11 +89,19 @@ object CropMath {
         return GeometryMath.atLeastPixels(raw, uw, uh, MIN_CROP_PX)
     }
 
-    /** True when every frame corner shows picture (and the frame is on the [w] x [h] canvas). */
+    /**
+     * True when every frame corner shows picture, the frame is on the [w] x [h] canvas, and the crop it stands for fits
+     * the photo unturned too (the edit stores the crop in the upright frame, which would otherwise trim a long thin crop
+     * near an edge at a steep straighten).
+     */
     fun covered(p: CropPose, uw: Int, uh: Int, w: Double, h: Double): Boolean {
         val f = p.frame
         if (f.l < -SLACK_PX || f.t < -SLACK_PX || f.r > w + SLACK_PX || f.b > h + SLACK_PX) return false
         val su = SLACK_PX / p.k
+        val (cx, cy) = p.toUpright(f.cx, f.cy)
+        val hw = f.width / p.k / 2
+        val hh = f.height / p.k / 2
+        if (cx - hw < -su || cy - hh < -su || cx + hw > uw + su || cy + hh > uh + su) return false
         return f.corners().all { (x, y) ->
             val (ux, uy) = p.toUpright(x, y)
             ux >= -su && uy >= -su && ux <= uw + su && uy <= uh + su

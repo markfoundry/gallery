@@ -113,15 +113,20 @@ internal fun CropCanvas(
     val pose = gesture ?: rest?.let { r -> from?.takeIf { settle.isRunning }?.lerp(r, settle.value.toDouble()) ?: r }
     val latest by rememberUpdatedState(pose)
     val latestRest by rememberUpdatedState(rest)
+    // The gesture handler outlives recompositions: read the edit and the render through these.
+    val latestGeometry by rememberUpdatedState(g)
+    val latestUpright by rememberUpdatedState(upright)
+    val latestState by rememberUpdatedState(state)
     val ratio = CropMath.lockedRatio(g.aspect, uw, uh)
     val minFrame = with(density) { EditorMetrics.minFrame.toPx() }.toDouble()
     val touch = with(density) { EditorMetrics.handleTouch.toPx() / 2 }.toDouble()
 
     fun commit(p: CropPose) {
+        val now = latestGeometry
         val crop = CropMath.cropOf(p, uw, uh)
         from = p
         gesture = null
-        if (crop != g.crop) onPush(EditOp.Crop(crop, g.aspect))
+        if (crop != now.crop) onPush(EditOp.Crop(crop, now.aspect))
         scope.launch {
             settle.snapTo(0f)
             settle.animateTo(1f, tokens.spatial())
@@ -132,25 +137,33 @@ internal fun CropCanvas(
     val turn = remember { Animatable(0f) }
     val mirror = remember { Animatable(1f) }
     val zoom = remember { Animatable(1f) }
-    var snapshot by remember { mutableStateOf<Pair<ImageBitmap, CropPose>?>(null) }
-    var drawn by remember { mutableStateOf<Pair<ImageBitmap, CropPose>?>(null) }
+    var snapshot by remember { mutableStateOf<Shown?>(null) }
+    var drawn by remember { mutableStateOf<Shown?>(null) }
     LaunchedEffect(g.quarterTurns, g.flipH) {
-        val move = motion.expected ?: return@LaunchedEffect
+        val move = motion.expected
         motion.expected = null
-        val last = drawn ?: return@LaunchedEffect
-        val next = latestRest ?: return@LaunchedEffect
+        val last = drawn
+        val next = latestRest
+        if (move == null || last == null || next == null) {
+            // Undo, reset, or a restart mid-turn: snap, never leave the canvas turned.
+            snapshot = null
+            turn.snapTo(0f)
+            mirror.snapTo(1f)
+            zoom.snapTo(1f)
+            return@LaunchedEffect
+        }
         snapshot = last
         val spec = tokens.tweenOrFade<Float>(ROTATE_MS)
         when (move) {
             CropMove.TURN_LEFT -> {
-                val target = (next.frame.width / last.second.frame.height).toFloat()
+                val target = (next.frame.width / last.pose.frame.height).toFloat()
                 launch { zoom.animateTo(target, spec) }
                 turn.animateTo(-QUARTER, spec)
             }
             CropMove.FLIP -> mirror.animateTo(-1f, spec)
         }
         // Hold the old picture until the new one is rendered, so nothing flashes.
-        snapshotFlow { upright?.state }.first { it == PreviewRender.uprightState(state) }
+        snapshotFlow { latestUpright?.state to PreviewRender.uprightState(latestState) }.first { (shown, wanted) -> shown == wanted }
         snapshot = null
         turn.snapTo(0f)
         mirror.snapTo(1f)
@@ -214,16 +227,18 @@ internal fun CropCanvas(
                 }
             },
     ) {
-        val shownPair = snapshot ?: upright?.image?.let { img -> pose?.let { img to it } }
-        if (shownPair != null) {
-            val (img, p) = shownPair
-            drawPicture(img, p, uw)
-            drawFrame(p.frame, grid)
+        val shown = snapshot ?: upright?.image?.let { img -> pose?.let { Shown(img, it, uw) } }
+        if (shown != null) {
+            drawPicture(shown.image, shown.pose, shown.uw)
+            drawFrame(shown.pose.frame, grid)
         }
     }
     val img = upright?.image
-    SideEffect { if (snapshot == null && img != null && pose != null) drawn = img to pose }
+    SideEffect { if (snapshot == null && img != null && pose != null) drawn = Shown(img, pose, uw) }
 }
+
+/** A drawn crop picture with the upright width it was laid out for (a turn changes it before the new render). */
+private class Shown(val image: ImageBitmap, val pose: CropPose, val uw: Int)
 
 /** The upright photo at `O + K R(theta) u` (u in full-size upright pixels; the bitmap is a smaller copy). */
 private fun DrawScope.drawPicture(img: ImageBitmap, p: CropPose, uw: Int) {

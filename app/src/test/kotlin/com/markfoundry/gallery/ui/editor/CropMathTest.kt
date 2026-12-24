@@ -111,6 +111,22 @@ class CropMathTest {
     }
 
     @Test
+    fun aSteepStraightenNeverLeavesACropTheEditWouldTrim() {
+        // A long thin crop at 35 degrees, moved until the turned frame meets the bottom: unturned, it would stick out left.
+        val g = Geometry(crop = NormRect(0.05f, 0.48f, 0.95f, 0.52f), straighten = 35f)
+        val start = CropMath.rest(g, uw, uh, w, h, margin)
+        val p = CropMath.move(start, 5000.0, 0.0, uw, uh, w, h)
+        val crop = CropMath.cropOf(p, uw, uh)
+        val stored = crop.clamped()
+        assertTrue(CropMath.covered(p, uw, uh, w, h))
+        // Within the half-pixel slack (about two photo pixels); without the check it is off by 7%.
+        for ((a, b) in listOf(crop.left to stored.left, crop.top to stored.top, crop.right to stored.right, crop.bottom to stored.bottom)) {
+            near(a.toDouble(), b.toDouble(), 1e-3)
+        }
+        assertTrue(p.ox > start.ox)
+    }
+
+    @Test
     fun pinchStopsAtSixtyFourPixelsAndAtTheEdges() {
         val start = CropMath.rest(Geometry(), uw, uh, w, h, margin)
         val tight = CropMath.zoom(start, 1000.0, uw, uh, w, h)
