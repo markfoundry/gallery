@@ -27,6 +27,8 @@ object VaultCopy {
     const val SEPARATE_PIN = "This is separate from your phone's PIN."
     const val RECOVERY_INTRO = "If you forget your PIN, this code is the only way to open the Vault. Photos cannot reset it for you."
     const val COPIED = "Copied. Paste it somewhere only you can reach."
+    /** Under Copy on the recovery code page: what clearing does, and what it cannot reach. */
+    const val CLIPBOARD_NOTE = "Copy keeps the code on the clipboard for 1 minute, then clears it. Your keyboard may keep its own copy."
     const val LAST_FOUR_MISMATCH = "That does not match the end of the code"
     const val BIOMETRIC_CHANGED = "Fingerprints changed on this phone. Enter your PIN to turn fingerprint unlock back on."
     const val DAMAGED_FILE = "This file is damaged or is not a Vault export"

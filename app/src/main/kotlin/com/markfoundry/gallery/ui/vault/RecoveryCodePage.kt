@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.vault
 
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -66,9 +67,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The recovery code, shown once (design 5.29): 8 groups of 4 in a monospace card, Copy (marked sensitive) and Save
- * as file, then the last 4 characters typed back before [confirmLabel] ("Create Vault") turns on. Long press the code
- * to copy it the same way. The code is never logged or stored by the app; "Save as file" writes it only where the
+ * The recovery code, shown once (design 5.29): 8 groups of 4 in a monospace card, Copy (marked sensitive, and cleared
+ * from the clipboard a minute later) and Save as file, then the last 4 characters typed back before [confirmLabel]
+ * ("Create Vault") turns on. Long press the code to copy it the same way. The code is never logged or stored by the app; "Save as file" writes it only where the
  * user picks.
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -82,6 +83,7 @@ internal fun RecoveryCodePage(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val haptics = LocalHaptics.current
     val scope = rememberCoroutineScope()
     val appName = stringResource(R.string.app_name)
@@ -92,7 +94,7 @@ internal fun RecoveryCodePage(
     SideEffect { session.snackbarLift = AboveButton }
 
     fun copy() {
-        copySensitive(context, "Recovery code", code.text)
+        SensitiveClip.copy(context, activity, "Recovery code", code.text)
         scope.launch { session.say(VaultCopy.COPIED) }
     }
 
@@ -168,6 +170,7 @@ internal fun RecoveryCodePage(
                     Text("Save as file", modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
                 }
             }
+            Text(VaultCopy.CLIPBOARD_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(VaultCopy.CONFIRM_LAST_FOUR, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Spacing.s))
             OutlinedTextField(
                 value = typed,
