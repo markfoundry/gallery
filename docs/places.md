@@ -35,8 +35,8 @@ Without located photos there are no trips; "On this day" and "Recent days" do no
 3. **No name**: the card says "Weekend away" (up to three days that include a Saturday or Sunday) or "{n} days
    away", and the memory's detail shows "About 210 km from home".
 
-Rounded coordinates ("12.4° N, 75.7° E", `PlaceNames.coordinates`) are never used as a title: they name no place a
-person knows.
+Coordinates are rounded only to group places (0.1-degree cells, below); they are never shown as a name: "12.4° N,
+75.7° E" names no place a person knows.
 
 ## Trip rules (design 5.37)
 

@@ -13,7 +13,6 @@ import java.io.DataOutputStream
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
-import kotlin.math.abs
 import kotlin.math.floor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -38,7 +37,8 @@ import kotlinx.coroutines.launch
  * 2. The trip's own folder, when most of its photos sit in one folder that a person named ("Coorg 2026") rather than
  *    a camera or an app ("Camera", "100ANDRO", "WhatsApp Images").
  * 3. No name: the screen says "Weekend away" or "4 days away", and the detail shows the distance from home.
- * Rounded coordinates ([PlaceNames.coordinates]) are never a title: "12.4° N, 75.7° E" names no place a person knows.
+ * Coordinates are only rounded to group places (0.1 degree cells in `Trips`); they are never shown as a name:
+ * "12.4° N, 75.7° E" names no place a person knows.
  */
 
 /** One row of the offline city table. */
@@ -146,13 +146,6 @@ object PlaceNames {
     }
 
     fun name(trip: Trip, cities: CityTable?): String? = cities?.nearest(trip.center)?.name ?: folderName(trip.items)
-
-    /** "12.4° N, 75.7° E": for the detail line only, rounded to about 10 km. */
-    fun coordinates(p: GeoPoint): String {
-        val lat = String.format(Locale.ROOT, "%.1f° %s", abs(p.lat), if (p.lat >= 0) "N" else "S")
-        val lon = String.format(Locale.ROOT, "%.1f° %s", abs(p.lon), if (p.lon >= 0) "E" else "W")
-        return "$lat, $lon"
-    }
 }
 
 /**

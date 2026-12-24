@@ -114,10 +114,4 @@ class PlacesTest {
         assertNull("no folder holds most of it", PlaceNames.name(trip(List(5) { "Coorg 2026" } + List(5) { "Camera" }), null))
         assertNull(PlaceNames.folderName(emptyList()))
     }
-
-    @Test
-    fun coordinatesAreRoundedForTheDetailLine() {
-        assertEquals("12.4° N, 75.7° E", PlaceNames.coordinates(GeoPoint(12.4244, 75.7382)))
-        assertEquals("33.9° S, 151.2° W", PlaceNames.coordinates(GeoPoint(-33.87, -151.21)))
-    }
 }

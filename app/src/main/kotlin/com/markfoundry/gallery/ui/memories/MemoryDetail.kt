@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
@@ -48,10 +49,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
@@ -110,8 +113,9 @@ internal fun MemoryDetailScreen(
     val motion = LocalMotion.current
     BackHandler(enabled = picking) { picking = false }
 
-    // The bar title fades in over the first half of the hero (its height is the window width at 3:2).
-    val fadePx = LocalWindowInfo.current.containerSize.width / MemorySizes.HERO_ASPECT / 2f
+    val heroWidth = heroWidth()
+    // The bar title fades in over the first half of the hero.
+    val fadePx = with(LocalDensity.current) { heroWidth.toPx() } / MemorySizes.HERO_ASPECT / 2f
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
@@ -160,7 +164,7 @@ internal fun MemoryDetailScreen(
                     selection = selection,
                     state = grid,
                     contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = barClearance() + Spacing.m),
-                    topContent = { Hero(memory, shared) },
+                    topContent = { Hero(memory, shared, heroWidth) },
                     tileActions = remember(actions, undo, settings.stripLocationOnShare) {
                         TileActions(
                             share = { actions.share(listOf(it), settings.stripLocationOnShare) },
@@ -209,12 +213,13 @@ private fun titleShown(grid: LazyGridState, fadePx: Float): Float =
 
 /** The cover at 3:2 (a new cover cross-fades in), then the title, the dates and count, and a trip's distance. */
 @Composable
-private fun Hero(memory: Memory, shared: SharedMemory?) {
+private fun Hero(memory: Memory, shared: SharedMemory?, width: Dp) {
     val motion = LocalMotion.current
     val px = cardThumbPx(CardStyle.WIDE)
     Column(Modifier.fillMaxWidth().padding(start = Spacing.screenMargin, end = Spacing.screenMargin, bottom = Spacing.s)) {
         Box(
             Modifier
+                .widthIn(max = width)
                 .fillMaxWidth()
                 .aspectRatio(MemorySizes.HERO_ASPECT)
                 .memoryBounds(shared)
@@ -249,11 +254,28 @@ private fun Hero(memory: Memory, shared: SharedMemory?) {
     }
 }
 
+/**
+ * The hero's width: the content width on a phone held upright; on a landscape or wide window it is capped so the 3:2
+ * cover takes at most half the window's height and the photos stay in view.
+ */
+@Composable
+private fun heroWidth(): Dp {
+    val window = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    return with(density) {
+        val full = window.width.toDp() - Spacing.screenMargin * 2
+        minOf(full, (window.height * HERO_MAX_HEIGHT_SHARE * MemorySizes.HERO_ASPECT).toDp())
+    }
+}
+
+private const val HERO_MAX_HEIGHT_SHARE = 0.5f
+
 @Composable
 private fun HeroPlaceholder(modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(horizontal = Spacing.screenMargin)) {
         Box(
             Modifier
+                .widthIn(max = heroWidth())
                 .fillMaxWidth()
                 .aspectRatio(MemorySizes.HERO_ASPECT)
                 .background(MaterialTheme.colorScheme.surfaceContainer, GalleryShape.l),

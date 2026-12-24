@@ -30,7 +30,6 @@ import com.markfoundry.gallery.domain.Trip
 import com.markfoundry.gallery.domain.Trips
 import java.io.File
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers

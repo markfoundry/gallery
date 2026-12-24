@@ -223,7 +223,8 @@ private fun CoverLabel(title: String, subtitle: String?, wide: Boolean, modifier
             title,
             style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge,
             color = Color.White,
-            maxLines = if (wide) 1 else 2,
+            // One line with an ellipsis at any font size (design 8).
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         if (subtitle != null) {

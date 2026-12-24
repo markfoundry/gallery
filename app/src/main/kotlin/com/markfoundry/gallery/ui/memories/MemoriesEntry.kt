@@ -45,6 +45,7 @@ import kotlinx.coroutines.withContext
  * Memories, start to finish, behind one composable (design 5.37): the Memories screen, a memory's detail and hidden
  * memories, with their own back stack (saved across rotation; system back pops it, then calls [onBack]). Route
  * `memories` opens the list; route `memory/{id}` passes [startId] and opens that memory, so back leaves at once.
+ * [startHidden] opens the hidden memories page instead (for Settings > Grid > "Hidden memories", design 5.37).
  * [onOpen] is the shell's viewer opener; Memories never navigates to the viewer itself. [actions] is the shell's
  * `MediaActions` (one is made here when it is not given).
  */
@@ -57,12 +58,21 @@ fun MemoriesEntry(
     modifier: Modifier = Modifier,
     startId: String? = null,
     actions: MediaActions? = null,
+    startHidden: Boolean = false,
 ) {
     val media = actions ?: rememberMediaActions(onChanged = vm::refresh)
     val context = LocalContext.current
     val store = remember(context) { MemoriesHub.prefs(context) }
     val book = rememberMemoryBook(vm)
-    var stack by rememberSaveable(startId) { mutableStateOf(if (startId != null) listOf(DETAIL + startId) else listOf(LIST)) }
+    var stack by rememberSaveable(startId, startHidden) {
+        mutableStateOf(
+            when {
+                startId != null -> listOf(DETAIL + startId)
+                startHidden -> listOf(HIDDEN)
+                else -> listOf(LIST)
+            },
+        )
+    }
     var forward by remember { mutableStateOf(true) }
     val snackbar = remember { SnackbarHostState() }
     val listGrid = rememberLazyGridState()
@@ -104,7 +114,7 @@ fun MemoriesEntry(
                         onBack = ::pop,
                         onOpen = { push(DETAIL + it.id) },
                         onHide = { m ->
-                            hideMemory(store, m, null)
+                            store.update { it.hide(m.id) }
                             message(HIDDEN_MESSAGE) { store.update { it.unhide(m.id) } }
                         },
                         onShowHidden = { push(HIDDEN) },
