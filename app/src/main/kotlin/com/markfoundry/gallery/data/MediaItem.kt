@@ -21,6 +21,10 @@ data class MediaItem(
     val bucket: String,
     val relativePath: String,
     val favorite: Boolean,
+    /** For items in the trash: when the system will delete them for good (epoch seconds), else 0. */
+    val expiresSec: Long = 0,
+    val addedSec: Long = 0,
+    val modifiedSec: Long = 0,
 ) {
     val uri: Uri
         get() = ContentUris.withAppendedId(

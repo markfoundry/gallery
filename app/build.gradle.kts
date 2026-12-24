@@ -62,6 +62,12 @@ dependencies {
     implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.navigation:navigation-compose:2.10.2")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-ui:1.11.2")
 
     testImplementation("junit:junit:4.13.2")
     // org.json is a stub on the JVM; this real implementation is for tests only and is not shipped.

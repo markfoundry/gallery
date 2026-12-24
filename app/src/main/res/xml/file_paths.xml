@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only copies made for sharing (for example with location removed) are exposed, and they are cleaned up. -->
+<paths>
+    <cache-path name="share" path="share/" />
+</paths>

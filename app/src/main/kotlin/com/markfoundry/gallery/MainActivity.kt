@@ -7,7 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.settings.SettingsStore
-import com.markfoundry.gallery.ui.library.LibraryRoute
+import com.markfoundry.gallery.ui.AppRoot
 import com.markfoundry.gallery.ui.theme.GalleryTheme
 
 class MainActivity : ComponentActivity() {
@@ -17,7 +17,7 @@ class MainActivity : ComponentActivity() {
         val store = SettingsStore(applicationContext)
         setContent {
             val settings by store.flow.collectAsStateWithLifecycle()
-            GalleryTheme(settings) { LibraryRoute(settings, onSettings = store::update) }
+            GalleryTheme(settings) { AppRoot(settings, onSettings = store::update) }
         }
     }
 }
