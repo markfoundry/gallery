@@ -115,10 +115,11 @@ fun GalleryTheme(settings: AppSettings, content: @Composable () -> Unit) {
         }
     }
 
-    // Text size multiplies the phone's own font scale, so accessibility sizes still add up.
+    // Text size multiplies the phone's own font scale, so accessibility sizes still add up. At 100% the platform's
+    // own density is kept as is (it scales very large fonts non-linearly).
     val density = LocalDensity.current
     val factor = settings.textScalePercent.coerceIn(AppSettings.MIN_TEXT_SCALE, AppSettings.MAX_TEXT_SCALE) / 100f
-    val scaled = remember(density, factor) { Density(density.density, density.fontScale * factor) }
+    val scaled = remember(density, factor) { if (factor == 1f) density else Density(density.density, density.fontScale * factor) }
     CompositionLocalProvider(LocalDensity provides scaled) {
         MaterialTheme(colorScheme = scheme, shapes = GalleryShapes, content = content)
     }
