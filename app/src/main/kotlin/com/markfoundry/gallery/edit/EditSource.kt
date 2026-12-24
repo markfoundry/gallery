@@ -58,6 +58,10 @@ object EditSource {
             d.setTargetSize(w, h)
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
+        // The frame must have the decoded picture's shape (ImageDecoder returns upright pixels).
+        if ((bitmap.width > bitmap.height) != (full.width > full.height) && bitmap.width != bitmap.height) {
+            full = SourceFrame(full.height, full.width)
+        }
         return preview(full, bitmap, maxSide, features)
     }
 

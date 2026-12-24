@@ -32,11 +32,12 @@ class RenderPlan internal constructor(
  * colour ([ColorPlan]), then sharpen (unsharp mask whose radius scales with the output size, so a
  * preview and the full-size file look alike), then vignette (in 0..1 output coordinates).
  *
- * Rendering goes in bands of rows. Sharpen reads [Plan.sharpenRadius] rows above and below each band
+ * Rendering goes in bands of rows. Sharpen reads [RenderPlan.sharpenRadius] rows above and below each band
  * (recomputed, never stored), and every step depends only on the output position, so any band height
  * gives bit-identical pixels to a single pass.
  *
- * Memory: a band needs about (bandRows + 2 r) x width x 4 bytes, twice, plus the sink's own buffer.
+ * Memory: bandRows x width x 4 bytes without sharpen; with it, (bandRows + 2 r) x width x 16 bytes
+ * (rows plus window sums) and bandRows x width x 4 for the result. Independent of the height.
  */
 object Renderer {
     /** Full-scale or scaled output of [state] for a [frame] read through a raster of [rasterW] x [rasterH]. */

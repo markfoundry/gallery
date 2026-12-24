@@ -55,7 +55,11 @@ class SpillRaster private constructor(
     }
 
     override fun close() {
-        runCatching { raf.close() }
+        try {
+            raf.close()
+        } catch (_: java.io.IOException) {
+            // Closing a read-only use of a temp file: nothing to recover.
+        }
         file.delete()
     }
 
