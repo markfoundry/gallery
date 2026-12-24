@@ -1,41 +1,76 @@
 package com.markfoundry.gallery.ui
 
+import android.content.Context
+import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.PhotoAlbum
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NamedNavArgument
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.LibraryViewModel
@@ -44,6 +79,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
 import com.markfoundry.gallery.domain.CollectionKind
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.settings.NavBarStyle
 import com.markfoundry.gallery.settings.StartTab
 import com.markfoundry.gallery.ui.albums.AlbumDetailScreen
 import com.markfoundry.gallery.ui.albums.AlbumsTab
@@ -51,33 +87,123 @@ import com.markfoundry.gallery.ui.albums.CollectionScreen
 import com.markfoundry.gallery.ui.common.AccessBanners
 import com.markfoundry.gallery.ui.common.CenterMessage
 import com.markfoundry.gallery.ui.common.PermissionPrompt
+import com.markfoundry.gallery.ui.components.BarHost
+import com.markfoundry.gallery.ui.components.DockedNavBar
+import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.FloatingNavBar
+import com.markfoundry.gallery.ui.components.LocalBarHost
+import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
+import com.markfoundry.gallery.ui.components.LocalOpenSettings
+import com.markfoundry.gallery.ui.components.LocalSharedTransitionScope
+import com.markfoundry.gallery.ui.components.LocalTabReselects
+import com.markfoundry.gallery.ui.components.NavItem
+import com.markfoundry.gallery.ui.components.NavRail
+import com.markfoundry.gallery.ui.components.TabReselects
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.rememberBarHostState
+import com.markfoundry.gallery.ui.components.rememberHaptics
 import com.markfoundry.gallery.ui.library.PhotosTab
 import com.markfoundry.gallery.ui.search.SearchTab
 import com.markfoundry.gallery.ui.settings.SettingsScreen
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalWidthClass
+import com.markfoundry.gallery.ui.theme.MotionTokens
+import com.markfoundry.gallery.ui.theme.WidthClass
 import com.markfoundry.gallery.ui.viewer.ViewerScreen
 
-private object Route {
+/** Every route of design 4.3. Names that existed before stay; `albums` is the Library tab. */
+object Route {
     const val PHOTOS = "photos"
     const val ALBUMS = "albums"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
+    const val SETTINGS_PAGE = "settings/{page}"
     const val ALBUM = "album/{key}"
     const val COLLECTION = "collection/{kind}"
     const val VIEWER = "viewer"
+    const val EDITOR = "editor"
+    const val MEMORIES = "memories"
+    const val MEMORY = "memory/{id}"
+    const val PEOPLE = "people"
+    const val PEOPLE_CONSENT = "people/consent"
+    const val PERSON = "person/{id}"
+    const val PERSON_REVIEW = "person/{id}/review"
+    const val VAULT = "vault"
+    const val VAULT_SETUP = "vault/setup"
+    const val VAULT_IMPORT = "vault/import"
+    const val VAULT_EXPORT = "vault/export"
+    const val CLEANUP = "cleanup"
+    const val CLEANUP_KIND = "cleanup/{kind}"
+    const val HIDDEN_ALBUMS = "albums/hidden"
+    const val ONBOARDING = "onboarding"
+
+    /** The three tab roots, in bar order. */
+    val tabs = listOf(PHOTOS, ALBUMS, SEARCH)
+
+    /** No bar and no rail: the photo (or the vault, or the welcome) fills the screen. */
+    val fullScreen = setOf(VIEWER, EDITOR, VAULT, VAULT_SETUP, VAULT_IMPORT, VAULT_EXPORT, ONBOARDING)
+
+    val all = listOf(
+        PHOTOS, ALBUMS, SEARCH, SETTINGS, SETTINGS_PAGE, ALBUM, COLLECTION, VIEWER, EDITOR, MEMORIES, MEMORY,
+        PEOPLE, PEOPLE_CONSENT, PERSON, PERSON_REVIEW, VAULT, VAULT_SETUP, VAULT_IMPORT, VAULT_EXPORT,
+        CLEANUP, CLEANUP_KIND, HIDDEN_ALBUMS, ONBOARDING,
+    )
+
+    fun startOf(tab: StartTab): String = when (tab) {
+        StartTab.PHOTOS -> PHOTOS
+        StartTab.ALBUMS -> ALBUMS
+        StartTab.SEARCH -> SEARCH
+    }
+
+    fun isTab(route: String?): Boolean = route in tabs
+
+    /** The tab a screen belongs to: the nearest tab root below it in the back stack (routes oldest first). */
+    fun ownerTab(stack: List<String?>): String? = stack.lastOrNull { it in tabs }
 }
 
-private data class Tab(val route: String, val label: String, val icon: ImageVector)
+/** A screen that is not built yet: shown with [EmptyState] until its area lands (design 10.3). */
+data class StubScreen(val title: String, val icon: ImageVector)
 
-private val tabs = listOf(
-    Tab(Route.PHOTOS, "Photos", Icons.Outlined.PhotoLibrary),
-    Tab(Route.ALBUMS, "Albums", Icons.Outlined.PhotoAlbum),
-    Tab(Route.SEARCH, "Search", Icons.Outlined.Search),
-    Tab(Route.SETTINGS, "Settings", Icons.Outlined.Settings),
+val stubScreens: Map<String, StubScreen> = mapOf(
+    Route.SETTINGS_PAGE to StubScreen("Settings", Icons.Outlined.Settings),
+    Route.EDITOR to StubScreen("Editor", Icons.Outlined.Edit),
+    Route.MEMORIES to StubScreen("Memories", Icons.Outlined.AutoAwesome),
+    Route.MEMORY to StubScreen("Memory", Icons.Outlined.AutoAwesome),
+    Route.PEOPLE to StubScreen("People", Icons.Outlined.Face),
+    Route.PEOPLE_CONSENT to StubScreen("People", Icons.Outlined.Face),
+    Route.PERSON to StubScreen("Person", Icons.Outlined.Face),
+    Route.PERSON_REVIEW to StubScreen("Review faces", Icons.Outlined.Face),
+    Route.VAULT to StubScreen("Vault", Icons.Outlined.Lock),
+    Route.VAULT_SETUP to StubScreen("Set up the Vault", Icons.Outlined.Lock),
+    Route.VAULT_IMPORT to StubScreen("Add to the Vault", Icons.Outlined.Lock),
+    Route.VAULT_EXPORT to StubScreen("Export the Vault", Icons.Outlined.Lock),
+    Route.CLEANUP to StubScreen("Cleanup", Icons.Outlined.CleaningServices),
+    Route.CLEANUP_KIND to StubScreen("Cleanup", Icons.Outlined.CleaningServices),
+    Route.HIDDEN_ALBUMS to StubScreen("Hidden albums", Icons.Outlined.VisibilityOff),
+    Route.ONBOARDING to StubScreen("Welcome", Icons.Outlined.PhotoLibrary),
+)
+
+private val navItems = listOf(
+    NavItem(Route.PHOTOS, "Photos", Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
+    NavItem(Route.ALBUMS, "Library", Icons.Outlined.PhotoAlbum, Icons.Filled.PhotoAlbum),
+    NavItem(Route.SEARCH, "Search", Icons.Outlined.Search, Icons.Filled.Search),
 )
 
 /**
- * The shell: bottom tabs, navigation, access prompts. Screens get the shared [LibraryViewModel] and
- * open the viewer with `onOpen(list, index)`; they never navigate to it themselves.
+ * Routes whose screen pads itself with `LocalBarHost.current.clearance`, so its content can scroll under the
+ * floating bar. Every other non-full-screen route is padded by the shell. A builder adds its route here when its
+ * screen applies the clearance.
+ */
+private val padsItsOwnBottom = emptySet<String>()
+
+/**
+ * The shell (design 4): three tabs in the floating bar (or a rail on wide windows), Settings behind the gear, the
+ * one bottom slot ([BarHost]), the routes of 4.3 (screens not built yet show [EmptyState]) and the shared-element
+ * scope for grid to viewer. Screens get the shared [LibraryViewModel] and open the viewer with `onOpen(list, index)`;
+ * they never navigate to it themselves.
  */
 @Composable
 fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) -> Unit) {
@@ -98,102 +224,217 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
 
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
+    val stack by nav.currentBackStack.collectAsStateWithLifecycle()
     val route = backStack?.destination?.route
-    val startRoute = remember {
-        when (settings.startTab) {
-            StartTab.PHOTOS -> Route.PHOTOS
-            StartTab.ALBUMS -> Route.ALBUMS
-            StartTab.SEARCH -> Route.SEARCH
-        }
-    }
+    val startRoute = remember { Route.startOf(settings.startTab) }
+    val tokens = LocalLookTokens.current
+    val rail = LocalWidthClass.current != WidthClass.COMPACT
+    val barHost = rememberBarHostState()
+    val reselects = remember { TabReselects() }
+    val touchExploration = rememberTouchExploration(context)
+    val openSettings = remember(nav) { { nav.navigate(Route.SETTINGS) { launchSingleTop = true } } }
 
     fun open(list: List<MediaItem>, index: Int) {
         vm.openViewer(list, index)
         nav.navigate(Route.VIEWER)
     }
 
+    fun selectTab(item: NavItem) {
+        when {
+            item.key == route -> reselects.emit(item.key)
+            // From a screen pushed on this tab (rail): back to the tab root.
+            item.key == Route.ownerTab(stack.map { it.destination.route }) -> nav.popBackStack(item.key, inclusive = false)
+            else -> nav.navigate(item.key) {
+                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+
     // The viewer's list can empty out (last photo trashed): leave it.
     LaunchedEffect(session, route) {
         if (session == null && route == Route.VIEWER) nav.popBackStack()
     }
+    // A new screen starts with the bar showing.
+    LaunchedEffect(route) { barHost.showBar() }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         when {
             access == Access.NONE -> PermissionPrompt(onAllow = { request.launch(MediaAccess.permissionsToRequest()) })
             items == null -> CenterMessage("Loading your library...")
-            else -> {
-                val showBars = route != Route.VIEWER
-                val askManage = MediaManage.supported() && !canManage && !settings.manageMediaPrompted
-                Scaffold(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    contentWindowInsets = WindowInsets(0),
-                    bottomBar = {
-                        if (showBars) {
-                            Column {
-                                AccessBanners(
-                                    partialAccess = access == Access.PARTIAL,
-                                    askManageMedia = askManage,
-                                    onSelectMore = { request.launch(MediaAccess.permissionsToRequest()) },
-                                    onAllowManage = {
-                                        onSettings { it.copy(manageMediaPrompted = true) }
-                                        context.startActivity(MediaManage.settingsIntent(context))
-                                    },
-                                    onNotNow = { onSettings { it.copy(manageMediaPrompted = true) } },
-                                )
-                                NavigationBar {
-                                    for (tab in tabs) {
-                                        NavigationBarItem(
-                                            selected = backStack?.destination?.hierarchy?.any { it.route == tab.route } == true ||
-                                                (tab.route == Route.ALBUMS && route?.startsWith("album") == true) ||
-                                                (tab.route == Route.ALBUMS && route?.startsWith("collection") == true),
-                                            onClick = {
-                                                nav.navigate(tab.route) {
-                                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                                    launchSingleTop = true
-                                                    restoreState = true
-                                                }
+            else -> CompositionLocalProvider(
+                LocalBarHost provides barHost,
+                LocalHaptics provides rememberHaptics(settings.haptics),
+                LocalTabReselects provides reselects,
+                LocalOpenSettings provides if (rail) null else openSettings,
+            ) {
+                val fullScreen = route in Route.fullScreen
+                val onTab = Route.isTab(route)
+                var bannersPx by remember { mutableIntStateOf(0) }
+                val density = LocalDensity.current
+                val banners = with(density) { (if (onTab) bannersPx else 0).toDp() }
+                val bottom = if (fullScreen || route in padsItsOwnBottom) PaddingValues() else PaddingValues(bottom = barHost.clearance + banners)
+                Row(Modifier.fillMaxSize()) {
+                    if (rail && !fullScreen) {
+                        NavRail(
+                            navItems,
+                            selectedKey = Route.ownerTab(stack.map { it.destination.route }),
+                            labels = tokens.navLabels,
+                            onSelect = ::selectTab,
+                            onSettings = openSettings,
+                        )
+                    }
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        Routes(
+                            nav, startRoute, settings, onSettings, vm, actions, ::open,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .nestedScroll(barHost.nestedScrollConnection)
+                                .padding(bottom)
+                                .consumeWindowInsets(bottom),
+                        )
+                        BarHost(
+                            state = barHost,
+                            navBar = if (onTab && !rail) {
+                                {
+                                    if (tokens.navBarStyle == NavBarStyle.DOCKED) {
+                                        DockedNavBar(navItems, route, tokens.navLabels, ::selectTab)
+                                    } else {
+                                        FloatingNavBar(navItems, route, tokens.navLabels, ::selectTab)
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            docked = tokens.navBarStyle == NavBarStyle.DOCKED,
+                            hideOnScroll = tokens.hideBarsOnScroll && !touchExploration,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                            above = {
+                                if (onTab) {
+                                    Box(Modifier.onSizeChanged { bannersPx = it.height }) {
+                                        AccessBanners(
+                                            partialAccess = access == Access.PARTIAL,
+                                            askManageMedia = MediaManage.supported() && !canManage && !settings.manageMediaPrompted,
+                                            onSelectMore = { request.launch(MediaAccess.permissionsToRequest()) },
+                                            onAllowManage = {
+                                                onSettings { it.copy(manageMediaPrompted = true) }
+                                                context.startActivity(MediaManage.settingsIntent(context))
                                             },
-                                            icon = { Icon(tab.icon, contentDescription = null) },
-                                            label = { Text(tab.label) },
+                                            onNotNow = { onSettings { it.copy(manageMediaPrompted = true) } },
                                         )
                                     }
                                 }
-                            }
-                        }
-                    },
-                ) { padding ->
-                    NavHost(
-                        navController = nav,
-                        startDestination = startRoute,
-                        modifier = Modifier.padding(bottom = padding.calculateBottomPadding()),
-                    ) {
-                        composable(Route.PHOTOS) { PhotosTab(vm, settings, actions, ::open, onSettings) }
-                        composable(Route.ALBUMS) {
-                            AlbumsTab(
-                                vm, settings,
-                                onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
-                                onOpenCollection = { nav.navigate("collection/${it.name}") },
-                            )
-                        }
-                        composable(Route.SEARCH) { SearchTab(vm, settings, actions, ::open) }
-                        composable(Route.SETTINGS) { SettingsScreen(settings, onSettings, vm) }
-                        composable(Route.ALBUM, arguments = listOf(navArgument("key") { type = NavType.StringType })) { entry ->
-                            val key = entry.arguments?.getString("key").orEmpty()
-                            AlbumDetailScreen(vm, settings, actions, key, ::open, onBack = { nav.popBackStack() })
-                        }
-                        composable(Route.COLLECTION, arguments = listOf(navArgument("kind") { type = NavType.StringType })) { entry ->
-                            val kind = CollectionKind.entries.firstOrNull { it.name == entry.arguments?.getString("kind") } ?: CollectionKind.FAVORITES
-                            CollectionScreen(vm, settings, actions, kind, ::open, onBack = { nav.popBackStack() })
-                        }
-                        composable(Route.VIEWER) {
-                            ViewerScreen(vm, settings, onSettings, actions, onClose = {
-                                vm.closeViewer()
-                                nav.popBackStack()
-                            })
-                        }
+                            },
+                        )
                     }
                 }
             }
         }
     }
+}
+
+/** The navigation host inside the shared-transition scope; every route provides its animated visibility scope. */
+@Composable
+private fun Routes(
+    nav: NavHostController,
+    startRoute: String,
+    settings: AppSettings,
+    onSettings: ((AppSettings) -> AppSettings) -> Unit,
+    vm: LibraryViewModel,
+    actions: MediaActions,
+    open: (List<MediaItem>, Int) -> Unit,
+    modifier: Modifier,
+) {
+    val motion = LocalMotion.current
+    SharedTransitionLayout(modifier) {
+        CompositionLocalProvider(LocalSharedTransitionScope provides this) {
+            NavHost(
+                navController = nav,
+                startDestination = startRoute,
+                enterTransition = { enter(motion) },
+                exitTransition = { exit(motion) },
+                popEnterTransition = { popEnter(motion) },
+                popExitTransition = { popExit(motion) },
+            ) {
+                screen(Route.PHOTOS) { PhotosTab(vm, settings, actions, open, onSettings) }
+                screen(Route.ALBUMS) {
+                    AlbumsTab(
+                        vm, settings,
+                        onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
+                        onOpenCollection = { nav.navigate("collection/${it.name}") },
+                    )
+                }
+                screen(Route.SEARCH) { SearchTab(vm, settings, actions, open) }
+                screen(Route.SETTINGS) { SettingsScreen(settings, onSettings, vm, onBack = { nav.popBackStack() }) }
+                screen(Route.ALBUM, listOf(navArgument("key") { type = NavType.StringType })) { entry ->
+                    val key = entry.arguments?.getString("key").orEmpty()
+                    AlbumDetailScreen(vm, settings, actions, key, open, onBack = { nav.popBackStack() })
+                }
+                screen(Route.COLLECTION, listOf(navArgument("kind") { type = NavType.StringType })) { entry ->
+                    val kind = CollectionKind.entries.firstOrNull { it.name == entry.arguments?.getString("kind") } ?: CollectionKind.FAVORITES
+                    CollectionScreen(vm, settings, actions, kind, open, onBack = { nav.popBackStack() })
+                }
+                screen(Route.VIEWER) {
+                    ViewerScreen(vm, settings, onSettings, actions, onClose = {
+                        vm.closeViewer()
+                        nav.popBackStack()
+                    })
+                }
+                for ((route, stub) in stubScreens) {
+                    screen(route) { Stub(stub, onBack = { nav.popBackStack() }) }
+                }
+            }
+        }
+    }
+}
+
+/** A destination that provides its animated visibility scope for shared elements. */
+private fun NavGraphBuilder.screen(
+    route: String,
+    arguments: List<NamedNavArgument> = emptyList(),
+    content: @Composable (NavBackStackEntry) -> Unit,
+) = composable(route, arguments) { entry ->
+    CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) { content(entry) }
+}
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.betweenTabs(): Boolean =
+    Route.isTab(initialState.destination.route) && Route.isTab(targetState.destination.route)
+
+// Tabs cross-fade; a pushed screen fades in growing slightly; going back (and the predictive back preview) shrinks
+// the leaving screen towards 0.9 (design 4.4). Reduced motion keeps only short fades.
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.enter(m: MotionTokens): EnterTransition =
+    if (betweenTabs() || m.reduced) fadeIn(m.effects()) else fadeIn(m.effects()) + scaleIn(m.spatial(), initialScale = 0.96f)
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.exit(m: MotionTokens): ExitTransition = fadeOut(m.effectsFast())
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.popEnter(m: MotionTokens): EnterTransition = fadeIn(m.effects())
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.popExit(m: MotionTokens): ExitTransition =
+    if (betweenTabs() || m.reduced) fadeOut(m.effects()) else fadeOut(m.effects()) + scaleOut(m.spatial(), targetScale = 0.9f)
+
+/** A route whose screen is not built yet. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Stub(stub: StubScreen, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text(stub.title) },
+            navigationIcon = { ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack)) },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+        )
+        EmptyState(stub.icon, "Not built yet", body = "${stub.title} comes in a later build of Photos.")
+    }
+}
+
+/** TalkBack or another touch-exploration service: then bars never hide on scroll (design 8). */
+@Composable
+private fun rememberTouchExploration(context: Context): Boolean {
+    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var on by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
+    LifecycleResumeEffect(manager) {
+        on = manager?.isTouchExplorationEnabled == true
+        onPauseOrDispose {}
+    }
+    return on
 }

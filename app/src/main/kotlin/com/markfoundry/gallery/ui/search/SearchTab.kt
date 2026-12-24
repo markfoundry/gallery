@@ -69,6 +69,7 @@ import com.markfoundry.gallery.ui.albums.EmptyState
 import com.markfoundry.gallery.ui.components.MediaGrid
 import com.markfoundry.gallery.ui.components.SelectionBar
 import com.markfoundry.gallery.ui.components.SelectionState
+import com.markfoundry.gallery.ui.components.SettingsButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
@@ -181,7 +182,10 @@ fun SearchTab(
                         .windowInsetsPadding(WindowInsets.statusBars)
                         .padding(top = 8.dp, bottom = 8.dp),
                 ) {
-                    SearchField(query, onSearch = ::saveQuery, modifier = Modifier.padding(horizontal = 16.dp))
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        SearchField(query, onSearch = ::saveQuery, modifier = Modifier.weight(1f))
+                        SettingsButton()
+                    }
                     Spacer(Modifier.padding(top = 12.dp))
                     FilterRow(filters, filters.folder?.let { names[it] ?: it }, { filters = it }, onPickFolder = { pickFolder = true })
                     AnimatedVisibility(

@@ -46,6 +46,7 @@ import com.markfoundry.gallery.ui.components.MediaGrid
 import com.markfoundry.gallery.ui.components.ScrollLabels
 import com.markfoundry.gallery.ui.components.SelectionActions
 import com.markfoundry.gallery.ui.components.SelectionCount
+import com.markfoundry.gallery.ui.components.SettingsButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
 import java.text.NumberFormat
@@ -132,6 +133,7 @@ fun PhotosTab(
                                 SelectionActions(selection, shown, settings, actions, onTrashed = undo::onTrashed)
                             } else {
                                 ViewOptionsButton(settings = settings, onSettings = onSettings, landscape = landscape)
+                                SettingsButton()
                             }
                         }
                     }
