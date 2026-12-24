@@ -1,5 +1,13 @@
 package com.markfoundry.gallery.ui.components
 
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.LayoutDirection
+import com.markfoundry.gallery.ui.components.dot.DotSizes
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -34,14 +42,17 @@ fun DockedNavBar(
     onSelect: (NavItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    NavigationBar(modifier, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+    // Dot: a black bar under a hairline, Outlined icons only, mono uppercase labels (DESIGN-DOT 5).
+    val dot = LocalUiStyle.current.isDot
+    val container = if (dot) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainer
+    NavigationBar(modifier.then(if (dot) Modifier.hairline(top = true) else Modifier), containerColor = container) {
         for (item in items) {
             val selected = item.key == selectedKey
             NavigationBarItem(
                 selected = selected,
                 onClick = { onSelect(item) },
-                icon = { Icon(if (selected) item.selectedIcon else item.icon, contentDescription = if (labels == NavLabels.NEVER) item.label else null) },
-                label = if (labels == NavLabels.NEVER) null else ({ Text(item.label) }),
+                icon = { Icon(if (selected && !dot) item.selectedIcon else item.icon, contentDescription = if (labels == NavLabels.NEVER) item.label else null) },
+                label = if (labels == NavLabels.NEVER) null else ({ NavLabel(item.label, dot) }),
                 alwaysShowLabel = labels == NavLabels.ALWAYS,
                 colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer),
             )
@@ -62,15 +73,16 @@ fun NavRail(
     modifier: Modifier = Modifier,
     onSettings: (() -> Unit)? = null,
 ) {
-    NavigationRail(modifier, containerColor = MaterialTheme.colorScheme.surface) {
+    val dot = LocalUiStyle.current.isDot
+    NavigationRail(modifier.then(if (dot) Modifier.hairline(top = false) else Modifier), containerColor = MaterialTheme.colorScheme.surface) {
         Spacer(Modifier.weight(1f))
         for (item in items) {
             val selected = item.key == selectedKey
             NavigationRailItem(
                 selected = selected,
                 onClick = { onSelect(item) },
-                icon = { Icon(if (selected) item.selectedIcon else item.icon, contentDescription = if (labels == NavLabels.NEVER) item.label else null) },
-                label = if (labels == NavLabels.NEVER) null else ({ Text(item.label) }),
+                icon = { Icon(if (selected && !dot) item.selectedIcon else item.icon, contentDescription = if (labels == NavLabels.NEVER) item.label else null) },
+                label = if (labels == NavLabels.NEVER) null else ({ NavLabel(item.label, dot) }),
                 alwaysShowLabel = labels == NavLabels.ALWAYS,
                 colors = NavigationRailItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer),
             )
@@ -114,4 +126,26 @@ fun OnTabReselected(key: String, action: suspend () -> Unit) {
     val reselects = LocalTabReselects.current
     val latest by rememberUpdatedState(action)
     LaunchedEffect(reselects, key) { reselects.flow.collect { if (it == key) latest() } }
+}
+
+/** A bar label; Dot shows it in mono capitals but speaks it as written. */
+@Composable
+private fun NavLabel(label: String, dot: Boolean) {
+    if (dot) Text(label.uppercase(), Modifier.clearAndSetSemantics { contentDescription = label }) else Text(label)
+}
+
+/** The Dot hairline (1 dp `outlineVariant`) along the [top] edge of a docked bar, or the end edge of a rail. */
+@Composable
+private fun Modifier.hairline(top: Boolean): Modifier {
+    val color = MaterialTheme.colorScheme.outlineVariant
+    return drawWithContent {
+        drawContent()
+        val w = DotSizes.outline.toPx()
+        if (top) {
+            drawLine(color, Offset(0f, w / 2), Offset(size.width, w / 2), w)
+        } else {
+            val x = if (layoutDirection == LayoutDirection.Ltr) size.width - w / 2 else w / 2
+            drawLine(color, Offset(x, 0f), Offset(x, size.height), w)
+        }
+    }
 }
