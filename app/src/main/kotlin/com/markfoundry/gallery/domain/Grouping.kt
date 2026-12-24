@@ -15,7 +15,10 @@ sealed interface Row {
     val key: Any
 
     /** [first] is the index in the item list of the section's first item, [count] how many items follow. */
-    data class Header(override val key: String, val label: String, val first: Int = 0, val count: Int = 0) : Row
+    data class Header(override val key: String, val label: String, val first: Int = 0, val count: Int = 0) : Row {
+        /** Indices of this section's items in the list it was built from. */
+        val range: IntRange get() = first until first + count
+    }
 
     data class Tile(val item: MediaItem) : Row {
         override val key: Any get() = item.id
@@ -81,11 +84,11 @@ object Grouping {
                 }
                 g = lastDayGroup
             }
-            if (g != group || headerAt < 0) {
+            if (g != group) {
                 close(index)
                 group = g
                 first = index
-                var key = if (g == UNKNOWN) "hunknown" else "h" + labels.key(day, granularity)
+                var key = if (g == UNKNOWN) "hunknown" else "h$g"
                 // Only an unsorted list repeats a section; keep the key unique so the grid stays valid.
                 if (!seen.add(key)) {
                     var n = 2
@@ -93,12 +96,29 @@ object Grouping {
                     key = "$key#$n"
                 }
                 headerAt = out.size
-                out += Row.Header(key, if (g == UNKNOWN) "Unknown date" else labels.label(day, granularity))
+                out += Row.Header(key, if (g == UNKNOWN) UNKNOWN_LABEL else labels.label(day, granularity))
             }
             out += Row.Tile(item)
         }
         close(items.size)
         return out
+    }
+
+    const val UNKNOWN_LABEL = "Unknown date"
+
+    /**
+     * True when [items] run in one direction by [date] (sorting puts undated items, 0, at one end).
+     * Headers only make sense then: an unordered list would repeat its sections.
+     */
+    fun isOrderedBy(items: List<MediaItem>, date: (MediaItem) -> Long): Boolean {
+        var up = false
+        var down = false
+        for (i in 1 until items.size) {
+            val c = date(items[i]).compareTo(date(items[i - 1]))
+            if (c > 0) up = true else if (c < 0) down = true
+            if (up && down) return false
+        }
+        return true
     }
 
     private const val UNKNOWN = Long.MAX_VALUE
@@ -115,15 +135,6 @@ object Grouping {
         private val day = DateTimeFormatter.ofPattern("EEE, d MMM", locale)
         private val dayYear = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", locale)
         private val month = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
-
-        fun key(epochDay: Long, granularity: Granularity): String {
-            val d = LocalDate.ofEpochDay(epochDay)
-            return when (granularity) {
-                Granularity.DAY -> "d$d"
-                Granularity.MONTH -> "m${d.year}-${d.monthValue}"
-                Granularity.YEAR -> "y${d.year}"
-            }
-        }
 
         fun label(epochDay: Long, granularity: Granularity): String {
             val d = LocalDate.ofEpochDay(epochDay)

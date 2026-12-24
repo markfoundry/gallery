@@ -10,17 +10,13 @@ object Sorting {
      * The comparators never allocate, which keeps a 50,000-item sort fast.
      */
     fun apply(items: List<MediaItem>, key: SortKey, descending: Boolean): List<MediaItem> {
-        val base: Comparator<MediaItem> = when (key) {
-            SortKey.TAKEN -> Comparator { a, b -> a.takenMs.compareTo(b.takenMs) }
-            SortKey.ADDED -> Comparator { a, b -> a.addedSec.compareTo(b.addedSec) }
-            SortKey.MODIFIED -> Comparator { a, b -> a.modifiedSec.compareTo(b.modifiedSec) }
-            SortKey.NAME -> Comparator { a, b -> naturalCompare(a.name, b.name) }
-            SortKey.SIZE -> Comparator { a, b -> a.sizeBytes.compareTo(b.sizeBytes) }
+        val date = Grouping.dateOf(key)
+        val base: Comparator<MediaItem> = when {
+            date != null -> Comparator.comparingLong { date(it) }
+            key == SortKey.NAME -> Comparator { a, b -> naturalCompare(a.name, b.name) }
+            else -> Comparator.comparingLong { it.sizeBytes }
         }
-        val stable = Comparator<MediaItem> { a, b ->
-            val c = base.compare(a, b)
-            if (c != 0) c else a.id.compareTo(b.id)
-        }
+        val stable = base.thenComparingLong { it.id }
         return items.sortedWith(if (descending) stable.reversed() else stable)
     }
 

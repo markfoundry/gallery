@@ -11,6 +11,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -128,6 +129,24 @@ class GroupingTest {
         val r = rows(items, Granularity.MONTH)
         assertEquals(50, r.filterIsInstance<Row.Tile>().size)
         assertEquals(r.size, r.map { it.key }.toSet().size)
+    }
+
+    @Test
+    fun orderCheckAcceptsEitherDirectionAndRejectsAMix() {
+        val date = Grouping.dateOf(SortKey.TAKEN)!!
+        val newestFirst = listOf(item(3, ms(2026, 3, 1)), item(2, ms(2026, 2, 1)), item(1, 0))
+        assertTrue(Grouping.isOrderedBy(newestFirst, date))
+        assertTrue(Grouping.isOrderedBy(newestFirst.reversed(), date))
+        assertTrue(Grouping.isOrderedBy(emptyList(), date))
+        assertTrue(Grouping.isOrderedBy(listOf(item(1, 5), item(2, 5)), date))
+        assertFalse(Grouping.isOrderedBy(listOf(item(1, ms(2026, 1, 1)), item(2, ms(2026, 3, 1)), item(3, ms(2026, 2, 1))), date))
+    }
+
+    @Test
+    fun headerRangeCoversItsItems() {
+        val items = listOf(item(5, ms(2026, 12, 20)), item(4, ms(2026, 12, 1)), item(3, ms(2026, 11, 30)))
+        val h = rows(items, Granularity.MONTH).filterIsInstance<Row.Header>()
+        assertEquals(listOf(0..1, 2..2), h.map { it.range })
     }
 
     @Test
