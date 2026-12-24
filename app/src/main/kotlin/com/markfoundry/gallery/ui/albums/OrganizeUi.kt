@@ -29,15 +29,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.LibraryAdd
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -65,7 +57,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -80,17 +71,15 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
-import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ml.PeopleRuntime
 import com.markfoundry.gallery.settings.AppSettings
-import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.LocalBarHost
-import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.SelectionChrome
 import com.markfoundry.gallery.ui.components.SelectionCount
 import com.markfoundry.gallery.ui.components.SelectionState
-import com.markfoundry.gallery.ui.components.SelectionToolbar
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.rememberTrashUndo
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -275,8 +264,9 @@ fun BarOrSelection(selection: SelectionState, items: List<MediaItem>, bar: @Comp
 
 /**
  * The floating selection toolbar for library grids (design 5.6), shown in the shell's bottom slot while anything is
- * selected: Share, then Add to album, Favourite, Move to Trash, and More (Move to Vault, Details). Add to album and
- * Move to Vault come with later steps and show disabled. Every write goes through [actions].
+ * selected: the same toolbar as the timeline's ([SelectionChrome]: Share, Add to album, Favourite, Move to Trash, and
+ * More with Move to Vault, Move to folder, Copy to folder and Details). [extraMore] adds this screen's own entries to
+ * More (an album of the user's own: "Remove from album", "Use as album cover"). Every write goes through [actions].
  */
 @Composable
 fun SelectionActionsHost(
@@ -286,76 +276,25 @@ fun SelectionActionsHost(
     actions: MediaActions,
     snackbar: SnackbarHostState,
     onTrashed: (List<MediaItem>) -> Unit,
+    extraMore: List<ToolbarAction> = emptyList(),
 ) {
-    val haptics = LocalHaptics.current
     val scope = rememberCoroutineScope()
-    val key = remember { Any() }
-    val selecting by remember(selection) { derivedStateOf { selection.active } }
-    val allFavorite by remember(items, selection) {
-        derivedStateOf { selection.ids.isNotEmpty() && items.none { it.id in selection.ids && !it.favorite } }
-    }
-    var confirmShare by remember { mutableStateOf<List<MediaItem>?>(null) }
-    var details by remember { mutableStateOf<List<MediaItem>?>(null) }
-
-    fun share(chosen: List<MediaItem>) = actions.share(chosen, settings.stripLocationOnShare)
-
-    BarToolbar(key, visible = selecting) {
-        SelectionToolbar(
-            primary = ToolbarAction("Share", Icons.Outlined.Share, {
-                val chosen = selection.selected(items)
-                if (chosen.size > SHARE_WARN_OVER) confirmShare = chosen else share(chosen)
-            }),
-            actions = listOf(
-                ToolbarAction("Add to album", Icons.Outlined.LibraryAdd, {}, enabled = false),
-                ToolbarAction(if (allFavorite) "Remove from Favorites" else "Add to Favorites", if (allFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, {
-                    val chosen = selection.selected(items)
-                    val on = !allFavorite
-                    actions.setFavorite(chosen, on)
-                    haptics.perform(if (on) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
-                    scope.launch { snackbar.showSnackbar(if (on) "Added to Favorites" else "Removed from Favorites") }
-                }),
-                ToolbarAction("Move to Trash", Icons.Outlined.Delete, {
-                    val chosen = selection.selected(items)
-                    actions.trash(chosen)
-                    selection.clear()
-                    onTrashed(chosen)
-                }),
-                // vault3: Move to Vault hands the selection to the vault, which opens to finish it.
-                ToolbarAction("Move to Vault", Icons.Outlined.Lock, {
-                    actions.moveToVault(selection.selected(items))
-                    selection.clear()
-                }),
-                ToolbarAction("Details", Icons.Outlined.Info, { details = selection.selected(items) }),
-            ),
-        )
-    }
-
-    confirmShare?.let { chosen ->
-        AlertDialog(
-            onDismissRequest = { confirmShare = null },
-            title = { Text("Share ${SizeFormat.items(chosen.size)}?") },
-            text = { Text("Some apps cannot receive this many at once.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmShare = null
-                    share(chosen)
-                }) { Text("Share") }
-            },
-            dismissButton = { TextButton(onClick = { confirmShare = null }) { Text("Cancel") } },
-        )
-    }
-    details?.let { chosen ->
-        AlertDialog(
-            onDismissRequest = { details = null },
-            title = { Text(SizeFormat.items(chosen.size)) },
-            text = { Text("${SizeFormat.bytes(chosen.sumOf { it.sizeBytes })} on this phone") },
-            confirmButton = { TextButton(onClick = { details = null }) { Text("Close") } },
-        )
-    }
+    // Favourites say so once the list shows the change (a system dialog may come first).
+    val favorites = rememberTrashUndo(snackbar, actions) { items }
+    SelectionChrome(
+        selection = selection,
+        items = items,
+        settings = settings,
+        actions = actions,
+        snackbars = favorites,
+        onMessage = { scope.launch { snackbar.showSnackbar(it) } },
+        onTrashed = onTrashed,
+        extraMore = extraMore,
+    )
 }
 
-/** Over this many items, sharing asks first (design 5.6). */
-private const val SHARE_WARN_OVER = 100
+/** Disabled rows (an album that already holds the photos) at Material's disabled alpha. */
+private const val DISABLED_ROW = 0.38f
 
 /** Bottom padding that lets a list scroll clear of whatever floats in the shell's bottom slot. */
 @Composable
@@ -376,14 +315,16 @@ fun ThumbRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     supporting: String? = null,
+    enabled: Boolean = true,
     leading: @Composable () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    Surface(onClick = onClick, shape = shape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.fillMaxWidth()) {
+    Surface(onClick = onClick, enabled = enabled, shape = shape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .heightIn(min = LocalLookTokens.current.listItemMinHeight)
-                .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical),
+                .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)
+                .graphicsLayer { alpha = if (enabled) 1f else DISABLED_ROW },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {

@@ -116,6 +116,7 @@ import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.ViewerPaging
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.LocalBarHost
 import com.markfoundry.gallery.ui.components.LocalHaptics
@@ -224,6 +225,7 @@ private fun ViewerContent(
     val tileCorner = LocalLookTokens.current.tileCorner
     val touchExploration = rememberTouchExploration(context)
     val albums by vm.albums.collectAsStateWithLifecycle()
+    val albumHub = LocalAlbumHub.current // albums3: Add to album
     fun say(message: String) {
         scope.launch { snackbars.showSnackbar(message, duration = SnackbarDuration.Short) }
     }
@@ -571,6 +573,7 @@ private fun ViewerContent(
                             item = current,
                             motionClip = motionPhotos.clipOf(current.id),
                             onFolder = { action -> folderPick = action to current },
+                            onAddToAlbum = albumHub?.let { hub -> { hub.addToAlbum(listOf(current)) } }, // albums3
                             onSetAs = { if (!ViewerIntents.setAs(context, current)) say("No app on this phone can use this") },
                             onOpenWith = { if (!ViewerIntents.openWith(context, current)) say("No app on this phone can open this") },
                             onPrint = { if (!ViewerPrint.print(context, current)) say("Could not print. Printing is not available on this phone.") },
@@ -645,6 +648,7 @@ private fun ViewerContent(
                 onPrint = if (current.isVideo) null else ({ if (!ViewerPrint.print(context, current)) say("Could not print. Printing is not available on this phone.") }),
                 onCopyTo = { folderPick = FolderAction.COPY to current },
                 onMoveToVault = { actions.moveToVault(listOf(current)) }, // vault3
+                onAddToAlbum = albumHub?.let { hub -> { hub.addToAlbum(listOf(current)) } }, // albums3
                 onShowInFolder = onShowInFolder?.let { open -> { open(Albums.keyOf(current)) } },
                 onMessage = ::say,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -763,6 +767,7 @@ private fun moreMenu(
     item: MediaItem,
     motionClip: MotionPhotoReader.Embedded?,
     onFolder: (FolderAction) -> Unit,
+    onAddToAlbum: (() -> Unit)?,
     onSetAs: () -> Unit,
     onOpenWith: () -> Unit,
     onPrint: () -> Unit,
@@ -772,8 +777,8 @@ private fun moreMenu(
 ): List<MenuEntry> {
     if (item.expiresSec > 0) return listOf(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith))
     return buildList {
-        // Albums of your own come with a later step: shown, named, not yet active.
-        add(MenuEntry("Add to album", Icons.Outlined.PhotoAlbum, enabled = false) {})
+        // albums3: the picker of the user's own albums (photos from anywhere, nothing moved).
+        add(MenuEntry("Add to album", Icons.Outlined.PhotoAlbum, enabled = onAddToAlbum != null) { onAddToAlbum?.invoke() })
         add(MenuEntry("Move to folder...", Icons.Outlined.DriveFileMove) { onFolder(FolderAction.MOVE) })
         add(MenuEntry("Copy to folder...", Icons.Outlined.ContentCopy) { onFolder(FolderAction.COPY) })
         if (!item.isVideo) add(MenuEntry("Set as...", Icons.Outlined.Wallpaper, onClick = onSetAs))

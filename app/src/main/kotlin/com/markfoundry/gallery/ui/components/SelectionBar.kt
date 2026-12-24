@@ -10,7 +10,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
@@ -19,8 +18,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Deselect
+import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LibraryAdd
@@ -65,6 +66,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.MediaFormat
 import com.markfoundry.gallery.domain.mediaSummary
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.tabular
@@ -223,10 +225,11 @@ private const val SHARE_WARN_COUNT = 100
 
 /**
  * Selection mode's bottom half (design 5.6): while anything is selected, the floating navigation bar becomes the
- * selection toolbar (through [BarToolbar], so the shell runs the morph). Share (filled), favourite, Move to Trash and
- * More. More holds the actions that come in a later build (Add to album, Move to Vault, shown disabled), "Set as..."
- * and "Open with..." for one item, and Details. Call once per screen; the dialogs live in the screen's composition.
- * [snackbars] (when given) confirms trash with Undo and favourites; [onMessage] reports an action that failed.
+ * selection toolbar (through [BarToolbar], so the shell runs the morph). Share (filled), Add to album, favourite, Move
+ * to Trash and More. More holds Move to Vault, Move to folder, Copy to folder, "Set as..." and "Open with..." for one
+ * item, [extraMore] (a screen's own), and Details. Call once per screen; the dialogs live in the screen's composition.
+ * [snackbars] (when given) confirms trash with Undo and favourites, [onTrashed] instead takes the trashed items;
+ * [onMessage] reports an action that failed. Add to album and the folder moves come from the shell's album hub.
  */
 @Composable
 fun SelectionChrome(
@@ -236,9 +239,13 @@ fun SelectionChrome(
     actions: MediaActions,
     snackbars: TrashUndo? = null,
     onMessage: (String) -> Unit = {},
+    onTrashed: ((List<MediaItem>) -> Unit)? = null,
+    extraMore: List<ToolbarAction> = emptyList(),
 ) {
     val context = LocalContext.current
     val haptics = LocalHaptics.current
+    // albums3: Add to album, Move to folder and Copy to folder (null in previews: left out).
+    val albums = LocalAlbumHub.current
     val key = remember { Any() }
     val active by remember(selection) { derivedStateOf { selection.active } }
     val allFavorite by rememberAllFavorite(selection, items)
@@ -256,7 +263,10 @@ fun SelectionChrome(
                     val chosen = selection.selected(items)
                     if (chosen.size > SHARE_WARN_COUNT) confirmShare = chosen else share(chosen)
                 }),
-                actions = listOf(
+                actions = listOfNotNull(
+                    albums?.let { hub ->
+                        ToolbarAction("Add to album", Icons.Outlined.LibraryAdd, { hub.addToAlbum(selection.selected(items), onDone = selection::clear) })
+                    },
                     ToolbarAction(
                         if (allFavorite) "Remove from Favorites" else "Add to Favorites",
                         if (allFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
@@ -269,7 +279,7 @@ fun SelectionChrome(
                         },
                     ),
                     ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, {
-                        trashSelected(selection, items, actions).let { snackbars?.onTrashed(it) }
+                        trashSelected(selection, items, actions).let { if (onTrashed != null) onTrashed(it) else snackbars?.onTrashed(it) }
                     }),
                     ToolbarAction("More options", Icons.Outlined.MoreVert, { menu = true }),
                 ),
@@ -277,12 +287,22 @@ fun SelectionChrome(
             // The menu opens from the More button at the toolbar's end.
             Box(Modifier.align(Alignment.TopEnd).padding(end = Spacing.s).size(Spacing.touchTarget)) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    Coming("Add to album", Icons.Outlined.LibraryAdd)
                     // vault3: Move to Vault hands the selection to the vault, which opens to finish it.
                     MenuAction("Move to Vault", Icons.Outlined.Lock) {
                         menu = false
                         actions.moveToVault(selection.selected(items))
                         selection.clear()
+                    }
+                    // albums3: a device folder to pick or make; moves skip Download and Documents.
+                    if (albums != null) {
+                        MenuAction("Move to folder...", Icons.Outlined.DriveFileMove) {
+                            menu = false
+                            albums.moveToFolder(selection.selected(items), onDone = selection::clear)
+                        }
+                        MenuAction("Copy to folder...", Icons.Outlined.ContentCopy) {
+                            menu = false
+                            albums.copyToFolder(selection.selected(items), onDone = selection::clear)
+                        }
                     }
                     if (selection.count == 1) {
                         val one = selection.selected(items).firstOrNull()
@@ -293,6 +313,12 @@ fun SelectionChrome(
                         MenuAction("Open with...", Icons.AutoMirrored.Outlined.OpenInNew) {
                             menu = false
                             if (one != null && !ViewerIntents.openWith(context, one)) onMessage(NO_APP)
+                        }
+                    }
+                    for (extra in extraMore) {
+                        MenuAction(extra.label, extra.icon) {
+                            menu = false
+                            extra.onClick()
                         }
                     }
                     MenuAction("Details", Icons.Outlined.Info) {
@@ -334,22 +360,6 @@ private const val NO_APP = "Could not open it. No app on this phone takes this f
 internal fun selectionDetails(items: List<MediaItem>): String {
     val videos = items.count { it.isVideo }
     return "${mediaSummary(items.size - videos, videos)}. ${MediaFormat.fileSize(items.sumOf { it.sizeBytes })} in total."
-}
-
-/** A menu entry for an action that comes in a later build: shown, disabled, and saying so. */
-@Composable
-private fun Coming(label: String, icon: ImageVector) {
-    DropdownMenuItem(
-        text = {
-            Column {
-                Text(label)
-                Text("Coming soon", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        },
-        leadingIcon = { Icon(icon, contentDescription = null) },
-        enabled = false,
-        onClick = {},
-    )
 }
 
 @Composable
