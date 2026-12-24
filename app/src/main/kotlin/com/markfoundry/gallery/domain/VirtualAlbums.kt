@@ -305,6 +305,12 @@ data class VirtualAlbums(val albums: List<VirtualAlbum> = emptyList()) {
             } catch (_: Exception) {
                 return VirtualAlbums()
             }
+            return fromJsonObject(o)
+        }
+
+        /** [fromJson] of an object already parsed (the store parses its file once). Never throws. */
+        fun fromJsonObject(o: JSONObject?): VirtualAlbums {
+            if (o == null) return VirtualAlbums()
             val list = o.optJSONArray("albums") ?: return VirtualAlbums()
             val seen = HashSet<String>()
             val out = ArrayList<VirtualAlbum>(list.length())

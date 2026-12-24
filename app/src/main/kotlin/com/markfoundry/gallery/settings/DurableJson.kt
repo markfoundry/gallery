@@ -60,6 +60,31 @@ internal object DurableJson {
         return Loaded(text, readOnly = isNewer(text))
     }
 
+    /** What [loadObject] found: the parsed object (null for none or a damaged file) and whether to never write it. */
+    class LoadedObject(val obj: JSONObject?, val readOnly: Boolean, val movedAside: File? = null)
+
+    /**
+     * [load] for a file holding one JSON object with an integer [versionKey], parsing it once: the same object is the
+     * validity check, the version test against [current] and what the store decodes (docs/PERFORMANCE.md, round 4:
+     * the album stores were parsed three times at start, on the main thread). Anything that is not an object counts as
+     * damaged and is kept as `<name>.bak`.
+     */
+    fun loadObject(file: File, versionKey: String, current: Int): LoadedObject {
+        if (!file.exists()) return LoadedObject(null, readOnly = false)
+        val text = try {
+            file.readText()
+        } catch (_: IOException) {
+            return LoadedObject(null, readOnly = true)
+        }
+        val obj = try {
+            JSONObject(text)
+        } catch (_: Exception) {
+            val bak = backupOf(file)
+            return if (file.renameTo(bak)) LoadedObject(null, readOnly = false, movedAside = bak) else LoadedObject(null, readOnly = true)
+        }
+        return LoadedObject(obj, readOnly = obj.optInt(versionKey, current) > current)
+    }
+
     /** Writes [text] to [file] through a fsynced temporary file and a rename. False when it could not. */
     fun write(file: File, text: String): Boolean {
         val tmp = File(file.parentFile, "${file.name}.tmp")
