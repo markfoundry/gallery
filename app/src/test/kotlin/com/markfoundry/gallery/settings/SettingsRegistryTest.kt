@@ -100,6 +100,8 @@ class SettingsRegistryTest {
         // Every word must match; order and case do not matter.
         assertEquals(keys("columns landscape").first(), "columnsLandscape")
         assertTrue(keys("zzzz").isEmpty())
+        // Word starts only: "reset" is not found inside "preset".
+        assertEquals(listOf("resetAll"), keys("reset"))
         assertTrue(keys("   ").isEmpty())
         assertFalse("dynamicColor" in SettingsRegistry.search("wallpaper", defaults, Env(30)).map { it.key })
     }

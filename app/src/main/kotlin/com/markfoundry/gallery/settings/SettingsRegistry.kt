@@ -402,19 +402,24 @@ object SettingsRegistry {
             .map { it.first }
     }
 
+    private fun words(text: String) = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+
+    private class SearchText(val title: List<String>, val keywords: List<String>, val extra: List<String>)
+
+    private val searchText = HashMap<String, SearchText>()
+
+    /** Matches the start of words only, so "reset" finds "Reset all" but not "preset". */
     private fun score(e: Entry, terms: List<String>): Int? {
-        val title = e.title.lowercase()
-        val words = title.split(' ')
-        val keywords = e.keywords.map { it.lowercase() }
-        val extra = ((e as? Setting<*>)?.extraSearchText.orEmpty() + e.summary + e.section.title).map { it.lowercase() }
+        val text = searchText.getOrPut(e.key) {
+            val extra = (e as? Setting<*>)?.extraSearchText.orEmpty() + e.summary + e.section.title
+            SearchText(words(e.title), e.keywords.flatMap(::words), extra.flatMap(::words))
+        }
         var total = 0
         for (t in terms) {
             total += when {
-                words.any { it.startsWith(t) } -> 5
-                title.contains(t) -> 4
-                keywords.any { it.startsWith(t) } -> 3
-                keywords.any { it.contains(t) } -> 2
-                extra.any { it.contains(t) } -> 1
+                text.title.any { it.startsWith(t) } -> 5
+                text.keywords.any { it.startsWith(t) } -> 3
+                text.extra.any { it.startsWith(t) } -> 1
                 else -> return null
             }
         }
