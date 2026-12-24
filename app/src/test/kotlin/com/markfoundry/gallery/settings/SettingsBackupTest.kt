@@ -128,6 +128,37 @@ class SettingsBackupTest {
         assertEquals(LookPresets.apply(defaults, Look.MAGAZINE).copy(amoled = true), r.settings)
     }
 
+    /** What a v2 export of an untouched install held. */
+    private val v2Export = """{"format":"photos-settings","formatVersion":1,"app":"Photos","settings":{"schemaVersion":2,
+        "look":"CLASSIC","themeMode":"SYSTEM","amoled":false,"dynamicColor":true,"accent":0,"textScalePercent":100,"haptics":true,
+        "columnsPortrait":4,"columnsLandscape":6,"spacingDp":2,"tileCornerDp":6,"tileShape":"SQUARE","grouping":"MONTH",
+        "sortKey":"TAKEN","sortDescending":true,"pinchToZoomColumns":true,"showVideoBadge":true,"showFavoriteBadge":true,
+        "startTab":"PHOTOS","viewerBackground":"BLACK","tapToHideUi":true,"swipeDownToClose":true,"keepScreenOnInViewer":false,
+        "doubleTapZoomPercent":250,"videoAutoplay":true,"videoLoop":false,"videoMute":false,"trashRetentionDays":30,
+        "confirmPermanentDelete":true,"stripLocationOnShare":true,"hideScreenshots":false}}"""
+
+    @Test
+    fun anUntouchedV2ExportImportsAsTheNewClassicWithoutNotes() {
+        val r = ok(SettingsBackup.parse(v2Export, LookPresets.apply(defaults, Look.COMPACT)))
+        assertEquals(defaults, r.settings)
+        assertTrue(r.notes.toString(), r.notes.isEmpty())
+    }
+
+    @Test
+    fun aV2AccentBeyondTheNewListIsMovedNotReportedAsOutOfRange() {
+        val text = v2Export.replace("\"dynamicColor\":true,\"accent\":0", "\"dynamicColor\":false,\"accent\":7")
+        val r = ok(SettingsBackup.parse(text, defaults))
+        assertEquals(6, r.settings.accent)
+        assertTrue(r.notes.toString(), r.notes.isEmpty())
+    }
+
+    @Test
+    fun aPartialV2FileLeavesTheLookAlone() {
+        val compact = LookPresets.apply(defaults, Look.COMPACT)
+        val r = ok(SettingsBackup.parse("""{"settings":{"schemaVersion":2,"amoled":true}}""", compact))
+        assertEquals(compact.copy(amoled = true), r.settings)
+    }
+
     @Test
     fun readLimitedStopsAtTheCapAndStripsTheByteOrderMark() {
         assertNull(SettingsBackup.readLimited(ByteArrayInputStream(ByteArray(SettingsBackup.MAX_BYTES + 10) { 'a'.code.toByte() })))
