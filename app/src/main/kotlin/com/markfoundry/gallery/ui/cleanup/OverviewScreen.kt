@@ -119,38 +119,59 @@ internal fun CleanupOverviewScreen(
             }
         },
     ) { padding ->
-        when {
-            error && !complete -> EmptyState(
-                Icons.Outlined.ErrorOutline,
-                "Could not finish checking",
-                Modifier.padding(padding).appear(),
-                body = "Nothing was changed.",
-                actionLabel = "Try again",
-                onAction = onRetry,
-                tone = EmptyTone.ERROR,
-            )
-            CleanupOverview.nothingAtAll(report) -> EmptyState(
-                Icons.Outlined.CheckCircle,
-                "Nothing to clean up",
-                Modifier.padding(padding).appear(),
-                body = "No duplicates, similar shots or large files found.",
-            )
-            else -> LazyColumn(
-                Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = Spacing.screenMargin,
-                    end = Spacing.screenMargin,
-                    top = padding.calculateTopPadding(),
-                    bottom = barClearance() + Spacing.m,
-                ),
-                verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
-            ) {
-                item(key = "summary", contentType = "summary") {
-                    SummaryCard(report, Modifier.padding(bottom = Spacing.groupGap - Spacing.groupItemGap))
-                }
-                itemsIndexed(rows, key = { _, r -> r.kind.name }, contentType = { _, _ -> "row" }) { i, row ->
-                    CategoryRow(row, segmentShape(i, rows.size), onClick = { onOpen(row.kind) })
-                }
+        val motion = LocalMotion.current
+        val body = when {
+            error && !complete -> Body.ERROR
+            CleanupOverview.nothingAtAll(report) -> Body.NOTHING
+            else -> Body.LIST
+        }
+        AnimatedContent(body, transitionSpec = { fadeIn(motion.effects()) togetherWith fadeOut(motion.effects()) }, label = "overview") { shown ->
+            OverviewBody(shown, report, rows, padding, onOpen, onRetry)
+        }
+    }
+}
+
+private enum class Body { ERROR, NOTHING, LIST }
+
+@Composable
+private fun OverviewBody(
+    body: Body,
+    report: CleanupReport?,
+    rows: List<OverviewRow>,
+    padding: PaddingValues,
+    onOpen: (CleanupKind) -> Unit,
+    onRetry: () -> Unit,
+) {
+    when (body) {
+        Body.ERROR -> EmptyState(
+            Icons.Outlined.ErrorOutline,
+            "Could not finish checking",
+            Modifier.padding(padding).appear(),
+            actionLabel = "Try again",
+            onAction = onRetry,
+            tone = EmptyTone.ERROR,
+        )
+        Body.NOTHING -> EmptyState(
+            Icons.Outlined.CheckCircle,
+            "Nothing to clean up",
+            Modifier.padding(padding).appear(),
+            body = "No duplicates, similar shots or large files found.",
+        )
+        Body.LIST -> LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = Spacing.screenMargin,
+                end = Spacing.screenMargin,
+                top = padding.calculateTopPadding(),
+                bottom = barClearance() + Spacing.m,
+            ),
+            verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
+        ) {
+            item(key = "summary", contentType = "summary") {
+                SummaryCard(report, Modifier.padding(bottom = Spacing.groupGap - Spacing.groupItemGap))
+            }
+            itemsIndexed(rows, key = { _, r -> r.kind.name }, contentType = { _, _ -> "row" }) { i, row ->
+                CategoryRow(row, segmentShape(i, rows.size), onClick = { onOpen(row.kind) })
             }
         }
     }
