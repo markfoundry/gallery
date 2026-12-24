@@ -1,0 +1,107 @@
+package com.markfoundry.gallery.vault
+
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** Cheap Argon2id cost so tests stay fast; one test pins the production cost separately. */
+val TEST_KDF_PARAMS = Argon2Params(memoryKiB = 64, iterations = 1)
+
+/** Stands in for the non-auth Keystore key. [lose] simulates a keystore reset. */
+class FakeDeviceKey : DeviceKey {
+    private var key: ByteArray? = null
+
+    override fun seal(plain: ByteArray, ad: ByteArray): ByteArray {
+        val k = key ?: Rng.bytes(32).also { key = it }
+        return Gcm.seal(k, plain, ad)
+    }
+
+    override fun open(sealed: ByteArray, ad: ByteArray): ByteArray {
+        val k = key ?: throw KeyUnavailableException("gone")
+        return Gcm.open(k, sealed, ad)
+    }
+
+    override fun delete() {
+        key = null
+    }
+
+    fun lose() = delete()
+}
+
+/** Stands in for the auth-per-use Keystore key: same cipher flow, no prompt. */
+class FakeBiometricKeys(var enrolled: Boolean = true) : BiometricKeys {
+    private var key: SecretKey? = null
+    var invalidated = false
+
+    override fun isAvailable() = enrolled
+
+    override fun newEncryptCipher(): Cipher {
+        val k = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        key = k
+        invalidated = false
+        return Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, k) }
+    }
+
+    override fun decryptCipher(iv: ByteArray): BiometricCipher {
+        if (invalidated) return BiometricCipher.Invalidated
+        val k = key ?: return BiometricCipher.Missing
+        return BiometricCipher.Ready(Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, k, GCMParameterSpec(128, iv)) })
+    }
+
+    override fun delete() {
+        key = null
+    }
+}
+
+class FakeClock(var wall: Long = 1_800_000_000_000L, var elapsed: Long = 5_000L) : VaultClock {
+    override fun wallMs() = wall
+    override fun elapsedMs() = elapsed
+
+    fun advance(ms: Long) {
+        wall += ms
+        elapsed += ms
+    }
+}
+
+/** fsync that can be told to fail, to test what a failed write leaves behind. */
+class FaultyDurability : Durability {
+    var failSync: ((FileOutputStream) -> Boolean)? = null
+
+    override fun syncFile(out: FileOutputStream) {
+        if (failSync?.invoke(out) == true) throw IOException("fsync failed")
+        out.fd.sync()
+    }
+
+    override fun syncDir(dir: File) = Unit
+}
+
+class TestEnv(
+    val dir: File = Files.createTempDirectory("vault-test").toFile(),
+    val device: FakeDeviceKey = FakeDeviceKey(),
+    val bio: FakeBiometricKeys? = FakeBiometricKeys(),
+    val clock: FakeClock = FakeClock(),
+    val durability: FaultyDurability = FaultyDurability(),
+) {
+    val platform = VaultPlatform(device, bio, Argon2id, TEST_KDF_PARAMS, clock, durability)
+
+    fun cleanup() {
+        dir.deleteRecursively()
+    }
+}
+
+fun bytesOf(size: Int, seed: Int): ByteArray = ByteArray(size) { ((it * 31 + seed * 7) xor (it shr 9)).toByte() }
+
+fun File.containsBytes(needle: ByteArray): Boolean {
+    val hay = readBytes()
+    if (needle.isEmpty() || hay.size < needle.size) return false
+    outer@ for (i in 0..hay.size - needle.size) {
+        for (j in needle.indices) if (hay[i + j] != needle[j]) continue@outer
+        return true
+    }
+    return false
+}
