@@ -32,11 +32,11 @@ object PrivacyReport {
         put(P + "MANAGE_MEDIA", Known(Kind.MEDIA_MANAGEMENT, "Media management", "To move and delete without a prompt each time"))
         for (p in listOf("USE_BIOMETRIC", "USE_FINGERPRINT")) put(P + p, Known(Kind.BIOMETRIC, "Fingerprint or face", "To open the Vault"))
         put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "Only for a scan you start"))
-        for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_SPECIAL_USE")) {
+        // People "Scan now": a foreground service with a notification, and the wake lock WorkManager holds while it runs.
+        for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_SPECIAL_USE", "WAKE_LOCK")) {
             put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To finish a scan you start, with a notification"))
         }
         put(P + "ACCESS_NETWORK_STATE", Known(Kind.LIBRARY, "Network status", "Added by a library. Tells only whether the phone is online; without the internet permission the app still cannot connect"))
-        put(P + "WAKE_LOCK", Known(Kind.LIBRARY, "Keep awake", "Added by a library: stops the phone sleeping while a video plays"))
         put(P + "RECEIVE_BOOT_COMPLETED", Known(Kind.LIBRARY, "Run at start-up", "Added by a library to restart scheduled work after a reboot"))
     }
 

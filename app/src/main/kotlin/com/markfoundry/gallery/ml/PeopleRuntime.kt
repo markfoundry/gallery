@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ml
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import java.io.File
@@ -15,8 +16,13 @@ class PeopleRuntime private constructor(private val app: Context) {
     private val dbFile = File(dir, "faces.db")
     val prefs = PeoplePrefsFile(File(dir, "people.json"))
     private val keys = DataKeyFile(File(dir, "face.key"), KeystoreKeyWrapper())
-    val models: ModelProvider = AssetModelProvider(app)
-    val engine = PeopleEngine(enabled = { prefs.value.enabled }, openStore = ::openStore)
+    val models: ModelProvider = debugModels() ?: AssetModelProvider(app)
+
+    /**
+     * Open only with consent AND usable models: with the models missing (this build) or broken nothing can be
+     * scanned, so no face database or key is created just by looking at the People screens.
+     */
+    val engine = PeopleEngine(enabled = { prefs.value.enabled && models.status() == ModelStatus.READY }, openStore = ::openStore)
 
     private val eraser = FaceDataEraser(
         prefs, engine, keys,
@@ -55,6 +61,22 @@ class PeopleRuntime private constructor(private val app: Context) {
     fun storageBytes(): Long = listOf(dbFile, File("${dbFile.path}-wal"), File("${dbFile.path}-journal"), File(dir, "face.key"))
         .sumOf { if (it.isFile) it.length() else 0L }
 
+    /**
+     * Debug builds may carry fake models in `src/debug` (`DebugFaceModels`) for emulator checks of the People
+     * screens; they turn on only when a flag file is present. A release build has no such class, and a build that
+     * is not debuggable never looks for it.
+     */
+    private fun debugModels(): ModelProvider? {
+        if (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return null
+        return try {
+            Class.forName(DEBUG_MODELS).getMethod("create", Context::class.java).invoke(null, app) as? ModelProvider
+        } catch (_: ReflectiveOperationException) {
+            null
+        } catch (_: LinkageError) {
+            null
+        }
+    }
+
     private fun openStore(): FaceStore {
         val key = try {
             keys.loadOrCreate()
@@ -70,6 +92,7 @@ class PeopleRuntime private constructor(private val app: Context) {
 
     companion object {
         private const val TAG = "People"
+        private const val DEBUG_MODELS = "com.markfoundry.gallery.ml.DebugFaceModels"
 
         @Volatile
         private var instance: PeopleRuntime? = null

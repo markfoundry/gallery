@@ -1,140 +1,249 @@
 package com.markfoundry.gallery.ui.people
 
 import android.text.format.Formatter
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import com.markfoundry.gallery.ml.FaceRef
+import com.markfoundry.gallery.ui.albums.PushedTopBar
+import com.markfoundry.gallery.ui.albums.fadeThrough
+import com.markfoundry.gallery.ui.albums.itemMotion
+import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.SegmentedList
+import com.markfoundry.gallery.ui.components.WellTone
+import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.Spacing
 
 /**
- * DESIGN 5.27, plain: the switch, "Scan only while charging", hidden people, storage, delete all.
- * Turning the switch off asks the same question as "Delete all face data" and does the same thing.
+ * People settings (design 5.27, also Settings > People): the master switch, "Scan only while charging", hidden people,
+ * the size of the face data, and one way out in its own group, "Delete all face data". Turning the switch off asks the
+ * same question and does the same thing. Turning it on goes through the consent screen, the only way in (5.23).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PeopleSettingsScreen(controller: PeopleController, state: PeopleState, onBack: () -> Unit, onHidden: () -> Unit, onTurnedOff: () -> Unit) {
+fun PeopleSettingsScreen(
+    controller: PeopleController,
+    state: PeopleState,
+    onBack: () -> Unit,
+    onHidden: () -> Unit,
+    onTurnOn: () -> Unit,
+    onAskDelete: () -> Unit,
+    deleting: Boolean,
+) {
     val context = LocalContext.current
-    var confirm by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
+    val motion = LocalMotion.current
+    val haptics = LocalHaptics.current
     val on = state.prefs.enabled
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("People settings") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") } },
-        )
-        Column(Modifier.padding(16.dp)) {
-            Card(Modifier.fillMaxWidth()) {
-                ListItem(
-                    headlineContent = { Text("People") },
-                    supportingContent = { Text("Group photos by who is in them") },
-                    trailingContent = { Switch(checked = on, onCheckedChange = { if (it) controller.turnOn() else confirm = true }) },
+        PushedTopBar("People settings", onBack, scroll)
+        Column(
+            Modifier.weight(1f).nestedScroll(scroll.nestedScrollConnection).verticalScroll(rememberScrollState())
+                .padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
+            verticalArrangement = Arrangement.spacedBy(Spacing.groupGap),
+        ) {
+            SegmentedList {
+                item(
+                    "People", supporting = "Group photos by who is in them", icon = Icons.Outlined.Face,
+                    onClick = { if (on) onAskDelete() else onTurnOn() },
+                    trailing = {
+                        Switch(checked = on, onCheckedChange = { want ->
+                            haptics.perform(if (want) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                            if (want) onTurnOn() else onAskDelete()
+                        })
+                    },
                 )
             }
-            if (!on) {
-                Text("People is off. No face data is stored.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
-            } else {
-                Card(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-                    ListItem(
-                        headlineContent = { Text("Scan only while charging") },
-                        trailingContent = { Switch(checked = state.prefs.onlyWhileCharging, onCheckedChange = controller::setOnlyWhileCharging) },
+            AnimatedContent(on, transitionSpec = { motion.fadeThrough() }, label = "peopleOn") { enabled ->
+                if (!enabled) {
+                    Text(
+                        "People is off. No face data is stored.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xs),
                     )
-                    ListItem(headlineContent = { Text("Hidden people") }, modifier = Modifier.clickable(onClick = onHidden))
-                    ListItem(
-                        headlineContent = { Text("Face data on this phone") },
-                        trailingContent = { Text(Formatter.formatShortFileSize(context, state.storageBytes)) },
-                    )
-                }
-                Card(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-                    ListItem(
-                        leadingContent = {
-                            if (deleting) CircularProgressIndicator(Modifier.size(24.dp))
-                            else Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                        },
-                        headlineContent = { Text("Delete all face data", color = MaterialTheme.colorScheme.error) },
-                        supportingContent = { Text("Removes every group and name. Photos are not touched.") },
-                        modifier = Modifier
-                            .clickable(enabled = !deleting) { confirm = true }
-                            .semantics { contentDescription = "Delete all face data. Removes every group and name. Photos are not touched." },
-                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupGap)) {
+                        SegmentedList {
+                            item(
+                                "Scan only while charging",
+                                supporting = "Scan now still works at any time",
+                                icon = Icons.Outlined.BatteryChargingFull,
+                                onClick = { controller.setOnlyWhileCharging(!state.prefs.onlyWhileCharging) },
+                                trailing = {
+                                    Switch(checked = state.prefs.onlyWhileCharging, onCheckedChange = { want ->
+                                        haptics.perform(if (want) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                                        controller.setOnlyWhileCharging(want)
+                                    })
+                                },
+                            )
+                            item(
+                                "Hidden people",
+                                supporting = if (state.hidden.isEmpty()) "None" else PeopleText.people(state.hidden.size),
+                                icon = Icons.Outlined.VisibilityOff,
+                                onClick = onHidden,
+                                trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                            )
+                            item(
+                                "Face data on this phone",
+                                supporting = "Encrypted, not backed up",
+                                icon = Icons.Outlined.Storage,
+                                trailing = {
+                                    Text(
+                                        Formatter.formatShortFileSize(context, state.storageBytes),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                            )
+                        }
+                        DeleteAllRow(deleting, onAskDelete)
+                    }
                 }
             }
         }
     }
-    if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("Delete all face data?") },
-            text = { Text("All groups, names and face data are removed from this phone. Your photos are not touched. This cannot be undone.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirm = false
-                    deleting = true
-                    FaceCrops.clear()
-                    controller.deleteAll {
-                        deleting = false
-                        onTurnedOff()
+}
+
+/** The one destructive row, in `error` with its icon and the consequence line (design 5.27, 2.1). */
+@Composable
+private fun DeleteAllRow(deleting: Boolean, onClick: () -> Unit) {
+    val error = MaterialTheme.colorScheme.error
+    val motion = LocalMotion.current
+    Surface(
+        onClick = onClick,
+        enabled = !deleting,
+        shape = segmentShape(0, 1),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+            contentDescription = "Delete all face data. Removes every group and name. Photos are not touched."
+        },
+    ) {
+        Row(
+            Modifier.heightIn(min = LocalLookTokens.current.listItemMinHeight).padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            Box(Modifier.size(PeopleSizes.listFace), contentAlignment = Alignment.Center) {
+                AnimatedContent(deleting, transitionSpec = { motion.fadeThrough() }, label = "deleting") { busy ->
+                    if (busy) {
+                        CircularProgressIndicator(Modifier.size(Spacing.l), color = error, strokeWidth = Spacing.xs / 2)
+                    } else {
+                        IconWell(Icons.Outlined.ErrorOutline, tone = WellTone.ERROR)
                     }
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
-        )
+                }
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Delete all face data", style = MaterialTheme.typography.bodyLarge, color = error)
+                Text("Removes every group and name. Photos are not touched.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
-/** Hidden people, with a way back. */
+/**
+ * "Delete all face data?" (design 5.27): the consequence in plain words and a filled `error` Delete. Used by the row,
+ * the master switch and "Turn off People" on the other People pages.
+ */
+@Composable
+fun DeleteAllDialog(onDismiss: () -> Unit, onDelete: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete all face data?") },
+        text = { Text("All groups, names and face data are removed from this phone. Your photos are not touched. This cannot be undone.") },
+        confirmButton = {
+            Button(
+                onClick = onDelete,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+            ) { Text("Delete") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Hidden people: still grouped, not shown in People; "Show" brings one back (and can be undone). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HiddenPeopleScreen(controller: PeopleController, state: PeopleState, onBack: () -> Unit) {
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Hidden people") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") } },
-        )
+        PushedTopBar("Hidden people", onBack, scroll)
         if (state.hidden.isEmpty()) {
-            PeopleEmpty(Icons.Outlined.VisibilityOff, "No hidden people", "People you hide stay grouped but are not shown in People.")
+            EmptyState(Icons.Outlined.VisibilityOff, "No hidden people", body = "People you hide stay grouped but are not shown in People.")
         } else {
-            LazyColumn {
-                items(state.hidden, key = { it.id }) { p ->
+            LazyColumn(
+                Modifier.nestedScroll(scroll.nestedScrollConnection),
+                contentPadding = PaddingValues(horizontal = Spacing.screenMargin, vertical = Spacing.s),
+                verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
+            ) {
+                itemsIndexed(state.hidden, key = { _, p -> p.id }) { i, p ->
                     val face by produceState<FaceRef?>(null, p.coverFaceId) { value = p.coverFaceId?.let { controller.face(it) } }
-                    ListItem(
-                        leadingContent = { FaceCrop(face, 48.dp, CircleShape) },
-                        headlineContent = { Text(p.name ?: "Unnamed person") },
-                        supportingContent = { Text("${p.photoCount} photos") },
-                        trailingContent = { TextButton(onClick = { controller.setHidden(p.id, false) }) { Text("Show") } },
-                    )
+                    Surface(shape = segmentShape(i, state.hidden.size), color = MaterialTheme.colorScheme.surfaceContainer, modifier = itemMotion().fillMaxWidth()) {
+                        Row(
+                            Modifier.heightIn(min = LocalLookTokens.current.listItemMinHeight).padding(start = Spacing.listItemHorizontal, end = Spacing.xs, top = Spacing.listItemVertical, bottom = Spacing.listItemVertical),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                        ) {
+                            FaceCrop(face, PeopleSizes.listFace, CircleShape)
+                            Column(Modifier.weight(1f)) {
+                                Text(PeopleText.displayName(p.name), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(PeopleText.photos(p.photoCount), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { controller.setHidden(p.id, false) }, modifier = Modifier.semantics { contentDescription = "Show ${PeopleText.displayName(p.name)}" }) {
+                                Text("Show")
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -2,10 +2,5 @@
 # Counts may only go down. Lower a number (or delete its line) when you replace literals with tokens.
 albums/OrganizeUi.kt 14
 settings/SettingRows.kt 3
-people/ConsentScreen.kt 15
-people/PeopleGrid.kt 15
-people/PeopleSettings.kt 6
-people/PersonScreen.kt 9
-people/ReviewScreen.kt 9
 vault/PlainVaultScreens.kt 14
 editor/EditorScreen.kt 15

@@ -6,6 +6,7 @@ import android.graphics.ImageDecoder
 import android.graphics.Rect
 import android.provider.MediaStore
 import android.util.LruCache
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -15,18 +16,22 @@ import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import com.markfoundry.gallery.ml.FaceRef
+import com.markfoundry.gallery.ui.theme.LocalMotion
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -42,6 +47,9 @@ object FaceCrops {
     private val cache = LruCache<Long, ImageBitmap>(48)
 
     fun clear() = cache.evictAll()
+
+    /** A crop already in memory, so a page coming back draws it in its first frame. */
+    fun cached(faceId: Long): ImageBitmap? = cache.get(faceId)
 
     suspend fun load(context: Context, face: FaceRef): ImageBitmap? {
         cache.get(face.faceId)?.let { return it }
@@ -72,20 +80,32 @@ object FaceCrops {
     }
 }
 
-/** A face crop (or a neutral silhouette while it loads or when the photo is gone). Decorative for TalkBack. */
+/**
+ * A face crop (or a neutral silhouette while it loads or when the photo is gone). Decorative for TalkBack. A crop
+ * already in memory shows at once; one that had to be decoded fades in over 120 ms (design 2.9).
+ */
 @Composable
 fun FaceCrop(face: FaceRef?, size: Dp, shape: Shape, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val image by produceState<ImageBitmap?>(null, face?.faceId) { value = face?.let { FaceCrops.load(context, it) } }
+    val motion = LocalMotion.current
+    val cached = remember(face?.faceId) { face?.let { FaceCrops.cached(it.faceId) } }
+    // produceState keeps its old value when the key changes (a new cover), so start each face from its own cache entry.
+    val image by produceState(cached, face?.faceId) {
+        value = cached
+        if (cached == null) value = face?.let { FaceCrops.load(context, it) }
+    }
+    val shown = remember(face?.faceId) { Animatable(if (cached != null) 1f else 0f) }
+    LaunchedEffect(image) { if (image != null && shown.value < 1f) shown.animateTo(1f, motion.tweenOrFade(FADE_IN_MS)) }
     Box(
         modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest),
         contentAlignment = Alignment.Center,
     ) {
+        Icon(Icons.Outlined.Face, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(size / 2))
         val img = image
         if (img != null) {
-            Image(img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
-        } else {
-            Icon(Icons.Outlined.Face, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Image(img, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size).graphicsLayer { alpha = shown.value })
         }
     }
 }
+
+private const val FADE_IN_MS = 120

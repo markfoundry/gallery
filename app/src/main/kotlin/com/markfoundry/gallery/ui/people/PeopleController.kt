@@ -35,8 +35,10 @@ import kotlinx.coroutines.withContext
 /** The library as the app shell has it: [items] newest first, the Trash, and the access level. */
 data class LibraryInput(val items: List<MediaItem>, val trashed: List<MediaItem>, val access: Access)
 
-/** A snackbar after an action: [message] and, when it can be undone, the token. */
-data class PeopleNotice(val message: String, val undo: UndoToken? = null, val id: Long = System.nanoTime())
+/** A snackbar after an action: [message] and, when it can be undone, the token ([more] for actions on several people). */
+data class PeopleNotice(val message: String, val undo: UndoToken? = null, val id: Long = System.nanoTime(), val more: List<UndoToken> = emptyList()) {
+    val canUndo: Boolean get() = undo != null || more.isNotEmpty()
+}
 
 /** Everything the People grid shows at once. [people] is null while loading. */
 data class PeopleState(
@@ -102,9 +104,9 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
         _state.value = PeopleState(
             prefs = i.prefs,
             models = models,
-            people = rt.engine.people(),
-            hidden = rt.engine.hiddenPeople(),
-            banner = if (models == ModelStatus.READY) ScanBanner.of(progress.copy(manual = i.work.manual), i.work.running, i.prefs.onlyWhileCharging) else null,
+            people = PeopleOrder.sort(rt.engine.people()),
+            hidden = PeopleOrder.sort(rt.engine.hiddenPeople()),
+            banner = if (models == ModelStatus.READY) ScanBanner.of(progress.copy(manual = i.work.manual), i.work.running, i.prefs.onlyWhileCharging, waiting = i.work.waiting) else null,
             scanComplete = plan?.toScan?.isEmpty() == true,
             modelFailed = models == ModelStatus.BROKEN || i.progress.phase == ScanPhase.MODEL_FAILED,
             storageBytes = rt.storageBytes(),
@@ -123,10 +125,10 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
 
     fun setOnlyWhileCharging(on: Boolean) = io { rt.setOnlyWhileCharging(on) }
 
-    /** "Delete all face data" and turning the switch off. */
-    fun deleteAll(onDone: () -> Unit = {}) = io {
+    /** "Delete all face data" and turning the switch off. [message] is the snackbar after it. */
+    fun deleteAll(message: String = "Face data deleted", onDone: () -> Unit = {}) = io {
         rt.deleteAll()
-        _notice.value = PeopleNotice("Face data deleted")
+        _notice.value = PeopleNotice(message)
         withContext(Dispatchers.Main) { onDone() }
     }
 
@@ -151,14 +153,12 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
 
     fun merge(target: Long, sources: Collection<Long>, targetName: String?) = io {
         val u = rt.engine.merge(target, sources)
-        _notice.value = PeopleNotice(if (targetName != null) "Merged with $targetName" else "Merged", u)
+        _notice.value = PeopleNotice(PeopleText.merged(targetName), u)
     }
 
     fun notThisPerson(id: Long, photoIds: Collection<Long>, name: String?) = io {
         val u = rt.engine.notThisPerson(id, photoIds)
-        val n = photoIds.size
-        val what = if (n == 1) "1 photo" else "$n photos"
-        _notice.value = PeopleNotice(if (name != null) "Removed $what from $name" else "Removed $what", u)
+        _notice.value = PeopleNotice(PeopleText.removedPhotos(photoIds.size, name), u)
     }
 
     fun moveToPerson(id: Long, photoIds: Collection<Long>, to: Long?, toName: String?) = io {
@@ -166,17 +166,23 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
         _notice.value = PeopleNotice(if (toName != null) "Moved to $toName" else "Moved to a new person", u)
     }
 
-    fun answer(id: Long, faceId: Long, yes: Boolean) = io {
+    fun answer(id: Long, faceId: Long, yes: Boolean, name: String? = null) = io {
         val u = if (yes) rt.engine.accept(id, faceId) else rt.engine.reject(id, faceId)
-        _notice.value = PeopleNotice(if (yes) "Added" else "Removed", u)
+        _notice.value = PeopleNotice(PeopleText.answered(yes, name), u)
     }
 
-    fun setHidden(id: Long, hidden: Boolean) = io {
-        val u = rt.engine.setHidden(id, hidden)
-        _notice.value = PeopleNotice(if (hidden) "Person hidden" else "Person shown", u)
+    fun setHidden(id: Long, hidden: Boolean) = setHidden(listOf(id), hidden)
+
+    /** Hides (or shows) several people at once; one Undo brings them all back. */
+    fun setHidden(ids: Collection<Long>, hidden: Boolean) = io {
+        val tokens = ids.mapNotNull { rt.engine.setHidden(it, hidden) }
+        _notice.value = PeopleNotice(if (hidden) PeopleText.hidden(ids.size) else "Person shown", tokens.lastOrNull(), more = tokens.dropLast(1))
     }
 
-    fun setCover(id: Long, faceId: Long) = io { rt.engine.setCover(id, faceId) }
+    fun setCover(id: Long, faceId: Long) = io {
+        val u = rt.engine.setCover(id, faceId)
+        _notice.value = PeopleNotice("Cover photo changed", u)
+    }
 
     fun removePerson(id: Long) = io {
         val u = rt.engine.removePerson(id)
@@ -184,7 +190,9 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
     }
 
     fun undo(n: PeopleNotice) = io {
+        // Newest first, so several changes unwind in the order they were made.
         n.undo?.let(rt.engine::undo)
+        n.more.asReversed().forEach(rt.engine::undo)
         if (_notice.value?.id == n.id) _notice.value = null
     }
 

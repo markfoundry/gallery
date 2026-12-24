@@ -1,7 +1,24 @@
 package com.markfoundry.gallery.ui.people
 
-import androidx.compose.foundation.ExperimentalFoundationApi
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,158 +26,263 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.FaceRetouchingOff
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.Merge
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.markfoundry.gallery.ml.BannerAction
 import com.markfoundry.gallery.ml.FaceRef
 import com.markfoundry.gallery.ml.PersonSummary
-import com.markfoundry.gallery.ml.ScanBannerModel
-import java.text.NumberFormat
+import com.markfoundry.gallery.ui.albums.PushedTopBar
+import com.markfoundry.gallery.ui.albums.fadeThrough
+import com.markfoundry.gallery.ui.albums.itemMotion
+import com.markfoundry.gallery.ui.components.BarToolbar
+import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.EmptyTone
+import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.SelectionToolbar
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.pressScale
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalWidthClass
+import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.WidthClass
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-/** DESIGN 5.24, plain: banner, 3-column grid, select to merge or hide. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+/**
+ * People: grid (design 5.24). The scan banner while the scan is incomplete, then everyone grouped, most photographed
+ * first, as round face crops. Long press selects; two or more can be merged, any can be hidden. Search filters names.
+ * [seen] remembers which people have already appeared, so only new ones fade and scale in.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PeopleGridScreen(
     controller: PeopleController,
     state: PeopleState,
+    gridState: LazyGridState,
+    seen: MutableSet<Long>,
     onBack: () -> Unit,
     onPerson: (id: Long, focusName: Boolean) -> Unit,
     onHidden: () -> Unit,
     onSettings: () -> Unit,
 ) {
+    val motion = LocalMotion.current
+    val haptics = LocalHaptics.current
     var query by rememberSaveable { mutableStateOf<String?>(null) }
+    var selecting by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(listOf<Long>()) }
-    var menu by remember { mutableStateOf(false) }
     var confirmMerge by remember { mutableStateOf(false) }
-    val people = state.people.orEmpty().let { list ->
-        val q = query?.trim().orEmpty()
-        if (q.isEmpty()) list else list.filter { it.name?.contains(q, ignoreCase = true) == true }
+    val all = state.people
+    val people = remember(all, query) { all?.let { PeopleOrder.filter(it, query.orEmpty()) } }
+    val scanNow = rememberScanNow(controller::scanNow)
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    val toolbarKey = remember { Any() }
+
+    // People can leave while selected (merged, hidden from another screen): keep only those still here.
+    LaunchedEffect(all) {
+        if (all != null) selected = selected.filter { id -> all.any { it.id == id } }
     }
 
+    fun clearSelection() {
+        selecting = false
+        selected = emptyList()
+    }
+
+    fun toggle(id: Long) {
+        selected = if (id in selected) selected - id else selected + id
+    }
+
+    BackHandler(enabled = selecting) { clearSelection() }
+    BackHandler(enabled = !selecting && query != null) { query = null }
+
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text(if (selected.isEmpty()) "People" else "${selected.size} selected") },
-            navigationIcon = {
-                if (selected.isEmpty()) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") }
-                } else {
-                    IconButton(onClick = { selected = emptyList() }) { Icon(Icons.Outlined.Close, contentDescription = "Clear selection") }
-                }
-            },
-            actions = {
-                if (selected.isNotEmpty()) {
-                    if (selected.size >= 2) TextButton(onClick = { confirmMerge = true }) { Text("Merge") }
-                    TextButton(onClick = {
-                        selected.forEach { controller.setHidden(it, true) }
-                        selected = emptyList()
-                    }) { Text("Hide") }
-                } else {
-                    IconButton(onClick = { query = if (query == null) "" else null }) { Icon(Icons.Outlined.Search, contentDescription = "Search people") }
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "More options") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Select") }, onClick = {
-                                menu = false
-                                people.firstOrNull()?.let { selected = listOf(it.id) }
-                            })
-                            DropdownMenuItem(text = { Text("Hidden people") }, onClick = { menu = false; onHidden() })
-                            DropdownMenuItem(text = { Text("People settings") }, onClick = { menu = false; onSettings() })
-                        }
-                    }
-                }
-            },
-        )
-        query?.let { q ->
-            OutlinedTextField(
-                value = q, onValueChange = { query = it }, singleLine = true, label = { Text("Search names") },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            )
-        }
-        state.banner?.let { ScanBanner(it, onScanNow = controller::scanNow, onPause = controller::pause) }
-        when {
-            state.people == null -> Unit
-            people.isEmpty() && state.people.isEmpty() -> if (state.scanComplete && state.banner == null) {
-                PeopleEmpty(Icons.Outlined.People, "No people found", "Photos with faces will be grouped here.")
+        AnimatedContent(selecting, transitionSpec = { motion.fadeThrough() }, label = "peopleBar") { on ->
+            if (on) {
+                val everyone = people.orEmpty()
+                val allChosen = everyone.isNotEmpty() && everyone.all { it.id in selected }
+                PeopleSelectionBar(
+                    count = selected.size,
+                    onClose = ::clearSelection,
+                    action = if (allChosen) "Select none" else "Select all",
+                    onAction = { selected = if (allChosen) emptyList() else everyone.map { it.id } },
+                )
             } else {
-                PeopleEmpty(Icons.Outlined.People, "Looking through your photos", "People appear here as they are found. You can keep using the app.")
+                PushedTopBar(
+                    "People", onBack, scroll,
+                    actions = {
+                        ToolbarIconButton(ToolbarAction("Search people", Icons.Outlined.Search, { query = if (query == null) "" else null }))
+                        PeopleMenu(
+                            listOf(
+                                MenuEntry("Select", Icons.Outlined.CheckBox) { selecting = true },
+                                MenuEntry("Hidden people", Icons.Outlined.VisibilityOff, onClick = onHidden),
+                                MenuEntry("People settings", Icons.Outlined.Settings, onClick = onSettings),
+                            ),
+                        )
+                    },
+                )
             }
-            else -> LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(people, key = { it.id }) { p ->
-                    PersonCell(
-                        controller, p, p.id in selected,
-                        onClick = {
-                            when {
-                                selected.isNotEmpty() -> selected = if (p.id in selected) selected - p.id else selected + p.id
-                                else -> onPerson(p.id, p.name == null)
-                            }
-                        },
-                        onLongClick = { selected = if (p.id in selected) selected - p.id else selected + p.id },
+        }
+        AnimatedVisibility(
+            visible = query != null && !selecting,
+            enter = expandVertically(motion.spatial()) + fadeIn(motion.effects()),
+            exit = shrinkVertically(motion.spatial()) + fadeOut(motion.effectsFast()),
+        ) {
+            NameFilterField(query.orEmpty(), onChange = { query = it }, onClose = { query = null })
+        }
+        val banner = state.banner
+        val onBannerAction: (BannerAction) -> Unit = { a ->
+            when (a) {
+                BannerAction.SCAN_NOW -> scanNow()
+                BannerAction.PAUSE, BannerAction.CANCEL -> controller.pause()
+            }
+        }
+        when {
+            people == null -> PlaceholderGrid()
+            all.isNullOrEmpty() -> Column(Modifier.fillMaxSize()) {
+                AnimatedVisibility(
+                    visible = banner != null,
+                    enter = fadeIn(motion.effects()) + expandVertically(motion.spatial()),
+                    exit = fadeOut(motion.effects()) + shrinkVertically(motion.spatial()),
+                ) {
+                    banner?.let { ScanProgressBanner(it, onBannerAction, Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s)) }
+                }
+                if (state.scanComplete && banner == null) {
+                    EmptyState(Icons.Outlined.People, "No people found", body = "Photos with faces will be grouped here.", modifier = Modifier.weight(1f))
+                } else {
+                    EmptyState(
+                        Icons.Outlined.Face, "Looking through your photos",
+                        body = "People appear here as they are found. You can keep using the app.",
+                        tone = EmptyTone.WORKING,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
+            people.isEmpty() -> EmptyState(
+                Icons.Outlined.SearchOff, "No one called “${query.orEmpty().trim()}”",
+                body = "Only people with a name can be found by name.",
+            )
+            else -> {
+                val firstLoad = remember { seen.isEmpty() }
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = if (LocalWidthClass.current == WidthClass.COMPACT) GridCells.Fixed(COLUMNS) else GridCells.Adaptive(PeopleSizes.gridFace + Spacing.xl),
+                    contentPadding = PaddingValues(start = Spacing.sm, end = Spacing.sm, top = Spacing.s, bottom = Spacing.l),
+                    verticalArrangement = Arrangement.spacedBy(Spacing.s),
+                    horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
+                    modifier = Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection),
+                ) {
+                    if (banner != null) {
+                        item(key = "banner", span = { GridItemSpan(maxLineSpan) }, contentType = "banner") {
+                            ScanProgressBanner(banner, onBannerAction, itemMotion().padding(horizontal = Spacing.xs, vertical = Spacing.xs))
+                        }
+                    }
+                    itemsIndexed(people, key = { _, p -> p.id }, contentType = { _, _ -> "person" }) { i, p ->
+                        PersonCell(
+                            controller, p,
+                            selected = p.id in selected,
+                            selecting = selecting,
+                            onClick = { if (selecting) toggle(p.id) else onPerson(p.id, false) },
+                            onAddName = { onPerson(p.id, true) },
+                            onLongClick = {
+                                if (!selecting) haptics.perform(HapticFeedbackType.LongPress)
+                                selecting = true
+                                toggle(p.id)
+                            },
+                            modifier = itemMotion().arrive(p.id, i, seen, firstLoad),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Design 5.24: with two or more selected the toolbar offers Merge; with any selected, Hide.
+    BarToolbar(toolbarKey, visible = selecting && selected.isNotEmpty()) {
+        val hide = ToolbarAction("Hide", Icons.Outlined.VisibilityOff, {
+            controller.setHidden(selected, true)
+            clearSelection()
+        })
+        if (selected.size >= 2) {
+            SelectionToolbar(primary = ToolbarAction("Merge", Icons.Outlined.Merge, { confirmMerge = true }), actions = listOf(hide))
+        } else {
+            SelectionToolbar(primary = hide, actions = emptyList())
         }
     }
 
     if (confirmMerge) {
-        val chosen = state.people.orEmpty().filter { it.id in selected }
+        val chosen = all.orEmpty().filter { it.id in selected }
         AlertDialog(
             onDismissRequest = { confirmMerge = false },
-            title = { Text("Merge these ${chosen.size} people?") },
+            title = { Text(PeopleText.mergeTitle(chosen.size)) },
             text = { Text("Their photos will be shown together. You can undo this from the person's page.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmMerge = false
-                    val target = chosen.firstOrNull { it.name != null } ?: chosen.maxByOrNull { it.photoCount }
-                    if (target != null) controller.merge(target.id, chosen.map { it.id } - target.id, target.name)
-                    selected = emptyList()
+                    PeopleOrder.mergeTarget(chosen)?.let { target -> controller.merge(target.id, chosen.map { it.id } - target.id, target.name) }
+                    clearSelection()
                 }) { Text("Merge") }
             },
             dismissButton = { TextButton(onClick = { confirmMerge = false }) { Text("Cancel") } },
@@ -168,82 +290,198 @@ fun PeopleGridScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+private const val COLUMNS = 3
+
+/** One person: their face, "Add name" in the accent colour for unnamed groups, and how many photos. */
 @Composable
-private fun PersonCell(controller: PeopleController, p: PersonSummary, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
-    val count = NumberFormat.getIntegerInstance().format(p.photoCount)
-    val label = if (p.name != null) "${p.name}, $count photos" else "Unnamed person, $count photos, add name"
+private fun PersonCell(
+    controller: PeopleController,
+    p: PersonSummary,
+    selected: Boolean,
+    selecting: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onAddName: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val motion = LocalMotion.current
     val face by produceState<FaceRef?>(null, p.coverFaceId) { value = p.coverFaceId?.let { controller.face(it) } }
+    val interaction = remember { MutableInteractionSource() }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .semantics(mergeDescendants = true) { contentDescription = label },
+        modifier = modifier
+            .pressScale(interaction)
+            .clip(GalleryShape.l)
+            .combinedClickable(interaction, ripple(), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select")
+            .semantics(mergeDescendants = true) {
+                contentDescription = PeopleText.cell(p)
+                if (selecting) stateDescription = if (selected) "Selected" else "Not selected"
+                if (p.name == null && !selecting) customActions = listOf(CustomAccessibilityAction("Add name") { onAddName(); true })
+            }
+            .padding(vertical = Spacing.s, horizontal = Spacing.xs),
     ) {
         Box {
-            FaceCrop(face, 92.dp, CircleShape)
-            if (selected) Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.TopEnd))
+            FaceAvatar(face, PeopleSizes.gridFace, Modifier.sharedFace(p.id), selected = selected, selectable = selecting)
+            // The plain (not ColumnScope) AnimatedVisibility: this sits in a Box.
+            androidx.compose.animation.AnimatedVisibility(
+                visible = selected,
+                enter = scaleIn(motion.spatialFast(), initialScale = CHECK_FROM) + fadeIn(motion.effectsFast()),
+                exit = scaleOut(motion.spatialFast(), targetScale = CHECK_FROM) + fadeOut(motion.effectsFast()),
+                modifier = Modifier.align(Alignment.TopEnd),
+            ) {
+                Icon(
+                    Icons.Filled.CheckCircle, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.background(MaterialTheme.colorScheme.background, CircleShape).size(Spacing.l),
+                )
+            }
         }
         Text(
             p.name ?: "Add name",
             style = MaterialTheme.typography.titleSmall,
             color = if (p.name == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+            // Design 5.24: tapping "Add name" opens the person page with the name field focused.
+            modifier = Modifier
+                .padding(top = Spacing.xs)
+                .then(
+                    if (p.name == null && !selecting) {
+                        Modifier.clip(GalleryShape.s).clickable(onClickLabel = "Add name", role = Role.Button, onClick = onAddName)
+                            .padding(horizontal = Spacing.s)
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(vertical = Spacing.xs),
         )
-        Text(count, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            PeopleText.number(p.photoCount),
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 
+private const val CHECK_FROM = 0.5f
+
+/**
+ * New people fade and scale in from 0.9 (design 5.24): on the first load in a 30 ms stagger, later as they are found.
+ * People already shown once in this visit do not animate again (scrolling back, coming back from a person).
+ */
 @Composable
-private fun ScanBanner(b: ScanBannerModel, onScanNow: () -> Unit, onPause: () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer, contentColor = MaterialTheme.colorScheme.onTertiaryContainer),
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
+private fun Modifier.arrive(id: Long, index: Int, seen: MutableSet<Long>, firstLoad: Boolean): Modifier {
+    val motion = LocalMotion.current
+    val fresh = remember(id) { seen.add(id) && !motion.reduced }
+    val alpha = remember(id) { Animatable(if (fresh) 0f else 1f) }
+    val scale = remember(id) { Animatable(if (fresh) ARRIVE_FROM else 1f) }
+    LaunchedEffect(id) {
+        if (alpha.value < 1f) {
+            delay(Arrivals.delayMs(index, firstLoad))
+            launch { alpha.animateTo(1f, motion.effects()) }
+            scale.animateTo(1f, motion.spatial())
+        }
+    }
+    return graphicsLayer {
+        this.alpha = alpha.value
+        scaleX = scale.value
+        scaleY = scale.value
+    }
+}
+
+private const val ARRIVE_FROM = 0.9f
+
+/** The name filter under the bar: a round field (design 5.24 "search filters names"), focused when it opens. */
+@Composable
+private fun NameFilterField(text: String, onChange: (String) -> Unit, onClose: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Surface(
+        shape = GalleryShape.full,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.screenMargin, vertical = Spacing.xs),
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(b.title, style = MaterialTheme.typography.titleSmall)
-            LinearProgressIndicator(progress = { b.fraction }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(b.body, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                when (b.action) {
-                    BannerAction.SCAN_NOW -> TextButton(onClick = onScanNow) { Text("Scan now") }
-                    BannerAction.PAUSE -> TextButton(onClick = onPause) { Text("Pause") }
-                }
+        Row(Modifier.heightIn(min = Spacing.touchTarget).padding(start = Spacing.m), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box(Modifier.weight(1f).padding(horizontal = Spacing.sm), contentAlignment = Alignment.CenterStart) {
+                if (text.isEmpty()) Text("Search names", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                BasicTextField(
+                    value = text,
+                    onValueChange = onChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Search names" },
+                )
+            }
+            ToolbarIconButton(ToolbarAction("Close search", Icons.Outlined.Close, onClose))
+        }
+    }
+}
+
+/** First load (design 5.46): faces and names as placeholders in the final layout, no spinner and no shimmer. */
+@Composable
+internal fun PlaceholderGrid() {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(COLUMNS),
+        userScrollEnabled = false,
+        contentPadding = PaddingValues(horizontal = Spacing.sm, vertical = Spacing.s),
+        verticalArrangement = Arrangement.spacedBy(Spacing.s),
+        modifier = Modifier.fillMaxSize().semantics { contentDescription = "Loading people" },
+    ) {
+        items(PLACEHOLDERS) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = Spacing.s)) {
+                Box(Modifier.size(PeopleSizes.gridFace).background(MaterialTheme.colorScheme.surfaceContainer, CircleShape))
+                TextPlaceholder(PeopleSizes.gridFace * 2 / 3, Modifier.padding(top = Spacing.s))
+                TextPlaceholder(PeopleSizes.gridFace / 3, Modifier.padding(top = Spacing.xs), height = Spacing.sm)
             }
         }
     }
 }
 
-/** Icon + title + one sentence + optional actions (until the foundation's EmptyState lands). */
+private const val PLACEHOLDERS = 9
+
+/** One overflow entry with its leading icon (design 6.6 menus). */
+internal class MenuEntry(val label: String, val icon: ImageVector, val destructive: Boolean = false, val onClick: () -> Unit)
+
+/** The More menu of a People page: 16 dp corners, `surfaceContainer`, 48 dp items with leading icons. */
 @Composable
-fun PeopleEmpty(icon: ImageVector, title: String, body: String, actions: @Composable () -> Unit = {}) {
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(48.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 16.dp))
-        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
-        Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { actions() }
+internal fun PeopleMenu(entries: List<MenuEntry>) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ToolbarIconButton(ToolbarAction("More options", Icons.Outlined.MoreVert, { open = true }))
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = MaterialTheme.colorScheme.surfaceContainer, shape = GalleryShape.m) {
+            for (e in entries) {
+                val color = if (e.destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                DropdownMenuItem(
+                    text = { Text(e.label, color = color) },
+                    leadingIcon = { Icon(e.icon, contentDescription = null, tint = if (e.destructive) color else MaterialTheme.colorScheme.onSurfaceVariant) },
+                    onClick = {
+                        open = false
+                        e.onClick()
+                    },
+                )
+            }
+        }
     }
 }
 
-/** The models are not in this build (they are not bundled until the owner approves fetching them). Own copy, not in DESIGN. */
+/**
+ * "Scan now" (owner decision 10): on Android 13+ it first asks for the notification permission (only here, only when
+ * tapped), then starts the scan whatever the answer; without the permission the scan still runs, just without a
+ * visible notification.
+ */
 @Composable
-fun ModelsMissing(onTurnOff: () -> Unit) {
-    PeopleEmpty(
-        Icons.Outlined.FaceRetouchingOff,
-        "Face models are not installed",
-        "People needs two model files that are not part of this build yet. Nothing has been scanned.",
-    ) { TextButton(onClick = onTurnOff) { Text("Turn off People") } }
-}
-
-/** DESIGN 5.24 error state. */
-@Composable
-fun PeopleNotWorking(onTryAgain: () -> Unit, onTurnOff: () -> Unit) {
-    PeopleEmpty(Icons.Outlined.ErrorOutline, "People is not working on this phone", "Face grouping could not start. Nothing was changed.") {
-        TextButton(onClick = onTryAgain) { Text("Try again") }
-        TextButton(onClick = onTurnOff) { Text("Turn off People") }
+internal fun rememberScanNow(start: () -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val latest by rememberUpdatedState(start)
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { latest() }
+    return remember(context, ask) {
+        {
+            val needs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            if (needs) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else latest()
+        }
     }
 }

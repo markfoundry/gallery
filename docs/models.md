@@ -1,13 +1,20 @@
 # People: face models, data and engine API
 
-Written 24 Dec 2026 with the People engine (branch `feat/people`). Covers the two model files People
-needs, what the code assumes about them, where face data lives, what a foreground "Scan now" would need
-in the manifest, and the public API the designed screens will call.
+Written 24 Dec 2026 with the People engine (branch `feat/people`), updated the same day with the designed
+screens and the foreground "Scan now" (branch `feat/people3`). Covers the two model files People needs,
+what the code assumes about them, where face data lives, the "Scan now" foreground service, the API the
+screens use, and the debug-only fake models used to check the screens.
+
+**Status: face detection and recognition have never run on a real photo.** The model files are not in the
+repository, the pre- and post-processing is tested only against fake tensors, and the screens were checked
+on the emulator with the debug-only fake models of section 8, which invent faces.
 
 ## 1. The two files (not in the repository)
 
 Nothing was downloaded. **The owner must approve fetching these files** before anyone adds them. Until
-then People shows "Face models are not installed" after consent, and no scan runs.
+then People shows "Face models are not installed" after consent (a full page: what is missing, that
+nothing was scanned, and "Turn off People"), no scan runs, and no face database or key is created: the
+engine opens its store only with consent AND models whose status is READY (`PeopleRuntime.engine`).
 
 | | Face detector | Face recognizer |
 |---|---|---|
@@ -137,66 +144,67 @@ regression tests and update them on purpose.
   person) do not, and a user-made person whose only face was there disappears.
 - Not scanned, ever: videos, the Trash, hidden albums, Vault items (`ScanRules.isScannable`).
 
-## 6. Manifest: what WorkManager adds, and a foreground "Scan now"
+## 6. "Scan now": foreground service and notification (shipped in feat/people3)
 
-Found while adding WorkManager 2.11.2 (checked with `aapt2 dump permissions` on the debug APK): its
-library manifest merges four permissions. The app manifest already removes two. **The other two are in
-the merged manifest now:** `RECEIVE_BOOT_COMPLETED` and `FOREGROUND_SERVICE`. People does not use either
-in this round (no foreground service; work is rescheduled on the next app start after a reboot). The
-manifest is a shared file, so these lines are for the integrator to add next to the existing removals
-(or to keep the permissions and list them on the Privacy page):
-
-```xml
-<uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
-<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
-```
-
-`ReleaseHygieneTest` reads only the source manifest, so it does not catch merged permissions.
-
-"Scan now" today is a plain WorkManager job with no charging or idle constraint (battery not low only),
-not expedited (on Android 11, the minimum SDK, expedited work runs as a foreground service). The system
-may stop a plain job after about 10 minutes; the worker then resumes from its last checkpoint. To make
-"Scan now" a real foreground scan with a notification (owner decision 10 says yes; DESIGN decides the
-notification), add:
+Owner decision 10: a scan the user starts runs as a foreground service with a notification. The manifest
+now declares (and `ReleaseHygieneTest` pins):
 
 ```xml
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+<uses-permission android:name="android.permission.WAKE_LOCK" />
 <service
     android:name="androidx.work.impl.foreground.SystemForegroundService"
     android:foregroundServiceType="dataSync"
     tools:node="merge" />
 ```
 
-and, in code: a notification channel ("People scan"), a runtime request for POST_NOTIFICATIONS on
-Android 13+, `getForegroundInfo()` in `ScanWorker` returning `ForegroundInfo(id, notification,
-ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)`, and `setForeground(...)` at the start of a manual run.
-Also drop the `WAKE_LOCK` removal from the manifest: UNVERIFIED but likely, WorkManager takes a wake lock
-for foreground work and would fail without it. Type choice, UNVERIFIED for Play review: `dataSync`
-works on every supported version but Android 15 caps it at 6 hours a day; `mediaProcessing` (Android 15+,
-`FOREGROUND_SERVICE_MEDIA_PROCESSING`) describes the work better and could be declared alongside it.
-Every permission added must be listed on the Privacy page (`settings/PrivacyReport`); none of them
-touches the network.
+- `WAKE_LOCK` is needed, checked rather than assumed: in WorkManager 2.11.2 `Processor.startForeground`
+  creates and acquires a wake lock before it starts `SystemForegroundService` (seen with `javap` on the
+  AAR's classes). With the old `tools:node="remove"` the first foreground scan would throw.
+- Still removed from the merged manifest: `INTERNET`, `ACCESS_NETWORK_STATE`, `RECEIVE_BOOT_COMPLETED`
+  (work after a reboot is rescheduled on the next app start). `aapt2 dump permissions` on the debug APK
+  lists exactly the six library permissions plus these four (and the internal receiver permission).
+- Type `dataSync` (Android's description includes "local file processing"). Android 15 caps it at 6 hours
+  a day; past that the system stops the work and the next run resumes from the checkpoint.
+  `mediaProcessing` (Android 15+ only) would describe it better and could be declared alongside later.
+- `POST_NOTIFICATIONS` is asked only when the user taps "Scan now" on Android 13+, and the scan starts
+  whatever the answer (without it the notification is not shown; the service still runs).
+- `ScanWorker` calls `setForeground` only for a manual run. If Android refuses (the job started after the
+  app went to the background because the battery was low, or the daily dataSync time is used up) it logs
+  and carries on as plain background work, which the system may stop sooner.
+- The notification (`ScanNotifications`, copy in `ScanNotices`): channel "People scan" at low importance,
+  title "Looking through your photos", text "4,120 of 15,312 photos" with a determinate bar, updated per
+  batch of 200, a "Pause" action (`WorkManager.createCancelPendingIntent`), tap opens the app. Counts only:
+  it never names a person or shows a face. It goes when the scan ends.
+- All four permissions are on the Privacy page (`settings/PrivacyReport`): "Notifications: Only for a scan
+  you start" and "Work in the background: To finish a scan you start, with a notification" (the foreground
+  service, its type and the wake lock share that row). None of them touches the network.
 
-## 7. Engine API (what the designed screens call)
+## 7. Engine API and the screens
 
-Entry (not wired into `AppRoot` yet):
+Entry (routed by the shell at `people` and `people/consent`):
 
 ```kotlin
 // ui/people/PeopleEntry.kt: consent, grid, person, review, settings, hidden people, own back stack.
 @Composable fun PeopleEntry(library: LibraryViewModel, settings: AppSettings,
-    onOpen: (List<MediaItem>, Int) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier)
-// AppRoot, when wired: composable("people") { PeopleEntry(vm, settings, ::open, onBack = { nav.popBackStack() }) }
+    onOpen: (List<MediaItem>, Int) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier,
+    initialPersonId: Long? = null, openReview: Boolean = false)
+// Wanted in AppRoot (integrator): person/{id} -> PeopleEntry(..., initialPersonId = id),
+// person/{id}/review -> PeopleEntry(..., initialPersonId = id, openReview = true). Search opens person/{id}.
 ```
 
 State holder: `ui/people/PeopleController` (an AndroidViewModel). `state: StateFlow<PeopleState>`
-(prefs, model status, visible and hidden people, banner, storage), `notice: StateFlow<PeopleNotice?>`
-(snackbar text plus undo), and actions `turnOn, notNow, scanNow, pause, setOnlyWhileCharging,
-deleteAll, rename, merge, notThisPerson, moveToPerson, answer, setHidden, setCover, removePerson, undo`.
+(prefs, model status, visible and hidden people sorted by `PeopleOrder`, banner, storage),
+`notice: StateFlow<PeopleNotice?>` (snackbar text plus undo; `more` holds extra tokens when several people
+are hidden at once), and actions `turnOn, notNow, scanNow, pause, setOnlyWhileCharging, deleteAll(message),
+rename, merge, notThisPerson, moveToPerson, answer, setHidden (one or many), setCover, removePerson, undo`.
 
 Process-wide: `ml/PeopleRuntime.get(context)`
-- `prefs: PeoplePrefsFile` (`flow`, `value.enabled`): the Library tile reads "Off" from here.
+- `prefs: PeoplePrefsFile` (`flow`, `value.enabled`): the Library tile reads "Off" from here. Consent stays in
+  `people.json` (no-backup folder); `AppSettings.peopleEnabled` remains a hidden, unread registry entry so a
+  restored settings file can never turn People on without the consent screen (owner may decide otherwise).
 - `engine: PeopleEngine`, shared by the worker and the screens:
   - read: `people()`, `hiddenPeople()`, `namedPeople()`, `findByName(name, excluding)`, `person(id)`,
     `suggestions(id)`, `face(faceId)`, `photosOfPerson(id)` (Search), `peopleInPhoto(photoId)` (info
@@ -206,8 +214,35 @@ Process-wide: `ml/PeopleRuntime.get(context)`
     `accept(id, faceId)`, `reject(id, faceId)`, `setHidden`, `setCover`, `removePerson`; `undo(token)`.
 - `turnOn()`, `notNow()`, `scanNow()`, `pause()`, `setOnlyWhileCharging(on)`, `deleteAll()`, `storageBytes()`.
 
-Pure pieces worth knowing: `Clusterer` (all grouping rules), `ScanRules.isScannable`, `ScanPlanner.plan`,
-`ScanBanner.of` (banner copy), `Consent` (opt-in state machine), `ScanPolicy` (constraints).
+Used by other areas (all empty while People is off or its models are missing, and re-read on every change):
+`rememberVisiblePeople()`, `PeopleSearchRow(...)` and `PeopleInSearch.run(...)` (Search start row and
+results by name), `PeopleInPhotoRow(photoId)` (info sheet, display only), `rememberPeopleToolStatus()`
+(Library card line: "8 people", "Scanning 26%", "Models not installed"; wire it as
+`AlbumsTab(..., toolStatus = LibraryToolStatus(people = rememberPeopleToolStatus()))`).
 
-Every read returns an empty result and opens nothing while People is off, so no face database exists
-before consent.
+Pure pieces worth knowing: `Clusterer` (all grouping rules), `ScanRules.isScannable`, `ScanPlanner.plan`,
+`ScanBanner.of` (banner copy, including a queued "Scan now"), `ScanNotices.of` (notification copy),
+`Consent` (opt-in state machine), `ScanPolicy` (constraints), and in `ui/people/PeopleLogic.kt` the screen
+rules (`PeopleOrder`, `PeopleText`, `NameMatch`, `ReviewSwipe`, `PeopleStack`, `PeopleToolStatus`,
+`PeopleSearch`, `PeopleInSearch`).
+
+Every read returns an empty result and opens nothing while People is off (or its models are not READY), so
+no face database exists before consent.
+
+## 8. Debug-only fake models (emulator checks; never shipped)
+
+`app/src/debug/kotlin/com/markfoundry/gallery/ml/DebugFaceModels.kt` exists only in debug builds.
+`PeopleRuntime` looks for it by name, and only when the app is debuggable; a release APK has no such class.
+It is off until a flag file exists:
+
+```
+adb -s emulator-5556 shell run-as com.markfoundry.gallery touch files/people-debug-fake-models
+adb -s emulator-5556 shell am force-stop com.markfoundry.gallery
+```
+
+The fake models do not detect anything: every photo gets one or two invented "faces" at fixed places, with
+synthetic vectors for five made-up people chosen from a hash of the photo's pixels (in about one photo in
+three the first face is a weak match, so review suggestions exist). They sleep 1.2 s per photo so a scan's progress and
+notification can be seen. The real pipeline around them runs: decoding, quality gate, alignment, the
+clusterer, the encrypted store, the worker and its notification. Remove the flag (or `pm clear`) to get
+back to the real "models not installed" state.

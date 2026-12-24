@@ -17,9 +17,22 @@ class ReleaseHygieneTest {
     }
 
     @Test
-    fun networkAndWakeLockPermissionsFromLibrariesAreRemoved() {
-        for (p in listOf("ACCESS_NETWORK_STATE", "WAKE_LOCK", "FOREGROUND_SERVICE", "RECEIVE_BOOT_COMPLETED")) {
+    fun networkAndBootPermissionsFromLibrariesAreRemoved() {
+        for (p in listOf("ACCESS_NETWORK_STATE", "RECEIVE_BOOT_COMPLETED")) {
             assertTrue(p, Regex("""android\.permission\.$p"\s+tools:node="remove"""").containsMatchIn(manifest))
+        }
+    }
+
+    @Test
+    fun scanNowForegroundServiceIsDeclaredWithItsType() {
+        // Android 14+ refuses a foreground service whose type is not in the manifest (People "Scan now", docs/models.md).
+        val service = Regex("""<service[^>]*SystemForegroundService[^>]*>""").find(manifest)?.value
+        assertTrue("WorkManager's foreground service entry is missing", service != null)
+        assertTrue(service!!, service.contains("""android:foregroundServiceType="dataSync""""))
+        assertTrue(service, service.contains("""tools:node="merge""""))
+        // Its permissions are declared, not removed: WorkManager holds a wake lock while the worker is in the foreground.
+        for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "WAKE_LOCK", "POST_NOTIFICATIONS")) {
+            assertFalse(p, Regex("""android\.permission\.$p"\s+tools:node="remove"""").containsMatchIn(manifest))
         }
     }
 
@@ -41,6 +54,8 @@ class ReleaseHygieneTest {
             sortedSetOf(
                 "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED",
                 "READ_EXTERNAL_STORAGE", "ACCESS_MEDIA_LOCATION", "MANAGE_MEDIA",
+                // People "Scan now" only (owner decision 10).
+                "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "POST_NOTIFICATIONS", "WAKE_LOCK",
             ),
             declared,
         )

@@ -84,6 +84,7 @@ import com.markfoundry.gallery.data.Exif
 import com.markfoundry.gallery.data.MediaDetails
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ui.components.formatDuration
+import com.markfoundry.gallery.ui.people.PeopleInPhotoRow
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalThemeFlags
@@ -307,6 +308,8 @@ internal fun InfoSheet(
                     trailing = onShowInFolder?.let { open -> { TextButton(onClick = open) { Text("Show in folder") } } },
                 )
             }
+            // People (people3): who is in this photo, while People is on (design 5.10).
+            if (!item.isVideo) PeopleInPhotoRow(item.id)
         }
     }
 }
