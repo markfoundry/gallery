@@ -81,6 +81,7 @@ import com.markfoundry.gallery.ui.albums.AlbumDetailScreen
 import com.markfoundry.gallery.ui.albums.AlbumsTab
 import com.markfoundry.gallery.ui.albums.CollectionScreen
 import com.markfoundry.gallery.ui.albums.HiddenAlbumsScreen
+import com.markfoundry.gallery.ui.cleanup.CleanupScreen
 import com.markfoundry.gallery.ui.components.BarHost
 import com.markfoundry.gallery.ui.components.DockedNavBar
 import com.markfoundry.gallery.ui.components.EmptyState
@@ -101,11 +102,14 @@ import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberBarHostState
 import com.markfoundry.gallery.ui.components.rememberHaptics
 import com.markfoundry.gallery.ui.library.PhotosTab
+import com.markfoundry.gallery.ui.editor.EditorScreen
 import com.markfoundry.gallery.ui.onboarding.LibraryLoading
 import com.markfoundry.gallery.ui.onboarding.ManageMediaOffer
 import com.markfoundry.gallery.ui.onboarding.PartialAccessBanner
 import com.markfoundry.gallery.ui.onboarding.PermissionGate
 import com.markfoundry.gallery.ui.onboarding.rememberOnboarding
+import com.markfoundry.gallery.ui.people.PeopleEntry
+import com.markfoundry.gallery.ui.vault.VaultEntry
 import com.markfoundry.gallery.ui.search.SearchTab
 import com.markfoundry.gallery.ui.settings.SettingsScreen
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
@@ -126,7 +130,7 @@ object Route {
     const val ALBUM = "album/{key}"
     const val COLLECTION = "collection/{kind}"
     const val VIEWER = "viewer"
-    const val EDITOR = "editor"
+    const val EDITOR = "editor/{id}"
     const val MEMORIES = "memories"
     const val MEMORY = "memory/{id}"
     const val PEOPLE = "people"
@@ -170,18 +174,12 @@ object Route {
 data class StubScreen(val title: String, val icon: ImageVector)
 
 val stubScreens: Map<String, StubScreen> = mapOf(
-    Route.EDITOR to StubScreen("Editor", Icons.Outlined.Edit),
     Route.MEMORIES to StubScreen("Memories", Icons.Outlined.AutoAwesome),
     Route.MEMORY to StubScreen("Memory", Icons.Outlined.AutoAwesome),
-    Route.PEOPLE to StubScreen("People", Icons.Outlined.Face),
-    Route.PEOPLE_CONSENT to StubScreen("People", Icons.Outlined.Face),
     Route.PERSON to StubScreen("Person", Icons.Outlined.Face),
     Route.PERSON_REVIEW to StubScreen("Review faces", Icons.Outlined.Face),
-    Route.VAULT to StubScreen("Vault", Icons.Outlined.Lock),
-    Route.VAULT_SETUP to StubScreen("Set up the Vault", Icons.Outlined.Lock),
     Route.VAULT_IMPORT to StubScreen("Add to the Vault", Icons.Outlined.Lock),
     Route.VAULT_EXPORT to StubScreen("Export the Vault", Icons.Outlined.Lock),
-    Route.CLEANUP to StubScreen("Cleanup", Icons.Outlined.CleaningServices),
     Route.CLEANUP_KIND to StubScreen("Cleanup", Icons.Outlined.CleaningServices),
     Route.ONBOARDING to StubScreen("Welcome", Icons.Outlined.PhotoLibrary),
 )
@@ -362,6 +360,8 @@ private fun Routes(
                 exitTransition = { exit(motion) },
                 popEnterTransition = { popEnter(motion) },
                 popExitTransition = { popExit(motion) },
+                predictivePopEnterTransition = { popEnter(motion) },
+                predictivePopExitTransition = { popExit(motion) },
             ) {
                 screen(Route.PHOTOS) { PhotosTab(vm, settings, actions, open, onSettings, topContent = photosTopContent) }
                 screen(Route.ALBUMS) {
@@ -394,10 +394,39 @@ private fun Routes(
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
                 }
                 screen(Route.VIEWER) {
-                    ViewerScreen(vm, settings, onSettings, actions, onClose = {
-                        vm.closeViewer()
-                        nav.popBackStack()
-                    })
+                    ViewerScreen(
+                        vm, settings, onSettings, actions,
+                        onClose = {
+                            vm.closeViewer()
+                            nav.popBackStack()
+                        },
+                        onEdit = { item -> nav.navigate("editor/${item.id}") },
+                        onShowInFolder = { key ->
+                            vm.closeViewer()
+                            nav.popBackStack()
+                            nav.navigate("album/${android.net.Uri.encode(key)}")
+                        },
+                    )
+                }
+                screen(Route.EDITOR, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    val id = entry.arguments?.getLong("id")
+                    val item by vm.items.collectAsStateWithLifecycle()
+                    val target = item?.firstOrNull { it.id == id }
+                    if (target != null) {
+                        EditorScreen(target, onClose = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
+                    } else {
+                        EmptyState(Icons.Outlined.Edit, "Photo not found", body = "It may have been moved or deleted.")
+                    }
+                }
+                screen(Route.CLEANUP) { CleanupScreen(vm, actions, onBack = { nav.popBackStack() }) }
+                for (route in listOf(Route.PEOPLE, Route.PEOPLE_CONSENT)) {
+                    screen(route) { PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }) }
+                }
+                for (route in listOf(Route.VAULT, Route.VAULT_SETUP)) {
+                    screen(route) {
+                        val library by vm.items.collectAsStateWithLifecycle()
+                        VaultEntry(library.orEmpty(), onClose = { nav.popBackStack() })
+                    }
                 }
                 for ((route, stub) in stubScreens) {
                     screen(route) { Stub(stub, onBack = { nav.popBackStack() }) }
@@ -426,10 +455,15 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.enter(m: MotionTok
 
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.exit(m: MotionTokens): ExitTransition = fadeOut(m.effectsFast())
 
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.popEnter(m: MotionTokens): EnterTransition = fadeIn(m.effects())
+// Leaving the viewer: the grid is already drawn beneath it (the dismiss drag and the flight back reveal it), so it must
+// not fade in again, and the viewer itself only fades.
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.fromViewer() = initialState.destination.route == Route.VIEWER
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.popEnter(m: MotionTokens): EnterTransition =
+    if (fromViewer()) EnterTransition.None else fadeIn(m.effects())
 
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.popExit(m: MotionTokens): ExitTransition =
-    if (betweenTabs() || m.reduced) fadeOut(m.effects()) else fadeOut(m.effects()) + scaleOut(m.spatial(), targetScale = 0.9f)
+    if (fromViewer()) fadeOut(m.effects()) else if (betweenTabs() || m.reduced) fadeOut(m.effects()) else fadeOut(m.effects()) + scaleOut(m.spatial(), targetScale = 0.9f)
 
 /** A route whose screen is not built yet. */
 @OptIn(ExperimentalMaterial3Api::class)

@@ -13,7 +13,7 @@ class RouteTest {
         assertEquals(
             listOf(
                 "photos", "albums", "search", "settings", "settings/{page}", "album/{key}", "collection/{kind}", "viewer",
-                "editor", "memories", "memory/{id}", "people", "people/consent", "person/{id}", "person/{id}/review",
+                "editor/{id}", "memories", "memory/{id}", "people", "people/consent", "person/{id}", "person/{id}/review",
                 "vault", "vault/setup", "vault/import", "vault/export", "cleanup", "cleanup/{kind}", "albums/hidden", "onboarding",
             ),
             Route.all,
@@ -23,7 +23,8 @@ class RouteTest {
 
     @Test
     fun everyRouteIsAScreenOrAStub() {
-        val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER, Route.HIDDEN_ALBUMS, Route.SETTINGS_PAGE)
+        val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER, Route.HIDDEN_ALBUMS, Route.SETTINGS_PAGE,
+            Route.EDITOR, Route.CLEANUP, Route.PEOPLE, Route.PEOPLE_CONSENT, Route.VAULT, Route.VAULT_SETUP)
         assertEquals(Route.all.toSet(), built + stubScreens.keys)
         assertTrue((built intersect stubScreens.keys).isEmpty())
     }
