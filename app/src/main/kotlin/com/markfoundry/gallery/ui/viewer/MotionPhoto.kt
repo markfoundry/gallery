@@ -43,7 +43,10 @@ import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+
+private const val STILL_RETURN_MS = 200L
 
 /**
  * Motion Photos in the viewer (design 5.9): which items have an embedded clip, and playing it over the still through
@@ -101,7 +104,11 @@ internal fun rememberMotionPhotos(video: ViewerVideo): MotionPhotos {
     val context = LocalContext.current.applicationContext
     val motion = remember(video) { MotionPhotos(context, video) }
     LaunchedEffect(motion, video.ended, motion.playingId) {
-        if (motion.playingId != null && video.ended) motion.finished()
+        if (motion.playingId != null && video.ended) {
+            // 200 ms back to the still (design 5.9), then the clip is unloaded.
+            delay(STILL_RETURN_MS)
+            motion.finished()
+        }
     }
     return motion
 }

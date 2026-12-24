@@ -259,6 +259,8 @@ private fun ViewerContent(
     val zooms = remember { mutableStateMapOf<Long, ZoomState>() }
     val zoomed by remember { derivedStateOf { zooms[currentItems.getOrNull(pager.currentPage)?.id]?.zoomed == true } }
     LaunchedEffect(zoomed) { if (zoomed && autoHide) chrome = false }
+    // The sheet sits under the top bar (5.10): opening it brings the bar back.
+    LaunchedEffect(sheet.isOpen) { if (sheet.isOpen) chrome = true }
 
     // The viewer route is leaving (back, or the pop after a swipe down).
     val exiting = LocalNavAnimatedVisibilityScope.current?.transition?.targetState == EnterExitState.PostExit
@@ -276,7 +278,7 @@ private fun ViewerContent(
         val drag = derivedStateOf {
             when {
                 dismissing || closing -> dragOffset.value
-                bridge.systemProgress > 0f && !sheet.isOpen -> Offset(0f, DismissMath.backPreviewDy(bridge.systemProgress, height.floatValue))
+                bridge.systemProgress > 0f && !sheet.isOpen && !zoomed -> Offset(0f, DismissMath.backPreviewDy(bridge.systemProgress, height.floatValue))
                 else -> Offset.Zero
             }
         }
@@ -295,7 +297,8 @@ private fun ViewerContent(
     val chromeAlpha = { DismissMath.chromeAlpha(pose.drag.value.y, chromeFadePx) }
 
     val chromeShown = (chrome || !autoHide) && !exiting
-    SystemBarsEffect(visible = chromeShown || sheet.isOpen, lightIcons = colors.lightIcons)
+    // The status bar comes back as the viewer leaves, so the screen underneath never jumps when it reappears.
+    SystemBarsEffect(visible = chromeShown || sheet.isOpen || exiting, lightIcons = colors.lightIcons && !exiting)
     KeepScreenOnEffect(settings.keepScreenOnInViewer)
 
     // One player for the whole viewer, playing the settled page only (and Motion Photo clips).
@@ -349,6 +352,13 @@ private fun ViewerContent(
         val list = ViewerPaging.reinsert(base, back, u.sessionIndex) { a, b -> a.id == b.id }
         jumpTo.value = back.id
         vm.openViewer(list, list.indexOfFirst { it.id == back.id })
+    }
+    // A released swipe hands the close to the navigation host; if it did not take it, close the plain way.
+    val isExiting by rememberUpdatedState(exiting)
+    LaunchedEffect(closing) {
+        if (!closing) return@LaunchedEffect
+        delay(CLOSE_FALLBACK_MS)
+        if (!isExiting) onClose()
     }
     fun sessionIndexOf(item: MediaItem) = (vm.viewer.value?.items ?: sessionItems).indexOfFirst { it.id == item.id }.coerceAtLeast(0)
 
@@ -473,6 +483,10 @@ private fun ViewerContent(
                     video = video,
                     alwaysShowControls = touchExploration,
                     description = description,
+                    pose = pose,
+                    dismissing = index == page,
+                    tileCorner = tileCorner,
+                    shared = index == pager.settledPage,
                     onTap = toggleChrome,
                     onOpenWith = { if (!ViewerIntents.openWith(context, item)) say("No app on this phone can open this") },
                     modifier = pageModifier,
@@ -716,9 +730,8 @@ private fun moreMenu(
 @Composable
 private fun DaysLeftPill(expiresSec: Long) {
     val now = System.currentTimeMillis()
-    val days = ((expiresSec * 1000 - now) / 86_400_000L) + 1
     val cs = MaterialTheme.colorScheme
-    val urgent = days <= 3
+    val urgent = ViewerText.daysLeftCount(expiresSec, now) <= 3
     OverlayChip(
         text = ViewerText.daysLeft(expiresSec, now),
         icon = Icons.Outlined.Schedule,
@@ -846,3 +859,4 @@ private fun rememberTouchExploration(context: Context): Boolean {
 private const val VIEWER_TOOLBAR_KEY = "viewer"
 private const val SNACK_WITH_ACTION_MS = 6_000L
 private const val TRASH_SETTLE_MS = 1_500L
+private const val CLOSE_FALLBACK_MS = 800L

@@ -341,11 +341,12 @@ internal fun ZoomableImage(
                     CustomAccessibilityAction("Close") { onClose(); true },
                 )
             }
-            .pointerInput(item.id) {
+            // A long press only means something on a Motion Photo (5.9); elsewhere it must not swallow a slow drag.
+            .pointerInput(item.id, onHold != null) {
                 detectTapGestures(
                     onTap = { tap() },
                     onDoubleTap = { p -> state.doubleTap(scope, p - center(), zoomTarget) },
-                    onLongPress = { if (!state.zoomed) hold?.invoke() },
+                    onLongPress = if (onHold != null) ({ if (!state.zoomed) hold?.invoke() }) else null,
                     onPress = {
                         tryAwaitRelease()
                         holdEnd()
@@ -454,7 +455,7 @@ private fun FileError(onRemoveMissing: (() -> Unit)?) {
  * lifted above the info sheet. Done in layout (not a graphics layer) so the shared element flies from where the photo
  * really is when the drag lets go.
  */
-private fun Modifier.pose(pose: PagePose, content: Size, dismissing: Boolean): Modifier = layout { measurable, constraints ->
+internal fun Modifier.pose(pose: PagePose, content: Size, dismissing: Boolean): Modifier = layout { measurable, constraints ->
     val w = content.width.roundToInt().coerceAtLeast(1)
     val h = content.height.roundToInt().coerceAtLeast(1)
     val drag = if (dismissing) pose.drag.value else Offset.Zero

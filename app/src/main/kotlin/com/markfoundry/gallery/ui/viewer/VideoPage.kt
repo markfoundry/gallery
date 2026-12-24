@@ -17,10 +17,10 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,6 +73,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.Dp
+import com.markfoundry.gallery.domain.ZoomMath
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -357,6 +361,10 @@ internal fun VideoPage(
     video: ViewerVideo,
     alwaysShowControls: Boolean,
     description: String,
+    pose: PagePose,
+    dismissing: Boolean,
+    tileCorner: Dp,
+    shared: Boolean,
     onTap: () -> Unit,
     onOpenWith: () -> Unit,
     modifier: Modifier = Modifier,
@@ -414,14 +422,28 @@ internal fun VideoPage(
         val aspect = (if (loaded) video.aspect else 0f).takeIf { it > 0f }
             ?: item.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat() / it.height }
             ?: (16f / 9f)
-        if (loaded && !video.failed) VideoSurface(video, Modifier.aspectRatio(aspect))
-        if (!loaded || video.renderedId != item.id) {
-            AsyncImage(
-                model = MediaThumb(item.uri, POSTER_PX),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
-            )
+        // The poster and the picture share one fitted box: it follows a dismiss drag and is the shared element.
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val (w, h) = ZoomMath.fit(aspect, 1f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+            val density = LocalDensity.current
+            Box(
+                Modifier
+                    .pose(pose, Size(w, h), dismissing)
+                    .size(with(density) { w.toDp() }, with(density) { h.toDp() })
+                    .viewerSharedBounds(item.id, enabled = shared, tileCorner = tileCorner, dragCorner = {
+                        if (dismissing) DismissMath.cornerFraction(pose.drag.value.y, pose.height.value) else 0f
+                    }),
+            ) {
+                if (loaded && !video.failed) VideoSurface(video, Modifier.fillMaxSize())
+                if (!loaded || video.renderedId != item.id) {
+                    AsyncImage(
+                        model = MediaThumb(item.uri, POSTER_PX),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
         if (loaded && video.failed) {
             VideoError(onOpenWith)

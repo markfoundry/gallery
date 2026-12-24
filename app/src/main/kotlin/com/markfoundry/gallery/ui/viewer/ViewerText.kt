@@ -96,12 +96,17 @@ internal object ViewerText {
         else -> mime.substringAfter('/').uppercase(Locale.US)
     }
 
-    /** "12 days left" for an item in the trash. */
-    fun daysLeft(expiresSec: Long, nowMs: Long): String {
+    /** Whole days until the system deletes a trashed item (rounded up), 0 when it is due. */
+    fun daysLeftCount(expiresSec: Long, nowMs: Long): Int {
         val left = expiresSec * 1000 - nowMs
-        if (left <= 0) return "Deletes soon"
-        val days = kotlin.math.ceil(left.toDouble() / 86_400_000L).toInt()
-        return if (days == 1) "1 day left" else "$days days left"
+        return if (left <= 0) 0 else kotlin.math.ceil(left.toDouble() / 86_400_000L).toInt()
+    }
+
+    /** "12 days left" for an item in the trash. */
+    fun daysLeft(expiresSec: Long, nowMs: Long): String = when (val days = daysLeftCount(expiresSec, nowMs)) {
+        0 -> "Deletes soon"
+        1 -> "1 day left"
+        else -> "$days days left"
     }
 
     /** TalkBack label of the image: "Photo, 24 December 2026, 18:42". */
