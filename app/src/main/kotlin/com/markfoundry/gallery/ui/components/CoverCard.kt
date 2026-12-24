@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +34,8 @@ import coil3.compose.AsyncImage
 import com.markfoundry.gallery.ui.theme.CoverSubtitleSize
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.Spacing
 
 /** Where the label gradient starts (top of the bottom 45%) and how dark it ends (design 2.9). */
@@ -44,6 +47,8 @@ internal const val COVER_SCRIM_ALPHA = 0.62f
  * [image] is a Coil model (for example `MediaThumb(uri, px)`); null shows the tonal placeholder. The label sits on a
  * black gradient over the bottom 45%; [badge] is a small pill at the top end ("Pinned", a count). Presses scale to
  * 0.97. Pass [corner] = `LocalLookTokens.current.albumCorner` in the Library album grid.
+ * Dot (DESIGN-DOT 5, "cover cards"): a square-cut photo with the caption UNDER it in mono, no gradient, and the
+ * badge as a mono pill on the photo. The card then grows by the caption, so give it a width rather than a size.
  */
 @Composable
 fun CoverCard(
@@ -59,6 +64,10 @@ fun CoverCard(
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val interaction = remember { MutableInteractionSource() }
+    if (LocalUiStyle.current.isDot) {
+        DotCoverCard(title, image, onClick, modifier, subtitle, badge, aspectRatio, onLongClick, interaction, overlay)
+        return
+    }
     val shape = RoundedCornerShape(corner)
     Box(
         modifier
@@ -115,3 +124,63 @@ fun CoverCard(
         overlay()
     }
 }
+
+@Composable
+private fun DotCoverCard(
+    title: String,
+    image: Any?,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    subtitle: String?,
+    badge: String?,
+    aspectRatio: Float,
+    onLongClick: (() -> Unit)?,
+    interaction: MutableInteractionSource,
+    overlay: @Composable BoxScope.() -> Unit,
+) {
+    Column(
+        modifier
+            .pressScale(interaction)
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(interaction, ripple(), role = Role.Button, onLongClick = onLongClick, onClick = onClick)
+                } else {
+                    Modifier.clickable(interaction, ripple(), role = Role.Button, onClick = onClick)
+                },
+            )
+            .semantics(mergeDescendants = true) { contentDescription = listOfNotNull(title, subtitle, badge).joinToString(", ") },
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(aspectRatio).background(MaterialTheme.colorScheme.surfaceContainer)) {
+            if (image != null) {
+                AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+            if (badge != null) {
+                Text(
+                    badge.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(Spacing.s)
+                        .background(Color.Black.copy(alpha = DOT_PILL_ALPHA), GalleryShape.full)
+                        .padding(horizontal = Spacing.s, vertical = 2.dp),
+                )
+            }
+            overlay()
+        }
+        Text(
+            title.uppercase(),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = Spacing.s),
+        )
+        if (subtitle != null) {
+            Text(subtitle.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The black of Dot pills over photos (badges, chips: DESIGN-DOT 5). */
+internal const val DOT_PILL_ALPHA = 0.7f

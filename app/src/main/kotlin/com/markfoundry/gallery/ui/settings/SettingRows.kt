@@ -102,7 +102,13 @@ import com.markfoundry.gallery.settings.ToggleSetting
 import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.PRESS_SCALE_KEY
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotOutline
+import com.markfoundry.gallery.ui.components.dotSegmentOutline
+import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.pressScale
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
@@ -181,9 +187,13 @@ fun RowSurface(
             }
         else -> Modifier
     }.then(if (semantics != null) Modifier.semantics(mergeDescendants = true, properties = semantics) else Modifier)
-    // Press feedback (design 7.8): tappable rows scale like cards.
-    val press = if (onClick != null) Modifier.pressScale(interaction) else Modifier
-    Surface(shape = shape, color = lerp(c.surfaceContainer, c.secondaryContainer, flash.value), modifier = modifier.fillMaxWidth().then(press)) {
+    // Press feedback (design 7.8): tappable rows scale like cards. Dot: an outlined group with no fill, which a
+    // scaling row would break apart, so only the ripple shows a press and the flash fills from nothing.
+    val dot = LocalUiStyle.current.isDot
+    val press = if (onClick != null && !dot) Modifier.pressScale(interaction) else Modifier
+    val fill = if (dot) lerp(Color.Transparent, c.surfaceContainerHighest, flash.value) else lerp(c.surfaceContainer, c.secondaryContainer, flash.value)
+    val outline = if (dot) Modifier.dotSegmentOutline(shape) else Modifier
+    Surface(shape = if (dot) shape.forDot() else shape, color = fill, modifier = modifier.fillMaxWidth().then(press).then(outline)) {
         Column(clickable.heightIn(min = LocalLookTokens.current.listItemMinHeight), content = content)
     }
 }
@@ -378,7 +388,8 @@ fun SettingSwitch(checked: Boolean, enabled: Boolean, onChange: ((Boolean) -> Un
         checked = checked,
         onCheckedChange = onChange,
         enabled = enabled,
-        thumbContent = if (checked) {
+        // Dot: the thumb is a plain dot (DESIGN-DOT 5, "Switch").
+        thumbContent = if (checked && !LocalUiStyle.current.isDot) {
             { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.width(SwitchDefaults.IconSize)) }
         } else {
             null
@@ -567,6 +578,7 @@ private fun StepButton(icon: ImageVector, description: String, enabled: Boolean,
  * The segmented control of design 6.4: a `surfaceContainerHigh` track, the selected segment a `surface` thumb with a
  * 1 dp shadow that slides with the fast spatial spring. Segments share the width; when the labels do not fit (large
  * text, four options) the control scrolls instead of clipping. Each segment is a 48 dp tall radio button.
+ * Dot (DESIGN-DOT 5, 7.D9): an outlined capsule, the selected segment inverted with no shadow, hopping in 3 steps.
  */
 @Composable
 fun SegmentedChoice(
@@ -580,12 +592,13 @@ fun SegmentedChoice(
     val c = MaterialTheme.colorScheme
     val motion = LocalMotion.current
     val density = LocalDensity.current
+    val dot = LocalUiStyle.current.isDot
     val bounds = remember(labels.size) { mutableStateListOf<Pair<Int, Int>>().apply { repeat(labels.size) { add(0 to 0) } } }
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .clip(CircleShape)
-            .background(c.surfaceContainerHigh)
+            .then(if (dot) Modifier.dotOutline(CircleShape) else Modifier.background(c.surfaceContainerHigh))
             .alpha(if (enabled) 1f else DISABLED)
             .padding(horizontal = Spacing.xs),
     ) {
@@ -593,15 +606,15 @@ fun SegmentedChoice(
         Box(Modifier.horizontalScroll(rememberScrollState()), contentAlignment = Alignment.CenterStart) {
             val target = bounds.getOrNull(selected)
             if (target != null && target.second > 0) {
-                val x by animateIntAsState(target.first, motion.spatialFast(), label = "thumbX")
-                val w by animateIntAsState(target.second, motion.spatialFast(), label = "thumbW")
+                val hop = if (dot) motion.ratchet<Int>(HOP_STEPS, HOP_MS) else motion.spatialFast()
+                val x by animateIntAsState(target.first, hop, label = "thumbX")
+                val w by animateIntAsState(target.second, hop, label = "thumbW")
                 Box(
                     Modifier
                         .offset { IntOffset(x, 0) }
                         .width(with(density) { w.coerceAtLeast(0).toDp() })
                         .height(SettingsDimens.segmentThumb)
-                        .shadow(1.dp, CircleShape)
-                        .background(c.surface, CircleShape),
+                        .then(if (dot) Modifier.background(c.onSurface, CircleShape) else Modifier.shadow(1.dp, CircleShape).background(c.surface, CircleShape)),
                 )
             }
             Row(
@@ -611,7 +624,8 @@ fun SegmentedChoice(
             ) {
                 labels.forEachIndexed { i, label ->
                     val on = i == selected
-                    val color by animateColorAsState(if (on) c.onSurface else c.onSurfaceVariant, motion.effects(), label = "segment")
+                    val onColor = if (dot) c.surface else c.onSurface
+                    val color by animateColorAsState(if (on) onColor else c.onSurfaceVariant, if (dot) motion.ratchet(HOP_STEPS, HOP_MS) else motion.effects(), label = "segment")
                     Box(
                         Modifier
                             .widthIn(min = min)
@@ -622,10 +636,14 @@ fun SegmentedChoice(
                             .padding(horizontal = Spacing.sm),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(label, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1, overflow = TextOverflow.Visible)
+                        Text(dotCase(label), style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1, overflow = TextOverflow.Visible)
                     }
                 }
             }
         }
     }
 }
+
+/** The Dot hop of a segmented thumb (DESIGN-DOT 7.D9). */
+private const val HOP_STEPS = 3
+private const val HOP_MS = 60

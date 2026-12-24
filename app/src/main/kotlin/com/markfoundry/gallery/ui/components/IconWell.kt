@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
@@ -14,6 +15,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.ui.components.dot.dotOutline
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 
 /** Icon well sizes (design 2.8 and 6.5): lists and tool cards, medium cards, empty states. */
 enum class WellSize(val box: Dp, val corner: Dp, val icon: Dp) {
@@ -35,7 +39,8 @@ fun WellTone.colors(scheme: ColorScheme): Pair<Color, Color> = when (this) {
 
 /**
  * An icon on a tonal rounded square, used in lists, tool cards, onboarding and empty states. Decorative by default
- * (no [contentDescription]): the text next to it says what it is.
+ * (no [contentDescription]): the text next to it says what it is. Dot (DESIGN-DOT 3.4): an outlined circle, no fill,
+ * `onSurface` icon (`error` for [WellTone.ERROR]).
  */
 @Composable
 fun IconWell(
@@ -45,9 +50,11 @@ fun IconWell(
     tone: WellTone = WellTone.SECONDARY,
     contentDescription: String? = null,
 ) {
-    val (container, content) = tone.colors(MaterialTheme.colorScheme)
+    val scheme = MaterialTheme.colorScheme
+    val dot = LocalUiStyle.current.isDot
+    val (container, content) = if (dot) Color.Transparent to (if (tone == WellTone.ERROR) scheme.error else scheme.onSurface) else tone.colors(scheme)
     Box(
-        modifier.size(size.box).background(container, RoundedCornerShape(size.corner)),
+        modifier.size(size.box).then(if (dot) Modifier.dotOutline(CircleShape) else Modifier.background(container, RoundedCornerShape(size.corner))),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = contentDescription, tint = content, modifier = Modifier.size(size.icon))

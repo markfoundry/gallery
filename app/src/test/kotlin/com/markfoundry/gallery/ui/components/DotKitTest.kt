@@ -18,7 +18,7 @@ import org.junit.Test
 /** DESIGN-DOT 3.2 and 4: glyph and pictogram geometry, reveal buckets, and the maths of the animated dot parts. */
 class DotKitTest {
     @Test
-    fun everyGlyphIsFiveByFiveAndThereAreFortyNine() {
+    fun everyGlyphIsFiveBySevenAndThereAreFortyNine() {
         assertEquals(49, DotFont.GLYPHS.size)
         for ((c, rows) in DotFont.GLYPHS) {
             val lines = rows.split(' ')
