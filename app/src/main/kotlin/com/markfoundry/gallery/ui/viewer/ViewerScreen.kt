@@ -118,6 +118,8 @@ import com.markfoundry.gallery.domain.ViewerPaging
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.components.BarToolbar
+import com.markfoundry.gallery.ui.dates.DateEditDialog
+import com.markfoundry.gallery.ui.dates.DateEditText
 import com.markfoundry.gallery.ui.components.LocalBarHost
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
@@ -267,6 +269,8 @@ private fun ViewerContent(
     var confirmDelete by remember { mutableStateOf<MediaItem?>(null) }
     var confirmRemove by remember { mutableStateOf<MediaItem?>(null) }
     var folderPick by remember { mutableStateOf<Pair<FolderAction, MediaItem>?>(null) }
+    // dates4: the item whose date is being changed (by id, so the dialog outlives a rotation and follows the library).
+    var dateEditId by rememberSaveable { mutableStateOf<Long?>(null) }
     val autoHide = settings.tapToHideUi && !touchExploration
     val toggleChrome = { if (autoHide) chrome = !chrome }
 
@@ -652,6 +656,8 @@ private fun ViewerContent(
                 onShowInFolder = onShowInFolder?.let { open -> { open(Albums.keyOf(current)) } },
                 onMessage = ::say,
                 modifier = Modifier.align(Alignment.BottomCenter),
+                // dates4: not for an item in the trash.
+                onEditDate = if (current.expiresSec > 0) null else ({ dateEditId = current.id }),
             )
         }
 
@@ -742,6 +748,26 @@ private fun ViewerContent(
                 }
             },
             onDismiss = { confirmRemove = null },
+        )
+    }
+
+    dateEditId?.let { id -> liveById[id] }?.let { item ->
+        DateEditDialog(
+            listOf(item),
+            onDismiss = { dateEditId = null },
+            onDone = { result ->
+                dateEditId = null
+                scope.launch {
+                    snackbars.currentSnackbarData?.dismiss()
+                    val undo = result.undo
+                    val r = snackbars.showSnackbar(
+                        result.message,
+                        actionLabel = undo?.let { DateEditText.UNDO },
+                        duration = if (undo != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                    )
+                    if (r == SnackbarResult.ActionPerformed) undo?.invoke()
+                }
+            },
         )
     }
 

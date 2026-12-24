@@ -17,7 +17,10 @@ sealed interface MediaRead {
     class Failed(val reason: String, val cause: Throwable? = null) : MediaRead
 }
 
-/** Reads every photo and video the app is allowed to see, newest first. Trashed items are excluded unless [trashed]. */
+/**
+ * Reads every photo and video the app is allowed to see, newest first. Trashed items are excluded unless [trashed].
+ * Dates the user set in Photos ([DateOverrideStore]) apply, as in the library index.
+ */
 object MediaSource {
     private val projection = arrayOf(
         C._ID, MediaStore.Files.FileColumns.MEDIA_TYPE, C.MIME_TYPE, C.DISPLAY_NAME,
@@ -44,7 +47,8 @@ object MediaSource {
         val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val name = if (trashed) "MediaSource.trashed" else "MediaSource.live"
         // The query section ends when the first window of rows is filled; the rest of the read is the row loop.
-        return readCursor { traced("$name.query") { context.contentResolver.query(uri, projection, args, null)?.also { it.count } } }
+        val dates = DateOverrideStore.get(context).flow.value
+        return readCursor(dates) { traced("$name.query") { context.contentResolver.query(uri, projection, args, null)?.also { it.count } } }
     }
 
     /**
@@ -57,17 +61,17 @@ object MediaSource {
     }
 
     /** The cursor side of [read]: rows, newest first; no cursor or an exception (opening or half way) is a failure. */
-    internal fun readCursor(query: () -> Cursor?): MediaRead = try {
+    internal fun readCursor(dates: DateOverrides = DateOverrides.EMPTY, query: () -> Cursor?): MediaRead = try {
         val cursor = query() ?: return MediaRead.Failed("no cursor")
-        cursor.use { MediaRead.Items(rows(it)) }
+        cursor.use { MediaRead.Items(rows(it, dates)) }
     } catch (e: Exception) {
         MediaRead.Failed(e.javaClass.simpleName, e)
     }
 
     /** The rows of [c] as items, newest first (tests read a fake cursor). */
-    internal fun read(c: Cursor): List<MediaItem> = rows(c)
+    internal fun read(c: Cursor, dates: DateOverrides = DateOverrides.EMPTY): List<MediaItem> = rows(c, dates)
 
-    private fun rows(c: Cursor): List<MediaItem> {
+    private fun rows(c: Cursor, dates: DateOverrides): List<MediaItem> {
         val out = ArrayList<MediaItem>()
         val iId = c.getColumnIndexOrThrow(C._ID)
         val iType = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
@@ -85,21 +89,25 @@ object MediaSource {
         val iFav = c.getColumnIndexOrThrow(C.IS_FAVORITE)
         val iExp = c.getColumnIndexOrThrow(C.DATE_EXPIRES)
         while (c.moveToNext()) {
+            val id = c.getLong(iId)
             val name = c.getString(iName).orEmpty()
-            val date = DateResolver.resolve(c.getLong(iTaken), name, c.getLong(iMod), c.getLong(iAdded))
+            val path = c.getString(iPath).orEmpty()
+            val size = c.getLong(iSize)
+            val setMs = if (dates.isEmpty) null else dates.millisFor(id, path, name, size)
+            val date = DateResolver.resolve(c.getLong(iTaken), name, c.getLong(iMod), c.getLong(iAdded), setMs = setMs)
             out += MediaItem(
-                id = c.getLong(iId),
+                id = id,
                 isVideo = c.getInt(iType) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO,
                 mime = c.getString(iMime).orEmpty(),
                 name = name,
                 takenMs = date.millis,
                 dateSource = date.source,
-                sizeBytes = c.getLong(iSize),
+                sizeBytes = size,
                 width = c.getInt(iW),
                 height = c.getInt(iH),
                 durationMs = c.getLong(iDur),
                 bucket = c.getString(iBucket).orEmpty(),
-                relativePath = c.getString(iPath).orEmpty(),
+                relativePath = path,
                 favorite = c.getInt(iFav) == 1,
                 expiresSec = c.getLong(iExp),
                 addedSec = c.getLong(iAdded),

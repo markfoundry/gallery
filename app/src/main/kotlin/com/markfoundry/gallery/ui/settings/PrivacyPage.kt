@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.markfoundry.gallery.data.Access
+import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.ml.PeoplePrefs
 import com.markfoundry.gallery.settings.PrivacyReport
@@ -190,7 +191,9 @@ fun readOnDevice(context: Context): OnDevice {
     val prefsFile = File(people, "people.json")
     val vault = File(context.noBackupFilesDir, "vault")
     // albums3: virtual_albums.json holds the albums the user makes (ids and names of photos, nothing else).
-    val app = listOf("settings.json", "album_prefs.json", "virtual_albums.json", "recent_searches.json").map { File(context.filesDir, it) }
+    // dates4: date_overrides.json holds the dates set in Photos (ids, names, folders and sizes of photos, and the dates).
+    val app = listOf("settings.json", "album_prefs.json", "virtual_albums.json", "recent_searches.json", DateOverrideStore.FILE_NAME)
+        .map { File(context.filesDir, it) }
     return OnDevice(
         faceBytes = size(people) - (if (prefsFile.isFile) prefsFile.length() else 0L),
         peopleOn = PeoplePrefs.fromJson(prefsFile.takeIf { it.isFile }?.readText()).enabled,

@@ -39,9 +39,11 @@ data class ExifDate(val state: ExifState, val localMs: Long = 0, val offsetMinut
 /**
  * MediaStore leaves DATE_TAKEN empty for many files (screenshots, downloads, chat apps, and photos copied from another
  * device without an offset in their EXIF: MediaStore then cannot place the camera's wall clock in time).
- * Order: DATE_TAKEN, a date in the file name, EXIF DateTimeOriginal (read later by the library index, only for files
- * with neither: see [LibraryIndex]), DATE_MODIFIED, DATE_ADDED. Dates before 1990 or more than a day in the future are
- * ignored. A date from EXIF counts as [DateSource.TAKEN]: it is the camera's own capture time.
+ * Order: a date the user set in Photos ([DateOverrides], never written to the file), DATE_TAKEN, a date in the file
+ * name, EXIF DateTimeOriginal (read later by the library index, only for files with neither: see [LibraryIndex]),
+ * DATE_MODIFIED, DATE_ADDED. Dates the file has are ignored before 1990 or more than a day in the future; a date the
+ * user set only before 1970 or more than a day ahead ([settable]). A date from EXIF counts as [DateSource.TAKEN]: it is
+ * the camera's own capture time.
  */
 object DateResolver {
     /**
@@ -72,9 +74,13 @@ object DateResolver {
         addedSec: Long,
         nowMs: Long = System.currentTimeMillis(),
         zone: ZoneId = ZoneId.systemDefault(),
-    ): ResolvedDate = resolve(takenMs, nameDate(name), null, modifiedSec, addedSec, nowMs, zone)
+        setMs: Long? = null,
+    ): ResolvedDate = resolve(takenMs, nameDate(name), null, modifiedSec, addedSec, nowMs, zone, setMs)
 
-    /** As [resolve], from a name already parsed with [nameDate] and, when read, the photo's EXIF date. */
+    /**
+     * As [resolve], from a name already parsed with [nameDate] and, when read, the photo's EXIF date. [setMs]: the date
+     * the user set in Photos for this file, if any.
+     */
     fun resolve(
         takenMs: Long,
         name: NameDate?,
@@ -83,7 +89,9 @@ object DateResolver {
         addedSec: Long,
         nowMs: Long,
         zone: ZoneId,
+        setMs: Long? = null,
     ): ResolvedDate {
+        if (setMs != null && settable(setMs, nowMs)) return ResolvedDate(setMs, DateSource.SET)
         if (usable(takenMs, nowMs)) return ResolvedDate(takenMs, DateSource.TAKEN)
         name?.at(zone)?.takeIf { usable(it, nowMs) }?.let { return ResolvedDate(it, DateSource.FILENAME) }
         exif?.at(zone)?.takeIf { usable(it, nowMs) }?.let { return ResolvedDate(it, DateSource.TAKEN) }
@@ -94,6 +102,12 @@ object DateResolver {
 
     /** A capture time worth showing: from 1990 to a day from now. */
     fun usable(ms: Long, nowMs: Long): Boolean = ms in MIN_MS..(nowMs + DAY_MS)
+
+    /**
+     * A date the user may set: after 1970 (every screen reads 0 or less as "no date") and at most a day from now. Older
+     * than [usable] allows, for scanned prints.
+     */
+    fun settable(ms: Long, nowMs: Long): Boolean = ms in 1..(nowMs + DAY_MS)
 
     fun fromName(name: String, zone: ZoneId): Long? = nameDate(name)?.at(zone)
 

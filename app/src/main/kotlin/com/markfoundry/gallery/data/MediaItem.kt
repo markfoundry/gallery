@@ -4,7 +4,8 @@ import android.content.ContentUris
 import android.net.Uri
 import android.provider.MediaStore
 
-enum class DateSource { TAKEN, FILENAME, MODIFIED, ADDED, UNKNOWN }
+/** Where an item's date came from. [SET]: the user set it in Photos ([DateOverrides]); the file has another or none. */
+enum class DateSource { TAKEN, FILENAME, MODIFIED, ADDED, UNKNOWN, SET }
 
 data class MediaItem(
     val id: Long,

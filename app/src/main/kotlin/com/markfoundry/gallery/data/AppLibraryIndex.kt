@@ -28,6 +28,7 @@ object AppLibraryIndex {
         SqliteIndexStore(app),
         MediaStoreProvider(app),
         log = { message, error -> if (error != null) Log.w(TAG, message, error) else Log.i(TAG, message) },
+        overrides = { DateOverrideStore.get(app).flow.value },
     )
 
     /** Bytes the index takes on disk (Settings > Privacy). */
