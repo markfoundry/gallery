@@ -19,7 +19,6 @@ class SelectionStateTest {
         assertEquals(2, s.count)
         assertTrue(s.contains(2))
         s.toggle(2)
-        s.remove(9)
         assertEquals(setOf(3L), s.ids)
         s.clear()
         assertFalse(s.active)
@@ -30,7 +29,7 @@ class SelectionStateTest {
         val s = SelectionState()
         s.selectAll(items)
         assertTrue(s.isAllSelected(items))
-        s.remove(1)
+        s.toggle(1)
         assertFalse(s.isAllSelected(items))
         assertEquals(listOf(2L, 3L, 4L, 5L), s.selected(items).map { it.id })
         assertFalse(SelectionState().isAllSelected(emptyList()))
@@ -48,5 +47,23 @@ class SelectionStateTest {
         val s = SelectionState(setOf(1L))
         s.set(setOf(2L, 3L))
         assertEquals(setOf(2L, 3L), s.ids)
+    }
+
+    @Test
+    fun rangeSelectAndToggle() {
+        val s = SelectionState()
+        assertFalse(s.isRangeSelected(items, 1..3))
+        s.toggleRange(items, 1..3)
+        assertEquals(setOf(2L, 3L, 4L), s.ids)
+        assertTrue(s.isRangeSelected(items, 1..3))
+        // A partly selected range selects the rest; a full one clears.
+        s.toggleRange(items, 0..2)
+        assertEquals(setOf(1L, 2L, 3L, 4L), s.ids)
+        s.toggleRange(items, 0..2)
+        assertEquals(setOf(4L), s.ids)
+        // Out-of-bounds and empty ranges are safe.
+        s.toggleRange(items, 3..99)
+        assertTrue(s.isRangeSelected(items, 3..4))
+        assertFalse(s.isRangeSelected(items, 7 until 7))
     }
 }

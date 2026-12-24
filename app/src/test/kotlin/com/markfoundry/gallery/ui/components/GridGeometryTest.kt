@@ -75,12 +75,24 @@ class GridGeometryTest {
     }
 
     @Test
+    fun firstItemFromSkipsHeadersAndFallsBackAtTheEnd() {
+        val g = square()
+        assertEquals(0, g.firstItemFrom(0))
+        assertEquals(5, g.firstItemFrom(6))
+        assertEquals(6, g.firstItemFrom(99))
+        assertEquals(0, g.firstItemFrom(-3))
+        val trailingHeader = GridGeometry.build(listOf(Row.Tile(testItem(1)), Row.Header("h", "H")), 4, 400, 0, header, justified = false)
+        assertEquals(0, trailingHeader.firstItemFrom(1))
+    }
+
+    @Test
     fun emptyGridIsSafe() {
         val g = GridGeometry.EMPTY
         assertEquals(0, g.contentHeight)
         assertEquals(0f, g.fractionOf(0, 0, 100))
         assertEquals(-1, g.itemAt(0.5f, 100))
         assertEquals(ScrollTarget(0, 0), g.targetAt(0.3f, 100))
+        assertEquals(-1, g.firstItemFrom(0))
     }
 
     @Test

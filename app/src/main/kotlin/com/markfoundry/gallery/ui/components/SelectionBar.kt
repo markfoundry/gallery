@@ -37,10 +37,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.TextStyle
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.settings.AppSettings
+import java.text.NumberFormat
 
 /**
  * Replaces the screen's top bar while photos are selected. [items] is the list the selection was made in.
@@ -70,9 +70,10 @@ fun ClearSelectionButton(selection: SelectionState) {
     IconButton(onClick = selection::clear) { Icon(Icons.Rounded.Close, contentDescription = "Clear selection") }
 }
 
-/** "12 selected", with the number rolling up or down as it changes. */
+/** "1,204 selected", with the number rolling up or down as it changes. */
 @Composable
-fun SelectionCount(selection: SelectionState, modifier: Modifier = Modifier, style: TextStyle? = null) {
+fun SelectionCount(selection: SelectionState, modifier: Modifier = Modifier) {
+    val format = remember { NumberFormat.getIntegerInstance() }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         AnimatedContent(
             targetState = selection.count,
@@ -83,10 +84,8 @@ fun SelectionCount(selection: SelectionState, modifier: Modifier = Modifier, sty
                     .using(SizeTransform(clip = false))
             },
             label = "count",
-        ) { n ->
-            if (style != null) Text("$n", style = style) else Text("$n")
-        }
-        if (style != null) Text(" selected", style = style) else Text(" selected")
+        ) { n -> Text(format.format(n)) }
+        Text(" selected")
     }
 }
 
@@ -131,25 +130,14 @@ fun SelectionActions(
     Box {
         IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More options") }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (allSelected) {
-                DropdownMenuItem(
-                    text = { Text("Deselect all") },
-                    leadingIcon = { Icon(Icons.Rounded.Deselect, contentDescription = null) },
-                    onClick = {
-                        menu = false
-                        selection.clear()
-                    },
-                )
-            } else {
-                DropdownMenuItem(
-                    text = { Text("Select all") },
-                    leadingIcon = { Icon(Icons.Rounded.SelectAll, contentDescription = null) },
-                    onClick = {
-                        menu = false
-                        selection.selectAll(items)
-                    },
-                )
-            }
+            DropdownMenuItem(
+                text = { Text(if (allSelected) "Deselect all" else "Select all") },
+                leadingIcon = { Icon(if (allSelected) Icons.Rounded.Deselect else Icons.Rounded.SelectAll, contentDescription = null) },
+                onClick = {
+                    menu = false
+                    if (allSelected) selection.clear() else selection.selectAll(items)
+                },
+            )
         }
     }
 }

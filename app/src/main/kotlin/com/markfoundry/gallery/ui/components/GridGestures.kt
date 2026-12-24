@@ -19,6 +19,7 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -90,10 +91,10 @@ internal fun Modifier.pinchToColumns(enabled: Boolean, zoom: GridZoom, target: P
 internal interface GridTouchTarget {
     /** Row under [position] (grid coordinates), or -1 for a gap or nothing. */
     fun rowAt(position: Offset): Int
-    fun isHeader(row: Int): Boolean
-    fun keyOf(row: Int): Any?
     val pinching: Boolean
-    fun onPress(key: Any?)
+
+    /** The row being pressed (for feedback), or -1 when the press ends. */
+    fun onPress(row: Int)
     fun onTap(row: Int)
 
     /** A long press on a tile: returns false when this row cannot start a drag (header, gap). */
@@ -143,9 +144,9 @@ internal fun Modifier.selectionGestures(
         val pressDelay = minOf(PRESS_DELAY_MS, viewConfiguration.longPressTimeoutMillis / 2)
         var ended = withTimeoutOrNull(pressDelay) { watch() }
         if (ended == null) {
-            target.onPress(if (row >= 0) target.keyOf(row) else null)
+            target.onPress(row)
             ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis - pressDelay) { watch() }
-            target.onPress(null)
+            target.onPress(-1)
         }
         if (ended != null) {
             if (tapped && row >= 0) {
@@ -158,16 +159,20 @@ internal fun Modifier.selectionGestures(
 
         // Selecting by drag: take the pointer from the grid so it does not scroll under the finger.
         var pointer = down.position
-        val autoScroll = scope.launch {
-            while (isActive) {
-                val speed = GridMath.autoScrollSpeed(pointer.y, target.topEdge, target.bottomEdge, edgePx, maxSpeedPx)
-                if (speed != 0f) {
-                    state.scrollBy(speed)
-                    // A finger resting at the edge keeps extending the range as rows scroll under it.
+        var autoScroll: Job? = null
+        fun speed() = GridMath.autoScrollSpeed(pointer.y, target.topEdge, target.bottomEdge, edgePx, maxSpeedPx)
+        fun autoScrollIfAtEdge() {
+            if (autoScroll?.isActive == true || speed() == 0f) return
+            // Runs only while the finger is in an edge zone; a finger resting there keeps extending the range.
+            autoScroll = scope.launch {
+                while (isActive) {
+                    val v = speed()
+                    if (v == 0f) break
+                    state.scrollBy(v)
                     val r = target.rowAt(pointer)
                     if (r >= 0) target.onDragTo(r)
+                    withFrameNanos { }
                 }
-                withFrameNanos { }
             }
         }
         try {
@@ -179,9 +184,10 @@ internal fun Modifier.selectionGestures(
                 pointer = change.position
                 val r = target.rowAt(pointer)
                 if (r >= 0) target.onDragTo(r)
+                autoScrollIfAtEdge()
             }
         } finally {
-            autoScroll.cancel()
+            autoScroll?.cancel()
             target.onDragEnd()
         }
     }

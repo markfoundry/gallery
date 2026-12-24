@@ -35,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -89,7 +90,7 @@ internal fun FastScroller(
 ) {
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
-    var shown by remember { mutableStateOf(false) }
+    val shown by rememberHeldVisible(state, holdMs = 1500) { state.isScrollInProgress || dragging }
     val latestGeometry by rememberUpdatedState(geometry)
     val latestViewport by rememberUpdatedState(viewportPx)
     val latestOnDragging by rememberUpdatedState(onDragging)
@@ -98,16 +99,7 @@ internal fun FastScroller(
     var marks by remember { mutableStateOf(emptyList<TrackMark>()) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(state) {
-        snapshotFlow { state.isScrollInProgress || dragging }.collectLatest { busy ->
-            if (busy) {
-                shown = true
-            } else {
-                delay(1500)
-                shown = false
-            }
-        }
-    }
+    fun currentFraction() = latestGeometry.fractionOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, latestViewport)
 
     // Kept after the drag ends so the bubble does not go blank while it fades out.
     val label by remember {
@@ -157,9 +149,7 @@ internal fun FastScroller(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.offset {
-                    val f = if (dragging) dragFraction else latestGeometry.fractionOf(
-                        state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, latestViewport,
-                    )
+                    val f = if (dragging) dragFraction else currentFraction()
                     IntOffset(0, (f * travel).roundToInt())
                 },
             ) {
@@ -194,9 +184,7 @@ internal fun FastScroller(
                             awaitEachGesture {
                                 val down = awaitFirstDown()
                                 down.consume()
-                                dragFraction = latestGeometry.fractionOf(
-                                    state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, latestViewport,
-                                )
+                                dragFraction = currentFraction()
                                 marks = latestMarks(markGap)
                                 dragging = true
                                 latestOnDragging(true)
@@ -258,28 +246,9 @@ internal fun ScrollDateChip(
     label: (Int) -> String?,
     modifier: Modifier = Modifier,
 ) {
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(state) {
-        snapshotFlow { state.isScrollInProgress }.collectLatest { scrolling ->
-            if (scrolling) {
-                shown = true
-            } else {
-                delay(900)
-                shown = false
-            }
-        }
-    }
+    val shown by rememberHeldVisible(state, holdMs = 900) { state.isScrollInProgress }
     val text by remember(geometry, label) {
-        derivedStateOf {
-            val first = state.firstVisibleItemIndex
-            if (geometry.rowCount == 0 || first >= geometry.rowCount) {
-                null
-            } else {
-                var row = first
-                while (row < geometry.rowCount - 1 && geometry.isHeader(row)) row++
-                geometry.itemIndex(row).takeIf { it >= 0 }?.let(label)
-            }
-        }
+        derivedStateOf { geometry.firstItemFrom(state.firstVisibleItemIndex).takeIf { it >= 0 }?.let(label) }
     }
     val atTop by remember { derivedStateOf { state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset < 8 } }
     Box(modifier.fillMaxSize().padding(top = topPadding + 12.dp), contentAlignment = Alignment.TopCenter) {
@@ -302,4 +271,22 @@ internal fun ScrollDateChip(
             }
         }
     }
+}
+
+/** True while [busy] holds, and for [holdMs] after it stops (so overlays fade out a moment later). */
+@Composable
+private fun rememberHeldVisible(key: Any, holdMs: Long, busy: () -> Boolean): State<Boolean> {
+    val visible = remember { mutableStateOf(false) }
+    val latestBusy by rememberUpdatedState(busy)
+    LaunchedEffect(key) {
+        snapshotFlow { latestBusy() }.collectLatest { now ->
+            if (now) {
+                visible.value = true
+            } else {
+                delay(holdMs)
+                visible.value = false
+            }
+        }
+    }
+    return visible
 }

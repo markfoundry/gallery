@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -124,17 +127,17 @@ fun MediaGrid(
     fastScroll: Boolean = true,
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val savedColumns = (if (landscape) settings.columnsLandscape else settings.columnsPortrait)
-        .coerceIn(AppSettings.MIN_COLUMNS, AppSettings.MAX_COLUMNS)
+    val savedColumns = settings.columns(landscape)
     val zoom = remember { GridZoom(savedColumns) }
     LaunchedEffect(savedColumns) { if (!zoom.pinching) zoom.columns = savedColumns }
 
     val sortKey = settings.sortKey
-    val headers = grouped && Grouping.dateOf(sortKey) != null
-    val rows = remember(items, settings.grouping, headers, sortKey) {
-        val date = Grouping.dateOf(sortKey)
-        if (headers && date != null) Grouping.rows(items, settings.grouping, date = date) else items.map { Row.Tile(it) }
+    // Headers follow the sort's date, and only when the list really is in that order (search results may not be).
+    val rows = remember(items, settings.grouping, grouped, sortKey) {
+        val date = Grouping.dateOf(sortKey)?.takeIf { grouped }
+        if (date != null && Grouping.isOrderedBy(items, date)) Grouping.rows(items, settings.grouping, date = date) else items.map { Row.Tile(it) }
     }
+    val headers = rows.firstOrNull() is Row.Header
 
     BackHandler(enabled = selection.active) { selection.clear() }
     LaunchedEffect(items, selection) { selection.retain(items) }
@@ -148,7 +151,10 @@ fun MediaGrid(
     val justified = settings.tileShape == TileShape.ORIGINAL
     val shape = remember(settings.tileCornerDp) { RoundedCornerShape(settings.tileCornerDp.dp) }
     val selecting by remember(selection) { derivedStateOf { selection.active } }
-    val touch = remember(state) { GridTouch(state) }
+    val touch = remember(state, selection, zoom) { GridTouch(state, selection, zoom) }
+    // Check rings fade in together when a selection starts; tiles read this only while drawing.
+    val checks = animateFloatAsState(if (selecting) 1f else 0f, tween(200), label = "checks")
+    val showChecks by remember { derivedStateOf { checks.value > 0f } }
     val labels = remember { ScrollLabels() }
     var scrollerDragging by remember { mutableStateOf(false) }
 
@@ -167,16 +173,12 @@ fun MediaGrid(
             touch.rows = rows
             touch.items = items
             touch.geometry = geometry
-            touch.selection = selection
-            touch.zoom = zoom
             touch.open = onOpen
             touch.topEdge = padTopPx
             touch.bottomEdge = heightPx - with(density) { padBottom.toPx() }
             touch.haptic = { type -> if (settings.haptics) haptic.performHapticFeedback(type) }
             touch.persistColumns = { columns ->
-                if (columns != savedColumns) {
-                    onSettings?.invoke { if (landscape) it.copy(columnsLandscape = columns) else it.copy(columnsPortrait = columns) }
-                }
+                if (columns != savedColumns) onSettings?.invoke { it.withColumns(landscape, columns) }
             }
             touch.settle = { from ->
                 scope.launch {
@@ -193,7 +195,6 @@ fun MediaGrid(
             }
         }
 
-        val squareThumb = GridMath.thumbBucket(if (geometry.rowCount > 0) (widthPx - gapPx * (geometry.columns - 1)) / geometry.columns else 256)
         val halfGap = if (justified) gap / 2 else 0.dp
         val placement = remember { spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold) }
 
@@ -227,15 +228,16 @@ fun MediaGrid(
             ) { index ->
                 val row = rows[index]
                 val height = with(density) { geometry.height(index).toDp() }
-                val animated = Modifier.animateItem(fadeInSpec = tween(220), placementSpec = placement, fadeOutSpec = tween(150))
+                // No placement springs mid-pinch: the column steps are anchored, not animated.
+                val animated = Modifier.animateItem(
+                    fadeInSpec = tween(220),
+                    placementSpec = if (zoom.pinching) null else placement,
+                    fadeOutSpec = tween(150),
+                )
                 when (row) {
                     is Row.Header -> {
                         val sectionSelected by remember(row, selection, items) {
-                            derivedStateOf {
-                                val s = selection.ids
-                                val end = (row.first + row.count).coerceAtMost(items.size)
-                                s.isNotEmpty() && row.count > 0 && (row.first until end).all { items[it].id in s }
-                            }
+                            derivedStateOf { selection.isRangeSelected(items, row.range) }
                         }
                         SectionHeader(
                             label = row.label,
@@ -250,11 +252,7 @@ fun MediaGrid(
                         val id = row.item.id
                         val selected by remember(selection, id) { derivedStateOf { selection.contains(id) } }
                         val pressed by remember(touch, id) { derivedStateOf { touch.pressedKey == id } }
-                        val thumbPx = if (justified) {
-                            GridMath.thumbBucket(max(geometry.span(index) * widthPx / geometry.slots, geometry.height(index)))
-                        } else {
-                            squareThumb
-                        }
+                        val thumbPx = GridMath.thumbBucket(max(geometry.span(index) * widthPx / geometry.slots, geometry.height(index)))
                         MediaTile(
                             item = row.item,
                             height = height,
@@ -263,6 +261,8 @@ fun MediaGrid(
                             horizontalPadding = halfGap,
                             selected = selected,
                             selecting = selecting,
+                            showChecks = showChecks,
+                            checks = checks,
                             pressed = pressed,
                             showVideoBadge = settings.showVideoBadge,
                             showFavoriteBadge = showFavoriteBadge,
@@ -306,12 +306,14 @@ fun MediaGrid(
 
 /** Latest grid values for the gesture handlers, which are installed once and outlive recompositions. */
 @Stable
-private class GridTouch(private val state: LazyGridState) : GridTouchTarget, PinchTarget {
+private class GridTouch(
+    private val state: LazyGridState,
+    private val selection: SelectionState,
+    private val zoom: GridZoom,
+) : GridTouchTarget, PinchTarget {
     var rows: List<Row> = emptyList()
     var items: List<MediaItem> = emptyList()
     var geometry: GridGeometry = GridGeometry.EMPTY
-    var selection: SelectionState? = null
-    var zoom: GridZoom? = null
     var open: (Int) -> Unit = {}
     var haptic: (HapticFeedbackType) -> Unit = {}
     var persistColumns: (Int) -> Unit = {}
@@ -330,7 +332,7 @@ private class GridTouch(private val state: LazyGridState) : GridTouchTarget, Pin
     private var adding = true
     private var base: Set<Long> = emptySet()
 
-    override val pinching: Boolean get() = zoom?.pinching == true
+    override val pinching: Boolean get() = zoom.pinching
 
     override fun rowAt(position: Offset): Int {
         val info = state.layoutInfo
@@ -346,42 +348,32 @@ private class GridTouch(private val state: LazyGridState) : GridTouchTarget, Pin
         return -1
     }
 
-    override fun isHeader(row: Int): Boolean = rows.getOrNull(row) !is Row.Tile
-
-    override fun keyOf(row: Int): Any? = rows.getOrNull(row)?.key
-
-    override fun onPress(key: Any?) {
-        pressedKey = key
+    override fun onPress(row: Int) {
+        pressedKey = rows.getOrNull(row)?.key
     }
 
     override fun onTap(row: Int) {
-        val sel = selection ?: return
         when (val r = rows.getOrNull(row)) {
-            is Row.Header -> if (sel.active) toggleSection(r)
-            is Row.Tile -> if (sel.active) sel.toggle(r.item.id) else geometry.itemIndex(row).takeIf { it >= 0 }?.let(open)
+            is Row.Header -> if (selection.active) toggleSection(r)
+            is Row.Tile -> if (selection.active) selection.toggle(r.item.id) else geometry.itemIndex(row).takeIf { it >= 0 }?.let(open)
             null -> Unit
         }
     }
 
     fun toggleSection(header: Row.Header) {
-        val sel = selection ?: return
-        val end = (header.first + header.count).coerceAtMost(items.size)
-        if (header.first >= end) return
-        val ids = (header.first until end).map { items[it].id }
-        sel.set(if (ids.all { it in sel.ids }) sel.ids - ids.toSet() else sel.ids + ids)
+        selection.toggleRange(items, header.range)
         haptic(HapticFeedbackType.TextHandleMove)
     }
 
     override fun onDragStart(row: Int): Boolean {
-        val sel = selection ?: return false
         val tile = rows.getOrNull(row) as? Row.Tile ?: return false
         val index = geometry.itemIndex(row)
         if (index < 0) return false
-        base = sel.ids
+        base = selection.ids
         adding = tile.item.id !in base
         anchorItem = index
         lastItem = index
-        sel.set(GridMath.selectRange(base, ::idAt, index, index, adding))
+        selection.set(GridMath.selectRange(base, ::idAt, index, index, adding))
         dragging = true
         haptic(HapticFeedbackType.LongPress)
         return true
@@ -392,7 +384,7 @@ private class GridTouch(private val state: LazyGridState) : GridTouchTarget, Pin
         val index = geometry.itemIndex(row)
         if (index < 0 || index == lastItem) return
         lastItem = index
-        selection?.set(GridMath.selectRange(base, ::idAt, anchorItem, index, adding))
+        selection.set(GridMath.selectRange(base, ::idAt, anchorItem, index, adding))
     }
 
     override fun onDragEnd() {
@@ -407,27 +399,26 @@ private class GridTouch(private val state: LazyGridState) : GridTouchTarget, Pin
     }
 
     override fun onPinchColumns(from: Int, to: Int, centroid: Offset) {
-        val z = zoom ?: return
         val info = state.layoutInfo
         val dy = -info.viewportStartOffset
         // The row under the fingers, or the nearest visible tile when they are over a gap or header.
-        val hit = info.visibleItemsInfo.firstOrNull { it.index == rowAt(centroid) }
-            ?: info.visibleItemsInfo.filter { !isHeader(it.index) }.minByOrNull {
+        val under = rowAt(centroid)
+        val hit = info.visibleItemsInfo.firstOrNull { it.index == under }
+            ?: info.visibleItemsInfo.filter { rows.getOrNull(it.index) is Row.Tile }.minByOrNull {
                 val cy = it.offset.y + dy + it.size.height / 2f
                 kotlin.math.abs(cy - centroid.y)
             }
         if (hit != null) {
             val top = hit.offset.y + dy
             val fraction = ((centroid.y - top) / hit.size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-            z.anchor = PinchAnchor(hit.index, fraction, centroid.y - topEdge, to)
+            zoom.anchor = PinchAnchor(hit.index, fraction, centroid.y - topEdge, to)
         }
         haptic(HapticFeedbackType.SegmentTick)
     }
 
     override fun onPinchEnd() {
-        val z = zoom ?: return
-        persistColumns(z.columns)
-        settling = settle(z.scale)
+        persistColumns(zoom.columns)
+        settling = settle(zoom.scale)
     }
 }
 
@@ -487,6 +478,8 @@ private fun MediaTile(
     horizontalPadding: Dp,
     selected: Boolean,
     selecting: Boolean,
+    showChecks: Boolean,
+    checks: State<Float>,
     pressed: Boolean,
     showVideoBadge: Boolean,
     showFavoriteBadge: Boolean,
@@ -494,20 +487,17 @@ private fun MediaTile(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val inset by animateFloatAsState(
+    // One animation drives the inset and the tinted well behind it; both are read only while drawing.
+    val inset = animateFloatAsState(
         targetValue = when {
-            selected -> 0.84f
+            selected -> SELECTED_INSET
             pressed -> 0.95f
             else -> 1f
         },
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 700f),
         label = "inset",
     )
-    val well by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        animationSpec = tween(180),
-        label = "well",
-    )
+    val wellColor = MaterialTheme.colorScheme.primary
     val small = height < 72.dp
     Box(
         modifier = modifier
@@ -521,14 +511,17 @@ private fun MediaTile(
                 onClick(label = if (selecting) "Toggle selection" else "Open") { onClick(); true }
                 onLongClick(label = "Select") { onLongClick(); true }
             }
-            .background(well, shape),
+            .drawBehind {
+                val a = ((1f - inset.value) / (1f - SELECTED_INSET)).coerceIn(0f, 1f)
+                if (a > 0f) drawOutline(shape.createOutline(size, layoutDirection, this), wellColor.copy(alpha = 0.22f * a))
+            },
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = inset
-                    scaleY = inset
+                    scaleX = inset.value
+                    scaleY = inset.value
                     this.shape = shape
                     clip = true
                 }
@@ -564,26 +557,34 @@ private fun MediaTile(
                 )
             }
         }
-        AnimatedVisibility(
-            visible = selecting,
-            modifier = Modifier.align(Alignment.TopStart).padding(6.dp),
-            enter = fadeIn(tween(150)) + scaleIn(tween(200), initialScale = 0.5f),
-            exit = fadeOut(tween(120)) + scaleOut(tween(150), targetScale = 0.5f),
-        ) {
-            CheckMark(selected)
+        if (showChecks) {
+            CheckMark(
+                selected = selected,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .graphicsLayer {
+                        val p = checks.value
+                        alpha = p
+                        scaleX = 0.5f + 0.5f * p
+                        scaleY = 0.5f + 0.5f * p
+                    },
+            )
         }
     }
 }
 
+private const val SELECTED_INSET = 0.84f
+
 /** An empty ring while selecting; it fills with a check and a little bounce when picked. */
 @Composable
-private fun CheckMark(selected: Boolean) {
+private fun CheckMark(selected: Boolean, modifier: Modifier = Modifier) {
     val fill by animateFloatAsState(
         if (selected) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.5f, stiffness = 800f),
         label = "check",
     )
-    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(22.dp)) {
+    Box(contentAlignment = Alignment.Center, modifier = modifier.size(22.dp)) {
         Box(
             Modifier
                 .size(22.dp)

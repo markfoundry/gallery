@@ -54,6 +54,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -61,6 +66,8 @@ import com.markfoundry.gallery.domain.Grouping
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.SortKey
+import com.markfoundry.gallery.ui.components.columns
+import com.markfoundry.gallery.ui.components.withColumns
 
 private enum class Page { MAIN, SORT, GROUP, COLUMNS }
 
@@ -102,14 +109,12 @@ private fun Granularity.icon(): ImageVector = when (this) {
 /**
  * The Photos overflow: Sort by, Group by, Columns and Hide screenshots. Sub-pages slide in place inside
  * the same menu; every choice applies at once so the grid behind it animates to the new layout.
- * [onOrderChanged] runs before a sort change is saved (the tab uses it to jump back to the top).
  */
 @Composable
 internal fun ViewOptionsButton(
     settings: AppSettings,
     onSettings: ((AppSettings) -> AppSettings) -> Unit,
     landscape: Boolean,
-    onOrderChanged: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(Page.MAIN) }
@@ -137,10 +142,7 @@ internal fun ViewOptionsButton(
                 Column(Modifier.width(288.dp)) {
                     when (p) {
                         Page.MAIN -> MainPage(settings, landscape, onSettings, onPage = { page = it })
-                        Page.SORT -> SortPage(settings, onBack = { page = Page.MAIN }) { change ->
-                            onOrderChanged()
-                            onSettings(change)
-                        }
+                        Page.SORT -> SortPage(settings, onBack = { page = Page.MAIN }, onSettings = onSettings)
                         Page.GROUP -> GroupPage(settings, onBack = { page = Page.MAIN }, onSettings = onSettings)
                         Page.COLUMNS -> ColumnsPage(settings, landscape, onBack = { page = Page.MAIN }, onSettings = onSettings)
                     }
@@ -158,7 +160,7 @@ private fun MainPage(
     onPage: (Page) -> Unit,
 ) {
     val datedSort = Grouping.dateOf(settings.sortKey) != null
-    val columns = if (landscape) settings.columnsLandscape else settings.columnsPortrait
+    val columns = settings.columns(landscape)
     NavItem("Sort by", "${settings.sortKey.label()}, ${orderLabel(settings.sortKey, settings.sortDescending).lowercase()}", Icons.AutoMirrored.Rounded.Sort) {
         onPage(Page.SORT)
     }
@@ -175,6 +177,10 @@ private fun MainPage(
         leadingIcon = { Icon(Icons.Rounded.Screenshot, contentDescription = null) },
         trailingIcon = { Switch(checked = settings.hideScreenshots, onCheckedChange = null) },
         onClick = { onSettings { it.copy(hideScreenshots = !it.hideScreenshots) } },
+        modifier = Modifier.semantics {
+            role = Role.Switch
+            toggleableState = ToggleableState(settings.hideScreenshots)
+        },
     )
 }
 
@@ -212,22 +218,20 @@ private fun Choice(text: String, icon: ImageVector, selected: Boolean, onClick: 
             Icon(icon, contentDescription = null, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
         },
         trailingIcon = { if (selected) Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary) },
-        onClick = onClick,
+        onClick = { if (!selected) onClick() },
     )
 }
 
 @Composable
-private fun SortPage(settings: AppSettings, onBack: () -> Unit, onChange: ((AppSettings) -> AppSettings) -> Unit) {
+private fun SortPage(settings: AppSettings, onBack: () -> Unit, onSettings: ((AppSettings) -> AppSettings) -> Unit) {
     PageTitle("Sort by", onBack)
     for (key in SortKey.entries) {
-        Choice(key.label(), key.icon(), settings.sortKey == key) {
-            if (settings.sortKey != key) onChange { it.copy(sortKey = key) }
-        }
+        Choice(key.label(), key.icon(), settings.sortKey == key) { onSettings { it.copy(sortKey = key) } }
     }
     HorizontalDivider(Modifier.padding(vertical = 4.dp))
     for (descending in listOf(true, false)) {
         Choice(orderLabel(settings.sortKey, descending), if (descending) Icons.Rounded.South else Icons.Rounded.North, settings.sortDescending == descending) {
-            if (settings.sortDescending != descending) onChange { it.copy(sortDescending = descending) }
+            onSettings { it.copy(sortDescending = descending) }
         }
     }
 }
@@ -236,9 +240,7 @@ private fun SortPage(settings: AppSettings, onBack: () -> Unit, onChange: ((AppS
 private fun GroupPage(settings: AppSettings, onBack: () -> Unit, onSettings: ((AppSettings) -> AppSettings) -> Unit) {
     PageTitle("Group by", onBack)
     for (g in Granularity.entries) {
-        Choice(g.label(), g.icon(), settings.grouping == g) {
-            if (settings.grouping != g) onSettings { it.copy(grouping = g) }
-        }
+        Choice(g.label(), g.icon(), settings.grouping == g) { onSettings { it.copy(grouping = g) } }
     }
 }
 
@@ -249,11 +251,8 @@ private fun ColumnsPage(
     onBack: () -> Unit,
     onSettings: ((AppSettings) -> AppSettings) -> Unit,
 ) {
-    val columns = if (landscape) settings.columnsLandscape else settings.columnsPortrait
-    fun set(n: Int) = onSettings {
-        val c = n.coerceIn(AppSettings.MIN_COLUMNS, AppSettings.MAX_COLUMNS)
-        if (landscape) it.copy(columnsLandscape = c) else it.copy(columnsPortrait = c)
-    }
+    val columns = settings.columns(landscape)
+    fun set(n: Int) = onSettings { it.withColumns(landscape, n) }
     PageTitle(if (landscape) "Columns in landscape" else "Columns", onBack)
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),

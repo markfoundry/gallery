@@ -34,10 +34,6 @@ class SelectionState(initial: Set<Long> = emptySet()) {
         if (id !in ids) ids = ids + id
     }
 
-    fun remove(id: Long) {
-        if (id in ids) ids = ids - id
-    }
-
     /** Replaces the whole selection (drag-select, section select). */
     fun set(newIds: Set<Long>) {
         if (newIds != ids) ids = newIds
@@ -45,6 +41,24 @@ class SelectionState(initial: Set<Long> = emptySet()) {
 
     fun selectAll(items: List<MediaItem>) {
         ids = items.mapTo(HashSet(items.size)) { it.id }
+    }
+
+    /** True when every item at [range] in [items] is selected (a date section, say). */
+    fun isRangeSelected(items: List<MediaItem>, range: IntRange): Boolean {
+        val r = range.first.coerceAtLeast(0)..range.last.coerceAtMost(items.lastIndex)
+        if (r.isEmpty()) return false
+        val s = ids
+        if (s.size < r.last - r.first + 1) return false
+        for (i in r) if (items[i].id !in s) return false
+        return true
+    }
+
+    /** Selects the whole [range], or clears it when it is already fully selected. */
+    fun toggleRange(items: List<MediaItem>, range: IntRange) {
+        val r = range.first.coerceAtLeast(0)..range.last.coerceAtMost(items.lastIndex)
+        if (r.isEmpty()) return
+        val inRange = r.mapTo(HashSet(r.last - r.first + 1)) { items[it].id }
+        ids = if (isRangeSelected(items, r)) ids - inRange else ids + inRange
     }
 
     fun isAllSelected(items: List<MediaItem>): Boolean = items.isNotEmpty() && ids.size >= items.size && items.all { it.id in ids }

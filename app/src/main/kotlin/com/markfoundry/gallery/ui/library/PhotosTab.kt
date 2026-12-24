@@ -25,6 +25,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -76,12 +78,26 @@ fun PhotosTab(
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val selecting by remember(selection) { derivedStateOf { selection.active } }
     val summary = remember(shown) { countSummary(shown) }
+    // Trashed or deleted items leave the selection even while the grid is not shown (empty state).
+    LaunchedEffect(shown) { selection.retain(shown) }
+    // A new order starts at the top, whichever screen changed it; the old position means nothing in it.
+    val order = settings.sortKey to settings.sortDescending
+    val lastOrder = remember { arrayOf(order) }
+    SideEffect {
+        if (lastOrder[0] != order) {
+            lastOrder[0] = order
+            grid.requestScrollToItem(0)
+            scrollBehavior.state.heightOffset = 0f
+        }
+    }
     val selectedSize by remember(selection, shown) {
         derivedStateOf {
             val ids = selection.ids
             if (ids.isEmpty()) "" else ScrollLabels.formatSize(shown.sumOf { if (it.id in ids) it.sizeBytes else 0L })
         }
     }
+
+    val swap = remember { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -95,12 +111,12 @@ fun PhotosTab(
             )
             LargeFlexibleTopAppBar(
                 title = {
-                    AnimatedContent(selecting, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "title") { sel ->
+                    AnimatedContent(selecting, transitionSpec = { swap }, label = "title") { sel ->
                         if (sel) SelectionCount(selection) else Text("Photos")
                     }
                 },
                 subtitle = {
-                    AnimatedContent(selecting, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "subtitle") { sel ->
+                    AnimatedContent(selecting, transitionSpec = { swap }, label = "subtitle") { sel ->
                         Text(if (sel) selectedSize else summary)
                     }
                 },
@@ -110,21 +126,12 @@ fun PhotosTab(
                     }
                 },
                 actions = {
-                    AnimatedContent(selecting, transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "actions") { sel ->
+                    AnimatedContent(selecting, transitionSpec = { swap }, label = "actions") { sel ->
                         Row {
                             if (sel) {
                                 SelectionActions(selection, shown, settings, actions, onTrashed = undo::onTrashed)
                             } else {
-                                ViewOptionsButton(
-                                    settings = settings,
-                                    onSettings = onSettings,
-                                    landscape = landscape,
-                                    onOrderChanged = {
-                                        // A new order starts at the top; the old position means nothing in it.
-                                        grid.requestScrollToItem(0)
-                                        scrollBehavior.state.heightOffset = 0f
-                                    },
-                                )
+                                ViewOptionsButton(settings = settings, onSettings = onSettings, landscape = landscape)
                             }
                         }
                     }

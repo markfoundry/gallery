@@ -23,7 +23,7 @@ class ScrollLabels(private val locale: Locale = Locale.getDefault(), private val
     fun bubble(item: MediaItem, sort: SortKey): String {
         val date = Grouping.dateOf(sort)
         return when {
-            date != null -> date(item).let { ms -> if (ms <= 0) UNKNOWN else Instant.ofEpochMilli(ms).atZone(zone).format(month) }
+            date != null -> format(date(item), month)
             sort == SortKey.NAME -> initial(item.name)
             else -> formatSize(item.sizeBytes, locale)
         }
@@ -32,9 +32,10 @@ class ScrollLabels(private val locale: Locale = Locale.getDefault(), private val
     /** Day precision for the chip shown while scrolling; null when the list is not sorted by a date. */
     fun chip(item: MediaItem, sort: SortKey): String? {
         val date = Grouping.dateOf(sort) ?: return null
-        val ms = date(item)
-        return if (ms <= 0) UNKNOWN else Instant.ofEpochMilli(ms).atZone(zone).format(day)
+        return format(date(item), day)
     }
+
+    private fun format(ms: Long, f: DateTimeFormatter): String = if (ms <= 0) UNKNOWN else Instant.ofEpochMilli(ms).atZone(zone).format(f)
 
     /**
      * Year labels along the scroller track while dragging: the fraction of the scroll range where each
@@ -65,7 +66,7 @@ class ScrollLabels(private val locale: Locale = Locale.getDefault(), private val
     }
 
     companion object {
-        const val UNKNOWN = "Unknown date"
+        const val UNKNOWN = Grouping.UNKNOWN_LABEL
 
         /** "A" for "apple.jpg", "#" for names that start with a digit or a symbol. */
         fun initial(name: String): String {

@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.ui.components
 
+import androidx.collection.IntList
+import androidx.collection.MutableIntList
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Row
 import kotlin.math.abs
@@ -25,7 +27,7 @@ class GridGeometry private constructor(
     private val spans: IntArray,
     private val heights: IntArray,
     private val lineOfRow: IntArray,
-    private val lineFirstRow: IntArray,
+    private val lineFirstRow: IntList,
     private val lineTop: IntArray,
     private val itemOfRow: IntArray,
     private val rowOfItemIndex: IntArray,
@@ -75,22 +77,26 @@ class GridGeometry private constructor(
         return ScrollTarget(lineFirstRow[line], y - lineTop[line])
     }
 
-    fun targetAt(fraction: Float, viewport: Int): ScrollTarget =
-        targetAt((fraction.coerceIn(0f, 1f) * maxScroll(viewport)).roundToInt())
+    fun targetAt(fraction: Float, viewport: Int): ScrollTarget = targetAt(scrollPx(fraction, viewport))
 
     /** The item shown at the top when scrolled to [scrollPx]: the line's first tile (after a header, the next one). */
-    fun itemAt(scrollPx: Int): Int {
-        if (lineCount == 0) return -1
-        var row = targetAt(scrollPx).row
-        while (row < rowCount && itemOfRow[row] < 0) row++
-        if (row >= rowCount) {
-            row = rowCount - 1
-            while (row > 0 && itemOfRow[row] < 0) row--
+    fun itemAt(scrollPx: Int): Int = if (lineCount == 0) -1 else firstItemFrom(targetAt(scrollPx).row)
+
+    fun itemAt(fraction: Float, viewport: Int): Int = itemAt(scrollPx(fraction, viewport))
+
+    /** The first item at or after [row] (skipping headers), or the last item when only headers follow; -1 when empty. */
+    fun firstItemFrom(row: Int): Int {
+        if (rowCount == 0) return -1
+        var r = row.coerceIn(0, rowCount - 1)
+        while (r < rowCount && itemOfRow[r] < 0) r++
+        if (r >= rowCount) {
+            r = rowCount - 1
+            while (r > 0 && itemOfRow[r] < 0) r--
         }
-        return itemOfRow[row]
+        return itemOfRow[r]
     }
 
-    fun itemAt(fraction: Float, viewport: Int): Int = itemAt((fraction.coerceIn(0f, 1f) * maxScroll(viewport)).roundToInt())
+    private fun scrollPx(fraction: Float, viewport: Int): Int = (fraction.coerceIn(0f, 1f) * maxScroll(viewport)).roundToInt()
 
     private fun lineAtY(y: Int): Int {
         var lo = 0
@@ -129,8 +135,8 @@ class GridGeometry private constructor(
             val heights = IntArray(n)
             val lineOfRow = IntArray(n)
             val itemOfRow = IntArray(n)
-            val lineFirst = IntList(n / cols + 16)
-            val lineHeight = IntList(n / cols + 16)
+            val lineFirst = MutableIntList(n / cols + 16)
+            val lineHeight = MutableIntList(n / cols + 16)
             var items = 0
             for (row in rows) if (row is Row.Tile) items++
             val rowOfItem = IntArray(items)
@@ -192,7 +198,7 @@ class GridGeometry private constructor(
                 tops[l] = y
                 y += lineHeight[l] + if (l < lines - 1) gapPx else 0
             }
-            return GridGeometry(slots, cols, justified, spans, heights, lineOfRow, lineFirst.toArray(), tops, itemOfRow, rowOfItem, y)
+            return GridGeometry(slots, cols, justified, spans, heights, lineOfRow, lineFirst, tops, itemOfRow, rowOfItem, y)
         }
     }
 }
@@ -266,20 +272,4 @@ internal object Justify {
         }
         return spans
     }
-}
-
-/** A growable int array (avoids boxing 50,000 Integers). */
-internal class IntList(capacity: Int) {
-    private var data = IntArray(capacity.coerceAtLeast(4))
-    var size = 0
-        private set
-
-    fun add(v: Int) {
-        if (size == data.size) data = data.copyOf(size * 2)
-        data[size++] = v
-    }
-
-    operator fun get(i: Int): Int = data[i]
-
-    fun toArray(): IntArray = data.copyOf(size)
 }
