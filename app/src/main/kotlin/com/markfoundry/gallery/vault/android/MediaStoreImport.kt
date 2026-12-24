@@ -2,6 +2,7 @@ package com.markfoundry.gallery.vault.android
 
 import android.Manifest
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -19,13 +20,19 @@ import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.ImportSource
+import com.markfoundry.gallery.vault.LibraryWrite
+import com.markfoundry.gallery.vault.LibraryWriter
 import com.markfoundry.gallery.vault.OriginalsTrasher
 import com.markfoundry.gallery.vault.SourceFingerprint
 import com.markfoundry.gallery.vault.SpaceProbe
+import com.markfoundry.gallery.vault.VaultItem
+import com.markfoundry.gallery.vault.restorePath
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -140,6 +147,52 @@ class VaultSpace(context: Context) : SpaceProbe {
             sm.getAllocatableBytes(sm.getUuidForPath(dir))
         } catch (_: IOException) {
             dir.usableSpace
+        }
+    }
+}
+
+/** Writes moved-out items back into MediaStore, hidden (IS_PENDING) until verified. */
+class MediaStoreWriter(context: Context) : LibraryWriter {
+    private val resolver = context.applicationContext.contentResolver
+
+    override fun begin(item: VaultItem): LibraryWrite {
+        val collection = if (item.isVideo) {
+            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, item.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, item.mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, restorePath(item))
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+            if (item.takenMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, item.takenMs)
+        }
+        val uri = resolver.insert(collection, values) ?: throw IOException("cannot create ${item.name}")
+        return object : LibraryWrite {
+            override fun open(): OutputStream {
+                val pfd = resolver.openFileDescriptor(uri, "w") ?: throw IOException("cannot write ${item.name}")
+                return object : FileOutputStream(pfd.fileDescriptor) {
+                    override fun close() {
+                        try {
+                            fd.sync()
+                        } finally {
+                            super.close()
+                            pfd.close()
+                        }
+                    }
+                }
+            }
+
+            override fun readBack(): InputStream = resolver.openInputStream(uri) ?: throw IOException("cannot read back ${item.name}")
+
+            override fun publish() {
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            }
+
+            override fun discard() {
+                resolver.delete(uri, null, null)
+            }
         }
     }
 }
