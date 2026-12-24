@@ -57,6 +57,12 @@ class VirtualAlbumSearchTest {
     }
 
     @Test
+    fun theFilterChipSaysAlbumForAnAlbumOfYourOwn() {
+        assertEquals("Goa trip, album", SearchFilters(folder = key).chips { "Goa trip" }.single().description)
+        assertEquals("Camera, folder", SearchFilters(folder = "DCIM/Camera/").chips { "Camera" }.single().description)
+    }
+
+    @Test
     fun aTrashedPhotoLeavesTheAlbumsResultsWithTheLibrary() {
         val afterTrash = listOf(other, beach)
         val idx = SearchIndex.build(afterTrash, zone, albums = albums.resolve(afterTrash))

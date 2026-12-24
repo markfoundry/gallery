@@ -51,7 +51,11 @@ data class SearchFilters(
     fun chips(folderName: (String) -> String = { it }): List<ActiveFilter> = buildList {
         for (k in MediaKind.entries.filter { it in kinds }) add(ActiveFilter("k:${k.name}", k.label, "${k.label}, type", copy(kinds = kinds - k)))
         date?.let { add(ActiveFilter("date", it.label, "${it.label}, date", copy(date = null))) }
-        folder?.let { val name = folderName(it); add(ActiveFilter("folder", name, "$name, folder", copy(folder = null))) }
+        folder?.let {
+            val name = folderName(it)
+            val kind = if (VirtualAlbums.isKey(it)) "album" else "folder"
+            add(ActiveFilter("folder", name, "$name, $kind", copy(folder = null)))
+        }
         if (fileSize != SizeFilter.ANY) add(ActiveFilter("size", fileSize.label, "Larger than ${fileSize.label.removePrefix("> ")}", copy(fileSize = SizeFilter.ANY)))
     }
 
