@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.ui.onboarding
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -23,15 +23,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalThemeFlags
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -94,8 +101,11 @@ fun ManageMediaSheet(onAllow: () -> Unit, onNotNow: () -> Unit) {
         shape = GalleryShape.sheet,
         containerColor = scheme.surfaceContainerLow,
         scrimColor = scheme.scrim.copy(alpha = SCRIM_ALPHA),
-        // On black a sheet needs an edge (design 2.3).
-        modifier = if (LocalThemeFlags.current.amoled) Modifier.border(1.dp, scheme.outlineVariant, GalleryShape.sheet) else Modifier,
+        // The handle's slot is the sheet's top edge; on black that edge gets a 1 dp line (design 2.3).
+        dragHandle = {
+            val edge = if (LocalThemeFlags.current.amoled) Modifier.topEdge(scheme.outlineVariant) else Modifier
+            Box(edge.fillMaxWidth(), contentAlignment = Alignment.Center) { BottomSheetDefaults.DragHandle() }
+        },
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.l).padding(bottom = Spacing.l)) {
             IconWell(Icons.Outlined.AutoFixHigh)
@@ -132,4 +142,19 @@ fun ManageMediaSheet(onAllow: () -> Unit, onNotNow: () -> Unit) {
         // Focus lands on the title (design 5.3).
         LaunchedEffect(Unit) { title.requestFocus() }
     }
+}
+
+/** A 1 dp line along the top edge of a sheet, following its [Corners.xl] corners. */
+private fun Modifier.topEdge(color: Color): Modifier = drawBehind {
+    val stroke = 1.dp.toPx()
+    val inset = stroke / 2
+    val r = Corners.xl.toPx()
+    val w = size.width
+    val edge = Path().apply {
+        moveTo(inset, r)
+        arcTo(Rect(inset, inset, 2 * r - inset, 2 * r - inset), 180f, 90f, forceMoveTo = false)
+        lineTo(w - r, inset)
+        arcTo(Rect(w - 2 * r + inset, inset, w - inset, 2 * r - inset), 270f, 90f, forceMoveTo = false)
+    }
+    drawPath(edge, color, style = Stroke(stroke))
 }
