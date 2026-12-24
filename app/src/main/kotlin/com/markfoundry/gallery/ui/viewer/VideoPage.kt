@@ -1,20 +1,27 @@
 package com.markfoundry.gallery.ui.viewer
 
 import android.content.Context
+import android.net.Uri
 import android.view.TextureView
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,23 +29,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.outlined.Repeat
-import androidx.compose.material.icons.outlined.RepeatOne
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.outlined.RepeatOn
+import androidx.compose.material.icons.outlined.VideocamOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +58,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,43 +66,61 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ui.components.formatDuration
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.delay
 import androidx.media3.common.MediaItem as PlayerItem
 
+/** Playback speeds of the speed menu (design 5.8). */
+internal val VIDEO_SPEEDS = listOf(0.5f, 1f, 1.5f, 2f)
+
+/** Seek step of a double tap on the left or right third, and of the accessibility slider. */
+internal const val SEEK_STEP_MS = 10_000L
+internal const val SLIDER_STEP_MS = 5_000L
+
 /**
- * The viewer's one video player. Only the settled page's video is loaded; everything else shows a
- * poster. Created on the first video, released with the viewer.
+ * One video player for the whole viewer. Only the settled page's video (or a Motion Photo's clip) is loaded; every
+ * other page shows its poster. Created on first use, released with the viewer.
  */
 @Stable
 internal class ViewerVideo(private val context: Context, muted: Boolean, loop: Boolean) {
     private var player: ExoPlayer? = null
 
-    /** Id of the video loaded in the player, or null. */
+    /** Id of the item loaded in the player, or null. */
     var loadedId by mutableStateOf<Long?>(null)
         private set
     var isPlaying by mutableStateOf(false)
         private set
     var ended by mutableStateOf(false)
         private set
-    var buffering by mutableStateOf(false)
+    var failed by mutableStateOf(false)
         private set
     var positionMs by mutableLongStateOf(0L)
     var durationMs by mutableLongStateOf(0L)
@@ -97,12 +128,21 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
     /** Width / height of the decoded video, 0 until known. */
     var aspect by mutableFloatStateOf(0f)
         private set
-    /** Id of the video whose first frame is on screen (the poster can go). */
+    /** Id of the item whose first frame is on screen (the poster can go). */
     var renderedId by mutableStateOf<Long?>(null)
         private set
     var muted by mutableStateOf(muted)
         private set
     var loop by mutableStateOf(loop)
+        private set
+    var speed by mutableFloatStateOf(1f)
+        private set
+    /** Long press: plays at 2x while held, then returns to [speed]. */
+    var holdingFast by mutableStateOf(false)
+        private set
+
+    private var scrubResume = false
+    var scrubbing by mutableStateOf(false)
         private set
 
     private val listener = object : Player.Listener {
@@ -112,9 +152,12 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             ended = playbackState == Player.STATE_ENDED
-            buffering = playbackState == Player.STATE_BUFFERING
             player?.duration?.takeIf { it != C.TIME_UNSET }?.let { durationMs = it }
             if (ended) player?.duration?.takeIf { it != C.TIME_UNSET }?.let { positionMs = it }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            failed = true
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -141,15 +184,26 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
             player = it
         }
 
-    /** Loads [item] (or unloads when null). Called when the settled page changes. */
+    /** Loads [item] (or unloads when null). Called when the settled page changes; the old one stops at once. */
     fun bind(item: MediaItem?, autoplay: Boolean) {
         if (item?.id == loadedId) return
+        load(item?.id, item?.uri, item?.let { if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else 0f } ?: 0f, item?.durationMs ?: 0, autoplay, repeat = loop)
+    }
+
+    /** Plays a Motion Photo's clip [file] once (never loops, design 5.9) under the still's [id]. */
+    fun playClip(id: Long, file: Uri) {
+        load(id, file, 0f, 0, autoplay = true, repeat = false)
+    }
+
+    private fun load(id: Long?, uri: Uri?, aspectHint: Float, durationHint: Long, autoplay: Boolean, repeat: Boolean) {
         renderedId = null
-        aspect = item?.let { if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else 0f } ?: 0f
+        aspect = aspectHint
         positionMs = 0
-        durationMs = item?.durationMs ?: 0
+        durationMs = durationHint
         ended = false
-        if (item == null) {
+        failed = false
+        holdingFast = false
+        if (id == null || uri == null) {
             player?.run {
                 stop()
                 clearMediaItems()
@@ -158,12 +212,17 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
             return
         }
         val p = ensurePlayer()
-        loadedId = item.id
-        p.setMediaItem(PlayerItem.Builder().setUri(item.uri).setMediaId(item.id.toString()).build())
-        p.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        loadedId = id
+        p.setMediaItem(PlayerItem.Builder().setUri(uri).setMediaId(id.toString()).build())
+        p.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         p.volume = if (muted) 0f else 1f
+        p.playbackParameters = PlaybackParameters(speed)
         p.playWhenReady = autoplay
         p.prepare()
+    }
+
+    fun unload(id: Long) {
+        if (loadedId == id) load(null, null, 0f, 0, autoplay = false, repeat = false)
     }
 
     fun attach(view: TextureView) {
@@ -191,8 +250,33 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
     }
 
     fun seekTo(ms: Long) {
-        positionMs = ms
-        player?.seekTo(ms)
+        val target = ms.coerceIn(0, durationMs.coerceAtLeast(0))
+        positionMs = target
+        if (ended && target < durationMs) ended = false
+        player?.seekTo(target)
+    }
+
+    fun seekBy(deltaMs: Long) = seekTo(positionMs + deltaMs)
+
+    /** Scrubbing (design 5.8): pause, show frames as the thumb moves (nearest key frame is fast), resume after. */
+    fun scrubTo(ms: Long) {
+        val p = player ?: return
+        if (!scrubbing) {
+            scrubbing = true
+            scrubResume = p.isPlaying
+            p.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            p.pause()
+        }
+        seekTo(ms)
+    }
+
+    fun endScrub() {
+        val p = player ?: return
+        if (!scrubbing) return
+        scrubbing = false
+        p.setSeekParameters(SeekParameters.EXACT)
+        p.seekTo(positionMs)
+        if (scrubResume) p.play()
     }
 
     fun toggleMute() {
@@ -205,10 +289,23 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
         player?.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
 
+    fun changeSpeed(value: Float) {
+        speed = value
+        if (!holdingFast) player?.playbackParameters = PlaybackParameters(value)
+    }
+
+    fun holdFast(on: Boolean) {
+        val p = player ?: return
+        if (on == holdingFast) return
+        holdingFast = on
+        p.playbackParameters = PlaybackParameters(if (on) 2f else speed)
+        if (on && !p.isPlaying) p.play()
+    }
+
     /** Polled while playing: ExoPlayer has no position callback. */
     fun syncPosition() {
         player?.let {
-            positionMs = it.currentPosition.coerceAtLeast(0)
+            if (!scrubbing) positionMs = it.currentPosition.coerceAtLeast(0)
             it.duration.takeIf { d -> d != C.TIME_UNSET }?.let { d -> durationMs = d }
         }
     }
@@ -231,155 +328,326 @@ internal fun rememberViewerVideo(muted: Boolean, loop: Boolean): ViewerVideo {
     LaunchedEffect(video.isPlaying) {
         while (video.isPlaying) {
             video.syncPosition()
-            delay(200)
+            delay(100)
         }
     }
     return video
 }
 
-/** One video page: the poster until the first frame is drawn, the video surface while it is the loaded one. */
+/** The video surface for [id], sized to the video's aspect inside its box. Draws nothing until the player is ready. */
+@Composable
+internal fun VideoSurface(video: ViewerVideo, modifier: Modifier = Modifier) {
+    var view by remember { mutableStateOf<TextureView?>(null) }
+    AndroidView(factory = { TextureView(it).also { tv -> view = tv } }, modifier = modifier)
+    DisposableEffect(view, video) {
+        val tv = view
+        if (tv != null) video.attach(tv)
+        onDispose { if (tv != null) video.detach(tv) }
+    }
+}
+
+/**
+ * One video page (design 5.8): the poster until the first frame is drawn, the video while it is the loaded one.
+ * Tap toggles the chrome and shows the play button for 1.2 s; a double tap on the left or right third jumps 10 s;
+ * a long press plays at 2x while held.
+ */
 @Composable
 internal fun VideoPage(
     item: MediaItem,
     video: ViewerVideo,
-    controlsVisible: Boolean,
+    alwaysShowControls: Boolean,
+    description: String,
     onTap: () -> Unit,
+    onOpenWith: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val loaded = video.loadedId == item.id
     val tap by rememberUpdatedState(onTap)
+    val motion = LocalMotion.current
+    var pokes by remember { mutableIntStateOf(0) }
+    var showButton by remember { mutableStateOf(false) }
+    LaunchedEffect(pokes) {
+        if (pokes == 0) return@LaunchedEffect
+        showButton = true
+        delay(PLAY_BUTTON_MS)
+        showButton = false
+    }
+    // Which side of the last double tap, and a counter so repeated taps restart the arc.
+    var seekSide by remember { mutableIntStateOf(0) }
+    var seekTick by remember { mutableIntStateOf(0) }
+
     Box(
-        Modifier
+        modifier
             .fillMaxSize()
-            .pointerInput(Unit) { detectTapGestures(onTap = { tap() }) },
+            .semantics { contentDescription = description }
+            .pointerInput(item.id, loaded) {
+                detectTapGestures(
+                    onTap = {
+                        pokes++
+                        tap()
+                    },
+                    onDoubleTap = { p ->
+                        if (!loaded) return@detectTapGestures
+                        val third = size.width / 3f
+                        when {
+                            p.x < third -> {
+                                video.seekBy(-SEEK_STEP_MS)
+                                seekSide = -1
+                                seekTick++
+                            }
+                            p.x > size.width - third -> {
+                                video.seekBy(SEEK_STEP_MS)
+                                seekSide = 1
+                                seekTick++
+                            }
+                        }
+                    },
+                    onLongPress = { if (loaded) video.holdFast(true) },
+                    onPress = {
+                        tryAwaitRelease()
+                        video.holdFast(false)
+                    },
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
         val aspect = (if (loaded) video.aspect else 0f).takeIf { it > 0f }
             ?: item.takeIf { it.width > 0 && it.height > 0 }?.let { it.width.toFloat() / it.height }
             ?: (16f / 9f)
-        if (loaded) {
-            var view by remember { mutableStateOf<TextureView?>(null) }
-            AndroidView(
-                factory = { TextureView(it).also { tv -> view = tv } },
-                modifier = Modifier.aspectRatio(aspect),
-            )
-            DisposableEffect(view, video) {
-                val tv = view
-                if (tv != null) video.attach(tv)
-                onDispose { if (tv != null) video.detach(tv) }
-            }
-        }
+        if (loaded && !video.failed) VideoSurface(video, Modifier.aspectRatio(aspect))
         if (!loaded || video.renderedId != item.id) {
             AsyncImage(
                 model = MediaThumb(item.uri, POSTER_PX),
-                contentDescription = item.name,
+                contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        if (loaded && video.buffering) {
-            CircularProgressIndicator(color = Color.White, modifier = Modifier.size(40.dp))
-        }
-        AnimatedVisibility(
-            visible = controlsVisible || !loaded || (!video.isPlaying && !video.buffering),
-            enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.85f),
-            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.85f),
-        ) {
+        if (loaded && video.failed) {
+            VideoError(onOpenWith)
+        } else {
             val playing = loaded && video.isPlaying
-            IconButton(
-                onClick = { if (loaded) video.togglePlay() },
-                modifier = Modifier
-                    .size(72.dp)
-                    .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+            AnimatedVisibility(
+                visible = !playing || showButton || alwaysShowControls,
+                enter = fadeIn(motion.effects()),
+                exit = fadeOut(motion.effects()),
             ) {
-                Icon(
-                    imageVector = when {
-                        playing -> Icons.Filled.Pause
-                        loaded && video.ended -> Icons.Filled.Replay
-                        else -> Icons.Filled.PlayArrow
+                PlayButton(playing = playing, ended = loaded && video.ended, onClick = {
+                    if (loaded) video.togglePlay()
+                    pokes++
+                })
+            }
+        }
+        if (seekSide != 0) SeekArc(seekSide, seekTick) { seekSide = 0 }
+        if (video.holdingFast && loaded) {
+            OverlayChip("2x", icon = null, modifier = Modifier.align(Alignment.TopCenter).padding(top = Spacing.xxl * 2))
+        }
+    }
+}
+
+/** 72 dp circle, black 45% (design 5.8). The icon cross-fades and turns a quarter when it changes. */
+@Composable
+private fun PlayButton(playing: Boolean, ended: Boolean, onClick: () -> Unit) {
+    val motion = LocalMotion.current
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(PLAY_BUTTON)
+            .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+    ) {
+        AnimatedContent(
+            targetState = when {
+                playing -> 1
+                ended -> 2
+                else -> 0
+            },
+            transitionSpec = {
+                if (motion.reduced) {
+                    fadeIn(motion.effectsFast()) togetherWith fadeOut(motion.effectsFast())
+                } else {
+                    fadeIn(motion.effects()) togetherWith fadeOut(motion.effectsFast())
+                }
+            },
+            label = "playIcon",
+        ) { s ->
+            // The incoming icon turns in from a quarter turn while it fades (design 5.8).
+            val turn by transition.animateFloat(transitionSpec = { motion.effects() }, label = "playTurn") {
+                if (it == androidx.compose.animation.EnterExitState.Visible || motion.reduced) 0f else -90f
+            }
+            Icon(
+                imageVector = when (s) {
+                    1 -> Icons.Filled.Pause
+                    2 -> Icons.Filled.Replay
+                    else -> Icons.Filled.PlayArrow
+                },
+                contentDescription = if (s == 1) "Pause" else "Play",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(Spacing.xxl - Spacing.s)
+                    .graphicsLayer { rotationZ = turn },
+            )
+        }
+    }
+}
+
+/** The ripple arc and "10 s" of a double-tap seek, on the side that was tapped. */
+@Composable
+private fun SeekArc(side: Int, tick: Int, onDone: () -> Unit) {
+    val done by rememberUpdatedState(onDone)
+    LaunchedEffect(tick) {
+        delay(SEEK_ARC_MS)
+        done()
+    }
+    Row(Modifier.fillMaxSize()) {
+        if (side > 0) Spacer(Modifier.weight(2f))
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .drawBehind {
+                    val r = size.height * 0.9f
+                    val cx = if (side > 0) size.width + r * 0.55f else -r * 0.55f
+                    drawCircle(Color.White.copy(alpha = 0.18f), radius = r, center = Offset(cx, size.height / 2f))
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("10 s", color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
+        }
+        if (side < 0) Spacer(Modifier.weight(2f))
+    }
+}
+
+@Composable
+private fun VideoError(onOpenWith: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            Modifier
+                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                .padding(horizontal = Spacing.m, vertical = Spacing.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.VideocamOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(OVERLAY_CHIP_ICON))
+            Text("This video could not be played", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = Spacing.s))
+        }
+        FilledTonalButton(onClick = onOpenWith, modifier = Modifier.padding(top = Spacing.sm)) {
+            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(OVERLAY_CHIP_ICON))
+            Text("Open with...", modifier = Modifier.padding(start = Spacing.s))
+        }
+    }
+}
+
+/**
+ * The seek row and the control row (design 5.8), above the toolbar: elapsed and total in tabular labelLarge around
+ * a slim slider (a 4 x 20 bar thumb that grows to 6 x 28 while dragged), then mute, speed and loop.
+ */
+@Composable
+internal fun VideoControls(video: ViewerVideo, colors: ViewerColors, modifier: Modifier = Modifier) {
+    val duration = video.durationMs.coerceAtLeast(1L)
+    val progress = (video.positionMs.toFloat() / duration).coerceIn(0f, 1f)
+    val slider = remember { SliderState(progress) }
+    // The slider follows playback unless the user holds it.
+    SideEffect { if (!video.scrubbing) slider.value = progress }
+    val interaction = remember { MutableInteractionSource() }
+    val dragged by interaction.collectIsDraggedAsState()
+    val pressed by interaction.collectIsPressedAsState()
+    val motion = LocalMotion.current
+    val thumbW by animateDpAsState(if (dragged || pressed) 6.dp else 4.dp, motion.spatialFast(), label = "thumbW")
+    val thumbH by animateDpAsState(if (dragged || pressed) 28.dp else 20.dp, motion.spatialFast(), label = "thumbH")
+    val tnum = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+    val sliderColors = SliderDefaults.colors(
+        thumbColor = colors.content,
+        activeTrackColor = colors.content,
+        inactiveTrackColor = colors.content.copy(alpha = 0.3f),
+    )
+    Column(modifier.fillMaxWidth().padding(horizontal = Spacing.m)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(formatDuration(video.positionMs), style = tnum, color = colors.content, modifier = Modifier.widthIn(min = Spacing.xl + Spacing.s))
+            Slider(
+                state = slider,
+                onValueChange = {
+                    slider.value = it
+                    video.scrubTo((it * duration).toLong())
+                },
+                onValueChangeFinished = video::endScrub,
+                colors = sliderColors,
+                interactionSource = interaction,
+                thumb = {
+                    Box(
+                        Modifier
+                            .size(thumbW, thumbH)
+                            .background(colors.content, RoundedCornerShape(50)),
+                    )
+                },
+                track = {
+                    SliderDefaults.Track(
+                        sliderState = it,
+                        modifier = Modifier.height(4.dp),
+                        colors = sliderColors,
+                        drawStopIndicator = null,
+                        thumbTrackGapSize = 0.dp,
+                    )
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = Spacing.s)
+                    .semantics {
+                        contentDescription = ViewerText.seekDescription(video.positionMs, video.durationMs)
+                        stateDescription = formatDuration(video.positionMs)
+                        progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo(progress, 0f..1f, steps = 0)
+                        // Adjustable in 5 s steps with TalkBack (design 5.8).
+                        setProgress { target ->
+                            val step = SLIDER_STEP_MS.toFloat() / duration
+                            val next = if (target > progress) progress + step else progress - step
+                            video.seekTo((next.coerceIn(0f, 1f) * duration).toLong())
+                            true
+                        }
                     },
-                    contentDescription = if (playing) "Pause" else "Play",
-                    tint = Color.White,
-                    modifier = Modifier.size(40.dp),
+            )
+            Text(formatDuration(video.durationMs), style = tnum, color = colors.content, modifier = Modifier.widthIn(min = Spacing.xl + Spacing.s))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = video::toggleMute) {
+                Icon(
+                    if (video.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                    contentDescription = if (video.muted) "Unmute" else "Mute",
+                    tint = colors.content,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            SpeedButton(video, colors)
+            IconButton(onClick = video::toggleLoop, modifier = Modifier.semantics { stateDescription = if (video.loop) "On" else "Off" }) {
+                Icon(
+                    if (video.loop) Icons.Outlined.RepeatOn else Icons.Outlined.Repeat,
+                    contentDescription = if (video.loop) "Loop, on" else "Loop, off",
+                    tint = if (video.loop) colors.content else colors.contentVariant,
                 )
             }
         }
     }
 }
 
-/** Seek bar with times, mute and loop: sits in the bottom chrome above the actions. */
 @Composable
-internal fun VideoControls(video: ViewerVideo, content: Color, modifier: Modifier = Modifier) {
-    var scrub by remember { mutableStateOf<Float?>(null) }
-    val duration = video.durationMs.coerceAtLeast(1L)
-    val progress = scrub ?: (video.positionMs.toFloat() / duration).coerceIn(0f, 1f)
-    val slider = remember { SliderState(progress) }
-    val interaction = remember { MutableInteractionSource() }
-    // The slider follows playback unless the user holds it.
-    SideEffect { if (scrub == null) slider.value = progress }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            formatDuration((progress * duration).toLong()),
-            style = MaterialTheme.typography.labelMedium,
-            color = content,
-            modifier = Modifier.widthIn(min = 40.dp),
-        )
-        val colors = SliderDefaults.colors(
-            thumbColor = content,
-            activeTrackColor = content,
-            inactiveTrackColor = content.copy(alpha = 0.3f),
-        )
-        // A slim scrubber: a thin track and a small round thumb, so it sits lightly over the video.
-        Slider(
-            state = slider,
-            onValueChange = {
-                slider.value = it
-                scrub = it
-                video.seekTo((it * duration).toLong())
-            },
-            onValueChangeFinished = { scrub = null },
-            colors = colors,
-            interactionSource = interaction,
-            thumb = { SliderDefaults.Thumb(interactionSource = interaction, colors = colors, thumbSize = DpSize(16.dp, 16.dp)) },
-            track = {
-                SliderDefaults.Track(
-                    sliderState = it,
-                    modifier = Modifier.height(4.dp),
-                    colors = colors,
-                    drawStopIndicator = null,
-                    thumbTrackGapSize = 0.dp,
-                )
-            },
-            modifier = Modifier
-                .weight(1f)
-                .semantics { contentDescription = "Seek" },
-        )
-        Text(
-            formatDuration(video.durationMs),
-            style = MaterialTheme.typography.labelMedium,
-            color = content,
-            modifier = Modifier.widthIn(min = 40.dp),
-        )
-        IconButton(onClick = video::toggleMute) {
-            Icon(
-                if (video.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
-                contentDescription = if (video.muted) "Unmute" else "Mute",
-                tint = content,
-            )
+private fun SpeedButton(video: ViewerVideo, colors: ViewerColors) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Speed, ${ViewerText.speed(video.speed)}" }) {
+            Text(ViewerText.speed(video.speed), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = colors.content)
         }
-        IconToggleButton(checked = video.loop, onCheckedChange = { video.toggleLoop() }) {
-            Icon(
-                if (video.loop) Icons.Outlined.RepeatOne else Icons.Outlined.Repeat,
-                contentDescription = if (video.loop) "Loop on" else "Loop off",
-                tint = if (video.loop) content else content.copy(alpha = 0.6f),
-            )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            for (s in VIDEO_SPEEDS) {
+                DropdownMenuItem(
+                    text = { Text(ViewerText.speed(s), fontWeight = if (s == video.speed) FontWeight.SemiBold else null) },
+                    onClick = {
+                        open = false
+                        video.changeSpeed(s)
+                    },
+                )
+            }
         }
     }
 }
 
+private val PLAY_BUTTON = 72.dp
+private const val PLAY_BUTTON_MS = 1200L
+private const val SEEK_ARC_MS = 650L
 private const val POSTER_PX = 1024

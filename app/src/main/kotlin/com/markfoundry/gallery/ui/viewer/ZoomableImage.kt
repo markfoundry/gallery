@@ -2,13 +2,12 @@ package com.markfoundry.gallery.ui.viewer
 
 import android.graphics.drawable.Animatable as AnimatableDrawable
 import androidx.compose.animation.core.AnimationState
-import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.DecayAnimationSpec
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDecay
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -17,14 +16,33 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -34,30 +52,46 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import coil3.SingletonImageLoader
 import coil3.asDrawable
 import coil3.compose.AsyncImage
 import coil3.gif.AnimatedImageDecoder
+import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.ZoomMath
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlin.math.abs
-import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Zoom and pan of one photo. Scale 1 is "fitted"; [offset] moves the picture's centre in screen pixels.
@@ -72,11 +106,11 @@ internal class ZoomState(private val decay: DecayAnimationSpec<Offset>) {
     var container by mutableStateOf(Size.Zero)
     /** The picture's own aspect (from the decoded image, which already has EXIF rotation applied). */
     var imageSize by mutableStateOf(Size.Zero)
-    var maxScale by mutableFloatStateOf(4f)
+    var maxScale by mutableFloatStateOf(ZoomLimits.MAX)
 
     private var job: Job? = null
 
-    val zoomed: Boolean get() = scale > 1.01f
+    val zoomed: Boolean get() = ZoomLimits.isZoomed(scale)
 
     /** The fitted size at scale 1. */
     val content: Size
@@ -98,9 +132,9 @@ internal class ZoomState(private val decay: DecayAnimationSpec<Offset>) {
 
     fun atHorizontalEdge(dx: Float): Boolean = ZoomMath.atHorizontalEdge(offset.x, dx, content.width, scale, container.width)
 
-    /** One step of a pinch or pan. [focal] is relative to the container centre. */
+    /** One step of a pinch or pan. [focal] is relative to the container centre. Rubber-bands past 1x and the ceiling. */
     fun transform(focal: Offset, pan: Offset, zoom: Float) {
-        val newScale = (scale * zoom).coerceIn(MIN_PINCH, maxScale * OVERSHOOT)
+        val newScale = (scale * zoom).coerceIn(ZoomLimits.pinchRange(maxScale))
         val x = ZoomMath.zoomAround(focal.x, offset.x, scale, newScale) + pan.x
         val y = ZoomMath.zoomAround(focal.y, offset.y, scale, newScale) + pan.y
         scale = newScale
@@ -121,12 +155,17 @@ internal class ZoomState(private val decay: DecayAnimationSpec<Offset>) {
         animateTo(scope, target, focal)
     }
 
+    /** Accessibility zoom: one double-tap step in or back to fit, around the centre. */
+    fun stepZoom(scope: CoroutineScope, zoomIn: Boolean, zoomedScale: Float) {
+        animateTo(scope, if (zoomIn) (scale * zoomedScale).coerceAtMost(maxScale) else 1f, Offset.Zero)
+    }
+
     private fun animateTo(scope: CoroutineScope, target: Float, focal: Offset) {
         stop()
         val startScale = scale
         val startOffset = offset
         job = scope.launch {
-            animate(startScale, target, animationSpec = tween(260, easing = FastOutSlowInEasing)) { v, _ ->
+            animate(startScale, target, animationSpec = ZOOM_SPRING) { v, _ ->
                 scale = v
                 // The point under the finger stays put; the bounds bring the picture back to centre at 1x.
                 offset = clamped(
@@ -158,8 +197,8 @@ internal class ZoomState(private val decay: DecayAnimationSpec<Offset>) {
     }
 
     private companion object {
-        const val MIN_PINCH = 0.7f
-        const val OVERSHOOT = 1.25f
+        /** Design 7: the default spatial spring for a zoom that animates (double tap, settle). */
+        val ZOOM_SPRING = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.85f, stiffness = 500f)
     }
 }
 
@@ -170,10 +209,32 @@ internal fun rememberZoomState(): ZoomState {
 }
 
 /**
- * A photo that zooms and pans. At scale 1 single-finger drags are left alone so the pager and the
- * swipe-down gesture get them; once zoomed, drags pan the photo, and a drag that starts against the
- * left or right edge goes to the pager. While zoomed in, a sharp tile of the visible part is decoded
- * from the original (see [DetailLayer]).
+ * How the current page's photo sits while it is dragged down (design 7.2) or the info sheet is open (5.10). All three
+ * are read at layout or draw time, so following the finger never recomposes the page.
+ */
+@Stable
+internal class PagePose(
+    /** Finger offset of a dismiss drag (0 when none), px. */
+    val drag: State<Offset>,
+    /** The viewer height, px. */
+    val height: State<Float>,
+    /** The info sheet's visible height, px (0 when closed). */
+    val sheet: State<Float>,
+    /** The sheet's half detent, px. */
+    val sheetHalf: State<Float>,
+    /** Status bar + top bar, px: the photo stays below it while the sheet is open. */
+    val topChrome: State<Float>,
+)
+
+/**
+ * A photo that zooms and pans. At scale 1 single-finger drags are left alone so the pager and the swipe-down gesture
+ * get them; once zoomed, drags pan the photo, and a drag that starts against the left or right edge goes to the pager
+ * (design 5.7: paging is locked while zoomed, except by pulling past an edge). While zoomed, a sharp tile of the
+ * visible part is decoded from the original (see [DetailLayer]).
+ *
+ * Opening shows the grid's own thumbnail in the first frame (same memory-cache entry), then the screen-sized decode
+ * cross-fades in; after 600 ms without it a 2 dp line shows under the top bar. A file that cannot be read keeps the
+ * thumbnail with a pill saying so.
  */
 @Composable
 internal fun ZoomableImage(
@@ -181,17 +242,36 @@ internal fun ZoomableImage(
     state: ZoomState,
     isCurrent: Boolean,
     doubleTapScale: Float,
+    description: String,
+    pose: PagePose,
+    /** True on the page that follows a dismiss drag. */
+    dismissing: Boolean,
+    tileCorner: Dp,
+    shared: Boolean,
     onTap: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit,
+    onRemoveMissing: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Press and hold (Motion Photos play while held); [onHoldEnd] runs on release. */
+    onHold: (() -> Unit)? = null,
+    onHoldEnd: () -> Unit = {},
+    overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val tap by rememberUpdatedState(onTap)
+    val hold by rememberUpdatedState(onHold)
+    val holdEnd by rememberUpdatedState(onHoldEnd)
     val zoomTarget by rememberUpdatedState(doubleTapScale)
     var fromFull by remember(item.id) { mutableStateOf(false) }
+    var failed by remember(item.id) { mutableStateOf(false) }
     var thumbGone by remember(item.id) { mutableStateOf(false) }
     var animated by remember(item.id) { mutableStateOf(false) }
+    val motion = LocalMotion.current
+    val zoomed by remember(state) { derivedStateOf { state.zoomed } }
 
     LaunchedEffect(item.id) {
         if (item.width > 0 && item.height > 0) state.imageSize = Size(item.width.toFloat(), item.height.toFloat())
@@ -205,25 +285,40 @@ internal fun ZoomableImage(
     }
     // A photo you swiped away is back to fit when you return to it.
     LaunchedEffect(isCurrent) { if (!isCurrent) state.reset() }
-    LaunchedEffect(state.container, state.imageSize, doubleTapScale) {
-        // Zoom far enough to see single pixels (twice over), and always at least the double-tap level.
-        val longSide = max(item.width, item.height).toFloat()
-        val fitted = max(state.content.width, state.content.height)
-        val native = if (fitted > 0f) longSide / fitted else 1f
-        state.maxScale = maxOf(3f, doubleTapScale, native * 2f).coerceAtMost(24f)
-    }
 
-    // Decoded to fit the screen (not the original size): sharp at 1x, and a 50 MP photo costs no more than
-    // any other. Sized from the container, so a wrong first guess at the aspect cannot make it soft.
+    // Decoded to fit the screen (not the original size): sharp at 1x, and a 50 MP photo costs no more than any other.
     val boxW = state.container.width.toInt()
     val boxH = state.container.height.toInt()
-    val request = remember(item.id, boxW, boxH) {
+    val request = remember(item.id, item.modifiedSec, boxW, boxH) {
         ImageRequest.Builder(context)
             .data(item.uri)
             .size(boxW.coerceAtLeast(1), boxH.coerceAtLeast(1))
-            .crossfade(CROSSFADE_MS)
+            .memoryCacheKeyExtra("modified", item.modifiedSec.toString())
+            .crossfade(if (motion.reduced) 0 else CROSSFADE_MS)
             .apply { if (item.mime in ANIMATED_MIMES) decoderFactory(AnimatedImageDecoder.Factory()) }
             .build()
+    }
+    // The grid's tile bitmap is already in memory: it is the first frame, while the larger thumbnail loads behind it.
+    val gridKey = remember(item.id) { gridThumbKey(context, item) }
+    val thumb = remember(item.id, item.modifiedSec) {
+        ImageRequest.Builder(context)
+            .data(MediaThumb(item.uri, THUMB_PX))
+            .size(THUMB_PX)
+            .placeholderMemoryCacheKey(gridKey)
+            .build()
+    }
+    // "Remove from library" only when the file itself is gone (5.7), not when it is merely unreadable.
+    val missing by produceState(false, item.id, failed) {
+        value = failed && withContext(Dispatchers.IO) {
+            runCatching { context.contentResolver.openFileDescriptor(item.uri, "r")?.close() }.exceptionOrNull() is java.io.FileNotFoundException
+        }
+    }
+    val slow by produceState(false, item.id, fromFull, failed) {
+        value = false
+        if (!fromFull && !failed && isCurrent) {
+            delay(SLOW_DECODE_MS)
+            value = true
+        }
     }
 
     Box(
@@ -236,10 +331,25 @@ internal fun ZoomableImage(
                     state.reset()
                 }
             }
+            .semantics {
+                contentDescription = description
+                customActions = listOf(
+                    CustomAccessibilityAction("Zoom in") { state.stepZoom(scope, true, zoomTarget); true },
+                    CustomAccessibilityAction("Zoom out") { state.stepZoom(scope, false, zoomTarget); true },
+                    CustomAccessibilityAction("Next") { onNext(); true },
+                    CustomAccessibilityAction("Previous") { onPrevious(); true },
+                    CustomAccessibilityAction("Close") { onClose(); true },
+                )
+            }
             .pointerInput(item.id) {
                 detectTapGestures(
                     onTap = { tap() },
                     onDoubleTap = { p -> state.doubleTap(scope, p - center(), zoomTarget) },
+                    onLongPress = { if (!state.zoomed) hold?.invoke() },
+                    onPress = {
+                        tryAwaitRelease()
+                        holdEnd()
+                    },
                 )
             }
             .pointerInput(item.id) { zoomGestures(state, scope) },
@@ -249,7 +359,16 @@ internal fun ZoomableImage(
         if (c.width > 0f && c.height > 0f) {
             Box(
                 Modifier
+                    .pose(pose, c, dismissing)
                     .size(with(density) { c.width.toDp() }, with(density) { c.height.toDp() })
+                    .viewerSharedBounds(item.id, enabled = shared && !zoomed, tileCorner = tileCorner, dragCorner = { if (dismissing) DismissMath.cornerFraction(pose.drag.value.y, pose.height.value) else 0f })
+                    .graphicsLayer {
+                        val corner = if (dismissing) DismissMath.cornerFraction(pose.drag.value.y, pose.height.value) else 0f
+                        if (corner > 0f) {
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(tileCorner * corner)
+                            clip = true
+                        }
+                    }
                     .graphicsLayer {
                         scaleX = state.scale
                         scaleY = state.scale
@@ -260,7 +379,7 @@ internal fun ZoomableImage(
                 // The system thumbnail shows at once; the screen-sized decode replaces it.
                 if (!thumbGone) {
                     AsyncImage(
-                        model = MediaThumb(item.uri, THUMB_PX),
+                        model = thumb,
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
@@ -269,23 +388,100 @@ internal fun ZoomableImage(
                         },
                     )
                 }
-                AsyncImage(
-                    model = request,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                    onSuccess = { s ->
-                        s.painter.intrinsicSize.takeIf { it.isSpecified && it.width > 0f }?.let { state.imageSize = it }
-                        animated = s.result.image.asDrawable(context.resources) is AnimatableDrawable
-                        fromFull = true
-                    },
-                )
+                if (!failed) {
+                    AsyncImage(
+                        model = request,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                        onSuccess = { s ->
+                            s.painter.intrinsicSize.takeIf { it.isSpecified && it.width > 0f }?.let { state.imageSize = it }
+                            animated = s.result.image.asDrawable(context.resources) is AnimatableDrawable
+                            fromFull = true
+                        },
+                        onError = { failed = true },
+                    )
+                }
                 if (!animated && item.mime in DETAIL_MIMES) {
                     DetailLayer(item, state, active = isCurrent && fromFull)
                 }
+                overlay()
             }
         }
+        if (slow && isCurrent) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
+                    .padding(top = VIEWER_TOP_BAR_HEIGHT)
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.2f),
+            )
+        }
+        if (failed) FileError(if (missing) onRemoveMissing else null)
     }
+}
+
+/** Design 5.7 error state: the thumbnail stays; a pill says the file could not be opened. */
+@Composable
+private fun FileError(onRemoveMissing: (() -> Unit)?) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        androidx.compose.foundation.layout.Row(
+            Modifier
+                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                .padding(horizontal = Spacing.m, vertical = Spacing.s),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.BrokenImage, contentDescription = null, tint = Color.White, modifier = Modifier.size(OVERLAY_CHIP_ICON))
+            Text(
+                "This file could not be opened",
+                color = Color.White,
+                style = MaterialTheme.typography.labelLarge,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(start = Spacing.s),
+            )
+        }
+        if (onRemoveMissing != null) {
+            FilledTonalButton(onClick = onRemoveMissing, modifier = Modifier.padding(top = Spacing.sm)) { Text("Remove from library") }
+        }
+    }
+}
+
+/**
+ * Places the photo for its pose: shrunk about its centre and moved with the finger while dragged down, or scaled and
+ * lifted above the info sheet. Done in layout (not a graphics layer) so the shared element flies from where the photo
+ * really is when the drag lets go.
+ */
+private fun Modifier.pose(pose: PagePose, content: Size, dismissing: Boolean): Modifier = layout { measurable, constraints ->
+    val w = content.width.roundToInt().coerceAtLeast(1)
+    val h = content.height.roundToInt().coerceAtLeast(1)
+    val drag = if (dismissing) pose.drag.value else Offset.Zero
+    val fit = SheetMath.photoFit(pose.sheet.value, pose.height.value, content.height, pose.sheetHalf.value, pose.topChrome.value)
+    val s = DismissMath.scale(drag.y, pose.height.value) * fit.scale
+    val sw = (w * s).roundToInt().coerceAtLeast(1)
+    val sh = (h * s).roundToInt().coerceAtLeast(1)
+    val placeable = measurable.measure(Constraints.fixed(sw, sh))
+    val lw = w.coerceAtMost(constraints.maxWidth)
+    val lh = h.coerceAtMost(constraints.maxHeight)
+    layout(lw, lh) {
+        placeable.place(((lw - sw) / 2f + drag.x).roundToInt(), ((lh - sh) / 2f + drag.y + fit.translationY).roundToInt())
+    }
+}
+
+/** The largest grid thumbnail of [item] already in the memory cache, if any (design 7.1: same bitmap, first frame). */
+private fun gridThumbKey(context: android.content.Context, item: MediaItem): MemoryCache.Key? {
+    val prefix = "${item.uri}@"
+    val keys = SingletonImageLoader.get(context).memoryCache?.keys ?: return null
+    return keys.filter { it.key.startsWith(prefix) }.maxByOrNull { it.key.substringAfter('@').toIntOrNull() ?: 0 }
+}
+
+/** Removes every cached image of [item] (after a rotation the old pixels must not come back). */
+internal suspend fun forgetCachedImages(context: android.content.Context, item: MediaItem) = withContext(Dispatchers.Main) {
+    val cache = SingletonImageLoader.get(context).memoryCache ?: return@withContext
+    val uri = item.uri.toString()
+    cache.keys.filter { it.key == uri || it.key.startsWith("$uri@") }.forEach { cache.remove(it) }
 }
 
 private fun PointerInputScope.center() = Offset(size.width / 2f, size.height / 2f)
@@ -349,7 +545,8 @@ private suspend fun PointerInputScope.zoomGestures(state: ZoomState, scope: Coro
 }
 
 private const val THUMB_PX = 512
-private const val CROSSFADE_MS = 150
+private const val CROSSFADE_MS = 120
+private const val SLOW_DECODE_MS = 600L
 private val ANIMATED_MIMES = setOf("image/gif", "image/webp", "image/heif", "image/heic", "image/avif")
 /** Formats BitmapRegionDecoder reads. */
 private val DETAIL_MIMES = setOf("image/jpeg", "image/png", "image/webp", "image/heif", "image/heic")
