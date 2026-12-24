@@ -28,6 +28,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -209,16 +211,21 @@ internal fun MemoryCard(
 
 internal const val HIDE = "Hide this memory"
 
-/** The black gradient over the bottom 45% and the white title and subtitle on it (design 2.9). */
+/**
+ * The black gradient over the bottom 45% and the white title and subtitle on it (design 2.9). At large font scales
+ * the label can grow past that, so the gradient starts a little above the label instead (read in the draw phase).
+ */
 @Composable
 private fun CoverLabel(title: String, subtitle: String?, wide: Boolean, modifier: Modifier = Modifier) {
+    var labelPx by remember { mutableIntStateOf(0) }
     Box(
         Modifier.fillMaxSize().drawWithCache {
-            val scrim = Brush.verticalGradient(0f to Color.Transparent, SCRIM_START to Color.Transparent, 1f to Color.Black.copy(alpha = SCRIM_ALPHA))
+            val start = minOf(SCRIM_START, 1f - (labelPx + Spacing.s.toPx()) / size.height).coerceAtLeast(0f)
+            val scrim = Brush.verticalGradient(0f to Color.Transparent, start to Color.Transparent, 1f to Color.Black.copy(alpha = SCRIM_ALPHA))
             onDrawBehind { drawRect(scrim) }
         },
     )
-    Column(modifier.padding(if (wide) Spacing.m else Spacing.sm)) {
+    Column(modifier.onSizeChanged { labelPx = it.height }.padding(if (wide) Spacing.m else Spacing.sm)) {
         Text(
             title,
             style = if (wide) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge,
@@ -232,7 +239,8 @@ private fun CoverLabel(title: String, subtitle: String?, wide: Boolean, modifier
                 subtitle,
                 style = if (wide) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelSmall.copy(fontSize = CoverSubtitleSize),
                 color = Color.White.copy(alpha = SUBTITLE_ALPHA),
-                maxLines = 1,
+                // Supporting text wraps to two lines before it ellipsizes (design 8).
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
