@@ -184,10 +184,12 @@ class LibraryIndex(
     }
 
     /**
-     * Compares the index with a full read of MediaStore (count, ids and content). On a difference the index takes the
-     * full read, so a sync bug heals itself; the result says what differed. Null when MediaStore could not be read.
+     * Syncs, then compares the index with a full read of MediaStore (count, ids and content), so what differs is what
+     * the sync missed, not a change it has not seen yet. On a difference the index takes the full read, so a sync bug
+     * heals itself; the result says what differed. Null when MediaStore could not be read.
      */
     fun verify(access: Access): Verification? = synchronized(lock) {
+        if (sync(access) !is SyncResult.Done) return null
         val m = meta ?: return null
         val volumes = provider.volumes()
         val read = provider.readAll(0, {}, { _, _ -> }) ?: return null

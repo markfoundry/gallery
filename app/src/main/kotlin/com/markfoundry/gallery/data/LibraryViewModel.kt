@@ -326,8 +326,8 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                     Log.d(TAG, "verifyOnATimer: index matches MediaStore, ${v.index.count} rows")
                 } else {
                     Log.e(TAG, "verifyOnATimer: index differed from MediaStore (missing=${v.missing} phantom=${v.phantom} differing=${v.differing}); healed")
-                    index.snapshot()?.let(::publish)
                 }
+                index.snapshot()?.let(::publish)
             }
         }
     }
