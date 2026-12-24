@@ -644,7 +644,8 @@ private fun ViewerContent(
             Modifier
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = Spacing.s)
-                .padding(bottom = if (toolbarUp) barHost.clearance + Spacing.sm - Spacing.m else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + Spacing.sm),
+                // The bar's clearance is 0 until the shell has measured it (first frame, after a theme change): never negative.
+                .padding(bottom = if (toolbarUp) (barHost.clearance + Spacing.sm - Spacing.m).coerceAtLeast(0.dp) else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + Spacing.sm),
         )
     }
 
