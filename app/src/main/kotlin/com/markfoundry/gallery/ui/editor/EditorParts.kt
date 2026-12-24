@@ -68,8 +68,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collectionInfo
 import androidx.compose.ui.semantics.collectionItemInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -106,11 +109,11 @@ internal fun EditorChip(
     val content by animateColorAsState(if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant, motion.effects(), label = "chipFg")
     val border by animateColorAsState(if (selected) Color.Transparent else scheme.outlineVariant, motion.effects(), label = "chipLine")
     val interaction = remember { MutableInteractionSource() }
+    val on = selected
     Box(
         modifier
             .minimumInteractiveComponentSize()
-            .alpha(if (enabled) 1f else DISABLED)
-            .semantics { if (role == Role.Switch) stateDescription = if (selected) "On" else "Off" },
+            .alpha(if (enabled) 1f else DISABLED),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -126,6 +129,8 @@ internal fun EditorChip(
                     onClick = onClick,
                     onLongClick = onLongClick,
                 )
+                // On the clickable node, so TalkBack says which chip is chosen (or whether Auto is on).
+                .semantics { if (role == Role.Switch) toggleableState = ToggleableState(on) else this.selected = on }
                 .padding(horizontal = Spacing.listItemHorizontal),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.s),

@@ -78,7 +78,7 @@ internal fun RulerSlider(
     }
 
     fun step(by: Float) {
-        val next = RulerMath.snap(current + by, spec)
+        val next = RulerMath.snap(current + by, spec, magnet = false)
         if (next != current) {
             feel(current, next)
             commit(next)
@@ -96,7 +96,7 @@ internal fun RulerSlider(
                 progressBarRangeInfo = ProgressBarRangeInfo(shown, spec.range, spec.a11ySteps)
                 if (enabled) {
                     setProgress { target ->
-                        val v = RulerMath.snap(target, spec)
+                        val v = RulerMath.snap(target, spec, magnet = false)
                         if (v != current) commit(v)
                         true
                     }
@@ -132,13 +132,14 @@ internal fun RulerSlider(
                         moved = 0f
                         dragging = true
                     },
+                    // Always commit: a drag that comes back to where it started still ends the live preview.
                     onDragEnd = {
                         dragging = false
-                        if (live != current) commit(live)
+                        commit(live)
                     },
                     onDragCancel = {
                         dragging = false
-                        if (live != current) commit(live)
+                        commit(live)
                     },
                     onHorizontalDrag = { ch, dx ->
                         ch.consume()

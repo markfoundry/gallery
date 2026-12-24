@@ -41,10 +41,13 @@ object RulerMath {
     /** The value after dragging the ruler [dragPx] (positive = to the right) from [start], at [pxPerUnit]. */
     fun dragged(start: Float, dragPx: Float, pxPerUnit: Float, spec: RulerSpec): Float = snap(start - dragPx / pxPerUnit, spec)
 
-    /** Clamped, snapped to the step, and pulled to 0 inside the magnet. */
-    fun snap(v: Float, spec: RulerSpec): Float {
+    /**
+     * Clamped, snapped to the step, and pulled to 0 inside the magnet. Single steps (keys, TalkBack) pass
+     * [magnet] false, or a half-degree step could never leave 0.
+     */
+    fun snap(v: Float, spec: RulerSpec, magnet: Boolean = true): Float {
         val c = v.coerceIn(spec.min, spec.max)
-        if (spec.magnet > 0f && abs(c) <= spec.magnet) return 0f
+        if (magnet && spec.magnet > 0f && abs(c) <= spec.magnet) return 0f
         return ((c / spec.step).roundToInt() * spec.step).coerceIn(spec.min, spec.max)
     }
 

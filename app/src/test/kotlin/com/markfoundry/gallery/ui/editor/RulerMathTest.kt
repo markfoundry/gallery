@@ -28,6 +28,9 @@ class RulerMathTest {
         assertEquals(1f, RulerMath.snap(0.76f, straighten))
         // Adjust has no magnet: 1 is 1.
         assertEquals(1f, RulerMath.snap(1f, adjust))
+        // A single step (D-pad, TalkBack) leaves 0 even though half a degree is inside the magnet.
+        assertEquals(0.5f, RulerMath.snap(0f + straighten.step, straighten, magnet = false))
+        assertEquals(-0.5f, RulerMath.snap(0f - straighten.step, straighten, magnet = false))
     }
 
     @Test
