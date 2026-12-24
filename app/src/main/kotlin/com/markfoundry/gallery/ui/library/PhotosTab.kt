@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -81,6 +82,7 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -128,6 +130,13 @@ fun PhotosTab(
     val collapsePx = with(LocalDensity.current) { Spacing.xl.toPx() }
     val barState = rememberTopAppBarState(initialHeightOffsetLimit = -collapsePx, initialHeightOffset = if (bottomUp) -collapsePx else 0f)
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(barState)
+    // The bar learns its real collapse distance when it first lays out (a little more than the guess): settle a bar
+    // that opened collapsed on it, or it stays part-expanded and part-tinted.
+    LaunchedEffect(barState) {
+        snapshotFlow { barState.heightOffsetLimit }.collect { limit ->
+            if (abs(barState.heightOffset + collapsePx) < 0.5f) barState.heightOffset = limit
+        }
+    }
     val selecting by remember(selection) { derivedStateOf { selection.active } }
     val scope = rememberCoroutineScope()
     val motion = LocalMotion.current
