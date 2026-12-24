@@ -105,7 +105,10 @@ object Saver {
             }
             // Transparency is known from the preview; the editor shows that note before saving.
             val notes = SaveRules.notes(item.mime, features, state, hasAlpha = false, canReadLocation = canLocate)
-            SavedCopy(ContentUris.parseId(uri), uri, name, folder, notes)
+            // MediaStore renames on a collision it can see and we cannot (other apps' pending files).
+            val stored = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            SavedCopy(ContentUris.parseId(uri), uri, stored ?: name, folder, notes)
         } catch (e: SaveFailedException) {
             throw e
         } catch (e: kotlinx.coroutines.CancellationException) {
