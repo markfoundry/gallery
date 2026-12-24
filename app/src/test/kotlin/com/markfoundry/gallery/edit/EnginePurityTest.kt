@@ -13,7 +13,7 @@ class EnginePurityTest {
 
     private val pure = listOf(
         "edit/Raster.kt", "edit/EditStack.kt", "edit/Geometry.kt", "edit/ColorOps.kt", "edit/Filters.kt",
-        "edit/Renderer.kt", "edit/JpegEncoder.kt", "edit/MediaFeatures.kt", "edit/SaveRules.kt",
+        "edit/Renderer.kt", "edit/JpegEncoder.kt", "edit/MediaFeatures.kt", "edit/SaveRules.kt", "edit/Markup.kt",
         "data/Hashing.kt", "data/CleanupScanner.kt",
         "domain/BlurScore.kt", "domain/Duplicates.kt", "domain/Similar.kt", "domain/CleanupLists.kt",
     )

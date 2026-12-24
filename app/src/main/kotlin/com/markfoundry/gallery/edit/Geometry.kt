@@ -172,6 +172,10 @@ object GeometryMath {
         return NormRect(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
     }
 
+    /** Oriented continuous pixels (EXIF applied, nothing else) to output pixel indices of [plan]. */
+    fun toOutput(frame: SourceFrame, plan: GeometryPlan): Affine =
+        (exif(frame.width, frame.height, frame.orientation) * plan.toStored).inverse()
+
     /** True when every corner of [plan]'s output maps inside the stored image (no empty corners). */
     fun cornersInside(plan: GeometryPlan, frame: SourceFrame, slack: Double = 1e-6): Boolean {
         val w = plan.outWidth.toDouble()
