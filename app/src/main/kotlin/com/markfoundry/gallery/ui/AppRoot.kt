@@ -44,10 +44,12 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -160,8 +162,8 @@ object Route {
 
     fun isTab(route: String?): Boolean = route in tabs
 
-    /** The tab a screen belongs to: the nearest tab root below it in the back stack (routes oldest first). */
-    fun ownerTab(stack: List<String?>): String? = stack.lastOrNull { it in tabs }
+    /** The tab a screen belongs to, given the tab it was reached from: a tab root is its own; anything else keeps [previous]. */
+    fun ownerTab(previous: String, route: String?): String = if (route != null && isTab(route)) route else previous
 }
 
 /** A screen that is not built yet: shown with [EmptyState] until its area lands (design 10.3). */
@@ -224,9 +226,12 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
 
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
-    val stack by nav.currentBackStack.collectAsStateWithLifecycle()
     val route = backStack?.destination?.route
     val startRoute = remember { Route.startOf(settings.startTab) }
+    // The tab the current screen belongs to (the rail highlights it on pushed screens).
+    var lastTab by rememberSaveable { mutableStateOf(startRoute) }
+    val ownerTab = Route.ownerTab(lastTab, route)
+    SideEffect { lastTab = ownerTab }
     val tokens = LocalLookTokens.current
     val rail = LocalWidthClass.current != WidthClass.COMPACT
     val barHost = rememberBarHostState()
@@ -243,11 +248,14 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
         when {
             item.key == route -> reselects.emit(item.key)
             // From a screen pushed on this tab (rail): back to the tab root.
-            item.key == Route.ownerTab(stack.map { it.destination.route }) -> nav.popBackStack(item.key, inclusive = false)
-            else -> nav.navigate(item.key) {
-                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
+            item.key == ownerTab -> nav.popBackStack(item.key, inclusive = false)
+            else -> {
+                lastTab = item.key
+                nav.navigate(item.key) {
+                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
             }
         }
     }
@@ -279,7 +287,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                     if (rail && !fullScreen) {
                         NavRail(
                             navItems,
-                            selectedKey = Route.ownerTab(stack.map { it.destination.route }),
+                            selectedKey = ownerTab,
                             labels = tokens.navLabels,
                             onSelect = ::selectTab,
                             onSettings = openSettings,

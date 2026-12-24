@@ -3,7 +3,6 @@ package com.markfoundry.gallery.ui
 import com.markfoundry.gallery.settings.StartTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,10 +47,10 @@ class RouteTest {
     }
 
     @Test
-    fun aPushedScreenBelongsToTheNearestTabUnderIt() {
-        assertEquals(Route.ALBUMS, Route.ownerTab(listOf(null, Route.PHOTOS, Route.ALBUMS, Route.ALBUM, Route.VIEWER)))
-        assertEquals(Route.PHOTOS, Route.ownerTab(listOf(Route.PHOTOS, Route.SETTINGS)))
-        assertEquals(Route.SEARCH, Route.ownerTab(listOf(Route.ALBUMS, Route.SEARCH)))
-        assertNull(Route.ownerTab(emptyList()))
+    fun aPushedScreenBelongsToTheTabItWasReachedFrom() {
+        assertEquals(Route.ALBUMS, Route.ownerTab(Route.PHOTOS, Route.ALBUMS))
+        assertEquals(Route.ALBUMS, Route.ownerTab(Route.ALBUMS, Route.ALBUM))
+        assertEquals(Route.PHOTOS, Route.ownerTab(Route.PHOTOS, Route.SETTINGS))
+        assertEquals(Route.SEARCH, Route.ownerTab(Route.SEARCH, null))
     }
 }
