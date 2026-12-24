@@ -167,7 +167,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                         startDestination = startRoute,
                         modifier = Modifier.padding(bottom = padding.calculateBottomPadding()),
                     ) {
-                        composable(Route.PHOTOS) { PhotosTab(vm, settings, actions, ::open) }
+                        composable(Route.PHOTOS) { PhotosTab(vm, settings, actions, ::open, onSettings) }
                         composable(Route.ALBUMS) {
                             AlbumsTab(
                                 vm, settings,
