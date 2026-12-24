@@ -77,9 +77,9 @@ import com.markfoundry.gallery.settings.IntSetting
 import com.markfoundry.gallery.settings.SettingsRegistry
 import com.markfoundry.gallery.settings.ToggleSetting
 import com.markfoundry.gallery.ui.theme.AccentSeeds
+import com.markfoundry.gallery.ui.theme.accentScheme
 import com.markfoundry.gallery.ui.theme.dynamicColorAvailable
 import com.markfoundry.gallery.ui.theme.isAppDark
-import com.markfoundry.gallery.ui.theme.schemeFromAccent
 import kotlin.math.roundToInt
 
 /** Where a row sits in its group: outer corners are large, inner ones small, like Android's own settings. */
@@ -319,7 +319,7 @@ fun AccentRow(setting: IntSetting, env: RowEnv) {
     val dark = isAppDark(s)
     val canDynamic = dynamicColorAvailable()
     val usingWallpaper = canDynamic && s.dynamicColor
-    val schemes = remember(dark) { AccentSeeds.map { schemeFromAccent(it.argb, dark) } }
+    val schemes = remember(dark) { AccentSeeds.indices.map { accentScheme(it, dark) } }
     val context = LocalContext.current
     val wallpaper = if (canDynamic) remember(dark) { if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context) } else null
     val changed = setting.isChanged(s)

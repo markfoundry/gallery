@@ -18,7 +18,7 @@ class SettingsRegistryTest {
         assertEquals("duplicate keys", registryKeys.size, registryKeys.toSet().size)
         // A new AppSettings field without an entry fails here; so does an entry whose field was removed.
         assertEquals(SettingsRegistry.jsonSettingKeys(), registryKeys.toSet())
-        assertEquals(setOf("schemaVersion", "manageMediaPrompted"), SettingsRegistry.internalKeys)
+        assertEquals(setOf("schemaVersion", "manageMediaPrompted", "onboardingDone", "lookBase"), SettingsRegistry.internalKeys)
     }
 
     @Test
@@ -40,7 +40,7 @@ class SettingsRegistryTest {
             val reset = s.reset(everything)
             assertFalse(s.key, s.isChanged(reset))
             // Other settings are untouched (the look reset re-applies Classic's layout keys, which is its job).
-            val untouched = SettingsRegistry.settings.filter { it !== s && (s !== SettingsRegistry.look || it.key !in Presets.of(Look.CLASSIC)!!.keys) }
+            val untouched = SettingsRegistry.settings.filter { it !== s && (s !== SettingsRegistry.look || it.key !in LookPresets.of(Look.CLASSIC)!!.keys) }
             for (o in untouched) assertEquals("${s.key} reset moved ${o.key}", o.get(everything), o.get(reset))
         }
     }
@@ -65,6 +65,14 @@ class SettingsRegistryTest {
         assertEquals(Granularity.entries.size, SettingsRegistry.grouping.options.size)
         assertEquals(TileShape.entries.size, SettingsRegistry.tileShape.options.size)
         assertEquals(ViewerBackground.entries.size, SettingsRegistry.viewerBackground.options.size)
+        assertEquals(HeaderStyle.entries.size, SettingsRegistry.headerStyle.options.size)
+        assertEquals(BadgeStyle.entries.size, SettingsRegistry.badgeStyle.options.size)
+        assertEquals(UiDensity.entries.size, SettingsRegistry.density.options.size)
+        assertEquals(NavBarStyle.entries.size, SettingsRegistry.navBarStyle.options.size)
+        assertEquals(NavLabels.entries.size, SettingsRegistry.navLabels.options.size)
+        assertEquals(MotionPref.entries.size, SettingsRegistry.motion.options.size)
+        assertEquals(AppSettings.VAULT_LOCK_CHOICES, SettingsRegistry.vaultLockAfter.options.map { it.value })
+        assertEquals("Library", SettingsRegistry.startTab.label(defaults.copy(startTab = StartTab.ALBUMS)))
         for (c in SettingsRegistry.settings.filterIsInstance<ChoiceSetting<*>>()) assertTrue(c.key, c.selectedIndex(defaults) >= 0)
     }
 
@@ -75,6 +83,28 @@ class SettingsRegistryTest {
         // Android 11 has no wallpaper colours: that one is hidden, not broken.
         assertFalse(SettingsRegistry.visible(SettingsRegistry.dynamicColor, defaults, Env(30)))
         assertTrue(Section.entries.all { s -> SettingsRegistry.sectionEntries(s, defaults, phone, advanced = true).isNotEmpty() })
+    }
+
+    @Test
+    fun fieldsWhoseScreensDoNotExistYetHaveNoRow() {
+        val hidden = SettingsRegistry.settings.filter { SettingsRegistry.visible(it, defaults, phone).not() }.map { it.key }.toSet()
+        // Each owning area removes its key from here when it wires the field (design 10.3).
+        assertEquals(
+            setOf(
+                "settingsAdvanced", "gridEdgeDp", "headerStyle", "headerSerif", "stickyHeaders", "sectionLead", "badgeStyle",
+                "showMemoriesStrip", "fastScroller", "dragSelect", "autoGroupingOnZoom", "viewerInfoOnSwipeUp",
+                "motionPhotoAutoplay", "saveRecentSearches", "peopleEnabled", "vaultLockAfterSec", "vaultBiometric",
+            ),
+            hidden,
+        )
+        assertTrue(SettingsRegistry.search("fast scroller", defaults, phone).isEmpty())
+    }
+
+    @Test
+    fun neutralBackgroundsOnlyMatterWithWallpaperColours() {
+        assertEquals(Availability.Enabled, SettingsRegistry.neutralSurfaces.availability(defaults, phone))
+        assertTrue(SettingsRegistry.neutralSurfaces.availability(defaults.copy(dynamicColor = false), phone) is Availability.Disabled)
+        assertEquals(Availability.Hidden, SettingsRegistry.neutralSurfaces.availability(defaults, Env(30)))
     }
 
     @Test

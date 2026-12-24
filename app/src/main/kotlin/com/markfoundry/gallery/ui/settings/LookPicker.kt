@@ -53,7 +53,7 @@ import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.Look
 import com.markfoundry.gallery.settings.LookSetting
-import com.markfoundry.gallery.settings.Presets
+import com.markfoundry.gallery.settings.LookPresets
 import com.markfoundry.gallery.settings.SettingsRegistry
 import com.markfoundry.gallery.settings.TileShape
 
@@ -76,8 +76,8 @@ fun LookPicker(setting: LookSetting, env: RowEnv, onApply: (Look) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.padding(top = 12.dp),
         ) {
-            items(Presets.all, key = { it.look }) { preset ->
-                val preview = remember(preset) { Presets.apply(AppSettings(), preset.look) }
+            items(LookPresets.all, key = { it.look }) { preset ->
+                val preview = remember(preset) { LookPresets.apply(AppSettings(), preset.look) }
                 LookCard(preset.title, preset.blurb, preview, selected = s.look == preset.look) { onApply(preset.look) }
             }
         }

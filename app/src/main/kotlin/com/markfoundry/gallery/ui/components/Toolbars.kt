@@ -1,0 +1,199 @@
+package com.markfoundry.gallery.ui.components
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingToolbarColors
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalThemeFlags
+import com.markfoundry.gallery.ui.theme.Spacing
+
+/** One toolbar action. [destructive] draws it in the error colour ("Delete permanently"); moving to Trash is not. */
+@Immutable
+data class ToolbarAction(
+    val label: String,
+    val icon: ImageVector,
+    val onClick: () -> Unit,
+    val enabled: Boolean = true,
+    val destructive: Boolean = false,
+)
+
+/** The actions shown as icon buttons and the ones that go in the overflow menu. */
+data class ToolbarSplit(val visible: List<ToolbarAction>, val overflow: List<ToolbarAction>)
+
+/** Up to [maxIcons] icon buttons; with more actions, the first [maxIcons] show and the rest go to the overflow, last. */
+fun splitActions(actions: List<ToolbarAction>, maxIcons: Int): ToolbarSplit =
+    if (actions.size <= maxIcons) ToolbarSplit(actions, emptyList()) else ToolbarSplit(actions.take(maxIcons), actions.drop(maxIcons))
+
+/**
+ * The selection toolbar (design 6.3): `primaryContainer`, a filled leading button with a label ([primary]), then up
+ * to four icon buttons with tooltips, overflow last. Show it through `BarToolbar` so it takes the bottom slot.
+ */
+@Composable
+fun SelectionToolbar(primary: ToolbarAction, actions: List<ToolbarAction>, modifier: Modifier = Modifier) {
+    val split = splitActions(actions, maxIcons = 4)
+    val colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()
+    GalleryFloatingToolbar(colors, modifier) {
+        Button(
+            onClick = primary.onClick,
+            enabled = primary.enabled,
+            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+        ) {
+            Icon(primary.icon, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+            Text(primary.label, modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+        }
+        for (a in split.visible) ToolbarIconButton(a, colors.toolbarContentColor)
+        if (split.overflow.isNotEmpty()) OverflowButton(split.overflow, colors.toolbarContentColor)
+    }
+}
+
+/**
+ * The viewer's toolbar (design 6.3): five icon buttons (more go to an overflow), black 90% over photos
+ * ([onBlack], the BLACK viewer background) or `surfaceContainerHigh` on a THEME background.
+ */
+@Composable
+fun ViewerToolbar(actions: List<ToolbarAction>, onBlack: Boolean, modifier: Modifier = Modifier) {
+    val split = splitActions(actions, maxIcons = 5)
+    val colors = if (onBlack) {
+        FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = Color.Black.copy(alpha = 0.9f), toolbarContentColor = Color.White)
+    } else {
+        FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+    }
+    GalleryFloatingToolbar(colors, modifier, border = !onBlack) {
+        for (a in split.visible) ToolbarIconButton(a, colors.toolbarContentColor)
+        if (split.overflow.isNotEmpty()) OverflowButton(split.overflow, colors.toolbarContentColor)
+    }
+}
+
+/** A screen's own bottom actions (Trash, Cleanup): one or two labelled buttons on the standard toolbar colours. */
+@Composable
+fun ScreenToolbar(actions: List<ToolbarAction>, modifier: Modifier = Modifier) {
+    val colors = FloatingToolbarDefaults.standardFloatingToolbarColors()
+    GalleryFloatingToolbar(colors, modifier) {
+        for (a in actions.take(2)) {
+            TextButton(
+                onClick = a.onClick,
+                enabled = a.enabled,
+                contentPadding = ButtonDefaults.TextButtonWithIconContentPadding,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = if (a.destructive) MaterialTheme.colorScheme.error else colors.toolbarContentColor,
+                ),
+            ) {
+                Icon(a.icon, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                Text(a.label, modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+            }
+        }
+    }
+}
+
+/**
+ * The one place that calls Material's `HorizontalFloatingToolbar` (design risk 10.4.4): 64 dp, always expanded, the
+ * level-3 shadow, or a 1 dp `outlineVariant` border instead in pure black.
+ */
+@Composable
+private fun GalleryFloatingToolbar(
+    colors: FloatingToolbarColors,
+    modifier: Modifier,
+    border: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val amoled = LocalThemeFlags.current.amoled
+    HorizontalFloatingToolbar(
+        expanded = true,
+        colors = colors,
+        shape = GalleryShape.full,
+        expandedShadowElevation = if (amoled) 0.dp else FLOATING_SHADOW,
+        modifier = if (amoled && border) modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, GalleryShape.full) else modifier,
+        content = content,
+    )
+}
+
+/**
+ * An icon-only action with a content description and a long-press tooltip (design 2.8). Every icon-only button in
+ * the app should be this. Material's tooltip is still marked experimental in 1.5.0; this is the only opt-in.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ToolbarIconButton(action: ToolbarAction, tint: Color = Color.Unspecified, modifier: Modifier = Modifier) {
+    val content = when {
+        action.destructive -> MaterialTheme.colorScheme.error
+        tint == Color.Unspecified -> LocalContentColor.current
+        else -> tint
+    }
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(action.label) } },
+        state = rememberTooltipState(),
+        modifier = modifier,
+    ) {
+        IconButton(
+            onClick = action.onClick,
+            enabled = action.enabled,
+            colors = IconButtonDefaults.iconButtonColors(contentColor = content),
+        ) {
+            Icon(action.icon, contentDescription = action.label)
+        }
+    }
+}
+
+@Composable
+private fun OverflowButton(actions: List<ToolbarAction>, tint: Color) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ToolbarIconButton(ToolbarAction("More options", Icons.Outlined.MoreVert, { open = true }), tint)
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (a in actions) {
+                DropdownMenuItem(
+                    text = { Text(a.label, color = if (a.destructive) MaterialTheme.colorScheme.error else Color.Unspecified) },
+                    leadingIcon = { Icon(a.icon, contentDescription = null) },
+                    enabled = a.enabled,
+                    onClick = {
+                        open = false
+                        a.onClick()
+                    },
+                    modifier = Modifier.padding(horizontal = Spacing.xs),
+                )
+            }
+        }
+    }
+}
+
+/** Level 3 of design 2.7: floating bars and toolbars. */
+internal val FLOATING_SHADOW = 6.dp

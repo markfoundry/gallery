@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.GridView
@@ -100,12 +101,14 @@ import com.markfoundry.gallery.settings.IntSetting
 import com.markfoundry.gallery.settings.IntStyle
 import com.markfoundry.gallery.settings.Look
 import com.markfoundry.gallery.settings.LookSetting
-import com.markfoundry.gallery.settings.Presets
+import com.markfoundry.gallery.settings.LookPresets
 import com.markfoundry.gallery.settings.Section
 import com.markfoundry.gallery.settings.Setting
 import com.markfoundry.gallery.settings.SettingsBackup
 import com.markfoundry.gallery.settings.SettingsRegistry
 import com.markfoundry.gallery.settings.ToggleSetting
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -192,6 +195,7 @@ fun SettingsScreen(
     settings: AppSettings,
     onSettings: ((AppSettings) -> AppSettings) -> Unit,
     vm: LibraryViewModel,
+    onBack: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -237,8 +241,8 @@ fun SettingsScreen(
         val before = current
         if (before.look == look) return
         buzz(HapticFeedbackType.Confirm)
-        onSettings { Presets.apply(it, look) }
-        showUndo("${Presets.of(look)?.title} look applied") { onSettings { Presets.undo(it, before, look) } }
+        onSettings { LookPresets.apply(it, look) }
+        showUndo("${LookPresets.of(look)?.title} look applied") { onSettings { LookPresets.undo(it, before, look) } }
     }
 
     fun resetOne(setting: Setting<*>) {
@@ -248,7 +252,7 @@ fun SettingsScreen(
         showUndo("${setting.title} reset to ${setting.label(setting.reset(before))}") {
             onSettings { now ->
                 // Undo of a look reset puts back everything the look changed.
-                if (setting is LookSetting) Presets.undo(now, before, Look.CLASSIC) else setting.copy(before, now)
+                if (setting is LookSetting) LookPresets.undo(now, before, Look.CLASSIC) else setting.copy(before, now)
             }
         }
     }
@@ -328,6 +332,9 @@ fun SettingsScreen(
             Column(Modifier.background(MaterialTheme.colorScheme.background)) {
                 LargeTopAppBar(
                     title = { Text("Settings") },
+                    navigationIcon = {
+                        if (onBack != null) ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack))
+                    },
                     scrollBehavior = scroll,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,

@@ -90,6 +90,7 @@ import com.markfoundry.gallery.domain.CollectionKind
 import com.markfoundry.gallery.domain.CollectionSummary
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.components.SettingsButton
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.launch
 
@@ -120,7 +121,7 @@ fun AlbumsTab(
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
-        topBar = { LargeTopAppBar(title = { Text("Albums") }, scrollBehavior = scroll) },
+        topBar = { LargeTopAppBar(title = { Text("Library") }, actions = { SettingsButton() }, scrollBehavior = scroll) },
     ) { padding ->
         LazyVerticalGrid(
             columns = GridCells.Adaptive(150.dp),

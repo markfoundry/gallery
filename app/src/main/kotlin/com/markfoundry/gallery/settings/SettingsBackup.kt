@@ -82,8 +82,15 @@ object SettingsBackup {
             notes += "Skipped ${plural(skipped.size, "setting")} this version does not have: $names."
         }
 
-        // fromJson does the clamping; only keys that are present and valid replace what is on the phone.
+        // fromJson does the clamping (and moves files from before schema 3 to this version's looks and accents);
+        // only keys that are present and valid replace what is on the phone.
         val parsed = AppSettings.fromJson(o.toString())
+        // The same values only clamped, to tell "out of range" apart from what the migration changed on purpose.
+        val clamped = if (version < AppSettings.SCHEMA_VERSION) {
+            AppSettings.fromJson(JSONObject(o.toString()).put("schemaVersion", AppSettings.SCHEMA_VERSION).toString())
+        } else {
+            parsed
+        }
         var result = current
         for (key in recognised) {
             val setting = known.getValue(key)
@@ -92,15 +99,18 @@ object SettingsBackup {
                 notes += "${setting.title}: \"${shorten(raw)}\" is not a value Photos knows, kept ${setting.label(current)}."
                 continue
             }
-            if (setting is IntSetting) {
+            // Before schema 3 the accent list was longer; the migration maps those indices.
+            if (setting is IntSetting && !(version < 3 && setting === SettingsRegistry.accent)) {
                 val wanted = (raw as Number).toLong()
-                val got = setting.get(parsed)
+                val got = setting.get(clamped)
                 if (wanted != got.toLong()) notes += "${setting.title}: $wanted is out of range, used ${setting.format(got)}."
             }
             result = setting.copy(parsed, result)
         }
+        // A file from before schema 3 on a named look gets all of that look (it has no values for the newer keys).
+        if (version < 3 && o.has("look") && parsed.look != Look.CUSTOM) result = LookPresets.apply(result, parsed.look)
         // A look the values do not match is recorded as Custom.
-        result = Presets.normalize(result)
+        result = LookPresets.normalize(result)
         val changed = SettingsRegistry.settings.count { it.get(result) != it.get(current) }
         return Result.Ok(result, changed, notes)
     }

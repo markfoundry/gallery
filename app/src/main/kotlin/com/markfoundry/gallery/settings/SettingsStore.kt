@@ -16,13 +16,13 @@ import kotlinx.coroutines.flow.updateAndGet
  */
 class SettingsStore(context: Context) {
     private val file = File(context.filesDir, "settings.json")
-    private val state = MutableStateFlow(Presets.normalize(AppSettings.fromJson(file.takeIf { it.isFile }?.readText())))
+    private val state = MutableStateFlow(LookPresets.normalize(AppSettings.fromJson(file.takeIf { it.isFile }?.readText())))
     private val pending = AtomicReference<AppSettings?>(null)
 
     val flow: StateFlow<AppSettings> = state.asStateFlow()
 
     fun update(change: (AppSettings) -> AppSettings) {
-        val next = state.updateAndGet { Presets.normalize(change(it)) }
+        val next = state.updateAndGet { LookPresets.normalize(change(it)) }
         if (pending.getAndSet(next) == null) writer.execute { pending.getAndSet(null)?.let(::write) }
     }
 

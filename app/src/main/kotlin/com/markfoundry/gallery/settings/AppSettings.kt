@@ -6,36 +6,56 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 enum class Granularity { DAY, MONTH, YEAR }
 
-enum class TileShape { SQUARE, ORIGINAL }
+/** SQUARE and TALL (3:4) crop to fill; ORIGINAL fits each photo inside its cell. Stored by name, so order is free. */
+enum class TileShape { SQUARE, ORIGINAL, TALL }
 
 enum class SortKey { TAKEN, ADDED, MODIFIED, NAME, SIZE }
 
+/** `ALBUMS` is the Library tab (the stored name stays for old files). */
 enum class StartTab { PHOTOS, ALBUMS, SEARCH }
 
 enum class ViewerBackground { BLACK, THEME }
 
 enum class Look { CLASSIC, COMPACT, MAGAZINE, MINIMAL, CUSTOM }
 
+/** Section header styles of design section 3. */
+enum class HeaderStyle { STANDARD, COMPACT, LARGE, OVERLINE }
+
+/** Tile badges: a dark capsule, or a bare glyph with a shadow. */
+enum class BadgeStyle { PILL, PLAIN }
+
+/** COMPACT tightens type, list rows, top bars and chips (design 2.4). Touch targets stay 48 dp. */
+enum class UiDensity { COMFORTABLE, COMPACT }
+
+enum class NavBarStyle { FLOATING, DOCKED }
+
+enum class NavLabels { ALWAYS, SELECTED, NEVER }
+
+/** SYSTEM follows the phone's "Remove animations"; REDUCED forces it; FULL ignores it for the app's own motion. */
+enum class MotionPref { SYSTEM, FULL, REDUCED }
+
 /**
  * Every visual and behavioural choice lives here, with a default on each field.
- * Stored as one JSON file. [SCHEMA_VERSION] only goes up; [fromJson] reads old files and falls back to defaults.
- * To add a setting: add the field with a default, write it in [toJson], read it in [fromJson], add it to the test.
+ * Stored as one JSON file. [SCHEMA_VERSION] only goes up; [fromJson] reads old files (see [SettingsMigration])
+ * and falls back to defaults. To add a setting: add the field with a default, write it in [toJson], read it in
+ * [fromJson], give it a [SettingsRegistry] entry (or list it in [SettingsRegistry.internalKeys]), add it to the test.
+ * The grid fields' defaults are the Classic look (design section 3); [LookPresets] checks that.
  */
 data class AppSettings(
     // Appearance
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val amoled: Boolean = false,
     val dynamicColor: Boolean = true,
-    val accent: Int = 0,
+    val accent: Int = DEFAULT_ACCENT,
     val look: Look = Look.CLASSIC,
     val textScalePercent: Int = 100,
     // Grid
     val columnsPortrait: Int = 4,
-    val columnsLandscape: Int = 6,
-    val spacingDp: Int = 2,
-    val tileCornerDp: Int = 6,
+    val columnsLandscape: Int = 7,
+    val spacingDp: Int = 3,
+    val tileCornerDp: Int = 12,
     val tileShape: TileShape = TileShape.SQUARE,
-    val grouping: Granularity = Granularity.MONTH,
+    val grouping: Granularity = Granularity.DAY,
     val pinchToZoomColumns: Boolean = true,
     val showVideoBadge: Boolean = true,
     val showFavoriteBadge: Boolean = true,
@@ -59,6 +79,36 @@ data class AppSettings(
     val haptics: Boolean = true,
     /** True once the one-time offer for media management access has been answered (either way). */
     val manageMediaPrompted: Boolean = false,
+    // Schema 3: the rest of the Look table (design section 3)
+    val gridEdgeDp: Int = 4,
+    val headerStyle: HeaderStyle = HeaderStyle.STANDARD,
+    val headerSerif: Boolean = false,
+    val stickyHeaders: Boolean = true,
+    val sectionLead: Boolean = false,
+    val badgeStyle: BadgeStyle = BadgeStyle.PILL,
+    val density: UiDensity = UiDensity.COMFORTABLE,
+    val navBarStyle: NavBarStyle = NavBarStyle.FLOATING,
+    val navLabels: NavLabels = NavLabels.SELECTED,
+    val hideBarsOnScroll: Boolean = false,
+    val showMemoriesStrip: Boolean = true,
+    /** The last named look; "Custom (based on Classic)" reads it. Kept up to date by [LookPresets.normalize]. */
+    val lookBase: Look = Look.CLASSIC,
+    // Schema 3: other new fields
+    val neutralSurfaces: Boolean = true,
+    val motion: MotionPref = MotionPref.SYSTEM,
+    val fastScroller: Boolean = true,
+    val dragSelect: Boolean = true,
+    val autoGroupingOnZoom: Boolean = true,
+    val settingsAdvanced: Boolean = false,
+    val viewerInfoOnSwipeUp: Boolean = true,
+    val motionPhotoAutoplay: Boolean = false,
+    val saveRecentSearches: Boolean = true,
+    val peopleEnabled: Boolean = false,
+    /** 0 locks as soon as the app leaves the screen; else one of [VAULT_LOCK_CHOICES] seconds. */
+    val vaultLockAfterSec: Int = 0,
+    val vaultBiometric: Boolean = true,
+    /** True once the welcome screen has been shown. */
+    val onboardingDone: Boolean = false,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -94,18 +144,53 @@ data class AppSettings(
         .put("stripLocationOnShare", stripLocationOnShare)
         .put("haptics", haptics)
         .put("manageMediaPrompted", manageMediaPrompted)
+        .put("gridEdgeDp", gridEdgeDp)
+        .put("headerStyle", headerStyle.name)
+        .put("headerSerif", headerSerif)
+        .put("stickyHeaders", stickyHeaders)
+        .put("sectionLead", sectionLead)
+        .put("badgeStyle", badgeStyle.name)
+        .put("density", density.name)
+        .put("navBarStyle", navBarStyle.name)
+        .put("navLabels", navLabels.name)
+        .put("hideBarsOnScroll", hideBarsOnScroll)
+        .put("showMemoriesStrip", showMemoriesStrip)
+        .put("lookBase", lookBase.name)
+        .put("neutralSurfaces", neutralSurfaces)
+        .put("motion", motion.name)
+        .put("fastScroller", fastScroller)
+        .put("dragSelect", dragSelect)
+        .put("autoGroupingOnZoom", autoGroupingOnZoom)
+        .put("settingsAdvanced", settingsAdvanced)
+        .put("viewerInfoOnSwipeUp", viewerInfoOnSwipeUp)
+        .put("motionPhotoAutoplay", motionPhotoAutoplay)
+        .put("saveRecentSearches", saveRecentSearches)
+        .put("peopleEnabled", peopleEnabled)
+        .put("vaultLockAfterSec", vaultLockAfterSec)
+        .put("vaultBiometric", vaultBiometric)
+        .put("onboardingDone", onboardingDone)
         .toString()
 
     companion object {
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 3
         const val MIN_COLUMNS = 2
+        /** Portrait columns go up to here; landscape and wide windows to [MAX_COLUMNS_LANDSCAPE]. */
         const val MAX_COLUMNS = 8
+        const val MAX_COLUMNS_LANDSCAPE = 12
         const val MIN_TEXT_SCALE = 80
         const val MAX_TEXT_SCALE = 150
         /** Accent presets in the theme; [accent] is an index into them. */
-        const val ACCENT_COUNT = 8
+        const val ACCENT_COUNT = 7
+        /** Persimmon. */
+        const val DEFAULT_ACCENT = 5
+        const val MAX_GRID_EDGE = 16
+        val VAULT_LOCK_CHOICES = listOf(0, 30, 60, 300)
 
-        /** Never throws: a missing, old or corrupt file gives defaults for whatever cannot be read. */
+        /**
+         * Never throws: a missing, old or corrupt file gives defaults for whatever cannot be read. A file without a
+         * schemaVersion is read as the current version (every file the app wrote has one). Older versions go through
+         * [SettingsMigration].
+         */
         fun fromJson(text: String?): AppSettings {
             val d = AppSettings()
             val o = try {
@@ -113,43 +198,72 @@ data class AppSettings(
             } catch (_: Exception) {
                 return d
             }
-            return AppSettings(
-                themeMode = enumOr(o.optString("themeMode"), d.themeMode),
-                amoled = o.optBoolean("amoled", d.amoled),
-                dynamicColor = o.optBoolean("dynamicColor", d.dynamicColor),
-                accent = o.optInt("accent", d.accent).coerceIn(0, ACCENT_COUNT - 1),
-                look = enumOr(o.optString("look"), d.look),
-                textScalePercent = o.optInt("textScalePercent", d.textScalePercent).coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE),
-                columnsPortrait = o.optInt("columnsPortrait", d.columnsPortrait).coerceIn(MIN_COLUMNS, MAX_COLUMNS),
-                columnsLandscape = o.optInt("columnsLandscape", d.columnsLandscape).coerceIn(MIN_COLUMNS, MAX_COLUMNS),
-                spacingDp = o.optInt("spacingDp", d.spacingDp).coerceIn(0, 8),
-                tileCornerDp = o.optInt("tileCornerDp", d.tileCornerDp).coerceIn(0, 24),
-                tileShape = enumOr(o.optString("tileShape"), d.tileShape),
-                grouping = enumOr(o.optString("grouping"), d.grouping),
-                pinchToZoomColumns = o.optBoolean("pinchToZoomColumns", d.pinchToZoomColumns),
-                showVideoBadge = o.optBoolean("showVideoBadge", d.showVideoBadge),
-                showFavoriteBadge = o.optBoolean("showFavoriteBadge", d.showFavoriteBadge),
-                hideScreenshots = o.optBoolean("hideScreenshots", d.hideScreenshots),
-                sortKey = enumOr(o.optString("sortKey"), d.sortKey),
-                sortDescending = o.optBoolean("sortDescending", d.sortDescending),
-                startTab = enumOr(o.optString("startTab"), d.startTab),
-                viewerBackground = enumOr(o.optString("viewerBackground"), d.viewerBackground),
-                tapToHideUi = o.optBoolean("tapToHideUi", d.tapToHideUi),
-                swipeDownToClose = o.optBoolean("swipeDownToClose", d.swipeDownToClose),
-                keepScreenOnInViewer = o.optBoolean("keepScreenOnInViewer", d.keepScreenOnInViewer),
-                doubleTapZoomPercent = o.optInt("doubleTapZoomPercent", d.doubleTapZoomPercent).coerceIn(150, 500),
-                videoAutoplay = o.optBoolean("videoAutoplay", d.videoAutoplay),
-                videoLoop = o.optBoolean("videoLoop", d.videoLoop),
-                videoMute = o.optBoolean("videoMute", d.videoMute),
-                trashRetentionDays = o.optInt("trashRetentionDays", d.trashRetentionDays).coerceIn(1, 60),
-                confirmPermanentDelete = o.optBoolean("confirmPermanentDelete", d.confirmPermanentDelete),
-                stripLocationOnShare = o.optBoolean("stripLocationOnShare", d.stripLocationOnShare),
-                haptics = o.optBoolean("haptics", d.haptics),
-                manageMediaPrompted = o.optBoolean("manageMediaPrompted", d.manageMediaPrompted),
-            )
+            val read = read(o, d)
+            val version = o.optInt("schemaVersion", SCHEMA_VERSION)
+            return if (version < 3) SettingsMigration.toV3(read, o) else read
         }
 
-        private inline fun <reified E : Enum<E>> enumOr(name: String, fallback: E): E =
+        private fun read(o: JSONObject, d: AppSettings) = AppSettings(
+            themeMode = enumOr(o.optString("themeMode"), d.themeMode),
+            amoled = o.optBoolean("amoled", d.amoled),
+            dynamicColor = o.optBoolean("dynamicColor", d.dynamicColor),
+            accent = o.optInt("accent", d.accent).coerceIn(0, ACCENT_COUNT - 1),
+            look = enumOr(o.optString("look"), d.look),
+            textScalePercent = o.optInt("textScalePercent", d.textScalePercent).coerceIn(MIN_TEXT_SCALE, MAX_TEXT_SCALE),
+            columnsPortrait = o.optInt("columnsPortrait", d.columnsPortrait).coerceIn(MIN_COLUMNS, MAX_COLUMNS),
+            columnsLandscape = o.optInt("columnsLandscape", d.columnsLandscape).coerceIn(MIN_COLUMNS, MAX_COLUMNS_LANDSCAPE),
+            spacingDp = o.optInt("spacingDp", d.spacingDp).coerceIn(0, 8),
+            tileCornerDp = o.optInt("tileCornerDp", d.tileCornerDp).coerceIn(0, 24),
+            tileShape = enumOr(o.optString("tileShape"), d.tileShape),
+            grouping = enumOr(o.optString("grouping"), d.grouping),
+            pinchToZoomColumns = o.optBoolean("pinchToZoomColumns", d.pinchToZoomColumns),
+            showVideoBadge = o.optBoolean("showVideoBadge", d.showVideoBadge),
+            showFavoriteBadge = o.optBoolean("showFavoriteBadge", d.showFavoriteBadge),
+            hideScreenshots = o.optBoolean("hideScreenshots", d.hideScreenshots),
+            sortKey = enumOr(o.optString("sortKey"), d.sortKey),
+            sortDescending = o.optBoolean("sortDescending", d.sortDescending),
+            startTab = enumOr(o.optString("startTab"), d.startTab),
+            viewerBackground = enumOr(o.optString("viewerBackground"), d.viewerBackground),
+            tapToHideUi = o.optBoolean("tapToHideUi", d.tapToHideUi),
+            swipeDownToClose = o.optBoolean("swipeDownToClose", d.swipeDownToClose),
+            keepScreenOnInViewer = o.optBoolean("keepScreenOnInViewer", d.keepScreenOnInViewer),
+            doubleTapZoomPercent = o.optInt("doubleTapZoomPercent", d.doubleTapZoomPercent).coerceIn(150, 500),
+            videoAutoplay = o.optBoolean("videoAutoplay", d.videoAutoplay),
+            videoLoop = o.optBoolean("videoLoop", d.videoLoop),
+            videoMute = o.optBoolean("videoMute", d.videoMute),
+            trashRetentionDays = o.optInt("trashRetentionDays", d.trashRetentionDays).coerceIn(1, 60),
+            confirmPermanentDelete = o.optBoolean("confirmPermanentDelete", d.confirmPermanentDelete),
+            stripLocationOnShare = o.optBoolean("stripLocationOnShare", d.stripLocationOnShare),
+            haptics = o.optBoolean("haptics", d.haptics),
+            manageMediaPrompted = o.optBoolean("manageMediaPrompted", d.manageMediaPrompted),
+            gridEdgeDp = o.optInt("gridEdgeDp", d.gridEdgeDp).coerceIn(0, MAX_GRID_EDGE),
+            headerStyle = enumOr(o.optString("headerStyle"), d.headerStyle),
+            headerSerif = o.optBoolean("headerSerif", d.headerSerif),
+            stickyHeaders = o.optBoolean("stickyHeaders", d.stickyHeaders),
+            sectionLead = o.optBoolean("sectionLead", d.sectionLead),
+            badgeStyle = enumOr(o.optString("badgeStyle"), d.badgeStyle),
+            density = enumOr(o.optString("density"), d.density),
+            navBarStyle = enumOr(o.optString("navBarStyle"), d.navBarStyle),
+            navLabels = enumOr(o.optString("navLabels"), d.navLabels),
+            hideBarsOnScroll = o.optBoolean("hideBarsOnScroll", d.hideBarsOnScroll),
+            showMemoriesStrip = o.optBoolean("showMemoriesStrip", d.showMemoriesStrip),
+            lookBase = enumOr(o.optString("lookBase"), d.lookBase).takeIf { it != Look.CUSTOM } ?: d.lookBase,
+            neutralSurfaces = o.optBoolean("neutralSurfaces", d.neutralSurfaces),
+            motion = enumOr(o.optString("motion"), d.motion),
+            fastScroller = o.optBoolean("fastScroller", d.fastScroller),
+            dragSelect = o.optBoolean("dragSelect", d.dragSelect),
+            autoGroupingOnZoom = o.optBoolean("autoGroupingOnZoom", d.autoGroupingOnZoom),
+            settingsAdvanced = o.optBoolean("settingsAdvanced", d.settingsAdvanced),
+            viewerInfoOnSwipeUp = o.optBoolean("viewerInfoOnSwipeUp", d.viewerInfoOnSwipeUp),
+            motionPhotoAutoplay = o.optBoolean("motionPhotoAutoplay", d.motionPhotoAutoplay),
+            saveRecentSearches = o.optBoolean("saveRecentSearches", d.saveRecentSearches),
+            peopleEnabled = o.optBoolean("peopleEnabled", d.peopleEnabled),
+            vaultLockAfterSec = o.optInt("vaultLockAfterSec", d.vaultLockAfterSec).takeIf { it in VAULT_LOCK_CHOICES } ?: d.vaultLockAfterSec,
+            vaultBiometric = o.optBoolean("vaultBiometric", d.vaultBiometric),
+            onboardingDone = o.optBoolean("onboardingDone", d.onboardingDone),
+        )
+
+        internal inline fun <reified E : Enum<E>> enumOr(name: String, fallback: E): E =
             enumValues<E>().firstOrNull { it.name == name } ?: fallback
     }
 }

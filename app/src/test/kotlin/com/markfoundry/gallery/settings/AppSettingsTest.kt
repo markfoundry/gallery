@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.settings
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -8,8 +9,10 @@ class AppSettingsTest {
     fun roundTrip() {
         val s = AppSettings(
             themeMode = ThemeMode.DARK, amoled = true, dynamicColor = false, accent = 3,
-            columnsPortrait = 5, columnsLandscape = 8, spacingDp = 0, grouping = Granularity.DAY,
-            manageMediaPrompted = true,
+            columnsPortrait = 5, columnsLandscape = 11, spacingDp = 0, grouping = Granularity.DAY,
+            manageMediaPrompted = true, gridEdgeDp = 12, headerStyle = HeaderStyle.OVERLINE, badgeStyle = BadgeStyle.PLAIN,
+            density = UiDensity.COMPACT, navBarStyle = NavBarStyle.DOCKED, navLabels = NavLabels.NEVER, motion = MotionPref.REDUCED,
+            tileShape = TileShape.TALL, lookBase = Look.MINIMAL, vaultLockAfterSec = 60, onboardingDone = true, peopleEnabled = true,
         )
         assertEquals(s, AppSettings.fromJson(s.toJson()))
     }
@@ -32,10 +35,117 @@ class AppSettingsTest {
 
     @Test
     fun outOfRangeValuesAreClamped() {
-        val s = AppSettings.fromJson("""{"columnsPortrait":99,"columnsLandscape":0,"spacingDp":-4,"accent":-2}""")
+        val s = AppSettings.fromJson("""{"columnsPortrait":99,"columnsLandscape":0,"spacingDp":-4,"accent":-2,"vaultLockAfterSec":45,"lookBase":"CUSTOM"}""")
         assertEquals(AppSettings.MAX_COLUMNS, s.columnsPortrait)
         assertEquals(AppSettings.MIN_COLUMNS, s.columnsLandscape)
         assertEquals(0, s.spacingDp)
         assertEquals(0, s.accent)
+        assertEquals(0, s.vaultLockAfterSec)
+        assertEquals(Look.CLASSIC, s.lookBase)
+        // Landscape goes further than portrait.
+        assertEquals(AppSettings.MAX_COLUMNS_LANDSCAPE, AppSettings.fromJson("""{"columnsLandscape":99}""").columnsLandscape)
+    }
+
+    // Migration from schema 1 and 2 (SettingsMigration). Files are read the way the store reads them: then normalized.
+
+    private fun load(json: String) = LookPresets.normalize(AppSettings.fromJson(json))
+
+    /** What v2 wrote for an untouched install, key for key. */
+    private val v2Defaults = """{"schemaVersion":2,"themeMode":"SYSTEM","amoled":false,"dynamicColor":true,"accent":0,
+        "look":"CLASSIC","textScalePercent":100,"columnsPortrait":4,"columnsLandscape":6,"spacingDp":2,"tileCornerDp":6,
+        "tileShape":"SQUARE","grouping":"MONTH","pinchToZoomColumns":true,"showVideoBadge":true,"showFavoriteBadge":true,
+        "hideScreenshots":false,"sortKey":"TAKEN","sortDescending":true,"startTab":"PHOTOS","viewerBackground":"BLACK",
+        "tapToHideUi":true,"swipeDownToClose":true,"keepScreenOnInViewer":false,"doubleTapZoomPercent":250,
+        "videoAutoplay":true,"videoLoop":false,"videoMute":false,"trashRetentionDays":30,"confirmPermanentDelete":true,
+        "stripLocationOnShare":true,"haptics":true,"manageMediaPrompted":false}"""
+
+    private fun v2(vararg changes: Pair<String, Any>): String {
+        val o = JSONObject(v2Defaults)
+        for ((k, v) in changes) o.put(k, v)
+        return o.toString()
+    }
+
+    @Test
+    fun anUntouchedV2InstallMovesToTheNewClassic() {
+        assertEquals(AppSettings(), load(v2Defaults))
+    }
+
+    @Test
+    fun v2ChoicesOutsideTheLookSurviveTheMove() {
+        val s = load(v2("themeMode" to "DARK", "videoMute" to true, "manageMediaPrompted" to true, "trashRetentionDays" to 14))
+        assertEquals(AppSettings(themeMode = ThemeMode.DARK, videoMute = true, manageMediaPrompted = true, trashRetentionDays = 14), s)
+    }
+
+    @Test
+    fun aCustomisedV2GridKeepsEveryValueAndReadsCustom() {
+        val s = load(v2("columnsPortrait" to 5, "look" to "CUSTOM"))
+        assertEquals(listOf(5, 6, 2, 6), listOf(s.columnsPortrait, s.columnsLandscape, s.spacingDp, s.tileCornerDp))
+        assertEquals(Granularity.MONTH, s.grouping)
+        assertEquals(Look.CUSTOM, s.look)
+        // Fields new in schema 3 start at their defaults.
+        assertEquals(4, s.gridEdgeDp)
+        assertEquals(HeaderStyle.STANDARD, s.headerStyle)
+        assertEquals(NavBarStyle.FLOATING, s.navBarStyle)
+    }
+
+    @Test
+    fun aV2NamedLookGetsTheNewVersionOfThatLook() {
+        val oldMagazine = v2(
+            "look" to "MAGAZINE", "columnsPortrait" to 2, "columnsLandscape" to 4, "spacingDp" to 8, "tileCornerDp" to 20,
+            "tileShape" to "ORIGINAL", "grouping" to "DAY",
+        )
+        assertEquals(LookPresets.apply(AppSettings(), Look.MAGAZINE), load(oldMagazine))
+        val oldMinimal = v2(
+            "look" to "MINIMAL", "columnsPortrait" to 3, "columnsLandscape" to 5, "spacingDp" to 6, "tileCornerDp" to 16,
+            "grouping" to "YEAR", "showVideoBadge" to false, "showFavoriteBadge" to false,
+        )
+        assertEquals(Look.MINIMAL, load(oldMinimal).look)
+        assertEquals(2, load(oldMinimal).tileCornerDp)
+    }
+
+    @Test
+    fun aV1FileMigratesToo() {
+        val untouched = """{"schemaVersion":1,"themeMode":"DARK","amoled":false,"dynamicColor":true,"accent":0,
+            "columnsPortrait":4,"columnsLandscape":6,"spacingDp":2,"grouping":"MONTH","manageMediaPrompted":true}"""
+        assertEquals(AppSettings(themeMode = ThemeMode.DARK, manageMediaPrompted = true), load(untouched))
+        // v1 had no corner key: a customised v1 grid keeps the corner v2 showed it (6).
+        val custom = load(untouched.replace("\"columnsPortrait\":4", "\"columnsPortrait\":3"))
+        assertEquals(listOf(3, 6, 2, 6), listOf(custom.columnsPortrait, custom.columnsLandscape, custom.spacingDp, custom.tileCornerDp))
+        assertEquals(Look.CUSTOM, custom.look)
+    }
+
+    @Test
+    fun accentsMoveOnlyWhenNeverPickedAndKeepTheirFamily() {
+        fun accent(vararg c: Pair<String, Any>) = AppSettings.fromJson(v2(*c)).accent
+        // Blue with wallpaper colours on was never picked (picking turns them off): the new default.
+        assertEquals(AppSettings.DEFAULT_ACCENT, accent())
+        // Blue picked on purpose stays Blue.
+        assertEquals(0, accent("dynamicColor" to false))
+        // The first five keep their index.
+        assertEquals(3, accent("accent" to 3, "dynamicColor" to false))
+        assertEquals(4, accent("accent" to 4))
+        // Forest -> Verdigris, Coral -> Persimmon, Graphite -> its new index.
+        assertEquals(1, accent("accent" to 5, "dynamicColor" to false))
+        assertEquals(5, accent("accent" to 6, "dynamicColor" to false))
+        assertEquals(6, accent("accent" to 7, "dynamicColor" to false))
+        assertEquals(AppSettings.ACCENT_COUNT - 1, accent("accent" to 42))
+    }
+
+    @Test
+    fun aV3FileWithTheOldNumbersIsNotMigrated() {
+        val s = AppSettings(columnsLandscape = 6, spacingDp = 2, tileCornerDp = 6, grouping = Granularity.MONTH, accent = 0, look = Look.CUSTOM)
+        assertEquals(s, AppSettings.fromJson(s.toJson()))
+        // Nor is a file from a newer version.
+        val future = JSONObject(v2Defaults).put("schemaVersion", 9).toString()
+        assertEquals(6, AppSettings.fromJson(future).tileCornerDp)
+        assertEquals(0, AppSettings.fromJson(future).accent)
+    }
+
+    @Test
+    fun migrationIsStableOnceSaved() {
+        for (file in listOf(v2Defaults, v2("columnsPortrait" to 5, "look" to "CUSTOM"), v2("accent" to 7, "dynamicColor" to false))) {
+            val once = load(file)
+            assertEquals(once, load(once.toJson()))
+        }
     }
 }
