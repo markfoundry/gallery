@@ -121,16 +121,20 @@ private const val STEP_MS = 90
 
 /**
  * A row of dots for progress (DESIGN-DOT 4, D3), in place of Material's linear and wavy indicators. Determinate
- * ([progress] read while drawing): lit dots `onSurface`, the head dot signal red, the rest `outlineVariant`.
+ * ([progress] read while drawing): [lit] dots (`onSurface`), the [head] dot signal red, the [rest] `outlineVariant`.
  * Indeterminate ([progress] null): a 3-dot window sweeps the row one step per 90 ms; reduced motion shows a static
- * half-lit row. Dots shrink to fit the width.
+ * half-lit row. Dots shrink to fit the width. The colours can be fixed for the always-black viewer.
  */
 @Composable
-fun DotProgress(progress: (() -> Float)?, modifier: Modifier = Modifier, dots: Int = 22, label: String? = null) {
-    val scheme = MaterialTheme.colorScheme
-    val lit = scheme.onSurface
-    val head = scheme.error
-    val rest = scheme.outlineVariant
+fun DotProgress(
+    progress: (() -> Float)?,
+    modifier: Modifier = Modifier,
+    dots: Int = 22,
+    label: String? = null,
+    lit: Color = MaterialTheme.colorScheme.onSurface,
+    rest: Color = MaterialTheme.colorScheme.outlineVariant,
+    head: Color = MaterialTheme.colorScheme.error,
+) {
     val reduced = LocalMotion.current.reduced
     val step: State<Int> = if (progress == null && !reduced) {
         rememberInfiniteTransition(label = "dotSweep").animateValue(

@@ -27,6 +27,9 @@ internal object ViewerText {
         return if (place.isNullOrBlank()) time else "$time, $place"
     }
 
+    /** A top bar line in the Dot style: mono capitals, the place after a slash ("18:42 / COORG", DESIGN-DOT 5). */
+    fun dotLine(text: String, locale: Locale = Locale.getDefault()): String = text.replaceFirst(", ", " / ").uppercase(locale)
+
     /** Info sheet date line: "Thursday, 24 December 2026". */
     fun longDate(ms: Long, zone: ZoneId, locale: Locale): String? {
         if (ms <= 0) return null

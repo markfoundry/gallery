@@ -44,6 +44,13 @@ class VaultLogicTest {
     }
 
     @Test
+    fun theDotShakeAlternatesInSixHardStepsAndEndsAtRest() {
+        // DESIGN-DOT 7.D12: the stepped easing lands on k / 6; never sin(pi k), which would be still at every step.
+        val steps = (0..VaultLogic.DOT_SHAKE_STEPS).map { VaultLogic.dotShake(it / VaultLogic.DOT_SHAKE_STEPS.toFloat()) }
+        assertEquals(listOf(0f, 1f, -1f, 1f, -1f, 1f, 0f), steps)
+    }
+
+    @Test
     fun aDotPopsTo125PercentAndSettles() {
         assertEquals(1f, VaultLogic.dotPop(0f), 0f)
         assertEquals(1.25f, VaultLogic.dotPop(0.5f), 1e-6f)

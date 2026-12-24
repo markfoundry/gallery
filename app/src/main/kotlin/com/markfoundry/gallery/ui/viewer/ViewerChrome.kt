@@ -52,10 +52,16 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.markfoundry.gallery.ui.components.dot.dottedBorder
+import com.markfoundry.gallery.ui.theme.DotPalette
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.settings.ViewerBackground
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
@@ -82,6 +88,8 @@ internal data class ViewerColors(
 @Composable
 internal fun viewerColors(background: ViewerBackground): ViewerColors {
     val cs = MaterialTheme.colorScheme
+    // Dot: the viewer is always black and the heart is the signal red (DESIGN-DOT 5, "Viewer chrome").
+    if (LocalUiStyle.current.isDot) return DotViewerColors
     return when (background) {
         ViewerBackground.BLACK -> ViewerColors(
             background = Color.Black,
@@ -103,6 +111,16 @@ internal fun viewerColors(background: ViewerBackground): ViewerColors {
         )
     }
 }
+
+private val DotViewerColors = ViewerColors(
+    background = Color.Black,
+    content = Color.White,
+    contentVariant = Color.White.copy(alpha = 0.85f),
+    scrim = Color.Black,
+    heart = Color(DotPalette.SIGNAL_DARK),
+    lightIcons = true,
+    toolbarOnBlack = true,
+)
 
 /** Top scrim: 58% to 0% over 132 dp. Bottom: 0% to 60% over 150 dp (design 2.9). */
 internal val TOP_SCRIM_HEIGHT = 132.dp
@@ -149,6 +167,7 @@ internal fun ViewerTopBar(
     ) {
         ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack), colors.content)
         val motion = LocalMotion.current
+        val dot = LocalUiStyle.current.isDot
         AnimatedContent(
             targetState = TitleLines(title, subtitle, page, itemId),
             contentKey = { it.itemId },
@@ -167,6 +186,29 @@ internal fun ViewerTopBar(
             modifier = Modifier.weight(1f).padding(start = Spacing.xs).semantics(mergeDescendants = true) { heading() },
         ) { lines ->
             Column {
+                if (dot) {
+                    // Dot: mono capitals, 13 sp and 11 sp, spoken as written.
+                    val t = MaterialTheme.typography.labelLarge
+                    Text(
+                        ViewerText.dotLine(lines.title),
+                        style = t.copy(fontSize = DOT_TITLE_SIZE, fontWeight = FontWeight.SemiBold),
+                        color = colors.content,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { contentDescription = lines.title },
+                    )
+                    if (lines.subtitle.isNotEmpty()) {
+                        Text(
+                            ViewerText.dotLine(lines.subtitle),
+                            style = t.copy(fontSize = DOT_SUBTITLE_SIZE, fontWeight = FontWeight.Medium),
+                            color = colors.contentVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.semantics { contentDescription = lines.subtitle },
+                        )
+                    }
+                    return@Column
+                }
                 Text(
                     lines.title,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -254,7 +296,10 @@ internal fun ChipRow(modifier: Modifier = Modifier, content: @Composable RowScop
     )
 }
 
-/** Overlay chip (design 6.4): 30 dp high, black 50%, white labelMedium, 18 dp icon. Read-only unless [onClick]. */
+/**
+ * Overlay chip (design 6.4): 30 dp high, black 50%, white labelMedium, 18 dp icon. Read-only unless [onClick].
+ * Dot: a black chip becomes black 45% inside a dotted white outline; a coloured one (days left, urgent) keeps its fill.
+ */
 @Composable
 internal fun OverlayChip(
     text: String,
@@ -264,10 +309,11 @@ internal fun OverlayChip(
     content: Color = Color.White,
     leading: (@Composable () -> Unit)? = null,
 ) {
+    val dotted = LocalUiStyle.current.isDot && container == Color.Black.copy(alpha = container.alpha)
     Row(
         modifier
             .heightIn(min = OVERLAY_CHIP_HEIGHT)
-            .background(container, CircleShape)
+            .then(if (dotted) Modifier.background(DotChipBlack, CircleShape).dottedBorder(Color.White, CircleShape) else Modifier.background(container, CircleShape))
             .padding(start = Spacing.s, end = Spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.xs + 1.dp),
@@ -281,4 +327,7 @@ internal fun OverlayChip(
 }
 
 internal val OVERLAY_CHIP_HEIGHT = 30.dp
+private val DotChipBlack = Color.Black.copy(alpha = 0.45f)
+private val DOT_TITLE_SIZE = 13.sp
+private val DOT_SUBTITLE_SIZE = 11.sp
 internal val OVERLAY_CHIP_ICON = 18.dp

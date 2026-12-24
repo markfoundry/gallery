@@ -14,6 +14,7 @@ import com.markfoundry.gallery.vault.VaultController.Task
 import com.markfoundry.gallery.vault.VaultItem
 import java.util.UUID
 import kotlin.math.PI
+import kotlin.math.round
 import kotlin.math.sin
 
 /** Pure helpers behind the vault screens (unit-tested): ids, keypad sizing, motion curves, announcements. */
@@ -47,6 +48,15 @@ internal object VaultLogic {
     }
 
     const val KEY_ROWS = 4
+
+    /** The Dot shake (DESIGN-DOT 7.D12): right, left, right, left, right, rest, one hard step each. */
+    fun dotShake(progress: Float): Float {
+        val step = round(progress.coerceIn(0f, 1f) * DOT_SHAKE_STEPS).toInt()
+        return if (step <= 0 || step >= DOT_SHAKE_STEPS) 0f else if (step % 2 == 1) 1f else -1f
+    }
+
+    const val DOT_SHAKE_STEPS = 6
+    const val DOT_SHAKE_MS = 240
 
     /** The wrong-PIN shake (5.28): 3 cycles over [progress] 0..1, in units of the amplitude; ends at rest. */
     fun shake(progress: Float): Float = if (progress <= 0f || progress >= 1f) 0f else sin(2 * PI * SHAKE_CYCLES * progress).toFloat()

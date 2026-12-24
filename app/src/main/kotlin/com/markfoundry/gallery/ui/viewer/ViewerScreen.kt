@@ -104,6 +104,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
@@ -214,6 +216,8 @@ private fun ViewerContent(
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
     val motion = LocalMotion.current
+    // Dot: the chrome shows and hides in 3 alpha steps (DESIGN-DOT 7.D10); reduced motion keeps the 100 ms fade.
+    val chromeFade = if (LocalUiStyle.current.isDot && !motion.reduced) motion.ratchet<Float>(CHROME_STEPS, CHROME_STEP_MS) else motion.effects()
     val density = LocalDensity.current
     val snackbars = remember { SnackbarHostState() }
     val locale = LocalConfiguration.current.locales[0]
@@ -550,8 +554,8 @@ private fun ViewerContent(
         // (gone after 48 dp). Reduced motion keeps the fade only (the slide snaps).
         AnimatedVisibility(
             visible = chromeShown,
-            enter = fadeIn(motion.effects()) + slideInVertically(motion.spatial(IntOffset.VisibilityThreshold)) { -it / CHROME_SLIDE_PARTS },
-            exit = fadeOut(motion.effects()) + slideOutVertically(motion.spatialFast(IntOffset.VisibilityThreshold)) { -it / CHROME_SLIDE_PARTS },
+            enter = fadeIn(chromeFade) + slideInVertically(motion.spatial(IntOffset.VisibilityThreshold)) { -it / CHROME_SLIDE_PARTS },
+            exit = fadeOut(chromeFade) + slideOutVertically(motion.spatialFast(IntOffset.VisibilityThreshold)) { -it / CHROME_SLIDE_PARTS },
             modifier = Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = chromeAlpha() },
         ) {
             Box(Modifier.fillMaxWidth()) {
@@ -611,8 +615,8 @@ private fun ViewerContent(
         // Bottom: scrim, then the video's seek and control rows above the toolbar (5.8).
         AnimatedVisibility(
             visible = chromeShown && !sheet.isOpen,
-            enter = fadeIn(motion.effects()),
-            exit = fadeOut(motion.effects()),
+            enter = fadeIn(chromeFade),
+            exit = fadeOut(chromeFade),
             modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = chromeAlpha() },
         ) {
             val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -900,3 +904,6 @@ private const val CLOSE_FALLBACK_MS = 800L
 /** The top chrome eases in from a quarter of its height above. */
 private const val CHROME_SLIDE_PARTS = 4
 private const val CHIP_POP_SCALE = 0.9f
+
+private const val CHROME_STEPS = 3
+private const val CHROME_STEP_MS = 90
