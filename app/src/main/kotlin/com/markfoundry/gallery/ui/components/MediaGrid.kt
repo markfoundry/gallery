@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil3.request.ImageRequest
+import com.markfoundry.gallery.ui.components.dot.rememberHeaderReveal
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Grouping
 import com.markfoundry.gallery.domain.Row
@@ -200,6 +201,7 @@ fun MediaGrid(
     val edgePx = with(density) { tokens.gridEdge.roundToPx() }
     val style = tokens.headerStyle
     val headerPx = remember(style, density, typography) { HeaderMetrics.heightPx(style, density, typography) }
+    val headerReveal = rememberHeaderReveal() // Dot: headers ripple in once per grid, never while scrolling (7.D1)
     var topPx by remember { mutableIntStateOf(0) }
     val corner = rememberUpdatedState(tokens.tileCorner)
     val selecting by remember(selection) { derivedStateOf { selection.active } }
@@ -404,6 +406,7 @@ fun MediaGrid(
                 sectionSelected = sectionSelected,
                 modifier = modifier,
                 onToggle = { selection.toggleRange(shown, header.range) },
+                reveal = headerReveal,
                 menu = {
                     if (onSettings != null) {
                         HeaderMenu(expanded = menuRow == index && menuPinned == onPinned, settings = settings, onSettings = onSettings) { menuRow = -1 }
