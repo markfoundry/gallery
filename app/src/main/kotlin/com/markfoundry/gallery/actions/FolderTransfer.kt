@@ -45,47 +45,31 @@ class FolderTransfer(private val port: FolderPort, private val io: CoroutineCont
         val refused = ArrayList<MediaItem>()
         var failed = 0
         var count = 0
-        var stopped = false
-        withContext(io) {
-            if (!port.canManage) {
-                refused += todo
-                return@withContext
-            }
-            for (item in todo) {
-                if (stop()) {
-                    stopped = true
-                    break
+        if (port.canManage) {
+            count = withContext(io) {
+                each(todo, 0, stop, progress) { item ->
+                    try {
+                        if (port.move(item, folder)) done += item else failed++
+                    } catch (_: SecurityException) {
+                        refused += item
+                    } catch (_: Exception) {
+                        failed++
+                    }
                 }
-                try {
-                    if (port.move(item, folder)) done += item else failed++
-                } catch (_: SecurityException) {
-                    refused += item
-                } catch (_: Exception) {
-                    failed++
-                }
-                progress(++count)
             }
+        } else {
+            refused += todo
         }
+        var stopped = port.canManage && count < todo.size
         var declined = 0
         if (refused.isNotEmpty() && !stopped) {
             if (!port.allowWrites(refused)) {
                 declined = refused.size
             } else {
-                withContext(io) {
-                    for (item in refused) {
-                        if (stop()) {
-                            stopped = true
-                            break
-                        }
-                        val ok = try {
-                            port.move(item, folder)
-                        } catch (_: Exception) {
-                            false
-                        }
-                        if (ok) done += item else failed++
-                        progress(++count)
-                    }
+                val n = withContext(io) {
+                    each(refused, count, stop, progress) { item -> if (runCatching { port.move(item, folder) }.getOrDefault(false)) done += item else failed++ }
                 }
+                stopped = n < refused.size
             }
         }
         return FolderOutcome(done, items.size, skipped = items.size - todo.size, failed = failed, declined = declined, stopped = stopped)
@@ -95,23 +79,21 @@ class FolderTransfer(private val port: FolderPort, private val io: CoroutineCont
         val todo = items.filterNot { isIn(it, folder) }
         val done = ArrayList<MediaItem>(todo.size)
         var failed = 0
-        var stopped = false
-        withContext(io) {
-            for ((i, item) in todo.withIndex()) {
-                if (stop()) {
-                    stopped = true
-                    break
-                }
-                val ok = try {
-                    port.copy(item, folder)
-                } catch (_: Exception) {
-                    false
-                }
-                if (ok) done += item else failed++
-                progress(i + 1)
-            }
+        val n = withContext(io) {
+            each(todo, 0, stop, progress) { item -> if (runCatching { port.copy(item, folder) }.getOrDefault(false)) done += item else failed++ }
         }
-        return FolderOutcome(done, items.size, skipped = items.size - todo.size, failed = failed, stopped = stopped)
+        return FolderOutcome(done, items.size, skipped = items.size - todo.size, failed = failed, stopped = n < todo.size)
+    }
+
+    /** [op] on each of [items] in turn until [stop] says so, [progress] counting on from [from]; how many it did. */
+    private inline fun each(items: List<MediaItem>, from: Int, stop: () -> Boolean, progress: (Int) -> Unit, op: (MediaItem) -> Unit): Int {
+        var n = 0
+        for (item in items) {
+            if (stop()) break
+            op(item)
+            progress(from + ++n)
+        }
+        return n
     }
 
     companion object {

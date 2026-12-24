@@ -18,6 +18,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import com.markfoundry.gallery.actions.ActionEngine
+import com.markfoundry.gallery.actions.ActionStatus
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.JsonFileState
@@ -185,11 +186,7 @@ class AlbumHub internal constructor(
                 }
                 if (messages.showSnackbar(visuals) == SnackbarResult.ActionPerformed) stop.set(true)
             }
-            val outcome = if (move) {
-                actions().moveAll(items, path, stop::get) { done.intValue = it }
-            } else {
-                actions().copyAll(items, path, stop::get) { done.intValue = it }
-            }
+            val outcome = actions().transferAll(items, path, move, stop::get) { done.intValue = it }
             live.cancel()
             AlbumText.transfer(outcome, move, name)?.let { notify(it) }
         }
@@ -201,15 +198,18 @@ class AlbumHub internal constructor(
     internal fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>) {
         val deleted = recentlyDeleted.ids()
         val t = now()
-        if (store.flow.value.reconcile(live, trashed, t, deleted) == null) return
-        store.update { it.reconcile(live, trashed, t, deleted) ?: it }
+        val base = store.flow.value
+        val next = base.reconcile(live, trashed, t, deleted) ?: return
+        // Worked out outside the store's lock; only a change that landed meanwhile makes it run again inside.
+        store.update { if (it === base) next else it.reconcile(live, trashed, t, deleted) ?: it }
+        if (deleted.isEmpty()) return
         val members = store.flow.value.albums.flatMapTo(HashSet()) { a -> a.members.map { it.id } }
         recentlyDeleted.forget(deleted.filterNot { it in members })
     }
 
     internal companion object {
-        const val UNDO = "Undo"
-        const val CANCEL = "Cancel"
+        const val UNDO = ActionStatus.UNDO
+        const val CANCEL = ActionStatus.CANCEL
 
         /** Lets a reload settle (the library and Trash lists arrive one after the other) before reconciling. */
         const val RECONCILE_AFTER_MS = 800L
