@@ -139,6 +139,7 @@ private sealed interface SettingsDialog {
     data class Problem(val title: String, val message: String) : SettingsDialog
     data class Restore(val result: SettingsBackup.Result.Ok, val changes: List<SettingsBackup.Change>) : SettingsDialog
     data object ResetAll : SettingsDialog
+    data object RebuildIndex : SettingsDialog
 }
 
 /** The home rows that open a page, with their icons (design 5.38 groups 1 and 3; group 2 is built with the links). */
@@ -183,6 +184,7 @@ fun SettingsScreen(
     val access by vm.access.collectAsStateWithLifecycle()
     val canManage by vm.canManageMedia.collectAsStateWithLifecycle()
     val library by vm.items.collectAsStateWithLifecycle()
+    val indexStatus by vm.indexStatus.collectAsStateWithLifecycle()
     val systemDark = isSystemInDarkTheme()
     val env = remember(systemDark, onOpenRoute != null) { Env(Build.VERSION.SDK_INT, systemDark, canOpenRoutes = onOpenRoute != null) }
     val facts = remember { readPackageFacts(context) }
@@ -320,7 +322,16 @@ fun SettingsScreen(
                 searches.update { emptyList() }
                 snack("Recent searches cleared", "Undo") { searches.update { before } }
             },
+            rebuildIndex = { dialog = SettingsDialog.RebuildIndex },
         )
+    }
+    // index3: a rebuild says how it ended once it has (design 5.46 snackbar rules).
+    var wasRebuilding by remember { mutableStateOf(indexStatus.rebuilding) }
+    LaunchedEffect(indexStatus) {
+        if (wasRebuilding && !indexStatus.rebuilding) {
+            snack(if (indexStatus.failed) "Could not rebuild the library index. Try again in a moment." else "Library index rebuilt")
+        }
+        wasRebuilding = indexStatus.rebuilding
     }
 
     val ctx = PageContext(
@@ -337,6 +348,7 @@ fun SettingsScreen(
         manage = MediaManage.status(canManage),
         recentSearches = recent.size,
         fileWork = fileWork,
+        indexStatus = indexStatus,
     )
 
     BackHandler(enabled = stack.size > 1) { back() }
@@ -388,6 +400,13 @@ fun SettingsScreen(
                 onSettings { now -> SettingsBackup.keepBookkeeping(d.result.settings, now) }
                 work(FileWork.RESTORED)
                 snack("Settings restored", "Undo", millis = 10_000) { onSettings { now -> SettingsBackup.keepBookkeeping(before, now) } }
+            },
+        )
+        SettingsDialog.RebuildIndex -> RebuildIndexDialog(
+            onCancel = { dialog = null },
+            onRebuild = {
+                dialog = null
+                vm.rebuildIndex()
             },
         )
         SettingsDialog.ResetAll -> ResetAllDialog(

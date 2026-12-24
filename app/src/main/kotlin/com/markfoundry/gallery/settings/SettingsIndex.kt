@@ -52,6 +52,7 @@ object SettingsIndex {
             g("Permissions Photos asks for", c.permissions),
             g("On this phone only", c.onDevice),
             g("Search", r.saveRecentSearches, c.clearRecentSearches),
+            g("Library index", c.rebuildIndex),
         ),
         Page.BACKUP to listOf(g(null, c.backup), g(null, c.resetAll)),
         Page.ABOUT to listOf(g(null, c.about), g(null, c.licences)),

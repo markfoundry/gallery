@@ -582,6 +582,11 @@ object SettingsRegistry {
             "clearRecentSearches", "Clear recent searches", "Removes the searches kept on this phone", Page.PRIVACY,
             listOf("recent", "history", "searches", "clear", "forget"), simple = false,
         )
+        // index3: design 5.44, Privacy > Advanced.
+        val rebuildIndex = CardEntry(
+            "rebuildIndex", "Rebuild library index", "Reads every photo and video again. Photos are not changed", Page.PRIVACY,
+            listOf("index", "rebuild", "library", "missing", "refresh", "reload", "cache", "dates"), simple = false,
+        )
         val backup = CardEntry(
             "backup", "Save or restore a settings file", "Look, theme, grid, viewer and delete options. Never photos", Page.BACKUP,
             listOf("backup", "restore", "export", "import", "file", "json", "save", "load", "transfer", "new phone"),
@@ -600,7 +605,7 @@ object SettingsRegistry {
         )
         val all = listOf(
             lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, noInternet, permissions, onDevice,
-            clearRecentSearches, backup, resetAll, about, licences,
+            clearRecentSearches, backup, resetAll, about, licences, rebuildIndex,
         )
     }
 
