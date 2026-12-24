@@ -53,6 +53,7 @@ object VaultCopy {
         is UnlockResult.BadCode -> "That code has a typo. Check each group of 4."
         UnlockResult.WrongCode -> "That recovery code does not open this Vault."
         UnlockResult.BiometricFailed -> "Fingerprint unlock did not work. Enter your PIN."
+        UnlockResult.Damaged -> DAMAGED_TITLE
     }
 
     /** The import summary lines, most important first. */
@@ -138,6 +139,18 @@ object VaultCopy {
 
     /** What TalkBack says for the dots: how many digits, never which. */
     fun pinDotsLabel(entered: Int, length: Int) = "PIN, $entered of $length digits entered"
+
+    // ---- Damaged key file ----
+
+    const val DAMAGED_TITLE = "The Vault cannot be opened"
+    const val DAMAGED_BODY =
+        "Its key file on this phone is damaged. That file is what your PIN, fingerprint and recovery code unlock, so none of them can open the items now, and Photos cannot repair it."
+    const val DAMAGED_EXPORT =
+        "If you saved an export file, start a new Vault, choose Import from export file and enter the recovery code or passphrase the file was made with."
+    const val DAMAGED_START_OVER = "Start a new Vault"
+    const val DAMAGED_CONFIRM_TITLE = "Delete the damaged Vault?"
+    const val DAMAGED_CONFIRM_BODY = "Its items cannot be opened and are deleted for good. Export files saved elsewhere are not touched."
+    const val DAMAGED_CONFIRM = "Delete and start over"
 
     // ---- Recovery code (5.29) ----
 
