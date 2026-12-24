@@ -1,243 +1,401 @@
 package com.markfoundry.gallery.ui.viewer
 
 import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
-import android.media.MediaMetadataRetriever
-import android.net.Uri
-import android.provider.MediaStore
+import android.content.ClipData
 import android.text.format.DateFormat
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.fadeIn
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Videocam
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
-import androidx.exifinterface.media.ExifInterface
+import com.markfoundry.gallery.data.Exif
+import com.markfoundry.gallery.data.MediaDetails
 import com.markfoundry.gallery.data.MediaItem
-import com.markfoundry.gallery.domain.MediaFormat
-import com.markfoundry.gallery.domain.PhotoDetails
 import com.markfoundry.gallery.ui.components.formatDuration
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalThemeFlags
+import com.markfoundry.gallery.ui.theme.Spacing
 import java.time.ZoneId
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Details of one photo or video: when, what file, which camera, where. Rows with no data are left out. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun InfoSheet(item: MediaItem, onDismiss: () -> Unit, onOpenMap: (Double, Double) -> Unit) {
-    val context = LocalContext.current
-    val sheetState = rememberBottomSheetState(SheetValue.Hidden)
-    val details by produceState<PhotoDetails?>(null, item.id) {
-        value = withContext(Dispatchers.IO) { loadDetails(context, item) }
+/**
+ * The info sheet's position (design 5.10 and 7.6): a non-modal sheet inside the viewer with closed, half and full
+ * detents. [visible] is its visible height in px; the photo's pose is a pure function of it. Drags (on the sheet or
+ * on the photo) move it directly; on release it settles to a detent with the spatial spring.
+ */
+@Stable
+internal class InfoSheetState {
+    val visible = Animatable(0f)
+    var anchors by mutableStateOf(SheetMath.Anchors(0f, 0f))
+        internal set
+    /** Where the sheet is going. Not CLOSED from the moment it is asked to open, so its content composes and measures. */
+    var detent by mutableStateOf(SheetMath.Detent.CLOSED)
+        private set
+    var dragging by mutableStateOf(false)
+        private set
+    internal var releaseVelocity = 0f
+        private set
+
+    val isOpen: Boolean get() = detent != SheetMath.Detent.CLOSED || visible.value > 0.5f
+
+    fun open() {
+        releaseVelocity = 0f
+        detent = SheetMath.Detent.HALF
     }
-    val locale = LocalConfiguration.current.locales[0]
-    val is24h = DateFormat.is24HourFormat(context)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp)
-                .navigationBarsPadding()
-                .animateContentSize(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                item.name,
-                style = MaterialTheme.typography.titleLarge,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill(MediaFormat.type(item.mime, item.isVideo), if (item.isVideo) Icons.Outlined.Videocam else Icons.Outlined.Image)
-                if (item.sizeBytes > 0) Pill(MediaFormat.fileSize(item.sizeBytes))
-            }
-
-            val date = MediaFormat.longDate(item.takenMs, ZoneId.systemDefault(), locale, is24h)
-            if (date != null) {
-                InfoCard(Icons.Outlined.CalendarToday, "Date") {
-                    Primary(date)
-                    Secondary(MediaFormat.dateSource(item.dateSource))
-                }
-            }
-
-            // MediaStore reports the file's own pixel size; a photo stored sideways is shown (and sized) upright.
-            val turned = details?.quarterTurn == true
-            val dims = listOfNotNull(
-                if (turned) MediaFormat.resolution(item.height, item.width) else MediaFormat.resolution(item.width, item.height),
-                MediaFormat.megapixels(item.width, item.height).takeIf { !item.isVideo },
-            )
-            val length = item.durationMs.takeIf { item.isVideo && it > 0 }?.let { "Length ${formatDuration(it)}" }
-            if (dims.isNotEmpty() || length != null) {
-                InfoCard(if (item.isVideo) Icons.Outlined.Videocam else Icons.Outlined.Image, "Size") {
-                    if (dims.isNotEmpty()) Primary(dims.joinToString(" · "))
-                    length?.let { Secondary(it) }
-                }
-            }
-
-            val path = item.relativePath.trimEnd('/').ifEmpty { item.bucket }
-            if (path.isNotEmpty()) {
-                InfoCard(Icons.Outlined.Folder, "Folder") {
-                    Primary(item.bucket.ifEmpty { path.substringAfterLast('/') })
-                    Secondary(path)
-                }
-            }
-
-            val d = details
-            AnimatedVisibility(visible = d?.hasCamera == true, enter = fadeIn()) {
-                if (d != null) {
-                    InfoCard(Icons.Outlined.CameraAlt, "Camera") {
-                        d.camera?.let { Primary(it) }
-                        d.lens?.let { Secondary(it) }
-                        d.settingsLine?.let { Secondary(it) }
-                        d.flash?.let { Secondary(it) }
-                    }
-                }
-            }
-            AnimatedVisibility(visible = d?.hasLocation == true, enter = fadeIn()) {
-                val lat = d?.latitude
-                val lon = d?.longitude
-                if (lat != null && lon != null) {
-                    InfoCard(Icons.Outlined.Place, "Location") {
-                        Primary(MediaFormat.coordinates(lat, lon))
-                        Spacer(Modifier.size(8.dp))
-                        FilledTonalButton(onClick = { onOpenMap(lat, lon) }) {
-                            Icon(Icons.Outlined.Map, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Open in maps")
-                        }
-                    }
-                }
-            }
-        }
+    fun close() {
+        releaseVelocity = 0f
+        detent = SheetMath.Detent.CLOSED
     }
-}
 
-/** A read-only label, not a button. */
-@Composable
-private fun Pill(text: String, icon: ImageVector? = null) {
-    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-        Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
-            Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
-        }
+    /** [deltaUp] > 0 grows the sheet. The first drag of a closed sheet opens it (so it composes). */
+    suspend fun dragBy(deltaUp: Float) {
+        dragging = true
+        if (detent == SheetMath.Detent.CLOSED && deltaUp > 0f) detent = SheetMath.Detent.HALF
+        val cap = if (anchors.full > 0f) anchors.full else Float.MAX_VALUE
+        visible.snapTo((visible.value + deltaUp).coerceIn(0f, cap))
     }
-}
 
-@Composable
-private fun InfoCard(icon: ImageVector, label: String, content: @Composable () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp).size(22.dp))
-            Spacer(Modifier.width(16.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                content()
-            }
-        }
+    fun release(velocityUp: Float) {
+        releaseVelocity = velocityUp
+        detent = SheetMath.settle(visible.value, velocityUp, anchors)
+        dragging = false
     }
-}
-
-@Composable
-private fun Primary(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-}
-
-@Composable
-private fun Secondary(text: String) {
-    if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /**
- * Reads EXIF (photos) or the container's location (videos). With ACCESS_MEDIA_LOCATION the original is
- * opened so GPS is not redacted; without it, location is simply missing.
+ * The details sheet (design 5.10): when, what file, which camera, where, which folder. Not modal: the pager stays live
+ * behind it and every row follows the page. Long press a value to copy it.
  */
-private fun loadDetails(context: Context, item: MediaItem): PhotoDetails {
-    val original = originalUri(context, item.uri)
-    // The original can be refused (no permission after all): then the redacted file still has the camera data.
-    return read(context, item, original) ?: read(context, item, item.uri).takeIf { original != item.uri } ?: PhotoDetails()
-}
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun InfoSheet(
+    state: InfoSheetState,
+    item: MediaItem,
+    viewerHeightPx: Float,
+    topChromePx: Float,
+    onSetAs: () -> Unit,
+    onPrint: (() -> Unit)?,
+    onCopyTo: () -> Unit,
+    onShowInFolder: (() -> Unit)?,
+    onMessage: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val motion = LocalMotion.current
+    val clipboard = LocalClipboard.current
+    val locale = LocalConfiguration.current.locales[0]
+    val is24h = DateFormat.is24HourFormat(context)
+    val zone = ZoneId.systemDefault()
+    var reload by remember { mutableIntStateOf(0) }
+    val details by produceState<MediaDetails?>(null, item.id, item.modifiedSec, reload) {
+        value = null
+        value = withContext(Dispatchers.IO) { Exif.read(context, item) }
+    }
+    // Rows that wait for the file to be read fade in when it is (the sheet's height follows on its spring).
+    val detailAlpha = animateFloatAsState(if (details != null) 1f else 0f, motion.effects(), label = "detailsIn")
+    val fadeIn = Modifier.graphicsLayer { alpha = detailAlpha.value }
+    val allowLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) reload++ }
+    val maxHeight = (viewerHeightPx - topChromePx).coerceAtLeast(0f)
 
-private fun read(context: Context, item: MediaItem, uri: Uri): PhotoDetails? = if (item.isVideo) {
-    val retriever = MediaMetadataRetriever()
-    try {
-        retriever.setDataSource(context, uri)
-        val loc = MediaFormat.iso6709(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION))
-        PhotoDetails(latitude = loc?.first, longitude = loc?.second)
-    } catch (_: Exception) {
-        null
-    } finally {
-        try {
-            retriever.release()
-        } catch (_: Exception) {
-            // Already released or never opened.
+    LaunchedEffect(state.detent, state.anchors, state.dragging) {
+        if (!state.dragging) state.visible.animateTo(state.anchors.of(state.detent), motion.spatial(), state.releaseVelocity)
+    }
+
+    fun copy(label: String, value: String) {
+        scope.launch {
+            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, value)))
+            onMessage("Copied")
         }
     }
-} else {
-    runCatching {
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            val exif = ExifInterface(stream)
-            PhotoDetails.fromExif { exif.getAttribute(it) }
+
+    val nested = remember(state) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                // Finger up while the sheet can still grow: grow it before the content scrolls.
+                if (available.y < 0f && state.visible.value < state.anchors.full - 0.5f) {
+                    scope.launch { state.dragBy(-available.y) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                // Content at its top and the finger still going down: the sheet follows.
+                if (available.y > 0f && source == NestedScrollSource.UserInput) {
+                    scope.launch { state.dragBy(-available.y) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (!state.dragging) return Velocity.Zero
+                state.release(-available.y)
+                return available
+            }
         }
-    }.getOrNull()
+    }
+    val drag = rememberDraggableState { delta -> scope.launch { state.dragBy(-delta) } }
+    val amoled = LocalThemeFlags.current.amoled
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = GalleryShape.sheet,
+        border = if (amoled) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(max = with(density) { maxHeight.toDp() })
+            .onSizeChanged { state.anchors = SheetMath.anchors(viewerHeightPx, it.height.toFloat(), maxHeight) }
+            .offset { IntOffset(0, ((state.anchors.full - state.visible.value).coerceAtLeast(0f)).roundToInt()) }
+            .draggable(
+                drag,
+                Orientation.Vertical,
+                onDragStopped = { v -> state.release(-v) },
+            )
+            .semantics { paneTitle = "Details" },
+    ) {
+        Column(
+            Modifier
+                .nestedScroll(nested)
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(bottom = Spacing.l),
+        ) {
+            Handle()
+            val dateLine = ViewerText.longDate(item.takenMs, zone, locale)
+            Column(Modifier.padding(horizontal = Spacing.l - Spacing.xs)) {
+                Text(dateLine ?: "Date unknown", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                ViewerText.timeAndZone(item.takenMs, zone, locale, is24h)?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                ViewerText.dateFallback(item.dateSource)?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Spacing.xs))
+                }
+            }
+            QuickActions(item, onSetAs, onPrint, onCopyTo)
+
+            InfoRow(
+                Icons.AutoMirrored.Outlined.InsertDriveFile,
+                item.name,
+                ViewerText.fileLine(item.width, item.height, item.sizeBytes, item.mime, item.isVideo),
+                onCopy = { copy("File name", item.name) },
+            )
+            if (item.isVideo) {
+                val d = details
+                val line = ViewerText.videoLine(item.durationMs.takeIf { it > 0 }?.let(::formatDuration), d?.frameRate)
+                val codec = ViewerText.codec(d?.codecMime)
+                if (line != null || codec != null) {
+                    InfoRow(Icons.Outlined.Videocam, line ?: codec.orEmpty(), if (line != null) codec else null, onCopy = { copy("Video", listOfNotNull(line, codec).joinToString(", ")) })
+                }
+            } else {
+                val photo = details?.photo
+                when {
+                    photo == null -> Unit
+                    photo.camera != null || ViewerText.cameraLine(photo) != null -> {
+                        val title = photo.camera ?: "Camera"
+                        val sub = listOfNotNull(ViewerText.cameraLine(photo), photo.lens).joinToString("\n").ifEmpty { null }
+                        InfoRow(Icons.Outlined.CameraAlt, title, sub, onCopy = { copy("Camera", listOfNotNull(photo.camera, sub).joinToString(", ")) }, modifier = fadeIn)
+                    }
+                    else -> InfoRow(Icons.Outlined.CameraAlt, "No camera details in this file", null, modifier = fadeIn)
+                }
+            }
+            details?.let { d ->
+                val lat = d.photo.latitude
+                val lon = d.photo.longitude
+                when {
+                    !d.locationReadable -> InfoRow(
+                        Icons.Outlined.LocationOff,
+                        "Location hidden",
+                        "Photos needs permission to read where this was taken",
+                        trailing = { TextButton(onClick = { allowLocation.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow") } },
+                        modifier = fadeIn,
+                    )
+                    lat != null && lon != null -> {
+                        val text = ViewerText.coordinates(lat, lon)
+                        InfoRow(Icons.Outlined.Place, text, null, onCopy = { copy("Location", text) }, modifier = fadeIn)
+                    }
+                    else -> InfoRow(Icons.Outlined.LocationOff, "No location", null, modifier = fadeIn)
+                }
+            }
+            val folder = item.relativePath.trimEnd('/').ifEmpty { item.bucket }
+            if (folder.isNotEmpty()) {
+                InfoRow(
+                    Icons.Outlined.Folder,
+                    item.bucket.ifEmpty { folder.substringAfterLast('/') },
+                    folder,
+                    onClick = onShowInFolder,
+                    onCopy = { copy("Folder", "$folder/${item.name}") },
+                    trailing = onShowInFolder?.let { open -> { TextButton(onClick = open) { Text("Show in folder") } } },
+                )
+            }
+        }
+    }
 }
 
-private fun originalUri(context: Context, uri: Uri): Uri {
-    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
-    if (!granted) return uri
-    return runCatching { MediaStore.setRequireOriginal(uri) }.getOrDefault(uri)
+@Composable
+private fun Handle() {
+    Box(Modifier.fillMaxWidth().padding(top = Spacing.sm + 2.dp, bottom = Spacing.s + 2.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(width = HANDLE_W, height = HANDLE_H)
+                .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(HANDLE_H / 2)),
+        )
+    }
 }
+
+/** Design 5.10 quick actions: a scrolling row of chips. Those that come with the Vault and albums step are disabled. */
+@Composable
+private fun QuickActions(item: MediaItem, onSetAs: () -> Unit, onPrint: (() -> Unit)?, onCopyTo: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = Spacing.l - Spacing.xs, vertical = Spacing.s),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+    ) {
+        QuickChip("Add to album", Icons.Outlined.PhotoAlbum, enabled = false) {}
+        QuickChip("Move to Vault", Icons.Outlined.Lock, enabled = false) {}
+        QuickChip("Copy to", Icons.Outlined.ContentCopy, onClick = onCopyTo)
+        if (!item.isVideo) QuickChip("Set as", Icons.Outlined.Wallpaper, onClick = onSetAs)
+        if (onPrint != null) QuickChip("Print", Icons.Outlined.Print, onClick = onPrint)
+    }
+}
+
+@Composable
+private fun QuickChip(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
+    AssistChip(
+        onClick = onClick,
+        enabled = enabled,
+        label = { Text(label) },
+        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
+        shape = GalleryShape.m,
+    )
+}
+
+/** One row: a 24 dp icon and two lines, read as one node by TalkBack; long press copies (design 5.10). */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun InfoRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String?,
+    onClick: (() -> Unit)? = null,
+    onCopy: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val interactive = onClick != null || onCopy != null
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = Spacing.touchTarget)
+            .then(
+                if (interactive) {
+                    Modifier.combinedClickable(
+                        role = if (onClick != null) Role.Button else null,
+                        onClickLabel = if (onClick != null) "Show in folder" else null,
+                        onLongClickLabel = if (onCopy != null) "Copy" else null,
+                        onClick = { onClick?.invoke() },
+                        onLongClick = onCopy,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .semantics(mergeDescendants = true) {}
+            .padding(horizontal = Spacing.l - Spacing.xs, vertical = Spacing.sm - 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(Spacing.icon))
+        Spacer(Modifier.width(Spacing.sm + 2.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (!subtitle.isNullOrEmpty()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+private val HANDLE_W: Dp = 32.dp
+private val HANDLE_H: Dp = 4.dp

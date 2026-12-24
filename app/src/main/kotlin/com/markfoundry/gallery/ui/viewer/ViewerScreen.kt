@@ -1,51 +1,75 @@
 package com.markfoundry.gallery.ui.viewer
 
+import android.content.Context
 import android.text.format.DateFormat
-import androidx.activity.BackEventCompat
+import android.view.accessibility.AccessibilityManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.RotateLeft
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.RestoreFromTrash
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,9 +78,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -64,8 +92,10 @@ import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -75,18 +105,40 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
-import com.markfoundry.gallery.domain.MediaFormat
+import com.markfoundry.gallery.data.MediaManage
+import com.markfoundry.gallery.data.MotionPhotoReader
+import com.markfoundry.gallery.data.ViewerSession
+import com.markfoundry.gallery.domain.Album
+import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.ViewerPaging
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.components.BarToolbar
+import com.markfoundry.gallery.ui.components.LocalBarHost
+import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
+import com.markfoundry.gallery.ui.components.LocalSharedMediaTarget
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ViewerToolbar
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.Spacing
 import java.time.ZoneId
-import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.max
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Full-screen viewer over the list in `vm.viewer`. The session is a snapshot taken when the viewer
- * opened, so every item is looked up again in the live library (or trash) by id: favourites and
- * deletes made here or elsewhere show at once, and pages that disappear are skipped.
+ * Full-screen viewer over the list in `vm.viewer` (design 5.7 to 5.10). The session is a snapshot taken when the viewer
+ * opened, so every item is looked up again in the live library (or trash) by id: favourites and deletes made here or
+ * elsewhere show at once, and pages that disappear are skipped.
+ *
+ * The viewer never navigates itself (design 10.2): [onEdit] opens the editor with the item and [onShowInFolder] the
+ * item's folder (an album key, `Albums.keyOf`). Without [onEdit] the system editor is offered; without
+ * [onShowInFolder] the folder row only shows the path.
  */
 @Composable
 fun ViewerScreen(
@@ -95,13 +147,19 @@ fun ViewerScreen(
     @Suppress("UNUSED_PARAMETER") onSettings: ((AppSettings) -> AppSettings) -> Unit,
     actions: MediaActions,
     onClose: () -> Unit,
+    onEdit: ((MediaItem) -> Unit)? = null,
+    onShowInFolder: ((String) -> Unit)? = null,
 ) {
     val session by vm.viewer.collectAsStateWithLifecycle()
     val live by vm.items.collectAsStateWithLifecycle()
     val trashed by vm.trashed.collectAsStateWithLifecycle()
     val liveById = remember(live) { live.orEmpty().associateBy { it.id } }
     val trashById = remember(trashed) { trashed.associateBy { it.id } }
-    val s = session ?: return
+    // The shell clears the session before it pops the route: keep drawing the last one while the route animates out,
+    // so the photo has something to fly back from.
+    val latch = remember { Holder<ViewerSession?>(null) }
+    session?.let { latch.value = it }
+    val s = session ?: latch.value ?: return
     val items = remember(s, liveById, trashById) {
         s.items.mapNotNull { if (it.expiresSec > 0) trashById[it.id] else liveById[it.id] }
     }
@@ -110,7 +168,7 @@ fun ViewerScreen(
 
     // Restored or deleted the last item of a trash session: nothing left to show.
     LaunchedEffect(items.isEmpty()) {
-        if (items.isEmpty()) {
+        if (items.isEmpty() && session != null) {
             delay(250)
             close()
         }
@@ -120,7 +178,7 @@ fun ViewerScreen(
         return
     }
 
-    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, items, liveById, settings, colors, actions, onClose)
+    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, items, liveById, settings, colors, actions, onClose, onEdit, onShowInFolder)
 }
 
 /** What the user did that only shows its result after the library reloads (or a system dialog is confirmed). */
@@ -130,7 +188,11 @@ private class Pending(val item: MediaItem, val sessionIndex: Int, val change: Ch
 
 private class Holder<T>(var value: T)
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+/** Which of the two vertical gestures a drag on the photo became. */
+private enum class DragMode { DISMISS, SHEET }
+
+private enum class FolderAction { COPY, MOVE }
+
 @Composable
 private fun ViewerContent(
     vm: LibraryViewModel,
@@ -142,18 +204,24 @@ private fun ViewerContent(
     colors: ViewerColors,
     actions: MediaActions,
     onClose: () -> Unit,
+    onEdit: ((MediaItem) -> Unit)?,
+    onShowInFolder: ((String) -> Unit)?,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
+    val haptics = LocalHaptics.current
+    val motion = LocalMotion.current
+    val density = LocalDensity.current
     val snackbars = remember { SnackbarHostState() }
     val locale = LocalConfiguration.current.locales[0]
     val is24h = DateFormat.is24HourFormat(context)
-    fun buzz(type: HapticFeedbackType) {
-        if (settings.haptics) haptic.performHapticFeedback(type)
-    }
+    val zone = ZoneId.systemDefault()
+    val tileCorner = LocalLookTokens.current.tileCorner
+    val touchExploration = rememberTouchExploration(context)
+    val writes = rememberViewerWrites()
+    val albums by vm.albums.collectAsStateWithLifecycle()
     fun say(message: String) {
-        scope.launch { snackbars.showSnackbar(message) }
+        scope.launch { snackbars.showSnackbar(message, duration = SnackbarDuration.Short) }
     }
 
     val startPage = remember { items.indexOfFirst { it.id == startId }.coerceAtLeast(0) }
@@ -163,31 +231,101 @@ private fun ViewerContent(
     val ids = remember(items) { items.map { it.id } }
     val seenIds = remember { Holder(ids) }
     val jumpTo = remember { Holder<Long?>(null) }
+    val arriving = remember { Animatable(0f) }
     SideEffect {
         if (seenIds.value != ids) {
+            val wasShown = seenIds.value.getOrNull(pager.currentPage)
             val target = jumpTo.value?.let { ids.indexOf(it) }?.takeIf { it >= 0 }
                 ?: ViewerPaging.reconcile(seenIds.value, pager.currentPage, ids)
             seenIds.value = ids
             jumpTo.value = null
             if (target >= 0) pager.requestScrollToPage(target)
+            // The shown photo went (trashed here or elsewhere): the next one slides in (design 5.7).
+            if (wasShown != null && wasShown !in ids && !motion.reduced) scope.launch {
+                arriving.snapTo(1f)
+                arriving.animateTo(0f, motion.spatial())
+            }
         }
     }
 
     val page = pager.currentPage.coerceIn(0, items.lastIndex)
     val current = items[page]
+    val currentItems by rememberUpdatedState(items)
+
+    // The shared element: the photo on screen is the one that flies back to its tile.
+    val target = LocalSharedMediaTarget.current
+    LaunchedEffect(pager.settledPage, ids) { items.getOrNull(pager.settledPage)?.let { target.id = it.id } }
 
     var chrome by rememberSaveable { mutableStateOf(true) }
-    var info by rememberSaveable { mutableStateOf(false) }
+    val sheet = remember { InfoSheetState() }
     var confirmDelete by remember { mutableStateOf<MediaItem?>(null) }
-    val toggleChrome = { if (settings.tapToHideUi) chrome = !chrome }
+    var folderPick by remember { mutableStateOf<Pair<FolderAction, MediaItem>?>(null) }
+    val autoHide = settings.tapToHideUi && !touchExploration
+    val toggleChrome = { if (autoHide) chrome = !chrome }
 
-    SystemBarsEffect(visible = chrome || !settings.tapToHideUi, lightIcons = colors.lightIcons)
+    // Each page's zoom, so back can reset it and the chrome can hide while zoomed (design 4.4, 5.7).
+    val zooms = remember { mutableStateMapOf<Long, ZoomState>() }
+    val zoomed by remember { derivedStateOf { zooms[currentItems.getOrNull(pager.currentPage)?.id]?.zoomed == true } }
+    LaunchedEffect(zoomed) { if (zoomed && autoHide) chrome = false }
+    // The sheet sits under the top bar (5.10): opening it brings the bar back.
+    LaunchedEffect(sheet.isOpen) { if (sheet.isOpen) chrome = true }
+
+    // The viewer route is leaving (back, or the pop after a swipe down).
+    val exiting = LocalNavAnimatedVisibilityScope.current?.transition?.targetState == EnterExitState.PostExit
+    val leaving = remember { Animatable(0f) }
+
+    // Swipe down to close (7.2): the finger offset, and whether it is down or the close is under way.
+    val dragOffset = remember { mutableStateOf(Offset.Zero) }
+    var dismissing by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf(false) }
+    val springBack = remember { Holder<Job?>(null) }
+    val height = remember { mutableFloatStateOf(1f) }
+    val topChrome = remember { mutableFloatStateOf(0f) }
+    val bridge = rememberDismissBridge()
+    val previewing by remember { derivedStateOf { bridge.systemProgress > 0f && !sheet.isOpen && !zoomed } }
+    val pose = remember {
+        val drag = derivedStateOf {
+            when {
+                // Also while a cancelled drag springs back.
+                dismissing || closing || dragOffset.value != Offset.Zero -> dragOffset.value
+                bridge.systemProgress > 0f && !sheet.isOpen && !zoomed -> Offset(0f, DismissMath.backPreviewDy(bridge.systemProgress, height.floatValue))
+                else -> Offset.Zero
+            }
+        }
+        PagePose(
+            drag = drag,
+            height = height,
+            sheet = object : State<Float> { override val value: Float get() = sheet.visible.value },
+            sheetHalf = object : State<Float> { override val value: Float get() = sheet.anchors.half },
+            topChrome = topChrome,
+        )
+    }
+    val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val topChromePx = with(density) { (statusTop + VIEWER_TOP_BAR_HEIGHT).toPx() }
+    SideEffect { topChrome.floatValue = topChromePx }
+    val chromeFadePx = with(density) { DismissMath.CHROME_FADE_DP.dp.toPx() }
+    val chromeAlpha = { DismissMath.chromeAlpha(pose.drag.value.y, chromeFadePx) }
+
+    val chromeShown = (chrome || !autoHide) && !exiting
+    // The status bar comes back as the viewer leaves, so the screen underneath never jumps when it reappears.
+    SystemBarsEffect(visible = chromeShown || sheet.isOpen || exiting, lightIcons = colors.lightIcons && !exiting)
     KeepScreenOnEffect(settings.keepScreenOnInViewer)
 
-    // One player for the whole viewer, playing the settled page only.
+    // One player for the whole viewer, playing the settled page only (and Motion Photo clips).
     val video = rememberViewerVideo(settings.videoMute, settings.videoLoop)
+    val motionPhotos = rememberMotionPhotos(video)
     val settled = items.getOrNull(pager.settledPage)
-    LaunchedEffect(settled?.id) { video.bind(settled?.takeIf { it.isVideo }, settings.videoAutoplay) }
+    LaunchedEffect(settled?.id) {
+        motionPhotos.stop()
+        video.bind(settled?.takeIf { it.isVideo }, settings.videoAutoplay)
+        if (settled != null && !settled.isVideo) {
+            motionPhotos.probe(settled)
+            // Plays once per visit, never loops (5.9).
+            if (settings.motionPhotoAutoplay && motionPhotos.isMotion(settled.id)) motionPhotos.play(settled, hold = false)
+        }
+    }
+    LaunchedEffect(current.id) { if (!current.isVideo) motionPhotos.probe(current) }
+    // Swiping to the next item stops the sound at once (5.8).
     LaunchedEffect(pager.currentPage) { if (pager.currentPage != pager.settledPage) video.pause() }
     LifecycleResumeEffect(video) { onPauseOrDispose { video.pause() } }
 
@@ -198,16 +336,20 @@ private fun ViewerContent(
         val p = pending ?: return@LaunchedEffect
         if (items.none { it.id == p.item.id }) {
             pending = null
+            leaving.snapTo(0f)
             when (p.change) {
                 Change.TRASHED -> scope.launch {
-                    val r = snackbars.showSnackbar("Moved to Trash", actionLabel = "Undo", duration = SnackbarDuration.Long)
+                    // 6 s with an action (design 5.46).
+                    val r = withTimeoutOrNull(SNACK_WITH_ACTION_MS) {
+                        snackbars.showSnackbar("Moved to Trash", actionLabel = "Undo", duration = SnackbarDuration.Indefinite)
+                    }
                     if (r == SnackbarResult.ActionPerformed) {
                         undone = p
                         actions.restore(listOf(p.item))
                     }
                 }
                 Change.RESTORED -> say("Restored")
-                Change.DELETED -> say("Deleted forever")
+                Change.DELETED -> say("Deleted permanently")
             }
         }
     }
@@ -221,234 +363,475 @@ private fun ViewerContent(
         jumpTo.value = back.id
         vm.openViewer(list, list.indexOfFirst { it.id == back.id })
     }
+    // A released swipe hands the close to the navigation host; if it did not take it, close the plain way.
+    val isExiting by rememberUpdatedState(exiting)
+    LaunchedEffect(closing) {
+        if (!closing) return@LaunchedEffect
+        delay(CLOSE_FALLBACK_MS)
+        if (!isExiting) onClose()
+    }
     fun sessionIndexOf(item: MediaItem) = (vm.viewer.value?.items ?: sessionItems).indexOfFirst { it.id == item.id }.coerceAtLeast(0)
 
-    // Swipe down to close, up for info. [drag] follows the finger.
-    var drag by remember { mutableStateOf(Offset.Zero) }
-    var dragging by remember { mutableStateOf(false) }
-    var height by remember { mutableFloatStateOf(1f) }
-    val dismiss = (drag.y / (height * 0.4f)).coerceIn(0f, 1f)
-    var back by remember { mutableFloatStateOf(0f) }
-    var backEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
-
-    PredictiveBackHandler(enabled = !info && confirmDelete == null) { events ->
-        try {
-            events.collect {
-                back = it.progress
-                backEdge = it.swipeEdge
-            }
-            onClose()
-        } catch (e: CancellationException) {
-            scope.launch { animate(back, 0f, animationSpec = tween(200)) { v, _ -> back = v } }
-            throw e
+    fun trash(item: MediaItem) {
+        pending = Pending(item, sessionIndexOf(item), Change.TRASHED)
+        // With media management the photo goes at once: it shrinks to 0.9 and fades as it leaves (5.7). Otherwise the
+        // system dialog is the confirmation and the next photo slides in after it.
+        if (motion.reduced || !MediaManage.isGranted(context)) {
+            actions.trash(listOf(item))
+            return
+        }
+        scope.launch {
+            leaving.animateTo(1f, motion.effects())
+            actions.trash(listOf(item))
+            // Refused after all (a file another app owns): the photo comes back.
+            delay(TRASH_SETTLE_MS)
+            if (currentItems.any { it.id == item.id }) leaving.animateTo(0f, motion.spatial())
         }
     }
+
+    fun report(result: WriteResult, done: String, verb: String) {
+        when (result) {
+            WriteResult.DONE, WriteResult.COPIED -> {
+                haptics.perform(HapticFeedbackType.Confirm)
+                say(done)
+                vm.refresh()
+            }
+            WriteResult.CANCELLED -> Unit
+            WriteResult.FAILED -> {
+                haptics.perform(HapticFeedbackType.Reject)
+                say("Could not $verb. The file could not be changed.")
+            }
+        }
+    }
+
+    fun rotate(item: MediaItem, degrees: Int) {
+        scope.launch {
+            val r = writes.rotate(item, degrees)
+            if (r == WriteResult.DONE) forgetCachedImages(context, item)
+            report(r, if (r == WriteResult.COPIED) "Saved a rotated copy" else "Rotated", "rotate")
+        }
+    }
+
+    // Back undoes the most recent thing first (4.4): the sheet, then the zoom. Closing is left to the navigation host,
+    // which shows the screen underneath during a predictive back swipe.
+    BackHandler(enabled = sheet.isOpen) { sheet.close() }
+    BackHandler(enabled = !sheet.isOpen && zoomed) { zooms[current.id]?.reset() }
+
+    val doubleTap = ZoomLimits.doubleTapScale(settings.doubleTapZoomPercent)
+    val swipeDown by rememberUpdatedState(settings.swipeDownToClose)
+    val swipeUp by rememberUpdatedState(settings.viewerInfoOnSwipeUp)
+    val dismissPx = with(density) { DismissMath.DISMISS_DP.dp.toPx() }
+    val flingPx = with(density) { DismissMath.FLING_DP_PER_S.dp.toPx() }
 
     Box(
         Modifier
             .fillMaxSize()
-            .onSizeChanged { height = it.height.toFloat().coerceAtLeast(1f) }
-            .graphicsLayer {
-                // Predictive back: the viewer shrinks towards the edge the swipe came from.
-                val sc = 1f - 0.1f * back
-                scaleX = sc
-                scaleY = sc
-                translationX = (if (backEdge == BackEventCompat.EDGE_LEFT) 1f else -1f) * back * 24.dp.toPx()
-                shape = RoundedCornerShape((28 * back).dp)
-                clip = back > 0f
-            }
-            .background(colors.background.copy(alpha = colors.background.alpha * (1f - dismiss))),
+            .onSizeChanged { height.floatValue = it.height.toFloat().coerceAtLeast(1f) }
+            .drawBehind {
+                val a = DismissMath.backgroundAlpha(pose.drag.value.y, height.floatValue)
+                drawRect(colors.background.copy(alpha = colors.background.alpha * a))
+            },
     ) {
         HorizontalPager(
             state = pager,
             key = { items[it].id },
             beyondViewportPageCount = 1,
-            pageSpacing = 16.dp,
+            pageSpacing = Spacing.m,
             modifier = Modifier
                 .fillMaxSize()
-                .verticalDismiss(
-                    downEnabled = settings.swipeDownToClose,
-                    onStart = { dragging = true },
-                    onDrag = { drag += it },
-                    onEnd = { velocity ->
-                        dragging = false
-                        val y = drag.y
-                        val flingPx = 1200f
-                        when {
-                            y > 0 && (y > height * 0.15f || velocity > flingPx) -> {
-                                buzz(HapticFeedbackType.GestureEnd)
-                                scope.launch {
-                                    animate(Offset.VectorConverter, drag, Offset(drag.x, height * 0.6f), animationSpec = tween(140)) { v, _ -> drag = v }
-                                    onClose()
+                .pointerInput(Unit) {
+                    verticalGestures(
+                        zoomed = { zoomed },
+                        sheetOpen = { sheet.isOpen },
+                        downEnabled = { swipeDown },
+                        upEnabled = { swipeUp },
+                        onDismissStart = { at ->
+                            springBack.value?.cancel()
+                            dismissing = true
+                            dragOffset.value = Offset.Zero
+                            // The tile stays out of the match while the finger holds the photo (see DismissBridge).
+                            target.id = null
+                            bridge.start(at.x, at.y)
+                        },
+                        onDismissDrag = { delta, crossed ->
+                            val next = dragOffset.value + delta
+                            // Dragging up past the start does nothing: that is the info sheet's gesture (7.2).
+                            dragOffset.value = Offset(next.x, max(0f, next.y))
+                            if (crossed(dragOffset.value.y)) haptics.perform(HapticFeedbackType.GestureThresholdActivate)
+                        },
+                        dismissPx = dismissPx,
+                        onDismissEnd = { velocityY ->
+                            dismissing = false
+                            if (DismissMath.shouldDismiss(dragOffset.value.y, velocityY, dismissPx, flingPx)) {
+                                closing = true
+                                target.id = currentItems.getOrNull(pager.settledPage)?.id
+                                bridge.close(onClose)
+                            } else {
+                                bridge.cancel()
+                                target.id = currentItems.getOrNull(pager.settledPage)?.id
+                                springBack.value = scope.launch {
+                                    animate(Offset.VectorConverter, dragOffset.value, Offset.Zero, animationSpec = motion.spatial(Offset.VisibilityThreshold)) { v, _ -> dragOffset.value = v }
                                 }
                             }
-                            else -> {
-                                if (y < 0 && (-y > height * 0.08f || velocity < -flingPx)) info = true
-                                scope.launch {
-                                    animate(Offset.VectorConverter, drag, Offset.Zero, animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f)) { v, _ -> drag = v }
-                                }
-                            }
-                        }
-                    },
-                )
-                .graphicsLayer {
-                    val up = drag.y < 0
-                    translationX = if (up) 0f else drag.x
-                    translationY = if (up) drag.y * 0.35f else drag.y
-                    val sc = 1f - 0.2f * dismiss
-                    scaleX = sc
-                    scaleY = sc
+                        },
+                        onSheetDrag = { dyUp -> scope.launch { sheet.dragBy(dyUp) } },
+                        onSheetEnd = { velocityUp -> sheet.release(velocityUp) },
+                    )
                 },
         ) { index ->
             val item = items[index]
+            val isCurrent = index == pager.currentPage
+            val pageModifier = Modifier.graphicsLayer {
+                if (index == page) {
+                    val l = leaving.value
+                    val a = arriving.value
+                    scaleX = 1f - 0.1f * l
+                    scaleY = 1f - 0.1f * l
+                    alpha = (1f - l) * (1f - 0.6f * a)
+                    translationX = a * size.width * 0.25f
+                }
+            }
+            val description = ViewerText.imageDescription(item.isVideo, item.takenMs, item.dateSource, zone, locale, is24h)
             if (item.isVideo) {
-                VideoPage(item, video, controlsVisible = chrome && !dragging, onTap = toggleChrome)
+                VideoPage(
+                    item = item,
+                    video = video,
+                    alwaysShowControls = touchExploration,
+                    description = description,
+                    pose = pose,
+                    dismissing = index == page,
+                    tileCorner = tileCorner,
+                    shared = index == pager.settledPage,
+                    onTap = toggleChrome,
+                    onOpenWith = { if (!ViewerIntents.openWith(context, item)) say("No app on this phone can open this") },
+                    modifier = pageModifier,
+                )
             } else {
+                val zoom = rememberZoomState()
+                DisposableEffect(item.id, zoom) {
+                    zooms[item.id] = zoom
+                    onDispose { if (zooms[item.id] === zoom) zooms.remove(item.id) }
+                }
                 ZoomableImage(
                     item = item,
-                    state = rememberZoomState(),
-                    isCurrent = index == pager.currentPage,
-                    doubleTapScale = settings.doubleTapZoomPercent / 100f,
+                    state = zoom,
+                    isCurrent = isCurrent,
+                    doubleTapScale = doubleTap,
+                    description = if (motionPhotos.isMotion(item.id)) "$description. Motion Photo" else description,
+                    pose = pose,
+                    dismissing = index == page,
+                    tileCorner = tileCorner,
+                    shared = index == pager.settledPage,
                     onTap = toggleChrome,
+                    onPrevious = { scope.launch { pager.animateScrollToPage((page - 1).coerceAtLeast(0)) } },
+                    onNext = { scope.launch { pager.animateScrollToPage((page + 1).coerceAtMost(items.lastIndex)) } },
+                    onClose = onClose,
+                    onRemoveMissing = { actions.deletePermanently(listOf(item)) },
+                    onHold = if (motionPhotos.isMotion(item.id)) {
+                        {
+                            scope.launch {
+                                if (motionPhotos.play(item, hold = true)) haptics.perform(HapticFeedbackType.SegmentTick)
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    onHoldEnd = { if (motionPhotos.held && motionPhotos.playingId == item.id) motionPhotos.stop() },
+                    modifier = pageModifier,
+                    overlay = { MotionOverlay(item, motionPhotos, video) },
                 )
             }
         }
 
-        val chromeShown = (chrome || !settings.tapToHideUi) && !dragging && back == 0f
+        // Top chrome on its scrim (5.7): fades and eases down a little with taps, and fades with the dismiss drag
+        // (gone after 48 dp). Reduced motion keeps the fade only (the slide snaps).
         AnimatedVisibility(
             visible = chromeShown,
-            enter = fadeIn(tween(200)) + slideInVertically(tween(200)) { -it / 4 },
-            exit = fadeOut(tween(200)) + slideOutVertically(tween(200)) { -it / 4 },
-            modifier = Modifier.align(Alignment.TopCenter),
+            enter = fadeIn(motion.effects()) + slideInVertically(motion.spatial(IntOffset.VisibilityThreshold)) { -it / CHROME_SLIDE_PARTS },
+            exit = fadeOut(motion.effects()) + slideOutVertically(motion.spatialFast(IntOffset.VisibilityThreshold)) { -it / CHROME_SLIDE_PARTS },
+            modifier = Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = chromeAlpha() },
         ) {
-            ViewerTopBar(
-                title = MediaFormat.title(current.takenMs, current.dateSource, ZoneId.systemDefault(), locale, is24h),
-                subtitle = current.bucket.ifEmpty { current.relativePath.trimEnd('/').substringAfterLast('/') },
-                colors = colors,
-                isImage = !current.isVideo,
-                onBack = onClose,
-                onInfo = { info = true },
-                onShare = { actions.share(listOf(current), settings.stripLocationOnShare) },
-                onOpenWith = { if (!ViewerIntents.openWith(context, current)) say("No app can open this") },
-                onSetAs = { if (!ViewerIntents.setAs(context, current)) say("No app can use this as a wallpaper") },
-            )
-        }
-
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-            SnackbarHost(snackbars, Modifier.padding(horizontal = 8.dp))
-            AnimatedVisibility(
-                visible = chromeShown,
-                enter = fadeIn(tween(200)) + slideInVertically(tween(200)) { it / 4 },
-                exit = fadeOut(tween(200)) + slideOutVertically(tween(200)) { it / 4 },
-            ) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .scrim(colors, top = false)
-                        .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
-                        .padding(top = 24.dp),
-                ) {
-                    if (current.isVideo && video.loadedId == current.id) VideoControls(video, colors.content)
-                    if (items.size > 1) {
-                        Filmstrip(items, page, colors) { i -> scope.launch { pager.scrollToPage(i) } }
-                    }
-                    if (current.expiresSec > 0) {
-                        TrashBar(
-                            expiresSec = current.expiresSec,
-                            colors = colors,
-                            onRestore = {
-                                pending = Pending(current, sessionIndexOf(current), Change.RESTORED)
-                                actions.restore(listOf(current))
-                            },
-                            onDeleteForever = {
-                                if (settings.confirmPermanentDelete) {
-                                    confirmDelete = current
-                                } else {
-                                    pending = Pending(current, sessionIndexOf(current), Change.DELETED)
-                                    actions.deletePermanently(listOf(current))
+            Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().height(TOP_SCRIM_HEIGHT).background(topScrim(colors)))
+                Column {
+                    val trashItem = current.expiresSec > 0
+                    ViewerTopBar(
+                        title = ViewerText.titleDate(current.takenMs, current.dateSource, zone, locale, System.currentTimeMillis()),
+                        subtitle = ViewerText.titleTime(current.takenMs, current.dateSource, zone, locale, is24h),
+                        page = page,
+                        itemId = current.id,
+                        colors = colors,
+                        favorite = if (trashItem) null else current.favorite,
+                        menu = moreMenu(
+                            item = current,
+                            motionClip = motionPhotos.clipOf(current.id),
+                            onFolder = { action -> folderPick = action to current },
+                            onSetAs = { if (!ViewerIntents.setAs(context, current)) say("No app on this phone can use this") },
+                            onOpenWith = { if (!ViewerIntents.openWith(context, current)) say("No app on this phone can open this") },
+                            onPrint = { if (!ViewerPrint.print(context, current)) say("Could not print. Printing is not available on this phone.") },
+                            onRotate = { degrees -> rotate(current, degrees) },
+                            onSaveClip = { clip ->
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) { MotionFiles.saveClip(context, current, clip) }
+                                    report(if (ok) WriteResult.DONE else WriteResult.FAILED, "Saved the video as a copy", "save the video")
                                 }
                             },
-                        )
-                    } else {
-                        ViewerActionBar(
-                            colors = colors,
-                            // From the live library, so a cancelled system dialog never leaves a wrong heart.
-                            favorite = current.favorite,
-                            onShare = { actions.share(listOf(current), settings.stripLocationOnShare) },
-                            onFavorite = {
-                                val target = !current.favorite
-                                buzz(if (target) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
-                                actions.setFavorite(listOf(current), target)
+                            onSaveStill = { clip ->
+                                scope.launch {
+                                    val ok = withContext(Dispatchers.IO) { MotionFiles.saveStill(context, current, clip) }
+                                    report(if (ok) WriteResult.DONE else WriteResult.FAILED, "Saved the still as a copy", "save the still")
+                                }
                             },
-                            onEdit = { if (!ViewerIntents.edit(context, current)) say("No app on this phone can edit this") },
-                            onDelete = {
-                                buzz(HapticFeedbackType.Confirm)
-                                pending = Pending(current, sessionIndexOf(current), Change.TRASHED)
-                                actions.trash(listOf(current))
-                            },
-                            onInfo = { info = true },
-                        )
+                        ),
+                        onBack = onClose,
+                        onFavorite = { actions.setFavorite(listOf(current), !current.favorite) },
+                    )
+                    ChipRow {
+                        // The chip pops in once the file is known to be a Motion Photo (the probe is async).
+                        AnimatedVisibility(
+                            visible = motionPhotos.isMotion(current.id),
+                            enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = CHIP_POP_SCALE),
+                            exit = fadeOut(motion.effectsFast()),
+                        ) {
+                            val playing = motionPhotos.playingId == current.id
+                            val progress = if (playing && video.durationMs > 0) video.positionMs.toFloat() / video.durationMs else 0f
+                            MotionChip(playing, progress, onPlay = {
+                                if (playing) motionPhotos.stop() else scope.launch { motionPhotos.play(current, hold = false) }
+                            })
+                        }
+                        if (trashItem) DaysLeftPill(current.expiresSec)
                     }
                 }
             }
         }
-    }
 
-    if (info) {
-        InfoSheet(
-            item = current,
-            onDismiss = { info = false },
-            onOpenMap = { lat, lon -> if (!ViewerIntents.maps(context, lat, lon)) say("No maps app found") },
+        // Bottom: scrim, then the video's seek and control rows above the toolbar (5.8).
+        AnimatedVisibility(
+            visible = chromeShown && !sheet.isOpen,
+            enter = fadeIn(motion.effects()),
+            exit = fadeOut(motion.effects()),
+            modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = chromeAlpha() },
+        ) {
+            val inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = BOTTOM_SCRIM_HEIGHT + inset)
+                    .background(bottomScrim(colors)),
+                verticalArrangement = Arrangement.Bottom,
+            ) {
+                AnimatedVisibility(
+                    visible = current.isVideo && video.loadedId == current.id && !video.failed,
+                    enter = fadeIn(motion.effects()) + expandVertically(motion.spatial(IntSize.VisibilityThreshold), Alignment.Top),
+                    exit = fadeOut(motion.effectsFast()) + shrinkVertically(motion.spatialFast(IntSize.VisibilityThreshold), Alignment.Top),
+                ) { VideoControls(video, colors) }
+                // Room for the toolbar in the shell's bottom slot.
+                Spacer(Modifier.height(inset + Spacing.barHeight + Spacing.barBottom + Spacing.xs))
+            }
+        }
+
+        if (sheet.isOpen) {
+            InfoSheet(
+                state = sheet,
+                item = current,
+                viewerHeightPx = height.floatValue,
+                topChromePx = topChromePx,
+                onSetAs = { if (!ViewerIntents.setAs(context, current)) say("No app on this phone can use this") },
+                onPrint = if (current.isVideo) null else ({ if (!ViewerPrint.print(context, current)) say("Could not print. Printing is not available on this phone.") }),
+                onCopyTo = { folderPick = FolderAction.COPY to current },
+                onShowInFolder = onShowInFolder?.let { open -> { open(Albums.keyOf(current)) } },
+                onMessage = ::say,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+
+        val barHost = LocalBarHost.current
+        val toolbarUp = chromeShown && !sheet.isOpen && !dismissing && !closing && !previewing
+        SnackbarHost(
+            snackbars,
+            Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = Spacing.s)
+                // The bar's clearance is 0 until the shell has measured it (first frame, after a theme change): never negative.
+                .padding(bottom = if (toolbarUp) (barHost.clearance + Spacing.sm - Spacing.m).coerceAtLeast(0.dp) else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + Spacing.sm),
         )
     }
 
+    // The bottom actions live in the shell's one bottom slot (design 6.2): the viewer toolbar, or Restore and Delete
+    // permanently for an item in the trash.
+    val toolbarVisible = chromeShown && !sheet.isOpen && !dismissing && !closing && !previewing
+    BarToolbar(VIEWER_TOOLBAR_KEY, visible = toolbarVisible) {
+        val item = current
+        val toolbarActions = if (item.expiresSec > 0) {
+            listOf(
+                ToolbarAction("Restore", Icons.Outlined.RestoreFromTrash, {
+                    pending = Pending(item, sessionIndexOf(item), Change.RESTORED)
+                    actions.restore(listOf(item))
+                }),
+                ToolbarAction("Delete permanently", Icons.Outlined.DeleteForever, {
+                    if (settings.confirmPermanentDelete) {
+                        confirmDelete = item
+                    } else {
+                        pending = Pending(item, sessionIndexOf(item), Change.DELETED)
+                        actions.deletePermanently(listOf(item))
+                    }
+                }, destructive = true),
+            )
+        } else {
+            listOf(
+                ToolbarAction("Share", Icons.Outlined.Share, { actions.share(listOf(item), settings.stripLocationOnShare) }),
+                ToolbarAction("Edit", Icons.Outlined.Tune, {
+                    if (onEdit != null) onEdit(item) else if (!ViewerIntents.edit(context, item)) say("No app on this phone can edit this")
+                }),
+                ToolbarAction("Details", Icons.Outlined.Info, { if (sheet.isOpen) sheet.close() else sheet.open() }),
+                // Vault moves come with the Vault screens (a later step): shown, named, not yet active.
+                ToolbarAction("Move to Vault", Icons.Outlined.Lock, {}, enabled = false),
+                ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, { trash(item) }),
+            )
+        }
+        ViewerToolbar(toolbarActions, onBlack = colors.toolbarOnBlack)
+    }
+
     confirmDelete?.let { item ->
-        AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            title = { Text("Delete forever?") },
-            text = { Text("${if (item.isVideo) "This video" else "This photo"} will be removed from your device. This can't be undone.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = null
-                    buzz(HapticFeedbackType.Confirm)
-                    pending = Pending(item, sessionIndexOf(item), Change.DELETED)
-                    actions.deletePermanently(listOf(item))
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        DeletePermanentlyDialog(
+            isVideo = item.isVideo,
+            onConfirm = {
+                confirmDelete = null
+                haptics.perform(HapticFeedbackType.Confirm)
+                pending = Pending(item, sessionIndexOf(item), Change.DELETED)
+                actions.deletePermanently(listOf(item))
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
+            onDismiss = { confirmDelete = null },
+        )
+    }
+
+    folderPick?.let { (action, item) ->
+        FolderPickerSheet(
+            title = if (action == FolderAction.COPY) "Copy to folder" else "Move to folder",
+            albums = albums,
+            currentKey = Albums.keyOf(item),
+            onPick = { album: Album ->
+                folderPick = null
+                scope.launch {
+                    val r = if (action == FolderAction.COPY) writes.copyTo(item, album.path) else writes.moveTo(item, album.path)
+                    if (action == FolderAction.COPY) report(r, "Copied to ${album.name}", "copy") else report(r, "Moved to ${album.name}", "move")
+                }
+            },
+            onDismiss = { folderPick = null },
         )
     }
 }
 
+/** The More menu of design 5.7; Motion Photos add "Save video as a copy" and "Save still as a copy" (5.9). */
+private fun moreMenu(
+    item: MediaItem,
+    motionClip: MotionPhotoReader.Embedded?,
+    onFolder: (FolderAction) -> Unit,
+    onSetAs: () -> Unit,
+    onOpenWith: () -> Unit,
+    onPrint: () -> Unit,
+    onRotate: (Int) -> Unit,
+    onSaveClip: (MotionPhotoReader.Embedded) -> Unit,
+    onSaveStill: (MotionPhotoReader.Embedded) -> Unit,
+): List<MenuEntry> {
+    if (item.expiresSec > 0) return listOf(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith))
+    return buildList {
+        // Albums of your own come with a later step: shown, named, not yet active.
+        add(MenuEntry("Add to album", Icons.Outlined.PhotoAlbum, enabled = false) {})
+        add(MenuEntry("Move to folder...", Icons.Outlined.DriveFileMove) { onFolder(FolderAction.MOVE) })
+        add(MenuEntry("Copy to folder...", Icons.Outlined.ContentCopy) { onFolder(FolderAction.COPY) })
+        if (!item.isVideo) add(MenuEntry("Set as...", Icons.Outlined.Wallpaper, onClick = onSetAs))
+        add(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith))
+        if (!item.isVideo) {
+            add(MenuEntry("Print", Icons.Outlined.Print, onClick = onPrint))
+            add(MenuEntry("Rotate left", Icons.AutoMirrored.Outlined.RotateLeft) { onRotate(-90) })
+            add(MenuEntry("Rotate right", Icons.AutoMirrored.Outlined.RotateRight) { onRotate(90) })
+        }
+        if (motionClip != null) {
+            add(MenuEntry("Save video as a copy", Icons.Outlined.Movie) { onSaveClip(motionClip) })
+            add(MenuEntry("Save still as a copy", Icons.Outlined.Image) { onSaveStill(motionClip) })
+        }
+    }
+}
+
+/** "{n} days left" for an item opened from the Trash (5.7); 1 to 3 days use the error container (2.9). */
+@Composable
+private fun DaysLeftPill(expiresSec: Long) {
+    val now = System.currentTimeMillis()
+    val cs = MaterialTheme.colorScheme
+    val urgent = ViewerText.daysLeftCount(expiresSec, now) <= 3
+    OverlayChip(
+        text = ViewerText.daysLeft(expiresSec, now),
+        icon = Icons.Outlined.Schedule,
+        container = if (urgent) cs.errorContainer else Color.Black.copy(alpha = 0.55f),
+        content = if (urgent) cs.onErrorContainer else Color.White,
+    )
+}
+
 /**
- * Vertical drags that start at scale 1 (a zoomed photo consumes its own drags first). Downward ones
- * only when [downEnabled]; upward ones open the info sheet. [onEnd] gets the vertical velocity in px/s.
+ * The two vertical drags on a photo at fit (design 7.2 and 5.10). A drag steeper than 60 degrees past touch slop
+ * becomes either a dismiss (down, when allowed and the sheet is closed) or a sheet drag (up, or any drag while the
+ * sheet is open). Anything else (a page swipe, a pinch, a pan of a zoomed photo) is left alone.
  */
-private fun Modifier.verticalDismiss(
-    downEnabled: Boolean,
-    onStart: () -> Unit,
-    onDrag: (Offset) -> Unit,
-    onEnd: (Float) -> Unit,
-): Modifier = pointerInput(downEnabled) {
+private suspend fun PointerInputScope.verticalGestures(
+    zoomed: () -> Boolean,
+    sheetOpen: () -> Boolean,
+    downEnabled: () -> Boolean,
+    upEnabled: () -> Boolean,
+    onDismissStart: (Offset) -> Unit,
+    onDismissDrag: (Offset, crossed: (Float) -> Boolean) -> Unit,
+    dismissPx: Float,
+    onDismissEnd: (Float) -> Unit,
+    onSheetDrag: (Float) -> Unit,
+    onSheetEnd: (Float) -> Unit,
+) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        var over = 0f
-        val start = awaitVerticalTouchSlopOrCancellation(down.id) { change, overSlop ->
-            if (overSlop < 0 || downEnabled) {
-                over = overSlop
+        if (zoomed()) return@awaitEachGesture
+        val slop = viewConfiguration.touchSlop
+        var total = Offset.Zero
+        var mode: DragMode? = null
+        var lead: PointerInputChange = down
+        while (mode == null) {
+            val event = awaitPointerEvent()
+            if (event.changes.count { it.pressed } > 1) return@awaitEachGesture
+            val change = event.changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
+            if (!change.pressed || change.isConsumed) return@awaitEachGesture
+            total += change.positionChange()
+            if (total.getDistance() > slop) {
+                if (!DismissMath.isSteep(total.x, total.y)) return@awaitEachGesture
+                mode = when {
+                    sheetOpen() -> DragMode.SHEET
+                    total.y > 0f && downEnabled() -> DragMode.DISMISS
+                    total.y < 0f && upEnabled() -> DragMode.SHEET
+                    else -> return@awaitEachGesture
+                }
                 change.consume()
+                lead = change
             }
-        } ?: return@awaitEachGesture
-        onStart()
-        onDrag(Offset(0f, over))
+        }
         val tracker = VelocityTracker()
-        tracker.addPointerInputChange(start)
-        drag(start.id) { change ->
-            onDrag(change.positionChange())
+        tracker.addPointerInputChange(lead)
+        var crossedOnce = false
+        val crossed = { dy: Float ->
+            val now = !crossedOnce && DismissMath.pastThreshold(dy, dismissPx)
+            if (now) crossedOnce = true
+            now
+        }
+        if (mode == DragMode.DISMISS) {
+            onDismissStart(down.position)
+            onDismissDrag(total, crossed)
+        } else {
+            onSheetDrag(-total.y)
+        }
+        drag(lead.id) { change ->
             tracker.addPointerInputChange(change)
+            val delta = change.positionChange()
+            if (mode == DragMode.DISMISS) onDismissDrag(delta, crossed) else onSheetDrag(-delta.y)
             change.consume()
         }
-        onEnd(tracker.calculateVelocity().y)
+        val vy = tracker.calculateVelocity().y
+        if (mode == DragMode.DISMISS) onDismissEnd(vy) else onSheetEnd(-vy)
     }
 }
 
@@ -488,3 +871,23 @@ private fun KeepScreenOnEffect(on: Boolean) {
         onDispose { view.keepScreenOn = false }
     }
 }
+
+/** TalkBack or another touch-exploration service: then the chrome never hides by itself (design 5.7 and 8). */
+@Composable
+private fun rememberTouchExploration(context: Context): Boolean {
+    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var on by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
+    LifecycleResumeEffect(manager) {
+        on = manager?.isTouchExplorationEnabled == true
+        onPauseOrDispose {}
+    }
+    return on
+}
+
+private const val VIEWER_TOOLBAR_KEY = "viewer"
+private const val SNACK_WITH_ACTION_MS = 6_000L
+private const val TRASH_SETTLE_MS = 1_500L
+private const val CLOSE_FALLBACK_MS = 800L
+/** The top chrome eases in from a quarter of its height above. */
+private const val CHROME_SLIDE_PARTS = 4
+private const val CHIP_POP_SCALE = 0.9f
