@@ -1,36 +1,60 @@
 package com.markfoundry.gallery.ui.people
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Merge
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.PersonOff
+import androidx.compose.material.icons.outlined.PersonRemove
+import androidx.compose.material.icons.outlined.PersonSearch
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -40,26 +64,49 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
+import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ml.FaceRef
 import com.markfoundry.gallery.ml.PersonDetail
 import com.markfoundry.gallery.ml.PersonSummary
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.Granularity
+import com.markfoundry.gallery.ui.albums.RollingCount
+import com.markfoundry.gallery.ui.albums.SelectionTopBar
+import com.markfoundry.gallery.ui.albums.fadeThrough
+import com.markfoundry.gallery.ui.components.Banner
+import com.markfoundry.gallery.ui.components.BannerAction
+import com.markfoundry.gallery.ui.components.BannerTone
+import com.markfoundry.gallery.ui.components.BarToolbar
+import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.MediaGrid
+import com.markfoundry.gallery.ui.components.SelectionToolbar
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
-import java.text.NumberFormat
-import java.time.Instant
-import java.time.ZoneId
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.launch
 
-/** DESIGN 5.25 and the split half of 5.26, plain. */
+/**
+ * People: person page (design 5.25) and the split half of 5.26. The face (a shared element from the grid cell), the
+ * name to rename in place (unnamed people get an "Add name" field that offers a merge for existing names), the count
+ * and years, "Review {n} suggestions", then their photos in `MediaGrid` by year. Selecting photos offers "Not {name}"
+ * and "Move to another person".
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PersonScreen(
@@ -68,17 +115,21 @@ fun PersonScreen(
     focusName: Boolean,
     settings: AppSettings,
     library: List<MediaItem>,
+    actions: MediaActions,
     onOpen: (List<MediaItem>, Int) -> Unit,
     onReview: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val motion = LocalMotion.current
     val version by controller.version.collectAsState()
     var everLoaded by remember { mutableStateOf(false) }
     val detail by produceState<PersonDetail?>(null, personId, version) { value = controller.person(personId) }
     val loaded = detail
+    // After the last photo is removed from them the person is gone: leave, and say why (design 5.25).
     LaunchedEffect(loaded, version) {
-        if (loaded != null) everLoaded = true
-        else if (everLoaded && controller.person(personId) == null) {
+        if (loaded != null) {
+            everLoaded = true
+        } else if (everLoaded && controller.person(personId) == null) {
             controller.notify("No photos left for this person")
             onBack()
         }
@@ -89,52 +140,52 @@ fun PersonScreen(
         library.filter { it.id in ids }
     }
     val selection = rememberSelectionState()
-    var menu by remember { mutableStateOf(false) }
+    val selecting by remember(selection) { derivedStateOf { selection.active } }
+    val grid = rememberLazyGridState()
+    val pastHeader by remember(grid) { derivedStateOf { grid.firstVisibleItemIndex > 0 } }
     var editing by rememberSaveable { mutableStateOf(focusName) }
-    var coverMode by remember { mutableStateOf(false) }
+    var coverMode by rememberSaveable { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var pickFor by remember { mutableStateOf<Pick?>(null) }
     val name = summary?.name
-    val title = name ?: "Unnamed person"
+    val title = PeopleText.displayName(name)
+    val toolbarKey = remember { Any() }
+
+    BackHandler(enabled = selecting) { selection.clear() }
+    BackHandler(enabled = !selecting && coverMode) { coverMode = false }
+    BackHandler(enabled = !selecting && !coverMode && editing && name != null) { editing = false }
 
     Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
-        TopAppBar(
-            title = { Text(if (selection.active) "${selection.count} selected" else "") },
-            navigationIcon = {
-                if (selection.active) {
-                    IconButton(onClick = selection::clear) { Icon(Icons.Outlined.Close, contentDescription = "Clear selection") }
-                } else {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") }
-                }
-            },
-            actions = {
-                if (selection.active) {
-                    TextButton(onClick = {
-                        controller.notThisPerson(personId, selection.ids, name)
-                        selection.clear()
-                    }) { Text(if (name != null) "Not $name" else "Not this person") }
-                    TextButton(onClick = { pickFor = Pick.MOVE }) { Text("Move") }
-                } else {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "More options") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; editing = true })
-                        DropdownMenuItem(text = { Text("Change cover photo") }, onClick = { menu = false; coverMode = true })
-                        DropdownMenuItem(text = { Text("Merge with...") }, onClick = { menu = false; pickFor = Pick.MERGE })
-                        DropdownMenuItem(text = { Text("Hide person") }, onClick = {
-                            menu = false
-                            controller.setHidden(personId, true)
-                            onBack()
-                        })
-                        DropdownMenuItem(text = { Text("Remove person") }, onClick = { menu = false; confirmRemove = true })
-                    }
-                }
-            },
-        )
-        if (loaded != null) Header(controller, loaded, photos, editing, onEdited = { editing = false }, onReview = onReview)
-        if (coverMode) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Choose a photo for the cover", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = { coverMode = false }) { Text("Cancel") }
+        AnimatedContent(selecting, transitionSpec = { motion.fadeThrough() }, label = "personBar") { on ->
+            if (on) {
+                SelectionTopBar(selection, photos)
+            } else {
+                TopAppBar(
+                    title = {
+                        // The name joins the bar once the header has scrolled away.
+                        AnimatedVisibility(pastHeader, enter = fadeIn(motion.effects()), exit = fadeOut(motion.effects())) {
+                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    },
+                    navigationIcon = { ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack)) },
+                    actions = {
+                        PeopleMenu(
+                            listOf(
+                                MenuEntry("Rename", Icons.Outlined.Edit) { editing = true },
+                                MenuEntry("Change cover photo", Icons.Outlined.Wallpaper) { coverMode = true },
+                                MenuEntry("Merge with…", Icons.Outlined.Merge) { pickFor = Pick.MERGE },
+                                MenuEntry("Hide person", Icons.Outlined.VisibilityOff) {
+                                    controller.setHidden(personId, true)
+                                    onBack()
+                                },
+                                MenuEntry("Remove person", Icons.Outlined.PersonOff) { confirmRemove = true },
+                            ),
+                        )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = if (pastHeader) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent,
+                    ),
+                )
             }
         }
         MediaGrid(
@@ -149,8 +200,37 @@ fun PersonScreen(
                 }
             },
             selection = selection,
+            state = grid,
+            fastScroll = photos.size > FAST_SCROLL_FROM,
+            topContent = {
+                PersonHeader(
+                    controller, personId, loaded, photos,
+                    editing = editing || (loaded != null && name == null),
+                    autoFocus = editing,
+                    onEdited = { editing = false },
+                    onRename = { editing = true },
+                    onCancelEdit = if (name != null) ({ editing = false }) else null,
+                    onCover = { coverMode = true },
+                    coverMode = coverMode,
+                    onCancelCover = { coverMode = false },
+                    onReview = onReview,
+                )
+            },
             modifier = Modifier.weight(1f),
-            fastScroll = false,
+        )
+    }
+
+    // Design 5.26 split: "Not {name}" first, then "Move to another person", then Share.
+    BarToolbar(toolbarKey, visible = selecting) {
+        SelectionToolbar(
+            primary = ToolbarAction(PeopleText.notThis(name), Icons.Outlined.PersonRemove, {
+                controller.notThisPerson(personId, selection.ids, name)
+                selection.clear()
+            }),
+            actions = listOf(
+                ToolbarAction("Move to another person", Icons.AutoMirrored.Outlined.DriveFileMove, { pickFor = Pick.MOVE }),
+                ToolbarAction("Share", Icons.Outlined.Share, { actions.share(selection.selected(photos), settings.stripLocationOnShare) }),
+            ),
         )
     }
 
@@ -172,7 +252,9 @@ fun PersonScreen(
 
     pickFor?.let { pick ->
         PersonPicker(
-            controller, excluding = personId, offerNew = pick == Pick.MOVE,
+            controller,
+            excluding = personId,
+            offerNew = pick == Pick.MOVE,
             title = if (pick == Pick.MOVE) "Move to another person" else "Merge with",
             onDismiss = { pickFor = null },
             onPick = { target ->
@@ -181,6 +263,7 @@ fun PersonScreen(
                     controller.moveToPerson(personId, selection.ids, target?.id, target?.name)
                     selection.clear()
                 } else if (target != null) {
+                    // This page's person keeps its id (and takes the other's name if it has none), so the page stays.
                     controller.merge(personId, listOf(target.id), name ?: target.name)
                 }
             },
@@ -190,77 +273,152 @@ fun PersonScreen(
 
 private enum class Pick { MERGE, MOVE }
 
+/** A grid this long gets the fast scroller; a short person page does not need it. */
+private const val FAST_SCROLL_FROM = 60
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Header(
+private fun PersonHeader(
     controller: PeopleController,
-    detail: PersonDetail,
+    personId: Long,
+    detail: PersonDetail?,
     photos: List<MediaItem>,
     editing: Boolean,
+    autoFocus: Boolean,
     onEdited: () -> Unit,
+    onRename: () -> Unit,
+    onCancelEdit: (() -> Unit)?,
+    onCover: () -> Unit,
+    coverMode: Boolean,
+    onCancelCover: () -> Unit,
     onReview: () -> Unit,
 ) {
-    val s = detail.summary
-    val face by produceState<FaceRef?>(null, s.coverFaceId) { value = s.coverFaceId?.let { controller.face(it) } }
-    val years = remember(photos) {
-        photos.filter { it.takenMs > 0 }.map { Instant.ofEpochMilli(it.takenMs).atZone(ZoneId.systemDefault()).year }
-            .let { if (it.isEmpty()) null else it.min() to it.max() }
-    }
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            FaceCrop(face, 96.dp, CircleShape)
-            Column(Modifier.weight(1f)) {
-                if (editing || s.name == null) NameField(controller, s, autoFocus = editing, onDone = onEdited)
-                else Text(s.name, style = MaterialTheme.typography.headlineSmall)
-                val n = NumberFormat.getIntegerInstance().format(s.photoCount)
-                Text(if (s.photoCount == 1) "1 photo" else "$n photos", style = MaterialTheme.typography.bodyMedium)
-                years?.let { (a, b) -> Text(if (a == b) "$a" else "$a to $b", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    val motion = LocalMotion.current
+    val s = detail?.summary
+    val face by produceState<FaceRef?>(null, s?.coverFaceId) { value = s?.coverFaceId?.let { controller.face(it) } }
+    val years = remember(photos) { PeopleText.years(photos.map { it.takenMs }) }
+    Column(
+        Modifier.fillMaxWidth().padding(start = Spacing.screenMargin, end = Spacing.screenMargin, top = Spacing.xs, bottom = Spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
+            FaceAvatar(
+                face, PeopleSizes.headerFace,
+                Modifier
+                    .sharedFace(personId)
+                    .clip(CircleShape)
+                    .clickable(onClickLabel = "Change cover photo", role = Role.Button, onClick = onCover),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                if (s == null) {
+                    TextPlaceholder(PeopleSizes.headerFace, height = Spacing.l)
+                    TextPlaceholder(PeopleSizes.listFace * 2)
+                } else {
+                    AnimatedContent(editing, transitionSpec = { motion.fadeThrough() }, label = "name") { edit ->
+                        if (edit) {
+                            NameField(controller, s, autoFocus = autoFocus, onDone = onEdited, onCancel = onCancelEdit)
+                        } else {
+                            Text(
+                                s.name.orEmpty(),
+                                style = MaterialTheme.typography.headlineSmall,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(GalleryShape.s)
+                                    .clickable(onClickLabel = "Rename", onClick = onRename)
+                                    .semantics { heading() },
+                            )
+                        }
+                    }
+                    RollingCount(s.photoCount) { n ->
+                        Text(PeopleText.photos(n), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                    }
+                    years?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
             }
         }
-        if (detail.suggestionCount > 0) {
-            FilledTonalButton(onClick = onReview) {
-                Text(if (detail.suggestionCount == 1) "Review 1 suggestion" else "Review ${detail.suggestionCount} suggestions")
+        val reviews = detail?.suggestionCount ?: 0
+        AnimatedVisibility(reviews > 0, enter = fadeIn(motion.effects()) + expandVertically(motion.spatial()), exit = fadeOut(motion.effects()) + shrinkVertically(motion.spatial())) {
+            FilledTonalButton(onClick = onReview, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
+                Icon(Icons.Outlined.PersonSearch, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                Text(PeopleText.review(reviews), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
             }
+        }
+        AnimatedVisibility(coverMode, enter = fadeIn(motion.effects()) + expandVertically(motion.spatial()), exit = fadeOut(motion.effects()) + shrinkVertically(motion.spatial())) {
+            Banner(
+                "Choose a photo for the cover",
+                icon = Icons.Outlined.Wallpaper,
+                tone = BannerTone.NEUTRAL,
+                actions = listOf(BannerAction("Cancel", onCancelCover)),
+            )
         }
     }
 }
 
-/** "Add name", with existing names offered as "Merge with {name}" instead of making a duplicate. */
+/**
+ * "Add name" and Rename (design 5.25): a field labelled "Name". Existing names that contain what is typed are offered
+ * as "Merge with {name}"; Done with a name that already exists asks for that merge instead of making a duplicate.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NameField(controller: PeopleController, s: PersonSummary, autoFocus: Boolean, onDone: () -> Unit) {
+private fun NameField(controller: PeopleController, s: PersonSummary, autoFocus: Boolean, onDone: () -> Unit, onCancel: (() -> Unit)?) {
     var text by rememberSaveable(s.id) { mutableStateOf(s.name.orEmpty()) }
     val focus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
-    val named by produceState(emptyList<PersonSummary>(), s.id) { value = controller.namedPeople().filter { it.id != s.id } }
-    val matches = text.trim().takeIf { it.isNotEmpty() }?.let { q -> named.filter { it.name!!.contains(q, ignoreCase = true) }.take(3) }.orEmpty()
+    val named by produceState(emptyList<PersonSummary>(), s.id) { value = controller.namedPeople() }
+    val offers = remember(text, named) { NameMatch.suggestions(text, named, s.id) }
+    val clash = remember(text, named) { NameMatch.clash(text, named, s.id) }
     LaunchedEffect(autoFocus) { if (autoFocus) focus.requestFocus() }
-    OutlinedTextField(
-        value = text,
-        onValueChange = { text = it },
-        label = { Text("Name") },
-        placeholder = { Text("Add name") },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = {
-            scope.launch {
-                val clash = controller.findByName(text, excluding = s.id)
-                if (clash == null) {
-                    controller.rename(s.id, text)
-                    onDone()
-                }
-            }
-        }),
-        modifier = Modifier.fillMaxWidth().focusRequester(focus),
-    )
-    for (m in matches) {
-        // This page's person keeps its id and takes the other's name, so the page stays open.
-        TextButton(onClick = {
-            controller.merge(s.id, listOf(m.id), m.name)
+
+    fun save() {
+        val n = NameMatch.normalized(text)
+        if (n == null || n == s.name) {
             onDone()
-        }) { Text("Merge with ${m.name}") }
+            return
+        }
+        scope.launch {
+            // Checked again against the store, in case a name was added since the list was read.
+            if (clash == null && controller.findByName(n, excluding = s.id) == null) {
+                controller.rename(s.id, n)
+                onDone()
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = { Text("Name") },
+            placeholder = { Text("Add name") },
+            singleLine = true,
+            supportingText = clash?.let { c -> { Text("There is already someone called ${c.name}. Merge with them instead.") } },
+            trailingIcon = onCancel?.let { cancel -> { ToolbarIconButton(ToolbarAction("Cancel rename", Icons.Outlined.Close, cancel)) } },
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { save() }),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            for (m in offers) {
+                val face by produceState<FaceRef?>(null, m.coverFaceId) { value = m.coverFaceId?.let { controller.face(it) } }
+                AssistChip(
+                    onClick = {
+                        controller.merge(s.id, listOf(m.id), m.name)
+                        onDone()
+                    },
+                    label = { Text("Merge with ${m.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { FaceCrop(face, PeopleSizes.chipFace, CircleShape) },
+                    shape = GalleryShape.m,
+                )
+            }
+        }
     }
 }
 
-/** People to merge with or move faces to; [offerNew] adds "New person". */
+/**
+ * Picks a person to merge with or move photos to (design 5.26), as a modal sheet: faces, names and counts, with
+ * "New person" first when [offerNew].
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PersonPicker(
     controller: PeopleController,
@@ -272,24 +430,51 @@ fun PersonPicker(
 ) {
     val state by controller.state.collectAsState()
     val people = state.people.orEmpty().filter { it.id != excluding }
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            LazyColumn {
-                if (offerNew) item {
-                    Text("New person", color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().clickable { onPick(null) }.padding(vertical = 12.dp))
-                }
-                items(people, key = { it.id }) { p ->
-                    Row(Modifier.fillMaxWidth().clickable { onPick(p) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val face by produceState<FaceRef?>(null, p.coverFaceId) { value = p.coverFaceId?.let { controller.face(it) } }
-                        FaceCrop(face, 40.dp, CircleShape)
-                        Text(p.name ?: "Unnamed person, ${p.photoCount} photos", modifier = Modifier.padding(start = 12.dp))
-                    }
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = people.size < PICKER_SCROLLS_FROM),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = GalleryShape.sheet,
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.s).semantics { heading() },
+        )
+        LazyColumn(Modifier.navigationBarsPadding().padding(bottom = Spacing.m)) {
+            if (offerNew) {
+                item(key = "new") {
+                    PickerRow(null, "New person", null, Icons.Outlined.PersonAdd) { onPick(null) }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+            items(people, key = { it.id }) { p ->
+                val face by produceState<FaceRef?>(null, p.coverFaceId) { value = p.coverFaceId?.let { controller.face(it) } }
+                PickerRow(face, PeopleText.displayName(p.name), PeopleText.photos(p.photoCount), null) { onPick(p) }
+            }
+        }
+    }
+}
+
+private const val PICKER_SCROLLS_FROM = 6
+
+@Composable
+private fun PickerRow(face: FaceRef?, title: String, subtitle: String?, icon: ImageVector?, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = Spacing.l, vertical = Spacing.s),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.m),
+    ) {
+        if (icon != null) {
+            IconWell(icon)
+        } else {
+            FaceCrop(face, PeopleSizes.listFace, CircleShape)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (icon != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }

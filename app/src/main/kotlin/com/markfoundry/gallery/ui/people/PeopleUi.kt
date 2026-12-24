@@ -1,0 +1,240 @@
+package com.markfoundry.gallery.ui.people
+
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.ml.BannerAction
+import com.markfoundry.gallery.ml.FaceRef
+import com.markfoundry.gallery.ml.ScanBannerModel
+import com.markfoundry.gallery.ui.albums.RollingCount
+import com.markfoundry.gallery.ui.components.BannerTone
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.WellSize
+import com.markfoundry.gallery.ui.components.colors
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.MotionTokens
+import com.markfoundry.gallery.ui.theme.Spacing
+
+/** The People sizes of design 5.21 to 5.26, built from the spacing grid and the well sizes (no raw dp in screens). */
+internal object PeopleSizes {
+    /** Face crops in the People grid: 92 dp. */
+    val gridFace: Dp = Spacing.xxl * 2 - Spacing.xs
+
+    /** The person page's header face: 96 dp. */
+    val headerFace: Dp = Spacing.xxl * 2
+
+    /** The review card: a 240 dp square with 28 dp corners. */
+    val reviewCard: Dp = Spacing.xxl * 5
+
+    /** Consent circles and the review's comparison face: 72 dp. */
+    val bigFace: Dp = WellSize.MEDIUM.box
+
+    /** How far each consent circle sits from the previous one (they overlap by a third). */
+    val consentStep: Dp = Spacing.xxl
+
+    /** People row in Search: 56 dp avatars. */
+    val searchFace: Dp = Spacing.xxl + Spacing.s
+
+    /** Faces in lists and pickers: 40 dp, the size of a list icon well. */
+    val listFace: Dp = WellSize.SMALL.box
+
+    /** Faces in the info sheet's People chips. */
+    val chipFace: Dp = Spacing.l
+
+    /** The selected ring around a face (3 dp, like a selected tile). */
+    val ring: Dp = Spacing.xs - 1.dp
+
+    /** The gap between neighbouring consent circles' edges, in the canvas colour. */
+    val circleGap: Dp = Spacing.xs - 1.dp
+}
+
+/** A selected face shrinks like a selected tile does (design 2.9). */
+internal const val SELECTED_FACE_SCALE = 0.86f
+
+/** People's own shared-element scope (face circle to person header, design 5.25 and 7.1); null in previews and tests. */
+internal val LocalPeopleShared = staticCompositionLocalOf<SharedTransitionScope?> { null }
+
+/** The enter and exit scope of the People page on show. */
+internal val LocalPeopleVisibility = compositionLocalOf<AnimatedVisibilityScope?> { null }
+
+internal fun personFaceKey(personId: Long) = "person-face-$personId"
+
+/**
+ * The person's face flies between their grid cell and their page header with the spatial spring (design 7.1). Under
+ * reduced motion, or without the scopes, nothing is shared and the pages only cross-fade.
+ */
+@Composable
+internal fun Modifier.sharedFace(personId: Long): Modifier {
+    val shared = LocalPeopleShared.current
+    val visibility = LocalPeopleVisibility.current
+    val motion = LocalMotion.current
+    if (shared == null || visibility == null || motion.reduced) return this
+    return with(shared) {
+        this@sharedFace.sharedElement(
+            sharedContentState = rememberSharedContentState(personFaceKey(personId)),
+            animatedVisibilityScope = visibility,
+            boundsTransform = remember(motion) { BoundsTransform { _, _ -> motion.spatial(Rect.VisibilityThreshold) } },
+            clipInOverlayDuringTransition = OverlayClip(CircleShape),
+        )
+    }
+}
+
+/** Pushing a page grows it in slightly; going back shrinks the leaving page towards 0.9 (the shell's pattern, design 4.4). */
+internal fun MotionTokens.peoplePage(forward: Boolean): ContentTransform = when {
+    reduced -> fadeIn(effects()) togetherWith fadeOut(effects())
+    forward -> (fadeIn(effects()) + scaleIn(spatial(), initialScale = PUSH_FROM)) togetherWith fadeOut(effectsFast())
+    else -> fadeIn(effects()) togetherWith (fadeOut(effects()) + scaleOut(spatial(), targetScale = POP_TO))
+}
+
+private const val PUSH_FROM = 0.96f
+private const val POP_TO = 0.9f
+
+/**
+ * A face crop in a circle, shrinking with a primary ring while [selected] (design 2.9's selection, for people).
+ * The ring and scale move on the fast spatial spring.
+ */
+@Composable
+internal fun FaceAvatar(face: FaceRef?, size: Dp, modifier: Modifier = Modifier, selected: Boolean = false, selectable: Boolean = false) {
+    val motion = LocalMotion.current
+    val scale by animateFloatAsState(if (selected) SELECTED_FACE_SCALE else 1f, motion.spatialFast(), label = "faceScale")
+    val ring by animateFloatAsState(if (selected) 1f else 0f, motion.spatialFast(), label = "faceRing")
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        if (selectable || ring > 0f) {
+            // The ring: a primary disc with a canvas-coloured disc inside it, both fading with the selection.
+            Box(Modifier.size(size).graphicsLayer { alpha = ring }.background(MaterialTheme.colorScheme.primary, CircleShape))
+            Box(Modifier.size(size - PeopleSizes.ring * 2).graphicsLayer { alpha = ring }.background(MaterialTheme.colorScheme.background, CircleShape))
+        }
+        FaceCrop(
+            face, size, CircleShape,
+            Modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        )
+    }
+}
+
+/**
+ * The People scan banner (design 5.24): the info tone of the shared `Banner`, plus the count that rolls and a wavy
+ * progress line (flat under reduced motion, design 7.10). Kept here because `Banner` has no progress slot yet.
+ */
+@Composable
+internal fun ScanProgressBanner(b: ScanBannerModel, onAction: (BannerAction) -> Unit, modifier: Modifier = Modifier) {
+    val (container, content) = BannerTone.INFO.colors(MaterialTheme.colorScheme)
+    val motion = LocalMotion.current
+    val progress by animateFloatAsState(b.fraction, motion.effectsSlow(), label = "scanProgress")
+    Surface(
+        color = container,
+        contentColor = content,
+        shape = GalleryShape.l,
+        modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Column(Modifier.padding(start = Spacing.m, end = Spacing.s, top = Spacing.sm, bottom = Spacing.xs)) {
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                Icon(Icons.Outlined.Face, contentDescription = null, modifier = Modifier.padding(top = Spacing.xs / 2).size(Spacing.icon))
+                Column(Modifier.weight(1f).padding(end = Spacing.s)) {
+                    RollingCount(b.titleKey()) { Text(b.title, style = MaterialTheme.typography.titleSmall) }
+                    Text(b.body, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            val bar = Modifier.fillMaxWidth().padding(start = Spacing.xl + Spacing.xs, end = Spacing.s, top = Spacing.sm)
+            if (motion.reduced) {
+                LinearProgressIndicator(progress = { progress }, modifier = bar, color = MaterialTheme.colorScheme.tertiary, trackColor = content.copy(alpha = TRACK_ALPHA))
+            } else {
+                LinearWavyProgressIndicator(progress = { progress }, modifier = bar, color = MaterialTheme.colorScheme.tertiary, trackColor = content.copy(alpha = TRACK_ALPHA))
+            }
+            TextButton(
+                onClick = { onAction(b.action) },
+                colors = ButtonDefaults.textButtonColors(contentColor = content),
+                modifier = Modifier.align(Alignment.End),
+            ) {
+                Text(
+                    when (b.action) {
+                        BannerAction.SCAN_NOW -> "Scan now"
+                        BannerAction.PAUSE -> "Pause"
+                        BannerAction.CANCEL -> "Cancel"
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** The number in the banner's title, so the line rolls when the count moves. */
+private fun ScanBannerModel.titleKey(): Int = title.filter(Char::isDigit).take(9).toIntOrNull() ?: 0
+
+private const val TRACK_ALPHA = 0.18f
+
+/**
+ * People's selection bar (design 6.1 `SelectionTopBar`, for people rather than photos): close, a rolling "{n} selected"
+ * that TalkBack hears change, and an optional text action.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PeopleSelectionBar(count: Int, onClose: () -> Unit, action: String? = null, onAction: () -> Unit = {}) {
+    TopAppBar(
+        title = {
+            RollingCount(count, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { n ->
+                Text(if (n == 0) "Select people" else "$n selected")
+            }
+        },
+        navigationIcon = { ToolbarIconButton(ToolbarAction("Clear selection", Icons.Outlined.Close, onClose)) },
+        actions = { if (action != null) TextButton(onClick = onAction) { Text(action) } },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    )
+}
+
+/** A grey stand-in for text while a page loads (design 5.46: placeholders in the final layout, no shimmer). */
+@Composable
+internal fun TextPlaceholder(width: Dp, modifier: Modifier = Modifier, height: Dp = Spacing.m) {
+    Box(modifier.width(width).height(height).background(MaterialTheme.colorScheme.surfaceContainer, GalleryShape.full))
+}
