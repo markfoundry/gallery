@@ -179,6 +179,7 @@ private fun ReviewCard(
     val date = item?.takenMs?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(zone) }
     val face by produceState<FaceRef?>(null, s.faceId) { value = controller.face(s.faceId) }
     val scope = rememberCoroutineScope()
+    val reduced = LocalMotion.current.reduced
     val offset = remember { Animatable(0f) }
     var width by remember { mutableStateOf(1f) }
     val flingPx = with(LocalDensity.current) { FLING_DP_PER_S.dp.toPx() }
@@ -196,7 +197,8 @@ private fun ReviewCard(
                     drag, Orientation.Horizontal,
                     onDragStopped = { v ->
                         when (val yes = ReviewSwipe.decide(offset.value, v, width, flingPx)) {
-                            null -> offset.animateTo(0f, spring(RETURN_DAMPING, RETURN_STIFFNESS))
+                            // Design 7.10: the finger still moves it; reduced motion puts it back without the spring.
+                            null -> if (reduced) offset.snapTo(0f) else offset.animateTo(0f, spring(RETURN_DAMPING, RETURN_STIFFNESS))
                             else -> onSwiped(yes)
                         }
                     },

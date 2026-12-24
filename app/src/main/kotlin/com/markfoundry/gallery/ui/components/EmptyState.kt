@@ -75,7 +75,8 @@ fun EmptyState(
             if (pictogram != null) {
                 DotField(pictogram)
             } else {
-                IconWell(icon, size = WellSize.LARGE, tone = tone.well(), modifier = if (breathing) Modifier.breathing() else Modifier)
+                // Design 7.10: reduced motion drops the breathing well.
+                IconWell(icon, size = WellSize.LARGE, tone = tone.well(), modifier = if (breathing && !LocalMotion.current.reduced) Modifier.breathing() else Modifier)
             }
             if (dot && title.length <= DotType.MAX_CHARS && DotFont.supports(title)) {
                 DotText(title, DotType.header, Modifier.padding(top = Spacing.l), heading = true, fallback = MaterialTheme.typography.titleLarge)
