@@ -72,7 +72,10 @@ import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.tabular
 import kotlinx.coroutines.launch
 
-/** The wrong-PIN shake of the dot row: 3 cycles of 8 dp in 300 ms (design 5.28); none with reduced motion. */
+/**
+ * The wrong-PIN shake of the dot row: 3 cycles of 8 dp in 300 ms (design 5.28); none with reduced motion. Dot:
+ * six hard steps over 240 ms (DESIGN-DOT 7.D12).
+ */
 @Stable
 internal class PinShake {
     val progress = Animatable(1f)
@@ -80,7 +83,7 @@ internal class PinShake {
     suspend fun run(motion: MotionTokens) {
         if (motion.reduced) return
         progress.snapTo(0f)
-        progress.animateTo(1f, tween(VaultLogic.SHAKE_MS, easing = LinearEasing))
+        progress.animateTo(1f, if (motion.stepped) motion.ratchet(VaultLogic.DOT_SHAKE_STEPS, VaultLogic.DOT_SHAKE_MS) else tween(VaultLogic.SHAKE_MS, easing = LinearEasing))
     }
 }
 
@@ -96,7 +99,8 @@ internal fun PinDots(count: Int, length: Int, shake: PinShake, modifier: Modifie
     Row(
         modifier
             .graphicsLayer {
-                translationX = VaultLogic.shake(shake.progress.value) * shakePx
+                val p = shake.progress.value
+                translationX = (if (motion.stepped) VaultLogic.dotShake(p) else VaultLogic.shake(p)) * shakePx
                 this.alpha = alpha
             }
             .clearAndSetSemantics {

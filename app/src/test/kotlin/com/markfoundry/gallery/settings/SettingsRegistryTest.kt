@@ -71,6 +71,7 @@ class SettingsRegistryTest {
         assertEquals(NavBarStyle.entries.size, SettingsRegistry.navBarStyle.options.size)
         assertEquals(NavLabels.entries.size, SettingsRegistry.navLabels.options.size)
         assertEquals(MotionPref.entries.size, SettingsRegistry.motion.options.size)
+        assertEquals(UiStyle.entries.toList(), SettingsRegistry.uiStyle.options.map { it.value })
         assertEquals(GridDirection.entries.toList(), SettingsRegistry.gridDirection.options.map { it.value })
         assertEquals("Bottom to top", SettingsRegistry.gridDirection.label(defaults.copy(gridDirection = GridDirection.BOTTOM_UP)))
         assertEquals(AppSettings.VAULT_LOCK_CHOICES, SettingsRegistry.vaultLockAfter.options.map { it.value })
@@ -82,8 +83,8 @@ class SettingsRegistryTest {
     fun simpleModeShowsSeventeenEverydaySettings() {
         val simple = SettingsRegistry.settings.filter { it.simple && SettingsRegistry.visible(it, defaults, phone) }
         // Design 5.38: "Simple shows about 16 settings in total across pages". The owner's scroll direction (12-24)
-        // made it 17: an iPhone switcher looks for it first.
-        assertEquals(17, simple.size)
+        // made it 17: an iPhone switcher looks for it first. The Dot style (DESIGN-DOT 2.3) made it 18.
+        assertEquals(18, simple.size)
         assertTrue(SettingsRegistry.gridDirection in simple)
         // Android 11 has no wallpaper colours: that one is hidden, not broken.
         assertFalse(SettingsRegistry.visible(SettingsRegistry.dynamicColor, defaults, Env(30)))

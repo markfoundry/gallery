@@ -22,7 +22,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import com.markfoundry.gallery.ui.components.dot.DotContainerShape
+import com.markfoundry.gallery.ui.components.dot.SignalDot
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotOutline
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.Spacing
 
 /** INFO (tertiary: scans, partial access), NEUTRAL (surface container), WARNING (error container: data at risk). */
@@ -43,7 +49,8 @@ fun bannerActions(actions: List<BannerAction>): List<BannerAction> = actions.tak
 
 /**
  * A tonal card with an optional icon, one or two lines of text and up to two text buttons (design 6.5). It is a polite
- * live region, so TalkBack reads it when it appears.
+ * live region, so TalkBack reads it when it appears. Dot (DESIGN-DOT 5): outlined with no fill (a WARNING keeps its
+ * container), and a [live] banner (a scan running) leads with a signal dot instead of its icon.
  */
 @Composable
 fun Banner(
@@ -52,24 +59,32 @@ fun Banner(
     icon: ImageVector? = null,
     tone: BannerTone = BannerTone.INFO,
     actions: List<BannerAction> = emptyList(),
+    live: Boolean = false,
 ) {
-    val (container, content) = tone.colors(MaterialTheme.colorScheme)
+    val scheme = MaterialTheme.colorScheme
+    val dot = LocalUiStyle.current.isDot
+    val outlined = dot && tone != BannerTone.WARNING
+    val (container, content) = if (outlined) Color.Transparent to scheme.onSurface else tone.colors(scheme)
     Surface(
         color = container,
         contentColor = content,
-        shape = GalleryShape.l,
-        modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        shape = if (dot) DotContainerShape else GalleryShape.l,
+        modifier = modifier.fillMaxWidth().then(if (outlined) Modifier.dotOutline() else Modifier).semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Column(Modifier.padding(start = Spacing.m, end = Spacing.s, top = Spacing.sm, bottom = if (actions.isEmpty()) Spacing.sm else Spacing.xs)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(Spacing.icon))
+                if (dot && live) {
+                    SignalDot()
+                } else if (icon != null) {
+                    Icon(icon, contentDescription = null, modifier = Modifier.size(Spacing.icon))
+                }
                 Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(end = Spacing.s))
             }
             val shown = bannerActions(actions)
             if (shown.isNotEmpty()) {
                 Row(Modifier.align(Alignment.End)) {
                     for (a in shown) {
-                        TextButton(onClick = a.onClick, colors = ButtonDefaults.textButtonColors(contentColor = content)) { Text(a.label) }
+                        TextButton(onClick = a.onClick, colors = ButtonDefaults.textButtonColors(contentColor = content)) { Text(dotCase(a.label)) }
                     }
                 }
             }

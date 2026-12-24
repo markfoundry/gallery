@@ -68,6 +68,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.markfoundry.gallery.ui.components.dot.dotShutter
+import com.markfoundry.gallery.ui.components.dot.dotShutterEnter
+import com.markfoundry.gallery.ui.components.dot.dotShutterExit
+import com.markfoundry.gallery.ui.components.dot.rememberDotShutter
+import com.markfoundry.gallery.ui.components.dot.shutterApplies
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.Access
@@ -375,15 +382,24 @@ private fun Routes(
     val motion = LocalMotion.current
     val scope = rememberCoroutineScope()
     val sharedTarget = remember { SharedMediaTarget() }
-    SharedTransitionLayout(modifier) {
+    // Dot: the shutter closes and opens over a push or pop (DESIGN-DOT 7.D7); its blades never take input.
+    val dot = LocalUiStyle.current.isDot
+    val shutter = rememberDotShutter()
+    val route = nav.currentBackStackEntryAsState().value?.destination?.route
+    val lastRoute = remember { arrayOfNulls<String>(1) }
+    LaunchedEffect(route) {
+        if (dot && shutterApplies(lastRoute[0], route)) shutter.play(motion)
+        lastRoute[0] = route
+    }
+    SharedTransitionLayout(modifier.dotShutter(shutter)) {
         CompositionLocalProvider(LocalSharedTransitionScope provides this, LocalSharedMediaTarget provides sharedTarget) {
             NavHost(
                 navController = nav,
                 startDestination = startRoute,
-                enterTransition = { enter(motion) },
-                exitTransition = { exit(motion) },
-                popEnterTransition = { popEnter(motion) },
-                popExitTransition = { popExit(motion) },
+                enterTransition = { if (shutters(dot)) dotShutterEnter(motion) else enter(motion) },
+                exitTransition = { if (shutters(dot)) dotShutterExit(motion) else exit(motion) },
+                popEnterTransition = { if (shutters(dot)) dotShutterEnter(motion) else popEnter(motion) },
+                popExitTransition = { if (shutters(dot)) dotShutterExit(motion) else popExit(motion) },
                 predictivePopEnterTransition = { popEnter(motion) },
                 predictivePopExitTransition = { popExit(motion) },
             ) {
@@ -506,6 +522,10 @@ private fun NavGraphBuilder.screen(
 ) = composable(route, arguments) { entry ->
     CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) { content(entry) }
 }
+
+/** Dot swaps pushed screens behind the shutter instead of fading them. */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.shutters(dot: Boolean): Boolean =
+    dot && shutterApplies(initialState.destination.route, targetState.destination.route)
 
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.betweenTabs(): Boolean =
     Route.isTab(initialState.destination.route) && Route.isTab(targetState.destination.route)

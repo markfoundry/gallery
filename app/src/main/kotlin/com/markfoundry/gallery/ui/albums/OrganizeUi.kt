@@ -70,6 +70,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.markfoundry.gallery.ui.components.dot.PushedTitle
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ml.PeopleRuntime
@@ -199,7 +201,7 @@ fun PushedTopBar(
         TopAppBar(
             title = {
                 Column {
-                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    PushedTitle(title)
                     if (subtitle != null) {
                         Text(
                             subtitle,
@@ -247,7 +249,7 @@ fun SelectionTopBar(selection: SelectionState, items: List<MediaItem>, modifier:
         navigationIcon = { ToolbarIconButton(ToolbarAction("Clear selection", Icons.Outlined.Close, selection::clear)) },
         actions = {
             TextButton(onClick = { if (all) selection.clear() else selection.selectAll(items) }) {
-                Text(if (all) "Select none" else "Select all")
+                Text(dotCase(if (all) "Select none" else "Select all"))
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),

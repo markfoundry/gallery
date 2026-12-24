@@ -70,6 +70,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.ui.components.dot.DotCounter
+import com.markfoundry.gallery.ui.components.dot.DotProgress
+import com.markfoundry.gallery.ui.components.dot.DotType
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.data.CleanupReport
 import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.domain.CleanupKind
@@ -190,7 +195,11 @@ private fun RescanLine(working: Boolean) {
         }
     }
     AnimatedVisibility(shown, enter = fadeIn(LocalMotion.current.effects()), exit = fadeOut(LocalMotion.current.effects())) {
-        LinearProgressIndicator(Modifier.fillMaxWidth().height(Spacing.xs / 2), color = MaterialTheme.colorScheme.tertiary)
+        if (LocalUiStyle.current.isDot) {
+            DotProgress(null, Modifier.fillMaxWidth())
+        } else {
+            LinearProgressIndicator(Modifier.fillMaxWidth().height(Spacing.xs / 2), color = MaterialTheme.colorScheme.tertiary)
+        }
     }
 }
 
@@ -243,7 +252,9 @@ private fun SummaryCard(report: CleanupReport?, modifier: Modifier = Modifier) {
                     CountingSize(total)
                 }
             }
-            SegmentBar(CleanupOverview.segments(report), Modifier.padding(top = Spacing.sm + Spacing.xs / 2, bottom = Spacing.s + Spacing.xs / 2))
+            val segments = CleanupOverview.segments(report)
+            val barPad = Modifier.padding(top = Spacing.sm + Spacing.xs / 2, bottom = Spacing.s + Spacing.xs / 2)
+            if (LocalUiStyle.current.isDot) DotSegmentRows(segments, barPad) else SegmentBar(segments, barPad)
             Text(
                 "Nothing is removed until you review it. Removed items stay in Trash for ${Trash.RETENTION_DAYS} days.",
                 style = MaterialTheme.typography.bodySmall,
@@ -259,6 +270,11 @@ private const val APPEAR_FROM = 0.96f
 @Composable
 private fun CountingSize(bytes: Long) {
     val motion = LocalMotion.current
+    // Dot: the total in hero dot type with ghost dots; it swaps column by column instead of counting (7.D2).
+    if (LocalUiStyle.current.isDot) {
+        DotCounter(CleanupFormat.size(bytes), DotType.hero, ghost = true, fallback = MaterialTheme.typography.displaySmall)
+        return
+    }
     var counted by rememberSaveable { mutableStateOf(false) }
     val shown = remember { Animatable(if (counted || motion.reduced) bytes.toFloat() else 0f) }
     LaunchedEffect(bytes) {
@@ -312,6 +328,24 @@ private fun SegmentBar(segments: List<Pair<CleanupKind, Long>>, modifier: Modifi
 }
 
 private const val MIN_FRACTION = 0.001f
+
+/** Dot: the five-colour bar as one grey dot row per category, told apart by name, not hue (DESIGN-DOT 5, "Cleanup"). */
+@Composable
+private fun DotSegmentRows(segments: List<Pair<CleanupKind, Long>>, modifier: Modifier = Modifier) {
+    val sum = segments.sumOf { it.second }.coerceAtLeast(1L)
+    val ink = MaterialTheme.colorScheme.onSurface
+    Column(modifier.clearAndSetSemantics {}, verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+        for ((kind, bytes) in segments) {
+            val fraction = bytes.toFloat() / sum
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                Text(kind.title.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(DOT_LABEL_WEIGHT))
+                DotProgress({ fraction }, Modifier.weight(1f), lit = ink, head = ink)
+            }
+        }
+    }
+}
+
+private const val DOT_LABEL_WEIGHT = 0.6f
 
 /**
  * One category (5.34): an 8 x 40 dp colour key, the name, "{count}, {size}", two 44 dp previews and a chevron; 72 dp.

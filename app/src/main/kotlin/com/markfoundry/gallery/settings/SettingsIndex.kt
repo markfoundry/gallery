@@ -21,6 +21,8 @@ object SettingsIndex {
     val layout: Map<Page, List<Group>> = linkedMapOf(
         Page.LOOK to listOf(
             g(null, r.look),
+            // Its own group: the look picker draws its group alone (DESIGN-DOT 5, "Style: Standard / Dot" under it).
+            g(null, r.uiStyle),
             g("Tiles", r.columnsPortrait, r.columnsLandscape, r.spacing, r.tileCorner, r.gridEdge, r.tileShape),
             g("Headers", r.headerStyle, r.headerSerif, r.stickyHeaders, r.sectionLead),
             g("Badges", r.videoBadge, r.favoriteBadge, r.badgeStyle),
@@ -108,9 +110,12 @@ object SettingsIndex {
         else -> LookPresets.of(s.look)?.title ?: "Custom"
     }
 
-    /** The accent's name, or "Wallpaper colours" while those are on. */
-    fun colourName(s: AppSettings, env: Env): String =
-        if (env.sdk >= 31 && s.dynamicColor) "Wallpaper colours" else r.accent.format(s.accent)
+    /** The accent's name, "Wallpaper colours" while those are on, or "Dot style" while Dot overrides both. */
+    fun colourName(s: AppSettings, env: Env): String = when {
+        s.uiStyle == UiStyle.DOT -> "Dot style"
+        env.sdk >= 31 && s.dynamicColor -> "Wallpaper colours"
+        else -> r.accent.format(s.accent)
+    }
 
     /** "Newest first", "Z to A" or "Largest first": the descending switch names what it does for the sort key. */
     fun descendingTitle(key: SortKey): String = when (key) {

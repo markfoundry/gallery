@@ -37,6 +37,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.ui.components.dot.SignalDot
+import com.markfoundry.gallery.ui.theme.DotPalette
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MotionPhotoReader
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -143,8 +147,10 @@ internal fun MotionOverlay(item: MediaItem, motion: MotionPhotos, video: ViewerV
 @Composable
 internal fun MotionChip(playing: Boolean, progress: Float, onPlay: () -> Unit, modifier: Modifier = Modifier) {
     val tokens = LocalMotion.current
-    val container by animateColorAsState(if (playing) Color.White else Color.Black.copy(alpha = 0.5f), tokens.effects(), label = "motionChip")
-    val content by animateColorAsState(if (playing) Color.Black else Color.White, tokens.effects(), label = "motionChipText")
+    // Dot: the chip stays black and dotted; a signal dot says it is playing (DESIGN-DOT 5, "Overlay chip").
+    val dot = LocalUiStyle.current.isDot
+    val container by animateColorAsState(if (playing && !dot) Color.White else Color.Black.copy(alpha = 0.5f), tokens.effects(), label = "motionChip")
+    val content by animateColorAsState(if (playing && !dot) Color.Black else Color.White, tokens.effects(), label = "motionChipText")
     OverlayChip(
         text = "Motion",
         icon = null,
@@ -157,7 +163,9 @@ internal fun MotionChip(playing: Boolean, progress: Float, onPlay: () -> Unit, m
             .semantics(mergeDescendants = true) { contentDescription = "Motion Photo. Double tap to play." },
         leading = {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.size(OVERLAY_CHIP_ICON)) {
-                if (playing) {
+                if (playing && dot) {
+                    SignalDot(color = Color(DotPalette.SIGNAL_DARK))
+                } else if (playing) {
                     CircularProgressIndicator(
                         progress = { progress.coerceIn(0f, 1f) },
                         modifier = Modifier.size(OVERLAY_CHIP_ICON),

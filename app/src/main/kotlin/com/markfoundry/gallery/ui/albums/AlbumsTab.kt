@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -85,6 +86,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.markfoundry.gallery.ui.components.dot.TabTitle
 import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.LastResult
 import com.markfoundry.gallery.data.LibraryViewModel
@@ -109,13 +111,17 @@ import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.OnTabReselected
 import com.markfoundry.gallery.ui.components.SegmentedListItem
 import com.markfoundry.gallery.ui.components.SettingsButton
+import com.markfoundry.gallery.ui.components.Tool
 import com.markfoundry.gallery.ui.components.ToolCard
+import com.markfoundry.gallery.ui.components.ToolGroup
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -205,7 +211,7 @@ fun AlbumsTab(
         snackbarHost = { SnackbarHost(snackbar, Modifier.aboveBar()) },
         topBar = {
             LargeTopAppBar(
-                title = { Text("Library", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { TabTitle("Library") },
                 actions = { SettingsButton() },
                 collapsedHeight = tokens.topBarHeight,
                 expandedHeight = tokens.topBarHeight + OrganizeSizes.largeTitleExtra,
@@ -354,13 +360,19 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
             horizontalArrangement = Arrangement.spacedBy(Spacing.s),
         ) {
             items(cards, key = { it.key }) { card ->
-                val size = itemMotion().size(OrganizeSizes.collectionCard)
+                // Dot style: the caption sits under the square photo, so only the width is fixed.
+                val dot = LocalUiStyle.current.isDot
+                val size = itemMotion().then(if (dot) Modifier.width(OrganizeSizes.collectionCard) else Modifier.size(OrganizeSizes.collectionCard))
                 when (card) {
                     is RowCard.Memories -> CoverCard("Memories", MediaThumb(card.cover.uri, px), onClick = { onOpen(card) }, modifier = size)
                     is RowCard.Collection -> {
                         val s = card.summary
                         val cover = s.cover
-                        if (cover == null) {
+                        if (cover == null && dot) {
+                            CoverCard(s.kind.title, null, onClick = { onOpen(card) }, subtitle = SizeFormat.count(s.count), modifier = size) {
+                                Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))
+                            }
+                        } else if (cover == null) {
                             EmptyCollectionCard(s.kind.title, Icons.Outlined.FavoriteBorder, onClick = { onOpen(card) }, modifier = size)
                         } else {
                             CoverCard(s.kind.title, MediaThumb(cover.uri, px), onClick = { onOpen(card) }, subtitle = SizeFormat.count(s.count), modifier = size)
@@ -439,6 +451,17 @@ private fun Tools(
     onCleanup: () -> Unit,
     onTrash: () -> Unit,
 ) {
+    // Dot style: one outlined group of four rows instead of the 2 x 2 grid (DESIGN-DOT 5).
+    if (LocalUiStyle.current.isDot) {
+        val tools = listOf(
+            Tool(Icons.Outlined.Face, "People", people, onPeople),
+            Tool(Icons.Outlined.Lock, "Vault", vault, onVault),
+            Tool(Icons.Outlined.CleaningServices, "Cleanup", cleanup, onCleanup),
+            Tool(Icons.Outlined.Delete, "Trash", trash, onTrash),
+        )
+        ToolGroup(tools, Modifier.hiddenHeading("Tools"))
+        return
+    }
     Column(Modifier.hiddenHeading("Tools"), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
             ToolCard(Icons.Outlined.Face, "People", onPeople, Modifier.weight(1f).fillMaxHeight(), status = people)

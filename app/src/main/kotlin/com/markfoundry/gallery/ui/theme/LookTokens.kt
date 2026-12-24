@@ -12,6 +12,7 @@ import com.markfoundry.gallery.settings.NavBarStyle
 import com.markfoundry.gallery.settings.NavLabels
 import com.markfoundry.gallery.settings.TileShape
 import com.markfoundry.gallery.settings.UiDensity
+import com.markfoundry.gallery.settings.UiStyle
 
 /** Window width classes of design 4.5: compact under 600 dp, medium 600 to 839, expanded 840 and up. */
 enum class WidthClass {
@@ -48,6 +49,8 @@ data class LookTokens(
     val albumColumns: Int, val albumCorner: Dp,
     val navBarStyle: NavBarStyle, val navLabels: NavLabels, val hideBarsOnScroll: Boolean,
     val showMemoriesStrip: Boolean,
+    /** The palette, type, shape and motion language (DESIGN-DOT 2.5). Components that read nothing else use [LocalUiStyle]. */
+    val uiStyle: UiStyle = UiStyle.STANDARD,
 )
 
 /**
@@ -55,6 +58,15 @@ data class LookTokens(
  * screens that read it. Reading it outside [GalleryTheme] is a bug and fails loudly.
  */
 val LocalLookTokens = compositionLocalOf<LookTokens> { error("no LookTokens: wrap the content in GalleryTheme") }
+
+/**
+ * The style in use, from [GalleryTheme] (DESIGN-DOT 2.5): static, so a component that has no other reason to read the
+ * Look tokens branches on it cheaply (`if (LocalUiStyle.current == UiStyle.DOT) ...`).
+ */
+val LocalUiStyle = staticCompositionLocalOf { UiStyle.STANDARD }
+
+/** True under the Dot style. */
+val UiStyle.isDot: Boolean get() = this == UiStyle.DOT
 
 /** The window's width class, from [GalleryTheme]. */
 val LocalWidthClass = staticCompositionLocalOf { WidthClass.COMPACT }
@@ -98,6 +110,7 @@ fun AppSettings.toLookTokens(landscape: Boolean, width: WidthClass): LookTokens 
         navLabels = navLabels,
         hideBarsOnScroll = hideBarsOnScroll,
         showMemoriesStrip = showMemoriesStrip,
+        uiStyle = uiStyle,
     )
 }
 

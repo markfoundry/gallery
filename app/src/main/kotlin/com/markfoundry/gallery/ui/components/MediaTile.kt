@@ -51,7 +51,12 @@ import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.ui.components.dot.dotPickSpec
+import com.markfoundry.gallery.ui.components.dot.dotTileLayer
+import com.markfoundry.gallery.ui.components.dot.drawDotSelection
 import com.markfoundry.gallery.ui.theme.Corners
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
@@ -92,6 +97,7 @@ internal class LeadText(val layout: TextLayoutResult)
  * Selected: the photo scales to 0.84 with 16 dp corners inside a 3 dp `primary` ring and gets a filled check;
  * the other tiles in selection mode show an open white ring. The tile whose id is the shared target (the one being
  * opened, or the one the viewer is returning to) registers the shared bounds with the viewer page (design 7.1).
+ * Dot draws its own selection instead (`drawDotSelection`, DESIGN-DOT 7.D4): no scale, the photo steps inward.
  */
 @Composable
 internal fun MediaTile(
@@ -112,7 +118,8 @@ internal fun MediaTile(
 ) {
     val motion = LocalMotion.current
     val scheme = MaterialTheme.colorScheme
-    val picked by animateFloatAsState(if (selected) 1f else 0f, motion.spatialFast(), label = "picked")
+    val dot = LocalUiStyle.current.isDot
+    val picked by animateFloatAsState(if (selected) 1f else 0f, if (dot) dotPickSpec(motion.reduced) else motion.spatialFast(), label = "picked")
     val press by animateFloatAsState(if (pressed) PRESS_SCALE_CARD else 1f, motion.spatialFast(), label = "press")
     // Read while drawing: the photo shrinks and its corner rounds to Corners.m as it is selected.
     fun tileScale() = lerp(1f, SELECTED_SCALE, picked) * press
@@ -120,6 +127,8 @@ internal fun MediaTile(
     val heart = animateFloatAsState(if (item.favorite) 1f else 0f, motion.tweenOrFade(HEART_POP_MS, easing = LinearEasing), label = "heart")
     val primary = scheme.primary
     val onPrimary = scheme.onPrimary
+    val onSurface = scheme.onSurface
+    val surface = scheme.surface
 
     Box(
         modifier = modifier
@@ -135,6 +144,10 @@ internal fun MediaTile(
             }
             .drawWithContent {
                 drawContent()
+                if (dot) {
+                    drawDotSelection(picked, checks.value, onSurface, surface, badges.check)
+                    return@drawWithContent
+                }
                 val box = scaledBox(tileScale())
                 val c = tileCorner().toPx()
                 if (picked > 0f) {
@@ -175,6 +188,10 @@ internal fun MediaTile(
                 .fillMaxSize()
                 .sharedTile(item.id, corner)
                 .graphicsLayer {
+                    if (dot) {
+                        dotTileLayer(picked, press, corner.value)
+                        return@graphicsLayer
+                    }
                     val s = tileScale()
                     scaleX = s
                     scaleY = s

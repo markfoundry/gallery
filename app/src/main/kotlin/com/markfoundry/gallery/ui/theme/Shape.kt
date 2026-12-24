@@ -48,3 +48,22 @@ val GalleryShapes = Shapes(
     large = GalleryShape.m,
     extraLarge = GalleryShape.xl,
 )
+
+/**
+ * The Dot style's shapes (DESIGN-DOT 3.3): one rule, round. Menus, chips and fields 14, cards 20, sheets and dialogs
+ * 28; buttons are already full capsules. Containers are drawn as outlines by the Dot variants; photos stay square.
+ */
+val DotShapes = Shapes(
+    extraSmall = RoundedCornerShape(DotCorners.small),
+    small = RoundedCornerShape(DotCorners.small),
+    medium = RoundedCornerShape(DotCorners.medium),
+    large = RoundedCornerShape(DotCorners.large),
+    extraLarge = RoundedCornerShape(DotCorners.large),
+)
+
+/** The corner steps of [DotShapes]; 28 dp is also every outlined container's corner. */
+object DotCorners {
+    val small: Dp = 14.dp
+    val medium: Dp = 20.dp
+    val large: Dp = 28.dp
+}

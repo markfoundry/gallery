@@ -79,7 +79,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.Dp
+import com.markfoundry.gallery.ui.components.dot.DotProgress
+import com.markfoundry.gallery.ui.components.dot.SignalDot
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.domain.ZoomMath
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -598,6 +603,7 @@ internal fun VideoControls(video: ViewerVideo, colors: ViewerColors, modifier: M
     val thumbW by animateDpAsState(if (dragged || pressed) 6.dp else 4.dp, motion.spatialFast(), label = "thumbW")
     val thumbH by animateDpAsState(if (dragged || pressed) 28.dp else 20.dp, motion.spatialFast(), label = "thumbH")
     val tnum = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+    val dot = LocalUiStyle.current.isDot
     val sliderColors = SliderDefaults.colors(
         thumbColor = colors.content,
         activeTrackColor = colors.content,
@@ -616,13 +622,24 @@ internal fun VideoControls(video: ViewerVideo, colors: ViewerColors, modifier: M
                 colors = sliderColors,
                 interactionSource = interaction,
                 thumb = {
-                    Box(
-                        Modifier
-                            .size(thumbW, thumbH)
-                            .background(colors.content, RoundedCornerShape(50)),
-                    )
+                    if (dot) {
+                        SignalDot(color = colors.heart)
+                    } else {
+                        Box(
+                            Modifier
+                                .size(thumbW, thumbH)
+                                .background(colors.content, RoundedCornerShape(50)),
+                        )
+                    }
                 },
                 track = {
+                    // Dot: the seek bar is a row of dots with the red head as its thumb (DESIGN-DOT 5).
+                    if (dot) {
+                        Box(Modifier.clearAndSetSemantics {}) {
+                            DotProgress({ it.value }, dots = SEEK_DOTS, lit = colors.content, rest = colors.content.copy(alpha = 0.3f), head = colors.content)
+                        }
+                        return@Slider
+                    }
                     SliderDefaults.Track(
                         sliderState = it,
                         modifier = Modifier.height(4.dp),
@@ -710,3 +727,6 @@ private const val POP_IN_SCALE = 0.9f
 private const val PLAY_BUTTON_MS = 1200L
 private const val SEEK_ARC_MS = 650L
 private const val POSTER_PX = 1024
+
+/** Dots in the Dot seek bar. */
+private const val SEEK_DOTS = 32

@@ -38,6 +38,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +63,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.markfoundry.gallery.ui.components.dot.DotBubble
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -74,6 +78,7 @@ import kotlinx.coroutines.launch
 
 private val ThumbWidth = 28.dp
 private val ThumbHeight = 52.dp
+private val DotThumbWidth = 26.dp
 private val TouchWidth = 48.dp
 private val TouchHeight = 72.dp
 private val EdgeInset = 2.dp
@@ -121,6 +126,8 @@ internal fun FastScroller(
     val talkBack = rememberTouchExploration(context)
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
+    // Dot: which way the bubble's characters roll (7.D6), +1 while dragging towards the end.
+    var roll by remember { mutableIntStateOf(1) }
     val shown by rememberHeldVisible(state) { state.isScrollInProgress || dragging }
     val latestGeometry by rememberUpdatedState(geometry)
     val latestViewport by rememberUpdatedState(viewportPx)
@@ -205,6 +212,10 @@ internal fun FastScroller(
                     enter = fadeIn(motion.effectsFast()) + scaleIn(motion.spatialFast(), initialScale = 0.6f, transformOrigin = TransformOrigin(1f, 0.5f)),
                     exit = fadeOut(motion.effects()) + scaleOut(motion.spatialFast(), targetScale = 0.6f, transformOrigin = TransformOrigin(1f, 0.5f)),
                 ) {
+                    if (LocalUiStyle.current.isDot) {
+                        DotBubble(bubble, roll)
+                        return@AnimatedVisibility
+                    }
                     Surface(
                         shape = BubbleShape,
                         color = MaterialTheme.colorScheme.inverseSurface,
@@ -262,6 +273,8 @@ internal fun FastScroller(
                                         val dy = change.position.y - change.previousPosition.y
                                         change.consume()
                                         if (dy != 0f) {
+                                            val r = if (dy > 0f) 1 else -1
+                                            if (r != roll) roll = r
                                             dragFraction = (dragFraction + dy / travel).coerceIn(0f, 1f)
                                             val t = latestGeometry.targetAt(dragFraction, latestViewport)
                                             state.requestScrollToItem(t.row, t.offset)
@@ -286,7 +299,7 @@ internal fun FastScroller(
                         shadowElevation = if (amoled) 0.dp else FLOATING_SHADOW,
                         modifier = Modifier
                             .padding(end = EdgeInset)
-                            .size(ThumbWidth, ThumbHeight)
+                            .size(if (LocalUiStyle.current.isDot) DotThumbWidth else ThumbWidth, ThumbHeight)
                             .graphicsLayer {
                                 scaleX = grow
                                 scaleY = grow

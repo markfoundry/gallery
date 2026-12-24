@@ -75,6 +75,12 @@ import com.markfoundry.gallery.settings.HeaderStyle
 import com.markfoundry.gallery.settings.SettingsIndex
 import com.markfoundry.gallery.settings.SettingsRegistry
 import com.markfoundry.gallery.settings.SortKey
+import com.markfoundry.gallery.ui.components.dot.DotHeaderContent
+import com.markfoundry.gallery.ui.components.dot.DotType
+import com.markfoundry.gallery.ui.components.dot.FullReveal
+import com.markfoundry.gallery.ui.components.dot.dottedBorder
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -96,6 +102,7 @@ internal object HeaderMetrics {
         HeaderStyle.COMPACT -> HeaderPadding(Spacing.s, 6.dp, Spacing.sm)
         HeaderStyle.LARGE -> HeaderPadding(22.dp, 14.dp, 20.dp)
         HeaderStyle.OVERLINE -> HeaderPadding(Spacing.m, Spacing.s, Spacing.m)
+        HeaderStyle.DOT -> HeaderPadding(DotHeaderTop, Spacing.sm, Spacing.m)
     }
 
     fun titleStyle(style: HeaderStyle, typography: Typography, serif: Boolean): TextStyle = when (style) {
@@ -103,6 +110,8 @@ internal object HeaderMetrics {
         HeaderStyle.COMPACT -> typography.labelLarge.copy(fontSize = COMPACT_TITLE_SIZE)
         HeaderStyle.LARGE -> typography.displaySmall.let { if (serif) it.copy(fontFamily = FontFamily.Serif) else it }
         HeaderStyle.OVERLINE -> typography.overline
+        // Only when the dots fall back to text (other scripts, very large or bold text): DESIGN-DOT 3.2 and risk 2.
+        HeaderStyle.DOT -> typography.titleMedium.copy(fontFamily = FontFamily.Monospace)
     }
 
     fun subtitleStyle(style: HeaderStyle, typography: Typography): TextStyle =
@@ -114,6 +123,8 @@ internal object HeaderMetrics {
         val text = when (style) {
             HeaderStyle.LARGE -> title + line(subtitleStyle(style, typography))
             HeaderStyle.OVERLINE -> title
+            // Room for the dot date at its capped scale and for the text it falls back to, so the grid never re-measures.
+            HeaderStyle.DOT -> maxOf(title, line(subtitleStyle(style, typography)), DotType.header.heightPx(density))
             else -> maxOf(title, line(subtitleStyle(style, typography)))
         }
         (p.top.toPx() + p.bottom.toPx() + text).toInt() + 1
@@ -124,6 +135,7 @@ internal object HeaderMetrics {
 }
 
 private val CircleStroke = 2.dp
+private val DotHeaderTop = 20.dp
 private val HeaderEnd = Spacing.sm
 
 /**
@@ -143,6 +155,7 @@ internal fun SectionHeader(
     modifier: Modifier = Modifier,
     onToggle: () -> Unit = {},
     menu: @Composable () -> Unit = {},
+    reveal: () -> Float = FullReveal,
 ) {
     val typography = MaterialTheme.typography
     val scheme = MaterialTheme.colorScheme
@@ -186,6 +199,7 @@ internal fun SectionHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                HeaderStyle.DOT -> Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) { DotHeaderContent(text, reveal) }
                 else -> Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                     Text(
                         text.title,
@@ -230,7 +244,13 @@ private fun SelectCircle(visible: Boolean, selected: Boolean) {
                 .padding(start = Spacing.s)
                 .size(CheckSize)
                 .background(fill, GalleryShape.full)
-                .then(if (selected) Modifier else Modifier.border(CircleStroke, scheme.outline, GalleryShape.full)),
+                .then(
+                    when {
+                        selected -> Modifier
+                        LocalUiStyle.current.isDot -> Modifier.dottedBorder(scheme.outline, GalleryShape.full)
+                        else -> Modifier.border(CircleStroke, scheme.outline, GalleryShape.full)
+                    },
+                ),
         ) {
             // The check pops in from half size, like a tile's (design 7.5).
             AnimatedVisibility(

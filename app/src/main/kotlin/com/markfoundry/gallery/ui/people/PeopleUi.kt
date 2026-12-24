@@ -44,6 +44,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -53,6 +54,12 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.ui.components.dot.DotContainerShape
+import com.markfoundry.gallery.ui.components.dot.DotProgress
+import com.markfoundry.gallery.ui.components.dot.SignalDot
+import com.markfoundry.gallery.ui.components.dot.dotOutline
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ml.BannerAction
 import com.markfoundry.gallery.ml.FaceRef
 import com.markfoundry.gallery.ml.ScanBannerModel
@@ -174,25 +181,33 @@ internal fun FaceAvatar(face: FaceRef?, size: Dp, modifier: Modifier = Modifier,
  */
 @Composable
 internal fun ScanProgressBanner(b: ScanBannerModel, onAction: (BannerAction) -> Unit, modifier: Modifier = Modifier) {
-    val (container, content) = BannerTone.INFO.colors(MaterialTheme.colorScheme)
+    // Dot (DESIGN-DOT 5, "Banner"): outlined, a leading signal dot while the scan runs, a dot progress row.
+    val dot = LocalUiStyle.current.isDot
+    val (container, content) = if (dot) Color.Transparent to MaterialTheme.colorScheme.onSurface else BannerTone.INFO.colors(MaterialTheme.colorScheme)
     val motion = LocalMotion.current
     val progress by animateFloatAsState(b.fraction, motion.effectsSlow(), label = "scanProgress")
     Surface(
         color = container,
         contentColor = content,
-        shape = GalleryShape.l,
-        modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        shape = if (dot) DotContainerShape else GalleryShape.l,
+        modifier = modifier.fillMaxWidth().then(if (dot) Modifier.dotOutline() else Modifier).semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Column(Modifier.padding(start = Spacing.m, end = Spacing.s, top = Spacing.sm, bottom = Spacing.xs)) {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                Icon(Icons.Outlined.Face, contentDescription = null, modifier = Modifier.padding(top = Spacing.xs / 2).size(Spacing.icon))
+                if (dot) {
+                    SignalDot(Modifier.padding(top = Spacing.s))
+                } else {
+                    Icon(Icons.Outlined.Face, contentDescription = null, modifier = Modifier.padding(top = Spacing.xs / 2).size(Spacing.icon))
+                }
                 Column(Modifier.weight(1f).padding(end = Spacing.s)) {
                     RollingCount(b.titleKey()) { Text(b.title, style = MaterialTheme.typography.titleSmall) }
                     Text(b.body, style = MaterialTheme.typography.bodyMedium)
                 }
             }
             val bar = Modifier.fillMaxWidth().padding(start = Spacing.xl + Spacing.xs, end = Spacing.s, top = Spacing.sm)
-            if (motion.reduced) {
+            if (dot) {
+                DotProgress({ progress }, bar)
+            } else if (motion.reduced) {
                 LinearProgressIndicator(progress = { progress }, modifier = bar, color = MaterialTheme.colorScheme.tertiary, trackColor = content.copy(alpha = TRACK_ALPHA))
             } else {
                 LinearWavyProgressIndicator(progress = { progress }, modifier = bar, color = MaterialTheme.colorScheme.tertiary, trackColor = content.copy(alpha = TRACK_ALPHA))

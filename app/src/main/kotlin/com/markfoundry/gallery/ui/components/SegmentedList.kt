@@ -17,7 +17,24 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import com.markfoundry.gallery.ui.components.dot.DotContainerShape
+import com.markfoundry.gallery.ui.components.dot.DotSizes
+import com.markfoundry.gallery.ui.components.dot.dotOutline
+import com.markfoundry.gallery.ui.theme.DotCorners
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -32,8 +49,98 @@ fun segmentCorners(index: Int, count: Int, outer: Dp = Corners.l, inner: Dp = Co
     return SegmentCorners(top, top, bottom, bottom)
 }
 
-fun segmentShape(index: Int, count: Int, outer: Dp = Corners.l, inner: Dp = Corners.xs): Shape =
-    segmentCorners(index, count, outer, inner).let { RoundedCornerShape(it.topStart, it.topEnd, it.bottomEnd, it.bottomStart) }
+fun segmentShape(index: Int, count: Int, outer: Dp = Corners.l, inner: Dp = Corners.xs): Shape = SegmentShape(index, count, outer, inner)
+
+/**
+ * The shape of item [index] of [count] in a group: [segmentCorners] as a rounded rectangle, and its place in the
+ * group, so the Dot style can draw the group as one outline split by dotted dividers ([forDot], [dotSegmentOutline])
+ * without the screens passing anything else.
+ */
+class SegmentShape internal constructor(val index: Int, val count: Int, private val outer: Dp, private val inner: Dp) : Shape {
+    private val rounded = segmentCorners(index, count, outer, inner).let { RoundedCornerShape(it.topStart, it.topEnd, it.bottomEnd, it.bottomStart) }
+    val first: Boolean get() = index == 0
+    val last: Boolean get() = index == count - 1
+
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        rounded.createOutline(size, layoutDirection, density)
+
+    override fun equals(other: Any?): Boolean =
+        other is SegmentShape && other.index == index && other.count == count && other.outer == outer && other.inner == inner
+
+    override fun hashCode(): Int = ((index * 31 + count) * 31 + outer.hashCode()) * 31 + inner.hashCode()
+}
+
+/**
+ * The Dot form of a container shape (DESIGN-DOT 3.3): a group item keeps 28 dp only at the group's two ends and is
+ * square where rows meet (they are split by a dotted divider instead of a gap); any other container is 28 dp.
+ */
+fun Shape.forDot(): Shape = when (this) {
+    is SegmentShape -> RoundedCornerShape(
+        topStart = if (first) DotCorners.large else Corners.none, topEnd = if (first) DotCorners.large else Corners.none,
+        bottomEnd = if (last) DotCorners.large else Corners.none, bottomStart = if (last) DotCorners.large else Corners.none,
+    )
+    else -> DotContainerShape
+}
+
+/**
+ * Draws a group item's part of the Dot group outline (DESIGN-DOT 4 and 5, "list groups"): 1 dp `outlineVariant` sides,
+ * the rounded top on the first row, the rounded bottom on the last, and a dotted divider across the [gap] above every
+ * other row, which the sides bridge. Not a [SegmentShape]: the whole outline.
+ */
+@Composable
+fun Modifier.dotSegmentOutline(shape: Shape, gap: Dp = Spacing.groupItemGap): Modifier {
+    val line = MaterialTheme.colorScheme.outlineVariant
+    val dots = MaterialTheme.colorScheme.outline
+    val segment = shape as? SegmentShape ?: return dotOutline(shape.forDot())
+    return drawWithCache {
+        val stroke = DotSizes.outline.toPx()
+        val half = stroke / 2
+        val g = gap.toPx()
+        val top = if (segment.first) half else -g
+        val bottom = size.height - half
+        val r = minOf(DotCorners.large.toPx(), size.height / 2, size.width / 2)
+        val path = segmentPath(size.width, top, bottom, half, r, segment.first, segment.last)
+        val pitch = DotSizes.dividerPitch.toPx()
+        val dotD = DotSizes.dividerDot.toPx()
+        val inset = Spacing.m.toPx()
+        val n = if (segment.first) 0 else (((size.width - inset * 2) / pitch).toInt() + 1).coerceAtLeast(0)
+        val y = -g / 2
+        onDrawBehind {
+            drawPath(path, line, style = Stroke(stroke))
+            for (i in 0 until n) drawCircle(dots, dotD / 2, Offset(inset + i * pitch, y))
+        }
+    }
+}
+
+/** The open outline of one group item: sides from [top] to [bottom], with rounded ends where it starts or ends the group. */
+internal fun segmentPath(width: Float, top: Float, bottom: Float, inset: Float, r: Float, first: Boolean, last: Boolean): Path = Path().apply {
+    val left = inset
+    val right = width - inset
+    if (first && last) {
+        addRoundRect(androidx.compose.ui.geometry.RoundRect(left, top, right, bottom, CornerRadius(r)))
+        return@apply
+    }
+    if (first) {
+        moveTo(left, bottom)
+        lineTo(left, top + r)
+        arcTo(Rect(left, top, left + 2 * r, top + 2 * r), 180f, 90f, false)
+        lineTo(right - r, top)
+        arcTo(Rect(right - 2 * r, top, right, top + 2 * r), 270f, 90f, false)
+        lineTo(right, bottom)
+    } else if (last) {
+        moveTo(left, top)
+        lineTo(left, bottom - r)
+        arcTo(Rect(left, bottom - 2 * r, left + 2 * r, bottom), 180f, -90f, false)
+        lineTo(right - r, bottom)
+        arcTo(Rect(right - 2 * r, bottom - 2 * r, right, bottom), 90f, -90f, false)
+        lineTo(right, top)
+    } else {
+        moveTo(left, top)
+        lineTo(left, bottom)
+        moveTo(right, top)
+        lineTo(right, bottom)
+    }
+}
 
 /** Builds the rows of a [SegmentedList]. */
 class SegmentedListScope internal constructor() {
@@ -82,7 +189,10 @@ fun SegmentedListItem(
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val color = MaterialTheme.colorScheme.surfaceContainer
+    val dot = LocalUiStyle.current.isDot
+    val color = if (dot) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer
+    val outlined = if (dot) Modifier.dotSegmentOutline(shape) else Modifier
+    val clip = if (dot) shape.forDot() else shape
     val body: @Composable () -> Unit = {
         Row(
             Modifier
@@ -110,9 +220,9 @@ fun SegmentedListItem(
         }
     }
     if (onClick != null) {
-        Surface(onClick = onClick, enabled = enabled, shape = shape, color = color, modifier = modifier.fillMaxWidth(), content = body)
+        Surface(onClick = onClick, enabled = enabled, shape = clip, color = color, modifier = modifier.fillMaxWidth().then(outlined), content = body)
     } else {
-        Surface(shape = shape, color = color, modifier = modifier.fillMaxWidth(), content = body)
+        Surface(shape = clip, color = color, modifier = modifier.fillMaxWidth().then(outlined), content = body)
     }
 }
 

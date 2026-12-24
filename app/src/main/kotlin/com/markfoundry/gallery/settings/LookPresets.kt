@@ -1,9 +1,11 @@
 package com.markfoundry.gallery.settings
 
 /**
- * Looks (design section 3): named patches over [AppSettings]. Choosing one writes every field of its row in the
- * table below and never touches theme, viewer or privacy choices. All looks pin the same keys, so switching between
- * them is lossless. Classic pins the defaults, so a fresh install reads "Classic".
+ * Looks (design section 3, DESIGN-DOT 2.4): named patches over [AppSettings]. Choosing one writes every field of its
+ * row in the table below. It never touches accent, theme mode, viewer or privacy choices; it does set the style
+ * ([AppSettings.uiStyle]: Dot pins DOT, the others STANDARD). All looks pin the same keys, so switching between them is
+ * lossless: Dot only ignores the accent, wallpaper colours, pure black and neutral backgrounds, it never writes them.
+ * Classic pins the defaults, so a fresh install reads "Classic".
  *
  * Column counts are a zoom level ([zoomKeys]): a look sets them, but changing them (pinching the grid) keeps the look.
  * Any other pinned value edited turns the look into Custom, remembering the base in [AppSettings.lookBase]. A
@@ -36,6 +38,7 @@ object LookPresets {
         val header: HeaderStyle, val serif: Boolean, val sticky: Boolean, val lead: Boolean,
         val videoBadge: Boolean, val favoriteBadge: Boolean, val badge: BadgeStyle,
         val density: UiDensity, val bar: NavBarStyle, val labels: NavLabels, val hideBars: Boolean, val memories: Boolean,
+        val style: UiStyle = UiStyle.STANDARD,
     )
 
     private fun preset(look: Look, title: String, blurb: String, r: Row) = with(SettingsRegistry) {
@@ -47,7 +50,7 @@ object LookPresets {
                 Pin(headerStyle, r.header), Pin(headerSerif, r.serif), Pin(stickyHeaders, r.sticky), Pin(sectionLead, r.lead),
                 Pin(videoBadge, r.videoBadge), Pin(favoriteBadge, r.favoriteBadge), Pin(badgeStyle, r.badge),
                 Pin(density, r.density), Pin(navBarStyle, r.bar), Pin(navLabels, r.labels), Pin(hideBarsOnScroll, r.hideBars),
-                Pin(memoriesStrip, r.memories),
+                Pin(memoriesStrip, r.memories), Pin(uiStyle, r.style),
             ),
         )
     }
@@ -79,6 +82,15 @@ object LookPresets {
             Row(
                 4, 7, 2, 2, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.OVERLINE, false, false, false,
                 false, false, BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.NEVER, true, false,
+            ),
+        ),
+        // DESIGN-DOT 2.4. The memory strip works in Dot but the look starts without it (owner's answer to question 6).
+        preset(
+            Look.DOT, "Dot", "Black, white, one red. Dot-matrix dates",
+            Row(
+                4, 7, 2, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.DOT, false, true, false,
+                true, true, BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.SELECTED, false, false,
+                style = UiStyle.DOT,
             ),
         ),
     )

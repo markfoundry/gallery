@@ -64,6 +64,12 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.TextStyle
+import com.markfoundry.gallery.ui.components.dot.DotCounter
+import com.markfoundry.gallery.ui.components.dot.DotGap
+import com.markfoundry.gallery.ui.components.dot.DotType
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.MediaFormat
@@ -107,7 +113,10 @@ fun ClearSelectionButton(selection: SelectionState) {
     ToolbarIconButton(ToolbarAction("Clear selection", Icons.Outlined.Close, selection::clear))
 }
 
-/** "1,204 selected", every digit rolling up or down on its own as the count changes (design 5.6 and 7.8). */
+/**
+ * "1,204 selected", every digit rolling up or down on its own as the count changes (design 5.6 and 7.8). Dot: the
+ * count in dot type (dot.title) swapping column by column (7.D2), then a mono "SELECTED".
+ */
 @Composable
 fun SelectionCount(selection: SelectionState, modifier: Modifier = Modifier) {
     val style = MaterialTheme.typography.titleLarge
@@ -123,8 +132,14 @@ fun SelectionCount(selection: SelectionState, modifier: Modifier = Modifier) {
         },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RollingNumber(n, style)
-        Text(" selected", style = style)
+        if (LocalUiStyle.current.isDot) {
+            val format = remember { NumberFormat.getIntegerInstance() }
+            DotCounter(format.format(n), DotType.title, fallback = style)
+            Text("SELECTED", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = DotGap))
+        } else {
+            RollingNumber(n, style)
+            Text(" selected", style = style)
+        }
     }
 }
 
@@ -187,7 +202,7 @@ fun SelectionActions(
         ToolbarIconButton(ToolbarAction("More options", Icons.Outlined.MoreVert, { menu = true }))
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
-                text = { Text(if (allSelected) "Select none" else "Select all") },
+                text = { Text(dotCase(if (allSelected) "Select none" else "Select all")) },
                 leadingIcon = { Icon(if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll, contentDescription = null) },
                 onClick = {
                     menu = false
@@ -218,7 +233,7 @@ fun SelectionTopBar(
         navigationIcon = { ClearSelectionButton(selection) },
         actions = {
             TextButton(onClick = { if (allSelected) selection.clear() else selection.selectAll(items) }) {
-                Text(if (allSelected) "Select none" else "Select all")
+                Text(dotCase(if (allSelected) "Select none" else "Select all"))
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),

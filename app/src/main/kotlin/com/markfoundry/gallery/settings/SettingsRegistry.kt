@@ -185,6 +185,22 @@ object SettingsRegistry {
 
     private val hidden: (AppSettings, Env) -> Availability = { _, _ -> Availability.Hidden }
 
+    /** Why a colour setting is greyed out while the Dot style is on (DESIGN-DOT 2.3). */
+    const val NOT_USED_BY_DOT = "Not used by the Dot style."
+
+    /** Under the Colour group while Dot is on (DESIGN-DOT 5, "Settings"). */
+    const val DOT_COLOURS_KEPT = "Your accent and wallpaper choices are kept and return when you pick another look."
+
+    /**
+     * Settings the Dot style overrides (DESIGN-DOT 2.3): kept, and shown disabled with the reason. A row [next] hides
+     * (no wallpaper colours before Android 12) stays hidden; everything else reads [NOT_USED_BY_DOT] while Dot is on.
+     */
+    private fun unlessDot(next: (AppSettings, Env) -> Availability = { _, _ -> Availability.Enabled }): (AppSettings, Env) -> Availability =
+        { s, env ->
+            val base = next(s, env)
+            if (s.uiStyle == UiStyle.DOT && base != Availability.Hidden) Availability.Disabled(NOT_USED_BY_DOT) else base
+        }
+
     // Home: the Simple / Advanced control (drawn by the screen, not as a row).
     val settingsAdvanced = ToggleSetting(
         "settingsAdvanced", "Advanced settings", "Show every setting, not only the everyday ones", Page.HOME, false,
@@ -196,6 +212,13 @@ object SettingsRegistry {
     val look = LookSetting(
         "look", "Look", "Tap a look to apply it. Change anything after and it becomes Custom.", Page.LOOK, true,
         listOf("preset", "style", "layout", "custom", "look"),
+    )
+    /** Drawn under the look picker as a segmented control; Dot pins DOT, every other look STANDARD (DESIGN-DOT 2.3). */
+    val uiStyle = ChoiceSetting(
+        "uiStyle", "Style", "Standard follows your colours. Dot is black, white and one red, with dot-matrix headings", Page.LOOK, true,
+        listOf("dot", "matrix", "mono", "monochrome", "black and white", "industrial", "led", "pixel"),
+        listOf(Option(UiStyle.STANDARD, "Standard"), Option(UiStyle.DOT, "Dot")),
+        { it.uiStyle }, { s, v -> s.copy(uiStyle = v) },
     )
     val columnsPortrait = IntSetting(
         "columnsPortrait", "Columns", "Photos per row with the phone upright. Pinching the grid changes it too", Page.LOOK, false,
@@ -235,10 +258,10 @@ object SettingsRegistry {
     )
     val headerStyle = ChoiceSetting(
         "headerStyle", "Headers", "How the date headers in the timeline look", Page.LOOK, false,
-        listOf("headers", "date", "title", "section", "large", "overline"),
+        listOf("headers", "date", "title", "section", "large", "overline", "dot"),
         listOf(
             Option(HeaderStyle.STANDARD, "Standard"), Option(HeaderStyle.COMPACT, "Compact"),
-            Option(HeaderStyle.LARGE, "Large"), Option(HeaderStyle.OVERLINE, "Overline"),
+            Option(HeaderStyle.LARGE, "Large"), Option(HeaderStyle.OVERLINE, "Overline"), Option(HeaderStyle.DOT, "Dot"),
         ),
         { it.headerStyle }, { s, v -> s.copy(headerStyle = v) },
     )
@@ -313,7 +336,7 @@ object SettingsRegistry {
         "amoled", "Pure black background", "For OLED screens. Dark theme only.", Page.THEME, true,
         listOf("amoled", "oled", "black", "battery", "night", "dark"),
         { it.amoled }, { s, v -> s.copy(amoled = v) },
-        { s, env ->
+        unlessDot { s, env ->
             when {
                 s.themeMode == ThemeMode.LIGHT -> Availability.Disabled("Dark theme only. Theme is set to Light.")
                 s.themeMode == ThemeMode.SYSTEM && !env.systemDark -> Availability.Disabled("Dark theme only. The phone is in light mode now.")
@@ -325,14 +348,14 @@ object SettingsRegistry {
         "dynamicColor", "Use wallpaper colours", "Android 12 and later", Page.THEME, true,
         listOf("dynamic", "material you", "monet", "wallpaper", "colour", "color"),
         { it.dynamicColor }, { s, v -> s.copy(dynamicColor = v) },
-        { _, env -> if (env.sdk >= 31) Availability.Enabled else Availability.Hidden },
+        unlessDot { _, env -> if (env.sdk >= 31) Availability.Enabled else Availability.Hidden },
     )
     val accent = IntSetting(
         "accent", "Accent colour", "The colour buttons, switches and highlights are built from", Page.THEME, true,
         listOf("color", "colour", "accent", "tint", "palette") + accentNames.map { it.lowercase() },
         min = 0, max = AppSettings.ACCENT_COUNT - 1, step = 1, live = true, style = IntStyle.ACCENT,
         format = { accentNames.getOrElse(it) { "Accent ${it + 1}" } }, get = { it.accent }, set = { s, v -> s.copy(accent = v) },
-        availability = { s, env ->
+        availability = unlessDot { s, env ->
             if (env.sdk >= 31 && s.dynamicColor) Availability.Disabled("Turn off wallpaper colours to pick an accent.") else Availability.Enabled
         },
     )
@@ -340,7 +363,7 @@ object SettingsRegistry {
         "neutralSurfaces", "Neutral backgrounds", "Keeps colour casts away from photos", Page.THEME, false,
         listOf("neutral", "grey", "gray", "background", "tint", "cast", "wallpaper", "surface"),
         { it.neutralSurfaces }, { s, v -> s.copy(neutralSurfaces = v) },
-        { s, env ->
+        unlessDot { s, env ->
             when {
                 env.sdk < 31 -> Availability.Hidden
                 !s.dynamicColor -> Availability.Disabled("Only with wallpaper colours. Accent colours always use neutral backgrounds.")
@@ -533,7 +556,7 @@ object SettingsRegistry {
 
     val settings: List<Setting<*>> = listOf(
         settingsAdvanced,
-        look, columnsPortrait, columnsLandscape, spacing, tileCorner, gridEdge, tileShape,
+        look, uiStyle, columnsPortrait, columnsLandscape, spacing, tileCorner, gridEdge, tileShape,
         headerStyle, headerSerif, stickyHeaders, sectionLead, videoBadge, favoriteBadge, badgeStyle,
         density, navBarStyle, navLabels, hideBarsOnScroll, memoriesStrip,
         themeMode, amoled, dynamicColor, accent, neutralSurfaces, textScale, motion, haptics,

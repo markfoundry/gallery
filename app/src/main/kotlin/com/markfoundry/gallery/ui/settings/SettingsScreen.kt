@@ -91,10 +91,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.ui.components.dot.PushedTitle
+import com.markfoundry.gallery.settings.UiStyle
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaManage
@@ -251,6 +252,8 @@ fun SettingsScreen(
         val before = current
         if (look == Look.CUSTOM || before.look == look) return
         onSettings { LookPresets.apply(it, look) }
+        // Dot: choosing a Look card is confirmed by touch (DESIGN-DOT 6).
+        if (look == Look.DOT || before.uiStyle == UiStyle.DOT) haptics.perform(HapticFeedbackType.Confirm)
         snack("${LookPresets.of(look)?.title} look applied", "Undo") { onSettings { LookPresets.undo(it, before, look) } }
     }
 
@@ -429,7 +432,7 @@ private fun PageScaffold(title: String, onBack: (() -> Unit)?, content: @Composa
     val behavior = TopAppBarDefaults.pinnedScrollBehavior()
     Column(Modifier.fillMaxSize().nestedScroll(behavior.nestedScrollConnection)) {
         TopAppBar(
-            title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            title = { PushedTitle(title) },
             navigationIcon = { if (onBack != null) ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack)) },
             expandedHeight = LocalLookTokens.current.topBarHeight,
             colors = TopAppBarDefaults.topAppBarColors(

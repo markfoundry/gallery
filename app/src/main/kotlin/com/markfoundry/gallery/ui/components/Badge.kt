@@ -36,6 +36,8 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.settings.BadgeStyle
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -52,6 +54,12 @@ private val PillGap = 2.dp
 private val PillPadVertical = 2.dp
 private val CirclePad = 3.dp
 private val ShadowOffset = 1.dp
+
+// Dot (DESIGN-DOT 5, "Badges"): black 70% pills, an 11 dp play glyph, a 16 dp signal-red heart with a 2 dp shadow.
+private val DotPill = Color.Black.copy(alpha = 0.7f)
+private val DotPlayGlyph = 11.dp
+private val DotHeartGlyph = 16.dp
+private val DotHeartShadow = 2.dp
 
 /** Text on tile badges grows with the font up to 1.3 times (design 8), then stops. */
 private const val BADGE_MAX_FONT_SCALE = 1.3f
@@ -70,6 +78,8 @@ internal class TileBadges(
     val check: Painter,
     val measurer: TextMeasurer,
     val text: TextStyle,
+    val dot: Boolean = false,
+    val signal: Color = Color.Unspecified,
 )
 
 @Composable
@@ -84,11 +94,13 @@ internal fun rememberTileBadges(
     val heart = rememberVectorPainter(Icons.Filled.Favorite)
     val check = rememberVectorPainter(Icons.Filled.Check)
     val base = MaterialTheme.typography.labelSmall
-    return remember(showVideo, showFavorite, style, play, heart, check, measurer, base, fontScale) {
+    val dot = LocalUiStyle.current.isDot
+    val signal = MaterialTheme.colorScheme.error
+    return remember(showVideo, showFavorite, style, play, heart, check, measurer, base, fontScale, dot, signal) {
         // Undo the part of the font scale above the cap, so the pill never outgrows a small tile.
         val cap = if (fontScale > BADGE_MAX_FONT_SCALE) BADGE_MAX_FONT_SCALE / fontScale else 1f
         val text = base.copy(color = Color.White, fontSize = base.fontSize * cap, lineHeight = 14.sp * cap)
-        TileBadges(showVideo, showFavorite, style, play, heart, check, measurer, text)
+        TileBadges(showVideo, showFavorite, style, play, heart, check, measurer, text, dot, signal)
     }
 }
 
@@ -112,7 +124,7 @@ internal fun DrawScope.drawTileBadges(
     val inset = BadgeInset.toPx()
     val rtl = layoutDirection == LayoutDirection.Rtl
     if (video && badges.showVideo) {
-        val glyph = PlayGlyph.toPx()
+        val glyph = (if (badges.dot) DotPlayGlyph else PlayGlyph).toPx()
         val textW = duration?.size?.width?.toFloat() ?: 0f
         val textH = duration?.size?.height?.toFloat() ?: 0f
         val h = maxOf(glyph, textH) + PillPadVertical.toPx() * 2
@@ -120,7 +132,7 @@ internal fun DrawScope.drawTileBadges(
         val left = if (rtl) box.left + inset else box.right - inset - w
         val top = box.bottom - inset - h
         if (badges.style == BadgeStyle.PILL) {
-            drawRoundRect(BadgePill, Offset(left, top), Size(w, h), CornerRadius(h / 2))
+            drawRoundRect(if (badges.dot) DotPill else BadgePill, Offset(left, top), Size(w, h), CornerRadius(h / 2))
             val glyphLeft = if (duration != null) left + PillPadStart.toPx() else left + (w - glyph) / 2
             drawGlyph(badges.play, glyphLeft, top + (h - glyph) / 2, glyph, Color.White)
             if (duration != null) {
@@ -131,7 +143,16 @@ internal fun DrawScope.drawTileBadges(
             drawShadowedGlyph(badges.play, x, box.bottom - inset - glyph, glyph)
         }
     }
-    if (favorite > 0f && badges.showFavorite) {
+    if (favorite > 0f && badges.showFavorite && badges.dot) {
+        // Dot: the heart is the one red thing on the grid, with no pill (open question 7).
+        val glyph = DotHeartGlyph.toPx()
+        val left = if (rtl) box.right - inset - glyph else box.left + inset
+        val top = box.bottom - inset - glyph
+        scale(favoriteScale, Offset(left + glyph / 2, top + glyph / 2)) {
+            drawGlyph(badges.heart, left, top + DotHeartShadow.toPx(), glyph, Color.Black, favorite)
+            drawGlyph(badges.heart, left, top, glyph, badges.signal, favorite)
+        }
+    } else if (favorite > 0f && badges.showFavorite) {
         val glyph = HeartGlyph.toPx()
         val d = if (badges.style == BadgeStyle.PILL) glyph + CirclePad.toPx() * 2 else glyph
         val left = if (rtl) box.right - inset - d else box.left + inset
@@ -182,12 +203,23 @@ private fun DrawScope.drawShadowedGlyph(painter: Painter, left: Float, top: Floa
 /**
  * A badge as a composable, for places that are not tiles in a large grid (Trash "days left", "Pinned", "Keep",
  * "Best"): labelSmall on a pill. [warning] uses `errorContainer` (1 to 3 days left); otherwise black 55% and white.
+ * Dot: mono capitals on black 70%, and a warning is the signal fill.
  */
 @Composable
 fun MediaBadge(text: String, modifier: Modifier = Modifier, icon: ImageVector? = null, warning: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
-    val container = if (warning) scheme.errorContainer else BadgePill
-    val content = if (warning) scheme.onErrorContainer else Color.White
+    val dot = LocalUiStyle.current.isDot
+    val container = when {
+        warning && dot -> scheme.error
+        warning -> scheme.errorContainer
+        dot -> DotPill
+        else -> BadgePill
+    }
+    val content = when {
+        warning && dot -> scheme.onError
+        warning -> scheme.onErrorContainer
+        else -> Color.White
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(PillGap),
@@ -196,6 +228,6 @@ fun MediaBadge(text: String, modifier: Modifier = Modifier, icon: ImageVector? =
             .padding(horizontal = Spacing.s, vertical = PillPadVertical),
     ) {
         if (icon != null) Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(Spacing.badgeIcon))
-        Text(text, style = MaterialTheme.typography.labelSmall, color = content)
+        Text(if (dot) text.uppercase() else text, style = MaterialTheme.typography.labelSmall, color = content)
     }
 }

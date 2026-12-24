@@ -44,6 +44,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import com.markfoundry.gallery.ui.components.dot.DotField
+import com.markfoundry.gallery.ui.components.dot.DotPictograms
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
@@ -185,7 +189,13 @@ internal fun VaultHeadline(
 ) {
     val align = if (centered) Alignment.CenterHorizontally else Alignment.Start
     Column(modifier.fillMaxWidth(), horizontalAlignment = align) {
-        IconWell(icon, size = WellSize.MEDIUM, modifier = iconModifier)
+        // Dot: the lock (or other) pictogram in a dot field instead of the well (DESIGN-DOT 5, "Vault unlock").
+        val pictogram = if (LocalUiStyle.current.isDot) DotPictograms.forIcon(icon.name) else null
+        if (pictogram != null) {
+            DotField(pictogram, iconModifier, cell = WellSize.MEDIUM.box / DotPictograms.SIZE)
+        } else {
+            IconWell(icon, size = WellSize.MEDIUM, modifier = iconModifier)
+        }
         Text(
             title,
             style = MaterialTheme.typography.headlineSmall,

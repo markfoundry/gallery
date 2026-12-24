@@ -38,6 +38,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.ui.theme.DotPalette
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalThemeFlags
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -50,6 +54,8 @@ data class ToolbarAction(
     val onClick: () -> Unit,
     val enabled: Boolean = true,
     val destructive: Boolean = false,
+    /** Dot only: draw the icon in the signal red (a favourite that is on, DESIGN-DOT 5). */
+    val signal: Boolean = false,
 )
 
 /** The actions shown as icon buttons and the ones that go in the overflow menu. */
@@ -66,8 +72,11 @@ fun splitActions(actions: List<ToolbarAction>, maxIcons: Int): ToolbarSplit =
 @Composable
 fun SelectionToolbar(primary: ToolbarAction, actions: List<ToolbarAction>, modifier: Modifier = Modifier) {
     val split = splitActions(actions, maxIcons = 4)
+    val scheme = MaterialTheme.colorScheme
+    // Dot (DESIGN-DOT 5): the inverted capsule at full strength, its leading button inverted again (black on white).
+    val dot = LocalUiStyle.current.isDot
     val colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(
-        toolbarContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+        toolbarContainerColor = if (dot) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.94f),
     )
     GalleryFloatingToolbar(colors, modifier) {
         Button(
@@ -75,12 +84,12 @@ fun SelectionToolbar(primary: ToolbarAction, actions: List<ToolbarAction>, modif
             enabled = primary.enabled,
             contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
             colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
+                containerColor = if (dot) scheme.onPrimaryContainer else scheme.primary,
+                contentColor = if (dot) scheme.primaryContainer else scheme.onPrimary,
             ),
         ) {
             Icon(primary.icon, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-            Text(primary.label, modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+            Text(dotCase(primary.label), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
         }
         for (a in split.visible) ToolbarIconButton(a, colors.toolbarContentColor)
         if (split.overflow.isNotEmpty()) OverflowButton(split.overflow, colors.toolbarContentColor)
@@ -91,6 +100,9 @@ fun SelectionToolbar(primary: ToolbarAction, actions: List<ToolbarAction>, modif
 private val ViewerPill = Color.White.copy(alpha = 0.14f).compositeOver(Color.Black).copy(alpha = 0.94f)
 private val ViewerPillHairline = Color.White.copy(alpha = 0.18f)
 
+// Dot: the viewer toolbar is pure black with a #3D3D3D outline (white 24% over black).
+private val DotViewerHairline = Color.White.copy(alpha = 0.24f)
+
 /**
  * The viewer's toolbar (design 6.3): a floating pill like the navigation bar, five icon buttons (more go to an
  * overflow). On the BLACK viewer ([onBlack]) it is a charcoal pill with a hairline so it stays visible; on a THEME
@@ -99,13 +111,20 @@ private val ViewerPillHairline = Color.White.copy(alpha = 0.18f)
 @Composable
 fun ViewerToolbar(actions: List<ToolbarAction>, onBlack: Boolean, modifier: Modifier = Modifier) {
     val split = splitActions(actions, maxIcons = 6)
+    val dot = LocalUiStyle.current.isDot
     val colors = if (onBlack) {
-        FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = ViewerPill, toolbarContentColor = Color.White)
+        FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = if (dot) Color.Black else ViewerPill, toolbarContentColor = Color.White)
     } else {
         FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
     }
-    GalleryFloatingToolbar(colors, modifier, border = !onBlack, hairline = if (onBlack) ViewerPillHairline else null) {
-        for (a in split.visible) ToolbarIconButton(a, colors.toolbarContentColor)
+    val hairline = when {
+        !onBlack -> null
+        dot -> DotViewerHairline
+        else -> ViewerPillHairline
+    }
+    val signal = if (onBlack) Color(DotPalette.SIGNAL_DARK) else MaterialTheme.colorScheme.error
+    GalleryFloatingToolbar(colors, modifier, border = !onBlack, hairline = hairline) {
+        for (a in split.visible) ToolbarIconButton(a, if (dot && a.signal) signal else colors.toolbarContentColor)
         if (split.overflow.isNotEmpty()) OverflowButton(split.overflow, colors.toolbarContentColor)
     }
 }

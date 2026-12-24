@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,7 +27,15 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.ui.components.dot.DotField
+import com.markfoundry.gallery.ui.components.dot.DotFont
+import com.markfoundry.gallery.ui.components.dot.DotPictograms
+import com.markfoundry.gallery.ui.components.dot.DotText
+import com.markfoundry.gallery.ui.components.dot.DotType
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.Spacing
 
 /** NEUTRAL for "nothing here", ERROR for "this failed", WORKING for "the phone is busy for you" (its well breathes). */
@@ -41,6 +50,8 @@ internal fun EmptyTone.well(): WellTone = when (this) {
 /**
  * The one empty, error and "working" state (design 5.46): a 112 dp icon well, a title, an optional sentence (at most
  * 280 dp wide) and an optional text button, centred in the space it is given. It scrolls when the text is very large.
+ * Dot (DESIGN-DOT 5): the icon's pictogram in a [DotField] (or the icon in an outlined circle when there is none), a
+ * short title in dot type, an outlined capsule action.
  */
 @Composable
 fun EmptyState(
@@ -59,13 +70,23 @@ fun EmptyState(
             modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Spacing.l, vertical = Spacing.xl),
         ) {
             val breathing = tone == EmptyTone.WORKING && !LocalMotion.current.reduced
-            IconWell(icon, size = WellSize.LARGE, tone = tone.well(), modifier = if (breathing) Modifier.breathing() else Modifier)
-            Text(
-                title,
-                style = MaterialTheme.typography.titleLarge,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = Spacing.l).semantics { heading() },
-            )
+            val dot = LocalUiStyle.current.isDot
+            val pictogram = if (dot) DotPictograms.forIcon(icon.name) else null
+            if (pictogram != null) {
+                DotField(pictogram)
+            } else {
+                IconWell(icon, size = WellSize.LARGE, tone = tone.well(), modifier = if (breathing) Modifier.breathing() else Modifier)
+            }
+            if (dot && title.length <= DotType.MAX_CHARS && DotFont.supports(title)) {
+                DotText(title, DotType.header, Modifier.padding(top = Spacing.l), heading = true, fallback = MaterialTheme.typography.titleLarge)
+            } else {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = Spacing.l).semantics { heading() },
+                )
+            }
             if (body != null) {
                 Text(
                     body,
@@ -76,7 +97,11 @@ fun EmptyState(
                 )
             }
             if (actionLabel != null && onAction != null) {
-                TextButton(onClick = onAction, modifier = Modifier.padding(top = Spacing.sm)) { Text(actionLabel) }
+                if (dot) {
+                    OutlinedButton(onClick = onAction, modifier = Modifier.padding(top = Spacing.m)) { Text(dotCase(actionLabel)) }
+                } else {
+                    TextButton(onClick = onAction, modifier = Modifier.padding(top = Spacing.sm)) { Text(actionLabel) }
+                }
             }
         }
     }
