@@ -298,6 +298,18 @@ class VaultTest {
     }
 
     @Test
+    fun damageFoundWhileOpenRefusesPinActionsInsteadOfThrowing() {
+        val (v, _) = env.created()
+        keysFile.writeText("not json")
+        assertEquals(Vault.PinGated.Denied(UnlockResult.Damaged), v.confirmPin("135790"))
+        assertEquals(Vault.PinChange.Denied(UnlockResult.Damaged), v.changePin("135790", "246813", "246813"))
+        assertEquals(Vault.PinGated.Denied(UnlockResult.Damaged), v.deleteVault("135790"))
+        assertTrue(v.state.value is VaultState.Open) // what is open stays usable until it locks
+        v.lock()
+        assertEquals(VaultState.Damaged, v.state.value)
+    }
+
+    @Test
     fun aKeyFileAskingForHugeKeyDerivationCostIsDamaged() {
         val (v, _) = env.created()
         v.lock()

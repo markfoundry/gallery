@@ -521,6 +521,8 @@ class Vault(
             }
         } catch (_: KeyUnavailableException) {
             PinCheck.Bad(UnlockResult.PinUnavailable)
+        } catch (_: VaultDamagedException) {
+            PinCheck.Bad(UnlockResult.Damaged) // closed, the next state is Damaged; open, the action is refused
         }
     }
 
