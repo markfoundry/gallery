@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -59,7 +60,9 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,6 +75,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -103,6 +110,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 private val Section.icon: ImageVector
     get() = when (this) {
@@ -225,6 +233,7 @@ fun SettingsScreen(
     fun restore(snapshot: AppSettings) = onSettings { now -> snapshot.copy(manageMediaPrompted = now.manageMediaPrompted) }
 
     fun applyLook(look: Look) {
+        focus.clearFocus()
         val before = current
         if (before.look == look) return
         buzz(HapticFeedbackType.Confirm)
@@ -288,6 +297,13 @@ fun SettingsScreen(
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
 
+    // The keyboard goes away when the list moves, so results and snackbars are not hidden behind it.
+    LaunchedEffect(listState.isScrollInProgress) { if (listState.isScrollInProgress) focus.clearFocus() }
+
+    // AppRoot's bottom bar sits under this screen and is already covered by the keyboard: only pad the rest.
+    val density = LocalDensity.current
+    var belowPx by remember { mutableIntStateOf(0) }
+
     BackHandler(enabled = query.isNotEmpty()) {
         query = ""
         focus.clearFocus()
@@ -300,7 +316,11 @@ fun SettingsScreen(
     val simpleVisible = remember(settings, env) { SettingsRegistry.settings.count { it.simple && SettingsRegistry.visible(it, settings, env) } }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        modifier = Modifier
+            .nestedScroll(scroll.nestedScrollConnection)
+            .onGloballyPositioned { c ->
+                belowPx = (c.findRootCoordinates().size.height - c.boundsInRoot().bottom).roundToInt().coerceAtLeast(0)
+            },
         contentWindowInsets = WindowInsets(0),
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
@@ -320,7 +340,11 @@ fun SettingsScreen(
     ) { padding ->
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().padding(padding).imePadding(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .consumeWindowInsets(PaddingValues(bottom = with(density) { belowPx.toDp() }))
+                .imePadding(),
             contentPadding = PaddingValues(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -354,14 +378,30 @@ fun SettingsScreen(
                                 manage = MediaManage.status(canManage),
                                 facts = facts,
                                 changedTotal = SettingsRegistry.settings.count { it.isChanged(settings) },
-                                onSelectMore = { permissionLauncher.launch(MediaAccess.permissionsToRequest()) },
-                                onAppSettings = { context.tryStart(MediaManage.appDetailsIntent(context)) },
+                                onSelectMore = {
+                                    focus.clearFocus()
+                                    permissionLauncher.launch(MediaAccess.permissionsToRequest())
+                                },
+                                onAppSettings = {
+                                    focus.clearFocus()
+                                    context.tryStart(MediaManage.appDetailsIntent(context))
+                                },
                                 onManage = {
+                                    focus.clearFocus()
                                     if (!context.tryStart(MediaManage.settingsIntent(context))) context.tryStart(MediaManage.appDetailsIntent(context))
                                 },
-                                onExport = { exportLauncher.launch(SettingsBackup.fileName(LocalDate.now().toString())) },
-                                onImport = { importLauncher.launch(SettingsBackup.OPEN_TYPES) },
-                                onResetAll = { dialog = Dialog.ConfirmResetAll },
+                                onExport = {
+                                    focus.clearFocus()
+                                    exportLauncher.launch(SettingsBackup.fileName(LocalDate.now().toString()))
+                                },
+                                onImport = {
+                                    focus.clearFocus()
+                                    importLauncher.launch(SettingsBackup.OPEN_TYPES)
+                                },
+                                onResetAll = {
+                                    focus.clearFocus()
+                                    dialog = Dialog.ConfirmResetAll
+                                },
                             ),
                         )
                     }

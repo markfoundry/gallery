@@ -13,6 +13,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +54,7 @@ import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.Look
 import com.markfoundry.gallery.settings.LookSetting
 import com.markfoundry.gallery.settings.Presets
+import com.markfoundry.gallery.settings.SettingsRegistry
 import com.markfoundry.gallery.settings.TileShape
 
 /** The look cards at the top of Appearance. Each card draws a small grid from that look's own values. */
@@ -113,7 +116,7 @@ private fun LookCard(title: String, blurb: String, preview: AppSettings, selecte
             blurb,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
+            maxLines = 3,
             minLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 4.dp),
@@ -130,21 +133,49 @@ private fun SelectedBadge(visible: Boolean, modifier: Modifier) {
     }
 }
 
-/** The live preview at the top of "Grid and layout": the same drawing, from the current settings. */
+/** The live preview at the top of "Grid and layout": a small phone drawn from the current settings. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GridPreview(settings: AppSettings) {
-    Column(Modifier.fillMaxWidth().padding(16.dp)) {
-        Text("Preview", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val c = MaterialTheme.colorScheme
+    val frame = RoundedCornerShape(22.dp)
+    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
-                .padding(top = 8.dp)
-                .fillMaxWidth()
-                .height(168.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                .semantics { contentDescription = "Preview of the grid with these settings" },
+                .width(132.dp)
+                .height(224.dp)
+                .clip(frame)
+                .background(c.surfaceContainerLowest)
+                .border(1.dp, c.outlineVariant, frame)
+                .semantics { contentDescription = "Preview of the photo grid with these settings" },
         ) {
-            MiniGrid(settings, scale = 0.7f, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp))
+            MiniGrid(settings, scale = 0.32f, modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 12.dp))
+        }
+        Column(Modifier.padding(start = 16.dp).weight(1f)) {
+            Text("Live preview", style = MaterialTheme.typography.titleMedium)
+            Supporting("Follows every change below.")
+            val r = SettingsRegistry
+            val facts = listOf(
+                r.columnsPortrait.label(settings),
+                "Gap: " + r.spacing.label(settings).lowercase(),
+                if (settings.tileCornerDp == 0) "Square corners" else "Corners: ${r.tileCorner.label(settings)}",
+                r.tileShape.label(settings),
+                "By " + r.grouping.label(settings).lowercase(),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 10.dp),
+            ) {
+                for (f in facts) {
+                    Text(
+                        f,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = c.onSecondaryContainer,
+                        modifier = Modifier.background(c.secondaryContainer, CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
         }
     }
 }

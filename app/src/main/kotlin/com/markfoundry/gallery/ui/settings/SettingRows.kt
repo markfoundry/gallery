@@ -259,21 +259,23 @@ fun SliderRow(setting: IntSetting, env: RowEnv) {
     LaunchedEffect(value) { if (!state.isDragging && snap(state.value) != value) state.value = value.toFloat() }
     val draft = snap(state.value)
     Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp)) {
+        // Value on the title line, summary below at full width: stays readable at large text sizes.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Box(Modifier.weight(1f).padding(end = 8.dp)) {
                 TitleLine(setting.title, setting.isChanged(env.settings), env.advancedTag)
-                Supporting(env.summary(setting.summary))
             }
             Text(
                 setting.format(draft),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
                 modifier = Modifier
                     .background(MaterialTheme.colorScheme.secondaryContainer, CircleShape)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
             ResetButton(setting.isChanged(env.settings), setting.title, env.onReset)
         }
+        Supporting(env.summary(setting.summary), Modifier.padding(end = 12.dp))
         Slider(
             state = state,
             onValueChange = { f ->
