@@ -59,7 +59,9 @@ class OrtTensorRunner private constructor(private val env: OrtEnvironment, priva
                 return OrtTensorRunner(env, session)
             } catch (e: OrtException) {
                 throw ModelLoadException("ONNX: could not load the model: ${e.message}", e)
-            } catch (e: UnsatisfiedLinkError) {
+            } catch (e: LinkageError) {
+                // UnsatisfiedLinkError the first time the native library is missing; NoClassDefFoundError on every
+                // later call (OrtEnvironment's static setup failed once), which "Try again" would otherwise crash on.
                 throw ModelLoadException("ONNX: the runtime is not available on this phone", e)
             }
         }
