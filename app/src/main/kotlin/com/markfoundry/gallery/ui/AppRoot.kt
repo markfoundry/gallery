@@ -97,7 +97,9 @@ import com.markfoundry.gallery.ui.components.LocalBarHost
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
 import com.markfoundry.gallery.ui.components.LocalOpenSettings
+import com.markfoundry.gallery.ui.components.LocalSharedMediaTarget
 import com.markfoundry.gallery.ui.components.LocalSharedTransitionScope
+import com.markfoundry.gallery.ui.components.SharedMediaTarget
 import com.markfoundry.gallery.ui.components.LocalTabReselects
 import com.markfoundry.gallery.ui.components.NavItem
 import com.markfoundry.gallery.ui.components.NavRail
@@ -355,8 +357,9 @@ private fun Routes(
     modifier: Modifier,
 ) {
     val motion = LocalMotion.current
+    val sharedTarget = remember { SharedMediaTarget() }
     SharedTransitionLayout(modifier) {
-        CompositionLocalProvider(LocalSharedTransitionScope provides this) {
+        CompositionLocalProvider(LocalSharedTransitionScope provides this, LocalSharedMediaTarget provides sharedTarget) {
             NavHost(
                 navController = nav,
                 startDestination = startRoute,

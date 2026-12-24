@@ -3,6 +3,9 @@ package com.markfoundry.gallery.ui.components
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 
 /**
@@ -20,3 +23,15 @@ val LocalNavAnimatedVisibilityScope = compositionLocalOf<AnimatedVisibilityScope
 
 /** The one key format both sides use, so the grid and the viewer always agree. */
 fun sharedMediaKey(id: Long): String = "media-$id"
+
+/**
+ * The one photo whose tile and viewer page share bounds right now (design 10.4 risk 1: only that one registers a
+ * shared state, so a 50k grid pays nothing). The grid sets [id] on tap; the viewer updates it on every page change so
+ * the flight back lands on the tile of the photo the user ended on. null = no shared element (previews, tests).
+ */
+class SharedMediaTarget {
+    var id: Long? by mutableStateOf(null)
+}
+
+/** Provided once by the shell; read by `MediaTile` (grid side) and the viewer page (viewer side). */
+val LocalSharedMediaTarget = staticCompositionLocalOf { SharedMediaTarget() }
