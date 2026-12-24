@@ -68,14 +68,31 @@ class DuplicatesTest {
         assertEquals(setOf(1L, 2L), sets[0].items.map { it.id }.toSet())
     }
 
+    /** Design 5.35: highest resolution, then largest file, then oldest date, then a Camera folder. */
     @Test
-    fun keeperPrefersResolutionThenLocationThenCameraThenOldest() {
-        fun keeper(vararg c: DuplicateCandidate) = Duplicates.find(c.toList()).single().keeper.id
+    fun keeperPrefersResolutionThenSizeThenOldestThenCamera() {
+        fun keeper(vararg c: DuplicateCandidate) = Duplicates.keeperOrder.let { order -> c.sortedWith(order).first().item.id }
         assertEquals(2L, keeper(cand(1, 10, "x", w = 1600, h = 1200), cand(2, 10, "x")))
-        assertEquals(1L, keeper(cand(1, 10, "x", gps = true, path = "WhatsApp/"), cand(2, 10, "x")))
-        assertEquals(2L, keeper(cand(1, 10, "x", path = "Pictures/WhatsApp/", added = 10), cand(2, 10, "x", added = 99)))
+        assertEquals(1L, keeper(cand(1, 20, "x", added = 99), cand(2, 10, "x", added = 10)))
+        // Oldest wins over the Camera folder: a copy added first is kept even from a messaging app.
+        assertEquals(1L, keeper(cand(1, 10, "x", path = "Pictures/WhatsApp/", added = 10), cand(2, 10, "x", added = 99)))
         assertEquals(3L, keeper(cand(4, 10, "x", added = 50), cand(3, 10, "x", added = 20)))
+        // An unknown date counts as the newest.
+        assertEquals(8L, keeper(cand(7, 10, "x", added = 0), cand(8, 10, "x", added = 20)))
+        // Same date: the Camera copy, then the one with a location, then the lowest id.
+        assertEquals(2L, keeper(cand(1, 10, "x", path = "Download/"), cand(2, 10, "x")))
+        assertEquals(1L, keeper(cand(1, 10, "x", gps = true), cand(2, 10, "x")))
         assertEquals(5L, keeper(cand(6, 10, "x"), cand(5, 10, "x")))
+        assertEquals(1L, Duplicates.find(listOf(cand(2, 10, "x", added = 99), cand(1, 10, "x", added = 10))).single().keeper.id)
+    }
+
+    @Test
+    fun aSetEmptiesCompletelyOnlyWhenTheUserInsisted() {
+        val set = Duplicates.find(listOf(cand(1, 10, "a", added = 1), cand(2, 10, "a"), cand(3, 10, "a"))).single()
+        val all = set.items.map { it.id }.toSet()
+        assertEquals(2, Duplicates.trashable(set.items, set.keeper.id, all, insisted = false).size)
+        assertEquals(3, Duplicates.trashable(set.items, set.keeper.id, all, insisted = true).size)
+        assertEquals(listOf(2L), Duplicates.trashable(set.items, set.keeper.id, setOf(2L), insisted = true).map { it.id })
     }
 
     @Test

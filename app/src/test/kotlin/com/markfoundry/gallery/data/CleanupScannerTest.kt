@@ -64,13 +64,14 @@ class CleanupScannerTest {
         return items
     }
 
+    /** Design 5.35: same resolution and size, so the oldest copy is kept even outside the Camera folder. */
     @Test
-    fun findsExactDuplicatesAndKeepsTheCameraCopy() = runBlocking {
+    fun findsExactDuplicatesAndKeepsTheOldestCopy() = runBlocking {
         val source = FakeSource()
         val report = CleanupScanner(source, MemoryHashStore()).scan(library(source))
         val set = report.duplicates.single()
-        assertEquals(2L, set.keeper.id)
-        assertEquals(setOf(1L, 3L), set.others.map { it.id }.toSet())
+        assertEquals(1L, set.keeper.id)
+        assertEquals(setOf(2L, 3L), set.others.map { it.id }.toSet())
         assertEquals(2000L, report.defaultBytes)
         // Only the four same-size files were read; 5, 6 and 7 never were.
         assertEquals(4, source.opens)
@@ -184,9 +185,10 @@ class CleanupScannerTest {
     }
 
     @Test
-    fun locationIsReadOnlyForDuplicateMembersAndCanDecideTheKeeper() = runBlocking {
+    fun locationIsReadOnlyForDuplicateMembersAndDecidesOnlyTies() = runBlocking {
         val source = FakeSource()
-        val items = library(source)
+        // 2 and 3 are added in the same second, both in the camera folder: the location decides between them.
+        val items = library(source).filter { it.id != 1L }.map { if (it.id == 3L) it.copy(relativePath = "DCIM/Camera/", addedSec = 20_000) else it }
         source.gps += 3L
         val store = MemoryHashStore()
         val report = CleanupScanner(source, store).scan(items)
