@@ -1,7 +1,10 @@
 package com.markfoundry.gallery.ui.components
 
+import androidx.collection.IntList
+import androidx.collection.MutableIntList
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Grouping
+import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.SortKey
 import java.time.Instant
 import java.time.LocalDate
@@ -13,29 +16,78 @@ import java.util.Locale
 data class TrackMark(val fraction: Float, val label: String)
 
 /**
- * What the fast scroller bubble and the floating chip say for an item, following the sort:
- * a month for date sorts ("December 2026"), the first letter for names, the size for sizes.
+ * What the fast scroller says for an item, following the sort (design 5.5): "Dec 2026" for date sorts ("2026" when
+ * the headers are by year), the first letter for names, the size for sizes.
  */
 class ScrollLabels(private val locale: Locale = Locale.getDefault(), private val zone: ZoneId = ZoneId.systemDefault()) {
-    private val month = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
-    private val day = DateTimeFormatter.ofPattern("d MMMM yyyy", locale)
+    private val month = DateTimeFormatter.ofPattern("MMM yyyy", locale)
+    private val monthLong = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
 
-    fun bubble(item: MediaItem, sort: SortKey): String {
+    fun bubble(item: MediaItem, sort: SortKey, grouping: Granularity = Granularity.DAY): String {
         val date = Grouping.dateOf(sort)
         return when {
-            date != null -> format(date(item), month)
-            sort == SortKey.NAME -> initial(item.name)
-            else -> formatSize(item.sizeBytes, locale)
+            date == null && sort == SortKey.NAME -> initial(item.name)
+            date == null -> formatSize(item.sizeBytes, locale)
+            date(item) <= 0 -> UNKNOWN
+            grouping == Granularity.YEAR -> Instant.ofEpochMilli(date(item)).atZone(zone).year.toString()
+            else -> Instant.ofEpochMilli(date(item)).atZone(zone).format(month)
         }
     }
 
-    /** Day precision for the chip shown while scrolling; null when the list is not sorted by a date. */
-    fun chip(item: MediaItem, sort: SortKey): String? {
+    /** The month an item is in, spelt out for TalkBack ("December 2026"); null for non-date sorts. */
+    fun spokenMonth(item: MediaItem, sort: SortKey): String? {
         val date = Grouping.dateOf(sort) ?: return null
-        return format(date(item), day)
+        val ms = date(item)
+        return if (ms <= 0) UNKNOWN else Instant.ofEpochMilli(ms).atZone(zone).format(monthLong)
     }
 
-    private fun format(ms: Long, f: DateTimeFormatter): String = if (ms <= 0) UNKNOWN else Instant.ofEpochMilli(ms).atZone(zone).format(f)
+    /**
+     * The first item of the month (the year when [yearly]) that holds item [index], so releasing the scroller lands
+     * on the start of the month its bubble showed. Non-date sorts land on the item itself.
+     */
+    fun periodStart(items: List<MediaItem>, sort: SortKey, index: Int, yearly: Boolean): Int {
+        val date = Grouping.dateOf(sort) ?: return index
+        if (index !in items.indices) return index.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        val key = periodKey(date(items[index]), yearly)
+        var i = index
+        while (i > 0 && periodKey(date(items[i - 1]), yearly) == key) i--
+        return i
+    }
+
+    private fun periodKey(ms: Long, yearly: Boolean): Long {
+        if (ms <= 0) return Long.MIN_VALUE
+        val d = Instant.ofEpochMilli(ms).atZone(zone)
+        return if (yearly) d.year.toLong() else d.year * 12L + d.monthValue
+    }
+
+    /**
+     * Index of the first item of every month, in list order (undated items count as one month). The scroller's
+     * accessibility node steps through these. Empty for non-date sorts. One pass, comparing against month bounds.
+     */
+    fun monthStarts(items: List<MediaItem>, sort: SortKey): IntList {
+        val out = MutableIntList()
+        val date = Grouping.dateOf(sort) ?: return out
+        var start = Long.MAX_VALUE
+        var end = Long.MIN_VALUE
+        var undated = false
+        for (i in items.indices) {
+            val ms = date(items[i])
+            if (ms <= 0) {
+                if (!undated) out.add(i)
+                undated = true
+                start = Long.MAX_VALUE
+                end = Long.MIN_VALUE
+                continue
+            }
+            undated = false
+            if (ms in start until end) continue
+            val d = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate().withDayOfMonth(1)
+            start = d.atStartOfDay(zone).toInstant().toEpochMilli()
+            end = d.plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            out.add(i)
+        }
+        return out
+    }
 
     /**
      * Year labels along the scroller track while dragging: the fraction of the scroll range where each

@@ -3,23 +3,31 @@ package com.markfoundry.gallery.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Deselect
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Deselect
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LibraryAdd
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,24 +35,40 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.text.TextStyle
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.tabular
+import com.markfoundry.gallery.ui.viewer.ViewerIntents
 import java.text.NumberFormat
 
 /**
- * Replaces the screen's top bar while photos are selected. [items] is the list the selection was made in.
- * [onTrashed] gets what was just moved to the trash (for an Undo snackbar, see [rememberTrashUndo]).
+ * Replaces the screen's top bar while photos are selected, with the actions in the bar. [items] is the list the
+ * selection was made in. [onTrashed] gets what was just moved to the trash (for an Undo snackbar, see [rememberTrashUndo]).
+ * Screens moving to the design's selection mode use [SelectionTopBar] and [SelectionChrome] instead.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,31 +91,59 @@ fun SelectionBar(
 
 @Composable
 fun ClearSelectionButton(selection: SelectionState) {
-    IconButton(onClick = selection::clear) { Icon(Icons.Rounded.Close, contentDescription = "Clear selection") }
+    ToolbarIconButton(ToolbarAction("Clear selection", Icons.Outlined.Close, selection::clear))
 }
 
-/** "1,204 selected", with the number rolling up or down as it changes. */
+/** "1,204 selected", every digit rolling up or down on its own as the count changes (design 5.6 and 7.8). */
 @Composable
-fun SelectionCount(selection: SelectionState, modifier: Modifier = Modifier) {
+fun SelectionCount(selection: SelectionState, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.titleLarge) {
+    val n = selection.count
+    // Entering selection says so; every later change says the new count (design 5.6).
+    val entered = remember { mutableStateOf(true) }
+    LaunchedEffect(n) { if (n != 1) entered.value = false }
+    val spoken = if (n == 1 && entered.value) "Selection mode, 1 selected" else "$n selected"
+    Row(
+        modifier.clearAndSetSemantics {
+            contentDescription = spoken
+            liveRegion = LiveRegionMode.Polite
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RollingNumber(n, style)
+        Text(" selected", style = style)
+    }
+}
+
+/** A number whose digits roll independently: the one that changed slides by half a line and fades (design 7.8). */
+@Composable
+fun RollingNumber(value: Int, style: TextStyle, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
     val format = remember { NumberFormat.getIntegerInstance() }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        AnimatedContent(
-            targetState = selection.count,
-            transitionSpec = {
-                val up = targetState > initialState
-                (slideInVertically(tween(180)) { if (up) it / 2 else -it / 2 } + fadeIn(tween(180)))
-                    .togetherWith(slideOutVertically(tween(150)) { if (up) -it / 2 else it / 2 } + fadeOut(tween(120)))
-                    .using(SizeTransform(clip = false))
-            },
-            label = "count",
-        ) { n -> Text(format.format(n)) }
-        Text(" selected")
+    val text = format.format(value)
+    val previous = remember { intArrayOf(value) }
+    val up = value >= previous[0]
+    LaunchedEffect(value) { previous[0] = value }
+    Row(modifier) {
+        text.forEachIndexed { i, ch ->
+            // Keyed from the right, so the ones digit stays the ones digit when the count gains a digit.
+            key(text.length - i) {
+                AnimatedContent(
+                    targetState = ch,
+                    transitionSpec = {
+                        (slideInVertically(motion.spatialFast()) { if (up) it / 2 else -it / 2 } + fadeIn(motion.effects()))
+                            .togetherWith(slideOutVertically(motion.spatialFast()) { if (up) -it / 2 else it / 2 } + fadeOut(motion.effectsFast()))
+                            .using(SizeTransform(clip = false))
+                    },
+                    label = "digit",
+                ) { c -> Text(c.toString(), style = style.tabular) }
+            }
+        }
     }
 }
 
 /**
- * Share, favorite (filled when every selected item already is one; tapping removes it then), trash,
- * and an overflow with select all / deselect all. Emits icon buttons into the caller's row.
+ * Share, favourite (filled when every selected item already is one; tapping removes it then), trash, and an
+ * overflow with select all / deselect all. Emits icon buttons into the caller's row.
  */
 @Composable
 fun SelectionActions(
@@ -101,43 +153,210 @@ fun SelectionActions(
     actions: MediaActions,
     onTrashed: (List<MediaItem>) -> Unit = {},
 ) {
-    val allFavorite by remember(items, selection) {
-        derivedStateOf {
-            val s = selection.ids
-            s.isNotEmpty() && items.none { it.id in s && !it.favorite }
-        }
-    }
+    val allFavorite by rememberAllFavorite(selection, items)
     val allSelected by remember(items, selection) { derivedStateOf { selection.isAllSelected(items) } }
     var menu by remember { mutableStateOf(false) }
 
-    IconButton(onClick = { actions.share(selection.selected(items), settings.stripLocationOnShare) }) {
-        Icon(Icons.Rounded.Share, contentDescription = "Share")
-    }
+    ToolbarIconButton(ToolbarAction("Share", Icons.Outlined.Share, { actions.share(selection.selected(items), settings.stripLocationOnShare) }))
     IconButton(onClick = { actions.setFavorite(selection.selected(items), favorite = !allFavorite) }) {
-        Crossfade(allFavorite, animationSpec = tween(180), label = "favorite") { fav ->
+        Crossfade(allFavorite, animationSpec = LocalMotion.current.effects(), label = "favorite") { fav ->
             Icon(
-                if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = if (fav) "Remove from favorites" else "Add to favorites",
+                if (fav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                contentDescription = if (fav) "Remove from Favorites" else "Add to Favorites",
             )
         }
     }
-    IconButton(onClick = {
-        val chosen = selection.selected(items)
-        actions.trash(chosen)
-        selection.clear()
-        onTrashed(chosen)
-    }) { Icon(Icons.Outlined.Delete, contentDescription = "Move to trash") }
+    ToolbarIconButton(
+        ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, {
+            val chosen = selection.selected(items)
+            actions.trash(chosen)
+            selection.clear()
+            onTrashed(chosen)
+        }),
+    )
     Box {
-        IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More options") }
+        ToolbarIconButton(ToolbarAction("More options", Icons.Outlined.MoreVert, { menu = true }))
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
-                text = { Text(if (allSelected) "Deselect all" else "Select all") },
-                leadingIcon = { Icon(if (allSelected) Icons.Rounded.Deselect else Icons.Rounded.SelectAll, contentDescription = null) },
+                text = { Text(if (allSelected) "Select none" else "Select all") },
+                leadingIcon = { Icon(if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll, contentDescription = null) },
                 onClick = {
                     menu = false
                     if (allSelected) selection.clear() else selection.selectAll(items)
                 },
             )
         }
+    }
+}
+
+/**
+ * The contextual top bar of selection mode (design 5.6 and 6.1): close, "{n} selected" with rolling digits, and
+ * "Select all" (or "Select none" once everything is). On `surfaceContainer`.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SelectionTopBar(selection: SelectionState, items: List<MediaItem>, modifier: Modifier = Modifier) {
+    val allSelected by remember(items, selection) { derivedStateOf { selection.isAllSelected(items) } }
+    TopAppBar(
+        modifier = modifier,
+        title = { SelectionCount(selection) },
+        navigationIcon = { ClearSelectionButton(selection) },
+        actions = {
+            TextButton(onClick = { if (allSelected) selection.clear() else selection.selectAll(items) }) {
+                Text(if (allSelected) "Select none" else "Select all")
+            }
+        },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    )
+}
+
+/** Sharing more than this many items asks first (design 5.6). */
+const val SHARE_WARN_COUNT = 100
+
+/**
+ * Selection mode's bottom half (design 5.6): while anything is selected, the floating navigation bar becomes the
+ * selection toolbar (through [BarToolbar], so the shell runs the morph). Share (filled), favourite, Move to Trash and
+ * More. More holds the actions that come in a later build (Add to album, Move to Vault, shown disabled), "Set as..."
+ * and "Open with..." for one item, and Details. Call once per screen; the dialogs live in the screen's composition.
+ * [snackbars] (when given) confirms trash with Undo and favourites; [onMessage] reports an action that failed.
+ */
+@Composable
+fun SelectionChrome(
+    selection: SelectionState,
+    items: List<MediaItem>,
+    settings: AppSettings,
+    actions: MediaActions,
+    snackbars: TrashUndo? = null,
+    onMessage: (String) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val haptics = LocalHaptics.current
+    val key = remember { Any() }
+    val active by remember(selection) { derivedStateOf { selection.active } }
+    val allFavorite by rememberAllFavorite(selection, items)
+    var menu by remember { mutableStateOf(false) }
+    var confirmShare by remember { mutableStateOf<List<MediaItem>?>(null) }
+    var details by remember { mutableStateOf<List<MediaItem>?>(null) }
+    LaunchedEffect(active) { if (!active) menu = false }
+
+    fun share(chosen: List<MediaItem>) = actions.share(chosen, settings.stripLocationOnShare)
+
+    BarToolbar(key, visible = active) {
+        Box {
+            SelectionToolbar(
+                primary = ToolbarAction("Share", Icons.Outlined.Share, {
+                    val chosen = selection.selected(items)
+                    if (chosen.size > SHARE_WARN_COUNT) confirmShare = chosen else share(chosen)
+                }),
+                actions = listOf(
+                    ToolbarAction(
+                        if (allFavorite) "Remove from Favorites" else "Add to Favorites",
+                        if (allFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        {
+                            val chosen = selection.selected(items)
+                            val favorite = !allFavorite
+                            actions.setFavorite(chosen, favorite)
+                            haptics.perform(if (favorite) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                            snackbars?.onFavorite(chosen, favorite)
+                        },
+                    ),
+                    ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, {
+                        val chosen = selection.selected(items)
+                        actions.trash(chosen)
+                        selection.clear()
+                        snackbars?.onTrashed(chosen)
+                    }),
+                    ToolbarAction("More options", Icons.Outlined.MoreVert, { menu = true }),
+                ),
+            )
+            // The menu opens from the More button at the toolbar's end.
+            Box(Modifier.align(Alignment.TopEnd).padding(end = Spacing.s).size(Spacing.touchTarget)) {
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    Coming("Add to album", Icons.Outlined.LibraryAdd)
+                    Coming("Move to Vault", Icons.Outlined.Lock)
+                    if (selection.count == 1) {
+                        val one = selection.selected(items).firstOrNull()
+                        MenuAction("Set as...", Icons.Outlined.Wallpaper) {
+                            menu = false
+                            if (one != null && !ViewerIntents.setAs(context, one)) onMessage(NO_APP)
+                        }
+                        MenuAction("Open with...", Icons.AutoMirrored.Outlined.OpenInNew) {
+                            menu = false
+                            if (one != null && !ViewerIntents.openWith(context, one)) onMessage(NO_APP)
+                        }
+                    }
+                    MenuAction("Details", Icons.Outlined.Info) {
+                        menu = false
+                        details = selection.selected(items)
+                    }
+                }
+            }
+        }
+    }
+
+    confirmShare?.let { chosen ->
+        AlertDialog(
+            onDismissRequest = { confirmShare = null },
+            title = { Text("Share ${chosen.size} items?") },
+            text = { Text("Some apps cannot receive this many at once.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmShare = null
+                    share(chosen)
+                }) { Text("Share") }
+            },
+            dismissButton = { TextButton(onClick = { confirmShare = null }) { Text("Cancel") } },
+        )
+    }
+    details?.let { chosen ->
+        AlertDialog(
+            onDismissRequest = { details = null },
+            title = { Text(if (chosen.size == 1) "1 item" else "${NumberFormat.getIntegerInstance().format(chosen.size)} items") },
+            text = { Text(selectionDetails(chosen)) },
+            confirmButton = { TextButton(onClick = { details = null }) { Text("Done") } },
+        )
+    }
+}
+
+private const val NO_APP = "Could not open it. No app on this phone takes this file."
+
+/** "3 photos, 2 videos. 34.2 MB in total." */
+internal fun selectionDetails(items: List<MediaItem>): String {
+    val videos = items.count { it.isVideo }
+    val photos = items.size - videos
+    val counts = listOfNotNull(
+        photos.takeIf { it > 0 }?.let { if (it == 1) "1 photo" else "$it photos" },
+        videos.takeIf { it > 0 }?.let { if (it == 1) "1 video" else "$it videos" },
+    ).joinToString(", ")
+    return "$counts. ${ScrollLabels.formatSize(items.sumOf { it.sizeBytes })} in total."
+}
+
+/** A menu entry for an action that comes in a later build: shown, disabled, and saying so. */
+@Composable
+private fun Coming(label: String, icon: ImageVector) {
+    DropdownMenuItem(
+        text = {
+            Column {
+                Text(label)
+                Text("Coming soon", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        leadingIcon = { Icon(icon, contentDescription = null) },
+        enabled = false,
+        onClick = {},
+    )
+}
+
+@Composable
+private fun MenuAction(label: String, icon: ImageVector, onClick: () -> Unit) {
+    DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, contentDescription = null) }, onClick = onClick)
+}
+
+/** True when every selected item is already a favourite (the heart is filled and tapping it removes them). */
+@Composable
+private fun rememberAllFavorite(selection: SelectionState, items: List<MediaItem>) = remember(items, selection) {
+    derivedStateOf {
+        val s = selection.ids
+        s.isNotEmpty() && items.none { it.id in s && !it.favorite }
     }
 }

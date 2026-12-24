@@ -16,7 +16,7 @@ class YearMarksTest {
     private val zone = ZoneId.of("UTC")
     private val labels = ScrollLabels(Locale.ENGLISH, zone)
 
-    private fun geometry(items: List<MediaItem>) = GridGeometry.build(items.map { Row.Tile(it) }, 4, 400, 0, 50, justified = false)
+    private fun geometry(items: List<MediaItem>) = GridGeometry.build(items.map { Row.Tile(it) }, 4, 400, 0, 50)
 
     @Test
     fun oneMarkPerYearInScrollOrder() {

@@ -1,46 +1,10 @@
 package com.markfoundry.gallery.ui.components
 
-import com.markfoundry.gallery.settings.AppSettings
 import kotlin.math.max
 import kotlin.math.min
 
-/** A pinch in progress: the column count to lay out and the visual scale left over on top of it. */
-data class PinchStep(val columns: Int, val scale: Float)
-
 /** Small pure helpers behind the grid's gestures. No Compose here, so they are unit tested on the JVM. */
 object GridMath {
-    /**
-     * Applies a cumulative pinch [scale] (above 1 = fingers apart = bigger tiles) to [columns].
-     * Tiles keep their on-screen size across a change: 4 columns at 1.2x become 3 columns at 0.9x.
-     * [hysteresis] keeps a finger resting on a boundary from flipping back and forth.
-     * At the limits the scale only gives a little, like a rubber band.
-     */
-    fun pinch(
-        columns: Int,
-        scale: Float,
-        min: Int = AppSettings.MIN_COLUMNS,
-        max: Int = AppSettings.MAX_COLUMNS,
-        hysteresis: Float = 0.15f,
-    ): PinchStep {
-        var c = columns.coerceIn(min, max)
-        var s = scale.coerceIn(0.5f, 2f)
-        while (true) {
-            val wanted = c / s
-            if (wanted < c - 0.5f - hysteresis && c > min) {
-                s = s * (c - 1) / c
-                c--
-            } else if (wanted > c + 0.5f + hysteresis && c < max) {
-                s = s * (c + 1) / c
-                c++
-            } else {
-                break
-            }
-        }
-        if (c == min) s = min(s, 1.12f)
-        if (c == max) s = max(s, 0.9f)
-        return PinchStep(c, s.coerceIn(0.75f, 1.35f))
-    }
-
     /** Thumbnail request sizes. Few buckets, so changing columns reuses already-decoded thumbnails. */
     val THUMB_BUCKETS = intArrayOf(192, 320, 512, 768, 1024)
 
@@ -52,21 +16,16 @@ object GridMath {
     }
 
     /**
-     * Auto-scroll speed while drag-selecting, in pixels per frame: negative near the top edge,
-     * positive near the bottom, growing quadratically to [maxSpeed] at the edge itself.
+     * Auto-scroll speed while drag-selecting (design 7.5), in pixels per second: negative within [zone] of the
+     * [top] edge, positive within [zone] of the [bottom] edge, rising linearly from 0 at the zone's inner edge to
+     * [maxSpeed] at the edge itself (and beyond it, over the bars).
      */
-    fun autoScrollSpeed(y: Float, top: Float, bottom: Float, edge: Float, maxSpeed: Float): Float {
-        if (edge <= 0f || bottom <= top) return 0f
-        val zone = min(edge, (bottom - top) / 3f)
+    fun autoScrollSpeed(y: Float, top: Float, bottom: Float, zone: Float, maxSpeed: Float): Float {
+        if (zone <= 0f || bottom <= top) return 0f
+        val z = min(zone, (bottom - top) / 3f)
         return when {
-            y < top + zone -> {
-                val t = ((top + zone - y) / zone).coerceIn(0f, 1f)
-                -maxSpeed * t * t
-            }
-            y > bottom - zone -> {
-                val t = ((y - (bottom - zone)) / zone).coerceIn(0f, 1f)
-                maxSpeed * t * t
-            }
+            y < top + z -> -maxSpeed * ((top + z - y) / z).coerceIn(0f, 1f)
+            y > bottom - z -> maxSpeed * ((y - (bottom - z)) / z).coerceIn(0f, 1f)
             else -> 0f
         }
     }

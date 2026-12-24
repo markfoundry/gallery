@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -18,31 +17,37 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import com.markfoundry.gallery.domain.ZoomLadder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Live pinch state of one grid. [columns] is what the grid lays out; [scale] and [origin] are drawn on
- * top of it (a graphics layer) while the fingers are down, then settle back to 1.
+ * Live pinch state of one grid. [pinched] overrides the Look's column count from the first pinch step until the
+ * saved setting catches up (or for the screen's life when the grid cannot save it); [scale] and [origin] are drawn
+ * on top of the layout (a graphics layer) while the fingers are down, then settle back to 1.
  */
 @Stable
-internal class GridZoom(columns: Int) {
-    var columns by mutableIntStateOf(columns)
+internal class GridZoom {
+    var pinched by mutableStateOf<Int?>(null)
     var scale by mutableFloatStateOf(1f)
     var origin by mutableStateOf(Offset.Zero)
     var pinching by mutableStateOf(false)
 
-    /** Set when the column count changes mid-pinch: the grid scrolls so this row stays under the fingers. */
+    /** Set when the column count changes mid-pinch: the grid scrolls so this item stays under the fingers. */
     var anchor: PinchAnchor? = null
 }
 
-/** [fraction] is where in the row's height the fingers were; [y] is their distance below the content top. */
-internal data class PinchAnchor(val row: Int, val fraction: Float, val y: Float, val columns: Int)
+/** [fraction] is where in the item's line the fingers were; [y] is their distance below the content top. */
+internal data class PinchAnchor(val item: Int, val fraction: Float, val y: Float, val columns: Int)
 
 /** Callbacks for [pinchToColumns]. */
 internal interface PinchTarget {
+    /** The columns laid out now, and the ladder a pinch steps through (design 5.5). */
+    val columns: Int
+    val ladder: List<Int>
+
     fun onPinchStart()
 
     /** The column count changed mid-pinch ([centroid] in grid coordinates). */
@@ -51,8 +56,8 @@ internal interface PinchTarget {
 }
 
 /**
- * Two-finger pinch changes [GridZoom.columns]. Runs in the Initial pass and consumes only while two or
- * more fingers are down, so one-finger scrolling and taps pass through untouched.
+ * Two-finger pinch steps through the ladder (design 7.4). Runs in the Initial pass and consumes only while two or
+ * more fingers are down, so one-finger scrolling and taps pass through untouched, and a pinch never starts a selection.
  */
 internal fun Modifier.pinchToColumns(enabled: Boolean, zoom: GridZoom, target: PinchTarget): Modifier =
     if (!enabled) this else pointerInput(zoom, target) {
@@ -72,9 +77,12 @@ internal fun Modifier.pinchToColumns(enabled: Boolean, zoom: GridZoom, target: P
                     if (centroid != Offset.Unspecified) zoom.origin = centroid
                     val change = event.calculateZoom()
                     if (change != 1f && !change.isNaN()) {
-                        val step = GridMath.pinch(zoom.columns, zoom.scale * change)
-                        if (step.columns != zoom.columns) target.onPinchColumns(zoom.columns, step.columns, zoom.origin)
-                        zoom.columns = step.columns
+                        val from = target.columns
+                        val step = ZoomLadder.pinch(target.ladder, from, zoom.scale * change)
+                        if (step.columns != from) {
+                            target.onPinchColumns(from, step.columns, zoom.origin)
+                            zoom.pinched = step.columns
+                        }
                         zoom.scale = step.scale
                     }
                     event.changes.forEach { it.consume() }
@@ -97,7 +105,7 @@ internal interface GridTouchTarget {
     fun onPress(row: Int)
     fun onTap(row: Int)
 
-    /** A long press on a tile: returns false when this row cannot start a drag (header, gap). */
+    /** A long press: returns true when it starts a drag selection (a tile, with drag-select on). */
     fun onDragStart(row: Int): Boolean
     fun onDragTo(row: Int)
     fun onDragEnd()
@@ -108,17 +116,18 @@ internal interface GridTouchTarget {
 }
 
 /**
- * One gesture handler for the whole grid: tap (open or toggle), long press (start selecting) and
- * long press then drag (select a range, auto-scrolling at the edges). Tiles have no pointer input of
- * their own, so a long press can never also count as a tap when the finger lifts.
+ * One gesture handler for the whole grid: tap (open or toggle), long press (start selecting, or a header's menu) and
+ * long press then drag (select a range, auto-scrolling near the bars). Tiles have no pointer input of their own,
+ * so a long press can never also count as a tap when the finger lifts.
  *
- * A touch that stops a fling, or that turns into a scroll, is neither a tap nor a long press.
+ * A touch that stops a fling, or that turns into a scroll, is neither a tap nor a long press. Auto-scroll runs at
+ * [autoScrollSpeed] pixels per second, from 0 at the inner edge of a [zonePx] band to the maximum at the bar.
  */
 internal fun Modifier.selectionGestures(
     state: LazyGridState,
     target: GridTouchTarget,
     scope: CoroutineScope,
-    edgePx: Float,
+    zonePx: Float,
     maxSpeedPx: Float,
 ): Modifier = pointerInput(state, target) {
     awaitEachGesture {
@@ -160,18 +169,20 @@ internal fun Modifier.selectionGestures(
         // Selecting by drag: take the pointer from the grid so it does not scroll under the finger.
         var pointer = down.position
         var autoScroll: Job? = null
-        fun speed() = GridMath.autoScrollSpeed(pointer.y, target.topEdge, target.bottomEdge, edgePx, maxSpeedPx)
+        fun speed() = GridMath.autoScrollSpeed(pointer.y, target.topEdge, target.bottomEdge, zonePx, maxSpeedPx)
         fun autoScrollIfAtEdge() {
             if (autoScroll?.isActive == true || speed() == 0f) return
             // Runs only while the finger is in an edge zone; a finger resting there keeps extending the range.
             autoScroll = scope.launch {
+                var last = withFrameNanos { it }
                 while (isActive) {
                     val v = speed()
                     if (v == 0f) break
-                    state.scrollBy(v)
+                    val now = withFrameNanos { it }
+                    state.scrollBy(v * (now - last) / 1_000_000_000f)
+                    last = now
                     val r = target.rowAt(pointer)
                     if (r >= 0) target.onDragTo(r)
-                    withFrameNanos { }
                 }
             }
         }

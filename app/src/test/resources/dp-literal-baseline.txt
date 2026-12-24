@@ -7,9 +7,6 @@ albums/DetailHeader.kt 14
 albums/OrganizeUi.kt 15
 albums/TrashScreen.kt 24
 common/Prompts.kt 14
-library/PhotosEmptyState.kt 14
-library/PhotosTab.kt 1
-library/ViewOptionsMenu.kt 13
 search/SearchParts.kt 41
 search/SearchTab.kt 8
 settings/InfoCards.kt 35
