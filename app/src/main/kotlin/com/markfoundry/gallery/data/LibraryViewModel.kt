@@ -126,25 +126,24 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         val previous = _items.value
         gate.started(access)
-        val read = withContext(Dispatchers.IO) {
-            val stamp = LibraryStamp.read(app, access)
-            gate.read(stamp)
+        val stamp = withContext(Dispatchers.IO) {
+            val read = LibraryStamp.read(app, access)
+            gate.read(read)
             // The trash is read alongside the library, not after it: the provider answers both at once.
             val (live, bin) = coroutineScope {
                 val bin = async { MediaSource.load(app, trashed = true) }
                 traced("MediaSource.load") { MediaSource.load(app) } to bin.await()
             }
-            // Compared here, not on the main thread: an unchanged library is not published again.
-            val same = live == previous
-            Loaded(stamp, if (same) null else live, if (same) null else live.associateBy { it.id }, bin)
-        }
-        val live = read.live
-        traced("Library.publish") {
-            if (live != null) {
-                _byId.value = read.byId!!
-                _items.value = live
+            // Compared and published here, not on the main thread: an unchanged library is not published again, and
+            // setting a StateFlow compares the old and new values (a whole-library equals). Loads run one at a time.
+            if (live != previous) {
+                traced("Library.publish") {
+                    _byId.value = live.associateBy { it.id }
+                    _items.value = live
+                }
             }
-            _trashed.value = read.bin
+            _trashed.value = bin
+            read
         }
         // The viewer may be showing something that just disappeared (deleted elsewhere).
         _viewer.value?.let { s ->
@@ -152,10 +151,8 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
             val kept = s.items.filter { it.id in ids || it.expiresSec > 0 }
             if (kept.size != s.items.size) _viewer.value = if (kept.isEmpty()) null else ViewerSession(kept, s.index.coerceIn(0, kept.lastIndex))
         }
-        return read.stamp
+        return stamp
     }
-
-    private class Loaded(val stamp: LibraryStamp?, val live: List<MediaItem>?, val byId: Map<Long, MediaItem>?, val bin: List<MediaItem>)
 
     fun openViewer(items: List<MediaItem>, index: Int) {
         if (items.isNotEmpty()) _viewer.value = ViewerSession(items, index.coerceIn(0, items.lastIndex))
