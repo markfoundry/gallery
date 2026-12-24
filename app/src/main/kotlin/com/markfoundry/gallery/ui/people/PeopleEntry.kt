@@ -86,6 +86,7 @@ fun PeopleEntry(
                     controller.notNow()
                     onBack()
                 })
+                state.models == null -> Unit
                 state.models == ModelStatus.MISSING -> ModelsMissing(onTurnOff = { askTurnOff = true })
                 state.modelFailed -> PeopleNotWorking(onTryAgain = controller::scanNow, onTurnOff = { askTurnOff = true })
                 route == HIDDEN -> HiddenPeopleScreen(controller, state, onBack = ::pop)

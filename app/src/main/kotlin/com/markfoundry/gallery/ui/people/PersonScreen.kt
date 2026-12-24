@@ -252,8 +252,9 @@ private fun NameField(controller: PeopleController, s: PersonSummary, autoFocus:
         modifier = Modifier.fillMaxWidth().focusRequester(focus),
     )
     for (m in matches) {
+        // This page's person keeps its id and takes the other's name, so the page stays open.
         TextButton(onClick = {
-            controller.merge(m.id, listOf(s.id), m.name)
+            controller.merge(s.id, listOf(m.id), m.name)
             onDone()
         }) { Text("Merge with ${m.name}") }
     }

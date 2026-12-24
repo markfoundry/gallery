@@ -55,7 +55,8 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
     private val rt = PeopleRuntime.get(app)
     private val library = MutableStateFlow<List<MediaItem>>(emptyList())
 
-    private val _state = MutableStateFlow(PeopleState())
+    // Start from the stored consent, so an enabled People never flashes the consent screen.
+    private val _state = MutableStateFlow(PeopleState(prefs = rt.prefs.value))
     val state: StateFlow<PeopleState> = _state.asStateFlow()
 
     private val _notice = MutableStateFlow<PeopleNotice?>(null)
