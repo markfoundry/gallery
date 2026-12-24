@@ -63,7 +63,7 @@ object VaultCopy {
         }
         if (r.moved > 0) lines += TRASH_NOTE
         if (r.awaitingTrash > 0) lines += "${r.awaitingTrash} original${s(r.awaitingTrash)} ${are(r.awaitingTrash)} still in your library. Move them to Trash from the Vault."
-        if (r.keptBoth > 0) lines += "${r.keptBoth} original${s(r.keptBoth)} changed after copying and stayed in your library too."
+        if (r.keptBoth > 0) lines += "${r.keptBoth} original${s(r.keptBoth)} stayed in your library too, because the copy might not match it exactly."
         if (r.failed.isNotEmpty()) lines += "${r.failed.size} item${s(r.failed.size)} could not be verified and ${if (r.failed.size == 1) "was" else "were"} left in your library"
         return lines
     }

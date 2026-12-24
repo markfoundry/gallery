@@ -48,7 +48,7 @@ internal fun ImportCandidate.toMediaItem() = MediaItem(
     relativePath = relativePath, favorite = favorite, modifiedSec = modifiedSec,
 )
 
-/** Reads originals through MediaStore, with GPS intact when the app may see it (setRequireOriginal). */
+/** Reads originals through MediaStore, with location intact when the app may see it (setRequireOriginal). */
 class MediaStoreImportSource(context: Context) : ImportSource {
     private val app = context.applicationContext
     private val resolver = app.contentResolver
@@ -57,9 +57,12 @@ class MediaStoreImportSource(context: Context) : ImportSource {
         get() = app.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     override fun open(item: ImportCandidate): InputStream {
-        val uri = item.contentUri().let { if (!item.isVideo && seesLocation) MediaStore.setRequireOriginal(it) else it }
+        val uri = item.contentUri().let { if (seesLocation) MediaStore.setRequireOriginal(it) else it }
         return resolver.openInputStream(uri) ?: throw IOException("cannot open ${item.name}")
     }
+
+    /** Without ACCESS_MEDIA_LOCATION the system removes location from what we read. */
+    override fun readsExactBytes(item: ImportCandidate): Boolean = seesLocation
 
     override fun fingerprint(item: ImportCandidate): SourceFingerprint? {
         val args = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }

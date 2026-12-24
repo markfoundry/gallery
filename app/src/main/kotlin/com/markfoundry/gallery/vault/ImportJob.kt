@@ -59,6 +59,12 @@ interface ImportSource {
 
     /** A small JPEG made in memory (never written to disk), or null. */
     fun thumbnail(item: ImportCandidate): ByteArray?
+
+    /**
+     * False when [open] gives altered bytes (Android strips location without ACCESS_MEDIA_LOCATION). Such an
+     * item is still copied into the vault, but its original is never trashed: the copy is not the whole photo.
+     */
+    fun readsExactBytes(item: ImportCandidate): Boolean = true
 }
 
 /** Moves originals to the system Trash, through `MediaActions.trash` in the app. */
@@ -98,7 +104,7 @@ data class ImportResult(
     val moved: Int = 0,
     /** In the vault; the original is still in the library because Trash was declined or failed. [ImportJob.resume] retries. */
     val awaitingTrash: Int = 0,
-    /** In the vault; the original changed after it was copied, so it was kept in the library. */
+    /** In the vault; the original was kept in the library because it changed after copying or could not be read exactly. */
     val keptBoth: Int = 0,
     /** Left in the library: could not be read or did not verify. */
     val failed: List<String> = emptyList(),
@@ -293,8 +299,12 @@ class ImportJob internal constructor(
         )
     }
 
-    /** The original still looks exactly as when it was copied (or is already in Trash, which still reports it). */
+    /**
+     * The copy was made from the original's exact bytes, and the original still looks exactly as when it was
+     * copied (or is already in Trash, which still reports it).
+     */
     private fun originalUnchanged(e: ImportJournal.Entry): Boolean {
+        if (!source.readsExactBytes(e.candidate)) return false
         val item = store.item(e.uuid) ?: return false
         val now = runCatching { source.fingerprint(e.candidate) }.getOrNull() ?: return false
         return now.inTrash || (now.modifiedSec == item.sourceModifiedSec && now.sizeBytes == item.sizeBytes)

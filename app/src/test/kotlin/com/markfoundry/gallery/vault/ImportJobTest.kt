@@ -167,6 +167,17 @@ class ImportJobTest {
     }
 
     @Test
+    fun anOriginalReadWithLocationStrippedIsNeverTrashed() = runBlocking {
+        val s = setup()
+        s.lib.redacted = true
+        val r = s.job().start(s.picks)
+        assertEquals(ImportResult(keptBoth = 3), r)
+        assertTrue(s.lib.trashCalls.isEmpty())
+        assertEquals(3, s.store().items.value.size)
+        assertNull(s.vault.pendingImport())
+    }
+
+    @Test
     fun declinedTrashKeepsBothAndResumeAsksAgain() = runBlocking {
         val s = setup()
         s.lib.refuseTrash = true

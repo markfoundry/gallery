@@ -30,6 +30,8 @@ class FakeLibrary : ImportSource, OriginalsTrasher {
     /** Called on each open with how many times the item was opened before; may replace its bytes. */
     var onOpen: (Long, Int) -> Unit = { _, _ -> }
     var thumbFails = false
+    /** Like a phone without ACCESS_MEDIA_LOCATION: what we read is not the exact original. */
+    var redacted = false
 
     fun add(id: Long, bytes: ByteArray, modifiedSec: Long = 1_700_000_000L): ImportCandidate {
         files[id] = bytes
@@ -72,6 +74,8 @@ class FakeLibrary : ImportSource, OriginalsTrasher {
         if (thumbFails) throw IOException("no thumbnail")
         return "thumb-${item.sourceId}".toByteArray()
     }
+
+    override fun readsExactBytes(item: ImportCandidate) = !redacted
 
     override suspend fun trash(items: List<ImportCandidate>): Set<Long> {
         val sourceIds = items.map { it.sourceId }
