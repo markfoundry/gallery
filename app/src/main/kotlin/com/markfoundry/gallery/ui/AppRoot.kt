@@ -34,7 +34,6 @@ import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -86,6 +85,7 @@ import com.markfoundry.gallery.settings.StartTab
 import com.markfoundry.gallery.ui.albums.AlbumDetailScreen
 import com.markfoundry.gallery.ui.albums.AlbumsTab
 import com.markfoundry.gallery.ui.albums.CollectionScreen
+import com.markfoundry.gallery.ui.albums.HiddenAlbumsScreen
 import com.markfoundry.gallery.ui.common.AccessBanners
 import com.markfoundry.gallery.ui.common.CenterMessage
 import com.markfoundry.gallery.ui.common.PermissionPrompt
@@ -186,7 +186,6 @@ val stubScreens: Map<String, StubScreen> = mapOf(
     Route.VAULT_EXPORT to StubScreen("Export the Vault", Icons.Outlined.Lock),
     Route.CLEANUP to StubScreen("Cleanup", Icons.Outlined.CleaningServices),
     Route.CLEANUP_KIND to StubScreen("Cleanup", Icons.Outlined.CleaningServices),
-    Route.HIDDEN_ALBUMS to StubScreen("Hidden albums", Icons.Outlined.VisibilityOff),
     Route.ONBOARDING to StubScreen("Welcome", Icons.Outlined.PhotoLibrary),
 )
 
@@ -201,7 +200,7 @@ private val navItems = listOf(
  * floating bar. Every other non-full-screen route is padded by the shell. A builder adds its route here when its
  * screen applies the clearance.
  */
-private val padsItsOwnBottom = emptySet<String>()
+private val padsItsOwnBottom = setOf(Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS)
 
 /**
  * The shell (design 4): three tabs in the floating bar (or a rail on wide windows), Settings behind the gear, the
@@ -374,9 +373,10 @@ private fun Routes(
                         vm, settings,
                         onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
                         onOpenCollection = { nav.navigate("collection/${it.name}") },
+                        onOpenRoute = { nav.navigate(it) },
                     )
                 }
-                screen(Route.SEARCH) { SearchTab(vm, settings, actions, open) }
+                screen(Route.SEARCH) { SearchTab(vm, settings, actions, open, onOpenRoute = { nav.navigate(it) }) }
                 screen(Route.SETTINGS) { SettingsScreen(settings, onSettings, vm, onBack = { nav.popBackStack() }) }
                 screen(Route.ALBUM, listOf(navArgument("key") { type = NavType.StringType })) { entry ->
                     val key = entry.arguments?.getString("key").orEmpty()
@@ -384,7 +384,10 @@ private fun Routes(
                 }
                 screen(Route.COLLECTION, listOf(navArgument("kind") { type = NavType.StringType })) { entry ->
                     val kind = CollectionKind.entries.firstOrNull { it.name == entry.arguments?.getString("kind") } ?: CollectionKind.FAVORITES
-                    CollectionScreen(vm, settings, actions, kind, open, onBack = { nav.popBackStack() })
+                    CollectionScreen(vm, settings, actions, kind, open, onBack = { nav.popBackStack() }, onSettings = onSettings, onOpenRoute = { nav.navigate(it) })
+                }
+                screen(Route.HIDDEN_ALBUMS) {
+                    HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
                 }
                 screen(Route.VIEWER) {
                     ViewerScreen(vm, settings, onSettings, actions, onClose = {

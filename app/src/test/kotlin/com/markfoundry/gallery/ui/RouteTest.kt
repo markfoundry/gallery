@@ -23,7 +23,7 @@ class RouteTest {
 
     @Test
     fun everyRouteIsAScreenOrAStub() {
-        val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER)
+        val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER, Route.HIDDEN_ALBUMS)
         assertEquals(Route.all.toSet(), built + stubScreens.keys)
         assertTrue((built intersect stubScreens.keys).isEmpty())
     }
