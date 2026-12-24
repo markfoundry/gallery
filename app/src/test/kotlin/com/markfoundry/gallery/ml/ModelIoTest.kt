@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ml
 
 import kotlin.math.ln
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -161,9 +162,29 @@ class ModelIoTest {
         val pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 1\n".toByteArray()
         assertEquals(ModelStatus.BROKEN, ModelFiles.inspect(pointer, pointer.size.toLong(), null) { "" })
         assertEquals(ModelStatus.BROKEN, ModelFiles.inspect(ByteArray(8) { 8 }, 100, null) { "" })
-        assertEquals(ModelStatus.READY, ModelFiles.inspect(ByteArray(64) { 8 }, 300_000, null) { "" })
+        // Review 25 Dec (P1 12): a sane-looking file with no approved checksum is not a model People may run.
+        assertEquals(ModelStatus.MISSING, ModelFiles.inspect(ByteArray(64) { 8 }, 300_000, null) { "" })
         assertEquals(ModelStatus.BROKEN, ModelFiles.inspect(ByteArray(64) { 8 }, 300_000, "aa") { "bb" })
         assertEquals(ModelStatus.READY, ModelFiles.inspect(ByteArray(64) { 8 }, 300_000, "AA") { "aa" })
         assertEquals(64, ModelFiles.sha256Hex(ByteArray(3)).length)
+    }
+
+    @Test
+    fun thisBuildHasNoApprovedModelsSoNotInstalledIsTheOnlyState() {
+        // Changing this needs the owner's approval of the files (docs/models.md section 1) and the checklist of section 9.
+        assertFalse(ModelFiles.approved)
+        val both = setOf(ModelFiles.DETECTOR, ModelFiles.RECOGNIZER)
+        // Even with files dropped into assets, nothing is read or trusted while the pins are empty.
+        assertEquals(ModelStatus.MISSING, ModelFiles.status(both, ModelFiles.pins()) { fail("read $it"); ByteArray(0) })
+    }
+
+    @Test
+    fun pinnedFilesMustBePresentAndMatch() {
+        val files = mapOf(ModelFiles.DETECTOR to ByteArray(20_000) { 1 }, ModelFiles.RECOGNIZER to ByteArray(30_000) { 2 })
+        val pins = files.mapValues { ModelFiles.sha256Hex(it.value) }
+        assertEquals(ModelStatus.READY, ModelFiles.status(files.keys, pins) { files.getValue(it) })
+        assertEquals(ModelStatus.MISSING, ModelFiles.status(setOf(ModelFiles.DETECTOR), pins) { files.getValue(it) })
+        val other = pins + (ModelFiles.RECOGNIZER to "00")
+        assertEquals(ModelStatus.BROKEN, ModelFiles.status(files.keys, other) { files.getValue(it) })
     }
 }

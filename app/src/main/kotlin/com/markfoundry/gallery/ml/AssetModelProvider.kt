@@ -1,23 +1,16 @@
 package com.markfoundry.gallery.ml
 
 import android.content.Context
-import kotlin.math.min
 
 /**
  * Models from `app/src/main/assets/models/` (see docs/models.md). They are not in the repository yet:
- * until the owner approves fetching them, [status] is MISSING and People shows "not installed".
- * Assets cannot change while the app runs, so the checks are done once per process.
+ * until the owner approves fetching them and their checksums are pinned in [ModelFiles], [status] is MISSING
+ * (even if files are dropped in) and People shows "not installed". Assets cannot change while the app runs,
+ * so the checks are done once per process.
  */
 class AssetModelProvider(private val context: Context, private val rules: QualityRules = QualityRules()) : ModelProvider {
     private val checked: ModelStatus by lazy {
-        val have = context.assets.list(ModelFiles.DIR)?.toSet().orEmpty()
-        if (ModelFiles.DETECTOR !in have || ModelFiles.RECOGNIZER !in have) return@lazy ModelStatus.MISSING
-        listOf(ModelFiles.DETECTOR to ModelFiles.DETECTOR_SHA256, ModelFiles.RECOGNIZER to ModelFiles.RECOGNIZER_SHA256)
-            .map { (name, sha) ->
-                val bytes = read(name)
-                ModelFiles.inspect(bytes.copyOf(min(64, bytes.size)), bytes.size.toLong(), sha) { ModelFiles.sha256Hex(bytes) }
-            }
-            .firstOrNull { it != ModelStatus.READY } ?: ModelStatus.READY
+        ModelFiles.status(context.assets.list(ModelFiles.DIR)?.toSet().orEmpty(), ModelFiles.pins(), ::read)
     }
 
     private val sface: String by lazy { "sface:" + ModelFiles.sha256Hex(read(ModelFiles.RECOGNIZER)) }

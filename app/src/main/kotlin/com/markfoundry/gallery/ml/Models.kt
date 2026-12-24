@@ -10,9 +10,18 @@ object ModelFiles {
     const val DETECTOR = "face_detection_yunet.onnx"
     const val RECOGNIZER = "face_recognition_sface.onnx"
 
-    /** SHA-256 of the approved files, to fill in when the owner approves fetching them. Null = not checked. */
+    /**
+     * SHA-256 of the approved files, to fill in when the owner approves fetching them. Null = not approved: no file is
+     * trusted then, whatever is in assets, so this build can only be in the "not installed" state (review 25 Dec, P1 12).
+     */
     val DETECTOR_SHA256: String? = null
     val RECOGNIZER_SHA256: String? = null
+
+    /** Both files pinned. Until then People never runs a model (docs/models.md, section 9 lists what to verify first). */
+    val approved: Boolean get() = DETECTOR_SHA256 != null && RECOGNIZER_SHA256 != null
+
+    /** Each file with its approved checksum. */
+    fun pins(): Map<String, String?> = linkedMapOf(DETECTOR to DETECTOR_SHA256, RECOGNIZER to RECOGNIZER_SHA256)
 
     /** Smaller than this cannot be either model (YuNet is about 230 KB). */
     const val MIN_BYTES = 16 * 1024
@@ -20,14 +29,28 @@ object ModelFiles {
     private val LFS_POINTER = "version https://git-lfs".toByteArray(Charsets.US_ASCII)
 
     /**
-     * READY, or BROKEN for a file that cannot be a model: too small, a Git LFS pointer saved by mistake
-     * (the OpenCV Zoo keeps weights in LFS), or a checksum that does not match the approved one.
+     * READY only for a file whose checksum matches its approved one. BROKEN for a file that cannot be a model (too
+     * small, a Git LFS pointer saved by mistake: the OpenCV Zoo keeps weights in LFS) or the wrong checksum. MISSING
+     * when no checksum is approved: an unapproved file is treated as no file.
      */
     fun inspect(head: ByteArray, size: Long, expectedSha256: String?, sha256: () -> String): ModelStatus = when {
         head.size >= LFS_POINTER.size && head.copyOf(LFS_POINTER.size).contentEquals(LFS_POINTER) -> ModelStatus.BROKEN
         size < MIN_BYTES -> ModelStatus.BROKEN
-        expectedSha256 != null && !expectedSha256.equals(sha256(), ignoreCase = true) -> ModelStatus.BROKEN
+        expectedSha256 == null -> ModelStatus.MISSING
+        !expectedSha256.equals(sha256(), ignoreCase = true) -> ModelStatus.BROKEN
         else -> ModelStatus.READY
+    }
+
+    /**
+     * The models' status from the files [present] in the assets folder. MISSING, without reading anything, while any
+     * file has no approved checksum in [pins] or is absent; otherwise the first problem [inspect] finds, else READY.
+     */
+    fun status(present: Set<String>, pins: Map<String, String?>, read: (String) -> ByteArray): ModelStatus {
+        if (pins.values.any { it == null } || !present.containsAll(pins.keys)) return ModelStatus.MISSING
+        return pins.entries.map { (name, sha) ->
+            val bytes = read(name)
+            inspect(bytes.copyOf(minOf(64, bytes.size)), bytes.size.toLong(), sha) { sha256Hex(bytes) }
+        }.firstOrNull { it != ModelStatus.READY } ?: ModelStatus.READY
     }
 
     fun sha256Hex(bytes: ByteArray): String =
