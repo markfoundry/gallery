@@ -90,8 +90,8 @@ private fun NotInstalled() {
 }
 
 /**
- * The models are present but could not be used (design 5.24 error state): "Try again" retries, and the way out is
- * pinned below it.
+ * The models are present but could not be used, or People's own data could not be read (design 5.24 error state):
+ * "Try again" reads again and retries the scan, and the way out is pinned below it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

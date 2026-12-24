@@ -114,37 +114,46 @@ fun PeopleSettingsScreen(
                     )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupGap)) {
-                        SegmentedList {
-                            item(
-                                "Scan only while charging",
-                                supporting = "Scan now still works at any time",
-                                icon = Icons.Outlined.BatteryChargingFull,
-                                onClick = { controller.setOnlyWhileCharging(!state.prefs.onlyWhileCharging) },
-                                trailing = {
-                                    Switch(checked = state.prefs.onlyWhileCharging, onCheckedChange = { want ->
-                                        haptics.perform(if (want) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
-                                        controller.setOnlyWhileCharging(want)
-                                    })
-                                },
-                            )
-                            item(
-                                "Hidden people",
-                                supporting = if (state.hidden.isEmpty()) "None" else PeopleText.people(state.hidden.size),
-                                icon = Icons.Outlined.VisibilityOff,
-                                onClick = onHidden,
-                                trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                            )
-                            item(
-                                "Face data on this phone",
-                                supporting = "Encrypted, not backed up",
-                                icon = Icons.Outlined.Storage,
-                                trailing = {
-                                    Text(
-                                        Formatter.formatShortFileSize(context, state.storageBytes),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                            SegmentedList {
+                                item(
+                                    "Scan only while charging",
+                                    supporting = "Scan now still works at any time",
+                                    icon = Icons.Outlined.BatteryChargingFull,
+                                    onClick = { controller.setOnlyWhileCharging(!state.prefs.onlyWhileCharging) },
+                                    trailing = {
+                                        Switch(checked = state.prefs.onlyWhileCharging, onCheckedChange = { want ->
+                                            haptics.perform(if (want) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                                            controller.setOnlyWhileCharging(want)
+                                        })
+                                    },
+                                )
+                                item(
+                                    "Hidden people",
+                                    supporting = if (state.hidden.isEmpty()) "None" else PeopleText.people(state.hidden.size),
+                                    icon = Icons.Outlined.VisibilityOff,
+                                    onClick = onHidden,
+                                    trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                )
+                                item(
+                                    "Face data on this phone",
+                                    supporting = "Not backed up",
+                                    icon = Icons.Outlined.Storage,
+                                    trailing = {
+                                        Text(
+                                            Formatter.formatShortFileSize(context, state.storageBytes),
+                                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    },
+                                )
+                            }
+                            // The exact claim (review 25 Dec, P1 11), under the group: a row's supporting line stops at two lines.
+                            Text(
+                                PeopleText.SETTINGS_AT_REST,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.xs),
                             )
                         }
                         DeleteAllRow(deleting, onAskDelete)

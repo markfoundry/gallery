@@ -46,9 +46,10 @@ class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 if (foreground && p.phase == ScanPhase.RUNNING) setForegroundAsync(ScanNotifications.info(applicationContext, id, p))
             },
         )
-        // Stopped: try again later from the checkpoint. Everything else waits for something to change
-        // (consent, access, models, new photos), which the next periodic pass or "Scan now" picks up.
-        return if (outcome == ScanOutcome.STOPPED) Result.retry() else Result.success()
+        // Stopped or the library unreadable: try again later (from the checkpoint). Everything else waits for
+        // something to change (consent, access, models, new photos), which the next periodic pass or "Scan now" picks up.
+        if (outcome == ScanOutcome.LIBRARY_UNREADABLE) Log.w(TAG, "doWork: the library could not be read, retrying later")
+        return if (outcome == ScanOutcome.STOPPED || outcome == ScanOutcome.LIBRARY_UNREADABLE) Result.retry() else Result.success()
     }
 
     /** Asked for by WorkManager when it runs this work in the foreground itself. */

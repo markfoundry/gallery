@@ -23,8 +23,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -54,6 +57,8 @@ import com.markfoundry.gallery.ml.BannerAction
 import com.markfoundry.gallery.ml.FaceRef
 import com.markfoundry.gallery.ml.ScanBannerModel
 import com.markfoundry.gallery.ui.albums.RollingCount
+import com.markfoundry.gallery.ui.components.Banner
+import com.markfoundry.gallery.ui.components.BannerAction as UiBannerAction
 import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
@@ -207,6 +212,38 @@ internal fun ScanProgressBanner(b: ScanBannerModel, onAction: (BannerAction) -> 
             }
         }
     }
+}
+
+/**
+ * Photos People kept although they vanished (review 25 Dec, P0 3): how many and why, and "Forget them" (the caller
+ * confirms first). Shown above the scan banner until the photos come back or are forgotten.
+ */
+@Composable
+internal fun MissingPhotosBanner(m: MissingPhotos, onForget: () -> Unit, modifier: Modifier = Modifier) {
+    Banner(
+        PeopleText.missingBanner(m),
+        modifier,
+        icon = Icons.Outlined.BrokenImage,
+        tone = BannerTone.NEUTRAL,
+        actions = listOf(UiBannerAction("Forget them", onForget)),
+    )
+}
+
+/** "Forget {n} photos?": what goes (faces, and anyone seen only there with their name) and that photos are not touched. */
+@Composable
+internal fun ForgetMissingDialog(m: MissingPhotos, onDismiss: () -> Unit, onForget: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(PeopleText.forgetMissingTitle(m.count)) },
+        text = { Text(PeopleText.forgetMissingBody(m.reason)) },
+        confirmButton = {
+            Button(
+                onClick = onForget,
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
+            ) { Text("Forget") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** The number in the banner's title, so the line rolls when the count moves. */

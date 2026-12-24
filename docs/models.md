@@ -31,6 +31,9 @@ Notes
   the LFS object rather than the pointer; check the size after fetching).
 - The OpenCV organisation also mirrors zoo models on Hugging Face (`huggingface.co/opencv/...`).
   UNVERIFIED: that both files are there with the same names and bytes. Prefer the GitHub source.
+- Until both SHA-256 pins are set, any file in `assets/models/` is treated as not installed
+  (`ModelFiles.status` returns MISSING without reading it), so dropping files in is not enough. See
+  section 9 for what must be checked before the pins go in.
 - When the files are approved and added: put their SHA-256 in `ModelFiles.DETECTOR_SHA256` and
   `ModelFiles.RECOGNIZER_SHA256` (the app then refuses any other file), add both licence texts to the
   app's open-source notices, and consider `androidResources { noCompress += "onnx" }` in
@@ -132,13 +135,36 @@ regression tests and update them on purpose.
   engine refuses late writes (new epoch) and closes the database, `SQLiteDatabase.deleteDatabase` removes
   the file with its journal files, then the wrapped key and the Keystore key are deleted. If the process
   dies half way, the next start finishes the delete (People is off, so any face file is a leftover).
-- A photo that is deleted, trashed, moved into a hidden album or the Vault loses its faces at once (the
-  screens reconcile on every library change; the worker does too). People who lose every photo go,
-  names included.
-- Partial access (Android 14 "selected photos"), an owner decision to confirm: unselected photos KEEP
-  their faces (they may just be unselected; principle 5, nothing lost by surprise), but are not shown;
-  counts can then include photos the app cannot show. The alternative is to forget them (stricter
-  privacy, but switching back to full access starts from zero). One line in `ScanPlanner.plan`.
+- A photo that is trashed, moved into a hidden album or the Vault loses its faces at once, in any number:
+  it is still seen, so this is certain (the screens reconcile on every library change; the worker does
+  too). People who lose every photo go, names included.
+- A photo that is simply gone (in no list at all) was deleted, or the library did not load (MediaProvider
+  restarting, a volume not mounted, a read that failed). Fix of 25 Dec (review P0 3), `ForgetGuard` in
+  `ScanPlanner.kt`, shared by the worker and the screens:
+  - The worker reads the library with `MediaSource.read`; no cursor or an exception is
+    `MediaRead.Failed`, the pass forgets and scans nothing and asks WorkManager to retry
+    (`ScanOutcome.LIBRARY_UNREADABLE`).
+  - The screens get their list from the shell (`LibraryViewModel`, which still turns a failed read into an
+    empty list), so the planner refuses on its own: when the library itself reads as empty it forgets no
+    vanished photo, at any library size, even if the Trash list answered (`LibraryView.anyLive`); otherwise a pass may forget any number of vanished photos up to `FLOOR` = 100, and above
+    that at most `MAX_FRACTION` = half of the stored photos. 100 covers clearing a folder of screenshots or
+    a trip in a normal library; half is far above what one deletion usually removes and far below what a
+    bad read removes.
+  - Anything over that is held: faces, names, merges and "Not X" stay. The People grid says how many
+    photos are missing, with "Forget them" (after a confirm). That is the only way a held photo is
+    forgotten, apart from "Delete all face data". The engine logs one line (counts only) when a hold
+    starts or ends.
+  - Known limit: an SD card that is unmounted for good, or a deletion below the limits while part of the
+    library failed to load, is treated as deleted.
+- Partial access (Android 14 "selected photos"): the app cannot tell a deleted photo from an unselected
+  one (MediaStore shows neither). A stored photo out of sight keeps its faces for
+  `PARTIAL_GRACE_MS` = 30 days, counted from the first time it was missed (stored in the `partial_missing`
+  meta row, so it survives restarts with no schema change), then goes through the same guard. A photo
+  that comes back in that time keeps its faces and its timer is cleared. A failed read (nothing seen)
+  starts no timer. So switching from full access to a few selected photos holds the rest (more than half)
+  after 30 days and asks, instead of dropping them; deselecting a few photos for 30 days forgets them.
+  Before 25 Dec unselected photos kept their faces forever, so a photo deleted in another app never left
+  People; that was an owner decision to confirm, and this changes it (owner may still choose otherwise).
 - Known gap: when a photo's file changes it is scanned again with new face rows. "Not X" survives (it
   is keyed by photo and box), but positive corrections on that photo (a Yes in review, a move to a
   person) do not, and a user-made person whose only face was there disappears.
@@ -169,6 +195,22 @@ now declares (and `ReleaseHygieneTest` pins):
 - Type `dataSync` (Android's description includes "local file processing"). Android 15 caps it at 6 hours
   a day; past that the system stops the work and the next run resumes from the checkpoint.
   `mediaProcessing` (Android 15+ only) would describe it better and could be declared alongside later.
+- **Play declaration (needed before any Play release; checked 25 Dec against developer.android.com
+  "Foreground service types" and Play Console Help answer 13392821).** An app targeting Android 14+ must
+  declare each foreground service type under Policy > App content: what feature uses it, the user impact
+  if it is deferred or interrupted, a video of a user starting it, and a use case. For `dataSync` Play
+  lists "Local processing: other (such as encryption or resizing)", whose video must show "direct user
+  initiated action, not automatic background tasks". What fits: only "Scan now" uses the foreground
+  service, it is started by a tap, and it shows an ongoing notification with Pause. Impact if deferred or
+  interrupted: the scan continues later from the last checkpoint, nothing is lost. The risks:
+  - A reviewer may read face analysis as outside "data sync". Play lists `mediaProcessing` only for
+    transcoding, so it is no safer. `specialUse` would need a manifest `<property>` with a free-form
+    reason, and is reviewed too.
+  - The background pass must never run as a foreground service. It doesn't today: `ScanWorker` calls
+    `setForeground` only for a manual run.
+  - UNVERIFIED: how Play's review actually treats this. If it is refused, the fallback is to drop the
+    foreground service: "Scan now" becomes plain expedited or background work, with no notification, and
+    the system may stop it sooner.
 - `POST_NOTIFICATIONS` is asked only when the user taps "Scan now" on Android 13+, and the scan starts
   whatever the answer (without it the notification is not shown; the service still runs).
 - `ScanWorker` calls `setForeground` only for a manual run. If Android refuses (the job started after the
@@ -246,3 +288,64 @@ three the first face is a weak match, so review suggestions exist). They sleep 1
 notification can be seen. The real pipeline around them runs: decoding, quality gate, alignment, the
 clusterer, the encrypted store, the worker and its notification. Remove the flag (or `pm clear`) to get
 back to the real "models not installed" state.
+
+## 9. Unverified until the real models run (review 25 Dec, P1 12)
+
+People has never seen a real face. Until every box below is ticked on a phone with the approved files,
+the only state a release build can reach is "Face models are not installed":
+- `ModelFiles.DETECTOR_SHA256` and `RECOGNIZER_SHA256` are null, so `ModelFiles.approved` is false and
+  `ModelFiles.status` returns MISSING without reading any file, even one dropped into assets
+  (pinned by `ModelIoTest.thisBuildHasNoApprovedModelsSoNotInstalledIsTheOnlyState`).
+- The engine opens no face database unless the status is READY, so nothing is scanned or stored.
+- The only other way in is the debug fake models of section 8: debug builds only, behind a flag file.
+  A release APK has no `DebugFaceModels` class (check with `apkanalyzer dex packages` on the release APK
+  before each release).
+
+Checklist, in order. Each item is something no test on this machine can show.
+
+Files and runtime
+- [ ] The two files are the real weights, not LFS pointers: sizes about 230 KB and 9.9 MB. Their
+      SHA-256 is recorded and pinned in `ModelFiles`, and both licence texts are in the app's notices.
+- [ ] ONNX Runtime 1.22.0 loads both files on the S24 (arm64) and on the emulator (x86_64).
+      `OrtTensorRunner.create` has never run with a real model: JVM tests cannot load the runtime's
+      native library (the AAR ships Android libraries only), so they only cover how its failures map.
+- [ ] `OrtTensorRunner` input and output shapes as read from the files match section 3.
+
+YuNet (detector)
+- [ ] The input is BGR, 0..255, with no normalisation. A wrong order shows as many missed faces.
+- [ ] Whether the input size is fixed or dynamic. The code handles both, but only fakes have run it.
+- [ ] The 12 output names and row counts match `cls_8` ... `kps_32`. A model without them is refused,
+      which would show as "People is not working".
+- [ ] Box and landmark decoding matches OpenCV's `FaceDetectorYN` on ten photos: IoU above 0.9,
+      landmarks within 2 px (section 3, "How to verify").
+- [ ] Landmark order (right eye, left eye, nose, right mouth, left mouth) and the score threshold 0.6
+      and NMS 0.3.
+
+SFace (recognizer) and alignment
+- [ ] The input is RGB, 0..255, with no normalisation. Check: embedding cosine above 0.99 against OpenCV
+      `FaceRecognizerSF` for the same photo (about 0.8 means the channel order is wrong).
+- [ ] The 112 x 112 ArcFace template values in `Alignment` (copied from memory).
+- [ ] The int8 file's same-person cosine range against the zoo's fp32 0.363.
+
+Quality gate and grouping (calibration, about 500 labelled faces from the owner's library)
+- [ ] `QualityRules`: score 0.9, shorter side 112 px at 1600 px analysis size, yaw 40 degrees,
+      `NOSE_DEPTH_RATIO` 1.0.
+- [ ] `ClusterConfig` (section 4), at most 0.1% wrong joins. A wrong merge of two people is a
+      privacy-visible failure: it shows one person's photos under another's name.
+- [ ] Update `ClusterRegressionTest` on purpose after calibration.
+
+On the phone
+- [ ] Time, memory and battery per photo on the S24 (decode plus detect plus embed), and whether a
+      15,000-photo library fits in Android 15's 6 hours a day of `dataSync` for "Scan now".
+- [ ] Checkpoints every 200 photos survive being killed, unplugged and rebooted mid-scan.
+- [ ] The Keystore key (`KeystoreKeyWrapper`, no user authentication) is created, survives a reboot, and
+      what happens when the lock screen is removed or changed (expected: nothing, since it needs no
+      authentication; UNVERIFIED). Delete all removes it.
+- [ ] `SqliteFaceTables` against real SQLite: every table round-trips, the 500-id chunked deletes work
+      with more than 500 ids, a failed transaction rolls back.
+- [ ] Changing the recognizer file resets vectors, groups and names (fingerprint) and rescans.
+- [ ] The screens with real people: 3-face minimum, review suggestions, merge, "Not X", hidden people,
+      the info sheet chips and Search by name.
+
+Instrumented tests do not exist yet (no `androidTest` source set, and no Robolectric). The last three
+"On the phone" items are the first ones to automate when they are added.

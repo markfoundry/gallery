@@ -2,10 +2,8 @@ package com.markfoundry.gallery.ml
 
 import java.security.SecureRandom
 import java.util.Random
-import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /** Synthetic embeddings: identities are random unit vectors in 128-d; a face is identity + noise, normalised. */
 class Synth(seed: Long) {
@@ -40,7 +38,7 @@ fun result(embedding: FloatArray, box: Box = Box(0.3f, 0.3f, 0.2f, 0.2f), score:
 /** Box [i] of a photo, so several faces in one photo do not overlap. */
 fun slot(i: Int) = Box(0.05f + 0.18f * i, 0.4f, 0.15f, 0.15f)
 
-/** Keystore stand-in: a software AES-GCM key that, like the Keystore, picks its own IV. */
+/** Keystore stand-in: a software AES-GCM key in the real wrapped layout ([IvPrefixedGcm]); like the Keystore, it picks its own IV. */
 class FakeKeyWrapper : KeyWrapper {
     private var key: SecretKey? = null
     var destroyed = false
@@ -50,17 +48,10 @@ class FakeKeyWrapper : KeyWrapper {
 
     override fun wrap(plain: ByteArray): ByteArray {
         wraps++
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.ENCRYPT_MODE, key())
-        return c.iv + c.doFinal(plain)
+        return IvPrefixedGcm.seal(key(), plain)
     }
 
-    override fun unwrap(wrapped: ByteArray): ByteArray {
-        val k = key ?: throw IllegalStateException("key destroyed")
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.DECRYPT_MODE, k, GCMParameterSpec(128, wrapped, 0, 12))
-        return c.doFinal(wrapped, 12, wrapped.size - 12)
-    }
+    override fun unwrap(wrapped: ByteArray): ByteArray = IvPrefixedGcm.open(key ?: throw IllegalStateException("key destroyed"), wrapped)
 
     override fun destroy() {
         key = null
@@ -225,21 +216,25 @@ class FakeWorld(val faces: MutableMap<Long, List<FaceResult>>) : ModelProvider, 
 class FakeLibrary(var ids: List<Long>) : ScanLibrary {
     var access = true
     var full = true
+    /** The library read failed (MediaSource gave no cursor). */
+    var unreadable = false
     /** Seen but not scannable (a hidden album, the Trash). */
     var excluded = emptySet<Long>()
     val versions = HashMap<Long, Long>()
     override fun hasAccess() = access
-    override fun view() = LibraryView(ids.map { ScanItem(it, versions[it] ?: 1L) }, ids.toSet() + excluded, full)
+    override fun view() = if (unreadable) null else LibraryView(ids.map { ScanItem(it, versions[it] ?: 1L) }, ids.toSet() + excluded, full)
 }
 
-/** An engine over in-memory tables, enabled while [prefs] say so. */
+/** An engine over in-memory tables, enabled while [prefs] say so. [now] is its clock; [logs] what it logged. */
 class EngineHarness(
     var enabled: Boolean = true,
     config: ClusterConfig = ClusterConfig(),
     var tables: InMemoryFaceTables = InMemoryFaceTables(),
     val cipher: FaceCipher = testCipher(),
+    var now: Long = 0L,
 ) {
     var opens = 0
+    val logs = ArrayList<String>()
     val engine = PeopleEngine(
         enabled = { enabled },
         openStore = {
@@ -247,5 +242,7 @@ class EngineHarness(
             FaceStore(tables, cipher)
         },
         config = config,
+        clock = { now },
+        log = { logs += it },
     )
 }

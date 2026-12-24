@@ -1,12 +1,14 @@
 package com.markfoundry.gallery.ui.people
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.ml.FaceRef
+import com.markfoundry.gallery.ml.LibraryView
 import com.markfoundry.gallery.ml.ModelStatus
 import com.markfoundry.gallery.ml.PeoplePrefs
 import com.markfoundry.gallery.ml.PeopleRuntime
@@ -22,6 +24,7 @@ import com.markfoundry.gallery.ml.ScanWorkState
 import com.markfoundry.gallery.ml.Suggestion
 import com.markfoundry.gallery.ml.UndoToken
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -40,7 +43,10 @@ data class PeopleNotice(val message: String, val undo: UndoToken? = null, val id
     val canUndo: Boolean get() = undo != null || more.isNotEmpty()
 }
 
-/** Everything the People grid shows at once. [people] is null while loading. */
+/**
+ * Everything the People grid shows at once. [people] is null while loading. [missing]: photos People kept although
+ * they vanished (see `ForgetGuard`). [loadFailed]: People's data could not be read; the screens show the error page.
+ */
 data class PeopleState(
     val prefs: PeoplePrefs = PeoplePrefs(),
     val models: ModelStatus? = null,
@@ -50,16 +56,24 @@ data class PeopleState(
     val scanComplete: Boolean = false,
     val modelFailed: Boolean = false,
     val storageBytes: Long = 0,
+    val missing: MissingPhotos? = null,
+    val loadFailed: Boolean = false,
 )
 
 /**
  * The state holder behind [PeopleEntry]: reads the shared engine, runs actions off the main thread, and
  * keeps the last undo. The People screens are its only users; AppRoot only needs [PeopleEntry].
+ * Nothing it runs can crash the app: a failed read shows the error page, a failed action a snackbar, both logged.
  */
 class PeopleController(app: Application) : AndroidViewModel(app) {
     private val rt = PeopleRuntime.get(app)
     /** Null until the shell has loaded the library: nothing is reconciled against an empty list by mistake. */
     private val library = MutableStateFlow<LibraryInput?>(null)
+    /** Bumped by "Try again" to read everything again. */
+    private val retry = MutableStateFlow(0)
+    /** The view of the last refresh, so "Forget them" acts on what the banner counted. */
+    @Volatile
+    private var lastView: LibraryView? = null
 
     // Start from the stored consent, so an enabled People never flashes the consent screen.
     private val _state = MutableStateFlow(PeopleState(prefs = rt.prefs.value))
@@ -73,10 +87,16 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             // Hiding or showing an album changes what People may show, so it is an input too.
-            val libraryAndAlbums = combine(library, OrganizeStores.albumPrefs(app).flow) { lib, albums -> lib to albums.hidden }
+            val libraryAndAlbums = combine(library, OrganizeStores.albumPrefs(app).flow, retry) { lib, albums, _ -> lib to albums.hidden }
             combine(rt.prefs.flow, rt.engine.version, rt.engine.progress, work, libraryAndAlbums) { p, _, progress, w, (lib, hidden) ->
                 Inputs(p, progress, w, lib, hidden)
-            }.collectLatest { refresh(it) }
+            }.collectLatest { i ->
+                // Caught per refresh, so one failure does not end the collection: the next change or "Try again" reads again.
+                PeopleTasks.guarded({ e ->
+                    Log.w(TAG, "refresh: People data could not be read", e)
+                    _state.value = PeopleState(prefs = i.prefs, models = _state.value.models, people = emptyList(), loadFailed = true)
+                }) { refresh(i) }
+            }
         }
     }
 
@@ -97,6 +117,8 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
         val view = i.library?.takeIf { it.access != Access.NONE }?.let {
             ScanRules.view(it.items, it.trashed, i.hiddenAlbums, emptySet(), full = it.access == Access.FULL)
         }
+        lastView = view
+        // The shell's list is empty after a failed read too: the engine's guard keeps those faces (P0 3, review 25 Dec).
         val plan = rt.engine.reconcile(rt.engine.epoch, view)
         // The worker's progress while it runs; otherwise what is stored against the current library.
         val progress = if (i.work.running && i.progress.phase == ScanPhase.RUNNING) i.progress
@@ -110,6 +132,7 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
             scanComplete = plan?.toScan?.isEmpty() == true,
             modelFailed = models == ModelStatus.BROKEN || i.progress.phase == ScanPhase.MODEL_FAILED,
             storageBytes = rt.storageBytes(),
+            missing = plan?.hold?.let { MissingPhotos(plan.held.size, it, partial = view?.full == false) },
         )
     }
 
@@ -125,11 +148,26 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
 
     fun setOnlyWhileCharging(on: Boolean) = io { rt.setOnlyWhileCharging(on) }
 
-    /** "Delete all face data" and turning the switch off. [message] is the snackbar after it. */
-    fun deleteAll(message: String = "Face data deleted", onDone: () -> Unit = {}) = io {
-        rt.deleteAll()
-        _notice.value = PeopleNotice(message)
-        withContext(Dispatchers.Main) { onDone() }
+    /** The error page's "Try again": read everything again, and restart a scan whose models failed. */
+    fun tryAgain() {
+        retry.value++
+        if (_state.value.modelFailed) scanNow()
+    }
+
+    /** "Forget them" on the missing-photos banner, after the confirm: lets go of exactly what the guard held. */
+    fun forgetMissing() = io {
+        val plan = rt.engine.reconcile(rt.engine.epoch, lastView ?: return@io, forgetHeld = true)
+        _notice.value = PeopleNotice(PeopleText.forgotMissing(plan?.toForget?.size ?: 0))
+    }
+
+    /** "Delete all face data" and turning the switch off. [message] is the snackbar after it; [onDone] runs even on failure. */
+    fun deleteAll(message: String = "Face data deleted", onDone: () -> Unit = {}) = io(PeopleText.DELETE_FAILED) {
+        try {
+            rt.deleteAll()
+            _notice.value = PeopleNotice(message)
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main) { onDone() }
+        }
     }
 
     // ---- Reading (call from a coroutine; they hop to IO) ----
@@ -204,7 +242,17 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
         _notice.value = PeopleNotice(message)
     }
 
-    private fun io(block: suspend () -> Unit) {
-        viewModelScope.launch(Dispatchers.IO) { block() }
+    /** Off the main thread; a failure is logged and shown as [failure] instead of crashing the app. */
+    private fun io(failure: String = PeopleText.ACTION_FAILED, block: suspend () -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            PeopleTasks.guarded({ e ->
+                Log.w(TAG, "io: People action failed", e)
+                _notice.value = PeopleNotice(failure)
+            }) { block() }
+        }
+    }
+
+    private companion object {
+        const val TAG = "People"
     }
 }

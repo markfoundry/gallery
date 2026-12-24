@@ -135,14 +135,30 @@ class ScanRulesTest {
         val p = ScanProgress(ScanPhase.RUNNING, 4120, 15312)
         val running = ScanBanner.of(p, running = true, onlyWhileCharging = true, locale = us)!!
         assertEquals("Scanning 4,120 of 15,312", running.title)
-        assertEquals("Runs on this phone while it charges.", running.body)
+        // Design 5.24 said "while it charges"; the pass also waits for an idle phone, so the copy says so (review 25 Dec).
+        assertEquals("Runs on this phone while it charges and is not in use.", running.body)
         assertEquals(BannerAction.SCAN_NOW, running.action)
         val paused = ScanBanner.of(p.copy(phase = ScanPhase.IDLE), running = false, onlyWhileCharging = true, locale = us)!!
         assertEquals("Paused at 4,120 of 15,312", paused.title)
-        assertEquals("Continues when charging.", paused.body)
+        assertEquals("Continues when the phone is charging and not in use.", paused.body)
         val manual = ScanBanner.of(p.copy(manual = true), running = true, onlyWhileCharging = true, locale = us)!!
         assertEquals(BannerAction.PAUSE, manual.action)
         assertEquals(4120f / 15312f, manual.fraction, 1e-6f)
+    }
+
+    @Test
+    fun backgroundBannerCopyNamesExactlyTheConditionsThePassWaitsFor() {
+        val p = ScanProgress(ScanPhase.IDLE, 10, 50)
+        for (charging in listOf(true, false)) {
+            val c = ScanPolicy.background(charging)
+            for (body in listOf(
+                ScanBanner.of(p, running = true, onlyWhileCharging = charging)!!.body,
+                ScanBanner.of(p, running = false, onlyWhileCharging = charging)!!.body,
+            )) {
+                assertEquals(body, c.requiresCharging, body.contains("charg"))
+                assertEquals(body, c.requiresDeviceIdle, body.contains("not in use"))
+            }
+        }
     }
 
     @Test

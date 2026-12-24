@@ -5,12 +5,15 @@ import com.markfoundry.gallery.domain.Search
 import com.markfoundry.gallery.domain.SearchIndex
 import com.markfoundry.gallery.domain.SearchOrder
 import com.markfoundry.gallery.domain.Term
+import com.markfoundry.gallery.ml.ForgetGuard
+import com.markfoundry.gallery.ml.HoldReason
 import com.markfoundry.gallery.ml.ModelStatus
 import com.markfoundry.gallery.ml.PersonSummary
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 
 // Pure rules behind the People screens (no Compose, no Android), so they are unit tested.
@@ -87,6 +90,63 @@ object PeopleText {
     }
 
     fun allDone(name: String?): String = "Thanks. Grouping for ${name ?: "this person"} is up to date."
+
+    // What is encrypted, said exactly (review 25 Dec, P1 11): FaceStore seals each face vector and each name; which
+    // photos have faces, the face boxes, the grouping and the "Not X" links are plain SQLite so they can be queried.
+
+    /** Consent (design 5.23), "Stays on this phone". */
+    const val CONSENT_STAYS_BODY = "Face data is stored only here and is never backed up or shared. Face vectors and names are encrypted. " +
+        "Where faces are in your photos and how they are grouped are not."
+
+    /** Consent, "Works while charging": the background pass also waits for an idle phone (ScanPolicy.background). */
+    const val CONSENT_SCAN_BODY = "Scanning runs in the background while the phone is charging and not in use."
+
+    /** People settings, the note under the "Face data on this phone" group. */
+    const val SETTINGS_AT_REST = "Face vectors and names are encrypted. Where faces are in your photos and how they are grouped are not."
+
+    /** Settings > Privacy, "People face data" while People is on. */
+    const val PRIVACY_AT_REST = "Face vectors and names encrypted; face positions and groups are not"
+
+    /** The grid's banner while [ForgetGuard] holds missing photos (review 25 Dec, P0 3). */
+    fun missingBanner(m: MissingPhotos, locale: Locale = Locale.getDefault()): String = when {
+        m.reason == HoldReason.EMPTY_LIBRARY -> "No photos could be read just now, so People kept the faces from ${photos(m.count, locale)}."
+        m.partial -> "${photos(m.count, locale)} with faces have been out of sight for ${ForgetGuard.PARTIAL_GRACE_MS / DAY_MS} days. " +
+            "People kept their faces in case they are only unselected."
+        else -> "${photos(m.count, locale)} with faces are missing, so People kept their faces in case they did not load."
+    }
+
+    fun forgetMissingTitle(n: Int, locale: Locale = Locale.getDefault()): String = "Forget ${photos(n, locale)}?"
+
+    /** The confirm's body; when nothing could be read it says to wait, because that is usually a read that failed. */
+    fun forgetMissingBody(reason: HoldReason): String {
+        val what = "Their faces leave People. Anyone found only in them goes too, with their name. Your photos are not touched."
+        return if (reason == HoldReason.EMPTY_LIBRARY) "$what If your photos are only not loading, cancel and try again later." else what
+    }
+
+    fun forgotMissing(n: Int, locale: Locale = Locale.getDefault()): String = "Forgot ${photos(n, locale)}"
+
+    /** A People action that failed (the database could not be written, for example); it is logged too. */
+    const val ACTION_FAILED = "That did not work. Try again."
+
+    const val DELETE_FAILED = "Face data could not be deleted. Try again."
+
+    private const val DAY_MS = 86_400_000L
+}
+
+/** Stored photos that vanished and that People kept rather than forgot ([com.markfoundry.gallery.ml.ScanPlan.held]). */
+data class MissingPhotos(val count: Int, val reason: HoldReason, val partial: Boolean)
+
+/** How the People state holder runs its work: a failure is reported, never thrown at the app. */
+object PeopleTasks {
+    /** [block]'s result, or null after handing its exception to [onError]. A cancellation is not an error and propagates. */
+    suspend fun <T> guarded(onError: (Throwable) -> Unit, block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        onError(e)
+        null
+    }
 }
 
 /** "Add name" (design 5.25): offer a merge instead of making a second person with a name that exists. */

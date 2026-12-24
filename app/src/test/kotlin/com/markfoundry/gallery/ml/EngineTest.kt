@@ -62,6 +62,56 @@ class EngineTest {
     }
 
     @Test
+    fun anEmptyLibraryReadKeepsFacesNamesAndCorrections() {
+        val h = EngineHarness()
+        val (a, r) = filled(h)
+        h.engine.rename(a, "Asha")
+        h.engine.notThisPerson(r, h.engine.person(r)!!.photoIds.take(1))
+        val links = h.tables.links
+        // The shell's library came back empty (a null cursor reads as no photos), with full access.
+        val plan = h.engine.reconcile(h.engine.epoch, LibraryView(emptyList(), emptySet(), full = true))!!
+        assertTrue(plan.toForget.isEmpty())
+        assertEquals(HoldReason.EMPTY_LIBRARY, plan.hold)
+        assertEquals(6, plan.held.size)
+        assertEquals(6, h.tables.photos.size)
+        assertEquals("Asha", h.engine.person(a)!!.summary.name)
+        assertEquals(links, h.tables.links)
+        assertEquals(1, h.logs.size)
+        assertTrue(h.logs.single(), h.logs.single().startsWith("reconcile: "))
+        // The same view again (every library tick re-reconciles) logs nothing new.
+        h.engine.reconcile(h.engine.epoch, LibraryView(emptyList(), emptySet(), full = true))
+        assertEquals(1, h.logs.size)
+    }
+
+    @Test
+    fun heldPhotosAreForgottenOnlyWhenAsked() {
+        val h = EngineHarness()
+        filled(h)
+        val empty = LibraryView(emptyList(), emptySet(), full = true)
+        h.engine.reconcile(h.engine.epoch, empty)
+        assertEquals(6, h.tables.photos.size)
+        val plan = h.engine.reconcile(h.engine.epoch, empty, forgetHeld = true)!!
+        assertEquals((1L..6L).toSet(), plan.toForget)
+        assertTrue(h.tables.photos.isEmpty())
+        assertTrue(h.engine.people().isEmpty())
+    }
+
+    @Test
+    fun thePartialAccessGraceCountsFromTheFirstSightingAcrossRestarts() {
+        val day = 86_400_000L
+        val h = EngineHarness(now = 1_000 * day)
+        filled(h)
+        // Selected photos only: 5 and 6 are out of sight (deleted elsewhere, or unselected).
+        val view = LibraryView((4L downTo 1L).map { ScanItem(it, 1) }, (1L..4L).toSet(), full = false)
+        assertTrue(h.engine.reconcile(h.engine.epoch, view)!!.toForget.isEmpty())
+        // A new process 30 days later: the timer was stored, so the photos are due now.
+        val h2 = EngineHarness(tables = h.tables, cipher = h.cipher, now = h.now + ForgetGuard.PARTIAL_GRACE_MS)
+        assertEquals(setOf(5L, 6L), h2.engine.reconcile(h2.engine.epoch, view)!!.toForget)
+        assertEquals(4, h2.tables.photos.size)
+        assertTrue(FaceStore(h2.tables, h2.cipher).missingSince.isEmpty())
+    }
+
+    @Test
     fun readingWhileOffOpensNothing() {
         val h = EngineHarness(enabled = false)
         assertTrue(h.engine.people().isEmpty())

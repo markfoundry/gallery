@@ -4,10 +4,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.GeneralSecurityException
 import java.security.KeyStore
-import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /**
  * An AES-256-GCM key inside the Android Keystore that wraps the face data key. It needs no screen unlock,
@@ -28,20 +26,12 @@ class KeystoreKeyWrapper(private val alias: String = ALIAS) : KeyWrapper {
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER).apply { init(spec) }.generateKey()
     }
 
-    override fun wrap(plain: ByteArray): ByteArray {
-        val c = Cipher.getInstance(TRANSFORMATION)
-        c.init(Cipher.ENCRYPT_MODE, key(create = true))
-        val iv = c.iv
-        check(iv.size == IV_BYTES) { "KeystoreKeyWrapper: unexpected IV size ${iv.size}" }
-        return iv + c.doFinal(plain)
-    }
+    /** The layout is [IvPrefixedGcm] (unit tested); only the key comes from the Keystore. */
+    override fun wrap(plain: ByteArray): ByteArray =
+        IvPrefixedGcm.seal(key(create = true) ?: throw GeneralSecurityException("KeystoreKeyWrapper: key not made"), plain)
 
-    override fun unwrap(wrapped: ByteArray): ByteArray {
-        val k = key(create = false) ?: throw GeneralSecurityException("KeystoreKeyWrapper: key not found")
-        val c = Cipher.getInstance(TRANSFORMATION)
-        c.init(Cipher.DECRYPT_MODE, k, GCMParameterSpec(128, wrapped, 0, IV_BYTES))
-        return c.doFinal(wrapped, IV_BYTES, wrapped.size - IV_BYTES)
-    }
+    override fun unwrap(wrapped: ByteArray): ByteArray =
+        IvPrefixedGcm.open(key(create = false) ?: throw GeneralSecurityException("KeystoreKeyWrapper: key not found"), wrapped)
 
     override fun destroy() {
         val ks = keyStore()
@@ -51,7 +41,5 @@ class KeystoreKeyWrapper(private val alias: String = ALIAS) : KeyWrapper {
     companion object {
         const val ALIAS = "people_face_data"
         private const val PROVIDER = "AndroidKeyStore"
-        private const val TRANSFORMATION = "AES/GCM/NoPadding"
-        private const val IV_BYTES = 12
     }
 }

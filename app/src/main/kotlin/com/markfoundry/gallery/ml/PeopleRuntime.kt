@@ -22,7 +22,11 @@ class PeopleRuntime private constructor(private val app: Context) {
      * Open only with consent AND usable models: with the models missing (this build) or broken nothing can be
      * scanned, so no face database or key is created just by looking at the People screens.
      */
-    val engine = PeopleEngine(enabled = { prefs.value.enabled && models.status() == ModelStatus.READY }, openStore = ::openStore)
+    val engine = PeopleEngine(
+        enabled = { prefs.value.enabled && models.status() == ModelStatus.READY },
+        openStore = ::openStore,
+        log = { Log.w(TAG, it) },
+    )
 
     private val eraser = FaceDataEraser(
         prefs, engine, keys,

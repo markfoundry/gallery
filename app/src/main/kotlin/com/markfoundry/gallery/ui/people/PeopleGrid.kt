@@ -135,6 +135,7 @@ fun PeopleGridScreen(
     var selecting by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable { mutableStateOf(listOf<Long>()) }
     var confirmMerge by remember { mutableStateOf(false) }
+    var confirmForget by remember { mutableStateOf(false) }
     val all = state.people
     val people = remember(all, query) { all?.let { PeopleOrder.filter(it, query.orEmpty()) } }
     val scanNow = rememberScanNow(controller::scanNow)
@@ -193,6 +194,7 @@ fun PeopleGridScreen(
             NameFilterField(query.orEmpty(), onChange = { query = it }, onClose = { query = null })
         }
         val banner = state.banner
+        val missing = state.missing
         val onBannerAction: (BannerAction) -> Unit = { a ->
             when (a) {
                 BannerAction.SCAN_NOW -> scanNow()
@@ -202,6 +204,13 @@ fun PeopleGridScreen(
         when {
             people == null -> PlaceholderGrid()
             all.isNullOrEmpty() -> Column(Modifier.fillMaxSize()) {
+                AnimatedVisibility(
+                    visible = missing != null,
+                    enter = fadeIn(motion.effects()) + expandVertically(motion.spatial()),
+                    exit = fadeOut(motion.effects()) + shrinkVertically(motion.spatial()),
+                ) {
+                    missing?.let { MissingPhotosBanner(it, { confirmForget = true }, Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s)) }
+                }
                 AnimatedVisibility(
                     visible = banner != null,
                     enter = fadeIn(motion.effects()) + expandVertically(motion.spatial()),
@@ -234,6 +243,11 @@ fun PeopleGridScreen(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.xs),
                     modifier = Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection),
                 ) {
+                    if (missing != null) {
+                        item(key = "missing", span = { GridItemSpan(maxLineSpan) }, contentType = "banner") {
+                            MissingPhotosBanner(missing, { confirmForget = true }, itemMotion().padding(horizontal = Spacing.xs, vertical = Spacing.xs))
+                        }
+                    }
                     if (banner != null) {
                         item(key = "banner", span = { GridItemSpan(maxLineSpan) }, contentType = "banner") {
                             ScanProgressBanner(banner, onBannerAction, itemMotion().padding(horizontal = Spacing.xs, vertical = Spacing.xs))
@@ -286,6 +300,18 @@ fun PeopleGridScreen(
                 }) { Text("Merge") }
             },
             dismissButton = { TextButton(onClick = { confirmMerge = false }) { Text("Cancel") } },
+        )
+    }
+
+    val held = state.missing
+    if (confirmForget && held != null) {
+        ForgetMissingDialog(
+            held,
+            onDismiss = { confirmForget = false },
+            onForget = {
+                confirmForget = false
+                controller.forgetMissing()
+            },
         )
     }
 }
