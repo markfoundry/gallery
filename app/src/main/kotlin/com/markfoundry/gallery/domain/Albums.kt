@@ -6,15 +6,23 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** A device folder. [items] is newest first, like the library. */
+/**
+ * A device folder, or an album the user made ([virtual]: photos from anywhere, no folder on the phone, [path]
+ * empty; see [VirtualAlbums]). [items] is newest first, like the library.
+ */
 data class Album(
     val key: String,
     val name: String,
     val path: String,
     val items: List<MediaItem>,
+    val virtual: Boolean = false,
+    /** The photo the user chose as cover, while the album still shows it. */
+    val chosenCover: MediaItem? = null,
 ) {
     val count: Int get() = items.size
-    val cover: MediaItem get() = items.first()
+
+    /** The chosen cover, else the newest item. Null only for an album of the user's own with nothing in it now. */
+    val cover: MediaItem? get() = chosenCover ?: items.firstOrNull()
 
     /** Bytes on disk of everything in the folder. */
     val totalBytes: Long = items.sumOf { it.sizeBytes }
@@ -195,9 +203,9 @@ object Albums {
     fun detailLine(album: Album, locale: Locale = Locale.getDefault()): String =
         listOf(SizeFormat.items(album.count, locale), album.path.trimEnd('/')).filter { it.isNotEmpty() }.joinToString(", ")
 
-    /** "Album, Camera, 9,412 items, pinned": what TalkBack reads for an album cover. */
-    fun describe(name: String, count: Int, pinned: Boolean, locale: Locale = Locale.getDefault()): String =
-        listOfNotNull("Album", name, SizeFormat.items(count, locale), if (pinned) "pinned" else null).joinToString(", ")
+    /** "Album, Camera, 9,412 items, pinned": what TalkBack reads for an album cover ("your album" for one the user made). */
+    fun describe(name: String, count: Int, pinned: Boolean, locale: Locale = Locale.getDefault(), virtual: Boolean = false): String =
+        listOfNotNull("Album", name, SizeFormat.items(count, locale), if (virtual) "your album" else null, if (pinned) "pinned" else null).joinToString(", ")
 
     /** Pinned folders first (in pin order), then the rest sorted by [AlbumPrefs.sort]; hidden ones aside. */
     fun arrange(albums: List<Album>, prefs: AlbumPrefs): ArrangedAlbums {
@@ -210,7 +218,8 @@ object Albums {
     }
 
     fun sort(albums: List<Album>, sort: AlbumSort): List<Album> = when (sort) {
-        AlbumSort.RECENT -> albums.sortedWith(compareByDescending<Album> { it.cover.takenMs }.thenBy { it.key })
+        // The newest photo, not the cover (a chosen cover can be old); an empty album of the user's own goes last.
+        AlbumSort.RECENT -> albums.sortedWith(compareByDescending<Album> { it.items.firstOrNull()?.takenMs ?: Long.MIN_VALUE }.thenBy { it.key })
         AlbumSort.NAME -> albums.sortedWith(byName)
         AlbumSort.SIZE -> albums.sortedWith(compareByDescending<Album> { it.totalBytes }.thenByDescending { it.count }.thenBy { it.key })
     }

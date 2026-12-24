@@ -90,6 +90,18 @@ data class AlbumPrefs(
         )
     }
 
+    /** Drops everything kept for [key]: an album of the user's own was deleted. */
+    fun forget(key: String) = copy(pinned = pinned - key, hidden = hidden - key, inRow = inRow - key, names = names - key, views = views - key)
+
+    /** Undo of [forget]: [key]'s pin, row card, hiding, name and view as they were in [before]; other changes stay. */
+    fun unforget(key: String, before: AlbumPrefs): AlbumPrefs {
+        val r = restore(key, before)
+        return r.copy(
+            names = before.names[key]?.let { r.names + (key to it) } ?: (r.names - key),
+            views = before.views[key]?.let { r.views + (key to it) } ?: (r.views - key),
+        )
+    }
+
     fun toJson(): String = JSONObject()
         .put("version", VERSION)
         .put("pinned", JSONArray(pinned))
