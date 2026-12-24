@@ -7,8 +7,10 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -16,6 +18,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.theme.AccentSeeds
 import com.markfoundry.gallery.ui.theme.Corners
@@ -75,12 +79,26 @@ private fun LightSystemBarIcons() {
             controller.isAppearanceLightNavigationBars = nav
         }
     }
-    // Every recomposition: the app theme sets these too, and the editor must win while it is open.
-    SideEffect {
+    fun lightIcons() {
         controller.isAppearanceLightStatusBars = false
         controller.isAppearanceLightNavigationBars = false
     }
+    // Every recomposition: the app theme sets these too, and the editor must win while it is open.
+    SideEffect { lightIcons() }
+    // The screen we came from (the viewer) puts its own icons back when it leaves, which lands after ours: hold them
+    // through the enter transition (the entry is resumed when it ends) and a few frames after.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(controller, lifecycle) {
+        var settled = 0
+        while (settled < SETTLE_FRAMES) {
+            lightIcons()
+            withFrameNanos { }
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) settled++
+        }
+    }
 }
+
+private const val SETTLE_FRAMES = 5
 
 internal object EditorSchemes {
     /** The accent whose light primary is [argb], or null (wallpaper colours, or a theme mid-animation). */
