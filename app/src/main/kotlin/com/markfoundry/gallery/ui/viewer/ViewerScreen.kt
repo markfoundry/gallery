@@ -105,6 +105,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.MediaActions
+import com.markfoundry.gallery.actions.WriteResult
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
@@ -221,7 +222,6 @@ private fun ViewerContent(
     val zone = ZoneId.systemDefault()
     val tileCorner = LocalLookTokens.current.tileCorner
     val touchExploration = rememberTouchExploration(context)
-    val writes = rememberViewerWrites()
     val albums by vm.albums.collectAsStateWithLifecycle()
     fun say(message: String) {
         scope.launch { snackbars.showSnackbar(message, duration = SnackbarDuration.Short) }
@@ -262,6 +262,7 @@ private fun ViewerContent(
     var chrome by rememberSaveable { mutableStateOf(true) }
     val sheet = remember { InfoSheetState() }
     var confirmDelete by remember { mutableStateOf<MediaItem?>(null) }
+    var confirmRemove by remember { mutableStateOf<MediaItem?>(null) }
     var folderPick by remember { mutableStateOf<Pair<FolderAction, MediaItem>?>(null) }
     val autoHide = settings.tapToHideUi && !touchExploration
     val toggleChrome = { if (autoHide) chrome = !chrome }
@@ -409,7 +410,7 @@ private fun ViewerContent(
 
     fun rotate(item: MediaItem, degrees: Int) {
         scope.launch {
-            val r = writes.rotate(item, degrees)
+            val r = actions.rotate(item, degrees)
             if (r == WriteResult.DONE) forgetCachedImages(context, item)
             report(r, if (r == WriteResult.COPIED) "Saved a rotated copy" else "Rotated", "rotate")
         }
@@ -529,7 +530,7 @@ private fun ViewerContent(
                     onPrevious = { scope.launch { pager.animateScrollToPage((page - 1).coerceAtLeast(0)) } },
                     onNext = { scope.launch { pager.animateScrollToPage((page + 1).coerceAtMost(items.lastIndex)) } },
                     onClose = onClose,
-                    onRemoveMissing = { actions.deletePermanently(listOf(item)) },
+                    onRemoveMissing = { confirmRemove = item },
                     onHold = if (motionPhotos.isMotion(item.id)) {
                         {
                             scope.launch {
@@ -682,16 +683,21 @@ private fun ViewerContent(
                 }, destructive = true),
             )
         } else {
-            listOf(
+            listOfNotNull(
                 ToolbarAction("Share", Icons.Outlined.Share, { actions.share(listOf(item), settings.stripLocationOnShare) }),
                 ToolbarAction(
                     if (item.favorite) "Remove from favourites" else "Add to favourites",
                     if (item.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     { actions.setFavorite(listOf(item), !item.favorite) },
                 ),
-                ToolbarAction("Edit", Icons.Outlined.Tune, {
-                    if (onEdit != null) onEdit(item) else if (!ViewerIntents.edit(context, item)) say("No app on this phone can edit this")
-                }),
+                // The editor is for photos only (review P2): no Edit on a video.
+                if (item.isVideo) {
+                    null
+                } else {
+                    ToolbarAction("Edit", Icons.Outlined.Tune, {
+                        if (onEdit != null) onEdit(item) else if (!ViewerIntents.edit(context, item)) say("No app on this phone can edit this")
+                    })
+                },
                 ToolbarAction("Details", Icons.Outlined.Info, { if (sheet.isOpen) sheet.close() else sheet.open() }),
                 // vault3: Move to Vault hands the item to the vault, which opens to finish it.
                 ToolbarAction("Move to Vault", Icons.Outlined.Lock, { actions.moveToVault(listOf(item)) }),
@@ -714,6 +720,26 @@ private fun ViewerContent(
         )
     }
 
+    confirmRemove?.let { item ->
+        RemoveMissingDialog(
+            isVideo = item.isVideo,
+            onConfirm = {
+                confirmRemove = null
+                scope.launch {
+                    // Checked again: a card put back since the photo failed to open means the file is there.
+                    val missing = withContext(Dispatchers.IO) { MissingFile.isMissing { context.contentResolver.openFileDescriptor(item.uri, "r")?.close() } }
+                    if (missing) {
+                        pending = Pending(item, sessionIndexOf(item), Change.DELETED)
+                        actions.deletePermanently(listOf(item))
+                    } else {
+                        say(MissingFile.CAME_BACK)
+                    }
+                }
+            },
+            onDismiss = { confirmRemove = null },
+        )
+    }
+
     folderPick?.let { (action, item) ->
         FolderPickerSheet(
             title = if (action == FolderAction.COPY) "Copy to folder" else "Move to folder",
@@ -722,7 +748,7 @@ private fun ViewerContent(
             onPick = { album: Album ->
                 folderPick = null
                 scope.launch {
-                    val r = if (action == FolderAction.COPY) writes.copyTo(item, album.path) else writes.moveTo(item, album.path)
+                    val r = if (action == FolderAction.COPY) actions.copyTo(item, album.path) else actions.moveTo(item, album.path)
                     if (action == FolderAction.COPY) report(r, "Copied to ${album.name}", "copy") else report(r, "Moved to ${album.name}", "move")
                 }
             },
