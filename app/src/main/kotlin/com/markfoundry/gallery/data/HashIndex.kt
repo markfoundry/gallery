@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import android.util.Size
 import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.edit.Raster
 import com.markfoundry.gallery.edit.toRaster
 import java.io.InputStream
@@ -26,8 +27,8 @@ import kotlinx.coroutines.launch
 
 /**
  * The cleanup hash index: one SQLite table in app-private storage keyed by media id, holding the
- * generation and size the hashes were computed for (see [ScanDiff.isFresh]). Not backed up
- * (allowBackup is false for the whole app).
+ * generation and size the hashes were computed for (see [ScanDiff.isFresh]), and the keys of the sets
+ * the user ignored. Not backed up (allowBackup is false for the whole app).
  */
 class SqliteHashStore(context: Context) : SQLiteOpenHelper(context.applicationContext, NAME, null, VERSION), HashStore {
     override fun onCreate(db: SQLiteDatabase) {
@@ -36,12 +37,37 @@ class SqliteHashStore(context: Context) : SQLiteOpenHelper(context.applicationCo
                 media_id INTEGER PRIMARY KEY, generation INTEGER NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL,
                 sha256 TEXT, dhash INTEGER, phash INTEGER, blur REAL, detail REAL, has_gps INTEGER)""",
         )
+        createIgnored(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            // Version 2 only adds the ignored sets: keep the hashes (a full rehash costs minutes on a big library).
+            createIgnored(db)
+            return
+        }
         // A cache: rebuilding it is always safe.
         db.execSQL("DROP TABLE IF EXISTS hashes")
+        db.execSQL("DROP TABLE IF EXISTS ignored_sets")
         onCreate(db)
+    }
+
+    private fun createIgnored(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS ignored_sets (set_key TEXT PRIMARY KEY)")
+    }
+
+    override fun ignoredSets(): Set<String> {
+        val out = HashSet<String>()
+        readableDatabase.rawQuery("SELECT set_key FROM ignored_sets", null).use { c -> while (c.moveToNext()) out += c.getString(0) }
+        return out
+    }
+
+    override fun setIgnored(key: String, ignored: Boolean) {
+        if (ignored) {
+            writableDatabase.insertWithOnConflict("ignored_sets", null, ContentValues().apply { put("set_key", key) }, SQLiteDatabase.CONFLICT_IGNORE)
+        } else {
+            writableDatabase.delete("ignored_sets", "set_key = ?", arrayOf(key))
+        }
     }
 
     override fun loadAll(): Map<Long, HashRecord> {
@@ -95,7 +121,7 @@ class SqliteHashStore(context: Context) : SQLiteOpenHelper(context.applicationCo
 
     private companion object {
         const val NAME = "cleanup_index.db"
-        const val VERSION = 1
+        const val VERSION = 2
     }
 }
 
@@ -144,13 +170,29 @@ class MediaStoreScanSource(context: Context) : ScanSource {
     }
 }
 
-/** What the Cleanup screens show. [report] keeps the last finished analysis while a new one runs. */
+/**
+ * What the Cleanup screens show. [report] keeps the last finished analysis while a new one runs; during a first
+ * analysis it is the partial report (see [CleanupReport.ready]).
+ */
 data class CleanupState(
     val progress: ScanProgress? = null,
     val report: CleanupReport? = null,
     val running: Boolean = false,
     val error: String? = null,
-)
+) {
+    /**
+     * The status line of the Library's Cleanup tool card (5.16): "6.2 GB found", "Nothing to clean", "Checking...",
+     * or null before the first analysis.
+     */
+    fun toolStatus(): String? {
+        val r = report
+        return when {
+            r != null && r.complete -> if (r.upToBytes > 0) "${CleanupFormat.size(r.upToBytes)} found" else "Nothing to clean"
+            running -> "Checking..."
+            else -> null
+        }
+    }
+}
 
 /**
  * Process-wide owner of the cleanup analysis, so it keeps running and its result stays when the
@@ -159,11 +201,39 @@ data class CleanupState(
 class CleanupEngine private constructor(context: Context) {
     private val app = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val scanner = CleanupScanner(MediaStoreScanSource(app), SqliteHashStore(app))
+    private val store = SqliteHashStore(app)
+    private val scanner = CleanupScanner(MediaStoreScanSource(app), store)
     private val _state = MutableStateFlow(CleanupState())
     val state: StateFlow<CleanupState> = _state.asStateFlow()
+    private val _ignored = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Keys of the sets the user ignored ([DuplicateSet.key], [SimilarSet.key]); apply with [CleanupReport.live]. */
+    val ignored: StateFlow<Set<String>> = _ignored.asStateFlow()
     private var job: Job? = null
     private var lastKey: Long? = null
+
+    init {
+        scope.launch {
+            val saved = try {
+                store.ignoredSets()
+            } catch (_: Exception) {
+                emptySet()
+            }
+            _ignored.update { it + saved }
+        }
+    }
+
+    /** "Ignore this set" and its Undo; kept in the index database so the set stays away after a rescan. */
+    fun setIgnored(key: String, ignored: Boolean) {
+        _ignored.update { if (ignored) it + key else it - key }
+        scope.launch {
+            try {
+                store.setIgnored(key, ignored)
+            } catch (_: Exception) {
+                // The choice still holds for this session.
+            }
+        }
+    }
 
     /**
      * Analyses [library] minus hidden folders (trash is never in the library list; the vault never
@@ -174,13 +244,19 @@ class CleanupEngine private constructor(context: Context) {
         val items = library.filterNot { Albums.keyOf(it) in hidden }
         // A fingerprint of ids, sizes and modified times: the same library twice is not scanned twice.
         val key = items.fold(-0x340d631b7bdddcdbL) { h, it -> ((h xor it.id) * 0x100000001b3L xor it.sizeBytes) * 0x100000001b3L xor it.modifiedSec }
-        if (!force && key == lastKey && (_state.value.running || _state.value.report != null)) return
+        // A partial report (a scan cancelled half way) does not count: that library still needs finishing.
+        if (!force && key == lastKey && (_state.value.running || _state.value.report?.complete == true)) return
         lastKey = key
         job?.cancel()
         job = scope.launch {
             _state.update { it.copy(running = true, error = null) }
             try {
-                val report = scanner.scan(items) { p -> _state.update { it.copy(progress = p) } }
+                val report = scanner.scan(
+                    items,
+                    onProgress = { p -> _state.update { it.copy(progress = p) } },
+                    // A finished earlier report stays until this one finishes (5.46: keep the previous state).
+                    onPartial = { partial -> _state.update { s -> if (s.report?.complete == true) s else s.copy(report = partial) } },
+                )
                 _state.update { it.copy(report = report, running = false) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

@@ -9,6 +9,9 @@ data class SimilarCandidate(val item: MediaItem, val pHash: Long, val blur: Floa
 data class SimilarSet(val best: MediaItem, val items: List<MediaItem>) {
     val others: List<MediaItem> get() = items.filter { it.id != best.id }
     val reclaimBytes: Long get() = others.sumOf { it.sizeBytes }
+
+    /** The set's lowest id: stable when frames join or leave the burst, so "Ignore this set" survives a rescan. */
+    val key: String get() = "s:${items.minOf { it.id }}"
 }
 
 /**

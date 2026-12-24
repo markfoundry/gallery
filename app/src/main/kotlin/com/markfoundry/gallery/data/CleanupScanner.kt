@@ -2,6 +2,7 @@ package com.markfoundry.gallery.data
 
 import com.markfoundry.gallery.domain.BlurScore
 import com.markfoundry.gallery.domain.BlurryItem
+import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.domain.CleanupLists
 import com.markfoundry.gallery.domain.DuplicateCandidate
 import com.markfoundry.gallery.domain.DuplicateSet
@@ -36,13 +37,23 @@ interface HashStore {
     fun loadAll(): Map<Long, HashRecord>
     fun upsert(records: Collection<HashRecord>)
     fun delete(ids: Collection<Long>)
+
+    /** Keys of the sets the user chose to ignore ("Ignore this set", 5.35); see [DuplicateSet.key], [SimilarSet.key]. */
+    fun ignoredSets(): Set<String> = emptySet()
+
+    fun setIgnored(key: String, ignored: Boolean) {}
 }
 
 class MemoryHashStore : HashStore {
     val records = LinkedHashMap<Long, HashRecord>()
+    val ignored = LinkedHashSet<String>()
     override fun loadAll(): Map<Long, HashRecord> = synchronized(records) { HashMap(records) }
     override fun upsert(records: Collection<HashRecord>) = synchronized(this.records) { records.forEach { this.records[it.id] = it } }
     override fun delete(ids: Collection<Long>) = synchronized(records) { ids.forEach { records.remove(it) } }
+    override fun ignoredSets(): Set<String> = synchronized(ignored) { HashSet(ignored) }
+    override fun setIgnored(key: String, ignored: Boolean) {
+        synchronized(this.ignored) { if (ignored) this.ignored += key else this.ignored -= key }
+    }
 }
 
 /** Where the scanner reads from: MediaStore on the phone, fakes in tests. */
@@ -77,14 +88,50 @@ enum class ScanPhase { EXACT, SIMILAR, DONE }
 /** [done] of [total] in [phase]; for the progress line and the "Checking..." rows. */
 data class ScanProgress(val phase: ScanPhase, val done: Int, val total: Int)
 
-/** One full analysis. Every list is already in display order. */
+/**
+ * One analysis. Every list is already in display order. While a first analysis runs, partial reports name the
+ * categories already finished in [ready] (screenshots and large files at once, duplicates next, similar and blurry
+ * last); a finished report has all of them.
+ */
 data class CleanupReport(
     val duplicates: List<DuplicateSet> = emptyList(),
     val similar: List<SimilarSet> = emptyList(),
     val screenshots: List<MediaItem> = emptyList(),
     val large: List<MediaItem> = emptyList(),
     val blurry: List<BlurryItem> = emptyList(),
+    val ready: Set<CleanupKind> = CleanupKind.entries.toSet(),
 ) {
+    /** Every category is finished. */
+    val complete: Boolean get() = ready.size == CleanupKind.entries.size
+
+    /**
+     * This report as the library is now ([library] by id): items that left it (trashed, deleted, hidden) are dropped,
+     * every item is the library's current copy, a set left with one item disappears, and sets whose key is in
+     * [ignored] are left out. A duplicate set that lost its keeper keeps the next copy in keeper order (the others
+     * are stored in that order); a similar set that lost its best shot falls back to a favourite, then the newest,
+     * until the next analysis judges sharpness again. Cheap enough to run on every library change at 50,000 items.
+     */
+    fun live(library: Map<Long, MediaItem>, ignored: Set<String> = emptySet()): CleanupReport {
+        fun List<MediaItem>.current(): List<MediaItem> = mapNotNull { library[it.id] }
+        return copy(
+            duplicates = duplicates.mapNotNull { set ->
+                if (set.key in ignored) return@mapNotNull null
+                val left = set.items.current()
+                if (left.size < 2) null else DuplicateSet(set.sha256, left.first(), left.drop(1))
+            },
+            similar = similar.mapNotNull { set ->
+                if (set.key in ignored) return@mapNotNull null
+                val left = set.items.current()
+                if (left.size < 2) return@mapNotNull null
+                val best = library[set.best.id] ?: left.maxWith(compareBy<MediaItem> { it.favorite }.thenBy { it.takenMs }.thenBy { it.id })
+                SimilarSet(best, left)
+            },
+            screenshots = screenshots.current(),
+            large = large.current(),
+            blurry = blurry.mapNotNull { b -> library[b.item.id]?.let { b.copy(item = it) } },
+        )
+    }
+
     /**
      * "You could free up to" (5.34): every item that could go, each counted once even when it is in
      * two lists. Keepers of duplicate sets and best shots of similar sets are never counted.
@@ -114,8 +161,23 @@ class CleanupScanner(private val source: ScanSource, private val store: HashStor
     var lastReads = 0
         private set
 
-    suspend fun scan(items: List<MediaItem>, onProgress: (ScanProgress) -> Unit = {}): CleanupReport {
+    /**
+     * [onPartial] gets the categories as they finish: screenshots and large files before anything is read (they
+     * need no hashing), then duplicates. The returned report is the finished one. [onProgress] stays last, so a
+     * trailing lambda is still the progress callback.
+     */
+    suspend fun scan(
+        items: List<MediaItem>,
+        onPartial: (CleanupReport) -> Unit = {},
+        onProgress: (ScanProgress) -> Unit = {},
+    ): CleanupReport {
         lastReads = 0
+        var partial = CleanupReport(
+            screenshots = CleanupLists.screenshots(items),
+            large = CleanupLists.large(items),
+            ready = setOf(CleanupKind.SCREENSHOTS, CleanupKind.LARGE),
+        )
+        onPartial(partial)
         val gens = source.generations()
         val records = HashMap(store.loadAll())
         ScanDiff.gone(records, items).takeIf { it.isNotEmpty() }?.let { gone ->
@@ -144,6 +206,8 @@ class CleanupScanner(private val source: ScanSource, private val store: HashStor
             updated.forEach { records[it.id] = it }
         }
         val duplicates = Duplicates.find(sameSize.map { DuplicateCandidate(it, fresh(it)?.sha256, fresh(it)?.hasLocation == true) })
+        partial = partial.copy(duplicates = duplicates, ready = partial.ready + CleanupKind.DUPLICATES)
+        onPartial(partial)
 
         // 2. Perceptual hashes and blur for photos.
         val photos = items.filter { !it.isVideo && !it.mime.equals("image/gif", ignoreCase = true) }
@@ -169,13 +233,7 @@ class CleanupScanner(private val source: ScanSource, private val store: HashStor
             },
         )
         onProgress(ScanProgress(ScanPhase.DONE, items.size, items.size))
-        return CleanupReport(
-            duplicates = duplicates,
-            similar = similar,
-            screenshots = CleanupLists.screenshots(items),
-            large = CleanupLists.large(items),
-            blurry = blurry,
-        )
+        return partial.copy(similar = similar, blurry = blurry, ready = CleanupKind.entries.toSet())
     }
 
     private suspend fun runBatches(

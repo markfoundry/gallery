@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.data
 
+import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.edit.IntRaster
 import com.markfoundry.gallery.edit.Raster
 import com.markfoundry.gallery.edit.TestImages
@@ -208,6 +209,61 @@ class CleanupScannerTest {
         )
         assertEquals(20_000_100L, report.upToBytes)
         assertEquals(100L, report.defaultBytes)
+    }
+
+    @Test
+    fun partialReportsArriveInTheDesignOrder() = runBlocking {
+        val source = FakeSource()
+        val partials = ArrayList<CleanupReport>()
+        val final = CleanupScanner(source, MemoryHashStore()).scan(library(source), onPartial = { partials += it })
+        // Screenshots and large files first (no reading), then duplicates; similar and blurry only in the finished one.
+        assertEquals(listOf(setOf(CleanupKind.SCREENSHOTS, CleanupKind.LARGE), setOf(CleanupKind.SCREENSHOTS, CleanupKind.LARGE, CleanupKind.DUPLICATES)), partials.map { it.ready })
+        assertEquals(1, partials[1].duplicates.size)
+        assertTrue(partials.none { it.complete })
+        assertTrue(final.complete)
+        assertEquals(1, final.similar.size)
+    }
+
+    @Test
+    fun theLiveReportDropsWhatLeftTheLibraryAndIgnoredSets() = runBlocking {
+        val source = FakeSource()
+        val items = library(source)
+        val report = CleanupScanner(source, MemoryHashStore()).scan(items)
+        fun byId(list: List<MediaItem>) = list.associateBy { it.id }
+        // The keeper (1) went to Trash: the next copy in keeper order keeps the set.
+        val noKeeper = report.live(byId(items.filter { it.id != 1L }))
+        assertEquals(2L, noKeeper.duplicates.single().keeper.id)
+        assertEquals(listOf(3L), noKeeper.duplicates.single().others.map { it.id })
+        // Two of three copies gone: nothing left to compare.
+        assertTrue(report.live(byId(items.filter { it.id != 1L && it.id != 2L })).duplicates.isEmpty())
+        // One frame of the burst gone: the set goes too.
+        assertTrue(report.live(byId(items.filter { it.id != 6L })).similar.isEmpty())
+        // The library's current copy is shown (a favourite set since the scan).
+        val fav = items.map { if (it.id == 5L) it.copy(favorite = true) else it }
+        assertTrue(report.live(byId(fav)).similar.single().items.first { it.id == 5L }.favorite)
+        val ignored = report.live(byId(items), ignored = setOf(report.duplicates.single().key, report.similar.single().key))
+        assertTrue(ignored.duplicates.isEmpty() && ignored.similar.isEmpty())
+        assertEquals(0L, ignored.upToBytes - ignored.screenshots.sumOf { it.sizeBytes } - ignored.large.sumOf { it.sizeBytes } - ignored.blurry.sumOf { it.item.sizeBytes })
+    }
+
+    @Test
+    fun ignoredSetsAreKeptByTheStore() {
+        val store = MemoryHashStore()
+        store.setIgnored("d:x", true)
+        store.setIgnored("s:5", true)
+        store.setIgnored("d:x", false)
+        assertEquals(setOf("s:5"), store.ignoredSets())
+    }
+
+    @Test
+    fun toolStatusFollowsTheAnalysis() {
+        val a = testItem(1, sizeBytes = 2_000_000)
+        val b = testItem(2, sizeBytes = 2_000_000)
+        assertEquals(null, CleanupState().toolStatus())
+        assertEquals("Checking...", CleanupState(running = true, report = CleanupReport(ready = setOf(CleanupKind.LARGE))).toolStatus())
+        val found = CleanupReport(duplicates = listOf(com.markfoundry.gallery.domain.DuplicateSet("x", a, listOf(b))))
+        assertEquals("2 MB found", CleanupState(report = found, running = true).toolStatus())
+        assertEquals("Nothing to clean", CleanupState(report = CleanupReport()).toolStatus())
     }
 
     @Test

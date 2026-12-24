@@ -223,3 +223,43 @@ class CleanupListsTest {
         assertEquals(listOf(2L, 1L), list.map { it.item.id })
     }
 }
+
+class CleanupFormatTest {
+    private val us = java.util.Locale.US
+
+    @Test
+    fun sizesReadLikeTheDesignCopy() {
+        assertEquals("6.2 GB", CleanupFormat.size(6_200_000_000, us))
+        assertEquals("1.1 GB", CleanupFormat.size(1_120_000_000, us))
+        assertEquals("412 MB", CleanupFormat.size(412_300_000, us))
+        assertEquals("9 MB", CleanupFormat.size(9_000_000, us))
+        assertEquals("820 KB", CleanupFormat.size(820_000, us))
+        assertEquals("512 B", CleanupFormat.size(512, us))
+        // No "1000 MB" and no "1000 KB": the next unit takes over.
+        assertEquals("1.0 GB", CleanupFormat.size(999_700_000, us))
+        assertEquals("1 MB", CleanupFormat.size(999_600, us))
+        assertEquals("12.4 GB", CleanupFormat.size(12_400_000_000, us))
+        assertEquals("0 B", CleanupFormat.size(-5, us))
+    }
+
+    @Test
+    fun spokenSizesSayTheUnit() {
+        assertEquals("6.2 gigabytes", CleanupFormat.spokenSize(6_200_000_000, us))
+        assertEquals("1 megabyte", CleanupFormat.spokenSize(1_000_000, us))
+        assertEquals("388 megabytes", CleanupFormat.spokenSize(388_000_000, us))
+    }
+
+    @Test
+    fun countsGroupAndAgree() {
+        assertEquals("1,904 items", CleanupFormat.count(1904, "item", "items", us))
+        assertEquals("1 set", CleanupFormat.count(1, "set", "sets", us))
+    }
+
+    @Test
+    fun kindsComeFromTheirRoutes() {
+        assertEquals(CleanupKind.SCREENSHOTS, CleanupKind.fromRoute("screenshots"))
+        assertEquals(CleanupKind.LARGE, CleanupKind.fromRoute("LARGE"))
+        assertEquals(null, CleanupKind.fromRoute("photos"))
+        assertEquals(null, CleanupKind.fromRoute(null))
+    }
+}

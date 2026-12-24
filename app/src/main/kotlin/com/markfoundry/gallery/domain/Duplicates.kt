@@ -9,6 +9,9 @@ data class DuplicateCandidate(val item: MediaItem, val sha256: String?, val hasL
 data class DuplicateSet(val sha256: String, val keeper: MediaItem, val others: List<MediaItem>) {
     val items: List<MediaItem> get() = listOf(keeper) + others
     val reclaimBytes: Long get() = others.sumOf { it.sizeBytes }
+
+    /** Stable while the content exists, so "Ignore this set" outlives a rescan. */
+    val key: String get() = "d:$sha256"
 }
 
 /**
