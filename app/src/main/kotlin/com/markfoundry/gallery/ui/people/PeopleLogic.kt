@@ -5,12 +5,15 @@ import com.markfoundry.gallery.domain.Search
 import com.markfoundry.gallery.domain.SearchIndex
 import com.markfoundry.gallery.domain.SearchOrder
 import com.markfoundry.gallery.domain.Term
+import com.markfoundry.gallery.ml.ForgetGuard
+import com.markfoundry.gallery.ml.HoldReason
 import com.markfoundry.gallery.ml.ModelStatus
 import com.markfoundry.gallery.ml.PersonSummary
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 
 // Pure rules behind the People screens (no Compose, no Android), so they are unit tested.
@@ -87,6 +90,43 @@ object PeopleText {
     }
 
     fun allDone(name: String?): String = "Thanks. Grouping for ${name ?: "this person"} is up to date."
+
+    /** The grid's banner while [ForgetGuard] holds missing photos (review 25 Dec, P0 3). */
+    fun missingBanner(m: MissingPhotos, locale: Locale = Locale.getDefault()): String = when {
+        m.reason == HoldReason.EMPTY_LIBRARY -> "No photos could be read just now, so People kept the faces from ${photos(m.count, locale)}."
+        m.partial -> "${photos(m.count, locale)} with faces have been out of sight for ${ForgetGuard.PARTIAL_GRACE_MS / DAY_MS} days. " +
+            "People kept their faces in case they are only unselected."
+        else -> "${photos(m.count, locale)} with faces are missing, so People kept their faces in case they did not load."
+    }
+
+    fun forgetMissingTitle(n: Int, locale: Locale = Locale.getDefault()): String = "Forget ${photos(n, locale)}?"
+
+    const val FORGET_MISSING_BODY = "Their faces leave People. Anyone found only in them goes too, with their name. Your photos are not touched."
+
+    fun forgotMissing(n: Int, locale: Locale = Locale.getDefault()): String = "Forgot ${photos(n, locale)}"
+
+    /** A People action that failed (the database could not be written, for example); it is logged too. */
+    const val ACTION_FAILED = "That did not work. Try again."
+
+    const val DELETE_FAILED = "Face data could not be deleted. Try again."
+
+    private const val DAY_MS = 86_400_000L
+}
+
+/** Stored photos that vanished and that People kept rather than forgot ([com.markfoundry.gallery.ml.ScanPlan.held]). */
+data class MissingPhotos(val count: Int, val reason: HoldReason, val partial: Boolean)
+
+/** How the People state holder runs its work: a failure is reported, never thrown at the app. */
+object PeopleTasks {
+    /** [block]'s result, or null after handing its exception to [onError]. A cancellation is not an error and propagates. */
+    suspend fun <T> guarded(onError: (Throwable) -> Unit, block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        onError(e)
+        null
+    }
 }
 
 /** "Add name" (design 5.25): offer a merge instead of making a second person with a name that exists. */

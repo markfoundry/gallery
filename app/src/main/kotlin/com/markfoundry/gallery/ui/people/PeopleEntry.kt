@@ -106,6 +106,7 @@ fun PeopleEntry(
     val gate = when {
         !PeopleStack.needsModels(route) -> Gate.ROUTE
         !state.prefs.enabled -> Gate.CONSENT
+        state.loadFailed -> Gate.FAILED
         state.models == null -> Gate.LOADING
         state.models == ModelStatus.MISSING -> Gate.MISSING
         state.modelFailed -> Gate.FAILED
@@ -147,7 +148,7 @@ fun PeopleEntry(
                             Gate.FAILED -> PeopleNotWorkingScreen(
                                 onBack = ::pop,
                                 onSettings = { push(PeopleStack.SETTINGS) },
-                                onTryAgain = controller::scanNow,
+                                onTryAgain = controller::tryAgain,
                                 onTurnOff = ::turnOff,
                             )
                             Gate.ROUTE -> when (val screen = PeopleStack.parse(page.route)) {
