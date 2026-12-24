@@ -240,9 +240,9 @@ private fun ProgressRing(fraction: Float, running: Boolean, ok: Boolean, kind: T
             },
         contentAlignment = Alignment.Center,
     ) {
-        // M3 eases the wave in and out itself and flattens it at full progress, so a finished task's ring goes still
-        // (5.32). A task that ended short is a new, flat ring; reduced motion never waves.
-        key(running || ok) {
+        // The indicator keeps the amplitude it started with, so the finished task's ring is a new, flat one (5.32: the
+        // wave drops to 0 when done); reduced motion never waves.
+        key(running) {
             CircularWavyProgressIndicator(
                 progress = { progress },
                 modifier = Modifier.fillMaxSize(),
