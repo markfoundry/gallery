@@ -108,6 +108,14 @@ class VaultLogicTest {
     }
 
     @Test
+    fun theScreenStaysOnOnlyWhileATaskRuns() {
+        val running = listOf(Task.Importing(null), Task.Exporting(1, 2), Task.ReadingFile(0, 9), Task.MovingOut(1, 3))
+        val ended = listOf(Task.Idle, Task.Imported(ImportResult(moved = 1)), Task.Exported(ExportOutcome.Stopped), Task.FileImported(FileImportResult.Stopped(0)))
+        assertTrue(running.all(VaultLogic::keepsScreenOn))
+        assertTrue(ended.none(VaultLogic::keepsScreenOn))
+    }
+
+    @Test
     fun onlyACompleteTaskCountsAsSucceeded() {
         assertTrue(VaultLogic.succeeded(Task.Imported(ImportResult(moved = 3))))
         assertFalse(VaultLogic.succeeded(Task.Imported(ImportResult(moved = 3, left = 1))))

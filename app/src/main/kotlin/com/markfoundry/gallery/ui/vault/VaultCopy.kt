@@ -198,7 +198,7 @@ object VaultCopy {
     const val CHECK_COPIED = "Copied and encrypted"
     const val CHECK_VERIFIED = "Checked against original"
     const val CHECK_TRASHED = "Originals moved to Trash"
-    const val KEEP_OPEN = "Keep the app open. You can stop safely at any point."
+    const val KEEP_OPEN = "Keep the app open. The screen stays on until this ends, and you can stop safely at any point."
     const val STOP_ADDING = "Stop adding?"
     const val STOP_ADDING_BODY = "Items already copied and checked go into the Vault. The rest stay in your library."
 

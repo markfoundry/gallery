@@ -92,6 +92,7 @@ import com.markfoundry.gallery.vault.VaultStore
 import com.markfoundry.gallery.vault.android.MediaStoreImportSource
 import com.markfoundry.gallery.vault.android.MediaStoreWriter
 import com.markfoundry.gallery.vault.android.VaultImages.vaultImage
+import com.markfoundry.gallery.vault.android.VaultKeepScreenOn
 import com.markfoundry.gallery.vault.android.VaultSpace
 import com.markfoundry.gallery.vault.android.rememberVaultTrasher
 import kotlinx.coroutines.launch
@@ -200,6 +201,7 @@ internal fun VaultHome(
         }
     }
 
+    VaultKeepScreenOn(VaultLogic.keepsScreenOn(task))
     val taskPage = task.hasPage()
     BackHandler(enabled = pages.depth > 1 && !taskPage) { pages.pop() }
     val shown = if (taskPage) VaultPage.Task else pages.top

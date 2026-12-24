@@ -39,6 +39,16 @@ fun VaultSecureWindow() {
     }
 }
 
+/** FLAG_KEEP_SCREEN_ON while [on] (a long vault task runs); only the screen timeout changes, never the auto-lock. */
+@Composable
+fun VaultKeepScreenOn(on: Boolean) {
+    val window = LocalActivity.current?.window ?: return
+    DisposableEffect(window, on) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { if (on) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+}
+
 /**
  * Feeds the ACTIVITY's start/stop (not a navigation entry's) into the vault's auto-lock. Install once
  * where the vault routes live; installing it twice is harmless.

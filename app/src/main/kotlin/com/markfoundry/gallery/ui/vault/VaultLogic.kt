@@ -81,6 +81,12 @@ internal object VaultLogic {
 
     fun isRunning(task: Task): Boolean = task is Task.Importing || task is Task.Exporting || task is Task.ReadingFile || task is Task.MovingOut
 
+    /**
+     * The screen stays on while a long task runs: the default lock is "right away", so the screen going off would stop a
+     * 5 GB import or export. Leaving the app still locks as before.
+     */
+    fun keepsScreenOn(task: Task): Boolean = isRunning(task)
+
     /** How far a running task is, 0..1; null once it has ended. */
     fun fraction(task: Task): Float? = when (task) {
         is Task.Importing -> task.progress?.fraction ?: 0f
