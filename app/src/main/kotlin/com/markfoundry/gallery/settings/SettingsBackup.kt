@@ -32,13 +32,22 @@ object SettingsBackup {
     /** One line of the restore preview: "Columns  4 -> 3". */
     data class Change(val key: String, val title: String, val from: String, val to: String)
 
+    /**
+     * Settings nothing reads (People and the Vault keep their own state; Android sets the Trash time): left out of an
+     * export, and ignored in an old file that has them, so a restore never shows a change that changes nothing.
+     */
+    val NOT_BACKED_UP: Set<String> = setOf("peopleEnabled", "vaultLockAfterSec", "vaultBiometric", "trashRetentionDays")
+
+    /** The settings a backup carries, in screen order. */
+    val backedUp: List<Setting<*>> get() = SettingsRegistry.settings.filter { it.key !in NOT_BACKED_UP }
+
     const val NOT_A_FILE = "This is not a Photos settings file."
     const val NEWER = "This file is from a newer version of Photos. Settings it does not know are skipped."
     const val ALREADY = "These settings are already in use."
 
     /** Every setting whose value differs between [current] and [incoming], in screen order, as words. */
     fun changes(current: AppSettings, incoming: AppSettings): List<Change> =
-        SettingsRegistry.settings.filter { it.get(current) != it.get(incoming) }.map { s ->
+        backedUp.filter { it.get(current) != it.get(incoming) }.map { s ->
             val title = if (s === SettingsRegistry.sortDescending) "Order" else s.title
             Change(s.key, title, describe(s, current), describe(s, incoming))
         }
@@ -63,7 +72,7 @@ object SettingsBackup {
         val all = JSONObject(s.toJson())
         val out = JSONObject()
         out.put("schemaVersion", AppSettings.SCHEMA_VERSION)
-        for (setting in SettingsRegistry.settings) out.put(setting.key, all.get(setting.key))
+        for (setting in backedUp) out.put(setting.key, all.get(setting.key))
         return JSONObject()
             .put("format", FORMAT)
             .put("formatVersion", FORMAT_VERSION)
@@ -122,6 +131,7 @@ object SettingsBackup {
         }
         var result = current
         for (key in recognised) {
+            if (key in NOT_BACKED_UP) continue
             val setting = known.getValue(key)
             val raw = o.opt(key)
             if (!setting.accepts(raw)) {
@@ -140,7 +150,7 @@ object SettingsBackup {
         if (version < 3 && o.has("look") && parsed.look != Look.CUSTOM) result = LookPresets.apply(result, parsed.look)
         // A look the values do not match is recorded as Custom.
         result = LookPresets.normalize(result)
-        val changed = SettingsRegistry.settings.count { it.get(result) != it.get(current) }
+        val changed = backedUp.count { it.get(result) != it.get(current) }
         return Result.Ok(result, changed, notes, newer)
     }
 

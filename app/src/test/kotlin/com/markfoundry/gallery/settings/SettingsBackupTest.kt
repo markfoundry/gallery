@@ -23,11 +23,32 @@ class SettingsBackupTest {
 
     @Test
     fun exportThenImportGivesTheSameSettings() {
-        val mine = LookPresets.apply(defaults, Look.MAGAZINE).copy(themeMode = ThemeMode.DARK, accent = 6, videoLoop = true, trashRetentionDays = 14)
+        val mine = LookPresets.apply(defaults, Look.MAGAZINE).copy(themeMode = ThemeMode.DARK, accent = 6, videoLoop = true)
         val r = ok(SettingsBackup.parse(SettingsBackup.export(mine), defaults))
         assertEquals(mine, r.settings)
         assertTrue(r.notes.isEmpty())
         assertEquals(SettingsRegistry.settings.count { it.get(mine) != it.get(defaults) }, r.changed)
+    }
+
+    @Test
+    fun settingsNothingReadsAreLeftOutOfTheExport() {
+        val mine = defaults.copy(peopleEnabled = true, vaultLockAfterSec = 60, vaultBiometric = true, trashRetentionDays = 14)
+        val settings = JSONObject(SettingsBackup.export(mine)).getJSONObject("settings")
+        for (key in SettingsBackup.NOT_BACKED_UP) assertFalse(key, settings.has(key))
+        // Restoring that export onto a phone with other values changes nothing and lists nothing.
+        val r = ok(SettingsBackup.parse(SettingsBackup.export(mine), defaults))
+        assertEquals(defaults, r.settings)
+        assertEquals(0, r.changed)
+        assertTrue(SettingsBackup.changes(defaults, mine).isEmpty())
+    }
+
+    @Test
+    fun anOldBackupWithThoseSettingsStillReadsWithoutNotesAndDoesNotApplyThem() {
+        val text = """{"settings":{"amoled":true,"peopleEnabled":true,"vaultLockAfterSec":300,"vaultBiometric":true,"trashRetentionDays":7}}"""
+        val r = ok(SettingsBackup.parse(text, defaults))
+        assertEquals(defaults.copy(amoled = true), r.settings)
+        assertTrue(r.notes.toString(), r.notes.isEmpty())
+        assertEquals(1, r.changed)
     }
 
     @Test
@@ -37,7 +58,7 @@ class SettingsBackupTest {
         val settings = o.getJSONObject("settings")
         assertTrue(!settings.has("manageMediaPrompted"))
         assertEquals(AppSettings.SCHEMA_VERSION, settings.getInt("schemaVersion"))
-        assertEquals(SettingsRegistry.settings.size + 1, settings.length())
+        assertEquals(SettingsRegistry.settings.size - SettingsBackup.NOT_BACKED_UP.size + 1, settings.length())
     }
 
     @Test
@@ -85,13 +106,13 @@ class SettingsBackupTest {
 
     @Test
     fun outOfRangeValuesAreClampedAndSaidSo() {
-        val text = """{"settings":{"columnsPortrait":99,"spacingDp":-4,"textScalePercent":400,"accent":42,"trashRetentionDays":0}}"""
+        val text = """{"settings":{"columnsPortrait":99,"spacingDp":-4,"textScalePercent":400,"accent":42,"doubleTapZoomPercent":9000}}"""
         val r = ok(SettingsBackup.parse(text, defaults))
         assertEquals(AppSettings.MAX_COLUMNS, r.settings.columnsPortrait)
         assertEquals(0, r.settings.spacingDp)
         assertEquals(AppSettings.MAX_TEXT_SCALE, r.settings.textScalePercent)
         assertEquals(AppSettings.ACCENT_COUNT - 1, r.settings.accent)
-        assertEquals(1, r.settings.trashRetentionDays)
+        assertEquals(500, r.settings.doubleTapZoomPercent)
         assertEquals(5, r.notes.size)
         assertTrue(r.notes.toString(), r.notes.any { it == "Columns: 99 is out of range, used 8 columns." })
         // Clamped columns no longer match Classic.
@@ -202,7 +223,7 @@ class SettingsBackupTest {
     fun theFileHoldsSettingsOnly() {
         // Design 5.45: no PIN, recovery code, face data, search history or file paths; only registry keys.
         val keys = JSONObject(SettingsBackup.export(defaults.copy(onboardingDone = true))).getJSONObject("settings").keys().asSequence().toSet()
-        assertEquals(SettingsRegistry.settings.map { it.key }.toSet() + "schemaVersion", keys)
+        assertEquals(SettingsBackup.backedUp.map { it.key }.toSet() + "schemaVersion", keys)
         assertTrue((keys intersect SettingsRegistry.internalKeys) == setOf("schemaVersion"))
     }
 
