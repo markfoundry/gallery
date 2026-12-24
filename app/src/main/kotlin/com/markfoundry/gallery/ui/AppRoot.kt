@@ -478,7 +478,7 @@ private fun Routes(
                 }
                 for (route in listOf(Route.VAULT, Route.VAULT_SETUP)) {
                     screen(route) {
-                        val library by vm.items.collectAsStateWithLifecycle()
+                        val library by vm.confirmedItems.collectAsStateWithLifecycle()
                         VaultEntry(
                             library.orEmpty(),
                             onClose = { nav.popBackStack() },

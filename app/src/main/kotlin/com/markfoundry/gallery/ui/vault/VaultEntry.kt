@@ -46,7 +46,7 @@ import com.markfoundry.gallery.vault.android.showVaultBiometricPrompt
  * Entry to the vault for the app shell (design 5.28 to 5.33): setup, unlock, the grid and everything inside it, with
  * its own small back stack. Every vault screen is `FLAG_SECURE` (blank in screenshots and the recents preview).
  *
- * [library] is what "Add" can pick from (the shell passes `LibraryViewModel.items`). [settings] are the app's
+ * [library] is what "Add" can pick from (the shell passes `LibraryViewModel.confirmedItems`: the vault forgets places by it). [settings] are the app's
  * settings for the grid (sort, grouping, drag select); without them the saved settings are read once. [onOpenTrash]
  * adds "Open Trash" to the import summary. The vault locks when this leaves the screen, when the app goes to the
  * background (after the vault's lock delay), and on "Lock now". Items handed over by `MediaActions.moveToVault` are

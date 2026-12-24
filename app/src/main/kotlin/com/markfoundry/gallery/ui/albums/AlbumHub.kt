@@ -238,7 +238,7 @@ fun rememberAlbumHub(vm: LibraryViewModel, actions: MediaActions, messages: Snac
         }
     }
     LaunchedEffect(hub, vm) {
-        combine(vm.items, vm.trashed, vm.access) { live, bin, access -> Triple(live, bin, access) }.collectLatest { (live, bin, access) ->
+        combine(vm.confirmedItems, vm.trashed, vm.access) { live, bin, access -> Triple(live, bin, access) }.collectLatest { (live, bin, access) ->
             if (live == null || access != Access.FULL) return@collectLatest
             delay(AlbumHub.RECONCILE_AFTER_MS)
             withContext(Dispatchers.Default) { hub.reconcile(live, bin) }
