@@ -29,6 +29,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,7 +80,14 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
     var askStop by remember { mutableStateOf(false) }
     val biometricReady = remember { controller.vault.hasBiometricHardware && strongBiometricReady(context) }
     var biometric by remember { mutableStateOf(true) }
-    val notice = remember { session.notice.also { session.notice = null } }
+    // Why the vault is gone (erased by wrong PINs, or deleted): the note can land just after this page appears.
+    var notice by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(session.notice) {
+        session.notice?.let {
+            notice = it
+            session.notice = null
+        }
+    }
 
     fun back() = when (step) {
         SetupStep.CHOOSE -> askStop = true
@@ -122,7 +130,6 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
                         }
                     },
                     header = {
-                        // Why the vault is gone, when it was erased or deleted in this visit.
                         notice?.let { Banner(it, icon = Icons.Outlined.Info, tone = BannerTone.NEUTRAL, modifier = Modifier.padding(bottom = Spacing.l)) }
                         VaultHeadline(Icons.Outlined.Lock, VaultCopy.SETUP_TITLE, body = VaultCopy.SETUP_BODY)
                         WarningCard(VaultCopy.uninstallWarning(appName), Modifier.padding(top = Spacing.l))
