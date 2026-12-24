@@ -6,6 +6,7 @@ import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -60,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -168,6 +170,9 @@ internal fun InfoSheet(
         value = null
         value = withContext(Dispatchers.IO) { Exif.read(context, item) }
     }
+    // Rows that wait for the file to be read fade in when it is (the sheet's height follows on its spring).
+    val detailAlpha = animateFloatAsState(if (details != null) 1f else 0f, motion.effects(), label = "detailsIn")
+    val fadeIn = Modifier.graphicsLayer { alpha = detailAlpha.value }
     val allowLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) reload++ }
     val maxHeight = (viewerHeightPx - topChromePx).coerceAtLeast(0f)
 
@@ -268,9 +273,9 @@ internal fun InfoSheet(
                     photo.camera != null || ViewerText.cameraLine(photo) != null -> {
                         val title = photo.camera ?: "Camera"
                         val sub = listOfNotNull(ViewerText.cameraLine(photo), photo.lens).joinToString("\n").ifEmpty { null }
-                        InfoRow(Icons.Outlined.CameraAlt, title, sub, onCopy = { copy("Camera", listOfNotNull(photo.camera, sub).joinToString(", ")) })
+                        InfoRow(Icons.Outlined.CameraAlt, title, sub, onCopy = { copy("Camera", listOfNotNull(photo.camera, sub).joinToString(", ")) }, modifier = fadeIn)
                     }
-                    else -> InfoRow(Icons.Outlined.CameraAlt, "No camera details in this file", null)
+                    else -> InfoRow(Icons.Outlined.CameraAlt, "No camera details in this file", null, modifier = fadeIn)
                 }
             }
             details?.let { d ->
@@ -282,12 +287,13 @@ internal fun InfoSheet(
                         "Location hidden",
                         "Photos needs permission to read where this was taken",
                         trailing = { TextButton(onClick = { allowLocation.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow") } },
+                        modifier = fadeIn,
                     )
                     lat != null && lon != null -> {
                         val text = ViewerText.coordinates(lat, lon)
-                        InfoRow(Icons.Outlined.Place, text, null, onCopy = { copy("Location", text) })
+                        InfoRow(Icons.Outlined.Place, text, null, onCopy = { copy("Location", text) }, modifier = fadeIn)
                     }
-                    else -> InfoRow(Icons.Outlined.LocationOff, "No location", null)
+                    else -> InfoRow(Icons.Outlined.LocationOff, "No location", null, modifier = fadeIn)
                 }
             }
             val folder = item.relativePath.trimEnd('/').ifEmpty { item.bucket }
@@ -355,10 +361,11 @@ private fun InfoRow(
     onClick: (() -> Unit)? = null,
     onCopy: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     val interactive = onClick != null || onCopy != null
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .heightIn(min = Spacing.touchTarget)
             .then(

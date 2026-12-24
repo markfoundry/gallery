@@ -5,6 +5,9 @@ import android.net.Uri
 import android.view.TextureView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -380,9 +383,10 @@ internal fun VideoPage(
         delay(PLAY_BUTTON_MS)
         showButton = false
     }
-    // Which side of the last double tap, and a counter so repeated taps restart the arc.
-    var seekSide by remember { mutableIntStateOf(0) }
+    // Which side of the last double tap (kept while the arc fades out), and a counter so repeated taps restart it.
+    var seekSide by remember { mutableIntStateOf(1) }
     var seekTick by remember { mutableIntStateOf(0) }
+    var seekShown by remember { mutableStateOf(false) }
 
     Box(
         modifier
@@ -402,11 +406,13 @@ internal fun VideoPage(
                                 video.seekBy(-SEEK_STEP_MS)
                                 seekSide = -1
                                 seekTick++
+                                seekShown = true
                             }
                             p.x > size.width - third -> {
                                 video.seekBy(SEEK_STEP_MS)
                                 seekSide = 1
                                 seekTick++
+                                seekShown = true
                             }
                         }
                     },
@@ -445,25 +451,32 @@ internal fun VideoPage(
                 }
             }
         }
-        if (loaded && video.failed) {
-            VideoError(onOpenWith)
-        } else {
-            val playing = loaded && video.isPlaying
-            AnimatedVisibility(
-                visible = !playing || showButton || alwaysShowControls,
-                enter = fadeIn(motion.effects()),
-                exit = fadeOut(motion.effects()),
-            ) {
-                PlayButton(playing = playing, ended = loaded && video.ended, onClick = {
-                    if (loaded) video.togglePlay()
-                    pokes++
-                })
-            }
+        val failed = loaded && video.failed
+        AnimatedVisibility(
+            visible = failed,
+            enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = POP_IN_SCALE),
+            exit = fadeOut(motion.effectsFast()),
+        ) { VideoError(onOpenWith) }
+        val playing = loaded && video.isPlaying
+        AnimatedVisibility(
+            visible = !failed && (!playing || showButton || alwaysShowControls),
+            enter = fadeIn(motion.effects()),
+            exit = fadeOut(motion.effects()),
+        ) {
+            PlayButton(playing = playing, ended = loaded && video.ended, onClick = {
+                if (loaded) video.togglePlay()
+                pokes++
+            })
         }
-        if (seekSide != 0) SeekArc(seekSide, seekTick) { seekSide = 0 }
-        if (video.holdingFast && loaded) {
-            OverlayChip("2x", icon = null, modifier = Modifier.align(Alignment.TopCenter).padding(top = Spacing.xxl * 2))
+        AnimatedVisibility(seekShown, enter = fadeIn(motion.effectsFast()), exit = fadeOut(motion.effects())) {
+            SeekArc(seekSide, seekTick) { seekShown = false }
         }
+        AnimatedVisibility(
+            visible = video.holdingFast && loaded,
+            enter = fadeIn(motion.effectsFast()) + scaleIn(motion.spatialFast(), initialScale = POP_IN_SCALE),
+            exit = fadeOut(motion.effectsFast()),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = Spacing.xxl * 2),
+        ) { OverlayChip("2x", icon = null) }
     }
 }
 
@@ -629,20 +642,26 @@ internal fun VideoControls(video: ViewerVideo, colors: ViewerColors, modifier: M
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = video::toggleMute) {
-                Icon(
-                    if (video.muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
-                    contentDescription = if (video.muted) "Unmute" else "Mute",
-                    tint = colors.content,
-                )
+                // Icon cross-fades on the fast effects tween (design 7.8).
+                Crossfade(video.muted, animationSpec = motion.effectsFast(), label = "mute") { muted ->
+                    Icon(
+                        if (muted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                        contentDescription = if (muted) "Unmute" else "Mute",
+                        tint = colors.content,
+                    )
+                }
             }
             Spacer(Modifier.weight(1f))
             SpeedButton(video, colors)
+            val loopTint by animateColorAsState(if (video.loop) colors.content else colors.contentVariant, motion.effects(), label = "loopTint")
             IconButton(onClick = video::toggleLoop, modifier = Modifier.semantics { stateDescription = if (video.loop) "On" else "Off" }) {
-                Icon(
-                    if (video.loop) Icons.Outlined.RepeatOn else Icons.Outlined.Repeat,
-                    contentDescription = if (video.loop) "Loop, on" else "Loop, off",
-                    tint = if (video.loop) colors.content else colors.contentVariant,
-                )
+                Crossfade(video.loop, animationSpec = motion.effectsFast(), label = "loop") { loop ->
+                    Icon(
+                        if (loop) Icons.Outlined.RepeatOn else Icons.Outlined.Repeat,
+                        contentDescription = if (loop) "Loop, on" else "Loop, off",
+                        tint = loopTint,
+                    )
+                }
             }
         }
     }
@@ -652,8 +671,15 @@ internal fun VideoControls(video: ViewerVideo, colors: ViewerColors, modifier: M
 private fun SpeedButton(video: ViewerVideo, colors: ViewerColors) {
     var open by remember { mutableStateOf(false) }
     Box {
+        val motion = LocalMotion.current
         TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Speed, ${ViewerText.speed(video.speed)}" }) {
-            Text(ViewerText.speed(video.speed), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = colors.content)
+            AnimatedContent(
+                video.speed,
+                transitionSpec = { fadeIn(motion.effectsFast()) togetherWith fadeOut(motion.effectsFast()) },
+                label = "speed",
+            ) { s ->
+                Text(ViewerText.speed(s), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = colors.content)
+            }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
             for (s in VIDEO_SPEEDS) {
@@ -670,6 +696,8 @@ private fun SpeedButton(video: ViewerVideo, colors: ViewerColors) {
 }
 
 private val PLAY_BUTTON = 72.dp
+/** Pills and chips pop in from this scale. */
+private const val POP_IN_SCALE = 0.9f
 private const val PLAY_BUTTON_MS = 1200L
 private const val SEEK_ARC_MS = 650L
 private const val POSTER_PX = 1024

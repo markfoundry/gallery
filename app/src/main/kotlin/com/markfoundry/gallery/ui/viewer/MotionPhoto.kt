@@ -6,7 +6,8 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -118,15 +119,19 @@ internal fun rememberMotionPhotos(video: ViewerVideo): MotionPhotos {
 internal fun MotionOverlay(item: MediaItem, motion: MotionPhotos, video: ViewerVideo) {
     if (motion.playingId != item.id || video.loadedId != item.id) return
     val shown = video.renderedId == item.id && !video.ended
-    val reduced = LocalMotion.current.reduced
-    val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(if (shown) 120 else 200), label = "motionFade")
+    val tokens = LocalMotion.current
+    val alpha by animateFloatAsState(
+        if (shown) 1f else 0f,
+        tokens.tweenOrFade(if (shown) MOTION_FADE_IN_MS else MOTION_FADE_OUT_MS, easing = LinearEasing),
+        label = "motionFade",
+    )
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val aspect = video.aspect.takeIf { it > 0f }
         VideoSurface(
             video,
             Modifier
                 .then(if (aspect != null) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize())
-                .graphicsLayer { this.alpha = if (reduced) (if (shown) 1f else 0f) else alpha },
+                .graphicsLayer { this.alpha = alpha },
         )
     }
 }
@@ -137,8 +142,9 @@ internal fun MotionOverlay(item: MediaItem, motion: MotionPhotos, video: ViewerV
  */
 @Composable
 internal fun MotionChip(playing: Boolean, progress: Float, onPlay: () -> Unit, modifier: Modifier = Modifier) {
-    val container = if (playing) Color.White else Color.Black.copy(alpha = 0.5f)
-    val content = if (playing) Color.Black else Color.White
+    val tokens = LocalMotion.current
+    val container by animateColorAsState(if (playing) Color.White else Color.Black.copy(alpha = 0.5f), tokens.effects(), label = "motionChip")
+    val content by animateColorAsState(if (playing) Color.Black else Color.White, tokens.effects(), label = "motionChipText")
     OverlayChip(
         text = "Motion",
         icon = null,
@@ -167,6 +173,9 @@ internal fun MotionChip(playing: Boolean, progress: Float, onPlay: () -> Unit, m
         },
     )
 }
+
+private const val MOTION_FADE_IN_MS = 120
+private const val MOTION_FADE_OUT_MS = 200
 
 /** File work for Motion Photos: finding the clip, copying it out, and the two "Save ... as a copy" actions. */
 internal object MotionFiles {
