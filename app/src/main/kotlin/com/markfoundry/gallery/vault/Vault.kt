@@ -273,7 +273,10 @@ class Vault(
      */
     @Synchronized
     fun discardDamaged(): Boolean {
-        if (!hierarchy.isDamaged()) return false
+        if (!hierarchy.isDamaged()) {
+            refreshClosed() // the file reads again (the failure was passing): back to the lock page
+            return false
+        }
         wipe()
         return true
     }

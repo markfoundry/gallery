@@ -5,7 +5,6 @@ import android.util.Log
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.PlaceIndex
 import com.markfoundry.gallery.ml.PeopleRuntime
-import com.markfoundry.gallery.ui.viewer.forgetCachedImages
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,8 +19,7 @@ import kotlinx.coroutines.launch
  *   (`cache/motion`, made by the viewer), both named `<MediaStore id>-...`;
  * - their faces in People (`PeopleEngine.forget`; nothing happens while People is off);
  * - their rows in the location index (`PlaceIndex.sync` with the library minus them; only when an index already
- *   holds rows, so this never starts one);
- * - their decoded pictures in the image memory cache.
+ *   holds rows, so this never starts one).
  * Best effort and off the import's path: a failure here leaves what the next reconcile of each owner removes anyway.
  */
 internal object LibraryLeftovers {
@@ -56,7 +54,6 @@ internal object LibraryLeftovers {
                 .onFailure { Log.w(TAG, "purge: faces not forgotten", it) }
             runCatching { forgetPlaces(app, trashed, library) }
                 .onFailure { Log.w(TAG, "purge: places not forgotten", it) }
-            for (item in library) if (item.id in trashed) runCatching { forgetCachedImages(app, item) }
         }
     }
 

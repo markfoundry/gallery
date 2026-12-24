@@ -337,6 +337,18 @@ class VaultTest {
     }
 
     @Test
+    fun aKeyFileThatReadsAgainLeavesTheDamagedPage() {
+        val (v, _) = env.created()
+        v.lock()
+        val good = keysFile.readText()
+        keysFile.writeText("not json")
+        assertEquals(UnlockResult.Damaged, v.unlockWithPin("135790"))
+        keysFile.writeText(good) // the read failure was passing
+        assertFalse(v.discardDamaged())
+        assertTrue(v.state.value is VaultState.Locked)
+    }
+
+    @Test
     fun startingOverIsRefusedForAVaultThatIsNotDamaged() {
         val (v, _) = env.created()
         v.lock()
