@@ -98,14 +98,14 @@ fun TabTitle(title: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Pushed screens: dot.header for 12 characters or fewer that the sheet has, else mono labelLarge (DESIGN-DOT 5). */
+/** Pushed screens: dot.header for 12 characters or fewer that the sheet has, else mono labelLarge (DESIGN-DOT 5); a heading. */
 @Composable
 fun PushedTitle(title: String, modifier: Modifier = Modifier) {
     when {
-        !LocalUiStyle.current.isDot -> Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+        !LocalUiStyle.current.isDot -> Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.semantics { heading() })
         title.length <= PUSHED_DOT_CHARS && DotFont.supports(title) ->
-            DotText(title, DotType.header, modifier, spoken = title, fallback = MaterialTheme.typography.titleMedium)
-        else -> Text(title.uppercase(), style = MaterialTheme.typography.labelLarge.mono(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+            DotText(title, DotType.header, modifier, spoken = title, heading = true, fallback = MaterialTheme.typography.titleMedium)
+        else -> Text(title.uppercase(), style = MaterialTheme.typography.labelLarge.mono(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.semantics { heading() })
     }
 }
 

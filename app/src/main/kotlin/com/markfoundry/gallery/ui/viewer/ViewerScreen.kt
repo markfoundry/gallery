@@ -98,6 +98,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
@@ -560,7 +563,8 @@ private fun ViewerContent(
             visible = chromeShown,
             enter = fadeIn(chromeFade) + slideInVertically(motion.spatial(IntOffset.VisibilityThreshold)) { -it / CHROME_SLIDE_PARTS },
             exit = fadeOut(chromeFade) + slideOutVertically(motion.spatialFast(IntOffset.VisibilityThreshold)) { -it / CHROME_SLIDE_PARTS },
-            modifier = Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = chromeAlpha() },
+            // Design 8: TalkBack reads the top bar first, then the photo, then the toolbar (the BarHost slot is last).
+            modifier = Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = chromeAlpha() }.semantics { isTraversalGroup = true; traversalIndex = -1f },
         ) {
             Box(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().height(TOP_SCRIM_HEIGHT).background(topScrim(colors)))

@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -412,8 +413,10 @@ private fun Choice(text: String, icon: ImageVector, selected: Boolean, line: Str
         },
         leadingIcon = { Icon(icon, contentDescription = null, tint = if (selected) scheme.primary else scheme.onSurfaceVariant) },
         trailingIcon = {
-            if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = scheme.primary) else Spacer(Modifier.width(Spacing.l))
+            if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary) else Spacer(Modifier.width(Spacing.l))
         },
         onClick = { if (!selected) onClick() },
+        // TalkBack says "selected" from the state, not from the check mark.
+        modifier = Modifier.semantics { this.selected = selected },
     )
 }

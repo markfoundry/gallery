@@ -32,6 +32,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -199,7 +202,8 @@ fun BarHost(
         label = "barHide",
     )
 
-    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    // Design 8: the bottom slot (navigation bar or a toolbar) is last in TalkBack's order though it draws on top.
+    Column(modifier.fillMaxWidth().semantics { isTraversalGroup = true; traversalIndex = 1f }, horizontalAlignment = Alignment.CenterHorizontally) {
         above()
         AnimatedContent(
             targetState = shown,

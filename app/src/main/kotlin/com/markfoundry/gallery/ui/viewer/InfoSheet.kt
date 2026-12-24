@@ -74,6 +74,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -250,7 +251,7 @@ internal fun InfoSheet(
             Handle()
             val dateLine = ViewerText.longDate(item.takenMs, zone, locale)
             Column(Modifier.padding(horizontal = Spacing.l - Spacing.xs)) {
-                Text(dateLine ?: "Date unknown", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                Text(dateLine ?: "Date unknown", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
                 val time = ViewerText.timeAndZone(item.takenMs, zone, locale, is24h)
                 if (time != null || onEditDate != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
