@@ -9,14 +9,20 @@ import org.json.JSONObject
  * secure hardware.
  *
  * Each attempt is counted as a failure BEFORE the PIN is checked and cleared only on success, so killing
- * the app during the check gives no free try. Moving the clock back restarts the wait instead of ending it.
+ * the app during the check gives no free try.
+ *
+ * The wait is measured twice and the longer one counts: on the wall clock (moving it back restarts the wait)
+ * and on the monotonic clock, which counts deep sleep and cannot be set, so moving the clock forward ends
+ * nothing. A reboot restarts the monotonic clock; the time it can vouch for is then only the time since boot,
+ * so after a reboot the wait counts again from boot. Both stamps are saved.
  */
 class AttemptThrottle internal constructor(
     private val file: File,
     private val clock: VaultClock,
     private val durability: Durability,
 ) {
-    data class State(val failures: Int = 0, val lastFailureWallMs: Long = 0)
+    /** [lastFailureElapsedMs] is null in files written before it was kept. */
+    data class State(val failures: Int = 0, val lastFailureWallMs: Long = 0, val lastFailureElapsedMs: Long? = null)
 
     sealed interface Gate {
         /** The attempt is counted; report the outcome with [succeeded] (a failure needs no call). */
@@ -31,23 +37,35 @@ class AttemptThrottle internal constructor(
 
     val failures: Int get() = state.failures
 
+    @Synchronized
     fun remainingMs(): Long {
-        val s = state
+        var s = state
         val wait = lockoutMs(s.failures)
         if (wait == 0L) return 0
-        val now = clock.wallMs()
-        if (now < s.lastFailureWallMs) { // clock moved back: start the wait again from now
-            save(s.copy(lastFailureWallMs = now))
-            return wait
+        val wall = clock.wallMs()
+        if (wall < s.lastFailureWallMs) { // clock moved back: start the wall-clock wait again from now
+            s = s.copy(lastFailureWallMs = wall)
+            save(s)
         }
-        return (s.lastFailureWallMs + wait - now).coerceAtLeast(0)
+        val byWall = (s.lastFailureWallMs + wait - wall).coerceIn(0, wait)
+        return maxOf(byWall, (wait - monotonicPassed(s)).coerceIn(0, wait))
+    }
+
+    /**
+     * Time the monotonic clock vouches for since the last failure, never more than really passed: after a reboot
+     * (the clock is below the stamp, or the stamp is from another boot) it counts at most the time since boot.
+     */
+    private fun monotonicPassed(s: State): Long {
+        val now = clock.elapsedMs()
+        val since = s.lastFailureElapsedMs
+        return if (since == null || now < since) now else now - since
     }
 
     @Synchronized
     fun begin(): Gate {
         val remaining = remainingMs()
         if (remaining > 0) return Gate.Wait(remaining)
-        val next = State(state.failures + 1, clock.wallMs())
+        val next = State(state.failures + 1, clock.wallMs(), clock.elapsedMs())
         save(next)
         return Gate.Open(next.failures)
     }
@@ -63,12 +81,14 @@ class AttemptThrottle internal constructor(
     private fun save(s: State) {
         state = s
         file.parentFile?.mkdirs()
-        durability.writeAtomically(file, JSONObject().put("failures", s.failures).put("last", s.lastFailureWallMs).toString().toByteArray())
+        val o = JSONObject().put("failures", s.failures).put("last", s.lastFailureWallMs)
+        s.lastFailureElapsedMs?.let { o.put("elapsed", it) }
+        durability.writeAtomically(file, o.toString().toByteArray())
     }
 
     private fun load(): State = try {
         val o = JSONObject(file.readText())
-        State(o.getInt("failures").coerceAtLeast(0), o.getLong("last"))
+        State(o.getInt("failures").coerceAtLeast(0), o.getLong("last"), if (o.has("elapsed")) o.getLong("elapsed") else null)
     } catch (_: Exception) {
         State()
     }
