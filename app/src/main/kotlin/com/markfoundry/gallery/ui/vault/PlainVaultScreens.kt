@@ -263,7 +263,7 @@ internal fun PlainNewPin(c: VaultController) {
         Text("You opened the Vault with the recovery code. Choose a new PIN to continue.")
         PinField("New 6-digit PIN", pin) { pin = it }
         PinField("Enter the PIN again", confirm) { confirm = it }
-        Button(enabled = pin.length == 6 && confirm.length == 6, onClick = { scope.launch { error = pinChangeMessage(c.changePin(pin, confirm)) } }) { Text("Save PIN") }
+        Button(enabled = pin.length == 6 && confirm.length == 6, onClick = { scope.launch { error = pinChangeMessage(c.changePin(null, pin, confirm)) } }) { Text("Save PIN") }
         error?.let { ErrorText(it) }
     }
 }
@@ -272,6 +272,7 @@ private fun pinChangeMessage(r: Vault.PinChange): String? = when (r) {
     Vault.PinChange.Changed -> null
     is Vault.PinChange.Refused -> VaultCopy.pinProblem(r.problem)
     Vault.PinChange.Mismatch -> "The PINs did not match. Try again."
+    is Vault.PinChange.Denied -> VaultCopy.unlockMessage(r.reason)
 }
 
 // ---- Open vault ----
@@ -558,7 +559,7 @@ private fun PlainExport(c: VaultController, items: List<VaultItem>, config: Vaul
         OutlinedTextField(
             value = phrase,
             onValueChange = { phrase = it },
-            label = { Text("Passphrase (optional, ${PassphraseRules.MIN_LENGTH}+ characters)") },
+            label = { Text("Passphrase (optional, ${PassphraseRules.MIN_LENGTH}+ characters, not only digits)") },
             singleLine = true,
             isError = !phraseOk,
             visualTransformation = PasswordVisualTransformation(),
@@ -600,6 +601,7 @@ private fun PlainSettings(c: VaultController, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val activity = LocalActivity.current
     val config by c.config.collectAsStateWithLifecycle()
+    var current by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
@@ -607,12 +609,15 @@ private fun PlainSettings(c: VaultController, onBack: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     var bioOn by remember { mutableStateOf(c.vault.biometricOn) }
     PlainPage("Vault settings", onBack) {
+        Text("Changing the PIN, making a new recovery code and deleting the Vault need your current PIN.", style = MaterialTheme.typography.bodySmall)
+        PinField("Current PIN", current) { current = it }
         Text("Change PIN", style = MaterialTheme.typography.titleMedium)
         PinField("New 6-digit PIN", pin) { pin = it }
         PinField("Enter the PIN again", confirm) { confirm = it }
-        Button(enabled = pin.length == 6 && confirm.length == 6, onClick = {
+        Button(enabled = current.length == 6 && pin.length == 6 && confirm.length == 6, onClick = {
             scope.launch {
-                message = pinChangeMessage(c.changePin(pin, confirm)) ?: "PIN changed"
+                message = pinChangeMessage(c.changePin(current, pin, confirm)) ?: "PIN changed"
+                current = ""
                 pin = ""
                 confirm = ""
             }
@@ -653,7 +658,15 @@ private fun PlainSettings(c: VaultController, onBack: () -> Unit) {
 
         Text("Recovery code", style = MaterialTheme.typography.titleMedium)
         Text("Lost it? Make a new one. The old code stops opening this Vault; export files made before still open with the old code.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { scope.launch { newCode = c.newRecoveryCode() } }) { Text("Make a new recovery code") }
+        OutlinedButton(enabled = current.length == 6, onClick = {
+            scope.launch {
+                when (val r = c.newRecoveryCode(current)) {
+                    is Vault.PinGated.Done -> newCode = r.value
+                    is Vault.PinGated.Denied -> message = VaultCopy.unlockMessage(r.reason)
+                }
+                current = ""
+            }
+        }) { Text("Make a new recovery code") }
         newCode?.let {
             RecoveryCodeCard(it)
             Text("Save it now. It is not shown again.")
@@ -661,7 +674,7 @@ private fun PlainSettings(c: VaultController, onBack: () -> Unit) {
 
         Text("Delete Vault", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
         Warning(null, VaultCopy.uninstallWarning(stringResource(R.string.app_name)))
-        OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete Vault", color = MaterialTheme.colorScheme.error) }
+        OutlinedButton(enabled = current.length == 6, onClick = { confirmDelete = true }) { Text("Delete Vault", color = MaterialTheme.colorScheme.error) }
         message?.let { Text(it) }
     }
     if (confirmDelete) {
@@ -672,7 +685,11 @@ private fun PlainSettings(c: VaultController, onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
-                    scope.launch(Dispatchers.IO) { c.vault.deleteVault() }
+                    scope.launch {
+                        val r = c.deleteVault(current)
+                        current = ""
+                        if (r is Vault.PinGated.Denied) message = VaultCopy.unlockMessage(r.reason)
+                    }
                 }) { Text("Delete permanently", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
