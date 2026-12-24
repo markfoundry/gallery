@@ -112,6 +112,7 @@ import com.markfoundry.gallery.ui.onboarding.PartialAccessBanner
 import com.markfoundry.gallery.ui.onboarding.PermissionGate
 import com.markfoundry.gallery.ui.onboarding.rememberOnboarding
 import com.markfoundry.gallery.ui.people.PeopleEntry
+import com.markfoundry.gallery.ui.people.rememberPeopleToolStatus
 import com.markfoundry.gallery.ui.vault.VaultEntry
 import com.markfoundry.gallery.ui.search.SearchTab
 import com.markfoundry.gallery.ui.settings.SettingsScreen
@@ -179,8 +180,6 @@ data class StubScreen(val title: String, val icon: ImageVector)
 val stubScreens: Map<String, StubScreen> = mapOf(
     Route.MEMORIES to StubScreen("Memories", Icons.Outlined.AutoAwesome),
     Route.MEMORY to StubScreen("Memory", Icons.Outlined.AutoAwesome),
-    Route.PERSON to StubScreen("Person", Icons.Outlined.Face),
-    Route.PERSON_REVIEW to StubScreen("Review faces", Icons.Outlined.Face),
     Route.VAULT_IMPORT to StubScreen("Add to the Vault", Icons.Outlined.Lock),
     Route.VAULT_EXPORT to StubScreen("Export the Vault", Icons.Outlined.Lock),
     Route.ONBOARDING to StubScreen("Welcome", Icons.Outlined.PhotoLibrary),
@@ -371,7 +370,7 @@ private fun Routes(
                     val cleanup by remember(context) { CleanupEngine.get(context).state }.collectAsStateWithLifecycle()
                     AlbumsTab(
                         vm, settings,
-                        toolStatus = LibraryToolStatus(cleanup = cleanup.toolStatus()),
+                        toolStatus = LibraryToolStatus(people = rememberPeopleToolStatus(), cleanup = cleanup.toolStatus()),
                         onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
                         onOpenCollection = { nav.navigate("collection/${it.name}") },
                         onOpenRoute = { nav.navigate(it) },
@@ -429,6 +428,12 @@ private fun Routes(
                         vm, actions, onBack = { nav.popBackStack() }, settings = settings,
                         startKind = CleanupKind.fromRoute(entry.arguments?.getString("kind")), onOpen = open,
                     )
+                }
+                screen(Route.PERSON, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }, initialPersonId = entry.arguments?.getLong("id"))
+                }
+                screen(Route.PERSON_REVIEW, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }, initialPersonId = entry.arguments?.getLong("id"), openReview = true)
                 }
                 for (route in listOf(Route.PEOPLE, Route.PEOPLE_CONSENT)) {
                     screen(route) { PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }) }
