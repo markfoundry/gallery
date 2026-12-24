@@ -1,34 +1,33 @@
 package com.markfoundry.gallery.ui.components
 
+import android.content.Context
+import android.view.accessibility.AccessibilityManager
+import androidx.collection.IntList
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.UnfoldMore
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,29 +50,54 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalThemeFlags
+import com.markfoundry.gallery.ui.theme.Spacing
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-private val ThumbWidth = 40.dp
+private val ThumbWidth = 28.dp
 private val ThumbHeight = 52.dp
-private val TouchWidth = 56.dp
+private val TouchWidth = 48.dp
+private val TouchHeight = 72.dp
+private val EdgeInset = 2.dp
+private val ThumbIcon = 20.dp
+private val BubbleGap = Spacing.s
+private val SlideIn = Spacing.m
+
+/** At most one year label per this much track (design 5.5). */
+private val RailGap = 40.dp
+private val BubbleShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 4.dp, bottomStart = 18.dp)
+private const val IDLE_HIDE_MS = 1_500L
+private const val HINT_MS = 3_000L
+private const val GROW = 1.15f
+
+/** The months the scroller's accessibility node steps through: item indices where a month starts, and how to say one. */
+internal class ScrollerMonths(val starts: () -> IntList, val spoken: (itemIndex: Int) -> String?)
 
 /**
- * The thumb on the right edge that jumps through a whole library, with a bubble saying where you are
- * ("December 2026"). It appears while the grid scrolls and fades out when idle; when hidden it is not
- * composed, so it never steals a tap from the tiles under it.
+ * The thumb on the end edge that jumps through a whole library (design 5.5 and 7.3): a 28 x 52 `primary` capsule
+ * with a 48 x 72 touch area. It appears while the grid scrolls and leaves 1.5 s after; when hidden it is not composed,
+ * so it never steals a tap from the tiles under it (with TalkBack on it stays, as the one adjustable node).
  *
- * [viewportPx] is the grid's height minus its content padding; [itemLabel] maps an item index to the bubble text.
+ * Dragging is direct ([LazyGridState.requestScrollToItem] through [geometry]'s prefix sums, so the thumb travels with
+ * the content): a bubble names the month ([label]), a year rail fades in along the edge, and each new month ticks.
+ * On release the grid lands on the first row of the shown month ([landingRow]).
  */
 @Composable
 internal fun FastScroller(
@@ -82,46 +106,51 @@ internal fun FastScroller(
     viewportPx: Int,
     topPadding: Dp,
     bottomPadding: Dp,
-    itemLabel: (Int) -> String,
+    label: (itemIndex: Int) -> String,
     yearMarks: (minGap: Float) -> List<TrackMark>,
-    haptics: Boolean,
-    onDragging: (Boolean) -> Unit,
+    landingRow: (itemIndex: Int) -> Int,
+    months: ScrollerMonths,
     modifier: Modifier = Modifier,
 ) {
+    val motion = LocalMotion.current
+    val haptics = LocalHaptics.current
+    val context = LocalContext.current
+    val talkBack = rememberTouchExploration(context)
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
-    val shown by rememberHeldVisible(state, holdMs = 1500) { state.isScrollInProgress || dragging }
+    val shown by rememberHeldVisible(state) { state.isScrollInProgress || dragging }
     val latestGeometry by rememberUpdatedState(geometry)
     val latestViewport by rememberUpdatedState(viewportPx)
-    val latestOnDragging by rememberUpdatedState(onDragging)
-    val latestLabel by rememberUpdatedState(itemLabel)
+    val latestLabel by rememberUpdatedState(label)
     val latestMarks by rememberUpdatedState(yearMarks)
+    val latestLanding by rememberUpdatedState(landingRow)
     var marks by remember { mutableStateOf(emptyList<TrackMark>()) }
     val scope = rememberCoroutineScope()
+    val hint = rememberScrollerHint(context, shown)
 
     fun currentFraction() = latestGeometry.fractionOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset, latestViewport)
 
     // Kept after the drag ends so the bubble does not go blank while it fades out.
-    val label by remember {
+    val dragLabel by remember {
         derivedStateOf { latestGeometry.itemAt(dragFraction, latestViewport).let { if (it >= 0) latestLabel(it) else "" } }
     }
-    val haptic = LocalHapticFeedback.current
-    LaunchedEffect(label) {
-        if (dragging && haptics && label.isNotEmpty()) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-    }
+    LaunchedEffect(dragLabel) { if (dragging && dragLabel.isNotEmpty()) haptics.perform(HapticFeedbackType.SegmentFrequentTick) }
+    // What TalkBack reads: the month at the top of the screen.
+    val topItem by remember { derivedStateOf { latestGeometry.firstItemFrom(state.firstVisibleItemIndex) } }
 
     BoxWithConstraints(modifier.fillMaxSize().padding(top = topPadding, bottom = bottomPadding)) {
         val density = LocalDensity.current
         val thumbPx = with(density) { ThumbHeight.toPx() }
         val travel = (constraints.maxHeight - thumbPx).coerceAtLeast(1f)
-        val markGap = with(density) { 30.dp.toPx() } / travel
+        val markGap = with(density) { RailGap.toPx() } / travel
+        val touchLift = with(density) { ((TouchHeight - ThumbHeight) / 2).toPx() }
 
         // Years along the track while dragging; the thumb slides over them.
         AnimatedVisibility(
             visible = dragging && marks.isNotEmpty(),
             modifier = Modifier.align(Alignment.TopEnd),
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(250)),
+            enter = fadeIn(motion.effects()),
+            exit = fadeOut(motion.effectsSlow()),
         ) {
             Box(Modifier.fillMaxHeight()) {
                 for (mark in marks) {
@@ -131,70 +160,89 @@ internal fun FastScroller(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .offset { IntOffset(0, (mark.fraction * travel + thumbPx / 2 - 9.dp.toPx()).roundToInt()) }
-                            .padding(end = 8.dp)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                            .offset { IntOffset(0, (mark.fraction * travel + thumbPx / 2 - Spacing.s.toPx()).roundToInt()) }
+                            .padding(end = Spacing.xs)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh, GalleryShape.full)
+                            .padding(horizontal = Spacing.s - Spacing.xs / 2),
                     )
                 }
             }
         }
 
         AnimatedVisibility(
-            visible = shown,
+            visible = shown || talkBack,
             modifier = Modifier.align(Alignment.TopEnd),
-            enter = fadeIn(tween(150)) + slideInHorizontally(tween(200)) { it / 3 },
-            exit = fadeOut(tween(250)) + slideOutHorizontally(tween(250)) { it / 3 },
+            enter = fadeIn(motion.effects()) + slideInHorizontally(motion.spatial()) { with(density) { SlideIn.roundToPx() } },
+            exit = fadeOut(motion.effectsSlow()) + slideOutHorizontally(motion.spatial()) { with(density) { SlideIn.roundToPx() } },
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.offset {
-                    val f = if (dragging) dragFraction else currentFraction()
-                    IntOffset(0, (f * travel).roundToInt())
-                },
+            Box(
+                modifier = Modifier
+                    .height(TouchHeight)
+                    .offset {
+                        val f = if (dragging) dragFraction else currentFraction()
+                        IntOffset(0, (f * travel - touchLift).roundToInt())
+                    },
             ) {
+                val bubble = if (hint.value && !dragging) HINT else dragLabel
                 AnimatedVisibility(
-                    visible = dragging && label.isNotEmpty(),
-                    enter = fadeIn(tween(120)) + scaleIn(tween(160), initialScale = 0.85f, transformOrigin = TransformOrigin(1f, 0.5f)),
-                    exit = fadeOut(tween(180)) + scaleOut(tween(180), targetScale = 0.9f, transformOrigin = TransformOrigin(1f, 0.5f)),
+                    visible = (dragging && dragLabel.isNotEmpty()) || hint.value,
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = EdgeInset + ThumbWidth + BubbleGap),
+                    enter = fadeIn(motion.effectsFast()) + scaleIn(motion.spatialFast(), initialScale = 0.6f, transformOrigin = TransformOrigin(1f, 0.5f)),
+                    exit = fadeOut(motion.effects()) + scaleOut(motion.spatialFast(), targetScale = 0.6f, transformOrigin = TransformOrigin(1f, 0.5f)),
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.padding(end = 4.dp),
+                        shape = BubbleShape,
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                        shadowElevation = if (LocalThemeFlags.current.amoled) 0.dp else FLOATING_SHADOW,
                     ) {
                         Text(
-                            text = label,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            text = bubble,
+                            style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = Spacing.sm + Spacing.xs / 2, vertical = Spacing.s - 1.dp),
                         )
                     }
                 }
-                val grow by animateFloatAsState(if (dragging) 1.08f else 1f, spring(stiffness = 800f), label = "thumb")
+                val grow by animateFloatAsState(if (dragging) GROW else 1f, motion.spatialFast(), label = "thumb")
                 Box(
                     contentAlignment = Alignment.CenterEnd,
                     modifier = Modifier
-                        .size(TouchWidth, ThumbHeight)
-                        .semantics { contentDescription = "Fast scroll" }
+                        .align(Alignment.CenterEnd)
+                        .size(TouchWidth, TouchHeight)
+                        .semantics {
+                            contentDescription = "Scroll position"
+                            val m = months
+                            val starts = m.starts()
+                            if (starts.size < 2) return@semantics
+                            val now = monthOf(starts, topItem)
+                            m.spoken(topItem)?.let { stateDescription = it }
+                            progressBarRangeInfo = ProgressBarRangeInfo(now.toFloat(), 0f..(starts.size - 1).toFloat(), steps = starts.size - 2)
+                            setProgress { v ->
+                                val i = v.roundToInt().coerceIn(0, starts.size - 1)
+                                state.requestScrollToItem(latestLanding(starts[i]), 0)
+                                true
+                            }
+                        }
                         .pointerInput(state) {
                             awaitEachGesture {
                                 val down = awaitFirstDown()
                                 down.consume()
+                                hint.value = false
                                 dragFraction = currentFraction()
                                 marks = latestMarks(markGap)
                                 dragging = true
-                                latestOnDragging(true)
                                 // Grabbing the thumb stops a fling, or the two would fight over the position.
                                 scope.launch { state.stopScroll() }
+                                var released = false
                                 try {
                                     while (true) {
                                         val event = awaitPointerEvent()
                                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                        if (!change.pressed) break
+                                        if (!change.pressed) {
+                                            released = true
+                                            break
+                                        }
                                         val dy = change.position.y - change.previousPosition.y
                                         change.consume()
                                         if (dy != 0f) {
@@ -204,27 +252,34 @@ internal fun FastScroller(
                                         }
                                     }
                                 } finally {
+                                    // Land on the first row of the month the bubble showed (design 5.5).
+                                    if (released) {
+                                        val item = latestGeometry.itemAt(dragFraction, latestViewport)
+                                        if (item >= 0) state.requestScrollToItem(latestLanding(item), 0)
+                                    }
                                     dragging = false
-                                    latestOnDragging(false)
                                 }
                             }
                         },
                 ) {
+                    val amoled = LocalThemeFlags.current.amoled
                     Surface(
-                        shape = RoundedCornerShape(topStart = 26.dp, bottomStart = 26.dp, topEnd = 8.dp, bottomEnd = 8.dp),
-                        color = if (dragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-                        contentColor = if (dragging) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        shadowElevation = 4.dp,
+                        shape = GalleryShape.full,
+                        color = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shadowElevation = if (amoled) 0.dp else FLOATING_SHADOW,
                         modifier = Modifier
+                            .padding(end = EdgeInset)
                             .size(ThumbWidth, ThumbHeight)
                             .graphicsLayer {
                                 scaleX = grow
                                 scaleY = grow
                                 transformOrigin = TransformOrigin(1f, 0.5f)
-                            },
+                            }
+                            .then(if (amoled) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, GalleryShape.full) else Modifier),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.UnfoldMore, contentDescription = null, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Outlined.UnfoldMore, contentDescription = null, modifier = Modifier.size(ThumbIcon))
                         }
                     }
                 }
@@ -233,49 +288,23 @@ internal fun FastScroller(
     }
 }
 
-/**
- * A small chip at the top that names the date under the top edge while the grid scrolls by finger
- * or fling ("3 December 2026"). [label] gets the item index; null hides the chip (non-date sorts).
- */
-@Composable
-internal fun ScrollDateChip(
-    state: LazyGridState,
-    geometry: GridGeometry,
-    suppressed: Boolean,
-    topPadding: Dp,
-    label: (Int) -> String?,
-    modifier: Modifier = Modifier,
-) {
-    val shown by rememberHeldVisible(state, holdMs = 900) { state.isScrollInProgress }
-    val text by remember(geometry, label) {
-        derivedStateOf { geometry.firstItemFrom(state.firstVisibleItemIndex).takeIf { it >= 0 }?.let(label) }
+private const val HINT = "Drag to jump through time"
+
+/** Index in [starts] of the month that holds [item]. */
+internal fun monthOf(starts: IntList, item: Int): Int {
+    if (starts.isEmpty()) return 0
+    var lo = 0
+    var hi = starts.size - 1
+    while (lo < hi) {
+        val mid = (lo + hi + 1) ushr 1
+        if (starts[mid] <= item) lo = mid else hi = mid - 1
     }
-    val atTop by remember { derivedStateOf { state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset < 8 } }
-    Box(modifier.fillMaxSize().padding(top = topPadding + 12.dp), contentAlignment = Alignment.TopCenter) {
-        AnimatedVisibility(
-            visible = shown && !suppressed && !atTop && text != null,
-            enter = fadeIn(tween(150)) + slideInVertically(tween(200)) { -it / 2 },
-            exit = fadeOut(tween(220)) + slideOutVertically(tween(220)) { -it / 2 },
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                shadowElevation = 3.dp,
-            ) {
-                Text(
-                    text = text.orEmpty(),
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
-        }
-    }
+    return lo
 }
 
-/** True while [busy] holds, and for [holdMs] after it stops (so overlays fade out a moment later). */
+/** True while [busy] holds, and for 1.5 s after it stops (so the thumb fades out a moment later). */
 @Composable
-private fun rememberHeldVisible(key: Any, holdMs: Long, busy: () -> Boolean): State<Boolean> {
+private fun rememberHeldVisible(key: Any, busy: () -> Boolean): State<Boolean> {
     val visible = remember { mutableStateOf(false) }
     val latestBusy by rememberUpdatedState(busy)
     LaunchedEffect(key) {
@@ -283,10 +312,44 @@ private fun rememberHeldVisible(key: Any, holdMs: Long, busy: () -> Boolean): St
             if (now) {
                 visible.value = true
             } else {
-                delay(holdMs)
+                delay(IDLE_HIDE_MS)
                 visible.value = false
             }
         }
     }
     return visible
+}
+
+/**
+ * "Drag to jump through time", shown in the bubble the first time the thumb ever appears (design 5.5), then never
+ * again. The flag is a private preference, not a setting.
+ */
+@Composable
+private fun rememberScrollerHint(context: Context, shown: Boolean): androidx.compose.runtime.MutableState<Boolean> {
+    val prefs = remember(context) { context.getSharedPreferences(HINT_PREFS, Context.MODE_PRIVATE) }
+    val hint = remember { mutableStateOf(false) }
+    LaunchedEffect(shown) {
+        if (shown && !prefs.getBoolean(HINT_KEY, false)) {
+            prefs.edit().putBoolean(HINT_KEY, true).apply()
+            hint.value = true
+            delay(HINT_MS)
+            hint.value = false
+        }
+    }
+    return hint
+}
+
+private const val HINT_PREFS = "grid_hints"
+private const val HINT_KEY = "scrollerHintShown"
+
+/** TalkBack or another touch-exploration service is on: the thumb then stays, so it can be found and adjusted. */
+@Composable
+private fun rememberTouchExploration(context: Context): Boolean {
+    val manager = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var on by remember(manager) { mutableStateOf(manager?.isTouchExplorationEnabled == true) }
+    LifecycleResumeEffect(manager) {
+        on = manager?.isTouchExplorationEnabled == true
+        onPauseOrDispose {}
+    }
+    return on
 }

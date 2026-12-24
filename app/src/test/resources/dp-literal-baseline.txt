@@ -1,9 +1,6 @@
 # Raw dp literals per screen file (path under ui/) that predate the design 10.1 rule; see DpLiteralLintTest.
 # Counts may only go down. Lower a number (or delete its line) when you replace literals with tokens.
 albums/OrganizeUi.kt 14
-library/PhotosEmptyState.kt 14
-library/PhotosTab.kt 1
-library/ViewOptionsMenu.kt 13
 settings/SettingRows.kt 3
 people/ConsentScreen.kt 15
 people/PeopleGrid.kt 15

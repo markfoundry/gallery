@@ -103,6 +103,7 @@ import com.markfoundry.gallery.ui.components.rememberHaptics
 import com.markfoundry.gallery.ui.library.PhotosTab
 import com.markfoundry.gallery.ui.onboarding.LibraryLoading
 import com.markfoundry.gallery.ui.onboarding.ManageMediaOffer
+import com.markfoundry.gallery.ui.onboarding.PartialAccessBanner
 import com.markfoundry.gallery.ui.onboarding.PermissionGate
 import com.markfoundry.gallery.ui.onboarding.rememberOnboarding
 import com.markfoundry.gallery.ui.search.SearchTab
@@ -196,7 +197,7 @@ private val navItems = listOf(
  * floating bar. Every other non-full-screen route is padded by the shell. A builder adds its route here when its
  * screen applies the clearance.
  */
-private val padsItsOwnBottom = setOf(Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS)
+private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS)
 
 /**
  * The shell (design 4): three tabs in the floating bar (or a rail on wide windows), Settings behind the gear, the
@@ -291,6 +292,15 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                     Box(Modifier.weight(1f).fillMaxHeight()) {
                         Routes(
                             nav, startRoute, settings, onSettings, vm, actions, ::open,
+                            photosTopContent = {
+                                PartialAccessBanner(
+                                    visible = onboarding.state.showPartialBanner,
+                                    count = items?.size ?: 0,
+                                    onSelectMore = onboarding::selectMore,
+                                    onAllowAll = onboarding::allowAll,
+                                    onHide = onboarding::hidePartialBanner,
+                                )
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .nestedScroll(barHost.nestedScrollConnection)
@@ -338,6 +348,7 @@ private fun Routes(
     vm: LibraryViewModel,
     actions: MediaActions,
     open: (List<MediaItem>, Int) -> Unit,
+    photosTopContent: @Composable () -> Unit,
     modifier: Modifier,
 ) {
     val motion = LocalMotion.current
@@ -352,7 +363,7 @@ private fun Routes(
                 popEnterTransition = { popEnter(motion) },
                 popExitTransition = { popExit(motion) },
             ) {
-                screen(Route.PHOTOS) { PhotosTab(vm, settings, actions, open, onSettings) }
+                screen(Route.PHOTOS) { PhotosTab(vm, settings, actions, open, onSettings, topContent = photosTopContent) }
                 screen(Route.ALBUMS) {
                     AlbumsTab(
                         vm, settings,

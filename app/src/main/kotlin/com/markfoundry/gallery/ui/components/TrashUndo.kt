@@ -13,14 +13,23 @@ import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+/** "Moved 1 item to Trash", "Moved 3 items to Trash" (design 5.6). */
+fun trashMessage(count: Int): String = if (count == 1) "Moved 1 item to Trash" else "Moved $count items to Trash"
+
+/** "Added to Favorites" / "Removed from Favorites". */
+fun favoriteMessage(favorite: Boolean): String = if (favorite) "Added to Favorites" else "Removed from Favorites"
+
 /**
- * "Moved N to Trash" with Undo. Without media management the trash goes through a system dialog the
- * user can cancel, so the snackbar waits until the items have really left the library and says
- * nothing if they never do. Undo restores them (again through a dialog when the app has no access).
+ * The snackbars that follow a change from a selection. Without media management a change goes through a system
+ * dialog the user can cancel, so each snackbar waits until the library really shows the change and says nothing if
+ * it never does (design 5.46: the system confirm is the confirmation). Trash offers Undo for 6 s, which restores the
+ * items (again through a dialog when the app has no access); favourites say so for 4 s.
  */
 @Stable
 class TrashUndo internal constructor(
@@ -33,26 +42,49 @@ class TrashUndo internal constructor(
 
     fun onTrashed(items: List<MediaItem>) {
         if (items.isEmpty()) return
+        val ids = items.mapTo(HashSet(items.size)) { it.id }
+        announce({ list -> list.none { it.id in ids } }, trashMessage(items.size), "Undo", WITH_ACTION_MS) {
+            actions().restore(items)
+        }
+    }
+
+    fun onFavorite(items: List<MediaItem>, favorite: Boolean) {
+        if (items.isEmpty()) return
+        val ids = items.mapTo(HashSet(items.size)) { it.id }
+        announce({ list -> list.none { it.id in ids && it.favorite != favorite } }, favoriteMessage(favorite), null, PLAIN_MS) {}
+    }
+
+    private fun announce(landed: (List<MediaItem>) -> Boolean, message: String, action: String?, ms: Long, onAction: () -> Unit) {
         job?.cancel()
         job = scope.launch {
-            val ids = items.mapTo(HashSet(items.size)) { it.id }
             withTimeoutOrNull(CONFIRM_TIMEOUT_MS) {
-                snapshotFlow { library() }.first { list -> list != null && list.none { it.id in ids } }
+                snapshotFlow { library() }.first { list -> list != null && landed(list) }
             } ?: return@launch
             host.currentSnackbarData?.dismiss()
-            val result = host.showSnackbar(
-                message = "Moved ${items.size} to Trash",
-                actionLabel = "Undo",
-                withDismissAction = true,
-                duration = SnackbarDuration.Long,
-            )
-            if (result == SnackbarResult.ActionPerformed) actions().restore(items)
+            if (host.showFor(message, action, ms) == SnackbarResult.ActionPerformed) onAction()
         }
     }
 
     private companion object {
         /** Long enough for the system confirmation dialog. */
         const val CONFIRM_TIMEOUT_MS = 60_000L
+
+        /** Design 5.46: 4 s without an action, 6 s with one. */
+        const val PLAIN_MS = 4_000L
+        const val WITH_ACTION_MS = 6_000L
+    }
+}
+
+/** Material's durations are 4 s and 10 s; the design wants 6 s with an action, so time it here. */
+private suspend fun SnackbarHostState.showFor(message: String, action: String?, ms: Long): SnackbarResult = coroutineScope {
+    val timer = launch {
+        delay(ms)
+        currentSnackbarData?.takeIf { it.visuals.message == message }?.dismiss()
+    }
+    try {
+        showSnackbar(message = message, actionLabel = action, duration = SnackbarDuration.Indefinite)
+    } finally {
+        timer.cancel()
     }
 }
 

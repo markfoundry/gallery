@@ -2,6 +2,7 @@ package com.markfoundry.gallery.domain
 
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.settings.Granularity
+import com.markfoundry.gallery.settings.HeaderStyle
 import com.markfoundry.gallery.settings.SortKey
 import java.time.Instant
 import java.time.LocalDate
@@ -9,19 +10,38 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-/** One line of the timeline grid: a section header or a single tile. */
+/** One line of the timeline grid: a section header, a single tile, or the screen's own content above the first section. */
 sealed interface Row {
     /** Unique within one list: headers use strings, tiles the media id. */
     val key: Any
 
-    /** [first] is the index in the item list of the section's first item, [count] how many items follow. */
-    data class Header(override val key: String, val label: String, val first: Int = 0, val count: Int = 0) : Row {
+    /**
+     * [first] is the index in the item list of the section's first item, [count] how many items follow. [day] is the
+     * epoch day of the first item ([UNKNOWN_DAY] for the undated section) and [granularity] what the section spans.
+     */
+    data class Header(
+        override val key: String,
+        val label: String,
+        val first: Int = 0,
+        val count: Int = 0,
+        val day: Long = UNKNOWN_DAY,
+        val granularity: Granularity = Granularity.DAY,
+    ) : Row {
         /** Indices of this section's items in the list it was built from. */
         val range: IntRange get() = first until first + count
     }
 
     data class Tile(val item: MediaItem) : Row {
         override val key: Any get() = item.id
+    }
+
+    /** The grid's `topContent` (memory strip, banners): a full-width line before everything else. */
+    data object Top : Row {
+        override val key: Any get() = "top-content"
+    }
+
+    companion object {
+        const val UNKNOWN_DAY = Long.MIN_VALUE
     }
 }
 
@@ -96,7 +116,11 @@ object Grouping {
                     key = "$key#$n"
                 }
                 headerAt = out.size
-                out += Row.Header(key, if (g == UNKNOWN) UNKNOWN_LABEL else labels.label(day, granularity))
+                out += if (g == UNKNOWN) {
+                    Row.Header(key, UNKNOWN_LABEL, granularity = granularity)
+                } else {
+                    Row.Header(key, labels.label(day, granularity), day = day, granularity = granularity)
+                }
             }
             out += Row.Tile(item)
         }
@@ -149,4 +173,85 @@ object Grouping {
             }
         }
     }
+}
+
+/** "1,212 photos, 9 videos", "1 photo", "3 videos": the counts on LARGE headers and in a selection's details. */
+fun mediaSummary(photos: Int, videos: Int, numbers: java.text.NumberFormat = java.text.NumberFormat.getIntegerInstance()): String {
+    val p = "${numbers.format(photos)} ${if (photos == 1) "photo" else "photos"}"
+    val v = "${numbers.format(videos)} ${if (videos == 1) "video" else "videos"}"
+    return when {
+        videos == 0 -> p
+        photos == 0 -> v
+        else -> "$p, $v"
+    }
+}
+
+/** What a section header says in one header style: a one-line [title] and an optional [subtitle] (or count). */
+data class HeaderText(val title: String, val subtitle: String?)
+
+/**
+ * The words on section headers for each style of design section 3, and on a Magazine lead photo. Built once per
+ * row list (it fixes "today"); every call formats one visible header, so it costs nothing at 50,000 items.
+ * STANDARD: "Today" + "Thu, 24 Dec" (the full date only under a relative title). COMPACT: "24 Dec 2026" + the count.
+ * LARGE: "December" (this year) or the standard title, + "212 photos, 9 videos". OVERLINE: the standard title in capitals.
+ */
+class SectionText(
+    private val locale: Locale = Locale.getDefault(),
+    private val zone: ZoneId = ZoneId.systemDefault(),
+    nowMs: Long = System.currentTimeMillis(),
+) {
+    private val todayDate = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+    private val today = todayDate.toEpochDay()
+    private val year = todayDate.year
+    private val dayShort = DateTimeFormatter.ofPattern("EEE, d MMM", locale)
+    private val dayShortYear = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", locale)
+    private val dayCompact = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
+    private val monthName = DateTimeFormatter.ofPattern("MMMM", locale)
+    private val monthYear = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
+    private val dayLong = DateTimeFormatter.ofPattern("EEEE, d MMMM", locale)
+    private val dayLongYear = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", locale)
+    private val numbers = java.text.NumberFormat.getIntegerInstance(locale)
+
+    /** [videos] of the section's [Row.Header.count] items are videos (only LARGE uses it). */
+    fun header(h: Row.Header, style: HeaderStyle, videos: Int = 0): HeaderText {
+        if (h.day == Row.UNKNOWN_DAY) {
+            return when (style) {
+                HeaderStyle.STANDARD -> HeaderText(h.label, null)
+                HeaderStyle.COMPACT -> HeaderText(h.label, numbers.format(h.count))
+                HeaderStyle.LARGE -> HeaderText(h.label, summary(h.count - videos, videos))
+                HeaderStyle.OVERLINE -> HeaderText(h.label.uppercase(locale), null)
+            }
+        }
+        val d = LocalDate.ofEpochDay(h.day)
+        return when (style) {
+            HeaderStyle.STANDARD -> HeaderText(h.label, if (h.granularity == Granularity.DAY && isRelative(h.day)) short(d) else null)
+            HeaderStyle.COMPACT -> HeaderText(
+                when (h.granularity) {
+                    Granularity.DAY -> d.format(dayCompact)
+                    Granularity.MONTH -> d.format(monthYear)
+                    Granularity.YEAR -> d.year.toString()
+                },
+                numbers.format(h.count),
+            )
+            HeaderStyle.LARGE -> HeaderText(
+                if (h.granularity == Granularity.MONTH) d.format(if (d.year == year) monthName else monthYear) else h.label,
+                summary(h.count - videos, videos),
+            )
+            HeaderStyle.OVERLINE -> HeaderText(h.label.uppercase(locale), null)
+        }
+    }
+
+    /** The day written on a Magazine lead photo taken at [ms]: "Thursday, 24 December" (with the year when not this year). */
+    fun lead(ms: Long): String {
+        if (ms <= 0) return Grouping.UNKNOWN_LABEL
+        val d = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+        return d.format(if (d.year == year) dayLong else dayLongYear)
+    }
+
+    /** "212 photos, 9 videos", "1 photo", "3 videos". */
+    fun summary(photos: Int, videos: Int): String = mediaSummary(photos, videos, numbers)
+
+    private fun isRelative(day: Long) = day == today || day == today - 1
+
+    private fun short(d: LocalDate): String = d.format(if (d.year == year) dayShort else dayShortYear)
 }

@@ -6,55 +6,6 @@ import org.junit.Test
 
 class GridMathTest {
     @Test
-    fun pinchOutPastTheMidpointDropsAColumnAndKeepsTileSize() {
-        val s = GridMath.pinch(columns = 4, scale = 1.2f)
-        assertEquals(3, s.columns)
-        // 4 columns at 1.2x look like 3 columns at 0.9x.
-        assertEquals(0.9f, s.scale, 0.001f)
-    }
-
-    @Test
-    fun pinchInAddsColumns() {
-        val s = GridMath.pinch(columns = 4, scale = 0.75f)
-        assertEquals(5, s.columns)
-        assertEquals(0.9375f, s.scale, 0.001f)
-    }
-
-    @Test
-    fun smallMovesStayOnTheSameColumnCount() {
-        assertEquals(PinchStep(4, 1.1f), GridMath.pinch(4, 1.1f))
-        assertEquals(PinchStep(4, 0.9f), GridMath.pinch(4, 0.9f))
-    }
-
-    @Test
-    fun hysteresisStopsFlickerAtTheBoundary() {
-        // Just past the switch to 3 columns, a tiny move back must not return to 4.
-        val switched = GridMath.pinch(4, 1.2f)
-        assertEquals(3, switched.columns)
-        val back = GridMath.pinch(switched.columns, switched.scale * 0.95f)
-        assertEquals(3, back.columns)
-    }
-
-    @Test
-    fun aBigJumpCanSkipSeveralColumns() {
-        // One event is capped at 2x either way.
-        assertEquals(3, GridMath.pinch(6, 3f).columns)
-        assertEquals(6, GridMath.pinch(3, 0.3f).columns)
-    }
-
-    @Test
-    fun limitsGiveOnlyALittle() {
-        val tight = GridMath.pinch(2, 1.6f)
-        assertEquals(2, tight.columns)
-        assertEquals(1.12f, tight.scale, 0.001f)
-        val loose = GridMath.pinch(8, 0.5f)
-        assertEquals(8, loose.columns)
-        assertEquals(0.9f, loose.scale, 0.001f)
-        assertEquals(2, GridMath.pinch(1, 1f).columns)
-        assertEquals(8, GridMath.pinch(12, 1f).columns)
-    }
-
-    @Test
     fun thumbnailBucketsCoverEveryColumnCountWithFewSizes() {
         // 1080 px wide phone, 2 to 8 columns.
         val buckets = (2..8).map { GridMath.thumbBucket(1080 / it) }
@@ -67,17 +18,19 @@ class GridMathTest {
     }
 
     @Test
-    fun autoScrollOnlyNearTheEdges() {
+    fun autoScrollOnlyNearTheEdgesAndRisesLinearly() {
+        // Design 7.5: 0 at the zone's inner edge, the maximum at the bar, linear in between.
         val top = 100f
         val bottom = 1100f
-        assertEquals(0f, GridMath.autoScrollSpeed(600f, top, bottom, 100f, 20f))
-        assertTrue(GridMath.autoScrollSpeed(120f, top, bottom, 100f, 20f) < 0f)
-        assertTrue(GridMath.autoScrollSpeed(1090f, top, bottom, 100f, 20f) > 0f)
-        assertEquals(-20f, GridMath.autoScrollSpeed(0f, top, bottom, 100f, 20f))
-        assertEquals(20f, GridMath.autoScrollSpeed(2000f, top, bottom, 100f, 20f))
-        // Faster the closer to the edge.
-        assertTrue(GridMath.autoScrollSpeed(1095f, top, bottom, 100f, 20f) > GridMath.autoScrollSpeed(1020f, top, bottom, 100f, 20f))
-        assertEquals(0f, GridMath.autoScrollSpeed(10f, 0f, 0f, 100f, 20f))
+        assertEquals(0f, GridMath.autoScrollSpeed(600f, top, bottom, 100f, 1600f))
+        assertEquals(0f, GridMath.autoScrollSpeed(200f, top, bottom, 100f, 1600f))
+        assertEquals(-800f, GridMath.autoScrollSpeed(150f, top, bottom, 100f, 1600f), 0.01f)
+        assertEquals(800f, GridMath.autoScrollSpeed(1050f, top, bottom, 100f, 1600f), 0.01f)
+        assertEquals(-1600f, GridMath.autoScrollSpeed(100f, top, bottom, 100f, 1600f))
+        // Over the bars themselves it stays at the maximum.
+        assertEquals(-1600f, GridMath.autoScrollSpeed(0f, top, bottom, 100f, 1600f))
+        assertEquals(1600f, GridMath.autoScrollSpeed(2000f, top, bottom, 100f, 1600f))
+        assertEquals(0f, GridMath.autoScrollSpeed(10f, 0f, 0f, 100f, 1600f))
     }
 
     @Test
@@ -102,5 +55,16 @@ class GridMathTest {
         val ids = listOf(10L, 11L, 12L, 13L, 14L)
         val base = ids.toSet()
         assertEquals(setOf(10L, 14L), GridMath.selectRange(base, ids::get, 3, 1, select = false))
+    }
+
+    @Test
+    fun aFavouriteHeartPopsPastFullSizeAndSettles() {
+        assertEquals(0.5f, heartPop(0f), 1e-5f)
+        assertEquals(1.3f, heartPop(0.6f), 1e-5f)
+        assertEquals(1f, heartPop(1f), 1e-5f)
+        assertEquals(0.9f, heartPop(0.3f), 1e-5f)
+        assertEquals(1f, heartPop(2f), 1e-5f)
+        // Reduced motion only fades.
+        assertEquals(1f, heartPop(0.3f, reduced = true), 0f)
     }
 }

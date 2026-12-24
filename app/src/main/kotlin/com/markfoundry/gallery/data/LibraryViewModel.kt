@@ -48,7 +48,13 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _viewer = MutableStateFlow<ViewerSession?>(null)
     val viewer: StateFlow<ViewerSession?> = _viewer.asStateFlow()
 
+    private val _syncing = MutableStateFlow(false)
+
+    /** True while a load runs (the first and every refresh); screens show a progress line only when it is slow. */
+    val syncing: StateFlow<Boolean> = _syncing.asStateFlow()
+
     private var loading: Job? = null
+    private var generation = 0
     private val handler = Handler(Looper.getMainLooper())
     private val reloadSoon = Runnable { refresh() }
     private val observer = object : ContentObserver(handler) {
@@ -67,23 +73,30 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     /** Call on resume and after any change this app made. Safe to call often: a running load is replaced. */
     fun refresh() {
         loading?.cancel()
+        val run = ++generation
         loading = viewModelScope.launch {
-            val access = MediaAccess.current(app)
-            _access.value = access
-            _canManage.value = MediaManage.isGranted(app)
-            if (access == Access.NONE) {
-                _items.value = null
-                _trashed.value = emptyList()
-                return@launch
-            }
-            val (live, bin) = withContext(Dispatchers.IO) { MediaSource.load(app) to MediaSource.load(app, trashed = true) }
-            _items.value = live
-            _trashed.value = bin
-            // The viewer may be showing something that just disappeared (deleted elsewhere).
-            _viewer.value?.let { s ->
-                val ids = live.mapTo(HashSet()) { it.id }
-                val kept = s.items.filter { it.id in ids || it.expiresSec > 0 }
-                if (kept.size != s.items.size) _viewer.value = if (kept.isEmpty()) null else ViewerSession(kept, s.index.coerceIn(0, kept.lastIndex))
+            _syncing.value = true
+            try {
+                val access = MediaAccess.current(app)
+                _access.value = access
+                _canManage.value = MediaManage.isGranted(app)
+                if (access == Access.NONE) {
+                    _items.value = null
+                    _trashed.value = emptyList()
+                    return@launch
+                }
+                val (live, bin) = withContext(Dispatchers.IO) { MediaSource.load(app) to MediaSource.load(app, trashed = true) }
+                _items.value = live
+                _trashed.value = bin
+                // The viewer may be showing something that just disappeared (deleted elsewhere).
+                _viewer.value?.let { s ->
+                    val ids = live.mapTo(HashSet()) { it.id }
+                    val kept = s.items.filter { it.id in ids || it.expiresSec > 0 }
+                    if (kept.size != s.items.size) _viewer.value = if (kept.isEmpty()) null else ViewerSession(kept, s.index.coerceIn(0, kept.lastIndex))
+                }
+            } finally {
+                // A newer refresh owns the flag once it has started.
+                if (run == generation) _syncing.value = false
             }
         }
     }

@@ -65,7 +65,9 @@ fun splitActions(actions: List<ToolbarAction>, maxIcons: Int): ToolbarSplit =
 @Composable
 fun SelectionToolbar(primary: ToolbarAction, actions: List<ToolbarAction>, modifier: Modifier = Modifier) {
     val split = splitActions(actions, maxIcons = 4)
-    val colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()
+    val colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(
+        toolbarContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+    )
     GalleryFloatingToolbar(colors, modifier) {
         Button(
             onClick = primary.onClick,
