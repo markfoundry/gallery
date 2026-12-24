@@ -85,8 +85,8 @@ private enum class Content { LOADING, EMPTY, GRID }
 /** A refresh slower than this shows the 2 dp progress line under the top bar (design 5.46). */
 private const val SLOW_SYNC_MS = 400L
 
-/** Above this many rows, a scroll to the top jumps most of the way before it animates. */
-private const val JUMP_ROWS = 60
+/** A scroll to the top from further away jumps to this many screens from the top first, then animates. */
+private const val JUMP_SCREENS = 2
 
 /**
  * The Photos timeline (design 5.4): every photo and video, newest first, under a large "Photos" title that collapses
@@ -260,11 +260,16 @@ fun PhotosTab(
     )
 }
 
-/** Design 4.4: the selected tab tapped again scrolls to the top (jumping most of a long way first); at the top it does nothing. */
+/**
+ * Design 4.4: the selected tab tapped again scrolls to the top; at the top it does nothing. From further than
+ * [JUMP_SCREENS] screens it jumps there first (counted in what is on screen now, so it is the same at every density).
+ * The large title expands only once the grid is at the top: expanded, the bar is transparent.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 private suspend fun scrollToTop(grid: LazyGridState, bar: TopAppBarScrollBehavior) {
     if (grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0) return
-    if (grid.firstVisibleItemIndex > JUMP_ROWS) grid.scrollToItem(JUMP_ROWS)
+    val jump = grid.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1) * JUMP_SCREENS
+    if (grid.firstVisibleItemIndex > jump) grid.scrollToItem(jump)
     grid.animateScrollToItem(0)
     animate(bar.state.heightOffset, 0f) { v, _ -> bar.state.heightOffset = v }
 }
