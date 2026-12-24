@@ -241,8 +241,8 @@ adb -s emulator-5556 shell am force-stop com.markfoundry.gallery
 ```
 
 The fake models do not detect anything: every photo gets one or two invented "faces" at fixed places, with
-synthetic vectors for five made-up people chosen from a hash of the photo's pixels (every fifth photo's first
-face is a weak match, so review suggestions exist). They sleep 1.2 s per photo so a scan's progress and
+synthetic vectors for five made-up people chosen from a hash of the photo's pixels (in about one photo in
+three the first face is a weak match, so review suggestions exist). They sleep 1.2 s per photo so a scan's progress and
 notification can be seen. The real pipeline around them runs: decoding, quality gate, alignment, the
 clusterer, the encrypted store, the worker and its notification. Remove the flag (or `pm clear`) to get
 back to the real "models not installed" state.
