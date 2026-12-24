@@ -1,0 +1,41 @@
+package com.markfoundry.gallery.ui.thumbs
+
+import android.net.Uri
+import android.util.Size
+import coil3.ImageLoader
+import coil3.asImage
+import coil3.decode.DataSource
+import coil3.fetch.FetchResult
+import coil3.fetch.Fetcher
+import coil3.fetch.ImageFetchResult
+import coil3.key.Keyer
+import coil3.request.Options
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** A request for the system thumbnail of one photo or video, [sizePx] on each side. */
+data class MediaThumb(val uri: Uri, val sizePx: Int)
+
+class MediaThumbKeyer : Keyer<MediaThumb> {
+    override fun key(data: MediaThumb, options: Options): String = "${data.uri}@${data.sizePx}"
+}
+
+/**
+ * Uses ContentResolver.loadThumbnail, which the system caches. Failures (a file deleted while
+ * scrolling, a corrupt image) give no image instead of a crash.
+ */
+class MediaThumbFetcher(private val data: MediaThumb, private val options: Options) : Fetcher {
+    override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
+        val bitmap = try {
+            options.context.contentResolver.loadThumbnail(data.uri, Size(data.sizePx, data.sizePx), null)
+        } catch (_: Exception) {
+            return@withContext null
+        }
+        ImageFetchResult(image = bitmap.asImage(), isSampled = true, dataSource = DataSource.DISK)
+    }
+
+    class Factory : Fetcher.Factory<MediaThumb> {
+        override fun create(data: MediaThumb, options: Options, imageLoader: ImageLoader): Fetcher =
+            MediaThumbFetcher(data, options)
+    }
+}
