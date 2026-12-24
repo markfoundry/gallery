@@ -50,6 +50,9 @@ object EditorCopy {
     const val VIEW = "View"
     const val OPEN_FAILED = "This photo could not be opened"
     const val OPEN_FAILED_BODY = "Nothing was changed."
+    const val TOO_LARGE = "This photo is too large to edit on this phone"
+    const val TOO_LARGE_BODY = "It has more pixels than this phone can hold in memory at once. Nothing was changed."
+    const val SAVE_TOO_LARGE = "Could not save. This photo is too large to edit on this phone."
     const val CLOSE = "Close"
     const val TOOLS = "Editing tools"
 

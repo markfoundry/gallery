@@ -6,12 +6,16 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The privacy promise, checked: no INTERNET, no backup, and only the permissions the plan allows. */
+/**
+ * The privacy promise in the SOURCE manifest: no INTERNET, no backup, and only the permissions the plan allows. What
+ * ships is checked on the merged release manifest by the Gradle task `checkReleaseMergedManifest` (app/build.gradle.kts),
+ * which every unit test run depends on.
+ */
 class ReleaseHygieneTest {
     private val manifest = File("src/main/AndroidManifest.xml").readText()
 
     @Test
-    fun internetIsRemovedFromTheMergedManifest() {
+    fun internetIsMarkedForRemovalFromTheMergedManifest() {
         // tools:node="remove" keeps a dependency from adding it back.
         assertTrue(Regex("""android\.permission\.INTERNET"\s+tools:node="remove"""").containsMatchIn(manifest))
     }

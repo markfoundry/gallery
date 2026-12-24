@@ -62,6 +62,9 @@ object MediaSource {
         MediaRead.Failed(e.javaClass.simpleName, e)
     }
 
+    /** The rows of [c] as items, newest first (tests read a fake cursor). */
+    internal fun read(c: Cursor): List<MediaItem> = rows(c)
+
     private fun rows(c: Cursor): List<MediaItem> {
         val out = ArrayList<MediaItem>()
         val iId = c.getColumnIndexOrThrow(C._ID)

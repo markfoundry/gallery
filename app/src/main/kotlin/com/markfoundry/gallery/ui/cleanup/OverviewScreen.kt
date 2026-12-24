@@ -197,18 +197,21 @@ private fun RescanLine(working: Boolean) {
 private const val RESCAN_LINE_AFTER_MS = 400L
 
 /**
- * "You could free up to 6.2 GB" (5.34): the total of what removing every suggestion frees, each item counted once
- * and keepers never; it counts up once (400 ms) when the analysis ends and rolls when it changes later.
+ * "You could free up to 6.2 GB" (5.34): what the default selections remove (duplicate copies), keepers never; when
+ * nothing is pre-selected, "Found to review" and everything found ([CleanupReport.total]). It counts up once (400 ms)
+ * when the analysis ends and rolls when it changes later.
  */
 @Composable
 private fun SummaryCard(report: CleanupReport?, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val checking = report?.complete != true
-    val total = if (checking) 0L else report!!.upToBytes
-    val spoken = if (checking) {
-        "Checking your library. Nothing is removed until you review it."
-    } else {
-        "You could free up to ${CleanupFormat.spokenSize(total)}. Nothing is removed until you review it."
+    val headline = if (checking) null else report!!.total
+    val total = headline?.bytes ?: 0L
+    val lead = if (headline == null || headline.preselected) "You could free up to" else "Found to review"
+    val spoken = when {
+        checking -> "Checking your library. Nothing is removed until you review it."
+        headline!!.preselected -> "You could free up to ${CleanupFormat.spokenSize(total)}. Nothing is removed until you review it."
+        else -> "Found ${CleanupFormat.spokenSize(total)} to review. Nothing is removed until you review it."
     }
     Surface(
         color = scheme.surfaceContainerLow,
@@ -222,7 +225,7 @@ private fun SummaryCard(report: CleanupReport?, modifier: Modifier = Modifier) {
                 .animateContentSize(LocalMotion.current.spatial())
                 .clearAndSetSemantics { contentDescription = spoken },
         ) {
-            Text("You could free up to", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Text(lead, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             val motion = LocalMotion.current
             AnimatedContent(
                 targetState = checking,

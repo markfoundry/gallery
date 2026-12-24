@@ -1,0 +1,72 @@
+package com.markfoundry.gallery.actions
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import java.io.File
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+
+/** [ByteSource] over a file the system opened for us (positioned reads; nothing is copied). */
+internal class PfdSource(private val pfd: ParcelFileDescriptor) : OpenSource {
+    private val input = FileInputStream(pfd.fileDescriptor)
+    private val channel = input.channel
+    override val size: Long = pfd.statSize.takeIf { it >= 0 } ?: channel.size()
+
+    override fun read(offset: Long, length: Int): ByteArray {
+        if (offset < 0 || offset >= size || length <= 0) return ByteArray(0)
+        val buf = ByteBuffer.allocate(minOf(length.toLong(), size - offset).toInt())
+        while (buf.hasRemaining()) {
+            if (channel.read(buf, offset + buf.position()) <= 0) break
+        }
+        return buf.array().copyOf(buf.position())
+    }
+
+    override fun close() {
+        input.close()
+        pfd.close()
+    }
+}
+
+/**
+ * The photos table takes only DCIM/ and Pictures/ (videos also Movies/); a copy under Download/ or Documents/ goes
+ * in through the Files table, which takes any type there. Move does not offer these folders (see MediaActions.moveTo).
+ */
+internal object MediaFolders {
+    private val ANY_TYPE = setOf("download", "documents")
+
+    fun anyType(folder: String): Boolean = folder.trim('/').substringBefore('/').lowercase() in ANY_TYPE
+}
+
+/** New items in the library, written hidden (IS_PENDING) and shown only once complete. */
+internal object LibraryCopies {
+    /**
+     * Inserts [from] as a new item named [name] in the first of [folders] the system accepts (it refuses folders
+     * that do not suit the media type). On any failure the half-made row is removed. Null when it could not.
+     */
+    fun insert(context: Context, collection: Uri, name: String, mime: String, folders: List<String>, takenMs: Long, from: File): Uri? {
+        val resolver = context.contentResolver
+        for (folder in folders.filter { it.isNotEmpty() }.distinct()) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+                if (takenMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, takenMs)
+            }
+            val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: continue
+            val ok = runCatching {
+                resolver.openOutputStream(uri, "wt")?.use { out -> from.inputStream().use { it.copyTo(out, 256 * 1024) } } != null
+            }.getOrDefault(false)
+            if (!ok) {
+                runCatching { resolver.delete(uri, null, null) }
+                return null
+            }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            return uri
+        }
+        return null
+    }
+}

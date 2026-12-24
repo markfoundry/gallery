@@ -314,7 +314,7 @@ internal fun ZoomableImage(
     // "Remove from library" only when the file itself is gone (5.7), not when it is merely unreadable.
     val missing by produceState(false, item.id, failed) {
         value = failed && withContext(Dispatchers.IO) {
-            runCatching { context.contentResolver.openFileDescriptor(item.uri, "r")?.close() }.exceptionOrNull() is java.io.FileNotFoundException
+            MissingFile.isMissing { context.contentResolver.openFileDescriptor(item.uri, "r")?.close() }
         }
     }
     val slow by produceState(false, item.id, fromFull, failed) {

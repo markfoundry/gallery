@@ -246,6 +246,53 @@ class CleanupScannerTest {
         assertEquals(0L, ignored.upToBytes - ignored.screenshots.sumOf { it.sizeBytes } - ignored.large.sumOf { it.sizeBytes } - ignored.blurry.sumOf { it.item.sizeBytes })
     }
 
+    /** Review P1 #13: a copy edited elsewhere since it was hashed is no longer "byte-identical". */
+    @Test
+    fun theLiveReportDropsMembersThatChangedSinceTheyWereHashed() = runBlocking {
+        val source = FakeSource()
+        val items = library(source)
+        val report = CleanupScanner(source, MemoryHashStore()).scan(items)
+        fun byId(list: List<MediaItem>) = list.associateBy { it.id }
+        // Copy 3 was rewritten in place (same size, new time): it leaves the set, the other two stay.
+        val edited = items.map { if (it.id == 3L) it.copy(modifiedSec = it.modifiedSec + 60) else it }
+        val set = report.live(byId(edited)).duplicates.single()
+        assertEquals(listOf(1L, 2L), set.items.map { it.id })
+        // The keeper changed size: it is dropped before the keeper is chosen, so 2 keeps and 3 is the copy.
+        val keeperEdited = items.map { if (it.id == 1L) it.copy(sizeBytes = 999) else it }
+        val next = report.live(byId(keeperEdited)).duplicates.single()
+        assertEquals(2L, next.keeper.id)
+        assertEquals(listOf(3L), next.others.map { it.id })
+        // Similar shots and blurry photos are judged on what was hashed too.
+        val frameEdited = items.map { if (it.id == 6L) it.copy(modifiedSec = it.modifiedSec + 1) else it }
+        assertTrue(report.live(byId(frameEdited)).similar.isEmpty())
+        val blurred = report.blurry.firstOrNull()?.item
+        if (blurred != null) {
+            val changed = items.map { if (it.id == blurred.id) it.copy(sizeBytes = it.sizeBytes + 1) else it }
+            assertTrue(report.live(byId(changed)).blurry.none { it.item.id == blurred.id })
+        }
+        // A favourite toggle changes neither size nor time: nothing is dropped.
+        val fav = items.map { if (it.id == 2L) it.copy(favorite = true) else it }
+        assertEquals(3, report.live(byId(fav)).duplicates.single().items.size)
+    }
+
+    /** Design 5.34: "The total equals the sum of what would be removed with default selections". */
+    @Test
+    fun theHeadlineCountsTheDefaultSelectionAndOnlyFallsBackWhenNothingIsPreselected() {
+        val a = testItem(1, sizeBytes = 100)
+        val b = testItem(2, sizeBytes = 100)
+        val big = testItem(3, sizeBytes = 20_000_000)
+        val withCopies = CleanupReport(
+            duplicates = listOf(com.markfoundry.gallery.domain.DuplicateSet("x", a, listOf(b))),
+            large = listOf(big),
+            screenshots = listOf(testItem(4, sizeBytes = 5_000)),
+        )
+        assertEquals(CleanupTotal(100L, preselected = true), withCopies.total)
+        // No duplicates: nothing is pre-selected, so the headline says what there is to review instead of "0 B".
+        val reviewOnly = CleanupReport(large = listOf(big))
+        assertEquals(CleanupTotal(20_000_000L, preselected = false), reviewOnly.total)
+        assertEquals(CleanupTotal(0L, preselected = false), CleanupReport().total)
+    }
+
     @Test
     fun ignoredSetsAreKeptByTheStore() {
         val store = MemoryHashStore()
@@ -261,8 +308,10 @@ class CleanupScannerTest {
         val b = testItem(2, sizeBytes = 2_000_000)
         assertEquals(null, CleanupState().toolStatus())
         assertEquals("Checking...", CleanupState(running = true, report = CleanupReport(ready = setOf(CleanupKind.LARGE))).toolStatus())
-        val found = CleanupReport(duplicates = listOf(com.markfoundry.gallery.domain.DuplicateSet("x", a, listOf(b))))
+        val found = CleanupReport(duplicates = listOf(com.markfoundry.gallery.domain.DuplicateSet("x", a, listOf(b))), large = listOf(testItem(3, sizeBytes = 200_000_000)))
+        // The Library card shows the same number as the overview headline (the default selection).
         assertEquals("2 MB found", CleanupState(report = found, running = true).toolStatus())
+        assertEquals("200 MB to review", CleanupState(report = CleanupReport(large = listOf(testItem(3, sizeBytes = 200_000_000)))).toolStatus())
         assertEquals("Nothing to clean", CleanupState(report = CleanupReport()).toolStatus())
     }
 

@@ -54,6 +54,47 @@ internal fun DeletePermanentlyDialog(isVideo: Boolean, onConfirm: () -> Unit, on
     )
 }
 
+/**
+ * "Remove from library" (design 5.46) deletes the library entry for good, so it asks first, even though it is only
+ * offered after the file itself was found missing (review P2). [onConfirm] checks again before deleting.
+ */
+@Composable
+internal fun RemoveMissingDialog(isVideo: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = GalleryShape.xl,
+        title = { Text(MissingFile.TITLE) },
+        text = { Text(MissingFile.body(isVideo)) },
+        confirmButton = {
+            Button(onClick = onConfirm, colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError)) {
+                Text(MissingFile.REMOVE)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** When the viewer may offer "Remove from library": only when opening the file says it does not exist. */
+internal object MissingFile {
+    const val TITLE = "Remove from library?"
+    const val REMOVE = "Remove"
+    const val CAME_BACK = "The file is back. Nothing was removed."
+
+    fun body(isVideo: Boolean) =
+        "${if (isVideo) "This video" else "This photo"}'s file is no longer on this phone. Its entry will be removed from your library. This cannot be undone."
+
+    /** True only when [open] fails with FileNotFoundException; any other error (no permission, busy) is not "missing". */
+    fun isMissing(open: () -> Unit): Boolean = try {
+        open()
+        false
+    } catch (e: java.io.FileNotFoundException) {
+        true
+    } catch (_: Exception) {
+        false
+    }
+}
+
 /** Picks a device folder for "Copy to folder..." or "Move to folder...". The item's own folder is left out. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

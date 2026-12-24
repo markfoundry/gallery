@@ -216,10 +216,11 @@ private fun EditorContent(item: MediaItem, session: EditorSession, onClose: () -
                 session.consumeResult()
                 onSaved(r.copy)
             }
-            SaveResult.Failed -> {
+            SaveResult.Failed, SaveResult.TooLarge -> {
                 haptics.perform(HapticFeedbackType.Reject)
                 session.consumeResult()
-                scope.launch { snackbar.showSnackbar(EditorCopy.SAVE_FAILED) }
+                val message = if (r == SaveResult.TooLarge) EditorCopy.SAVE_TOO_LARGE else EditorCopy.SAVE_FAILED
+                scope.launch { snackbar.showSnackbar(message) }
             }
             null -> Unit
         }
@@ -227,9 +228,14 @@ private fun EditorContent(item: MediaItem, session: EditorSession, onClose: () -
 
     fun leave() {
         markup.settle()
-        if (session.stack.state.isEdited) askDiscard = true else onClose()
+        when (EditorBack.of(session.saving != null, session.stack.state.isEdited)) {
+            EditorBack.IGNORE -> Unit
+            EditorBack.ASK_DISCARD -> askDiscard = true
+            EditorBack.CLOSE -> onClose()
+        }
     }
-    BackHandler(enabled = !saving) { leave() }
+    // Always on: while saving, back is held here so it cannot leave the screen and cancel the save (review P1 #8).
+    BackHandler { leave() }
 
     fun select(next: EditorTool) {
         if (next == tool) return
@@ -298,10 +304,10 @@ private fun EditorContent(item: MediaItem, session: EditorSession, onClose: () -
         }
         val canvas: @Composable (Modifier) -> Unit = { m ->
             when (val load = session.load) {
-                EditorLoad.Failed -> EmptyState(
+                EditorLoad.Failed, EditorLoad.TooLarge -> EmptyState(
                     Icons.Outlined.BrokenImage,
-                    EditorCopy.OPEN_FAILED,
-                    body = EditorCopy.OPEN_FAILED_BODY,
+                    if (load == EditorLoad.TooLarge) EditorCopy.TOO_LARGE else EditorCopy.OPEN_FAILED,
+                    body = if (load == EditorLoad.TooLarge) EditorCopy.TOO_LARGE_BODY else EditorCopy.OPEN_FAILED_BODY,
                     actionLabel = EditorCopy.CLOSE,
                     onAction = onClose,
                     tone = EmptyTone.ERROR,

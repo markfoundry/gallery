@@ -1,15 +1,24 @@
 package com.markfoundry.gallery.actions
 
+import android.Manifest
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -18,14 +27,30 @@ import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
+import com.markfoundry.gallery.edit.DecodeBudget
+import com.markfoundry.gallery.edit.Saver
 import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.VaultInbox
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import kotlin.math.max
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 
 /**
  * Everything that changes or sends photos. With media management access the change happens straight
  * away; otherwise the system shows its own confirmation. Deleting always means "move to trash":
  * only [deletePermanently] removes a file for good.
+ *
+ * Share, Trash, Restore, favourites and permanent delete return at once and run off the main thread in chunks
+ * ([ActionEngine]): more than 50 items show progress with Cancel in the shell's snackbar. Rotate, copy and move to a
+ * folder are suspend functions that say how they went ([WriteResult]).
  *
  * Get one with [rememberMediaActions] inside a composable.
  */
@@ -34,10 +59,30 @@ class MediaActions internal constructor(
     private val launch: (IntentSender) -> Unit,
     private val changed: () -> Unit,
     private val openVault: () -> (() -> Unit)? = { null },
+    private val status: () -> ActionStatus? = { ActionStatus.shared },
 ) {
     private val resolver = context.contentResolver
+    private val app = context.applicationContext
+    private var waiting: CompletableDeferred<Boolean>? = null
 
-    fun trash(items: List<MediaItem>) = setTrashed(items, true)
+    private val canReadLocation: Boolean
+        get() = context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** The original bytes when the app may read location (else the system hands out a copy without GPS). */
+    private fun readUri(item: MediaItem): Uri = if (canReadLocation) MediaStore.setRequireOriginal(item.uri) else item.uri
+
+    private val engine = ActionEngine(
+        port = Store(),
+        ui = Screen(),
+        scope = SCOPE,
+        io = Dispatchers.IO,
+        main = Dispatchers.Main.immediate,
+        preparer = { SharePreparer(Sharing(), File(app.cacheDir, SHARE_DIR)) },
+    )
+
+    fun trash(items: List<MediaItem>) {
+        engine.run(BulkKind.TRASH, items)
+    }
 
     /**
      * "Move to Vault" (design 5.32): hands [items] to the Vault and opens it. After the PIN the Vault copies,
@@ -58,98 +103,277 @@ class MediaActions internal constructor(
         }
     }
 
-    fun restore(items: List<MediaItem>) = setTrashed(items, false)
+    fun restore(items: List<MediaItem>) {
+        engine.run(BulkKind.RESTORE, items)
+    }
 
     fun setFavorite(items: List<MediaItem>, favorite: Boolean) {
-        if (items.isEmpty()) return
-        val v = ContentValues().apply { put(MediaStore.MediaColumns.IS_FAVORITE, if (favorite) 1 else 0) }
-        val rest = directWrite(items, v)
-        if (rest.isEmpty()) changed() else launch(MediaStore.createFavoriteRequest(resolver, rest.map { it.uri }, favorite).intentSender)
+        engine.run(if (favorite) BulkKind.FAVORITE else BulkKind.UNFAVORITE, items)
     }
 
-    /** Removes the files for good. Call only from the trash screen, after the user confirmed. */
+    /** Removes the files for good. Call only from the trash screen, or after the user confirmed. */
     fun deletePermanently(items: List<MediaItem>) {
-        if (items.isEmpty()) return
-        val rest = if (MediaManage.isGranted(context)) items.filterNot { tryDelete(it) } else items
-        if (rest.isEmpty()) changed() else launch(MediaStore.createDeleteRequest(resolver, rest.map { it.uri }).intentSender)
-    }
-
-    /** Opens the system share sheet. With [stripLocation], JPEG copies without GPS are shared instead of the originals. */
-    fun share(items: List<MediaItem>, stripLocation: Boolean) {
-        if (items.isEmpty()) return
-        val uris = ArrayList<Uri>(items.size)
-        var stripped = 0
-        for (item in items) {
-            val copy = if (stripLocation && item.mime == "image/jpeg") withoutLocation(item) else null
-            if (copy != null) stripped++
-            uris += copy ?: item.uri
-        }
-        val single = uris.size == 1
-        val mime = when {
-            items.all { !it.isVideo } -> "image/*"
-            items.all { it.isVideo } -> "video/*"
-            else -> "*/*"
-        }
-        val send = Intent(if (single) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
-            type = mime
-            if (single) putExtra(Intent.EXTRA_STREAM, uris[0]) else putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        if (stripped > 0) {
-            Toast.makeText(context, "Location removed from $stripped shared photo${if (stripped == 1) "" else "s"}", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun setTrashed(items: List<MediaItem>, trashed: Boolean) {
-        if (items.isEmpty()) return
-        val v = ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, if (trashed) 1 else 0) }
-        val rest = directWrite(items, v)
-        if (rest.isEmpty()) changed() else launch(MediaStore.createTrashRequest(resolver, rest.map { it.uri }, trashed).intentSender)
+        engine.run(BulkKind.DELETE, items)
     }
 
     /**
-     * With media management access, try to write straight away. Returns the items that still need the
-     * system dialog: all of them without access, and any the system refused even with access (files
-     * other apps own can still throw a SecurityException on some devices).
+     * Opens the system share sheet once every item is ready. With [stripLocation], items that hold a location are
+     * shared as copies without it ([SharePreparer], [LocationStrip]); any item whose location could not be removed
+     * goes out as it is and the user reads "Location kept on N items".
      */
-    private fun directWrite(items: List<MediaItem>, values: ContentValues): List<MediaItem> =
-        if (!MediaManage.isGranted(context)) items else items.filterNot { tryUpdate(it, values) }
-
-    private fun tryUpdate(item: MediaItem, values: ContentValues): Boolean = try {
-        resolver.update(item.uri, values, null, null) > 0
-    } catch (_: SecurityException) { // includes RecoverableSecurityException
-        false
+    fun share(items: List<MediaItem>, stripLocation: Boolean) {
+        engine.run(BulkKind.SHARE, items, stripLocation)
     }
 
-    private fun tryDelete(item: MediaItem): Boolean = try {
-        resolver.delete(item.uri, null, null) > 0
-    } catch (_: SecurityException) {
-        false
-    }
+    /**
+     * Rotates by a quarter turn ([degrees] = 90 right, -90 left). A JPEG keeps its pixels: only the EXIF orientation
+     * of the original changes, verified on a temp copy first ([RotateEngine]). Anything else is saved as a rotated
+     * JPEG copy next to it ([WriteResult.COPIED]).
+     */
+    suspend fun rotate(item: MediaItem, degrees: Int): WriteResult = withContext(Dispatchers.IO) { RotateEngine(Rotating()).rotate(item, degrees) }
 
-    /** A cache copy of the photo with every GPS tag removed. Null when the copy fails: the caller shares the original. */
-    private fun withoutLocation(item: MediaItem): Uri? = runCatching {
-        val dir = File(context.cacheDir, "share").apply { mkdirs() }
-        dir.listFiles()?.filter { System.currentTimeMillis() - it.lastModified() > 86_400_000L }?.forEach { it.delete() }
-        val file = File(dir, "${item.id}-${item.name}")
-        resolver.openInputStream(item.uri)?.use { input -> file.outputStream().use { input.copyTo(it) } } ?: return null
-        ExifInterface(file).apply {
-            for (tag in GPS_TAGS) setAttribute(tag, null)
-            saveAttributes()
+    /** Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. */
+    suspend fun copyTo(item: MediaItem, folder: String): WriteResult = withContext(Dispatchers.IO) {
+        val temp = File(app.cacheDir, "copy-${System.nanoTime()}")
+        try {
+            val copied = runCatching { resolver.openInputStream(readUri(item))?.use { input -> temp.outputStream().use { input.copyTo(it) } } != null }.getOrDefault(false)
+            val into = if (MediaFolders.anyType(folder)) FILES else collectionOf(item)
+            val uri = if (copied) LibraryCopies.insert(app, into, item.name, item.mime, listOf(folder), item.takenMs, temp) else null
+            if (uri != null) WriteResult.DONE else WriteResult.FAILED
+        } finally {
+            temp.delete()
         }
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    }.getOrNull()
+    }
+
+    /**
+     * Moves the file into [folder]; the system refuses folders that do not suit the media type, before it touches
+     * the file. Not offered for Download/ or Documents/ ([MediaFolders]): moving a photo there through the Files
+     * table moved the file but left its row behind (seen on the emulator).
+     */
+    suspend fun moveTo(item: MediaItem, folder: String): WriteResult = withWriteAccess(item) {
+        val values = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, folder) }
+        if (resolver.update(item.uri, values, null, null) > 0) WriteResult.DONE else WriteResult.FAILED
+    }
+
+    /** Any system dialog this launched answered. */
+    internal fun onSystemResult(ok: Boolean) {
+        waiting?.complete(ok)
+        waiting = null
+        changed()
+    }
+
+    /** Runs [write] directly when allowed, else after the system's write dialog. A SecurityException means "ask". */
+    private suspend fun withWriteAccess(item: MediaItem, write: suspend () -> WriteResult): WriteResult {
+        if (MediaManage.isGranted(context)) {
+            val direct = runCatching { withContext(Dispatchers.IO) { write() } }
+            direct.getOrNull()?.let { return it }
+            if (direct.exceptionOrNull() !is SecurityException) return WriteResult.FAILED
+        }
+        val request = runCatching { MediaStore.createWriteRequest(resolver, listOf(item.uri)) }.getOrNull() ?: return WriteResult.FAILED
+        val answer = CompletableDeferred<Boolean>()
+        withContext(Dispatchers.Main.immediate) {
+            waiting?.complete(false)
+            waiting = answer
+            if (runCatching { launch(request.intentSender) }.isFailure) answer.complete(false)
+        }
+        if (!answer.await()) return WriteResult.CANCELLED
+        return runCatching { withContext(Dispatchers.IO) { write() } }.getOrDefault(WriteResult.FAILED)
+    }
+
+    private fun collectionOf(item: MediaItem): Uri =
+        if (item.isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+
+    /** Direct MediaStore writes for [ActionEngine]. */
+    private inner class Store : LibraryPort {
+        override val canManage: Boolean get() = MediaManage.isGranted(context)
+
+        override fun setTrashed(item: MediaItem, trashed: Boolean) = update(item, MediaStore.MediaColumns.IS_TRASHED, trashed)
+
+        override fun setFavorite(item: MediaItem, favorite: Boolean) = update(item, MediaStore.MediaColumns.IS_FAVORITE, favorite)
+
+        override fun delete(item: MediaItem): Boolean = resolver.delete(item.uri, null, null) > 0
+
+        private fun update(item: MediaItem, column: String, on: Boolean): Boolean =
+            resolver.update(item.uri, ContentValues().apply { put(column, if (on) 1 else 0) }, null, null) > 0
+    }
+
+    /** The system dialogs, the progress snackbar and the share sheet for [ActionEngine]. */
+    private inner class Screen : ActionUi {
+        override fun request(kind: BulkKind, items: List<MediaItem>) {
+            val uris = items.map { it.uri }
+            val sent = runCatching {
+                val pending = when (kind) {
+                    BulkKind.TRASH -> MediaStore.createTrashRequest(resolver, uris, true)
+                    BulkKind.RESTORE -> MediaStore.createTrashRequest(resolver, uris, false)
+                    BulkKind.FAVORITE -> MediaStore.createFavoriteRequest(resolver, uris, true)
+                    BulkKind.UNFAVORITE -> MediaStore.createFavoriteRequest(resolver, uris, false)
+                    BulkKind.DELETE -> MediaStore.createDeleteRequest(resolver, uris)
+                    BulkKind.SHARE -> error("share needs no request")
+                }
+                launch(pending.intentSender)
+            }
+            // No dialog could open (the screen went, or too many items for one request): nothing changed, and the
+            // user is told so instead of nothing happening.
+            if (sent.isFailure) {
+                Log.w(TAG, "request: could not ask for ${kind.name} of ${items.size} items", sent.exceptionOrNull())
+                changed()
+                say(ActionText.couldNotAsk(kind))
+            }
+        }
+
+        override fun changed() = this@MediaActions.changed()
+
+        override fun progress(progress: ActionProgress?) {
+            status()?.progress(progress)
+        }
+
+        override fun stopped(kind: BulkKind, done: List<MediaItem>, total: Int) {
+            val text = ActionText.stopped(kind, done.size, total) ?: return
+            val undo: (() -> Unit)? = when (kind) {
+                BulkKind.TRASH -> ({ restore(done) })
+                BulkKind.RESTORE -> ({ trash(done) })
+                else -> null
+            }
+            val host = status()
+            if (host != null && undo != null && done.isNotEmpty()) host.message(text, ActionStatus.UNDO, undo) else say(text)
+        }
+
+        /** One line in the shell's snackbar, or a toast when there is none. */
+        private fun say(text: String) {
+            status()?.message(text) ?: Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        }
+
+        override fun share(prepared: List<Prepared>) {
+            val uris = ArrayList<Uri>(prepared.size)
+            for (p in prepared) {
+                val copy = p.copy
+                uris += if (copy != null) FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", copy) else p.item.uri
+            }
+            val items = prepared.map { it.item }
+            val single = uris.size == 1
+            val mime = when {
+                items.all { !it.isVideo } -> "image/*"
+                items.all { it.isVideo } -> "video/*"
+                else -> "*/*"
+            }
+            val send = Intent(if (single) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+                type = mime
+                if (single) putExtra(Intent.EXTRA_STREAM, uris[0]) else putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val note = ShareText.note(prepared)
+            runCatching { context.startActivity(Intent.createChooser(send, note).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                .onFailure { Log.w(TAG, "share: no share sheet", it) }
+            // A toast shows over the share sheet, where a snackbar would be hidden.
+            if (note != null) Toast.makeText(context, note, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** MediaStore and the cache for [SharePreparer]. */
+    private inner class Sharing : SharePort {
+        override val canReadLocation: Boolean get() = this@MediaActions.canReadLocation
+
+        override fun open(item: MediaItem): OpenSource? = resolver.openFileDescriptor(readUri(item), "r")?.let(::PfdSource)
+
+        override fun copy(item: MediaItem, to: File): Boolean =
+            resolver.openInputStream(readUri(item))?.use { input -> to.outputStream().use { input.copyTo(it, 256 * 1024) } } != null
+
+        override fun platformSaysNoLocation(item: MediaItem, copy: File): Boolean = try {
+            if (item.isVideo) {
+                MediaMetadataRetriever().run {
+                    try {
+                        setDataSource(copy.path)
+                        extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION) == null
+                    } finally {
+                        release()
+                    }
+                }
+            } else {
+                ExifInterface(copy).latLong == null
+            }
+        } catch (_: Exception) {
+            // A format the platform cannot read for metadata (GIF): LocationStrip's own reading stands.
+            true
+        }
+
+        override fun freeBytes(): Long = app.cacheDir.usableSpace
+    }
+
+    /** MediaStore, the cache and ExifInterface for [RotateEngine]. */
+    private inner class Rotating : RotatePort {
+        override val canReadLocation: Boolean get() = this@MediaActions.canReadLocation
+
+        override fun open(item: MediaItem): OpenSource? = runCatching { resolver.openFileDescriptor(readUri(item), "r")?.let(::PfdSource) }.getOrNull()
+
+        override fun copyToTemp(item: MediaItem): File? {
+            val temp = File(app.cacheDir, "rotate-${System.nanoTime()}.jpg")
+            val ok = runCatching { resolver.openInputStream(readUri(item))?.use { input -> temp.outputStream().use { input.copyTo(it) } } != null }.getOrDefault(false)
+            return if (ok) temp else temp.delete().let { null }
+        }
+
+        override fun platformOrientation(file: File): Int? =
+            runCatching { ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }.getOrNull()
+
+        override suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult = withWriteAccess(item) {
+            resolver.openFileDescriptor(item.uri, "rw")?.use { pfd ->
+                val now = ByteBuffer.allocate(expected.size)
+                FileInputStream(pfd.fileDescriptor).channel.use { it.read(now, offset) }
+                // The file changed since it was checked: write nothing.
+                if (!now.array().contentEquals(expected)) return@use WriteResult.FAILED
+                val wrote = FileOutputStream(pfd.fileDescriptor).channel.use { it.write(ByteBuffer.wrap(bytes), offset) }
+                if (wrote != bytes.size) return@use WriteResult.FAILED
+                pfd.fileDescriptor.sync()
+                WriteResult.DONE
+            } ?: WriteResult.FAILED
+        }
+
+        override fun addOrientation(file: File, orientation: Int): Boolean = runCatching {
+            ExifInterface(file).apply {
+                setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())
+                saveAttributes()
+            }
+            true
+        }.getOrDefault(false)
+
+        override fun saveCopy(item: MediaItem, file: File): Boolean =
+            LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.takenMs, file) != null
+
+        override fun reencodedCopy(item: MediaItem, degrees: Int): Boolean {
+            val temp = File(app.cacheDir, "rotate-${System.nanoTime()}.jpg")
+            return try {
+                val budget = DecodeBudget.forTotalMemory(Saver.totalMemory(app))
+                val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, item.uri)) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val long = max(info.size.width, info.size.height)
+                    var sample = if (long > MAX_COPY_PX) (long + MAX_COPY_PX - 1) / MAX_COPY_PX else 1
+                    // The decode plus the turned copy must fit the budget too (review P1 #9).
+                    while (2L * (info.size.width / sample) * (info.size.height / sample) > budget) sample++
+                    decoder.setTargetSampleSize(sample)
+                }
+                val turned = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
+                FileOutputStream(temp).use { turned.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+                LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.takenMs, temp) != null
+            } catch (e: Throwable) {
+                // Out of memory included: the original is untouched, the screen says it could not rotate.
+                Log.w(TAG, "reencodedCopy: ${item.id} (${item.mime})", e)
+                false
+            } finally {
+                temp.delete()
+            }
+        }
+
+        private fun rotatedName(item: MediaItem) = "${item.name.substringBeforeLast('.')}_rotated.jpg"
+    }
 
     private companion object {
-        val GPS_TAGS = listOf(
-            ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF,
-            ExifInterface.TAG_GPS_LONGITUDE, ExifInterface.TAG_GPS_LONGITUDE_REF,
-            ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF,
-            ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP,
-            ExifInterface.TAG_GPS_PROCESSING_METHOD, ExifInterface.TAG_GPS_AREA_INFORMATION,
-            ExifInterface.TAG_GPS_SPEED, ExifInterface.TAG_GPS_IMG_DIRECTION, ExifInterface.TAG_GPS_DEST_LATITUDE,
-            ExifInterface.TAG_GPS_DEST_LONGITUDE,
+        const val TAG = "MediaActions"
+        const val SHARE_DIR = "share"
+        const val MAX_COPY_PX = 8192
+        val FILES: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+
+        /** Bulk actions outlive the screen that started them (trash from the viewer, then close it). */
+        val SCOPE = CoroutineScope(
+            SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> Log.e(TAG, "SCOPE: action failed", e) },
         )
     }
 }
@@ -157,15 +381,20 @@ class MediaActions internal constructor(
 /**
  * [onChanged] runs after a change finished (also after the user confirmed a system dialog). [onOpenVault] opens the
  * Vault screen for [MediaActions.moveToVault] (the shell navigates to `vault`); without it the items wait for the
- * user to open the Vault from Library.
+ * user to open the Vault from Library. [messages]: the shell's snackbar host, where long actions show progress with
+ * Cancel; actions made without one use the shell's.
  */
 @Composable
-fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = null): MediaActions {
+fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = null, messages: SnackbarHostState? = null): MediaActions {
     val context = LocalContext.current
     val latest = rememberUpdatedState(onChanged)
     val openVault = rememberUpdatedState(onOpenVault)
+    val own = messages?.let { rememberSharedActionStatus(it) }
+    val status = rememberUpdatedState(own)
+    val holder = remember { arrayOfNulls<MediaActions>(1) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-        latest.value()
+        val actions = holder[0]
+        if (actions != null) actions.onSystemResult(it.resultCode == Activity.RESULT_OK) else latest.value()
     }
     return remember(context) {
         MediaActions(
@@ -173,6 +402,7 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             launch = { launcher.launch(IntentSenderRequest.Builder(it).build()) },
             changed = { latest.value() },
             openVault = { openVault.value },
-        )
+            status = { status.value ?: ActionStatus.shared },
+        ).also { holder[0] = it }
     }
 }
