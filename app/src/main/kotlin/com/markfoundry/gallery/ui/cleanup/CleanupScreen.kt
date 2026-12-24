@@ -1,38 +1,13 @@
 package com.markfoundry.gallery.ui.cleanup
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,250 +15,113 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.CleanupEngine
 import com.markfoundry.gallery.data.CleanupReport
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
-import com.markfoundry.gallery.data.ScanPhase
-import com.markfoundry.gallery.domain.Albums
-import com.markfoundry.gallery.domain.MediaFormat
-import com.markfoundry.gallery.ui.thumbs.MediaThumb
-
-private enum class Category(val title: String) {
-    DUPLICATES("Duplicates"), SIMILAR("Similar shots"), SCREENSHOTS("Screenshots"), LARGE("Large files"), BLURRY("Blurry"),
-}
+import com.markfoundry.gallery.domain.CleanupKind
+import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.theme.LocalMotion
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * Cleanup (5.34 to 5.36), plain lists for now; the designed overview and review screens follow the foundation.
+ * Cleanup (design 5.34 to 5.36). Entry point: `CleanupScreen(vm, actions, onBack)`; the rest is optional.
+ * - [vm]: the shared library. The analysis runs on its items (hidden folders left out) in the process-wide
+ *   [CleanupEngine], so it goes on and its result stays when the screen is left and reopened.
+ * - [actions]: every removal goes through [MediaActions.trash] (restorable from Trash for 30 days); nothing here
+ *   deletes permanently.
+ * - [settings]: for the review grids (pinch, scroller); without it the defaults apply.
+ * - [startKind]: open straight on one review (`cleanup/screenshots`, see [CleanupKind.fromRoute]); Back then leaves.
+ * - [onOpen]: the shell's viewer, used to play a video from the compare view; without it videos show their poster.
  *
- * Entry point: `CleanupScreen(vm, actions, onBack)`.
- * - [vm]: the shared library; the analysis runs on its items (hidden folders left out) in a
- *   process-wide [CleanupEngine], so leaving and reopening the screen keeps the result.
- * - [actions]: removal only ever goes through [MediaActions.trash] (restorable from Trash).
- * - [onBack]: leave the screen. Opening it deletes and selects nothing.
+ * The overview and the five reviews are one screen with its own small back stack (saved across rotation): Back
+ * clears a selection first, then closes the compare view, then returns to the overview, then leaves.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CleanupScreen(vm: LibraryViewModel, actions: MediaActions, onBack: () -> Unit) {
+fun CleanupScreen(
+    vm: LibraryViewModel,
+    actions: MediaActions,
+    onBack: () -> Unit,
+    settings: AppSettings = AppSettings(),
+    startKind: CleanupKind? = null,
+    onOpen: ((List<MediaItem>, Int) -> Unit)? = null,
+) {
     val context = LocalContext.current
     val engine = remember { CleanupEngine.get(context) }
     val state by engine.state.collectAsStateWithLifecycle()
+    val ignored by engine.ignored.collectAsStateWithLifecycle()
     val items by vm.items.collectAsStateWithLifecycle()
-    var open by rememberSaveable { mutableStateOf<Category?>(null) }
     LaunchedEffect(items) { items?.let { engine.start(it) } }
-    BackHandler { if (open != null) open = null else onBack() }
+    val report = rememberLiveReport(state.report, items, ignored)
+    var openName by rememberSaveable { mutableStateOf(startKind?.name) }
+    val open = openName?.let { name -> CleanupKind.entries.firstOrNull { it.name == name } }
+    val leave = startKind != null
+    BackHandler(enabled = open != null && !leave) { openName = null }
+    fun back() {
+        if (open != null && !leave) openName = null else onBack()
+    }
+    val library = { items }
+    val play = onOpen?.let { o -> { item: MediaItem -> o(listOf(item), 0) } }
+    val motion = LocalMotion.current
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(open?.title ?: "Cleanup") },
-                navigationIcon = {
-                    IconButton(onClick = { if (open != null) open = null else onBack() }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            val report = state.report
-            val progress = state.progress
+    AnimatedContent(
+        targetState = open,
+        transitionSpec = {
+            // Into a review: fades in growing slightly; back out: the review shrinks towards 0.9 (as pushed screens do, 4.4).
             when {
-                state.error != null && report == null -> Message("Could not finish checking", "Try again") { items?.let { engine.start(it, force = true) } }
-                report == null -> Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("Checking your library", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.size(12.dp))
-                    if (progress != null && progress.total > 0) {
-                        LinearProgressIndicator(progress = { progress.done.toFloat() / progress.total }, modifier = Modifier.fillMaxWidth())
-                        Text(
-                            "${if (progress.phase == ScanPhase.EXACT) "Exact copies" else "Similar and blurry"}: ${progress.done} of ${progress.total}",
-                            Modifier.padding(top = 8.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    } else {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                    }
-                }
-                open == null -> Overview(report, running = state.running, onOpen = { open = it })
-                else -> Detail(open!!, report, actions)
+                motion.reduced -> fadeIn(motion.effects()) togetherWith fadeOut(motion.effects())
+                targetState != null -> fadeIn(motion.effects()) + scaleIn(motion.spatial(), initialScale = ENTER_FROM) togetherWith fadeOut(motion.effectsFast())
+                else -> fadeIn(motion.effects()) togetherWith fadeOut(motion.effects()) + scaleOut(motion.spatial(), targetScale = LEAVE_TO)
             }
+        },
+        modifier = Modifier.fillMaxSize(),
+        label = "cleanup",
+    ) { kind ->
+        when (kind) {
+            null -> CleanupOverviewScreen(
+                report = report,
+                rows = remember(report, state.progress) { CleanupOverview.rows(report, state.progress) },
+                running = state.running,
+                error = state.error != null,
+                onOpen = { openName = it.name },
+                onRetry = { items?.let { engine.start(it, force = true) } },
+                onBack = onBack,
+            )
+            CleanupKind.DUPLICATES, CleanupKind.SIMILAR -> SetReviewScreen(
+                kind = kind,
+                sets = remember(report, kind) { report?.takeIf { kind in it.ready }?.let { setsOf(kind, it) } },
+                actions = actions,
+                library = library,
+                onIgnore = engine::setIgnored,
+                onPlay = play,
+                onBack = ::back,
+            )
+            else -> ReviewListScreen(kind, report, settings, actions, library, play, ::back)
         }
     }
 }
 
-@Composable
-private fun Overview(report: CleanupReport, running: Boolean, onOpen: (Category) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), shape = RoundedCornerShape(20.dp)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text("You could free up to", style = MaterialTheme.typography.bodySmall)
-                    Text(MediaFormat.fileSize(report.upToBytes), style = MaterialTheme.typography.displaySmall)
-                    Text(
-                        "Nothing is removed until you review it. Removed items stay in Trash for 30 days.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (running) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
-                }
-            }
-        }
-        val rows = listOf(
-            Category.DUPLICATES to (report.duplicates.sumOf { it.items.size } to report.duplicates.sumOf { it.reclaimBytes }),
-            Category.SIMILAR to (report.similar.size to report.similar.sumOf { it.reclaimBytes }),
-            Category.SCREENSHOTS to (report.screenshots.size to report.screenshots.sumOf { it.sizeBytes }),
-            Category.LARGE to (report.large.size to report.large.sumOf { it.sizeBytes }),
-            Category.BLURRY to (report.blurry.size to report.blurry.sumOf { it.item.sizeBytes }),
-        )
-        items(rows, key = { it.first.name }) { (cat, numbers) ->
-            val (count, bytes) = numbers
-            val empty = count == 0
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(enabled = !empty) { onOpen(cat) }.padding(vertical = 12.dp, horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(cat.title, style = MaterialTheme.typography.titleMedium, color = if (empty) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                    Text(
-                        if (empty) "Nothing found" else "${countLabel(cat, count)}, ${MediaFormat.fileSize(bytes)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (!empty) Icon(Icons.Rounded.ChevronRight, contentDescription = null)
-            }
-        }
-    }
-}
+private const val ENTER_FROM = 0.96f
+private const val LEAVE_TO = 0.9f
 
-private fun countLabel(cat: Category, n: Int): String = when (cat) {
-    Category.SIMILAR -> if (n == 1) "1 set" else "$n sets"
-    else -> if (n == 1) "1 item" else "%,d items".format(n)
-}
+private fun setsOf(kind: CleanupKind, report: CleanupReport): List<ReviewSet> =
+    if (kind == CleanupKind.DUPLICATES) report.duplicates.map(ReviewSet::of) else report.similar.map(ReviewSet::of)
 
+/**
+ * The engine's report as the library is now ([CleanupReport.live]): what was trashed here or elsewhere leaves at once
+ * and comes back with Undo, before the next analysis. The first value is worked out at once (so a reopened screen
+ * shows its result in the first frame); later ones off the main thread, the previous value showing meanwhile.
+ */
 @Composable
-private fun Detail(cat: Category, report: CleanupReport, actions: MediaActions) {
-    when (cat) {
-        Category.DUPLICATES -> SetList(
-            sets = report.duplicates.map { it.keeper to it.items },
-            pill = "Keep",
-            allLabel = { n, bytes -> "Keep best, trash the rest ($n, ${MediaFormat.fileSize(bytes)})" },
-            onTrash = actions::trash,
-        )
-        Category.SIMILAR -> SetList(
-            sets = report.similar.map { it.best to it.items },
-            pill = "Best",
-            allLabel = null,
-            onTrash = actions::trash,
-        )
-        Category.SCREENSHOTS -> ItemList(report.screenshots, note = null, onTrash = { actions.trash(listOf(it)) })
-        Category.LARGE -> ItemList(report.large, note = null, onTrash = { actions.trash(listOf(it)) })
-        Category.BLURRY -> ItemList(report.blurry.map { it.item }, note = "Blur is estimated. Check before removing.", onTrash = { actions.trash(listOf(it)) })
+private fun rememberLiveReport(report: CleanupReport?, items: List<MediaItem>?, ignored: Set<String>): CleanupReport? {
+    var live by remember { mutableStateOf(if (report == null || items == null) report else report.live(items.associateBy { it.id }, ignored)) }
+    LaunchedEffect(report, items, ignored) {
+        live = if (report == null || items == null) report else withContext(Dispatchers.Default) { report.live(items.associateBy { it.id }, ignored) }
     }
-}
-
-/** Sets with their suggested keeper first. Removing keeps the keeper: a whole set can never go at once. */
-@Composable
-private fun SetList(
-    sets: List<Pair<MediaItem, List<MediaItem>>>,
-    pill: String,
-    allLabel: ((Int, Long) -> String)?,
-    onTrash: (List<MediaItem>) -> Unit,
-) {
-    if (sets.isEmpty()) {
-        Message("All reviewed", null, null)
-        return
-    }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        if (allLabel != null) {
-            item {
-                val rest = sets.flatMap { (keep, all) -> all.filter { it.id != keep.id } }
-                FilledTonalButton(onClick = { onTrash(rest) }, modifier = Modifier.fillMaxWidth()) {
-                    Text(allLabel(rest.size, rest.sumOf { it.sizeBytes }))
-                }
-            }
-        }
-        itemsIndexed(sets, key = { _, s -> s.first.id }) { i, (keep, all) ->
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Set ${i + 1} of ${sets.size}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    Text("${all.size} copies, ${MediaFormat.fileSize(all.sumOf { it.sizeBytes })}", style = MaterialTheme.typography.bodySmall)
-                }
-                LazyRow(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf(keep) + all.filter { it.id != keep.id }, key = { it.id }) { item ->
-                        Column(Modifier.size(width = 132.dp, height = 180.dp)) {
-                            Box {
-                                Thumb(item, Modifier.size(132.dp))
-                                if (item.id == keep.id) {
-                                    Text(
-                                        pill,
-                                        Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(50))
-                                            .background(MaterialTheme.colorScheme.tertiaryContainer).padding(horizontal = 8.dp, vertical = 2.dp),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    )
-                                }
-                            }
-                            Text(Albums.keyOf(item).trimEnd('/').substringAfterLast('/'), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(MediaFormat.resolution(item.width, item.height) ?: MediaFormat.fileSize(item.sizeBytes), style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-                FilledTonalButton(onClick = { onTrash(all.filter { it.id != keep.id }) }) { Text("Keep best, trash the rest") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ItemList(items: List<MediaItem>, note: String?, onTrash: (MediaItem) -> Unit) {
-    if (items.isEmpty()) {
-        Message("Nothing here", null, null)
-        return
-    }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (note != null) item { Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        items(items, key = { it.id }) { item ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Thumb(item, Modifier.size(72.dp))
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(item.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        listOfNotNull(MediaFormat.fileSize(item.sizeBytes), MediaFormat.resolution(item.width, item.height)).joinToString(", "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = { onTrash(item) }) { Icon(Icons.Rounded.DeleteOutline, contentDescription = "Move ${item.name} to Trash") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Thumb(item: MediaItem, modifier: Modifier) {
-    AsyncImage(
-        model = MediaThumb(item.uri, 256),
-        contentDescription = item.name,
-        contentScale = ContentScale.Crop,
-        modifier = modifier.clip(RoundedCornerShape(12.dp)),
-    )
-}
-
-@Composable
-private fun Message(title: String, action: String?, onAction: (() -> Unit)?) {
-    Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        if (action != null && onAction != null) FilledTonalButton(onClick = onAction, modifier = Modifier.padding(top = 16.dp)) { Text(action) }
-    }
+    return live
 }
