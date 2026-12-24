@@ -1,6 +1,10 @@
 package com.markfoundry.gallery.domain
 
 import com.markfoundry.gallery.data.MediaItem
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /** A device folder. [items] is newest first, like the library. */
 data class Album(
@@ -140,5 +144,15 @@ object Albums {
             if (item.takenMs > max) max = item.takenMs
         }
         return if (min == Long.MAX_VALUE) null else min to max
+    }
+
+    /** "December 2025" when the span is inside one month, else "Jan 2024 – Dec 2025"; null without dates. */
+    fun spanLabel(span: Pair<Long, Long>?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String? {
+        if (span == null) return null
+        val a = Instant.ofEpochMilli(span.first).atZone(zone)
+        val b = Instant.ofEpochMilli(span.second).atZone(zone)
+        if (a.year == b.year && a.month == b.month) return a.format(DateTimeFormatter.ofPattern("MMMM yyyy", locale))
+        val short = DateTimeFormatter.ofPattern("MMM yyyy", locale)
+        return "${a.format(short)} – ${b.format(short)}"
     }
 }

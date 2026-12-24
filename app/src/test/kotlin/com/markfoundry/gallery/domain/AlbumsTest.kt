@@ -85,4 +85,13 @@ class AlbumsTest {
         assertEquals(ms(2026, 12, 18) to ms(2026, 12, 20), Albums.dateSpan(camera + item(99, 0)))
         assertNull(Albums.dateSpan(listOf(item(1, 0))))
     }
+
+    @Test
+    fun spanLabels() {
+        val z = OrganizeFixtures.zone
+        val l = java.util.Locale.ENGLISH
+        assertEquals("December 2026", Albums.spanLabel(ms(2026, 12, 1) to ms(2026, 12, 20), z, l))
+        assertEquals("Jan 2024 – Dec 2026", Albums.spanLabel(ms(2024, 1, 5) to ms(2026, 12, 20), z, l))
+        assertNull(Albums.spanLabel(null, z, l))
+    }
 }
