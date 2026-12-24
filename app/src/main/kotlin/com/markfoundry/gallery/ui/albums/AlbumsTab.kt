@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.albums
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -79,6 +81,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -93,6 +96,8 @@ import com.markfoundry.gallery.domain.CollectionKind
 import com.markfoundry.gallery.domain.RowCard
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.ToolStatus
+import com.markfoundry.gallery.domain.VirtualAlbum
+import com.markfoundry.gallery.domain.VirtualAlbums
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.Route
 import com.markfoundry.gallery.ui.components.CoverCard
@@ -110,6 +115,7 @@ import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -137,7 +143,12 @@ fun AlbumsTab(
     val context = LocalContext.current
     val store = remember(context) { OrganizeStores.albumPrefs(context) }
     val prefs by store.flow.collectAsStateWithLifecycle()
-    val albums by vm.albums.collectAsStateWithLifecycle()
+    val folders by vm.albums.collectAsStateWithLifecycle()
+    // Albums the user made sit among the folders (sorted, pinned and hidden the same way), with a small badge.
+    val hub = LocalAlbumHub.current
+    val own by (hub?.store?.flow ?: remember { MutableStateFlow(VirtualAlbums()) }).collectAsStateWithLifecycle()
+    val mine = hub?.mine.orEmpty()
+    val albums = remember(folders, mine) { folders + mine }
     val all by vm.items.collectAsStateWithLifecycle()
     val trashed by vm.trashed.collectAsStateWithLifecycle()
     val visible = remember(all, prefs.hidden) { Albums.visibleItems(all.orEmpty(), prefs.hidden) }
@@ -145,13 +156,13 @@ fun AlbumsTab(
     val arranged = remember(albums, prefs) { Albums.arrange(albums, prefs) }
     val row = remember(summaries, albums, prefs, visible) { Albums.row(summaries, Albums.rowAlbums(albums, prefs), visible.firstOrNull()) }
     // The album list is derived from the library a moment after it loads: placeholders, not "No albums yet".
-    val loading = albums.isEmpty() && !all.isNullOrEmpty()
+    val loading = folders.isEmpty() && !all.isNullOrEmpty()
     val peopleOn = rememberPeopleOn()
     val vaultSetUp = rememberVaultSetUp()
 
     val tokens = LocalLookTokens.current
     val haptics = LocalHaptics.current
-    val actions = rememberMediaActions(onChanged = vm::refresh)
+    val actions = rememberMediaActions(onChanged = vm::refresh, onOpenVault = { onOpenRoute(Route.VAULT) })
     val snackbar = remember { SnackbarHostState() }
     val undoTrash = rememberTrashUndo(snackbar, actions) { all }
     val scope = rememberCoroutineScope()
@@ -287,6 +298,7 @@ fun AlbumsTab(
 
     val sheetAlbum = sheetKey?.let { key -> albums.firstOrNull { it.key == key } }
     if (sheetAlbum != null) {
+        val ownAlbum = own.byKey(sheetAlbum.key)
         AlbumOptionsSheet(
             album = sheetAlbum,
             prefs = prefs,
@@ -300,7 +312,29 @@ fun AlbumsTab(
                 actions.trash(sheetAlbum.items)
                 undoTrash.onTrashed(sheetAlbum.items)
             },
+            onMoveToVault = hub?.let { h -> { h.moveToVault(sheetAlbum.items, prefs.nameOf(sheetAlbum), sheetAlbum.virtual) } },
+            own = if (hub != null && ownAlbum != null) ownAlbumOptions(hub, ownAlbum, own, ::notify) else null,
         )
+    }
+}
+
+/** The options sheet's actions for an album the user made; deleting it says so with Undo through [notify]. */
+internal fun ownAlbumOptions(hub: AlbumHub, album: VirtualAlbum, all: VirtualAlbums, notify: (String, (() -> Unit)?) -> Unit) = OwnAlbumOptions(
+    createdMs = album.createdMs,
+    nameProblem = { VirtualAlbums.nameProblem(it, all, exceptKey = album.key) },
+    rename = { hub.rename(album.key, it) },
+    autoCover = album.coverId?.let { { hub.setCover(album.key, null) } },
+    delete = {
+        val gone = hub.delete(album.key)
+        if (gone != null) notify("Deleted ${album.name}") { hub.restore(gone) }
+    },
+)
+
+/** An album with nothing in it right now: its icon on the tonal container, where the cover would be. */
+@Composable
+internal fun EmptyCover(icon: ImageVector, modifier: Modifier = Modifier) {
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -327,7 +361,7 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
                         val s = card.summary
                         val cover = s.cover
                         if (cover == null) {
-                            EmptyCollectionCard(s.kind.title, onClick = { onOpen(card) }, modifier = size)
+                            EmptyCollectionCard(s.kind.title, Icons.Outlined.FavoriteBorder, onClick = { onOpen(card) }, modifier = size)
                         } else {
                             CoverCard(s.kind.title, MediaThumb(cover.uri, px), onClick = { onOpen(card) }, subtitle = SizeFormat.count(s.count), modifier = size)
                         }
@@ -335,14 +369,19 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
                     is RowCard.PinnedAlbum -> {
                         var menu by remember { mutableStateOf(false) }
                         Box {
-                            CoverCard(
-                                names.nameOf(card.album),
-                                MediaThumb(card.album.cover.uri, px),
-                                onClick = { onOpen(card) },
-                                subtitle = SizeFormat.count(card.album.count),
-                                onLongClick = { menu = true },
-                                modifier = size,
-                            )
+                            val cover = card.album.cover
+                            if (cover != null) {
+                                CoverCard(
+                                    names.nameOf(card.album),
+                                    MediaThumb(cover.uri, px),
+                                    onClick = { onOpen(card) },
+                                    subtitle = SizeFormat.count(card.album.count),
+                                    onLongClick = { menu = true },
+                                    modifier = size,
+                                )
+                            } else {
+                                EmptyCollectionCard(names.nameOf(card.album), Icons.Outlined.PhotoAlbum, onClick = { onOpen(card) }, onLongClick = { menu = true }, modifier = size)
+                            }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 DropdownMenuItem(
                                     text = { Text("Unpin from Library") },
@@ -360,20 +399,23 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
     }
 }
 
-/** Favorites with nothing in it yet: an outlined heart on the tonal container and "0" (design 5.16). */
+/**
+ * Favorites with nothing in it yet: an outlined heart on the tonal container and "0" (design 5.16). An album of the
+ * user's own added to the row that has nothing in it now shows the same way, with the album icon.
+ */
 @Composable
-private fun EmptyCollectionCard(title: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun EmptyCollectionCard(title: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
             .pressScale(interaction)
             .clip(GalleryShape.l)
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick)
+            .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick, onLongClick = onLongClick)
             .semantics(mergeDescendants = true) { contentDescription = "$title, 0" },
     ) {
         Icon(
-            Icons.Outlined.FavoriteBorder,
+            icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.Center).padding(bottom = Spacing.m),
@@ -434,7 +476,10 @@ private fun AlbumsHeader(sort: AlbumSort, showSort: Boolean, onSort: (AlbumSort)
     }
 }
 
-/** An album in the Library grid: a square cover with the album corner, a "Pinned" pill, the name and count under it. */
+/**
+ * An album in the Library grid: a square cover with the album corner, a "Pinned" pill, the name and count under it.
+ * An album the user made carries a small badge at the top end, and its icon where the cover is while it is empty.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -448,10 +493,19 @@ private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () 
             // The cover's corner on top only: a large album corner would clip the count under the name.
             .clip(RoundedCornerShape(topStart = corner, topEnd = corner, bottomStart = Corners.s, bottomEnd = Corners.s))
             .combinedClickable(interaction, ripple(), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Album options")
-            .semantics(mergeDescendants = true) { contentDescription = Albums.describe(name, album.count, pinned) },
+            .semantics(mergeDescendants = true) { contentDescription = Albums.describe(name, album.count, pinned, virtual = album.virtual) },
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainer)) {
-            AsyncImage(model = MediaThumb(album.cover.uri, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            val cover = album.cover
+            if (cover != null) {
+                // A new cover cross-fades in (a chosen cover, or the newest photo after a change).
+                AnimatedContent(cover, transitionSpec = { motion.fadeThrough() }, contentKey = { it.id }, label = "albumCover") { shown ->
+                    AsyncImage(model = MediaThumb(shown.uri, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+            } else {
+                EmptyCover(Icons.Outlined.PhotoAlbum, Modifier.fillMaxSize())
+            }
+            if (album.virtual) OwnAlbumBadge(Modifier.align(Alignment.TopEnd).padding(Spacing.s))
             // The plain overload: this Box sits in a Column, whose scoped AnimatedVisibility would otherwise win.
             androidx.compose.animation.AnimatedVisibility(
                 visible = pinned,
@@ -479,6 +533,19 @@ private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () 
 
 /** Pills pop in from this scale (design 7: small parts with `spatialFast`). */
 private const val PILL_FROM_SCALE = 0.6f
+
+/** The mark of an album the user made: a small album icon on the dark capsule of the pills over photos. */
+@Composable
+private fun OwnAlbumBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .background(Color.Black.copy(alpha = 0.55f), GalleryShape.full)
+            .padding(OrganizeSizes.pillVertical + OrganizeSizes.hairline),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Outlined.PhotoAlbum, contentDescription = null, tint = Color.White, modifier = Modifier.size(Spacing.badgeIcon + Spacing.xs))
+    }
+}
 
 @Composable
 private fun AlbumPlaceholder(modifier: Modifier = Modifier) {
