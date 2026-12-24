@@ -49,7 +49,7 @@ internal sealed interface SaveResult {
 /**
  * One editing session, kept across rotation by the editor's navigation entry: the edit history, the decoded preview and
  * a save in progress (a save started before a rotation finishes after it). For process death only the history is
- * kept, and only while it is small enough for saved state ([MAX_SAVED_CHARS]); a bigger one (hundreds of strokes) is
+ * kept, and only while it is small enough for saved state ([MAX_SAVED_CHARS]); a bigger one (about a hundred long strokes) is
  * still kept across rotation, but not across the system killing the app.
  */
 internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
@@ -161,7 +161,7 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
         private const val JSON = "json"
 
         /** Saved state shares one ~1 MB binder transaction with the whole app: keep the editor's part well under. */
-        const val MAX_SAVED_CHARS = 200_000
+        const val MAX_SAVED_CHARS = 100_000
 
         private fun restore(handle: SavedStateHandle): EditStack =
             EditStack.fromJson(handle.get<Bundle>(KEY)?.getString(JSON)) ?: EditStack()

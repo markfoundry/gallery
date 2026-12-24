@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke as StrokeStyle
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -79,6 +80,8 @@ import com.markfoundry.gallery.ui.components.Haptics
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlin.math.atan2
+import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -128,12 +131,17 @@ internal class MarkupController(
     /** Marks the preview must leave out: they are drawn live. */
     val hidden: Set<Int> get() = setOfNotNull(draft?.id, moving?.id)
 
-    private val labels = LinkedHashMap<Pair<TextMark, Int>, ImageBitmap>()
+    private val labels = LinkedHashMap<LabelKey, Pair<ImageBitmap, Float>>()
 
-    /** Drops marks from [awaiting] once the shown preview has them. */
+    /**
+     * Drops marks from [awaiting] once the shown preview has them, or once they are no longer in the edit as they are
+     * (undone, or replaced by a later move) or are drawn live again: a cancelled render must not leave a ghost.
+     */
     fun rendered(state: EditState) {
         if (awaiting.isEmpty()) return
-        val kept = awaiting.filter { a -> state.marks.none { it == a } }
+        val current = marks()
+        val skip = hidden
+        val kept = awaiting.filter { a -> state.marks.none { it == a } && current.any { it == a } && a.id !in skip }
         if (kept.size != awaiting.size) awaiting = kept
     }
 
@@ -162,7 +170,7 @@ internal class MarkupController(
                 liveVersion++
             }
             is CanvasEvent.Up -> commitLine(m)
-            is CanvasEvent.Transform -> return false
+            is CanvasEvent.Transform, CanvasEvent.End -> return false
         }
         return true
     }
@@ -195,6 +203,7 @@ internal class MarkupController(
                 erasing = emptySet()
                 setPending(null)
             }
+            CanvasEvent.End -> return false
             is CanvasEvent.Up -> if (erasing.isNotEmpty()) {
                 val ids = erasing.toList()
                 erasing = emptySet()
@@ -245,15 +254,18 @@ internal class MarkupController(
                 movedText = true
             }
             CanvasEvent.Cancel -> Unit
+            // A pinch on a label ends with no Up: record the new size and place.
+            CanvasEvent.End -> {
+                val t = moving ?: return false
+                moving = null
+                if (movedText) record(t)
+            }
             is CanvasEvent.Up -> {
                 val t = moving
                 moving = null
                 when {
                     draft != null -> finishDraft()
-                    t != null && movedText -> {
-                        awaiting = awaiting + t
-                        push(EditOp.PutText(t))
-                    }
+                    t != null && movedText -> record(t)
                     t != null -> openDraft(t, isNew = false)
                     !e.pastSlop -> {
                         val (x, y) = m.toNormalized(e.at.x, e.at.y)
@@ -263,6 +275,11 @@ internal class MarkupController(
             }
         }
         return true
+    }
+
+    private fun record(t: TextMark) {
+        awaiting = awaiting + t
+        push(EditOp.PutText(t))
     }
 
     private fun openDraft(t: TextMark, isNew: Boolean) {
@@ -280,9 +297,12 @@ internal class MarkupController(
         openDraft(TextMark(nextId(), "", x, y, Markup.DEFAULT_TEXT_SIZE, colour, filled, Markup.levelAngle(m.toOutput)), isNew = true)
     }
 
-    /** Moves the label being typed by a tenth of the frame (TalkBack). */
-    fun nudge(dx: Float, dy: Float) {
-        draft = draft?.let { it.copy(x = it.x + dx, y = it.y + dy) }
+    /** Moves the label being typed by ([dx], [dy]) screen pixels (TalkBack), whatever way the photo is turned. */
+    fun nudge(m: MarkMapping, dx: Float, dy: Float) {
+        val t = draft ?: return
+        val (sx, sy) = m.toScreen(t.x, t.y)
+        val (x, y) = m.toNormalized(sx + dx, sy + dy)
+        draft = t.copy(x = x, y = y)
     }
 
     fun typed(text: String) {
@@ -304,10 +324,7 @@ internal class MarkupController(
         val t = draft ?: return
         draft = null
         when {
-            t.text.isNotBlank() -> {
-                awaiting = awaiting + t
-                push(EditOp.PutText(t))
-            }
+            t.text.isNotBlank() -> record(t)
             !draftIsNew -> push(EditOp.Erase(listOf(t.id)))
         }
     }
@@ -325,14 +342,20 @@ internal class MarkupController(
         return w / 2 to h / 2
     }
 
-    /** A label as a bitmap at its on-screen size, cached (typing redraws only the label that changed). */
-    fun label(t: TextMark, fontPx: Float): ImageBitmap? {
-        val key = t to (fontPx * 2).roundToInt()
+    /**
+     * A label as a bitmap near its on-screen size and the font size it was drawn at, cached by look and 10% size steps
+     * so dragging reuses it and a pinch redraws it only every step (typing redraws only the label that changed).
+     */
+    fun label(t: TextMark, fontPx: Float): Pair<ImageBitmap, Float>? {
+        val step = (ln(fontPx.coerceAtLeast(1f)) / ln(LABEL_STEP)).roundToInt()
+        val key = LabelKey(t.text, t.color, t.filled, step)
         labels[key]?.let { return it }
-        val (bmp, _) = TextLabels.bitmap(t, fontPx, MAX_OVERLAY_PIXELS) ?: return null
+        val (bmp, drawnPx) = TextLabels.bitmap(t, LABEL_STEP.pow(step), MAX_OVERLAY_PIXELS) ?: return null
         if (labels.size >= LABEL_CACHE) labels.remove(labels.keys.first())
-        return bmp.asImageBitmap().also { labels[key] = it }
+        return (bmp.asImageBitmap() to drawnPx).also { labels[key] = it }
     }
+
+    private data class LabelKey(val text: String, val color: Int, val filled: Boolean, val step: Int)
 
     /** Live points for drawing, in screen pixels. */
     fun liveLine(m: MarkMapping): List<Offset> {
@@ -358,15 +381,17 @@ internal class MarkupController(
         private const val TEXT_SLOP_SCREEN_PX = 12f
         private const val STYLUS_MIN = 0.25f
         private const val STYLUS_SPAN = 1.25f
-        private const val MAX_OVERLAY_PIXELS = 4_000_000
-        private const val LABEL_CACHE = 8
+        private const val MAX_OVERLAY_PIXELS = 1_500_000
+        private const val LABEL_CACHE = 6
+        private const val LABEL_STEP = 1.1f
     }
 }
 
 /** Draws what Markup keeps out of the preview: the line under the finger, marks waiting for the preview, live labels. */
 internal fun DrawScope.drawMarkupOverlay(c: MarkupController, m: MarkMapping) {
     c.liveVersion // read so the overlay redraws as the line grows
-    for (mark in c.awaiting) drawMark(c, mark, m)
+    val live = c.hidden
+    for (mark in c.awaiting) if (mark.id !in live) drawMark(c, mark, m)
     c.liveTool?.let { tool -> drawLiveLine(c, tool, m) }
     c.moving?.let { drawLabel(c, it, m, alpha = 1f) }
     c.draft?.let { t ->
@@ -414,12 +439,16 @@ private fun DrawScope.drawInk(pts: List<Offset>, tool: InkTool, colour: Color, w
 
 private fun DrawScope.drawLabel(c: MarkupController, t: TextMark, m: MarkMapping, alpha: Float) {
     val fontPx = t.size * m.shortSide * m.screenPerOriented
-    val img = c.label(t, fontPx) ?: return
+    val (img, drawnPx) = c.label(t, fontPx) ?: return
     val (cx, cy) = m.toScreen(t.x, t.y)
+    val centre = Offset(cx, cy)
     val lin = Markup.labelLinear(m.toOutput, t.angle, 1.0)
     val deg = Math.toDegrees(atan2(lin.d, lin.a)).toFloat()
-    rotate(deg, pivot = Offset(cx, cy)) {
-        drawImage(img, Offset(cx - img.width / 2f, cy - img.height / 2f), alpha = alpha)
+    val k = fontPx / drawnPx
+    rotate(deg, pivot = centre) {
+        scale(k, k, pivot = centre) {
+            drawImage(img, Offset(cx - img.width / 2f, cy - img.height / 2f), alpha = alpha)
+        }
     }
 }
 
@@ -429,7 +458,9 @@ private const val PLACEHOLDER_ALPHA = 0.5f
 internal fun markupActions(c: MarkupController, mapping: () -> Triple<MarkMapping, Float, Float>?): List<CustomAccessibilityAction> {
     val add = CustomAccessibilityAction(EditorCopy.ADD_TEXT) { mapping()?.let { (m, w, h) -> c.addCentred(m, w, h) } != null }
     if (c.draft == null) return listOf(add)
-    fun nudge(label: String, dx: Float, dy: Float) = CustomAccessibilityAction(label) { c.nudge(dx, dy); true }
+    fun nudge(label: String, dx: Float, dy: Float) = CustomAccessibilityAction(label) {
+        mapping()?.let { (m, w, h) -> c.nudge(m, dx * w, dy * h) } != null
+    }
     return listOf(
         add,
         nudge(EditorCopy.MOVE_LEFT, -NUDGE, 0f), nudge(EditorCopy.MOVE_RIGHT, NUDGE, 0f),

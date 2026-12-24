@@ -65,6 +65,9 @@ internal sealed interface CanvasEvent {
 
     /** A second finger arrived: whatever one finger started is dropped (two fingers pan and zoom, never draw). */
     data object Cancel : CanvasEvent
+
+    /** The last finger of a two-finger gesture lifted (after [Cancel] and [Transform]s; no [Up] follows). */
+    data object End : CanvasEvent
     data class Up(val at: Offset, val pastSlop: Boolean, val total: Offset) : CanvasEvent
     data class Transform(val centroid: Offset, val zoom: Float, val pan: Offset) : CanvasEvent
 }
@@ -160,7 +163,7 @@ CachedPhoto(item, (iw * view.fit).toInt(), (ih * view.fit).toInt())
                             val pressed = ev.changes.filter { it.pressed }
                             if (pressed.isEmpty()) {
                                 val up = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.first()
-                                if (!multi) currentHandler.handle(CanvasEvent.Up(up.position, past, up.position - down.position), currentMapping)
+                                currentHandler.handle(if (multi) CanvasEvent.End else CanvasEvent.Up(up.position, past, up.position - down.position), currentMapping)
                                 break
                             }
                             if (pressed.size >= 2) {

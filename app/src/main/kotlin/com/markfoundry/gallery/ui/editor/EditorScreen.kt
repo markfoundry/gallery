@@ -257,7 +257,7 @@ private fun EditorContent(item: MediaItem, session: EditorSession, onClose: () -
         when (e) {
             is CanvasEvent.Down -> holding = enabled
             is CanvasEvent.Move -> if (e.pastSlop) holding = false
-            CanvasEvent.Cancel -> holding = false
+            CanvasEvent.Cancel, CanvasEvent.End -> holding = false
             is CanvasEvent.Up -> {
                 holding = false
                 val t = e.total

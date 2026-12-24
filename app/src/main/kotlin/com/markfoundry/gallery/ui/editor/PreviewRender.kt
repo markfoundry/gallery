@@ -44,7 +44,7 @@ internal object PreviewRender {
     private const val BAND_ROWS = 48
 
     suspend fun output(p: EditPreview, state: EditState, maxSide: Int): Rendered =
-        draw(p.raster, Renderer.planPreview(state, p.frame, p.raster, maxSide, TextLabels), state)
+        draw(p.raster, state) { Renderer.planPreview(state, p.frame, p.raster, maxSide, TextLabels) }
 
     /**
      * The crop tool's picture: the whole upright photo (flip and quarter turns, colour and markup applied) with no crop
@@ -52,7 +52,7 @@ internal object PreviewRender {
      */
     suspend fun upright(p: EditPreview, state: EditState, maxSide: Int): Rendered {
         val s = uprightState(state)
-        return draw(p.raster, Renderer.planPreview(s, p.frame, p.raster, maxSide, TextLabels), s)
+        return draw(p.raster, s) { Renderer.planPreview(s, p.frame, p.raster, maxSide, TextLabels) }
     }
 
     /** What [upright] renders for [state]: the same picture for every crop and straighten. */
@@ -67,12 +67,14 @@ internal object PreviewRender {
         val base = state.copy(marks = emptyList())
         Filters.all.associate { spec ->
             val s = base.copy(filter = FilterChoice(spec.id, FilterChoice.DEFAULT_INTENSITY))
-            spec.id to draw(proxy, Renderer.planPreview(s, frame, proxy, THUMB_SIDE), s).image
+            spec.id to draw(proxy, s) { Renderer.planPreview(s, frame, proxy, THUMB_SIDE) }.image
         }
     }
 
-    private suspend fun draw(src: Raster, plan: RenderPlan, state: EditState): Rendered = withContext(Dispatchers.Default) {
+    /** Plans (text labels are drawn while planning) and renders off the main thread. */
+    private suspend fun draw(src: Raster, state: EditState, planFor: () -> RenderPlan): Rendered = withContext(Dispatchers.Default) {
         val context = currentCoroutineContext()
+        val plan = planFor()
         val bitmap = Bitmap.createBitmap(plan.width, plan.height, Bitmap.Config.ARGB_8888)
         Renderer.renderBands(src, plan, BAND_ROWS) { px, y0, count ->
             context.ensureActive()
