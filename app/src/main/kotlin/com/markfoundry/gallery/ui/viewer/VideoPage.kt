@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -57,6 +59,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.AudioAttributes
@@ -310,6 +313,7 @@ internal fun VideoControls(video: ViewerVideo, content: Color, modifier: Modifie
     val duration = video.durationMs.coerceAtLeast(1L)
     val progress = scrub ?: (video.positionMs.toFloat() / duration).coerceIn(0f, 1f)
     val slider = remember { SliderState(progress) }
+    val interaction = remember { MutableInteractionSource() }
     // The slider follows playback unless the user holds it.
     SideEffect { if (scrub == null) slider.value = progress }
     Row(
@@ -325,6 +329,12 @@ internal fun VideoControls(video: ViewerVideo, content: Color, modifier: Modifie
             color = content,
             modifier = Modifier.widthIn(min = 40.dp),
         )
+        val colors = SliderDefaults.colors(
+            thumbColor = content,
+            activeTrackColor = content,
+            inactiveTrackColor = content.copy(alpha = 0.3f),
+        )
+        // A slim scrubber: a thin track and a small round thumb, so it sits lightly over the video.
         Slider(
             state = slider,
             onValueChange = {
@@ -333,11 +343,18 @@ internal fun VideoControls(video: ViewerVideo, content: Color, modifier: Modifie
                 video.seekTo((it * duration).toLong())
             },
             onValueChangeFinished = { scrub = null },
-            colors = SliderDefaults.colors(
-                thumbColor = content,
-                activeTrackColor = content,
-                inactiveTrackColor = content.copy(alpha = 0.3f),
-            ),
+            colors = colors,
+            interactionSource = interaction,
+            thumb = { SliderDefaults.Thumb(interactionSource = interaction, colors = colors, thumbSize = DpSize(16.dp, 16.dp)) },
+            track = {
+                SliderDefaults.Track(
+                    sliderState = it,
+                    modifier = Modifier.height(4.dp),
+                    colors = colors,
+                    drawStopIndicator = null,
+                    thumbTrackGapSize = 0.dp,
+                )
+            },
             modifier = Modifier
                 .weight(1f)
                 .semantics { contentDescription = "Seek" },

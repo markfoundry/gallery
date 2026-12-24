@@ -191,11 +191,6 @@ private fun ViewerContent(
     LaunchedEffect(pager.currentPage) { if (pager.currentPage != pager.settledPage) video.pause() }
     LifecycleResumeEffect(video) { onPauseOrDispose { video.pause() } }
 
-    // Favourite: show the tap at once; the reload brings the real value.
-    var favoriteOverride by remember { mutableStateOf<Pair<Long, Boolean>?>(null) }
-    LaunchedEffect(liveById) { favoriteOverride = null }
-    val favorite = favoriteOverride?.takeIf { it.first == current.id }?.second ?: current.favorite
-
     // Trash / restore / delete forever finish when the item leaves its list (after any system dialog).
     var pending by remember { mutableStateOf<Pending?>(null) }
     var undone by remember { mutableStateOf<Pending?>(null) }
@@ -377,11 +372,11 @@ private fun ViewerContent(
                     } else {
                         ViewerActionBar(
                             colors = colors,
-                            favorite = favorite,
+                            // From the live library, so a cancelled system dialog never leaves a wrong heart.
+                            favorite = current.favorite,
                             onShare = { actions.share(listOf(current), settings.stripLocationOnShare) },
                             onFavorite = {
-                                val target = !favorite
-                                favoriteOverride = current.id to target
+                                val target = !current.favorite
                                 buzz(if (target) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
                                 actions.setFavorite(listOf(current), target)
                             },

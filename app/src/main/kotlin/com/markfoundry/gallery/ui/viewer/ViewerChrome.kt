@@ -282,8 +282,10 @@ internal fun Filmstrip(
     val currentIndex by rememberUpdatedState(current)
     val density = LocalDensity.current
 
+    val currentId = items.getOrNull(current)?.id
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val side = (maxWidth - ITEM_W) / 2
+        // The shown thumbnail is the wide one: centre that width.
+        val side = (maxWidth - ITEM_H) / 2
         // The user moves the strip: the photo in the middle becomes the shown one.
         LaunchedEffect(dragged) { if (dragged) scrubbing = true }
         LaunchedEffect(state) {
@@ -297,8 +299,8 @@ internal fun Filmstrip(
                 info.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2 - mid) }?.index
             }.distinctUntilChanged().collect { i -> if (i != null && i != currentIndex) select(i) }
         }
-        // The pager moved (swipe, delete): bring the current thumbnail to the middle.
-        LaunchedEffect(current, scrubbing) {
+        // The pager moved, or the list changed around the same index (delete, undo): bring the current one to the middle.
+        LaunchedEffect(currentId, current, scrubbing) {
             if (!scrubbing && current >= 0) state.animateScrollToItem(current)
         }
         LazyRow(
