@@ -243,6 +243,27 @@ class RotateEngineHeifTest {
     }
 
     @Test
+    fun aHeicWithAThumbnailAndNoExifOrientationIsReencodedBecauseItsGridThumbnailWouldNotTurn() {
+        // A thumbnail, no irot yet and no Exif item; 60 x 40 so the fake decoder's probe is the fake encoder's own.
+        val b = HeifBuilder().apply {
+            val hvc = hvcC()
+            val ispe = ispe(60, 40)
+            val ispeT = ispe(15, 10)
+            item(1, "hvc1", ByteArray(500) { (it * 7).toByte() }, listOf(hvc, ispe))
+            item(2, "hvc1", ByteArray(120) { (it * 3).toByte() }, listOf(hvc, ispeT))
+            ref("thmb", 2, 1)
+        }
+        val (p, original) = fresh(b)
+        p.encoderSize = nearSource(p)
+        val out = run(p)
+        assertEquals(out.message, WriteResult.COPIED, out.result)
+        assertEquals("Saved a rotated copy as HEIC", out.message)
+        assertTrue("the original is not touched", p.original.readBytes().contentEquals(original))
+        assertEquals(0, p.writes.size)
+        assertEquals(0, p.reencodedJpeg)
+    }
+
+    @Test
     fun aHeicCopyThatCannotStayNearTheSizeIsNeverSavedAsJpegWithoutAsking() {
         val junk = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
         val p = phone(junk)

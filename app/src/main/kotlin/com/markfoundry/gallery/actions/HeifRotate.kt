@@ -15,9 +15,11 @@ import java.io.OutputStream
  * - [Plan.Refused]: anything not fully understood (mirror, grid of unknown shape, data in another file, sequences,
  *   damaged or cut boxes). The file is left alone and the caller falls to the next rule.
  *
- * If the file has an Exif item whose Orientation says it is turned (3, 6 or 8), the value is set to match the new
- * rotation (the way phones write them), so a reader that looks only at Exif and one that looks only at `irot` agree.
- * Android's decoder follows `irot` and ignores that Exif value (checked on the emulator, docs/ROTATE.md).
+ * If the file has an Exif item with an Orientation (1, 3, 6 or 8), the value is set to match the new rotation (the way
+ * phones write them), so a reader that looks only at Exif and one that looks only at `irot` agree. This matters: Android's
+ * full-size decoder follows `irot` and ignores the Exif value, but the system thumbnail of a file that carries an embedded
+ * thumbnail (`thmb`) follows the Exif value and ignores `irot` (both measured on the emulator, docs/ROTATE.md). So a file
+ * with a thumbnail and no Exif Orientation to set is refused: its grid thumbnail would not turn.
  */
 object HeifRotate {
     /** [bytes] written over [old] at [offset] of the original file. */
@@ -138,7 +140,8 @@ object HeifRotate {
             old[id] = angleOf(h, id)
         }
         val next = old.mapValues { (it.value + steps) and 3 }
-        val exif = exifPatch(h, src, next.getValue(h.primary))
+        val hasThumbnail = h.refs.any { it.type == "thmb" && h.primary in it.to }
+        val exif = exifPatch(h, src, next.getValue(h.primary), hasThumbnail)
         val expect = Expect(next, exif?.second, exif?.third)
         val exifPatch = exif?.first
 
@@ -162,22 +165,27 @@ object HeifRotate {
         return buildCopy(h, src, family, next, irotIndex, exifPatch, expect)
     }
 
-    /** The Exif Orientation change (patch, new value, item) for a primary that ends up turned [primaryAngle], or null. */
-    private fun exifPatch(h: HeifLayout, src: ByteSource, primaryAngle: Int): Triple<Patch, Int, Long>? {
+    /**
+     * The Exif Orientation change (patch, new value, item) for a primary that ends up turned [primaryAngle], or null when
+     * there is nothing to change. With a [thumbnail] the system's thumbnail follows the Exif value alone, so a missing
+     * Orientation (no Exif item, or none the reader can set) refuses the file.
+     */
+    private fun exifPatch(h: HeifLayout, src: ByteSource, primaryAngle: Int, thumbnail: Boolean): Triple<Patch, Int, Long>? {
         val exifItems = h.items.values.filter { it.type == "Exif" }
         if (exifItems.size > 1) unsupported("${exifItems.size} Exif items")
-        val item = exifItems.firstOrNull() ?: return null
-        val ranges = h.dataRanges(item.id) ?: return null
+        val noOrientation = "it has a thumbnail and no Exif Orientation to set, so its thumbnail would not turn"
+        val item = exifItems.firstOrNull() ?: return if (thumbnail) unsupported(noOrientation) else null
+        val ranges = h.dataRanges(item.id) ?: return if (thumbnail) unsupported(noOrientation) else null
         if (ranges.size != 1) unsupported("Exif item in ${ranges.size} pieces")
         val r = ranges[0]
         val head = src.read(r.start, 4)
-        if (head.size < 4) return null
+        if (head.size < 4) return if (thumbnail) unsupported(noOrientation) else null
         val tiff = r.start + 4 + Isobmff.u32(head, 0)
-        if (tiff + 8 > r.end) return null
-        val found = JpegOrientation.inTiff(src, tiff, r.end) ?: return null
-        val value = found.value
-        if (value == 1 || value !in 1..8) return null
-        if (value !in intArrayOf(3, 6, 8)) unsupported("Exif Orientation $value is a mirror")
+        if (tiff + 8 > r.end) return if (thumbnail) unsupported(noOrientation) else null
+        val found = JpegOrientation.inTiff(src, tiff, r.end)
+        val value = found?.value
+        if (found == null || value == null || value !in 1..8) return if (thumbnail) unsupported(noOrientation) else null
+        if (value !in intArrayOf(1, 3, 6, 8)) unsupported("Exif Orientation $value is a mirror")
         val to = EXIF_FOR_ANGLE[primaryAngle]
         if (to == value) return null
         return Triple(Patch(found.offset, JpegOrientation.encode(value, found.little), JpegOrientation.encode(to, found.little)), to, item.id)

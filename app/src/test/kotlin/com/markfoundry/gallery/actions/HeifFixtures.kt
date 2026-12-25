@@ -68,9 +68,14 @@ class HeifBuilder {
         refs += Ref(type, from, to.toList())
     }
 
-    /** An Exif item's payload: the 4-byte header offset, "Exif\0\0", a TIFF block with [orientation]. */
-    fun exifItem(id: Int, orientation: Int, little: Boolean = false, inIdat: Boolean = false) {
-        val tiff = MetadataFixtures.tiff(little = little, orientation = orientation, gps = false)
+    /** An Exif item's payload: the 4-byte header offset, "Exif\0\0", a TIFF block with [orientation] (null: no Orientation tag at all). */
+    fun exifItem(id: Int, orientation: Int?, little: Boolean = false, inIdat: Boolean = false) {
+        val tiff = MetadataFixtures.tiff(little = little, orientation = orientation ?: 1, gps = false)
+        if (orientation == null) {
+            // The Orientation entry is the second of IFD0 (tag id at byte 22): it becomes the Software tag, so none is left.
+            tiff[22] = if (little) 0x31 else 0x01
+            tiff[23] = if (little) 0x01 else 0x31
+        }
         val data = MetadataFixtures.Out().u32(6).ascii("Exif\u0000\u0000").bytes(tiff).toByteArray()
         item(id, "Exif", data, inIdat = inIdat)
         ref("cdsc", id, primary)
@@ -209,16 +214,21 @@ class HeifBuilder {
     }
 
     companion object {
-        /** A typical phone file: the primary [id] 1 turned [angle] with its thumbnail 2 turned the same (a shared irot), and an Exif item. */
-        fun phone(angle: Int = 3, exifOrientation: Int? = 6, share: Boolean = true): HeifBuilder = HeifBuilder().apply {
+        /**
+         * A typical phone file: the primary [id] 1 turned [angle] with its thumbnail 2 turned the same (a shared irot; none
+         * when [thumbnail] is false), and an Exif item (none when [exifOrientation] is null).
+         */
+        fun phone(angle: Int = 3, exifOrientation: Int? = 6, share: Boolean = true, thumbnail: Boolean = true): HeifBuilder = HeifBuilder().apply {
             val ispe = ispe(4000, 3000)
             val hvc = hvcC()
             val irot = irot(angle)
             val ispeT = ispe(320, 240)
             val irotT = if (share) irot else irot(angle)
             item(1, "hvc1", ByteArray(500) { (it * 7).toByte() }, listOf(hvc, ispe, irot))
-            item(2, "hvc1", ByteArray(120) { (it * 3).toByte() }, listOf(hvc, ispeT, irotT))
-            ref("thmb", 2, 1)
+            if (thumbnail) {
+                item(2, "hvc1", ByteArray(120) { (it * 3).toByte() }, listOf(hvc, ispeT, irotT))
+                ref("thmb", 2, 1)
+            }
             if (exifOrientation != null) exifItem(3, exifOrientation)
         }
     }

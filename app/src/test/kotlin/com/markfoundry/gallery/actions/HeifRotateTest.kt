@@ -67,7 +67,7 @@ class HeifRotateTest {
 
     @Test
     fun turningRightTwiceAndLeftTwiceMakeAHalfTurnBothWays() {
-        val built = HeifBuilder.phone(angle = 0, exifOrientation = null).build().bytes
+        val built = HeifBuilder.phone(angle = 0, exifOrientation = 1).build().bytes
         val right = rotated(rotated(built, 90), 90)
         val left = rotated(rotated(built, -90), -90)
         assertEquals(2, angle(right, 1))
@@ -91,15 +91,43 @@ class HeifRotateTest {
     }
 
     @Test
-    fun anExifOrientationOfOneIsLeftAloneAndAMirroredOneIsNotTouched() {
+    fun anExifOrientationOfOneFollowsTheTurnToo() {
+        // A file turned only in irot (Exif 1) must not keep Exif 1: the system thumbnail follows Exif alone.
         val normal = HeifBuilder.phone(angle = 3, exifOrientation = 1).build().bytes
         val p = ok(normal, 90) as HeifRotate.Plan.InPlace
-        assertEquals(1, p.patches.size)
-        assertEquals(1, exifOrientation(rotated(normal, 90)))
+        assertEquals("the shared irot and the Exif orientation", 2, p.patches.size)
+        assertEquals(3, exifOrientation(rotated(normal, 90)))
+        val upright = HeifBuilder.phone(angle = 0, exifOrientation = 1).build().bytes
+        assertEquals(6, exifOrientation(rotated(upright, 90)))
+        assertEquals(8, exifOrientation(rotated(upright, -90)))
+    }
+
+    @Test
+    fun aMirroredExifOrientationIsRefused() {
         val mirrored = HeifBuilder.phone(angle = 3, exifOrientation = 5).build().bytes
         assertTrue(refusal(mirrored).contains("mirror"))
-        val none = HeifBuilder.phone(angle = 3, exifOrientation = null).build().bytes
-        assertEquals(1, (ok(none, 90) as HeifRotate.Plan.InPlace).patches.size)
+    }
+
+    @Test
+    fun aFileWithAThumbnailNeedsAnExifOrientationToSetBecauseTheSystemThumbnailFollowsIt() {
+        // No Exif item at all, and an Exif item without an Orientation tag: the grid thumbnail would not turn.
+        assertTrue(refusal(HeifBuilder.phone(angle = 3, exifOrientation = null).build().bytes).contains("thumbnail"))
+        val noTag = HeifBuilder.phone(angle = 3, exifOrientation = null).apply { exifItem(3, null) }.build().bytes
+        assertTrue(refusal(noTag).contains("thumbnail"))
+        // Without a thumbnail the system follows irot: nothing is needed.
+        val none = HeifBuilder.phone(angle = 3, exifOrientation = null, thumbnail = false).build().bytes
+        val p = ok(none, 90) as HeifRotate.Plan.InPlace
+        assertEquals(1, p.patches.size)
+        assertEquals(2, angle(rotated(none, 90), 1))
+    }
+
+    @Test
+    fun anExifOrientationAlreadyRightIsLeftAlone() {
+        // irot 0 with Exif 1 turned a whole way round again is the same picture.
+        val b = HeifBuilder.phone(angle = 3, exifOrientation = 6).build().bytes
+        val out = rotated(rotated(rotated(rotated(b, 90), 90), 90), 90)
+        assertEquals(6, exifOrientation(out))
+        assertTrue(out.contentEquals(b))
     }
 
     @Test
@@ -131,7 +159,7 @@ class HeifRotateTest {
 
     @Test
     fun anExistingIrotOfTheRightAngleIsReusedInsteadOfAddingOne() {
-        val b = HeifBuilder.phone(angle = 3, exifOrientation = null)
+        val b = HeifBuilder.phone(angle = 3, exifOrientation = 6)
         val other = b.irot(2)
         b.item(4, "hvc1", ByteArray(90), listOf(1, 2, 3))
         b.item(5, "hvc1", ByteArray(50), listOf(1, other))
@@ -158,8 +186,8 @@ class HeifRotateTest {
         val out = rotated(built.bytes, 90)
         assertEquals(3, angle(out, 1))
         assertEquals(3, angle(out, 2))
-        assertEquals(1, exifOrientation(out))
-        assertDataIntact(b, out)
+        assertEquals("Exif 1 follows the turn: a quarter turn right is 6", 6, exifOrientation(out))
+        assertDataIntact(b, out, except = setOf(3))
         assertEquals(built.bytes.size + 9 + 2, out.size)
     }
 
@@ -275,6 +303,7 @@ class HeifRotateTest {
             ref("thmb", 2, 1)
             ref("auxl", 3, 1)
             ref("thmb", 4, 3)
+            exifItem(5, 1)
         }
         val out = rotated(b.build().bytes, 90)
         for (id in 1L..4L) assertEquals(0, angle(out, id))
@@ -363,7 +392,7 @@ class HeifRotateTest {
         assertTrue(refusal(built, 0).contains("not a quarter turn"))
         assertTrue(refusal(built, 360).contains("not a quarter turn"))
         assertTrue(refusal(built, 45).contains("not a quarter turn"))
-        assertEquals(1, angle(rotated(HeifBuilder.phone(angle = 0, exifOrientation = null).build().bytes, 270), 1))
+        assertEquals(1, angle(rotated(HeifBuilder.phone(angle = 0, exifOrientation = 1).build().bytes, 270), 1))
     }
 
     @Test
