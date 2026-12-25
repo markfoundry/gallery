@@ -201,7 +201,7 @@ class RotateEngineHeifTest {
         val (p, before) = fresh(canRead = false)
         val out = run(p)
         assertEquals(WriteResult.COPIED, out.result)
-        assertEquals("Saved a rotated copy as HEIC", out.message)
+        assertEquals("Saved a rotated copy as HEIC. Location could not be copied: the app is not allowed to read it.", out.message)
         assertTrue(p.original.readBytes().contentEquals(before))
         assertEquals(listOf("IMG_1_rotated.heic" to "image/heic"), p.saved)
         assertEquals(2, angle(p.savedFiles.single()))
@@ -230,10 +230,9 @@ class RotateEngineHeifTest {
         assertEquals(WriteResult.COPIED, out.result)
         assertEquals(listOf("IMG_1_rotated.heif" to "image/heif"), p.saved)
         // The re-encode of a file the reader does not understand does too.
-        val junk = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
-        val q = phone(junk)
+        val q = phone(junkHeic)
         q.encoderSize = nearSource(q)
-        val again = runBlocking { RotateEngine(q).rotateOutcome(heif, 90) }
+        val again = runBlocking { RotateEngine(q).rotateAsHeicCopy(heif, 90) }
         assertEquals(WriteResult.COPIED, again.result)
         assertEquals(listOf("IMG_1_rotated.heif" to "image/heif"), q.saved)
     }
@@ -366,19 +365,78 @@ class RotateEngineHeifTest {
         assertTrue(p.original.readBytes().contentEquals(before))
     }
 
+    private val junkHeic = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
+
+    private fun runAsHeicCopy(p: HeicPhone, degrees: Int = 90) = runBlocking { RotateEngine(p).rotateAsHeicCopy(heic, degrees) }
+
     @Test
-    fun aHeicTheReaderDoesNotUnderstandIsReencodedAsHeicNearItsOldSize() {
+    fun aHeicTheReaderDoesNotUnderstandIsOfferedAHeicCopyAndNothingIsMadeUntilYes() {
         // Valid ftyp, then rubbish where meta should be.
-        val junk = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
-        val p = phone(junk)
+        val p = phone(junkHeic)
         p.encoderSize = nearSource(p)
         val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        val offer = out.offer!!
+        assertEquals(RotateText.OfferKind.HEIC_COPY, offer.kind)
+        assertEquals("Save as HEIC copy", offer.confirm)
+        assertTrue(offer.body.contains("gain map"))
+        assertEquals("no encode ran before the yes", 0, p.encoderCalls.size)
+        assertTrue(p.saved.isEmpty())
+        assertEquals(0, p.reencodedJpeg)
+        assertTrue(p.original.readBytes().contentEquals(junkHeic))
+    }
+
+    @Test
+    fun aYesToTheHeicOfferEncodesAHeicCopyNearItsOldSize() {
+        val p = phone(junkHeic)
+        p.encoderSize = nearSource(p)
+        val out = runAsHeicCopy(p)
         assertEquals(WriteResult.COPIED, out.result)
         assertEquals("Saved a rotated copy as HEIC", out.message)
         assertEquals(listOf("IMG_1_rotated.heic" to "image/heic"), p.saved)
         assertTrue(RotateRules.withinCap(p.savedFiles.single().size.toLong(), p.original.length()))
         assertTrue(p.encoderCalls.size in 1..6)
         assertEquals(0, p.reencodedJpeg)
+    }
+
+    @Test
+    fun everyKindOfRefusalIsOfferedNeverCopiedOnItsOwn() {
+        val grouped = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply {
+            extraMetaChildren += Isobmff.box("grpl", Isobmff.box("altr", ByteArray(4), Isobmff.be32(1), Isobmff.be32(1), Isobmff.be32(2)))
+        }.build().bytes
+        val mirrored = HeifBuilder().apply {
+            item(1, "hvc1", ByteArray(500) { (it * 7).toByte() }, listOf(hvcC(), ispe(4000, 3000), imir()))
+        }.build().bytes
+        val oddlyTurned = HeifBuilder().apply {
+            val i = ispe(64, 48)
+            item(1, "hvc1", ByteArray(200), listOf(i, irot(3)))
+            item(2, "hvc1", ByteArray(80), listOf(i, irot(1)))
+            ref("auxl", 2, 1)
+        }.build().bytes
+        for ((name, bytes) in listOf("group" to grouped, "mirror" to mirrored, "angles differ" to oddlyTurned, "unreadable" to junkHeic)) {
+            val p = phone(bytes)
+            p.encoderSize = nearSource(p)
+            val out = run(p)
+            assertEquals(name, WriteResult.FAILED, out.result)
+            assertEquals(name, RotateText.OfferKind.HEIC_COPY, out.offer?.kind)
+            assertTrue(name, p.saved.isEmpty() && p.encoderCalls.isEmpty() && p.writes.isEmpty())
+            assertTrue(name, p.original.readBytes().contentEquals(bytes))
+        }
+    }
+
+    @Test
+    fun aHeicOfferWithoutLocationAccessSaysLocationWillNotCarry() {
+        val p = phone(junkHeic, canReadLocation = false)
+        assertTrue(run(p).offer!!.body.contains("location"))
+    }
+
+    @Test
+    fun aHeicCopyWithoutLocationAccessSaysLocationWasNotCopied() {
+        val p = phone(junkHeic, canReadLocation = false)
+        p.encoderSize = nearSource(p)
+        val out = runAsHeicCopy(p)
+        assertEquals(WriteResult.COPIED, out.result)
+        assertTrue(out.message, out.message.endsWith("Location could not be copied: the app is not allowed to read it."))
     }
 
     @Test
@@ -418,10 +476,9 @@ class RotateEngineHeifTest {
 
     @Test
     fun aHeicCopyThatCannotStayNearTheSizeIsNeverSavedAsJpegWithoutAsking() {
-        val junk = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
-        val p = phone(junk)
+        val p = phone(junkHeic)
         p.encoderSize = { p.original.length() * 3 }   // far over 1.3 x the source at every quality
-        val out = run(p)
+        val out = runAsHeicCopy(p)
         assertEquals(WriteResult.FAILED, out.result)
         assertNotNull(out.offer)
         assertEquals("Save as JPEG copy", out.offer!!.confirm)
@@ -432,9 +489,8 @@ class RotateEngineHeifTest {
 
     @Test
     fun withoutAnyHeicEncoderTheOfferIsTheOnlyWayOn() {
-        val junk = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
-        val p = phone(junk)
-        val out = run(p)
+        val p = phone(junkHeic)
+        val out = runAsHeicCopy(p)
         assertEquals(WriteResult.FAILED, out.result)
         assertNotNull(out.offer)
         assertEquals(0, p.reencodedJpeg)
@@ -442,11 +498,10 @@ class RotateEngineHeifTest {
 
     @Test
     fun aReencodeThatTheDecoderShowsTheWrongWayIsNotSaved() {
-        val junk = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
-        val p = phone(junk)
+        val p = phone(junkHeic)
         p.encoderSize = nearSource(p)
         p.lieAboutEncoderProbe = true
-        val out = run(p)
+        val out = runAsHeicCopy(p)
         assertEquals(WriteResult.FAILED, out.result)
         assertTrue(p.saved.isEmpty())
         assertNotNull(out.offer)

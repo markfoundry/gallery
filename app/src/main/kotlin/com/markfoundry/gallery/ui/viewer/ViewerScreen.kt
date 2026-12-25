@@ -113,6 +113,7 @@ import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.MediaFolders
 import com.markfoundry.gallery.actions.RotateOutcome
+import com.markfoundry.gallery.actions.RotateText
 import com.markfoundry.gallery.actions.WriteResult
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
@@ -459,17 +460,19 @@ private fun ViewerContent(
         report(out.result, out.message, "rotate")
     }
 
-    fun rotate(item: MediaItem, degrees: Int) {
-        scope.launch {
-            val out = actions.rotateOutcome(item, degrees)
-            val offer = out.offer
-            if (offer != null) {
-                haptics.perform(HapticFeedbackType.Reject)
-                rotateAsk = RotateAsk(item, degrees, offer)
-            } else {
-                reportRotate(out, item)
-            }
+    // An offer (a JPEG copy, or a re-encoded HEIC copy) is asked first; anything else is told in the snackbar.
+    suspend fun settleRotate(out: RotateOutcome, item: MediaItem, degrees: Int) {
+        val offer = out.offer
+        if (offer != null) {
+            haptics.perform(HapticFeedbackType.Reject)
+            rotateAsk = RotateAsk(item, degrees, offer)
+        } else {
+            reportRotate(out, item)
         }
+    }
+
+    fun rotate(item: MediaItem, degrees: Int) {
+        scope.launch { settleRotate(actions.rotateOutcome(item, degrees), item, degrees) }
     }
 
     // Back undoes the most recent thing first (4.4): the sheet, then the zoom. Closing is left to the navigation host,
@@ -861,7 +864,13 @@ private fun ViewerContent(
             ask,
             onConfirm = {
                 rotateAsk = null
-                scope.launch { reportRotate(actions.rotateAsJpegCopy(ask.item, ask.degrees), ask.item) }
+                scope.launch {
+                    val out = when (ask.offer.kind) {
+                        RotateText.OfferKind.JPEG_COPY -> actions.rotateAsJpegCopy(ask.item, ask.degrees)
+                        RotateText.OfferKind.HEIC_COPY -> actions.rotateAsHeicCopy(ask.item, ask.degrees)
+                    }
+                    settleRotate(out, ask.item, ask.degrees)
+                }
             },
             onDismiss = { rotateAsk = null },
         )

@@ -121,10 +121,17 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
         }
     }
 
-    /** The JPEG copy the user asked for after [RotateOutcome.offer]. */
+    /** The JPEG copy the user asked for after a [RotateText.OfferKind.JPEG_COPY] offer. */
     suspend fun rotateAsJpegCopy(item: MediaItem, degrees: Int): RotateOutcome = guarded {
-        if (port.reencodedCopy(item, degrees)) RotateOutcome(WriteResult.COPIED, RotateText.copySaved("JPEG")) else failed()
+        if (port.reencodedCopy(item, degrees)) RotateOutcome(WriteResult.COPIED, copySaved("JPEG")) else failed()
     }
+
+    /** The re-encoded HEIC copy the user asked for after a [RotateText.OfferKind.HEIC_COPY] offer. */
+    suspend fun rotateAsHeicCopy(item: MediaItem, degrees: Int): RotateOutcome = guarded {
+        reencode(item, degrees, RotateStrategy.Heif, ReencodeFormat.HEIC)
+    }
+
+    private fun copySaved(format: String) = RotateText.copySaved(format, port.canReadLocation)
 
     private fun failed() = RotateOutcome(WriteResult.FAILED, RotateText.failed())
 
@@ -136,7 +143,7 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
         val result = rotateJpeg(item, degrees)
         return when (result) {
             WriteResult.DONE -> RotateOutcome(result, RotateText.rotatedInPlace("JPEG"))
-            WriteResult.COPIED -> RotateOutcome(result, RotateText.copySaved("JPEG"))
+            WriteResult.COPIED -> RotateOutcome(result, copySaved("JPEG"))
             WriteResult.CANCELLED -> RotateOutcome(result, "")
             WriteResult.FAILED -> failed()
         }
@@ -197,7 +204,9 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
             val plan = FileSource(temp).use { HeifRotate.plan(it, degrees) }
             if (plan is HeifRotate.Plan.Refused) {
                 if (plan.reason == HeifLayout.SEQUENCE) return RotateOutcome(WriteResult.FAILED, "HEIC image sequences can't be rotated here: only the first frame would be kept.")
-                return reencode(item, degrees, RotateStrategy.Heif, ReencodeFormat.HEIC)
+                // Never a weaker copy on its own: the user is told what the encode loses and says yes first.
+                log("heif", HeifUnsupported(plan.reason))
+                return RotateOutcome(WriteResult.FAILED, "Photos can't turn this HEIC by its rotation flag.", RotateText.heicOffer(port.canReadLocation))
             }
             plan as HeifRotate.Plan.Ok
             // What the phone shows of the original: if it shows nothing, a turned file cannot be checked either.
@@ -287,7 +296,7 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
             if (!checked(snapshot, out, plan, expected, TOLERANCE_LOSSLESS)) return failed()
             val (extension, mime) = RotateRules.heifCopyKind(item.name, item.mime)
             return if (port.saveCopyAs(item, out, mime, extension)) {
-                RotateOutcome(WriteResult.COPIED, RotateText.copySaved("HEIC"))
+                RotateOutcome(WriteResult.COPIED, copySaved("HEIC"))
             } else {
                 failed()
             }
@@ -347,7 +356,7 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
                 if (port.decodeProbe(found)?.agrees(expected, tolerance) != true) return offer(name, "The rotated $name copy did not come out right.")
                 val (extension, mime) = if (format == ReencodeFormat.HEIC) RotateRules.heifCopyKind(item.name, item.mime) else format.extension to format.mime
                 val saved = port.saveCopyAs(item, found, mime, extension)
-                return if (saved) RotateOutcome(WriteResult.COPIED, RotateText.copySaved(name)) else failed()
+                return if (saved) RotateOutcome(WriteResult.COPIED, copySaved(name)) else failed()
             } finally {
                 found.delete()
             }

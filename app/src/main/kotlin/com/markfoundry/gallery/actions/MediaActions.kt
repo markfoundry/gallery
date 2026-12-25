@@ -148,6 +148,10 @@ class MediaActions internal constructor(
     suspend fun rotateAsJpegCopy(item: MediaItem, degrees: Int): RotateOutcome =
         ROTATE_FLIGHT.runOrSkip { withContext(Dispatchers.IO) { rotateEngine().rotateAsJpegCopy(item, degrees) } } ?: RotateOutcome(WriteResult.CANCELLED, "")
 
+    /** The re-encoded HEIC copy of a rotate, after the user said yes to a [RotateText.OfferKind.HEIC_COPY] offer. */
+    suspend fun rotateAsHeicCopy(item: MediaItem, degrees: Int): RotateOutcome =
+        ROTATE_FLIGHT.runOrSkip { withContext(Dispatchers.IO) { rotateEngine().rotateAsHeicCopy(item, degrees) } } ?: RotateOutcome(WriteResult.CANCELLED, "")
+
     private fun rotateEngine() = RotateEngine(Rotating()) { where, e -> Log.w(TAG, "rotate: $where: ${e.javaClass.simpleName}: ${e.message}") }
 
     /**

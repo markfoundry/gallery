@@ -222,7 +222,9 @@ class RotateEngineTest {
     fun withoutLocationPermissionTheRotateIsACopySoTheOriginalKeepsItsGps() {
         val before = MetadataFixtures.jpeg(exif = MetadataFixtures.tiff(little = false, orientation = 1))
         val phone = FakePhone(before, canReadLocation = false)
-        assertEquals(WriteResult.COPIED, rotate(phone))
+        val out = runBlocking { RotateEngine(phone).rotateOutcome(jpeg, 90) }
+        assertEquals(WriteResult.COPIED, out.result)
+        assertEquals("Saved a rotated copy. Location could not be copied: the app is not allowed to read it.", out.message)
         assertTrue(phone.original.readBytes().contentEquals(before))
         assertEquals(6, JpegOrientation.find(ArraySource(phone.copies.single()))?.value)
     }

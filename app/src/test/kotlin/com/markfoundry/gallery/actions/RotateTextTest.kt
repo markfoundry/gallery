@@ -37,6 +37,30 @@ class RotateTextTest {
     }
 
     @Test
+    fun theHeicOfferNamesWhatTheCopyLosesAndAsksFirst() {
+        val o = RotateText.heicOffer(canReadLocation = true)
+        assertEquals(RotateText.OfferKind.HEIC_COPY, o.kind)
+        assertEquals("Save as HEIC copy", o.confirm)
+        assertEquals("Cancel", o.dismiss)
+        for (lost in listOf("gain map", "thumbnail", "8-bit", "new photo", "favourites", "original stays")) {
+            assertTrue("the offer must say: $lost\n${o.body}", o.body.contains(lost))
+        }
+        assertFalse(o.body.contains("  "))
+        assertFalse(o.body.contains("location"))
+        assertTrue(RotateText.heicOffer(canReadLocation = false).body.contains("location"))
+        assertEquals(RotateText.OfferKind.JPEG_COPY, RotateText.offer("HEIC", "x").kind)
+    }
+
+    @Test
+    fun aCopyMadeWithoutLocationAccessSaysTheLocationWasNotCopied() {
+        assertEquals(
+            "Saved a rotated copy as PNG. Location could not be copied: the app is not allowed to read it.",
+            RotateText.copySaved("PNG", locationReadable = false),
+        )
+        assertEquals("Saved a rotated copy as PNG", RotateText.copySaved("PNG", locationReadable = true))
+    }
+
+    @Test
     fun theFailureLineIsTheOldOne() {
         assertEquals("Could not rotate. The file could not be changed.", RotateText.failed())
     }
