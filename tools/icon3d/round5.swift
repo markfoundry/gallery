@@ -1,0 +1,592 @@
+// Round 5 icon renderer: flat, soft-gradient marks drawn from exact geometry. CoreGraphics only.
+//
+//   swiftc -O tools/icon3d/round5.swift -o tmp/r5/round5 && tmp/r5/round5 <outDir>
+//   (or: tools/icon3d/round5.sh, which also builds docs/brand/round5/)
+//
+// For each of the six finalists it writes into <outDir>:
+//   <key>-bg.png     432 x 432 full-bleed adaptive background
+//   <key>-fg.png     432 x 432 transparent adaptive foreground
+//   <key>-tile.png   1024 x 1024, the centre two thirds of the layers (what a launcher shows before its mask)
+//   <key>-512.png    the store image, RGBA with alpha 255
+//   <key>-mono.png   the themed layer, 432 x 432, black on transparent
+//   <key>-mono.xml   the same themed layer as an Android vector (exact paths, not traced)
+//   <key>-masks.png  mask sheet: 7 masks on 3 wallpapers, themed tints, 192 / 96 / 48 / 24 px
+// and ideas.png (all ten ideas as tiles) and pick-sheet.png.
+//
+// Design space: the 108 x 108 dp adaptive canvas, origin top left, y down. The launcher shows the
+// centre 72 dp; solid glyph pixels stay inside radius 33 dp unless the shape is a full-bleed ground.
+
+import AppKit
+
+// MARK: - Helpers
+
+let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+typealias P = CGPoint
+typealias Stop = (CGFloat, UInt32, CGFloat)   // location, colour, alpha
+let mid = P(x: 54, y: 54)
+
+func makeCtx(_ w: Int, _ h: Int) -> CGContext {
+    let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: sRGB,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    c.interpolationQuality = .high
+    return c
+}
+
+func rgb(_ hex: UInt32, _ a: CGFloat = 1) -> CGColor {
+    CGColor(srgbRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: a)
+}
+
+func gradient(_ stops: [Stop]) -> CGGradient {
+    CGGradient(colorsSpace: sRGB, colors: stops.map { rgb($0.1, $0.2) } as CFArray, locations: stops.map { $0.0 })!
+}
+
+func savePNG(_ img: CGImage, _ path: String) {
+    try! NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+}
+
+func resized(_ img: CGImage, _ w: Int) -> CGImage {
+    var cur = img
+    while cur.width > w * 2 {
+        let c = makeCtx(cur.width / 2, cur.height / 2)
+        c.draw(cur, in: CGRect(x: 0, y: 0, width: cur.width / 2, height: cur.height / 2)); cur = c.makeImage()!
+    }
+    let c = makeCtx(w, w)
+    c.draw(cur, in: CGRect(x: 0, y: 0, width: w, height: w))
+    return c.makeImage()!
+}
+
+func roundedRect(_ r: CGRect, _ radius: CGFloat) -> CGPath { CGPath(roundedRect: r, cornerWidth: radius, cornerHeight: radius, transform: nil) }
+
+/// Draws in the 108 dp design space (y down). `crop` shows only the centre 72 dp.
+func canvas(_ px: Int, crop: Bool = false, _ draw: (CGContext) -> Void) -> CGImage {
+    let c = makeCtx(px, px), s = CGFloat(px) / (crop ? 72 : 108)
+    c.translateBy(x: 0, y: CGFloat(px)); c.scaleBy(x: s, y: -s)
+    if crop { c.translateBy(x: -18, y: -18) }
+    draw(c)
+    return c.makeImage()!
+}
+
+func mix(_ a: UInt32, _ b: UInt32, _ t: CGFloat) -> UInt32 {
+    func ch(_ s: UInt32) -> UInt32 { UInt32((CGFloat((a >> s) & 255) * (1 - t) + CGFloat((b >> s) & 255) * t).rounded()) }
+    return ch(16) << 16 | ch(8) << 8 | ch(0)
+}
+
+// MARK: - Geometry (everything is built from circles and straight lines)
+
+/// Polar point: 0 degrees is up, angles grow clockwise.
+func pol(_ r: CGFloat, _ deg: CGFloat, _ c: P = mid) -> P { P(x: c.x + r * sin(deg * .pi / 180), y: c.y - r * cos(deg * .pi / 180)) }
+func dist(_ a: P, _ b: P) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
+func lerp(_ a: P, _ b: P, _ t: CGFloat) -> P { P(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t) }
+
+/// Points of the circular arc from a to b that bulges by the sagitta s to the right of the direction of travel.
+func arc(_ a: P, _ b: P, _ s: CGFloat, n: Int = 40) -> [P] {
+    let d = P(x: b.x - a.x, y: b.y - a.y), c = hypot(d.x, d.y), nrm = P(x: -d.y / c, y: d.x / c)
+    let R = (c * c / 4 + s * s) / (2 * abs(s)), k = s - (s > 0 ? R : -R)
+    let ctr = P(x: (a.x + b.x) / 2 + nrm.x * k, y: (a.y + b.y) / 2 + nrm.y * k)
+    let a0 = atan2(a.y - ctr.y, a.x - ctr.x)
+    var da = atan2(b.y - ctr.y, b.x - ctr.x) - a0
+    while da > .pi { da -= 2 * .pi }
+    while da < -.pi { da += 2 * .pi }
+    return (0...n).map { i in let t = a0 + da * CGFloat(i) / CGFloat(n); return P(x: ctr.x + R * cos(t), y: ctr.y + R * sin(t)) }
+}
+
+func circlePts(_ c: P, _ r: CGFloat, n: Int = 180) -> [P] { (0..<n).map { pol(r, CGFloat($0) * 360 / CGFloat(n), c) } }
+func circle(_ c: P, _ r: CGFloat) -> CGPath { CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil) }
+
+/// Closed path through pts; a vertex listed in `radii` is rounded with a true circular arc of that radius.
+func smooth(_ pts: [P], _ radii: [Int: CGFloat] = [:]) -> CGPath {
+    let p = CGMutablePath(), n = pts.count
+    p.move(to: lerp(pts[n - 1], pts[0], 0.5))
+    for i in 0..<n {
+        if let r = radii[i] { p.addArc(tangent1End: pts[i], tangent2End: lerp(pts[i], pts[(i + 1) % n], 0.5), radius: r) } else { p.addLine(to: pts[i]) }
+    }
+    p.closeSubpath()
+    return p
+}
+
+/// Centre and radius of the circle behind `arc(a, b, s)`.
+func arcCircle(_ a: P, _ b: P, _ s: CGFloat) -> (P, CGFloat) {
+    let d = P(x: b.x - a.x, y: b.y - a.y), c = hypot(d.x, d.y), nrm = P(x: -d.y / c, y: d.x / c)
+    let R = (c * c / 4 + s * s) / (2 * abs(s)), k = s - (s > 0 ? R : -R)
+    return (P(x: (a.x + b.x) / 2 + nrm.x * k, y: (a.y + b.y) / 2 + nrm.y * k), R)
+}
+
+/// Points on the circle (c, r) from the direction of `from` to the direction of `to`, the short way round.
+func sweep(_ c: P, _ r: CGFloat, from: P, to: P, n: Int) -> [P] {
+    let a0 = atan2(from.y - c.y, from.x - c.x)
+    var da = atan2(to.y - c.y, to.x - c.x) - a0
+    while da > .pi { da -= 2 * .pi }
+    while da < -.pi { da += 2 * .pi }
+    return (0..<n).map { i in let t = a0 + da * CGFloat(i) / CGFloat(n); return P(x: c.x + r * cos(t), y: c.y + r * sin(t)) }
+}
+
+/// A leaf from the root a to the tip b: two circular arcs (sagittas sRight and sLeft) joined by two small
+/// circular arcs of radius rho at the ends. Every piece is a true arc and every join is tangent.
+func leaf(_ a: P, _ b: P, _ sRight: CGFloat, _ sLeft: CGFloat, rho: CGFloat) -> CGPath {
+    let l = dist(a, b), a1 = lerp(a, b, rho / l), b1 = lerp(b, a, rho / l)
+    let (c1, r1) = arcCircle(a1, b1, sRight - rho), (c2, r2) = arcCircle(b1, a1, sLeft - rho)
+    func out(_ c: P, _ p: P) -> P { P(x: p.x * 2 - c.x, y: p.y * 2 - c.y) }      // a point beyond p as seen from c
+    let pts = sweep(c1, r1 + rho, from: a1, to: b1, n: 36) + sweep(b1, rho, from: out(c1, b1), to: out(c2, b1), n: 12)
+            + sweep(c2, r2 + rho, from: b1, to: a1, n: 36) + sweep(a1, rho, from: out(c2, a1), to: out(c1, a1), n: 12)
+    return smooth(pts)
+}
+
+/// The path as closed polygons (curves cut into short lines), for clipping.
+func flatten(_ path: CGPath) -> [[P]] {
+    var out: [[P]] = [], cur: [P] = [], last = P.zero
+    path.applyWithBlock { e in
+        let q = e.pointee.points
+        switch e.pointee.type {
+        case .moveToPoint: if cur.count > 2 { out.append(cur) }; cur = [q[0]]; last = q[0]
+        case .addLineToPoint: cur.append(q[0]); last = q[0]
+        case .addQuadCurveToPoint:
+            for i in 1...10 { let t = CGFloat(i) / 10; cur.append(lerp(lerp(last, q[0], t), lerp(q[0], q[1], t), t)) }; last = q[1]
+        case .addCurveToPoint:
+            for i in 1...10 {
+                let t = CGFloat(i) / 10, a = lerp(last, q[0], t), b = lerp(q[0], q[1], t), c = lerp(q[1], q[2], t)
+                cur.append(lerp(lerp(a, b, t), lerp(b, c, t), t))
+            }
+            last = q[2]
+        case .closeSubpath: if cur.count > 2 { out.append(cur) }; cur = []
+        @unknown default: break
+        }
+    }
+    if cur.count > 2 { out.append(cur) }
+    return out
+}
+
+/// Keeps the part of a polygon where `keep` is true. `along` puts the new edge on the cutting curve.
+func clip(_ pts: [P], keep: (P) -> Bool, along: ((P) -> P)? = nil) -> [P] {
+    guard let first = pts.firstIndex(where: keep) else { return [] }
+    let q = Array(pts[first...] + pts[..<first]), n = q.count
+    func cross(_ inside: P, _ outside: P) -> P {
+        var lo = inside, hi = outside
+        for _ in 0..<32 { let m = lerp(lo, hi, 0.5); if keep(m) { lo = m } else { hi = m } }
+        return lo
+    }
+    var out: [P] = [], exited = false
+    for i in 0..<n {
+        let a = q[i], b = q[(i + 1) % n], ka = keep(a), kb = keep(b)
+        if ka && kb { out.append(b) } else if ka && !kb { out.append(cross(a, b)); exited = true } else if !ka && kb {
+            let f = cross(b, a)
+            if exited, let pr = along, let e = out.last { for t in 1..<16 { out.append(pr(lerp(e, f, CGFloat(t) / 16))) } }
+            out.append(f); out.append(b); exited = false
+        }
+    }
+    return out
+}
+
+func outside(_ c: P, _ r: CGFloat) -> (P) -> Bool { { dist($0, c) >= r } }
+func onto(_ c: P, _ r: CGFloat) -> (P) -> P { { let d = dist($0, c); return P(x: c.x + ($0.x - c.x) * r / d, y: c.y + ($0.y - c.y) * r / d) } }
+
+func scaled(_ path: CGPath, _ k: CGFloat, about c: P = mid, dx: CGFloat = 0, dy: CGFloat = 0) -> CGPath {
+    var t = CGAffineTransform(translationX: c.x + dx, y: c.y + dy).scaledBy(x: k, y: k).translatedBy(x: -c.x, y: -c.y)
+    return path.copy(using: &t)!
+}
+
+// MARK: - Painting
+
+func paint(_ c: CGContext, _ path: CGPath, _ stops: [Stop], from a: P, to b: P, alpha: CGFloat = 1, blend: CGBlendMode = .normal, evenOdd: Bool = false) {
+    c.saveGState()
+    c.setAlpha(alpha); c.setBlendMode(blend)
+    c.addPath(path); c.clip(using: evenOdd ? .evenOdd : .winding)
+    c.drawLinearGradient(gradient(stops), start: a, end: b, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    c.restoreGState()
+}
+
+func flat(_ c: CGContext, _ path: CGPath, _ hex: UInt32, alpha: CGFloat = 1) { paint(c, path, [(0, hex, 1), (1, hex, 1)], from: .zero, to: P(x: 108, y: 108), alpha: alpha) }
+
+/// The tile: one hue family, light at the top left, deep at the bottom right, and a very faint top-left lift.
+func ground(_ c: CGContext, _ stops: [Stop], lift: CGFloat = 0.10) {
+    c.drawLinearGradient(gradient(stops), start: P(x: 20, y: 18), end: P(x: 88, y: 92), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    if lift > 0 {
+        c.drawRadialGradient(gradient([(0, 0xFFFFFF, lift), (1, 0xFFFFFF, 0)]), startCenter: P(x: 30, y: 24), startRadius: 0, endCenter: P(x: 30, y: 24), endRadius: 58, options: [])
+    }
+}
+
+struct Icon {
+    let key: String, name: String
+    let bg: (CGContext) -> Void
+    let fg: (CGContext) -> Void
+    let mono: [CGPath]            // each filled even-odd, in one colour
+}
+
+// MARK: - The marks
+
+/// n leaves around a centre, each running from radius r0 to r1 with the tip turned `twist` degrees clockwise.
+func leaves(_ n: Int, centre: P = mid, r0: CGFloat, r1: CGFloat, twist: CGFloat, start: CGFloat, sRight: CGFloat, sLeft: CGFloat, rho: CGFloat = 1.3) -> [(CGPath, P, P)] {
+    (0..<n).map { k in
+        let t = start + CGFloat(k) * 360 / CGFloat(n), a = pol(r0, t, centre), b = pol(r1, t + twist, centre)
+        return (leaf(a, b, sRight, sLeft, rho: rho), a, b)
+    }
+}
+
+// 1. Leaf bloom: five turning leaves, white on persimmon. Signature: the open centre and the one-way turn.
+func leafBloom() -> Icon {
+    let ls = leaves(5, r0: 5.2, r1: 25.5, twist: 26, start: -26, sRight: 8.4, sLeft: 3.4)
+    return Icon(key: "leafbloom", name: "Leaf bloom",
+        bg: { c in ground(c, [(0, 0xF58B45, 1), (0.5, 0xD9531F, 1), (1, 0xAE3610, 1)]) },
+        fg: { c in for (p, a, b) in ls { paint(c, p, [(0, 0xFFE2CC, 1), (0.55, 0xFFFFFF, 1), (1, 0xFFFFFF, 1)], from: a, to: b) } },
+        mono: ls.map { $0.0 })
+}
+
+// 2. Aperture bloom: seven overlapping blades that leave a seven-sided opening. Warm colours only, on cream.
+func apertureBlades(_ d: CGFloat, _ len: CGFloat, _ half: CGFloat, _ tilt: CGFloat) -> [(CGPath, P, P)] {
+    (0..<7).map { k in
+        let t = CGFloat(k) * 360 / 7, ctr = pol(d, t), a = pol(len, t + tilt + 180, ctr), b = pol(len, t + tilt, ctr)
+        return (leaf(a, b, half, half, rho: 2.2), a, b)
+    }
+}
+
+func apertureBloom() -> Icon {
+    let blades = apertureBlades(12.2, 13.2, 8.2, 52)
+    let hues: [UInt32] = [0xFFBD3A, 0xFF9C3A, 0xF87F38, 0xEC6230, 0xEA5552, 0xF27896, 0xFFA277]
+    return Icon(key: "aperture", name: "Aperture bloom",
+        bg: { c in ground(c, [(0, 0xFFFEFB, 1), (1, 0xF7E4D3, 1)], lift: 0) },
+        fg: { c in
+            for (i, (p, a, b)) in blades.enumerated() {
+                paint(c, p, [(0, mix(hues[i], 0xFFFFFF, 0.25), 1), (1, hues[i], 1)], from: a, to: b, blend: .multiply)
+            }
+        },
+        mono: apertureBlades(14.6, 10.6, 4.9, 52).map { $0.0 })
+}
+
+// 3. Three lobes: three fat petals of light on a dark tile; where they overlap the colour adds up.
+func threeLobes() -> Icon {
+    func lobes(_ back: CGFloat, _ half: CGFloat) -> [(CGPath, P, P)] {
+        (0..<3).map { k in let t = CGFloat(k) * 120, a = pol(back, t + 180), b = pol(23.5, t); return (leaf(a, b, half, half, rho: back < 0 ? 3.0 : 4.5), a, b) }
+    }
+    let hues: [(UInt32, UInt32)] = [(0xFF8F2A, 0xFFC95A), (0xC63F16, 0xF4692A), (0xC42C5C, 0xF2557F)]
+    return Icon(key: "threelobes", name: "Three lobes",
+        bg: { c in ground(c, [(0, 0x6A2A3C, 1), (1, 0x2A1019, 1)], lift: 0.07) },
+        fg: { c in
+            c.beginTransparencyLayer(auxiliaryInfo: nil)
+            for (i, (p, a, b)) in lobes(5.5, 10.4).enumerated() { paint(c, p, [(0, hues[i].0, 1), (1, hues[i].1, 1)], from: a, to: b, blend: i == 0 ? .normal : .screen) }
+            c.endTransparencyLayer()
+        },
+        mono: lobes(-3.6, 7.8).map { $0.0 })
+}
+
+// 4. Peak and hill: one big peak, one round hill held off by a cut, and a sun. White on amber to persimmon.
+func peakHill() -> Icon {
+    let k: CGFloat = 0.93, dy: CGFloat = -1.2
+    let apex = P(x: 45, y: 33.5), bl = P(x: 24.5, y: 73), br = P(x: 65.5, y: 73)
+    let peak = scaled(smooth([apex, br, bl], [0: 4.6, 1: 2.6, 2: 2.6]), k, dy: dy)
+    let hc = P(x: 66.5, y: 73), hr: CGFloat = 18
+    var dome = arc(P(x: hc.x - hr, y: hc.y), P(x: hc.x + hr, y: hc.y), -hr + 0.001, n: 90)
+    let e = P(x: br.x - apex.x, y: br.y - apex.y), el = hypot(e.x, e.y), nrm = P(x: e.y / el, y: -e.x / el)   // right of the peak's flank
+    dome = clip(dome, keep: { ($0.x - apex.x) * nrm.x + ($0.y - apex.y) * nrm.y >= 2.5 })
+    // round the three corners of the cut hill: find them by their turning angle
+    var radii: [Int: CGFloat] = [:]
+    for i in 0..<dome.count {
+        let a = dome[(i + dome.count - 1) % dome.count], b = dome[i], c2 = dome[(i + 1) % dome.count]
+        let turn = abs(atan2((b.x - a.x) * (c2.y - b.y) - (b.y - a.y) * (c2.x - b.x), (b.x - a.x) * (c2.x - b.x) + (b.y - a.y) * (c2.y - b.y)))
+        if turn > 0.5 { radii[i] = 1.6 }
+    }
+    // drop the sampled points that sit too close to a rounded corner
+    let corners = radii.keys.map { dome[$0] }
+    var pts: [P] = [], rr: [Int: CGFloat] = [:]
+    for (i, p) in dome.enumerated() {
+        if radii[i] != nil { rr[pts.count] = 1.6; pts.append(p) } else if !corners.contains(where: { dist($0, p) < 3.0 }) { pts.append(p) }
+    }
+    let hill = scaled(smooth(pts, rr), k, dy: dy)
+    let sun = scaled(circle(P(x: 72, y: 40), 5.9), k, dy: dy)
+    return Icon(key: "peakhill", name: "Peak and hill",
+        bg: { c in ground(c, [(0, 0xFFB550, 1), (0.5, 0xEE6E24, 1), (1, 0xC4460F, 1)]) },
+        fg: { c in
+            paint(c, hill, [(0, 0xFFFFFF, 1), (1, 0xFFE9D6, 1)], from: P(x: 54, y: 54), to: P(x: 54, y: 72), alpha: 0.80)
+            paint(c, peak, [(0, 0xFFFFFF, 1), (1, 0xFFEEDF, 1)], from: P(x: 54, y: 34), to: P(x: 54, y: 72))
+            flat(c, sun, 0xFFFFFF)
+        },
+        mono: [peak, hill, sun])
+}
+
+// 5. Split sunrise: a big persimmon sun held off two dunes by a cut, on a pale peach sky.
+func splitSunrise() -> Icon {
+    let b = (P(x: 27, y: 113), CGFloat(56)), f = (P(x: 87, y: 124), CGFloat(61)), gap: CGFloat = 2.4
+    let sc = P(x: 54, y: 51.5), sr: CGFloat = 17.5
+    var sun = circlePts(sc, sr, n: 240)
+    sun = clip(sun, keep: outside(b.0, b.1 + gap), along: onto(b.0, b.1 + gap))
+    sun = clip(sun, keep: outside(f.0, f.1 + gap), along: onto(f.0, f.1 + gap))
+    let sunPath = smooth(sun)
+    let back = circle(b.0, b.1), front = circle(f.0, f.1)
+    let backCut = smooth(clip(circlePts(b.0, b.1, n: 720), keep: outside(f.0, f.1 + gap), along: onto(f.0, f.1 + gap)))
+    return Icon(key: "splitsunrise", name: "Split sunrise",
+        bg: { c in
+            ground(c, [(0, 0xFFF9F0, 1), (1, 0xFFDCC0, 1)], lift: 0)
+            paint(c, back, [(0, 0xFFB98A, 1), (1, 0xF79A66, 1)], from: P(x: 27, y: 57), to: P(x: 27, y: 92))
+            paint(c, front, [(0, 0xB8401A, 1), (1, 0x8E2A10, 1)], from: P(x: 87, y: 63), to: P(x: 87, y: 94))
+        },
+        fg: { c in paint(c, sunPath, [(0, 0xFF9A3C, 1), (1, 0xD84E1C, 1)], from: P(x: 46, y: 34), to: P(x: 60, y: 66)) },
+        mono: [sunPath, backCut, front])
+}
+
+// 6. Bloom sunrise (hybrid): the leaf bloom rises as the sun behind one hill, on a deep wine tile.
+func bloomSunrise() -> Icon {
+    let h = (P(x: 38, y: 131), CGFloat(68)), gap: CGFloat = 2.4, bc = P(x: 59, y: 49.5)
+    let ls = leaves(5, centre: bc, r0: 4.2, r1: 20.5, twist: 26, start: -26, sRight: 6.8, sLeft: 2.8, rho: 1.1)
+    let cut: [(CGPath, P, P)] = ls.compactMap { l in
+        let poly = clip(flatten(l.0)[0], keep: outside(h.0, h.1 + gap), along: onto(h.0, h.1 + gap))
+        return poly.count > 2 ? (smooth(poly), l.1, l.2) : nil
+    }
+    let hill = circle(h.0, h.1)
+    return Icon(key: "bloomsunrise", name: "Bloom sunrise",
+        bg: { c in
+            ground(c, [(0, 0x5A2138, 1), (1, 0x260D1C, 1)], lift: 0.07)
+            paint(c, hill, [(0, 0xF0702C, 1), (1, 0xB63A12, 1)], from: P(x: 30, y: 62), to: P(x: 70, y: 96))
+        },
+        fg: { c in for (p, a, b2) in cut { paint(c, p, [(0, 0xFFB04A, 1), (0.6, 0xFFD58A, 1), (1, 0xFFE7B8, 1)], from: a, to: b2) } },
+        mono: cut.map { $0.0 } + [hill])
+}
+
+// The four ideas that were killed (drawn only for the ideas sheet).
+func killed() -> [Icon] {
+    let warm: (CGContext) -> Void = { c in ground(c, [(0, 0xF58B45, 1), (0.5, 0xD9531F, 1), (1, 0xAE3610, 1)]) }
+    let calyx = leaves(4, r0: 3.5, r1: 25, twist: 0, start: 45, sRight: 8.5, sLeft: 8.5)
+    let fan = (0..<5).map { k -> CGPath in let t = -72 + CGFloat(k) * 36, o = P(x: 54, y: 66); return leaf(pol(6, t, o), pol(27, t, o), 4.6, 4.6, rho: 2) }
+    let bars = (0..<4).map { k -> CGPath in let y = 58 + CGFloat(k) * 5.2, w = 34 - CGFloat(k) * 7; return roundedRect(CGRect(x: 54 - w / 2, y: y, width: w, height: 2.4), 1.2) }
+    let half = smooth(arc(P(x: 36, y: 54), P(x: 72, y: 54), -17.99, n: 80))
+    let tiles6 = (0..<6).map { k -> CGPath in
+        let ctr = pol(15.5, CGFloat(k) * 60); var t = CGAffineTransform(translationX: ctr.x, y: ctr.y).rotated(by: CGFloat(k) * .pi / 3)
+        return CGPath(roundedRect: CGRect(x: -5.6, y: -7.4, width: 11.2, height: 14.8), cornerWidth: 3.2, cornerHeight: 3.2, transform: &t)
+    }
+    func white(_ ps: [CGPath]) -> (CGContext) -> Void { { c in for p in ps { flat(c, p, 0xFFFFFF) } } }
+    return [
+        Icon(key: "k-calyx", name: "Four-leaf calyx", bg: warm, fg: white(calyx.map { $0.0 }), mono: []),
+        Icon(key: "k-fan", name: "Petal fan on a horizon", bg: warm, fg: white(fan + [roundedRect(CGRect(x: 28, y: 70, width: 52, height: 3), 1.5)]), mono: []),
+        Icon(key: "k-stripes", name: "Striped sun", bg: warm, fg: white([half] + bars), mono: []),
+        Icon(key: "k-tiles", name: "Six-print rosette", bg: warm, fg: white(tiles6), mono: []),
+    ]
+}
+
+// MARK: - Output
+
+func layers(_ i: Icon, _ px: Int, crop: Bool) -> CGImage { canvas(px, crop: crop) { c in i.bg(c); i.fg(c) } }
+
+func monoImage(_ i: Icon, _ px: Int = 432) -> CGImage {
+    canvas(px) { c in for p in i.mono { c.addPath(p); c.setFillColor(rgb(0)); c.fillPath(using: .evenOdd) } }
+}
+
+func pathData(_ path: CGPath) -> String {
+    var s = ""
+    func f(_ p: P) -> String { String(format: "%.2f,%.2f", p.x, p.y) }
+    path.applyWithBlock { e in
+        let q = e.pointee.points
+        switch e.pointee.type {
+        case .moveToPoint: s += "M" + f(q[0])
+        case .addLineToPoint: s += "L" + f(q[0])
+        case .addQuadCurveToPoint: s += "Q" + f(q[0]) + " " + f(q[1])
+        case .addCurveToPoint: s += "C" + f(q[0]) + " " + f(q[1]) + " " + f(q[2])
+        case .closeSubpath: s += "Z"
+        @unknown default: break
+        }
+    }
+    return s
+}
+
+func monoXML(_ i: Icon) -> String {
+    let paths = i.mono.map { """
+            <path
+                android:fillColor="#FF000000"
+                android:fillType="evenOdd"
+                android:pathData="\(pathData($0))" />
+        """ }.joined(separator: "\n")
+    return """
+        <?xml version="1.0" encoding="utf-8"?>
+        <!-- Themed icon layer, round 5 "\(i.name)". Generated by tools/icon3d/round5.swift. Do not edit by hand. -->
+        <vector xmlns:android="http://schemas.android.com/apk/res/android"
+            android:width="108dp"
+            android:height="108dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+        \(paths)
+        </vector>
+
+        """
+}
+
+func maskPath(_ name: String, _ r: CGRect) -> CGPath {
+    let s = r.width, m = P(x: r.midX, y: r.midY)
+    func lobes(_ n: Int, _ depth: CGFloat) -> CGPath {
+        smooth((0..<360).map { k in
+            let a = CGFloat(k) / 360 * 2 * .pi, rad = s / 2 * (1 - depth + depth * cos(CGFloat(n) * a))
+            return P(x: m.x + rad * cos(a), y: m.y + rad * sin(a))
+        })
+    }
+    switch name {
+    case "circle": return CGPath(ellipseIn: r, transform: nil)
+    case "squircle":
+        return smooth((0..<360).map { k in
+            let a = CGFloat(k) / 360 * 2 * .pi, e: CGFloat = 2.0 / 5.0
+            return P(x: m.x + s / 2 * pow(abs(cos(a)), e) * (cos(a) < 0 ? -1 : 1), y: m.y + s / 2 * pow(abs(sin(a)), e) * (sin(a) < 0 ? -1 : 1))
+        })
+    case "rounded": return roundedRect(r, s * 0.22)
+    case "square": return roundedRect(r, s * 0.04)
+    case "teardrop":
+        let p = CGMutablePath(), rad = s / 2
+        p.move(to: P(x: r.maxX, y: r.minY + s * 0.08))
+        p.addArc(tangent1End: P(x: r.maxX, y: r.maxY), tangent2End: P(x: r.minX, y: r.maxY), radius: rad)
+        p.addArc(tangent1End: P(x: r.minX, y: r.maxY), tangent2End: P(x: r.minX, y: r.minY), radius: rad)
+        p.addArc(tangent1End: P(x: r.minX, y: r.minY), tangent2End: P(x: r.maxX, y: r.minY), radius: rad)
+        p.addArc(tangent1End: P(x: r.maxX, y: r.minY), tangent2End: P(x: r.maxX, y: r.maxY), radius: s * 0.08)
+        p.closeSubpath(); return p
+    case "flower": return lobes(6, 0.06)
+    case "cookie": return lobes(12, 0.035)
+    default: fatalError(name)
+    }
+}
+
+func drawMasked(_ c: CGContext, _ img: CGImage, _ mask: String, _ r: CGRect, shadow: Bool = true) {
+    c.saveGState()
+    if shadow { c.setShadow(offset: CGSize(width: 0, height: -3), blur: 8, color: rgb(0x000000, 0.22)) }
+    c.beginTransparencyLayer(auxiliaryInfo: nil)
+    c.addPath(maskPath(mask, r)); c.clip()
+    c.draw(img, in: r)
+    c.endTransparencyLayer()
+    c.restoreGState()
+}
+
+func wallpaper(_ c: CGContext, _ kind: Int, _ r: CGRect) {
+    c.saveGState(); c.clip(to: r)
+    func lin(_ s: [Stop]) { c.drawLinearGradient(gradient(s), start: P(x: r.minX, y: r.maxY), end: P(x: r.maxX, y: r.minY), options: []) }
+    switch kind {
+    case 0: lin([(0, 0xFFFFFF, 1), (1, 0xF1F1F1, 1)])
+    case 1: lin([(0, 0x101114, 1), (1, 0x000000, 1)])
+    default:
+        lin([(0, 0x1FA2FF, 1), (0.5, 0xA64DFF, 1), (1, 0xFF7A59, 1)])
+        let p = P(x: r.minX + r.width * 0.2, y: r.minY + r.height * 0.2)
+        c.drawRadialGradient(gradient([(0, 0x38F0B0, 0.7), (1, 0x38F0B0, 0)]), startCenter: p, startRadius: 0, endCenter: p, endRadius: r.width * 0.4, options: [])
+    }
+    c.restoreGState()
+}
+
+let maskNames = ["circle", "squircle", "rounded", "square", "teardrop", "flower", "cookie"]
+
+func themed(_ mono: CGImage, _ pair: (UInt32, UInt32)) -> CGImage {
+    let t = makeCtx(432, 432), full = CGRect(x: 0, y: 0, width: 432, height: 432)
+    t.setFillColor(rgb(pair.0)); t.fill(full)
+    t.clip(to: full, mask: mono); t.setFillColor(rgb(pair.1)); t.fill(full)
+    return t.makeImage()!.cropping(to: CGRect(x: 72, y: 72, width: 288, height: 288))!
+}
+
+/// Masks on white, black and a busy wallpaper at 192 px; themed tints; then 192, 96, 48 and 24 px.
+func maskSheet(_ tile: CGImage, _ mono: CGImage) -> CGImage {
+    let cell: CGFloat = 230, cols = CGFloat(maskNames.count), W = Int(cell * cols + 20), H = Int(cell * 3 + 250 + 150 + 30)
+    let c = makeCtx(W, H)
+    c.setFillColor(rgb(0x30323A)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+    for row in 0..<3 {
+        let y = CGFloat(H) - 10 - cell * CGFloat(row + 1)
+        wallpaper(c, row, CGRect(x: 10, y: y, width: cell * cols, height: cell))
+        for (i, m) in maskNames.enumerated() { drawMasked(c, resized(tile, 384), m, CGRect(x: 10 + cell * CGFloat(i) + 19, y: y + 19, width: 192, height: 192)) }
+    }
+    let third = cell * cols / 3
+    for k in 0..<3 {                                  // sizes, real pixels
+        let band = CGRect(x: 10 + CGFloat(k) * third, y: 170, width: third, height: 240)
+        wallpaper(c, k, band)
+        var x = band.minX + 22
+        for s in [192, 96, 48, 24] as [CGFloat] {
+            drawMasked(c, resized(tile, Int(s)), k == 1 ? "circle" : "squircle", CGRect(x: x, y: band.midY - s / 2, width: s, height: s))
+            x += s + 22
+        }
+    }
+    let pairs: [(UInt32, UInt32)] = [(0xE8DEF8, 0x381E72), (0x3A3A3C, 0xF2F2F7), (0xFFDBCE, 0x380D00)]
+    for (k, pair) in pairs.enumerated() {             // themed icon
+        let band = CGRect(x: 10 + CGFloat(k) * third, y: 10, width: third, height: 150)
+        wallpaper(c, k, band)
+        var x = band.minX + 22
+        for (s, mask) in [(108, "squircle"), (108, "circle"), (48, "circle"), (24, "circle")] as [(CGFloat, String)] {
+            drawMasked(c, themed(mono, pair), mask, CGRect(x: x, y: band.midY - s / 2, width: s, height: s))
+            x += s + 22
+        }
+    }
+    return c.makeImage()!
+}
+
+func label(_ c: CGContext, _ s: String, cx: CGFloat, y: CGFloat, size: CGFloat, ink: UInt32, weight: NSFont.Weight = .regular) {
+    let a = NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: NSColor(cgColor: rgb(ink))!])
+    let line = CTLineCreateWithAttributedString(a)
+    c.textPosition = P(x: cx - CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) / 2, y: y)
+    CTLineDraw(line, c)
+}
+
+/// A phone-like home screen: a 3 x 3 grid, our icon in the middle, eight neutral placeholders around it.
+func homeScreen(_ c: CGContext, _ tile: CGImage, _ r: CGRect, dark: Bool, mask: String) {
+    c.saveGState()
+    c.addPath(roundedRect(r, 40)); c.clip()
+    c.drawLinearGradient(gradient(dark ? [(0, 0x1B1C20, 1), (1, 0x050506, 1)] : [(0, 0xFAFAF9, 1), (1, 0xE9E8E6, 1)]),
+                         start: P(x: r.minX, y: r.maxY), end: P(x: r.maxX, y: r.minY), options: [])
+    c.restoreGState()
+    let s: CGFloat = 86, gx = (r.width - 3 * s) / 4, gy = (r.height - 3 * (s + 22)) / 4
+    let greys: [UInt32] = dark ? [0x3A3B40, 0x46474D, 0x33343A, 0x4C4D54, 0, 0x3F4046, 0x35363B, 0x48494F, 0x3C3D43]
+                               : [0xD3D2CF, 0xC6C5C2, 0xDAD9D6, 0xBEBDBA, 0, 0xCDCCC9, 0xD7D6D3, 0xC2C1BE, 0xD0CFCC]
+    for k in 0..<9 {
+        let col = CGFloat(k % 3), row = CGFloat(k / 3)
+        let box = CGRect(x: r.minX + gx + col * (s + gx), y: r.maxY - gy - s - row * (s + 22 + gy), width: s, height: s)
+        if k == 4 { drawMasked(c, resized(tile, Int(s * 2)), mask, box) } else {
+            c.addPath(maskPath(mask, box)); c.setFillColor(rgb(greys[k])); c.fillPath()
+        }
+        c.addPath(roundedRect(CGRect(x: box.midX - 26, y: box.minY - 17, width: 52, height: 7), 3.5))
+        c.setFillColor(rgb(dark ? 0x4A4B51 : 0xC4C3C0, k == 4 ? 1 : 0.7)); c.fillPath()
+    }
+}
+
+/// The sheet the owner picks from: the six, numbered; then each one on a light and on a dark home screen.
+func pickSheet(_ tiles: [CGImage]) -> CGImage {
+    let W = 2760, H = 1740, cell: CGFloat = 440
+    let c = makeCtx(W, H)
+    c.setFillColor(rgb(0xEDEDEC)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+    for (i, t) in tiles.enumerated() {
+        let x = 60 + CGFloat(i) * cell
+        drawMasked(c, t, "squircle", CGRect(x: x + 40, y: 1310, width: 360, height: 360))
+        label(c, "\(i + 1)", cx: x + 220, y: 1196, size: 84, ink: 0x1D1B1A, weight: .bold)
+        homeScreen(c, t, CGRect(x: x + 20, y: 620, width: 400, height: 500), dark: false, mask: "squircle")
+        homeScreen(c, t, CGRect(x: x + 20, y: 70, width: 400, height: 500), dark: true, mask: "circle")
+    }
+    return c.makeImage()!
+}
+
+func ideasSheet(_ all: [Icon]) -> CGImage {
+    let W = 5 * 300 + 40, H = 2 * 340 + 40
+    let c = makeCtx(W, H)
+    c.setFillColor(rgb(0xEDEDEC)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+    for (k, i) in all.enumerated() {
+        let x = 20 + CGFloat(k % 5) * 300 + 30, y = CGFloat(H) - 20 - CGFloat(k / 5 + 1) * 340 + 70
+        drawMasked(c, layers(i, 480, crop: true), "squircle", CGRect(x: x, y: y, width: 240, height: 240))
+        label(c, "\(k + 1)  \(i.name)\(k >= 6 ? "  (killed)" : "")", cx: x + 120, y: y - 40, size: 20, ink: 0x1D1B1A, weight: .medium)
+    }
+    return c.makeImage()!
+}
+
+/// Largest distance (dp) from the centre of a foreground pixel with alpha over 0.5: must be 33 or less for a contained glyph.
+func reach(_ fg: CGImage) -> CGFloat {
+    let w = fg.width, c = makeCtx(w, w)
+    c.draw(fg, in: CGRect(x: 0, y: 0, width: w, height: w))
+    let d = c.data!.bindMemory(to: UInt8.self, capacity: w * w * 4)
+    var far: CGFloat = 0
+    for y in 0..<w { for x in 0..<w where d[(y * w + x) * 4 + 3] > 127 { far = max(far, hypot(CGFloat(x) + 0.5 - CGFloat(w) / 2, CGFloat(y) + 0.5 - CGFloat(w) / 2)) } }
+    return far * 108 / CGFloat(w)
+}
+
+// MARK: - Main
+
+guard CommandLine.arguments.count >= 2 else { print("usage: round5 <outDir>"); exit(2) }
+let out = CommandLine.arguments[1]
+try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+let six = [leafBloom(), apertureBloom(), threeLobes(), peakHill(), splitSunrise(), bloomSunrise()]
+var tiles: [CGImage] = []
+for i in six {
+    let bg = canvas(432) { i.bg($0) }, fg = canvas(432) { i.fg($0) }
+    let tile = layers(i, 1024, crop: true), mono = monoImage(i)
+    let store = makeCtx(512, 512)
+    store.setFillColor(rgb(0xFFFFFF)); store.fill(CGRect(x: 0, y: 0, width: 512, height: 512))
+    store.draw(resized(tile, 512), in: CGRect(x: 0, y: 0, width: 512, height: 512))
+    savePNG(bg, "\(out)/\(i.key)-bg.png"); savePNG(fg, "\(out)/\(i.key)-fg.png")
+    savePNG(tile, "\(out)/\(i.key)-tile.png"); savePNG(store.makeImage()!, "\(out)/\(i.key)-512.png")
+    savePNG(mono, "\(out)/\(i.key)-mono.png")
+    try! monoXML(i).write(toFile: "\(out)/\(i.key)-mono.xml", atomically: true, encoding: .utf8)
+    savePNG(maskSheet(tile, mono), "\(out)/\(i.key)-masks.png")
+    tiles.append(tile)
+    print(String(format: "%@: foreground reach %.1f dp", i.key, reach(fg)))
+}
+savePNG(ideasSheet(six + killed()), "\(out)/ideas.png")
+savePNG(pickSheet(tiles), "\(out)/pick-sheet.png")
