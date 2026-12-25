@@ -389,7 +389,7 @@ internal fun ScrubPreview(state: PreviewStripState, items: List<MediaItem>, back
     val bucket = state.bucket
     val last = remember { arrayOfNulls<MemoryCache.Key>(1) }
     val request = remember(item.uri, bucket) {
-        val thumb = MediaThumb(item.uri, bucket)
+        val thumb = MediaThumb.of(item, bucket)
         ImageRequest.Builder(context).data(thumb).memoryCacheKey(thumb.cacheKey).placeholderMemoryCacheKey(last[0]).build()
     }
     Box(Modifier.fillMaxSize().background(background).clearAndSetSemantics {}) {
@@ -404,7 +404,7 @@ internal fun ScrubPreview(state: PreviewStripState, items: List<MediaItem>, back
 }
 
 private fun thumbRequest(context: PlatformContext, item: MediaItem, bucket: Int): ImageRequest {
-    val thumb = MediaThumb(item.uri, bucket)
+    val thumb = MediaThumb.of(item, bucket)
     return ImageRequest.Builder(context).data(thumb).memoryCacheKey(thumb.cacheKey).crossfade(THUMB_FADE_MS).build()
 }
 

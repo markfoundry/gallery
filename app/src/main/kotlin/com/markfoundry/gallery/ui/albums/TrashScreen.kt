@@ -372,7 +372,7 @@ private fun TrashTile(
                 .background(MaterialTheme.colorScheme.surfaceContainer),
         ) {
             AsyncImage(
-                model = MediaThumb(item.uri, sizePx),
+                model = MediaThumb.of(item, sizePx),
                 contentDescription = null,
                 contentScale = if (tokens.tileFit) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -454,7 +454,7 @@ private fun DotTrashTile(
                 .background(scheme.surfaceContainer),
         ) {
             AsyncImage(
-                model = MediaThumb(item.uri, sizePx),
+                model = MediaThumb.of(item, sizePx),
                 contentDescription = null,
                 contentScale = if (tokens.tileFit) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
