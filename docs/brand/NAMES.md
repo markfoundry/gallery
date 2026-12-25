@@ -9,10 +9,10 @@ Tags: **CONFIRMED (URL, 25 Dec 2026)** means I read it on a page or in an API an
 | Rank | Name | Weighted score | One line |
 |---|---|---|---|
 | 1 | **Printmoth** | 83 / 100 | Cleanest evidence of the ten (no hit in the partial store checks, all five domains free incl. .com), best icon story (a moth with print wings). Cost: "moth-eaten" is a real connotation |
-| 2 | **Sunkept** | 78 / 100 | Warm, easy, nothing found on stores; .app, .dev, .gallery, .photos free; .com is expiring. Cost: a slightly clumsy compound |
-| 3 | **Hachiya** | 77 / 100 | A real persimmon cultivar (bright orange), so it keeps the Persimmon accent as a story; no store hits; .app, .dev free. Cost: less easy to say |
+| 2 | **Hachiya** | 77 / 100 | A real persimmon cultivar (bright orange), so it keeps the Persimmon accent as a story; no same-name app on any store checked; .app, .dev free. Cost: less easy to say |
+| 3 | **Amberola** | 71 / 100 | Warm amber coinage, no same-name app found; .app, .dev free. Cost: one letter from the Linux music player Amberol, so web search drifts, and the fit is vintage-music more than photos. Ties with Sunkept at 71; wins the tie on same-name store hits (0 against 1) |
 
-**Recommendation: Printmoth is #1 on the evidence, Sunkept is the safe alternative.** If the owner dislikes the moth, take Sunkept: nothing I found blocks it. Hachiya is the pick if the persimmon link matters more than ease of saying. Taste is the owner's call; the numbers only say which names have the least collision evidence against them.
+**Recommendation: Printmoth is #1 on the evidence. Hachiya is the fallback**: it is the literal persimmon and no same-name product turned up on any store checked. If the owner dislikes the moth, take Hachiya. Sunkept, which looked like the safe alternative until the last check, dropped to #4 (71) because an iOS app named exactly "Sunkept" was released on 24 Dec 2026 with a warm, memory-keeping pitch (section 3.2). Taste is the owner's call; the numbers only say which names have the least collision evidence against them.
 
 The ten, one line each (style in brackets):
 
@@ -23,11 +23,11 @@ The ten, one line each (style in brackets):
 5. **Hachiya** (cultivar name): the persimmon itself; clean on stores.
 6. **Narangi** (Hindi word): "orange" the colour; a Persian AI assistant already uses the name.
 7. **Hearthlight** (compound): firelight on a family photo; hard to say, and an HVAC firm owns the .com.
-8. **Sunkept** (compound): kept in the sun, kept safe; clean.
+8. **Sunkept** (compound): kept in the sun, kept safe; free everywhere except .com, but an iOS app named Sunkept (a countdown and anniversary app) was released the day before these checks.
 9. **Amberola** (coinage): amber plus "-ola", after Edison's 1908 phonograph; one letter from the Linux music player Amberol.
 10. **Printmoth** (coinage): print plus moth, drawn to the light; clean.
 
-What I could not verify (full list in section 8): every trademark register (all five routes blocked or empty), the Samsung, Amazon, Huawei, Microsoft stores, whether any listed .com is for sale at a sane price, and meanings with a native speaker.
+What I could not verify (full list in section 11): every trademark register (all five routes blocked or empty), the Samsung, Amazon, Huawei, Microsoft stores, whether any listed .com is for sale at a sane price, and meanings with a native speaker.
 
 ## 2. The ten, in the brief's terms
 
@@ -80,7 +80,7 @@ Method: `https://itunes.apple.com/search?term=<name>&entity=software&country=us&
 | Hachiya | 0 | No |
 | Narangi | 0 | No |
 | Hearthlight | 2: Hearthlight (Lifestyle), Hearthlight Fields (Games) | No |
-| Sunkept | 1: Sunkept (Lifestyle) | No |
+| Sunkept | 1: **Sunkept** (Lifestyle), `https://apps.apple.com/us/app/sunkept/id6849099530` (iTunes lookup, 25 Dec 2026): first released 2026-12-24, last updated the same day, seller an individual with no seller URL in the API answer. Its description says it "keeps days the way you remember them: as light", with a countdown that closes along a warm arc, anniversaries, and no account. Same name, adjacent warm-memory pitch, brand new | No photo app, but the closest same-name collision of the ten in tone |
 | Amberola | 0 | No |
 | Printmoth | 0 | No |
 
@@ -144,7 +144,7 @@ So **no register was read for any name.** Everything below is a web-search-tool 
 | Hachiya | No mark found | Nothing found |
 | Narangi | No mark found; nearest is NARANGA (Naranga, LLC, Atlanta, classes 9/42, registered 2016), one letter off | Lookalike risk is low to medium |
 | Hearthlight | No software mark; HEARTLIGHT marks exist in other classes (bags, decor, class 41/45) | Nothing in our classes; "Heartlight" is a near homophone |
-| Sunkept | No mark found | Nothing found |
+| Sunkept | No mark found; a new same-name iOS app exists, so a later filing by its seller is possible (UNVERIFIED) | Nothing found, but not clear of a same-name user |
 | Amberola | No mark found. Amberola was Edison's product; whether any old mark is live is not stated on the page I read | Probably lapsed, UNVERIFIED |
 | Printmoth | No mark found; nearest is PRINTMOOD (TayTrading LLC, T-shirt imprinting, registered 2024) | Different goods; low |
 
@@ -174,7 +174,7 @@ Searchability, from sections 3 and 5:
 | Name | Would the exact name find the app? |
 |---|---|
 | Printmoth | Yes: nothing else answers to it today. Fuzzy searches lean to printer utilities, so the Play title needs the descriptor |
-| Sunkept | Yes: nothing else answers; fuzzy leans to "sunkissed" |
+| Sunkept | Not cleanly: on Play and F-Droid nothing answers today, but the iOS app named Sunkept (24 Dec 2026) will share the web results and may reach Play; fuzzy also leans to "sunkissed" |
 | Hachiya | Mostly yes on stores (nothing named so); on the web the fruit dominates, which is fine and on-brand |
 | Amberola | Weak: search engines turn it into Amberol |
 | Gulmohar | Medium: the tree, a 2023 film, real estate and schools share it; six same-name Play apps |
@@ -201,15 +201,17 @@ Rubric (1 to 5, higher is better, risk 5 = low risk). Weights favour what decide
 | Name | D | M | F | P | A | W | R | Raw /35 | Weighted /100 |
 |---|---|---|---|---|---|---|---|---|---|
 | **Printmoth** | 5 | 4 | 4 | 3 | 5 | 5 | 3 | 29 | **83** |
-| **Sunkept** | 4 | 3 | 4 | 4 | 4 | 4 | 4 | 27 | **78** |
 | **Hachiya** | 5 | 3 | 4 | 3 | 4 | 3 | 4 | 26 | **77** |
-| Amberola | 3 | 4 | 3 | 4 | 4 | 4 | 3 | 25 | 71 |
+| **Amberola** | 3 | 4 | 3 | 4 | 4 | 4 | 3 | 25 | **71** |
+| Sunkept | 3 | 3 | 4 | 4 | 4 | 4 | 3 | 25 | 71 |
 | Gulmohar | 3 | 4 | 4 | 3 | 3 | 3 | 4 | 24 | 68 |
 | Palash | 3 | 4 | 4 | 4 | 2 | 3 | 4 | 24 | 66 |
 | Dapple | 2 | 5 | 5 | 5 | 2 | 5 | 2 | 26 | 65 |
 | Narangi | 3 | 3 | 3 | 4 | 3 | 4 | 3 | 23 | 64 |
 | Satsuma | 3 | 4 | 3 | 5 | 2 | 4 | 2 | 23 | 60 |
 | Hearthlight | 3 | 4 | 4 | 2 | 2 | 3 | 3 | 21 | 58 |
+
+Sunkept first scored D4 and R4 and 78; the iOS lookup (section 3.2) moved it to D3 and R3, the same position as Hearthlight and Amberola, and to 71. Amberola and Sunkept tie at 70.5; the tie goes to Amberola because it has no same-name app on any store checked and Sunkept has one.
 
 The scores are my judgement from the evidence above, not measurements; the order of ranks 1 to 3 would change if the owner weights taste over availability. Dapple has the best raw "feel" (5s on memorability, fit, pronounceability, wordmark) and loses on collisions and class 9/42 filings.
 
@@ -222,19 +224,21 @@ Watch: "moth-eaten" and moth-to-flame connotations; "print" can read as a printi
 
 Wordmark: lowercase, one word, a soft rounded serif or a warm grotesque. Two tones: "print" in ink brown, "moth" in Persimmon #CC4A1E, or all ink with a single Persimmon dot. The "i" dot becomes a small round light (a lamp, a persimmon seed). The mirrored humps of "m" echo wings; the crossbar of "t" in "moth" can run a hair longer as a print edge. Beside the mark: the moth icon sits left, the wordmark baseline aligned to the wing edge, one shared white-border print corner as the common detail.
 
-### 9.2 Sunkept (#2, 78)
-
-Why: the safest semantics of the three (warm, "kept" = private and safe), clean on both stores and F-Droid, .app, .dev, .gallery and .photos free, GitHub free, no mark found. Easy to say in Hindi and English.
-Watch: a compound that reads slightly oddly; "sunk-ept" misreading; .com is expiring and cannot be counted on.
-
-Wordmark: lowercase, one word, medium weight, a friendly humanist sans or a low-contrast serif. The "u" can be drawn as a rising half-sun arc in Persimmon, the "t" crossbar stretched into a short horizon line, no dot to place. Beside the mark: a print with a white border and a small round sun-glint in its corner; the wordmark in warm ink, the glint colour repeated once in the "u".
-
-### 9.3 Hachiya (#3, 77)
+### 9.2 Hachiya (#2, 77, the fallback)
 
 Why: it is a literal persimmon (bright orange, from the cultivar entry), so the Persimmon accent explains itself; clean on stores and F-Droid, .app and .dev free, no mark found, no negative meaning found. Rare enough that the exact name would own the results.
 Watch: ha-CHEE-ya is a little harder to say and spell ("Hachia", "Hatchiya"); .com is taken (a placeholder page); less obviously about pictures.
 
 Wordmark: lowercase, a warm serif with a little ink-trap contrast. The two "h" ascenders bracket the word; the "i" dot is a round persimmon-coloured fruit with a tiny four-lobe calyx cap; the "y" descender kept long and curved like a stem. Beside the mark: a print whose lower corner carries a soft persimmon glow; the wordmark set at the print's baseline, with the fruit dot echoing the glow.
+
+### 9.3 Amberola (#3, 71)
+
+Why: a coined word with warm meaning (amber light, Edison's 1908 phonograph name used as a vintage nod), no same-name app on Play, iOS or F-Droid, .app and .dev free, no mark found, easy to say in Hindi and English, rounded letters that suit a wordmark.
+Watch: Amberol (the Linux music player) is one letter away and search engines "correct" to it; the music association is stronger than the photo one; Ola is a large Indian brand name (UNVERIFIED); the Edison-era name may carry an old mark (UNVERIFIED). Fit scored only 3 for that reason.
+
+Wordmark: lowercase, one word, a warm geometric serif or rounded sans. The "a" at each end is a single-storey round "a" so the word opens and closes on a circle; the "o" in "ola" is filled with a flat Persimmon disc like a lit lens; "be" and "ro" in ink brown. Beside the mark: an amber-edged print with a slightly curled corner; the word set to the print's lower edge, the disc in the "o" repeating the print's highlight.
+
+Sunkept (#4, 71, not a top-3 name): a one-line sketch if it comes back: lowercase, the "u" as a half-sun arc in Persimmon, the "t" crossbar stretched into a horizon line. Its blocker is the new iOS app of the same name.
 
 ## 10. Screened out before the ten (kept so nobody repeats them)
 
