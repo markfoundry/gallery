@@ -63,7 +63,11 @@ start with a dot are left out. It takes any
   "Blur also in the viewer until tapped": a covered page shows the blurred tile (`BlurredViewerPage`) and loads and plays
   nothing until tapped, and a page shown sharp keeps the screen out of the Recents card (`SecureViewerPage`). Only the
   external storage provider has paths in its ids; any other provider, and a file at the root of a drive, is never blurred.
-  `DriveBlurGuardTest` pins the call sites.
+  A copy the backup made inside "Photos backup" sits under the date or under the phone's folders, so its own path is not the
+  key: `BackupCopies` (round 3) takes the folder a copy came from out of the backup's ledger (the copy's path inside
+  "Photos backup" to its source key), reads a mirror copy the ledger does not know by its path, and treats any other unknown
+  copy as blurred when a folder the backup takes is. `DriveBlurGuardTest` pins the call sites, `DriveThumbs.finished` is the
+  tested rule that a blurred request never returns the sharp picture.
 - **Viewer:** a tap opens the folder's photos and videos in the existing standalone viewer (`ExternalViewer` in
   `ui/open`, the one "Open with" uses), through the document Uri. Swipe, zoom, video, Share and Open with another app
   work as they do for a file another app handed over. Shared edits: `ExternalViewer` became `internal` and takes `startIndex`
@@ -86,7 +90,7 @@ start with a dot are left out. It takes any
 
 ## 3. The backup, step by step
 
-`BackupWorker` (a `CoroutineWorker`, foreground, unique work `photo-backup-now`) checks the grant, the photo
+`BackupWorker` (a `CoroutineWorker`, foreground, unique work `photo-backup-now` or `photo-backup-auto`) checks the grant, the photo
 permission and the Vault (below), lists the library (`MediaSource.read`), takes the sources (`BackupPreflight.sources`,
 which is `BackupSelection.sources` unless a Vault import is open) and runs `BackupEngine` against a `SafBackupTarget`.
 The run, the page's count and the automatic start all call `BackupPreflight`, so they cannot disagree.
@@ -236,10 +240,14 @@ answers, the grant still allows writing, something is new that can succeed (file
 nothing runs, no Vault import is open, and the last ending is not a reason to wait: a **run the user stopped** is not
 started again by opening the app; a drive that was **full or too small** waits until it has more room than when that run
 ended (and, after a refusal, enough for what it had to copy), and one that does not say how much room it has is tried
-again a day later; a run that copied nothing and only failed waits for something new; a full phone and a write-protected
-drive wait for the user. A grant or photo permission that was missing does not wait: the look checks both live. It asks for
-"battery not low". "Back up now" replaces a run that is only queued (an automatic one waiting for the battery) and leaves one
-that is going alone; an automatic start never replaces what the user queued (`BackupScheduler.policy`).
+again a day later; a run that copied nothing and only failed waits for something new; a full phone waits for the user, and
+a write-protected drive until its root takes new files again (after such an ending the look asks the drive's root, which is
+a card whose lock was switched off or that was put back). A grant or photo permission that was missing does not wait: the
+look checks both live. It asks for "battery not low". The library list is the confirmed one (`BackupLibrary.of(vm)`).
+"Back up now" and an automatic start are two pieces of work under two unique names (`BackupScheduler.uniqueFor`), both
+KEEP, so neither ever cancels the other and there is no check-then-replace step to go wrong; the worker lets one run be
+inside its work (`BackupRunning.tryEnter`) and a second piece of work that finds one going ends at once. Stop, the page
+and the look follow the one tag.
 
 **Photo locations:** with the Photo locations permission the reader asks MediaStore for the original bytes
 (`setRequireOriginal`), so copies keep the GPS tag. Without it Android blanks the place inside every photo it hands
@@ -455,3 +463,31 @@ with where it is now:
 | The page said "Everything is backed up" over deleted copies | `DrivePresence` in `BackupStatus.read(checkDrive = true)` | |
 | Blurred folders on a card | `DriveThumb.blurred`, `ExternalVeil`, `DriveBlurGuardTest` | Section 2 |
 | "Back up now" dropped while an auto run waited for the battery | `BackupScheduler.policy` | |
+
+## 14. Third review (25 Dec 2026)
+
+`main` was merged first (it already held this branch). No data-loss path was found; the findings:
+
+| Item | Fixed in | Note |
+|---|---|---|
+| A lost ledger listed the whole folder once per file | `TargetEntry.ref`, `BackupTarget.open(dir, entry)`, `SafBackupTarget.open` | 40 files list the tree about 5 times, tested |
+| Backup copies showed sharp in the Drives browser | `BackupCopies`, `DrivesEntry`, `DriveBrowser` | By-date and mirror fixtures from a real engine run |
+| The HEIC run's progress notice shared id 4108 with Smart search | `ConvertNotifications.PROGRESS_ID` (4123), `NotificationIdsTest` reads every id of the 41xx range and every number handed to `ForegroundInfo(` or `notify(` | |
+| Tiles of 256 to 320 px read 3 to 10 MB per tile | `DriveThumbs.providedIsEnough` | Provider picture first, used at three quarters of the size |
+| A key that changed (card out, new library ids) copied the file again | `BackupEngine.checkCandidates` (same-size "name (n).ext" neighbours, up to 5) | The bytes decide |
+| A check that turned out different ignored the room | `BackupEngine.run` (late check, ends as drive full) | |
+| `BackupStatus` caught a gone drive but not a full one | `readFrom` | |
+| The copy request stayed after Stop on the notification | `DriveCopyRequests.finish`, `DriveCopyWorker` | The system's own stop keeps it, to run again |
+| A system stop of the copy said "Stopped" | `DriveCopyJob.execute(willRetry)` | |
+| A second press hid a running copy | `DriveCopyJob.handOver` leaves the card, progress re-asserts it | |
+| A write-protected card never resumed | `BackupAutoRule(takesNewFiles)`, `AutoEnv.takesNewFiles` | A lying card is tried at most every 15 minutes and fails at the first file |
+| `stopAndWait` gaps | stop checked before listing and after; `TargetFile.interruptWhen`, `CommitInterrupted` in the second copy | |
+| "Back up now" race | two unique names, KEEP, `BackupRunning.tryEnter` | |
+| The open-time look used a possibly stale list | `BackupLibrary.of(vm)` (confirmed list) | The type replaced a source-text test |
+| `TreeIds` allowed all of `java.net.` | a plain percent decoder | |
+| `setDataSource` without a local check ahead of it | `DriveThumb.frame`, `DriveLocalOnlyTest` | |
+
+Tests replaced: `DriveBlurGuardTest`'s fetch-order text check became `DriveThumbs.finished` behaviour tests;
+`BackupSchedulerTest` no longer restates a policy; the chained-cause cases of the failure-words test (which cannot cross
+binder) are gone. Not reproduced: the Library "Drives / Back up" row once seen at zero height; it is the same plain
+`Row(height(IntrinsicSize.Min))` of two `ToolCard`s as Tags and Stats.
