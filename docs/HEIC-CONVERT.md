@@ -403,7 +403,9 @@ selection of three or more photos also keeps the process in the foreground with 
 
 **One lock (`SingleGate`).** One process-wide gate: a single-photo run, its estimate and its Undo on one side; the bulk
 tool's estimate, run (the worker waits for it) and Undo all on the other, which may overlap each other as before. A refused
-side says "A bulk conversion is running." or "Another conversion is running."
+side says "A bulk conversion is running." or "Another conversion is running." A Compress estimate waits (up to 15 s) for the one
+of an older setting that is still ending, and is refused at once only by the bulk side. A Trash run whose screen is gone
+(`MediaActions` no longer bound) asks nothing: the stores go back to the JPG at once and it says "The JPG stayed".
 
 **Compress rules that need the opened file.** An animated WebP or PNG is not offered (a smaller file would keep one frame; in a
 selection it stays and is counted). The decoder is the truth about an Ultra HDR gain map: one the file's XMP did not show is
@@ -414,8 +416,9 @@ location" is honoured when replacing, and a location Photos cannot read no longe
 is checked photo by photo.
 
 **For the integrator.**
-- `ConvertEngine` takes `SingleGate.gate` in `estimate` (waits), `runWork` (waits, Pause ends the wait), `undoAll` and
-  `afterSystemDialog`; `start` only queues, the encode is `runWork`.
+- `ConvertEngine` takes `SingleGate.gate` in `estimate` (waits), `start` (around its recovery and `journal.begin`), `runWork`
+  (waits, Pause ends the wait), `undoAll` and `afterSystemDialog`; `start` only queues, the encode is `runWork`. No JVM test
+  reaches these hooks (the engine needs a Context): the gate itself (`RunGate`) is tested, the hooks are read and smoke-tested.
 - "A selection of more than about 10 photos uses the bulk worker" is not done: the worker's journal has no "keep the JPG"
   mode and no item list. Selections run in the app's process, kept in the foreground by `SingleRunWorker`; a run the system
   ends anyway loses its remaining photos (they stay as they were) and is told at the next start.
