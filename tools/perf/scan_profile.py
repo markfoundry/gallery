@@ -4,7 +4,9 @@
   python3 tools/perf/scan_profile.py install app/build/outputs/apk/release/app-release.apk
   python3 tools/perf/scan_profile.py smart --label before [--seconds 60] [--minutes 0]
   python3 tools/perf/scan_profile.py people --label before [--seconds 60]
-  python3 tools/perf/scan_profile.py fling --label before          # a fling flow while a Smart search scan runs
+  python3 tools/perf/scan_profile.py fling --label before [--idle]  # a fling flow while a Smart search scan runs (--idle: no scan)
+  python3 tools/perf/scan_profile.py gridscan --label before      # memory while the grid is scrolled during a pass
+  python3 tools/perf/scan_profile.py pausecheck                   # unplug at 18%: the pass pauses, says why, resumes on the charger
   python3 tools/perf/scan_profile.py cleanup-emulator             # removes what this script pushed and unroots adbd
 
 `smart` resets Smart search's index, starts one pass on the emulator the way a user does (Search tab with Smart search on,
@@ -87,7 +89,7 @@ def cmd_install(apk):
     print(adb("install", "-r", apk).strip())
     sh(f"am force-stop {PKG}")
     print(sh(f"cmd package compile -m speed -f {PKG}").strip())
-    for p in ("READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "ACCESS_MEDIA_LOCATION", "POST_NOTIFICATIONS"):
+    for p in ("READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_AUDIO", "ACCESS_MEDIA_LOCATION", "POST_NOTIFICATIONS"):
         sh(f"pm grant {PKG} android.permission.{p}")
     sh(f"appops set {PKG} MANAGE_MEDIA allow")
     check_release()
@@ -111,7 +113,8 @@ def reset_smart(enabled=True):
     d = data_dir()
     u = uid()
     stage_models()
-    sh(f"rm -rf {d}/no_backup/smartsearch/index.bin* {d}/no_backup/smartsearch/state.json* {d}/no_backup/perf")
+    sh(f"mkdir -p {d}/files")  # missing after a `pm clear` until the app first runs
+    sh(f"rm -rf {d}/no_backup/smartsearch/index.bin* {d}/no_backup/smartsearch/state.json* {d}/no_backup/perf {d}/no_backup/people")
     sh(f"mkdir -p {d}/no_backup/smartsearch/models")
     sh(f"for f in {' '.join(SMART_FILES)}; do [ -f {d}/no_backup/smartsearch/models/$f ] || cp {STAGE}/$f {d}/no_backup/smartsearch/models/$f; done")
     settings = json.dumps({"schemaVersion": 4, "smartSearchEnabled": enabled, "smartSearchCharging": False, "smartSearchAuto": True})
@@ -126,8 +129,10 @@ def reset_people():
     sh(f"am force-stop {PKG}")
     d = data_dir()
     u = uid()
-    sh(f"rm -rf {d}/no_backup/people")
-    sh(f"mkdir -p {d}/no_backup/people")
+    sh(f"rm -rf {d}/no_backup/people {d}/no_backup/perf")
+    sh(f"mkdir -p {d}/no_backup/people {d}/files")
+    settings = json.dumps({"schemaVersion": 4, "smartSearchEnabled": False})
+    sh(f"echo '{settings}' > {d}/files/settings.json; chown {u}:{u} {d}/files/settings.json; restorecon {d}/files/settings.json")
     sh(f"echo '{json.dumps({'version': 1, 'consent': 'ENABLED', 'onlyWhileCharging': False})}' > {d}/no_backup/people/people.json")
     sh(f"chown -R {u}:{u} {d}/no_backup/people; restorecon -R {d}/no_backup/people")
     sh(f"rm -f {d}/no_backup/androidx.work.workdb*")
@@ -160,7 +165,24 @@ def tap_text(rx, wait=1.2):
     return True
 
 
+def awake():
+    """Screen on and kept on for the run (an asleep screen freezes the app and uiautomator sees nothing). The old timeout
+    is kept on the device and put back by cleanup-emulator."""
+    sh(f"mkdir -p {STAGE}; [ -f {STAGE}/screen_off_timeout ] || settings get system screen_off_timeout > {STAGE}/screen_off_timeout")
+    sh("settings put system screen_off_timeout 1800000; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+
+
+def wait_tap(rx, tries=10, wait=1.5):
+    """Taps the first element whose text or description is exactly [rx], looking again while the app is still drawing."""
+    for _ in range(tries):
+        if tap_text(rx, wait):
+            return True
+        time.sleep(wait)
+    return False
+
+
 def start_app():
+    awake()
     sh(f"am start -W -n {PKG}/com.markfoundry.gallery.MainActivity > /dev/null")
     time.sleep(3)
 
@@ -216,7 +238,7 @@ def index_photos():
     return max(0, (int(n) - 64) // 564) if n.isdigit() else 0
 
 
-def wait_busy(label, seconds=120):
+def wait_busy(label, seconds=300):
     """Waits until the process of the app is using the CPU (a pass is running), then returns its pid."""
     t0 = time.time()
     last = None
@@ -242,6 +264,12 @@ def report(rec):
     print(json.dumps(rec, indent=1))
 
 
+def workers():
+    """Which WorkManager workers started since the log was cleared (so a run says what it measured)."""
+    log = sh("logcat -d | grep 'Starting work for com.markfoundry'")
+    return sorted(set(re.findall(r"Starting work for com\.markfoundry\.gallery\.(\S+)", log)))
+
+
 def gc_counts():
     """ART GC lines in the log since it was cleared (only long or pausing GCs are logged, so a floor, not a count)."""
     log = sh(f"logcat -d -s art:I | grep -c ' GC freed'")
@@ -253,9 +281,8 @@ def cmd_smart(label, seconds, minutes, tail_pause):
     reset_smart()
     sh("logcat -c")
     start_app()
-    if not tap_text("Search"):
-        tap(*NAV_SEARCH)
-        time.sleep(2)
+    if not wait_tap("Search", tries=6):
+        sys.exit("scan_profile: no Search tab")
     sh("input keyevent HOME")
     p = wait_busy("Smart search")
     time.sleep(25)  # model load and first photos
@@ -272,7 +299,7 @@ def cmd_smart(label, seconds, minutes, tail_pause):
     rec = {
         "label": label, "kind": "smart", "seconds": round(wall + wall2), "photos_in_window": n1 - n0,
         "photos_per_s": round((n1 - n0) / (wall + wall2), 1), "cpu_percent_of_one_core": round(total), "threads": top_lines(merged),
-        "meminfo_mb": mem, "gc_lines_logged": gc_counts(), "at": time.strftime("%H:%M:%S"),
+        "meminfo_mb": mem, "gc_lines_logged": gc_counts(), "workers": workers(), "at": time.strftime("%H:%M:%S"),
     }
     if minutes:
         series = []
@@ -285,6 +312,9 @@ def cmd_smart(label, seconds, minutes, tail_pause):
         rec["steady"] = series
     report(rec)
     sh(f"am force-stop {PKG}")
+    # The index as far as it got, to compare two builds record by record (same photo, same bytes).
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    adb("pull", f"{data_dir()}/no_backup/smartsearch/index.bin", os.path.join(os.path.dirname(OUT), f"index-{label}.bin"))
 
 
 def cmd_people(label, seconds):
@@ -292,14 +322,12 @@ def cmd_people(label, seconds):
     reset_people()
     sh("logcat -c")
     start_app()
-    if not tap_text("Library"):
-        tap(*NAV_LIBRARY)
-        time.sleep(2)
-    if not tap_text("People.*"):
+    if not wait_tap("Library"):
+        sys.exit("scan_profile: no Library tab")
+    if not wait_tap("People"):
         sys.exit("scan_profile: no People card on the Library tab")
-    time.sleep(2)
-    if not tap_text("Scan now"):
-        print("scan_profile: no Scan now button yet; the pass may start by itself", file=sys.stderr)
+    if not wait_tap("Scan now", tries=8):
+        print("scan_profile: no Scan now button; the pass may start by itself", file=sys.stderr)
     sh("input keyevent HOME")
     p = wait_busy("People")
     time.sleep(20)
@@ -312,29 +340,32 @@ def cmd_people(label, seconds):
     merged = {k: (per.get(k, 0) * wall + per2.get(k, 0) * wall2) / (wall + wall2) for k in set(per) | set(per2)}
     rec = {
         "label": label, "kind": "people", "seconds": round(wall + wall2), "cpu_percent_of_one_core": round(sum(merged.values())),
-        "threads": top_lines(merged), "meminfo_mb": mem, "gc_lines_logged": gc_counts(), "at": time.strftime("%H:%M:%S"),
+        "threads": top_lines(merged), "meminfo_mb": mem, "gc_lines_logged": gc_counts(), "workers": workers(),
+        "at": time.strftime("%H:%M:%S"),
     }
     report(rec)
     sh(f"am force-stop {PKG}")
 
 
-def cmd_fling(label, runs):
-    """A fling flow on the Photos grid while a Smart search pass runs (started the way `smart` does)."""
+def cmd_fling(label, runs, idle):
+    """A fling flow on the Photos grid while a Smart search pass runs (started the way `smart` does); [idle]: no scan."""
     import measure
 
     measure.PKG = PKG
     check_release()
-    reset_smart()
+    reset_smart(enabled=not idle)
+    sh("logcat -c")
     start_app()
-    tap(*NAV_SEARCH)
-    time.sleep(2)
-    wait_busy("Smart search")
-    time.sleep(15)
+    if not idle:
+        if not wait_tap("Search", tries=6):
+            sys.exit("scan_profile: no Search tab")
+        wait_busy("Smart search")
+        time.sleep(15)
     rows = []
     for _ in range(runs):
-        tap(*NAV_PHOTOS)
+        if not wait_tap("Photos", tries=6):
+            sys.exit("scan_profile: no Photos tab")
         time.sleep(1.5)
-        p = pid()
         measure.gfx_reset()
         n0 = index_photos()
         t0 = time.time()
@@ -342,15 +373,108 @@ def cmd_fling(label, runs):
         time.sleep(0.5)
         r = measure.gfx_read()
         r["photos_per_s_during"] = round((index_photos() - n0) / (time.time() - t0), 1)
-        r["cpu_percent"] = None
+        m = meminfo()
+        r.update({"pss_mb": m["total"], "graphics_mb": m["graphics"], "native_mb": m["native"], "java_mb": m["java"]})
         rows.append(r)
-    med = {k: sorted(r[k] for r in rows if r.get(k) is not None)[len([r for r in rows if r.get(k) is not None]) // 2] for k in rows[0] if rows[0][k] is not None}
-    report({"label": label, "kind": "fling-while-scanning", "median": med, "runs": rows, "at": time.strftime("%H:%M:%S")})
+    keys = [k for k in rows[0] if rows[0][k] is not None]
+    med = {k: sorted(r[k] for r in rows if r.get(k) is not None)[len([r for r in rows if r.get(k) is not None]) // 2] for k in keys}
+    report({"label": label, "kind": "fling-idle" if idle else "fling-while-scanning", "median": med, "runs": rows,
+            "workers": workers(), "at": time.strftime("%H:%M:%S")})
     sh(f"am force-stop {PKG}")
+
+
+def cmd_gridscan(label):
+    """Where the memory goes when the user scrolls the grid during a Smart search pass: a sample on the Search tab, after
+    each fling, after a forced garbage collection (SIGUSR1: what survives it is not waiting for the collector) and with the
+    app in the background again."""
+    import measure
+
+    measure.PKG = PKG
+    check_release()
+    reset_smart()
+    sh("logcat -c")
+    start_app()
+    if not wait_tap("Search", tries=6):
+        sys.exit("scan_profile: no Search tab")
+    wait_busy("Smart search")
+    time.sleep(30)
+    samples = []
+
+    def sample(name):
+        m = meminfo()
+        samples.append({"at": name, "photos": index_photos(), **{k: m[k] for k in ("total", "native", "java", "graphics", "rss")}})
+
+    sample("search-tab")
+    for i in range(3):
+        if not wait_tap("Photos", tries=6):
+            sys.exit("scan_profile: no Photos tab")
+        time.sleep(1.5)
+        measure.flow_fling()
+        sample(f"after-fling-{i + 1}")
+    sh(f"kill -10 {pid()}")
+    time.sleep(4)
+    sample("after-forced-gc")
+    sh("input keyevent HOME")
+    time.sleep(20)
+    sample("background-20s")
+    report({"label": label, "kind": "gridscan", "samples": samples, "workers": workers(), "at": time.strftime("%H:%M:%S")})
+    sh(f"am force-stop {PKG}")
+
+
+def status_lines():
+    """The scan status line(s) the Settings > Smart search page shows right now."""
+    return re.findall(r'(?:text|content-desc)="([^"]*(?:Paused|Slowed|Waiting)[^"]*)"', ui())
+
+
+def cmd_pausecheck():
+    """The pause rules on a real pass: unplugged at 18% (above Android's own 15% "battery low", so WorkManager keeps the work
+    running and only the app's 20% rule can stop it) -> the automatic pass stops, Settings says why, and it goes on by
+    itself when the charger is back. The battery is put back (`cmd battery reset`) whatever happens."""
+    check_release()
+    reset_smart()
+    sh("logcat -c")
+    start_app()
+    if not wait_tap("Search", tries=6):
+        sys.exit("scan_profile: no Search tab")
+    wait_busy("Smart search")
+    rec = {"label": "pausecheck", "kind": "pausecheck", "at": time.strftime("%H:%M:%S")}
+    try:
+        time.sleep(15)
+        n0 = index_photos()
+        time.sleep(10)
+        rec["photos_while_running_10s"] = index_photos() - n0
+        sh("cmd battery unplug; cmd battery set level 18")
+        t0 = time.time()
+        time.sleep(15)
+        n1 = index_photos()
+        per, wall = cpu_over(pid(), 10)
+        rec["photos_in_10s_after_15s_unplugged"] = index_photos() - n1
+        rec["cpu_percent_while_paused"] = round(sum(per.values()))
+        rec["state_file"] = sh(f"cat {data_dir()}/no_backup/perf/scan-state.json").strip()
+        if wait_tap("Settings", tries=4) and wait_tap("Smart search", tries=4):
+            time.sleep(2)
+            rec["status_line_paused"] = status_lines()
+        sh("cmd battery reset")
+        t1 = time.time()
+        n2 = index_photos()
+        resumed = None
+        while time.time() - t1 < 150:
+            time.sleep(3)
+            if index_photos() > n2 + 5:
+                resumed = round(time.time() - t1)
+                break
+        rec["seconds_to_resume_after_charger"] = resumed
+        rec["status_line_after"] = status_lines()
+        rec["workers"] = workers()
+    finally:
+        sh("cmd battery reset")
+        sh(f"am force-stop {PKG}")
+    report(rec)
 
 
 def cmd_cleanup():
     root()
+    sh(f"t=$(cat {STAGE}/screen_off_timeout 2>/dev/null); [ -n \"$t\" ] && settings put system screen_off_timeout $t")
     sh(f"rm -rf {STAGE} /data/local/tmp/sp-ui.xml")
     unroot()
     print("scan_profile: removed the staged files and unrooted adbd")
@@ -360,12 +484,13 @@ def main():
     if not SERIAL.startswith("emulator-"):
         sys.exit("scan_profile: emulators only")
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["install", "smart", "people", "fling", "cleanup-emulator"])
+    ap.add_argument("cmd", choices=["install", "smart", "people", "fling", "gridscan", "pausecheck", "cleanup-emulator"])
     ap.add_argument("apk", nargs="?")
     ap.add_argument("--label", default="run")
     ap.add_argument("--seconds", type=int, default=60)
     ap.add_argument("--minutes", type=int, default=0)
     ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--idle", action="store_true", help="fling: no scan at all (the reference)")
     a = ap.parse_args()
     if a.cmd == "install":
         cmd_install(a.apk)
@@ -374,7 +499,11 @@ def main():
     elif a.cmd == "people":
         cmd_people(a.label, a.seconds)
     elif a.cmd == "fling":
-        cmd_fling(a.label, a.runs)
+        cmd_fling(a.label, a.runs, a.idle)
+    elif a.cmd == "gridscan":
+        cmd_gridscan(a.label)
+    elif a.cmd == "pausecheck":
+        cmd_pausecheck()
     else:
         cmd_cleanup()
 
