@@ -617,6 +617,15 @@ let tileList: [Tile] = [
     // dark
     T("Ink", "dark", [0x3C3533, 0x201C1B, 0x0F0D0C], lift: 0.06), T("Black", "dark", [0x0B0B0C]),
     T("Midnight", "dark", [0x27335C, 0x151C36, 0x090C1A], lift: 0.06),
+    // made for icon 6 on white and on black: each tile carries a hill tuned to it (they are plain white or black tiles for the other icons)
+    T("Porcelain", "neutral", [0xFFFFFF, 0xFBF8F5, 0xF1ECE6], hill: (0x8A2F45, 0x5A1B2D)),          // wine hill
+    T("Linen", "neutral", [0xFCF8F3, 0xF5EDE3, 0xEBDFD2], hill: (0xFFCDAE, 0xF3A57C)),              // soft apricot hill
+    T("Chalk", "neutral", [0xFAF9F7, 0xF1EFEC, 0xE6E3DF], hill: (0x38302D, 0x191413)),              // ink hill
+    T("Day", "neutral", [0xFFFFFF, 0xFAF6F1, 0xF0E9E1], hill: (0xF0702C, 0xC2441A)),                // persimmon hill, pairs with Night
+    T("Onyx", "dark", [0x241D1B, 0x141010, 0x080606], lift: 0.05, hill: (0xA5341A, 0x57170A)),      // deep ember hill
+    T("Jet", "dark", [0x000000], hill: (0xCC3C22, 0x7A1810)),                                       // red ember hill on pure black
+    T("Coal", "dark", [0x2A1C20, 0x170E11, 0x090506], lift: 0.05, hill: (0x8E2F4E, 0x461427)),      // wine hill
+    T("Night", "dark", [0x221B19, 0x130F0E, 0x070505], lift: 0.05, hill: (0xF0702C, 0xC2441A)),     // the same persimmon hill as Day
 ]
 
 func drawTile(_ c: CGContext, _ t: Tile, hill: Bool) {
@@ -631,6 +640,9 @@ func drawTile(_ c: CGContext, _ t: Tile, hill: Bool) {
 let solids: [String: (UInt32, UInt32)] = [
     "White": (0xF4ECE6, 0xFFFFFF), "Cream": (0xFFDDAA, 0xFFF3DA), "Amber": (0xFF9A28, 0xFFD071),
     "Persimmon": (0xB63A12, 0xF2742E), "Ink": (0x1C110E, 0x3B221B),
+    // tuned for white tiles (deep enough to read) and for black tiles (light enough to glow)
+    "Ember": (0x9C2E0C, 0xDC5218), "Wine": (0x4E1829, 0x8A3050), "Rosehip": (0xB8264A, 0xEE6630),
+    "Amber glow": (0xFFA930, 0xFFE9BC), "Flame": (0xF0662A, 0xFFC96E), "Rose glow": (0xEA4E80, 0xFFC2D0),
 ]
 /// Flat glyphs: one colour, no gradient.
 let flats: [(String, UInt32)] = [("Flat White", 0xFFFFFF), ("Flat Cream", 0xFFF1D6), ("Flat Amber", 0xFFB627), ("Flat Persimmon", 0xCC4A1E), ("Flat Ink", 0x1F1513)]
@@ -646,13 +658,19 @@ let pals: [Pal] = [
     Pal(name: "Candy", five: [0xFF6FA5, 0xFFA25A, 0xFFD15C, 0x5FD0B4, 0x8F9BFF], seven: [0xFF6FA5, 0xFF9670, 0xFFC15C, 0xC9E27A, 0x6FD8C4, 0x7FB2FF, 0xC596FF], three: [0x8F9BFF, 0xFF8FB5, 0xFFD15C]),
     Pal(name: "Spectrum", five: [0xF5453D, 0xFBB02D, 0x43A857, 0x2F9BE0, 0x9B51D6], seven: [0xF5453D, 0xFB8C1E, 0xFBC02D, 0x43A857, 0x2FA9D6, 0x4F6FE0, 0xB04CC8], three: [0x2F7FE0, 0x43A857, 0xFBC02D]),
 ]
+/// Icon 6 only: five leaf hues over a part of the colour wheel (amber round through red and violet to blue), uneven steps,
+/// no green and no pure yellow. One is tuned deep for white tiles, one light for black tiles. The hill keeps the persimmon.
+let bloomPals: [(String, [UInt32])] = [
+    ("Daybreak", [0xF29A12, 0xE2452A, 0xC62C74, 0x7440BE, 0x1D86B8]),
+    ("Afterglow", [0xFFBE45, 0xFF7B4F, 0xFF6C9E, 0xB48CF8, 0x56C4E6]),
+]
 let comboIcons = [1, 2, 4, 6]
 
 /// (name, kind) with kind soft | flat | tonal | multi.
 func glyphList(_ n: Int) -> [(String, String)] {
     let multi = pals.map { ($0.name, "multi") }, flat = flats.map { ($0.0, "flat") }, tonal = [("Tint", "tonal"), ("Shade", "tonal")]
     if n == 2 { return multi + [("Glow", "multi"), ("Amber", "soft"), ("Persimmon", "soft")] + flat + tonal }
-    return ["White", "Cream", "Amber", "Persimmon", "Ink", "Sunset"].map { ($0, "soft") } + flat + tonal + multi
+    return ["White", "Cream", "Amber", "Persimmon", "Ink", "Sunset", "Ember", "Wine", "Rosehip", "Amber glow", "Flame", "Rose glow"].map { ($0, "soft") } + flat + tonal + multi + (n == 6 ? bloomPals.map { ($0.0, "multi") } : [])
 }
 func glyphNames(_ n: Int) -> [String] { glyphList(n).map { $0.0 } }
 
@@ -671,6 +689,10 @@ func drawGlyph(_ c: CGContext, _ n: Int, _ icon: Icon, _ g: String) {
             flat(c, p.path, col, alpha: a)
         }
         c.endTransparencyLayer()
+        return
+    }
+    if n == 6, let pal = bloomPals.first(where: { $0.0 == g }) {
+        for (i, p) in parts.enumerated() { let h = pal.1[i % 5]; two(p, mix(h, 0xFFFFFF, 0.24), h) }
         return
     }
     if let pal = pals.first(where: { $0.name == g }) {         // multicolour: every part its own hue
@@ -1033,6 +1055,55 @@ final class Kit {
     }
 }
 
+// MARK: - Icon 6 on white and on black (trial sheet)
+
+let bloomTrial: [(String, String, String)] = [        // label, tile, glyph
+    ("1", "Porcelain", "Ember"), ("2", "Linen", "Wine"), ("3", "Chalk", "Rosehip"),
+    ("4", "Onyx", "Amber glow"), ("5", "Jet", "Flame"), ("6", "Coal", "Rose glow"),
+    ("7 light", "Day", "Ember"), ("7 dark", "Night", "Amber glow"),
+]
+
+/// The two pairs the owner pinned (full colour wheel, flagged too close) and a safer sibling of each on the same tile.
+let spectrumTrial: [(String, String, String)] = [
+    ("A", "Ink", "Spectrum"), ("B", "Day", "Spectrum"), ("A2", "Ink", "Afterglow"), ("B2", "Day", "Daybreak"),
+]
+
+func bloomSheet(_ six: [Icon], _ path: String, _ bloomTrial: [(String, String, String)] = bloomTrial, notes: [String] = []) {
+    let icon = six[5], rowH: CGFloat = 400, W = 2500, H = Int(rowH) * bloomTrial.count + 90
+    let c = makeCtx(W, H)
+    c.setFillColor(rgb(0xEDEDEC)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+    for (x, t) in [(60, "Variant"), (330, "On a plain ground"), (700, "Light, dark and busy wallpaper"), (1290, "Home screen"), (1700, "192, 96, 48, 24 px"), (2190, "Themed")] as [(CGFloat, String)] {
+        text(c, t, x: x, y: CGFloat(H) - 56, size: 22, ink: 0x5E5651, weight: .semibold)
+    }
+    let mono = monoImage(icon)
+    for (k, v) in bloomTrial.enumerated() {
+        let t = tileList.first { $0.name == v.1 }!, dark = t.kind == "dark"
+        let bg = canvas(432) { drawTile($0, t, hill: true) }, fg = canvas(432) { drawGlyph($0, 6, icon, v.2) }
+        let ratio = contrast(rgba(bg), rgba(fg), 432)
+        let img = canvas(1024, crop: true) { drawTile($0, t, hill: true); drawGlyph($0, 6, icon, v.2) }
+        let y = CGFloat(H) - 90 - rowH * CGFloat(k + 1), midY = y + rowH / 2
+        text(c, v.0, x: 60, y: midY + 20, size: 64, ink: 0x1D1B1A, weight: .bold)
+        text(c, "\(v.1) / \(v.2)", x: 60, y: midY - 24, size: 22, ink: 0x1D1B1A, weight: .medium)
+        text(c, String(format: "contrast %.1f:1", ratio), x: 60, y: midY - 54, size: 20, ink: 0x5E5651)
+        if k < notes.count { text(c, notes[k], x: 60, y: midY - 84, size: 20, ink: 0xB63A12, weight: .semibold) }
+        drawMasked(c, img, "squircle", CGRect(x: 330, y: midY - 150, width: 300, height: 300))
+        for w in 0..<3 {
+            let band = CGRect(x: 700 + CGFloat(w) * 180, y: midY - 150, width: 170, height: 300)
+            c.saveGState(); c.addPath(roundedRect(band, 20)); c.clip(); wallpaper(c, w, band); c.restoreGState()
+            drawMasked(c, resized(img, 240), "squircle", CGRect(x: band.midX - 60, y: band.midY + 12, width: 120, height: 120))
+            drawMasked(c, resized(img, 240), "circle", CGRect(x: band.midX - 60, y: band.midY - 132, width: 120, height: 120))
+        }
+        homeScreen(c, img, CGRect(x: 1290, y: midY - 185, width: 340, height: 370), dark: dark, mask: dark ? "circle" : "squircle")
+        let strip = CGRect(x: 1700, y: midY - 130, width: 430, height: 260)
+        c.saveGState(); c.addPath(roundedRect(strip, 20)); c.clip(); wallpaper(c, dark ? 1 : 0, strip); c.restoreGState()
+        var x = strip.minX + 20
+        for s in [192, 96, 48, 24] as [CGFloat] { drawMasked(c, resized(img, Int(s)), "squircle", CGRect(x: x, y: strip.midY - s / 2, width: s, height: s)); x += s + 20 }
+        drawMasked(c, themed(mono, (0xFFDBCE, 0x380D00)), "squircle", CGRect(x: 2190, y: midY - 48, width: 96, height: 96))
+        drawMasked(c, themed(mono, (0x3A3A3C, 0xF2F2F7)), "circle", CGRect(x: 2310, y: midY - 48, width: 96, height: 96))
+    }
+    savePNG(c.makeImage()!, path)
+}
+
 // MARK: - Main
 
 let argv = CommandLine.arguments
@@ -1058,6 +1129,8 @@ if argv[1] == "check" {          // the shipped layers (decoded from the app's W
     savePNG(c.makeImage()!, argv[3])
     exit(0)
 }
+if argv[1] == "bloomsheet" { bloomSheet(six, argv[2]); exit(0) }
+if argv[1] == "spectrumsheet" { bloomSheet(six, argv[2], spectrumTrial, notes: ["as pinned, too close", "as pinned, too close", "safer", "safer"]); exit(0) }
 if argv[1] == "kit" {
     guard argv.count >= 4 else { print("usage: round5 kit <brandDir> <siteDir> [name]"); exit(2) }
     Kit(six, name: argv.count > 4 ? argv[4] : "Photos", out: argv[2]).build(site: argv[3])

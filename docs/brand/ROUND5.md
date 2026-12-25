@@ -225,3 +225,56 @@ Opens on Picks (designer's choice, two runners-up, top three per icon, each with
 - No blind-viewer naming test and no `bt.py` measurements; the store listing was not searched for look-alikes beyond the four reference screenshots.
 - The picker was rendered in headless Chrome from a file URL with the network blocked: Picks in light and dark, Explore in light and dark, no page errors. A scripted run clicked a pick, Pin, the Solid chip, Surprise me 500 times (never a flagged or low pair), the arrow and number keys, a pin's remove button, mask, wallpaper, theme and Copy. In headless Chrome the clipboard is not reachable, so Copy took its fallback and showed the text; a real clipboard write was not seen. Safari and Firefox were not run.
 - Scores: the four judgement criteria were set by one person and not checked by a second viewer.
+
+## 6. Trial: Bloom sunrise on white and on black
+
+After the final icon was applied the owner leaned towards icon 6 and asked to see it once on a white and on a black ground, with the bloom and the hill coloured for each. This is a trial. Nothing is applied; the app's icon is still icon 1.
+
+Sheet: `docs/brand/round5-bloom-white-black.png`. The same eight pairs are a group on the picker's Picks view. To try one: `tools/icon3d/apply.sh 6 round5 "<tile>" "<glyph>"`.
+
+The geometry of icon 6 is unchanged (bloom, hill, the 2.4 dp cut, hill in the background layer). Only colour was designed: eight new tiles that each carry their own hill, and six bloom colourings (Ember, Wine, Rosehip for white grounds; Amber glow, Flame, Rose glow for black). The pair of 7 shares one persimmon hill. The new tiles and glyphs are also available to the other icons in the picker, where the tiles are plain white or black.
+
+| # | Pair | Contrast | Score | Rank in icon 6 | Weakest point |
+| --- | --- | ---: | ---: | ---: | --- |
+| 1 | Porcelain / Ember | 4.4 | 84.6 | 98 of 1000 | Two hues (wine and persimmon) on white is the busiest of the white set. |
+| 2 | Linen / Wine | 8.0 | 76.4 | 406 of 1000 | The pale hill gives the tile the weakest edge on a white wallpaper. |
+| 3 | Chalk / Rosehip | 3.3 | 85.7 | 78 of 1000 | The ink hill is heavy and the bloom has the lowest contrast of the set. |
+| 4 | Onyx / Amber glow | 13.1 | 78.6 | 304 of 1000 | The dark hill fades on a black wallpaper, so only the bloom is left. |
+| 5 | Jet / Flame | 11.2 | 76.3 | 418 of 1000 | On a black wallpaper the tile has no edge at all; the hill carries the shape. |
+| 6 | Coal / Rose glow | 9.5 | 78.1 | 331 of 1000 | No Persimmon anywhere, so it is the furthest from the app's accent. |
+| 7 light | Day / Ember | 4.4 | 80.1 | 234 of 1000 | Hill and bloom share one hue, so it leans on lightness alone. |
+| 7 dark | Night / Amber glow | 13.2 | 84.0 | 114 of 1000 | The bloom changes colour between the halves; the hill is what ties them. |
+
+All blooms are warm and in one hue family, so none of the eight carries a distance flag: a white tile with a many-coloured flower would be near the big photo apps, and these are not that.
+
+By eye: for white, 7 light (Day / Ember); for black, 7 dark (Night / Amber glow). The pair reads as one icon in two modes because the hill is the same shape and the same colour in both. Android has no separate light and dark launcher icon, so a pair can only ship as one of the two, or as a user-selectable alternate icon, which the app does not have.
+
+Pairs in the picker after this trial: 3,913, of which 360 are flagged too close. The earlier counts in section 5 are from before the trial tiles were added.
+
+## 7. Trial: the two pinned full-wheel pairs and a safer sibling of each
+
+The owner pinned icon 6 / Ink / Spectrum and icon 6 / Day / Spectrum in the picker and asked to try them. Both carry the "too close" flag. This is a trial. Nothing is applied; the app's icon is still icon 1.
+
+Sheet: `docs/brand/round5-spectrum-pair.png` (A and B as pinned, then A2 and B2). The four are also a group on the picker's Picks view. To try one: `tools/icon3d/apply.sh 6 round5 "<tile>" "<glyph>"`.
+
+| # | Pair | Contrast | Score | Flag | Weakest point |
+| --- | --- | ---: | ---: | --- | --- |
+| A, as pinned | Ink / Spectrum | 6.2 | 75.9 | too close | Flagged: red, yellow, green, blue, violet in wheel order round a centre is the colour logic of the big photo apps. |
+| B, as pinned | Day / Spectrum | 2.5 | 67.4 | too close | Flagged, and the nearest of the four: full wheel on a white tile is exactly where the two biggest photo icons sit. |
+| A2, safer | Ink / Afterglow | 7.6 | 83.3 | note | The tile has little edge on a black wallpaper; the hill and bloom carry it. |
+| B2, safer | Day / Daybreak | 3.2 | 77.1 | note | The amber leaf is the palest part on white, and a white tile has no edge on a white wallpaper. |
+
+**What the flag means.** Spectrum puts red, amber, green, blue and violet on the five leaves in wheel order. Known icons that do the same: Google Photos (four-colour pinwheel on white), Apple Photos (eight overlapping petals over the whole wheel on white) and the rainbow variant of Samsung Gallery (a many-coloured flower). Against them, on four axes:
+
+- Shape: differs (five separate turning leaves, not half discs or overlapping ovals).
+- Motif: the same (petals round an open centre). The hill adds something, but the bloom is what is read at 48 px.
+- Colour logic: the same (one hue per petal, the full wheel in order, with the red, yellow, green and blue of the best known one).
+- Composition: differs (bloom off centre above a hill, not centred alone). On Day the white ground is the same as theirs; on Ink it is not.
+
+So A (Ink) differs on 2 of 4 with a different ground, and B (Day) on 2 of 4 with the same ground: B is the nearest thing in the picker to those icons. The risk is not that it is a copy, since no shape is taken. The risk is a first glance on a store listing or a home screen: a many-coloured flower on white says "the photos app from the phone maker", which can read as imitation in a store review, bring user confusion, and makes the icon hard to own. This is a design judgement, not legal advice.
+
+**The safer siblings.** Same tile, same geometry, five hues over about 205 degrees of the wheel (amber round through red and violet to blue), uneven steps, no green and no pure yellow, and no leaf in the hill's persimmon. Afterglow is tuned light for black tiles, Daybreak deep for white tiles. Both are icon 6 only. They differ on 3 of 4 axes (shape, colour logic, composition) and carry a note, not a flag.
+
+By eye: A2 (Ink / Afterglow). It keeps the many-coloured look the owner pinned, has the highest contrast and score of the four, and the dark ground is one more step away from the white-tile photo icons. B2 is the pick if the tile must be white.
+
+Scoring change made here: a pair flagged too close now gets 0.25 on the distance criterion (before, the flag only kept it out of the ranking), so flagged scores in the picker are lower than in section 5. Pairs after this trial: 3,999, of which 360 are flagged.
