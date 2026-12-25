@@ -80,9 +80,13 @@ import com.markfoundry.gallery.settings.SettingsIndex
 import com.markfoundry.gallery.settings.SettingsRegistry
 import com.markfoundry.gallery.settings.ToggleSetting
 import com.markfoundry.gallery.ui.components.PRESS_SCALE_KEY
+import com.markfoundry.gallery.ui.privacy.PrivateFoldersRows
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.models.AllowDownloadsRow
+import com.markfoundry.gallery.ui.models.DownloadOnMobileRow
+import com.markfoundry.gallery.ui.models.DownloadedModelsRows
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.accentScheme
@@ -237,9 +241,13 @@ private fun CardRow(card: CardEntry, shape: Shape, ctx: PageContext) {
         c.openTrash -> NavRow(card.title, card.summary, shape, onClick = { ctx.actions.openRoute?.invoke(TRASH_ROUTE) }, icon = Icons.Outlined.RestoreFromTrash, highlight = flash)
         c.freeUpSpace -> NavRow(card.title, card.summary, shape, onClick = { ctx.actions.openRoute?.invoke(CLEANUP_ROUTE) }, icon = Icons.Outlined.CleaningServices, highlight = flash)
         c.mediaManagement -> MediaManagementRow(ctx.manage, shape, flash, ctx.actions.openManageMedia)
-        c.noInternet -> NoInternetCard(ctx.facts.requested, ctx.actions.openAppInfo)
+        c.internetUse -> InternetCard(ctx.facts.requested, ctx.actions.openAppInfo)
+        c.allowDownloads -> AllowDownloadsRow(shape, flash)
+        c.downloadOnMobile -> DownloadOnMobileRow(shape, flash)
+        c.downloadedModels -> DownloadedModelsRows(flash)
         c.permissions -> PermissionRows(ctx, flash)
         c.onDevice -> OnDeviceRows(ctx, flash)
+        c.privateFolders -> PrivateFoldersRows(ctx, flash, onOpenVault = ctx.actions.openRoute?.let { open -> { open("vault") } }) // statsblur
         c.clearRecentSearches -> ClearSearchesRow(ctx.recentSearches, shape, flash, ctx.actions.clearSearches)
         c.rebuildIndex -> RebuildIndexRow(ctx.indexStatus, shape, flash, ctx.actions.rebuildIndex)
         c.backup -> BackupButtons(flash, ctx.fileWork, ctx.actions.saveFile, ctx.actions.restoreFile)

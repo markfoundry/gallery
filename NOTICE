@@ -25,13 +25,13 @@ AndroidX and Jetpack Compose
             activity-compose 1.13.1, core-ktx 1.20.0,
             lifecycle-runtime-compose and lifecycle-viewmodel-compose 2.11.1,
             navigation-compose 2.10.2, exifinterface 1.4.2,
-            work-runtime-ktx 2.11.2
+            work-runtime-ktx 2.11.2, heifwriter 1.2.0
   Covers:   androidx.compose, activity, core, lifecycle, navigation,
             navigationevent, exifinterface, work, room, sqlite, savedstate,
             annotation, collection, arch.core, concurrent, startup, tracing,
             profileinstaller, emoji2, autofill, appcompat, customview,
             interpolator, recyclerview, vectordrawable, versionedparcelable,
-            graphics, window
+            graphics, window, heifwriter
 
 Media3 (video playback)
   By:       The Android Open Source Project
@@ -172,14 +172,30 @@ PP-OCRv4 text detector and recognizer (Live Text), bundled in the app
             The recognizer carries its own character list; the app reads it
             from the file.
 
-CLIP ViT-B/32, image and text models (Smart search), added by the user
+U-2-Net small, subject cut-out (Cut out subject), bundled in the app
+  By:       Xuebin Qin and the U-2-Net authors. The ONNX file is the
+            u2netp release asset of the rembg project (Daniel Gatis), which
+            hosts it; Photos runs it the way rembg does.
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://github.com/xuebinqin/U-2-Net
+            https://github.com/danielgatis/rembg
+  File:     u2netp.onnx, 4,574,861 bytes, stored as
+            app/src/main/assets/models/cutout_u2netp.onnx
+            SHA-256 309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8
+  Note:     The LICENSE file in the U-2-Net repository (fetched 25 Dec 2026)
+            is the standard Apache 2.0 text. licenses/Apache-2.0.txt has the
+            same terms without the unfilled "How to apply" appendix.
+
+CLIP ViT-B/32, image and text models (Smart search), downloaded on request
   By:       OpenAI; int8 ONNX export of openai/clip-vit-base-patch32 by
             Xenova on Hugging Face (the export adds no licence of its own)
   Licence:  MIT License (licenses/MIT-OpenAI-CLIP.txt)
   Project:  https://github.com/openai/CLIP
   Files:    vision_model_quantized.onnx, text_model_quantized.onnx,
             vocab.json, merges.txt, preprocessor_config.json. Not in the app
-            or this repository; sizes and SHA-256 are in docs/SMART-SEARCH.md.
+            or this repository. The app downloads them from huggingface.co
+            after the user agrees, or the user picks them from a folder;
+            sizes and SHA-256 are in docs/models.md.
   Note:     licenses/MIT-OpenAI-CLIP.txt is the standard MIT text with
             OpenAI's copyright line. It has not yet been compared with the
             LICENSE file in the CLIP repository.

@@ -1,5 +1,8 @@
 # Progress
 
+## 2026-12-25: model downloads (owner decision)
+- The app now declares INTERNET and ACCESS_NETWORK_STATE, only so it can download model files after the user says yes (docs/models.md, section 10; docs/PLAN.md, section 10). Entries below that say there is no INTERNET were true on the day they were written (24 Dec) and are history.
+
 ## 2026-12-24: M0 and the start of M1
 - Scaffold: Gradle (AGP 9.1.0, Gradle 9.3.1, Kotlin 2.5.0, compileSdk 37, minSdk 30, targetSdk 36), Compose BOM 2026.12.00, Coil 3.7.0.
 - Permission hygiene test: no INTERNET (removed from the merged manifest), no backup, only the five allowed permissions.

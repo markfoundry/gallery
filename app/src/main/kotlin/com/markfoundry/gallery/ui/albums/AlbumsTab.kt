@@ -40,11 +40,13 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -117,6 +119,8 @@ import com.markfoundry.gallery.ui.components.SegmentedListItem
 import com.markfoundry.gallery.ui.components.SettingsButton
 import com.markfoundry.gallery.ui.components.Tool
 import com.markfoundry.gallery.ui.components.ToolCard
+import com.markfoundry.gallery.ui.tags.TagText
+import com.markfoundry.gallery.ui.tags.rememberTagLibrary
 import com.markfoundry.gallery.ui.components.ToolGroup
 import com.markfoundry.gallery.ui.components.dot.dotBarHairline
 import com.markfoundry.gallery.ui.components.dot.dotCase
@@ -131,11 +135,16 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.PrivateRevealRow
+import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import com.markfoundry.gallery.ui.audio.AudioLibraryRow // formats
 import com.markfoundry.gallery.ui.audio.rememberAudioSummary // formats
+import com.markfoundry.gallery.ui.map.MapLibraryCard // worldmap
+import com.markfoundry.gallery.ui.map.rememberMapData // worldmap
 
 /** "Recently added" moves with the clock, so the counts are kept for an hour at most. */
 private const val HOUR_MS = 3_600_000L
@@ -184,6 +193,8 @@ fun AlbumsTab(
     val peopleOn = rememberPeopleOn()
     val vaultSetUp = rememberVaultSetUp()
     val audio = rememberAudioSummary() // formats
+    val mapData = rememberMapData(vm, read = false) // worldmap: the Map row's line and preview; the scan starts on the Map screen
+    val tagCount = rememberTagLibrary().tags.size // tags
 
     val tokens = LocalLookTokens.current
     val haptics = LocalHaptics.current
@@ -207,6 +218,10 @@ fun AlbumsTab(
             if (r == SnackbarResult.ActionPerformed) undo?.invoke()
         }
     }
+
+    // statsblur: showing the blurred folders for this session leans on the Vault's lock when there is one.
+    val revealGate = rememberRevealGate(onOpenVault = { onOpenRoute(Route.VAULT) }, say = { notify(it, null) })
+    val privateFolders = PrivateBlur.current
 
     // Hiding an album from its own screen comes back here with Undo.
     val notice by OrganizeNotices.flow.collectAsStateWithLifecycle()
@@ -279,8 +294,21 @@ fun AlbumsTab(
                     onVault = { onOpenRoute(if (vaultSetUp == false) Route.VAULT_SETUP else Route.VAULT) },
                     onCleanup = { onOpenRoute(Route.CLEANUP) },
                     onTrash = { onOpenCollection(CollectionKind.TRASH) },
+                    tags = TagText.libraryStatus(tagCount), // tags
+                    onTags = { onOpenRoute(Route.TAGS) },
+                    onStats = { onOpenRoute(Route.STATS) }, // statsblur
                 )
             }
+            // statsblur: only while some folder is blurred.
+            if (privateFolders.any) fullSpan("private") {
+                PrivateRevealRow(
+                    privateFolders,
+                    onShow = { revealGate.request { PrivateBlur.global.reveal(true) } },
+                    onHide = { PrivateBlur.global.reveal(false) },
+                    modifier = Modifier.padding(top = Spacing.s),
+                )
+            }
+            fullSpan("map") { MapLibraryCard(mapData, onOpen = { onOpenRoute(Route.MAP) }, Modifier.padding(top = Spacing.s)) } // worldmap
             fullSpan("albums-header") {
                 AlbumsHeader(prefs.sort, showSort = arranged.visible.size > 1) { sort -> store.update { it.copy(sort = sort) } }
             }
@@ -341,6 +369,7 @@ fun AlbumsTab(
                 actions.trash(sheetAlbum.items)
                 undoTrash.onTrashed(sheetAlbum.items)
             },
+            revealGate = revealGate,
             onMoveToVault = hub?.let { h -> { h.moveToVault(sheetAlbum.items, prefs.nameOf(sheetAlbum), sheetAlbum.virtual) } },
             own = if (hub != null && ownAlbum != null) ownAlbumOptions(hub, ownAlbum, own, ::notify) else null,
         )
@@ -379,7 +408,7 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
                 val dot = LocalUiStyle.current.isDot
                 val size = itemMotion().then(if (dot) Modifier.width(OrganizeSizes.collectionCard) else Modifier.size(OrganizeSizes.collectionCard))
                 when (card) {
-                    is RowCard.Memories -> CoverCard("Memories", MediaThumb(card.cover.uri, px), onClick = { onOpen(card) }, modifier = size)
+                    is RowCard.Memories -> CoverCard("Memories", MediaThumb.of(card.cover, px), onClick = { onOpen(card) }, modifier = size)
                     is RowCard.Collection -> {
                         val s = card.summary
                         val cover = s.cover
@@ -390,7 +419,7 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
                         } else if (cover == null) {
                             EmptyCollectionCard(s.kind.title, Icons.Outlined.FavoriteBorder, onClick = { onOpen(card) }, modifier = size)
                         } else {
-                            CoverCard(s.kind.title, MediaThumb(cover.uri, px), onClick = { onOpen(card) }, subtitle = SizeFormat.count(s.count), modifier = size)
+                            CoverCard(s.kind.title, MediaThumb.of(cover, px), onClick = { onOpen(card) }, subtitle = SizeFormat.count(s.count), modifier = size)
                         }
                     }
                     is RowCard.PinnedAlbum -> {
@@ -400,7 +429,7 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
                             if (cover != null) {
                                 CoverCard(
                                     names.nameOf(card.album),
-                                    MediaThumb(cover.uri, px),
+                                    MediaThumb.of(cover, px),
                                     onClick = { onOpen(card) },
                                     subtitle = SizeFormat.count(card.album.count),
                                     onLongClick = { menu = true },
@@ -471,14 +500,19 @@ private fun Tools(
     onVault: () -> Unit,
     onCleanup: () -> Unit,
     onTrash: () -> Unit,
+    tags: String,
+    onTags: () -> Unit,
+    onStats: () -> Unit, // statsblur
 ) {
-    // Dot style: one outlined group of four rows instead of the 2 x 2 grid (DESIGN-DOT 5).
+    // Dot style: one outlined group of rows instead of the 2 x 2 grid (DESIGN-DOT 5).
     if (LocalUiStyle.current.isDot) {
         val tools = listOf(
             Tool(Icons.Outlined.Face, "People", people, onPeople),
             Tool(Icons.Outlined.Lock, "Vault", vault, onVault),
             Tool(Icons.Outlined.CleaningServices, "Cleanup", cleanup, onCleanup),
             Tool(Icons.Outlined.Delete, "Trash", trash, onTrash),
+            Tool(Icons.Outlined.Sell, "Tags", tags, onTags), // tags
+            Tool(Icons.Outlined.QueryStats, "Stats", null, onStats), // statsblur
         )
         ToolGroup(tools, Modifier.hiddenHeading("Tools"))
         return
@@ -491,6 +525,11 @@ private fun Tools(
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
             ToolCard(Icons.Outlined.CleaningServices, "Cleanup", onCleanup, Modifier.weight(1f).fillMaxHeight(), status = cleanup)
             ToolCard(Icons.Outlined.Delete, "Trash", onTrash, Modifier.weight(1f).fillMaxHeight(), status = trash)
+        }
+        // tags + statsblur: one row of two cards under the four.
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            ToolCard(Icons.Outlined.Sell, "Tags", onTags, Modifier.weight(1f).fillMaxHeight(), status = tags)
+            ToolCard(Icons.Outlined.QueryStats, "Stats", onStats, Modifier.weight(1f).fillMaxHeight())
         }
     }
 }
@@ -551,7 +590,7 @@ private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () 
             if (cover != null) {
                 // A new cover cross-fades in (a chosen cover, or the newest photo after a change).
                 AnimatedContent(cover, transitionSpec = { motion.fadeThrough() }, contentKey = { it.id }, label = "albumCover") { shown ->
-                    AsyncImage(model = MediaThumb(shown.uri, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    AsyncImage(model = MediaThumb.of(shown, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
             } else {
                 Icon(Icons.Outlined.PhotoAlbum, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))

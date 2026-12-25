@@ -110,6 +110,7 @@ import com.markfoundry.gallery.settings.Look
 import com.markfoundry.gallery.settings.LookPresets
 import com.markfoundry.gallery.settings.LookSetting
 import com.markfoundry.gallery.settings.Page
+import com.markfoundry.gallery.ml.ModelRuntime
 import com.markfoundry.gallery.settings.PrivacyReport
 import com.markfoundry.gallery.settings.Setting
 import com.markfoundry.gallery.settings.SettingsBackup
@@ -485,7 +486,9 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
     val hits = remember(query, s, ctx.env) { SettingsRegistry.search(query, s, ctx.env) }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) onDone() }
 
-    fun page(p: Page, summary: String = SettingsIndex.summary(p, s, ctx.env, PrivacyReport.offline(ctx.facts.requested))) =
+    val consent by remember(context) { ModelRuntime.get(context).consent.flow }.collectAsStateWithLifecycle()
+    val privacy = PrivacyReport.summary(ctx.facts.requested, consent)
+    fun page(p: Page, summary: String = SettingsIndex.summary(p, s, ctx.env, privacy)) =
         HomeRow(p.key, p.title, summary, p.icon) { ctx.actions.openPage(p, null) }
 
     val groups: List<List<HomeRow>> = buildList {

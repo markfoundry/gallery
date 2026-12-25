@@ -78,6 +78,7 @@ import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
 import com.markfoundry.gallery.ui.components.REST_MS
 import com.markfoundry.gallery.ui.components.ThumbLoads
 import com.markfoundry.gallery.ui.components.drawGlyph
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.theme.BadgeSizes
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
@@ -355,7 +356,9 @@ private fun StripA11y(state: PreviewStripState, items: List<MediaItem>, modifier
 @Composable
 private fun StripThumb(item: MediaItem, index: Int, bucket: Int, loads: ThumbLoads, shape: Shape, width: Dp, placeholder: Color, play: Painter) {
     val context = LocalPlatformContext.current
-    val request = remember(item.uri, bucket) { thumbRequest(context, item, bucket) }
+    // Asked here, not inside remember: a folder blurred (or shown) while the viewer is open must not keep its old request.
+    val blurred = PrivateBlur.current.isBlurred(item)
+    val request = remember(item.uri, bucket, blurred) { thumbRequest(context, item, bucket, blurred) }
     val waits by remember(loads, index) { derivedStateOf { loads.waits(index) } }
     val box = Modifier
         .size(width, StripSizes.item)
@@ -387,9 +390,11 @@ internal fun ScrubPreview(state: PreviewStripState, items: List<MediaItem>, back
     val item = state.preview?.let { items.getOrNull(it) } ?: return
     val context = LocalPlatformContext.current
     val bucket = state.bucket
-    val last = remember { arrayOfNulls<MemoryCache.Key>(1) }
-    val request = remember(item.uri, bucket) {
-        val thumb = MediaThumb(item.uri, bucket)
+    // A new blur state starts from no placeholder: the last picture may be a sharp one of a folder blurred since.
+    val blurred = PrivateBlur.current.isBlurred(item)
+    val last = remember(PrivateBlur.current) { arrayOfNulls<MemoryCache.Key>(1) }
+    val request = remember(item.uri, bucket, blurred) {
+        val thumb = MediaThumb.of(item, bucket, blurred)
         ImageRequest.Builder(context).data(thumb).memoryCacheKey(thumb.cacheKey).placeholderMemoryCacheKey(last[0]).build()
     }
     Box(Modifier.fillMaxSize().background(background).clearAndSetSemantics {}) {
@@ -403,8 +408,8 @@ internal fun ScrubPreview(state: PreviewStripState, items: List<MediaItem>, back
     }
 }
 
-private fun thumbRequest(context: PlatformContext, item: MediaItem, bucket: Int): ImageRequest {
-    val thumb = MediaThumb(item.uri, bucket)
+private fun thumbRequest(context: PlatformContext, item: MediaItem, bucket: Int, blurred: Boolean): ImageRequest {
+    val thumb = MediaThumb.of(item, bucket, blurred)
     return ImageRequest.Builder(context).data(thumb).memoryCacheKey(thumb.cacheKey).crossfade(THUMB_FADE_MS).build()
 }
 

@@ -58,6 +58,7 @@ import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.domain.FormatKind
 import com.markfoundry.gallery.settings.SettingsStore
+import com.markfoundry.gallery.ui.privacy.SecureAppWindow
 import com.markfoundry.gallery.ui.albums.CoverThumb
 import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.albums.thumbPx
@@ -90,6 +91,7 @@ class PickActivity : ComponentActivity() {
         setResult(RESULT_CANCELED)
         setContent {
             val settings by store.flow.collectAsStateWithLifecycle()
+            SecureAppWindow(settings.hideRecentsPreview) // statsblur: "Hide app preview in recent apps" covers every screen of the app
             GalleryTheme(settings) {
                 PickScreen(OpenRequests.pickTitle(kinds, multiple), multiple, wanted, onPicked = ::answer, onCancel = ::finish)
             }

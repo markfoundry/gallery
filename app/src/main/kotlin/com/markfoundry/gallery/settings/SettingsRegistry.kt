@@ -43,7 +43,7 @@ sealed interface Availability {
     data object Hidden : Availability
 }
 
-/** Anything the settings search can find: a setting, or a card such as "Open Trash" or "No internet permission". */
+/** Anything the settings search can find: a setting, or a card such as "Open Trash" or "Internet use". */
 sealed interface Entry {
     val key: String
     val title: String
@@ -578,6 +578,22 @@ object SettingsRegistry {
         { it.saveRecentSearches }, { s, v -> s.copy(saveRecentSearches = v) },
     )
 
+    // Private blur (statsblur, 12-25): folders are marked in the album options sheet; these two switches go with them.
+    val hideRecentsPreview = ToggleSetting(
+        "hideRecentsPreview", "Hide app preview in recent apps",
+        "Recent apps shows a blank card for Photos. Screenshots and screen recording stop working in the app too",
+        Page.PRIVACY, true,
+        listOf("recent apps", "recents", "app switcher", "overview", "preview", "screenshot", "secure", "blank", "hide", "private"),
+        { it.hideRecentsPreview }, { s, v -> s.copy(hideRecentsPreview = v) },
+    )
+    val blurInViewer = ToggleSetting(
+        "blurInViewer", "Blur also in the viewer until tapped",
+        "A photo from a blurred folder opens blurred. Tap it to show it",
+        Page.PRIVACY, false,
+        listOf("blur", "blurred", "private", "viewer", "tap", "hide", "folder", "reveal"),
+        { it.blurInViewer }, { s, v -> s.copy(blurInViewer = v) },
+    )
+
     // Smart search (owner request 12-25). The switch is the consent: nothing is indexed and no model is loaded while it
     // is off. The two indexing switches only mean something once it is on.
     private val unlessSmartOn: (AppSettings, Env) -> Availability = { s, _ ->
@@ -673,6 +689,8 @@ object SettingsRegistry {
         saveRecentSearches,
         peopleEnabled, vaultLockAfter, vaultBiometric,
         smartSearchEnabled, smartSearchCharging, smartSearchAuto,
+        // Private blur (statsblur): additive, at the end.
+        hideRecentsPreview, blurInViewer,
         liveTextEnabled, liveTextIndex, liveTextCharging,
     )
 
@@ -697,9 +715,24 @@ object SettingsRegistry {
             "mediaManagement", "Media management", "Move to Trash and edit without a prompt for every photo", Page.DELETE_SHARE,
             listOf("manage media", "special access", "prompt", "dialog", "permission"),
         )
-        val noInternet = CardEntry(
-            "noInternet", "No internet permission", "Photos cannot open a network connection", Page.PRIVACY,
-            listOf("internet", "network", "offline", "online", "analytics", "tracking", "ads", "cloud"),
+        val internetUse = CardEntry(
+            "internetUse", "Internet use", "Only to download model files you choose. Never your photos or data", Page.PRIVACY,
+            listOf("internet", "network", "offline", "online", "analytics", "tracking", "ads", "cloud", "connect", "permission"),
+        )
+        // Model downloads (owner decision 12-25). Their state is the consent file (ml/ModelConsent), not AppSettings, so a
+        // restored settings backup can never turn a download on.
+        val allowDownloads = CardEntry(
+            "allowDownloads", "Allow model downloads", "Off: Photos asks before each download. On: it downloads the models its features need without asking",
+            Page.PRIVACY,
+            listOf("download", "downloads", "model", "models", "consent", "allow", "internet", "network", "ask", "smart search", "live text", "cutout"),
+        )
+        val downloadOnMobile = CardEntry(
+            "downloadOnMobile", "Download on mobile data", "Off: downloads wait for Wi-Fi", Page.PRIVACY,
+            listOf("mobile data", "cellular", "wifi", "wi-fi", "metered", "data plan", "download", "network"),
+        )
+        val downloadedModels = CardEntry(
+            "downloadedModels", "Downloaded models", "Each model, its size, and Delete", Page.PRIVACY,
+            listOf("models", "delete models", "storage", "size", "space", "remove", "download", "clip", "ocr", "u2net"),
         )
         val permissions = CardEntry(
             "permissions", "Permissions Photos asks for", "Each one, its state and why", Page.PRIVACY,
@@ -751,6 +784,11 @@ object SettingsRegistry {
             "smartIndex", "Index", "Progress, Scan now, Pause and Delete the index", Page.SMART_SEARCH,
             listOf("index", "scan", "scan now", "progress", "pause", "delete", "rebuild", "smart search"),
         )
+        // Private blur (statsblur): the marked folders, and showing them for this session.
+        val privateFolders = CardEntry(
+            "privateFolders", "Blurred folders", "Folders whose thumbnails are blurred: show them for now, or unblur one", Page.PRIVACY,
+            listOf("blur", "blurred", "private", "folders", "hide", "reveal", "thumbnails", "unblur"),
+        )
         // Live Text (12-25): what it does and does not read, and the text index.
         val liveTextAbout = CardEntry(
             "liveTextAbout", "What Live Text does", "Copy text from a photo and search the text in photos, on this phone, in Chinese and English", Page.LIVE_TEXT,
@@ -761,9 +799,10 @@ object SettingsRegistry {
             listOf("index", "scan", "scan now", "progress", "pause", "delete", "rebuild", "live text", "text"),
         )
         val all = listOf(
-            lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, noInternet, permissions, onDevice,
+            lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, internetUse, allowDownloads, downloadOnMobile, downloadedModels, permissions, onDevice,
             clearRecentSearches, backup, resetAll, about, licences, licenceTexts, rebuildIndex,
             smartAbout, smartModels, smartIndex,
+            privateFolders,
             liveTextAbout, liveTextIndexCard,
         )
     }

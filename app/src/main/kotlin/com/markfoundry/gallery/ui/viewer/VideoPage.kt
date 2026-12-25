@@ -98,6 +98,7 @@ import androidx.media3.exoplayer.SeekParameters
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.ZoomMath
+import com.markfoundry.gallery.ui.components.LocalOnlyPlayback
 import com.markfoundry.gallery.ui.components.dot.DotSeekBar
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
@@ -198,6 +199,7 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
     }
 
     private fun ensurePlayer(): ExoPlayer = player ?: ExoPlayer.Builder(context)
+        .setMediaSourceFactory(LocalOnlyPlayback.mediaSourceFactory(context))
         .setAudioAttributes(VIDEO_AUDIO, AutoplayPolicy.takesAudioFocus(muted))
         .setHandleAudioBecomingNoisy(true)
         .build()
@@ -486,7 +488,7 @@ internal fun VideoPage(
                 // The poster also stands in once the video has ended: the surface may not keep its last frame.
                 if (!loaded || video.renderedId != item.id || video.ended) {
                     AsyncImage(
-                        model = MediaThumb(item.uri, POSTER_PX),
+                        model = MediaThumb.revealed(item, POSTER_PX),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),

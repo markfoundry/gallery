@@ -53,6 +53,23 @@ sealed interface Term {
     data class MinSize(val bytes: Long) : Term {
         override val label: String get() = "Over ${SizeFormat.bytes(bytes, Locale.ENGLISH)}"
     }
+
+    // Tags (12-25): the user's own tags and ratings, found through the index's tag overlay ([SearchIndex.build]).
+
+    /** The tag with this name (any case), typed as `#beach` or chosen as a chip. A tag that does not exist finds nothing. */
+    data class Tag(val name: String) : Term {
+        override val label: String get() = "#$name"
+    }
+
+    /** At least [stars] stars. */
+    data class MinRating(val stars: Int) : Term {
+        override val label: String get() = "Rated $stars+"
+    }
+
+    /** Any tag at all. */
+    data object AnyTag : Term {
+        override val label: String get() = "Has tag"
+    }
 }
 
 /** Turns typed text into [Term]s. Pure: no Android types. */
@@ -80,15 +97,21 @@ object QueryParser {
         put("sept", 9)
     }
 
-    private val token = Regex("\"([^\"]*)\"?|[^\\s,;]+")
+    // `#"road trip"` is a tag with a space in it; a quoted phrase is words; anything else runs to a space or comma.
+    private val token = Regex("#\"([^\"]*)\"?|\"([^\"]*)\"?|[^\\s,;]+")
     private val ordinal = Regex("^(\\d{1,2})(st|nd|rd|th)?$")
 
-    private data class Token(val text: String, val quoted: Boolean)
+    private data class Token(val text: String, val quoted: Boolean, val tag: Boolean = false)
 
     fun parse(text: String, locale: Locale = Locale.getDefault()): List<Term> {
         val tokens = token.findAll(text.lowercase(Locale.ROOT)).map { m ->
-            val quoted = m.groups[1]
-            if (quoted != null) Token(quoted.value.trim(), true) else Token(m.value.trim('.', '!', '?', '(', ')'), false)
+            val tagQuoted = m.groups[1]
+            val quoted = m.groups[2]
+            when {
+                tagQuoted != null -> Token(tagQuoted.value.trim(), quoted = false, tag = true)
+                quoted != null -> Token(quoted.value.trim(), true)
+                else -> Token(m.value.trim('.', '!', '?', '(', ')'), false)
+            }
         }.filter { it.text.isNotEmpty() }.toList()
 
         val out = ArrayList<Term>()
@@ -102,6 +125,15 @@ object QueryParser {
                 continue
             }
             val w = t.text
+            // Tags: `#beach` or `#"road trip"`. A lone "#" or "##" is only text.
+            if (t.tag || (w.length > 1 && w.startsWith("#"))) {
+                val name = TagNames.clean(w)
+                if (name.isNotEmpty()) {
+                    out += Term.Tag(name)
+                    i++
+                    continue
+                }
+            }
             val next = tokens.getOrNull(i + 1)?.takeUnless { it.quoted }?.text
 
             val relative = relative(w, next)
@@ -201,6 +233,8 @@ class SearchIndex private constructor(
     private val folders: Array<String>,
     /** Index position to the keys of the user's albums the item is in (only items in one). */
     private val albumKeys: Map<Int, List<String>>,
+    /** The user's tags and ratings laid over the items, or null when there are none. */
+    private val tagging: Tagging? = null,
 ) {
     val items: List<MediaItem> get() = base.sorted
     val size: Int get() = base.sorted.size
@@ -240,6 +274,25 @@ class SearchIndex private constructor(
     internal fun inAlbum(i: Int, wanted: Set<String>): Boolean = albumKeys[i]?.any { it in wanted } == true
     internal fun ymd(i: Int) = ymd[i]
     internal fun isScreenshot(i: Int) = base.screenshot[i]
+
+    /** The id of the tag called [name] (any case), or null when there is none. */
+    internal fun tagId(name: String): Long? = tagging?.byName?.get(TagNames.key(TagNames.clean(name)))
+
+    internal fun hasAllTags(i: Int, wanted: LongArray): Boolean {
+        val have = tagging?.ids?.get(i) ?: return false
+        for (w in wanted) if (have.indexOf(w) < 0) return false
+        return true
+    }
+
+    internal fun hasAnyTag(i: Int): Boolean = tagging?.ids?.get(i) != null
+
+    internal fun stars(i: Int): Int = tagging?.stars?.get(i)?.toInt() ?: 0
+
+    /** Whether any photo has stars, so the filter sheet offers "Rated 4+" even when no photo has a tag. */
+    val anyRated: Boolean by lazy(LazyThreadSafetyMode.NONE) { tagging?.stars?.any { it > 0 } == true }
+
+    /** Each item's tag ids (null for one with none), its stars, and the tag ids by lower-cased name. */
+    internal class Tagging(val ids: Array<LongArray?>, val stars: ByteArray, val byName: Map<String, Long>)
 
     /** The library part: everything that depends only on the items and the zone. */
     private class Base(val source: List<MediaItem>, val zone: ZoneId) {
@@ -283,10 +336,19 @@ class SearchIndex private constructor(
         /** The last library part built, kept softly (a few MB for a large library) so memory pressure can drop it. */
         @Volatile private var last: SoftReference<Base>? = null
 
-        /** [albums]: the user's own albums to search too (virtual ones; folders are found by each item's own path). */
-        fun build(items: List<MediaItem>, zone: ZoneId = ZoneId.systemDefault(), albums: List<Album> = emptyList()): SearchIndex {
+        /**
+         * [albums]: the user's own albums to search too (virtual ones; folders are found by each item's own path).
+         * [tags]: the user's tags and ratings, laid over the items so `#beach`, a tag chip, "Rated 4+" and "Has tag" work.
+         */
+        fun build(
+            items: List<MediaItem>,
+            zone: ZoneId = ZoneId.systemDefault(),
+            albums: List<Album> = emptyList(),
+            tags: TagLibrary = TagLibrary.EMPTY,
+        ): SearchIndex {
             val base = last?.get()?.takeIf { it.source === items && it.zone == zone } ?: Base(items, zone).also { last = SoftReference(it) }
-            if (albums.isEmpty()) return SearchIndex(base, base.folders, emptyMap())
+            val tagging = tagging(base, tags)
+            if (albums.isEmpty()) return SearchIndex(base, base.folders, emptyMap(), tagging)
             // Each album's key and its lower-cased name behind the separator, worked out once, in album order.
             val memberOf = LinkedHashMap<Long, MutableList<Pair<String, String>>>()
             for (a in albums) {
@@ -300,7 +362,23 @@ class SearchIndex private constructor(
                 albumKeys[i] = own.map { it.first }
                 folders[i] = base.folders[i] + own.joinToString("") { it.second }
             }
-            return SearchIndex(base, folders, albumKeys)
+            return SearchIndex(base, folders, albumKeys, tagging)
+        }
+
+        private fun tagging(base: Base, tags: TagLibrary): Tagging? {
+            if (tags.isEmpty) return null
+            val n = base.sorted.size
+            val ids = arrayOfNulls<LongArray>(n)
+            val stars = ByteArray(n)
+            if (tags.entries.isNotEmpty()) {
+                val entries = tags.entriesFor(base.sorted)
+                for (i in 0 until n) {
+                    val e = entries[i] ?: continue
+                    if (e.tagIds.isNotEmpty()) ids[i] = e.tagIds.toLongArray()
+                    stars[i] = e.stars.toByte()
+                }
+            }
+            return Tagging(ids, stars, tags.tags.associate { TagNames.key(it.name) to it.id })
         }
     }
 }
@@ -350,7 +428,11 @@ object Search {
     private fun matches(index: SearchIndex, terms: List<Term>, nowMs: Long, zone: ZoneId, locale: Locale): List<Int>? {
         if (terms.isEmpty()) return null
         val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-        val words = terms.filterIsInstance<Term.Word>().map { it.text.lowercase(Locale.ROOT) }.distinct()
+        // A `#word` with no tag of that name is only text, as it was before tags: it looks in file and folder names for "#word".
+        val tagNames = terms.filterIsInstance<Term.Tag>().map { it.name }
+        val tagIds = tagNames.map { index.tagId(it) }
+        val words = (terms.filterIsInstance<Term.Word>().map { it.text } + tagNames.filterIndexed { i, _ -> tagIds[i] == null }.map { "#$it" })
+            .map { it.lowercase(Locale.ROOT) }.distinct()
         val kinds = terms.filterIsInstance<Term.Kind>().map { it.kind }.toSet()
         // Photos and videos together means both, not neither.
         val photo = MediaKind.PHOTO in kinds && MediaKind.VIDEO !in kinds
@@ -367,6 +449,11 @@ object Search {
         val folders = terms.filterIsInstance<Term.Folder>().map { it.key }.toSet()
         val anyAlbum = folders.any(VirtualAlbums::isKey)
         val needsDate = years.isNotEmpty() || months.isNotEmpty() || days.isNotEmpty()
+        // Tags: every tag that exists must be on the item; ratings and "has a tag" narrow further.
+        val existing = tagIds.filterNotNull()
+        val wantedTags = if (existing.isEmpty()) null else existing.toLongArray()
+        val minStars = terms.filterIsInstance<Term.MinRating>().maxOfOrNull { it.stars } ?: 0
+        val anyTag = terms.any { it is Term.AnyTag }
 
         val hits = ArrayList<Int>()
         for (i in 0 until index.size) {
@@ -377,6 +464,9 @@ object Search {
             if (favorite && !item.favorite) continue
             if (minBytes != null && item.sizeBytes <= minBytes) continue
             if (folders.isNotEmpty() && index.key(i) !in folders && !(anyAlbum && index.inAlbum(i, folders))) continue
+            if (wantedTags != null && !index.hasAllTags(i, wantedTags)) continue
+            if (anyTag && !index.hasAnyTag(i)) continue
+            if (minStars > 0 && index.stars(i) < minStars) continue
             val d = index.ymd(i)
             if (ranges.isNotEmpty() && ranges.none { it(d) }) continue
             if (dates.isNotEmpty() && !dates.all { it(d) }) continue
@@ -423,11 +513,30 @@ sealed interface Suggestion {
         override val label: String get() = text
         override val kind: String get() = "File name"
     }
+
+    /** One of the user's tags, with how many photos have it. */
+    data class Tag(override val label: String, override val count: Int) : Suggestion {
+        override val kind: String get() = "Tag"
+    }
+}
+
+/** A tag as the Search screen lists it: its name and how many photos in the library have it. */
+data class TagRef(val name: String, val count: Int)
+
+object TagRefs {
+    /** The tags that at least one of [items] has, most used first (then by name), at most [limit]. */
+    fun of(tags: TagLibrary, items: List<MediaItem>, limit: Int = Int.MAX_VALUE): List<TagRef> {
+        val counts = tags.counts(items)
+        return tags.tags.mapNotNull { t -> counts[t.id]?.takeIf { it > 0 }?.let { TagRef(t.name, it) } }
+            .sortedWith(compareByDescending<TagRef> { it.count }.thenBy { TagNames.key(it.name) })
+            .take(limit)
+    }
 }
 
 object Suggestions {
     const val MAX = 6
     private const val MAX_FOLDERS = 3
+    private const val MAX_TAGS = 2
 
     /**
      * Up to [MAX] rows for the typed [text]: folders whose name contains it (those starting with it first), dates it
@@ -441,15 +550,22 @@ object Suggestions {
         nowMs: Long = System.currentTimeMillis(),
         zone: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
+        tags: List<TagRef> = emptyList(),
     ): List<Suggestion> {
         val q = text.trim().lowercase(Locale.ROOT)
         if (q.isEmpty()) return emptyList()
         val out = ArrayList<Suggestion>(MAX)
+        // A leading # asks for tags first; a file name that has the "#word" is still offered after them.
+        if (q.startsWith("#")) {
+            val names = index.countNamesContaining(q)
+            return (tagRows(q.drop(1), tags, MAX) + listOfNotNull(Suggestion.FileName(text.trim(), names).takeIf { names > 0 })).take(MAX)
+        }
         folders.asSequence()
             .filter { it.count > 0 && it.name.lowercase(Locale.ROOT).contains(q) }
             .sortedWith(compareByDescending<FolderRef> { it.name.lowercase(Locale.ROOT).startsWith(q) }.thenByDescending { it.count })
             .take(MAX_FOLDERS)
             .forEach { out += Suggestion.Folder(it.key, it.name, it.count) }
+        out += tagRows(q, tags, MAX_TAGS)
         val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
         for (filter in DateQuery.suggest(q, today, index.years().map { it.first })) {
             val n = index.count(DateQuery.matcher(filter, today, locale))
@@ -458,5 +574,24 @@ object Suggestions {
         val names = index.countNamesContaining(q)
         if (names > 0) out += Suggestion.FileName(text.trim(), names)
         return out.take(MAX)
+    }
+
+    /** Tags whose name is [q], starts with it or contains it (in that order, then the most used), with photos. */
+    private fun tagRows(q: String, tags: List<TagRef>, max: Int): List<Suggestion> {
+        val needle = TagNames.key(q.trim())
+        if (needle.isEmpty()) return emptyList()
+        fun rank(t: TagRef): Int {
+            val k = TagNames.key(t.name)
+            return when {
+                k == needle -> 0
+                k.startsWith(needle) -> 1
+                k.contains(needle) -> 2
+                else -> 3
+            }
+        }
+        return tags.filter { it.count > 0 && rank(it) < 3 }
+            .sortedWith(compareBy<TagRef> { rank(it) }.thenByDescending { it.count }.thenBy { TagNames.key(it.name) })
+            .take(max)
+            .map { Suggestion.Tag(it.name, it.count) }
     }
 }

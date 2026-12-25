@@ -1,0 +1,478 @@
+package com.markfoundry.gallery.convert
+
+import android.content.Context
+import android.util.Log
+import com.markfoundry.gallery.actions.BackupState
+import com.markfoundry.gallery.actions.OriginalBackups
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.OrganizeStores
+import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.edit.DecodeBudget
+import com.markfoundry.gallery.edit.Saver
+import java.io.File
+import java.util.EnumMap
+import java.util.UUID
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * The converter's process-wide state (plan h), shared by the Cleanup card, the screen and [ConvertWorker]: whether
+ * this phone can make HEIC, the file check of the library's JPGs, the estimate, the run as its journal tells it, and
+ * the steps that need the screen (the system's Trash and Restore dialogs without media management, Undo all).
+ * One run at a time; the journal is the truth, this only mirrors it.
+ */
+class ConvertEngine private constructor(private val app: Context) {
+    enum class Support { CHECKING, NONE, OK }
+
+    /** The file check's result before options: [skipped] holds what no option changes. */
+    class Scan(val candidates: List<Candidate>, val skipped: Map<SkipReason, Int>, val nowMs: Long, val key: Long, val jpgCount: Int)
+
+    /** The estimate's answer for one preset: [Decision.quality] is HeifWriter's for this phone, [Decision.canRun] says whether a run is offered. */
+    data class Estimate(val preset: QualityPreset, val key: Long, val decision: Decision) {
+        val quality: Int get() = decision.quality
+
+        fun savingFor(bytes: Long): Long = decision.savingFor(bytes)
+
+        fun neededFor(bytes: Long): Long = decision.neededFor(bytes)
+    }
+
+    data class State(
+        val support: Support = Support.CHECKING,
+        /** The card's line before any file is read: JPGs the quick rules allow, and their bytes. */
+        val card: Pair<Int, Long>? = null,
+        val scan: Scan? = null,
+        /** Files checked of total while the file check runs. */
+        val checking: Pair<Int, Int>? = null,
+        /** The estimate of each preset for the current [scan] (cleared when the file check runs again). */
+        val estimates: Map<QualityPreset, Estimate> = emptyMap(),
+        /** The preset whose six sample photos are being converted now. */
+        val estimatingPreset: QualityPreset? = null,
+        val run: RunState? = null,
+        val progress: ConvertRun.Progress? = null,
+        val running: Boolean = false,
+        val lastEnd: ConvertRun.End? = null,
+        /** JPGs Undo all must get back from Trash through the system dialog (no media management). */
+        val toRestore: List<Long> = emptyList(),
+        val undoing: Boolean = false,
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.e(TAG, "scope: failed", e) })
+    private val _state = MutableStateFlow(State())
+    val state: StateFlow<State> = _state.asStateFlow()
+
+    val journal = ConvertJournal(ConvertFiles.journal(app))
+    private val library = HeicLibrary(app)
+    private val runLock = ReentrantLock()
+
+    @Volatile private var cancelRequested = false
+    private var scanJob: Job? = null
+    private var estimateJob: Job? = null
+
+    init {
+        scope.launch {
+            val ok = runCatching { HeicSupport.check(app) }.getOrDefault(false)
+            _state.update { it.copy(support = if (ok) Support.OK else Support.NONE) }
+        }
+        reload(recover = true)
+    }
+
+    private fun port(converter: PhotoConverter?) = AndroidRunPort(converter, library)
+
+    /** A run on this phone; the stores a remap (or its reversal in recovery) must reach are registered first. */
+    private fun newRun(converter: PhotoConverter? = null): ConvertRun {
+        BuiltInRemaps.register(app)
+        return ConvertRun(journal, port(converter), ConvertFiles.temp(app), log = { Log.i(TAG, it) })
+    }
+
+    /** Re-reads the journal off the main thread; with [recover], first puts right what a crash left (only when no run is going). */
+    fun reload(recover: Boolean = false) {
+        scope.launch { reloadNow(recover) }
+    }
+
+    private fun reloadNow(recover: Boolean = false) {
+        if (recover && runLock.tryLock()) {
+            try {
+                journal.load()?.let { newRun().recover(it) }
+            } catch (e: Exception) {
+                Log.w(TAG, "reload: recovery failed", e)
+            } finally {
+                runLock.unlock()
+            }
+        }
+        val run = runCatching { journal.load() }.getOrNull()
+        _state.update { it.copy(run = run) }
+    }
+
+    private fun visible(items: List<MediaItem>): List<MediaItem> {
+        val hidden = OrganizeStores.albumPrefs(app).flow.value.hidden
+        return ConvertPlan.jpgs(items).filterNot { Albums.keyOf(it) in hidden }
+    }
+
+    private fun quickContext(all: List<MediaItem>, nowMs: Long): QuickContext {
+        val budget = HeicBudget.pixels(Runtime.getRuntime().maxMemory(), DecodeBudget.forTotalMemory(Saver.totalMemory(app)))
+        val backups = OriginalBackups(File(app.noBackupFilesDir, OriginalBackups.DIR))
+        // Read only: the editor's own OriginalBackups deletes expired ones.
+        val kept = backups.dir.listFiles()?.mapNotNull { f -> f.name.removeSuffix(".orig").takeIf { f.name.endsWith(".orig") }?.toLongOrNull() }
+            ?.filterTo(HashSet()) { id ->
+                backups.note(id)?.let { it.state == BackupState.KEPT && nowMs - it.atMs in 0 until OriginalBackups.KEEP_MS } == true
+            } ?: emptySet()
+        return QuickContext(nowMs, onlyOlderThanWeek = false, pixelBudget = budget, keptBackups = kept, heicNames = heicNames(all))
+    }
+
+    private fun heicNames(all: List<MediaItem>): Set<String> = all.filter { it.mime.equals("image/heic", true) || it.mime.equals("image/heif", true) }
+        .mapTo(HashSet()) { SkipRules.heicKey(it.relativePath, it.name) }
+
+    /** The card's numbers: quick rules only, no file read (cheap enough for every library change). */
+    fun card(items: List<MediaItem>) {
+        scope.launch {
+            val jpgs = visible(items)
+            val ctx = quickContext(items, System.currentTimeMillis())
+            val pass = jpgs.filter { SkipRules.quick(it, ctx) == null }
+            _state.update { it.copy(card = pass.size to pass.sumOf { p -> p.sizeBytes }) }
+        }
+    }
+
+    /**
+     * The file check (plan d): quick rules for every JPG, then each one's first 256 KB and last 64 KB. Kept until the
+     * library changes; [force] runs it again.
+     */
+    fun scan(items: List<MediaItem>, force: Boolean = false) {
+        val jpgs = visible(items)
+        // HEICs count too: one deleted (Undo all) lets its JPG back in ("already has a HEIC").
+        val key = ConvertPlan.fingerprint(jpgs) * 31 + heicNames(items).hashCode()
+        if (!force && (_state.value.scan?.key == key || (scanJob?.isActive == true && scanKey == key))) return
+        scanKey = key
+        scanJob?.cancel()
+        scanJob = scope.launch {
+            val job = coroutineContext.job
+            val now = System.currentTimeMillis()
+            val ctx = quickContext(items, now)
+            val skipped = EnumMap<SkipReason, Int>(SkipReason::class.java)
+            fun skip(r: SkipReason) { skipped[r] = (skipped[r] ?: 0) + 1 }
+            val pass = jpgs.filter { item -> SkipRules.quick(item, ctx)?.also(::skip) == null }
+            val candidates = ArrayList<Candidate>(pass.size)
+            _state.update { it.copy(checking = 0 to pass.size) }
+            HeicCodec().use { codec ->
+                val converter = PhotoConverter(app, codec)
+                try {
+                    pass.forEachIndexed { i, item ->
+                        job.ensureActive()
+                        val v = try {
+                            converter.inspect(item.id, Allow.ALL)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "scan: ${item.id} unreadable", e)
+                            SkipRules.Verdict.Skip(SkipReason.UNREADABLE)
+                        }
+                        when (v) {
+                            is SkipRules.Verdict.Skip -> skip(v.reason)
+                            is SkipRules.Verdict.Convert -> candidates += Candidate(item, v.portrait, v.ultraHdr, v.extraImages, OddSize.isOdd(item.width, item.height))
+                        }
+                        if (i % PROGRESS_EVERY == 0) _state.update { it.copy(checking = i to pass.size) }
+                    }
+                    Log.i(TAG, "scan: jpgs=${jpgs.size} candidates=${candidates.size} stay=${skipped.values.sum()} ${choiceLine(candidates)} skipped=$skipped")
+                    _state.update { it.copy(scan = Scan(candidates, skipped, now, key, jpgs.size), estimates = emptyMap()) }
+                } finally {
+                    if (scanKey == key) _state.update { it.copy(checking = null) }
+                }
+            }
+        }
+    }
+
+    @Volatile private var scanKey = 0L
+
+    fun eligible(allow: Allow, olderThanWeek: Boolean): Eligible? = _state.value.scan?.let {
+        ConvertPlan.eligible(it.candidates, it.skipped, it.nowMs, allow, olderThanWeek)
+    }
+
+    private fun choiceLine(candidates: List<Candidate>) = ConvertPlan.choiceCounts(candidates).let { "portraits=${it.portraits} ultraHdr=${it.ultraHdr} extraImages=${it.extraImages} oddSizes=${it.oddSizes}" }
+
+    /** The photos the estimate samples: those that need no choice of the user's, so the picks do not move when the options do. */
+    private fun samplePool(candidates: List<Candidate>): List<Candidate> =
+        candidates.filter { !it.ultraHdr && !it.extraImages }.takeIf { it.size >= SpaceEstimate.SAMPLES } ?: candidates
+
+    /**
+     * The estimate (plan e, f): [SpaceEstimate.SAMPLES] photos of the file check, from the middle of the sizes, are really
+     * converted into the cache, from the preset's start quality up to the lowest at which enough of them look the same
+     * ([QualityLadder.decide]); [Decision] says whether a run is offered and what to expect. The options only filter the
+     * photos, so the answer is kept when they change ([Estimate.savingFor]). When High fails, Smaller is tried at once so the
+     * screen can offer it ([ConvertText.offersSmaller]).
+     */
+    fun estimate(preset: QualityPreset) {
+        val scan = _state.value.scan ?: return
+        val pool = samplePool(scan.candidates)
+        if (pool.isEmpty()) return
+        val key = estimateKeyOf(scan, preset)
+        val s = _state.value
+        if (s.estimates[preset]?.key == key || (s.estimatingPreset == preset && estimateKey == key)) return
+        estimateJob?.cancel()
+        estimateJob = scope.launch {
+            val job = coroutineContext.job
+            var ranKey = key
+            try {
+                var next: QualityPreset? = preset
+                while (next != null) {
+                    val p: QualityPreset = next
+                    ranKey = estimateKeyOf(scan, p)
+                    estimateKey = ranKey
+                    _state.update { it.copy(estimatingPreset = p) }
+                    val decision = decide(p, pool, job)
+                    // The file check may have run again meanwhile (new scan, estimates cleared): an answer for the old one is dropped.
+                    _state.update { if (it.scan?.key == scan.key) it.copy(estimates = it.estimates + (p to Estimate(p, ranKey, decision))) else it }
+                    val smallerKnown = _state.value.estimates[QualityPreset.SMALLER]?.key == estimateKeyOf(scan, QualityPreset.SMALLER)
+                    next = if (p == QualityPreset.HIGH && !decision.canRun && !smallerKnown) QualityPreset.SMALLER else null
+                }
+            } finally {
+                if (estimateKey == ranKey) _state.update { it.copy(estimatingPreset = null) }
+            }
+        }
+    }
+
+    private fun estimateKeyOf(scan: Scan, preset: QualityPreset) = scan.key * 31 + preset.ordinal
+
+    /** The six samples at each quality of the ladder until the gate has its answer; every quality and the decision go to logcat (tag HeicConvert). */
+    private fun decide(preset: QualityPreset, pool: List<Candidate>, job: Job): Decision {
+        val picks = SpaceEstimate.samplePicks(pool.map { PickCandidate(it.item.sizeBytes, it.portrait, SpaceEstimate.isNight(it.item.takenMs)) }).map { pool[it] }
+        Log.i(TAG, "estimate: $preset samples=${picks.map { "${it.item.id}:${it.item.sizeBytes}${sampleLabel(it).let { l -> if (l.isEmpty()) "" else ":$l" }}" }}")
+        val out = File(ConvertFiles.temp(app), "sample.heic")
+        return HeicCodec().use { codec ->
+            val converter = PhotoConverter(app, codec)
+            QualityLadder.decide(preset) { q ->
+                job.ensureActive()
+                val results = picks.map { c ->
+                    val r = converter.trial(c.item.id, q, Allow.ALL, out)
+                    SampleResult(c.item.sizeBytes, r?.first, r?.second, sampleLabel(c))
+                }
+                Log.i(TAG, "estimate: $preset q=$q ssim=${results.map { it.ssim?.let { v -> "%.4f".format(v) } }} bytes=${results.map { "${it.heicBytes}/${it.jpgBytes}" }}")
+                results
+            }
+        }.also { Log.i(TAG, it.logLine()) }
+    }
+
+    private fun sampleLabel(c: Candidate): String =
+        listOfNotNull("portrait".takeIf { c.portrait }, "night".takeIf { SpaceEstimate.isNight(c.item.takenMs) }).joinToString(" and ")
+
+    @Volatile private var estimateKey = 0L
+
+    fun freeBytes(): Long = library.freeBytes()
+
+    /** Starts a run of what is eligible now with [options] at the estimate's quality. False when it cannot start. */
+    fun start(options: RunOptions): Boolean {
+        val s = _state.value
+        // The gate said no: too few samples made a good HEIC, so this phone is not shown to manage it.
+        val estimate = s.estimates[options.preset]?.takeIf { it.decision.canRun } ?: return false
+        val el = eligible(options.allow, options.onlyOlderThanWeek) ?: return false
+        if (el.items.isEmpty() || s.running || s.run?.let { !it.ended || it.waitingForTrash().isNotEmpty() } == true) return false
+        scope.launch {
+            runLock.withLock {
+                journal.begin(UUID.randomUUID().toString(), System.currentTimeMillis(), options, el.items.map(ConvertPlan::planned))
+                journal.quality(estimate.quality)
+            }
+            cancelRequested = false
+            _state.update { it.copy(lastEnd = null, progress = null) }
+            reloadNow()
+            ConvertWork.enqueue(app, options.onlyWhileCharging)
+        }
+        return true
+    }
+
+    /** The worker's body: the run under the lock, its progress mirrored here. */
+    fun runWork(shouldStop: () -> Boolean, onProgress: (ConvertRun.Progress) -> Unit): ConvertRun.End {
+        // Recovery at start or a Cancel may hold the lock for a moment; never give up the run for it.
+        runLock.lock()
+        var end = ConvertRun.End.STOPPED
+        try {
+            BuiltInRemaps.register(app)
+            _state.update { it.copy(running = true, lastEnd = null) }
+            end = HeicCodec().use { codec ->
+                newRun(PhotoConverter(app, codec)).run({ shouldStop() || cancelRequested }) { p ->
+                    _state.update { it.copy(progress = p) }
+                    onProgress(p)
+                }
+            }
+            if (cancelRequested) endCancelled()
+            return end
+        } finally {
+            _state.update { it.copy(running = false, lastEnd = end) }
+            runLock.unlock()
+            reloadNow()
+        }
+    }
+
+    private fun endCancelled() {
+        journal.load()?.takeIf { !it.ended }?.let { journal.ended(System.currentTimeMillis(), cancelled = true) }
+        cancelRequested = false
+    }
+
+    /** Pause: the worker stops after the photo it is on; the journal keeps the place. */
+    fun pause() = ConvertWork.cancel(app)
+
+    fun resume() {
+        val run = _state.value.run ?: return
+        if (run.ended) return
+        _state.update { it.copy(lastEnd = null) }
+        ConvertWork.enqueue(app, run.options.onlyWhileCharging)
+    }
+
+    /** Cancel: no more photos; those converted stay converted (Undo all takes them back). */
+    fun cancel() {
+        cancelRequested = true
+        ConvertWork.cancel(app)
+        scope.launch {
+            if (runLock.tryLock()) {
+                try {
+                    journal.load()?.let { if (!it.ended) newRun().recover(it) }
+                    endCancelled()
+                } finally {
+                    runLock.unlock()
+                }
+            }
+            reloadNow()
+        }
+    }
+
+    /**
+     * The next JPGs waiting for Trash, up to [ConvertPlan.DIALOG_CHUNK], for the screen to hand to `MediaActions.trash`.
+     * Android lets an app trash another app's files only through its request (emulator, 12-25: a direct IS_TRASHED
+     * update is refused even with media management), which needs an activity: with media management it asks nothing.
+     * Checked as it is asked: a JPG whose HEIC was trashed or deleted meanwhile keeps its place (its stores go back to it).
+     */
+    suspend fun nextTrashBatch(): List<MediaItem> = withContext(Dispatchers.IO) {
+        val run = journal.load() ?: return@withContext emptyList()
+        val (ok, lost) = ConvertPlan.trashable(run.waitingForTrash(), library::state)
+        if (lost.isNotEmpty()) {
+            Log.i(TAG, "nextTrashBatch: ${lost.size} JPGs stay, their HEIC is gone")
+            finishUndo(lost, deleteHeic = false)
+            reloadNow()
+        }
+        ok.take(ConvertPlan.DIALOG_CHUNK).map { ConvertPlan.itemOf(it.planned) }
+    }
+
+    /** After a system Trash or Restore dialog: notes what MediaStore now says, then goes on with Undo all. */
+    fun afterSystemDialog() {
+        scope.launch {
+            confirmNow()
+            if (_state.value.undoing) continueUndo()
+        }
+    }
+
+    private fun confirmNow() {
+        val run = journal.load() ?: return
+        for (e in run.waitingForTrash()) if (library.state(e.sourceId) != false) journal.trashed(e.sourceId)
+        reloadNow()
+    }
+
+    /**
+     * Undo all (plan h): JPGs still waiting get their stores back and lose their HEIC at once; JPGs in Trash come back
+     * first, through [State.toRestore] and the system's request on the screen (no dialog with media management), then
+     * the same. A JPG that left Trash for good keeps its HEIC: it is the only copy.
+     */
+    fun undoAll() {
+        val s = _state.value
+        if (s.running || s.run == null) return
+        scope.launch {
+            runLock.withLock {
+                _state.update { it.copy(undoing = true) }
+                val run = journal.load() ?: return@withLock
+                finishUndo(run.waitingForTrash())
+            }
+            continueUndo()
+        }
+    }
+
+    private fun continueUndo() {
+        runLock.withLock {
+            val run = journal.load() ?: return
+            val back = run.converted().filter { library.state(it.sourceId) == false }
+            finishUndo(back)
+            val left = run.converted().filter { e -> e !in back && library.state(e.sourceId) == true }.map { it.sourceId }
+            _state.update { it.copy(toRestore = left, undoing = left.isNotEmpty()) }
+        }
+        reloadNow()
+    }
+
+    /** The JPGs of [toRestore] for the system Restore dialog, up to [ConvertPlan.DIALOG_CHUNK]. */
+    fun restoreBatch(): List<MediaItem> {
+        val run = _state.value.run ?: return emptyList()
+        return _state.value.toRestore.take(ConvertPlan.DIALOG_CHUNK).mapNotNull { id -> run.entries[id]?.planned?.let(ConvertPlan::itemOf) }
+    }
+
+    /** Stops asking: what was put back stays put back. */
+    fun stopUndo() = _state.update { it.copy(toRestore = emptyList(), undoing = false) }
+
+    private fun finishUndo(entries: List<Entry>, deleteHeic: Boolean = true) {
+        if (entries.isEmpty()) return
+        BuiltInRemaps.register(app)
+        val changes = entries.mapNotNull { e -> e.newId?.let { id -> e.target?.let { t -> IdChange(e.sourceId, id, e.planned.file, t).reversed() } } }
+        MediaIdRemap.apply(changes)
+        BuiltInRemaps.flush()
+        for (e in entries) {
+            val id = e.newId
+            if (deleteHeic && id != null && !library.delete(id)) Log.w(TAG, "finishUndo: HEIC $id of ${e.sourceId} could not be deleted")
+            journal.undone(e.sourceId)
+        }
+    }
+
+    companion object {
+        private const val TAG = "HeicConvert"
+        private const val PROGRESS_EVERY = 20
+
+        @Volatile private var instance: ConvertEngine? = null
+
+        fun get(context: Context): ConvertEngine = instance ?: synchronized(this) {
+            instance ?: ConvertEngine(context.applicationContext).also { instance = it }
+        }
+    }
+}
+
+/** [RunPort] on MediaStore, the converter and [MediaIdRemap]. */
+internal class AndroidRunPort(private val converter: PhotoConverter?, private val library: HeicLibrary) : RunPort {
+    override fun current(id: Long): FileId? = library.current(id)
+
+    override fun convert(p: Planned, preset: QualityPreset, quality: Int, allow: Allow, out: File): PhotoConverter.Outcome {
+        val c = converter ?: error("convert: no converter for recovery")
+        val o = c.convert(p.sourceId, p.file.size, preset, quality, allow, out)
+        when (o) {
+            is PhotoConverter.Outcome.Ready -> Log.i(TAG, "convert: ${p.sourceId} q=${o.quality} ssim=${"%.4f".format(o.ssim)} ${o.file.length()} of ${p.file.size} bytes, ${c.lastTimings}")
+            is PhotoConverter.Outcome.Kept -> Log.i(TAG, "convert: ${p.sourceId} stays (${o.reason.name})")
+        }
+        return o
+    }
+
+    override fun publish(p: Planned, heic: File, onInserted: (Long) -> Unit) = library.publish(p, heic, onInserted)
+
+    override fun verify(id: Long, width: Int, height: Int) = library.verify(id, width, height)
+
+    override fun delete(id: Long) = library.delete(id)
+
+    override fun trashed(id: Long) = library.state(id)
+
+    override fun freeBytes() = library.freeBytes()
+
+    // The JPGs are another app's files (the camera's): only the system's request can trash them, from the screen.
+    override val canTrash: Boolean = false
+
+    override fun trash(ids: Collection<Long>): Set<Long> = emptySet()
+
+    override fun remap(changes: List<IdChange>): List<String> {
+        val failed = MediaIdRemap.apply(changes)
+        BuiltInRemaps.flush()
+        return failed
+    }
+
+    private companion object {
+        const val TAG = "HeicConvert"
+    }
+}

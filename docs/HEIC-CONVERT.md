@@ -1,0 +1,256 @@
+# Save space: JPG to HEIC
+
+Library > Cleanup > "Save space: JPG to HEIC". The design and the measurements behind it are in
+[HEIC-CONVERT-PLAN.md](HEIC-CONVERT-PLAN.md); this file describes what was built and what the emulator showed.
+The encoder is `androidx.heifwriter:heifwriter:1.2.0` (Apache-2.0, listed under AndroidX in Settings > About > Open
+source licences).
+
+## What the user sees
+
+- **Card** on the Cleanup overview, under the categories (also when there is nothing else to clean up). It stays
+  hidden until this phone's HEIC encoder has passed its self-test, and while there is nothing to say. Its line:
+  the run's progress, "Paused at 120 of 1,508", "8 JPGs ready for Trash", "About 3.4 GB smaller" once estimated,
+  else "1,508 JPGs, 6.6 GB" (quick rules only, no file read).
+- **Screen**: the file check ("Checking 300 of 1,508 JPGs"), then the number of JPGs and bytes, **the line under the
+  title** (see "Why Convert can be off" below: it always says what to expect, or the specific reason Convert is off),
+  a collapsed **Details** row (the six sample photos at every quality tried), Quality (High (default) / Smaller),
+  the choices (Include portraits; Trim odd-size photos, on; Include Ultra HDR photos, off; Include photos with extra
+  images inside, off; each with the number of photos it concerns and what is lost), Only photos older than 7 days
+  (off), Only while charging (on by default above 200 photos, and it says so), "Convert N photos" with
+  "2,683 will be converted; 2,417 stay JPG" under it, and "Staying as JPG": the number of different photos that stay
+  and every reason with its count. A choice row is shown only when it concerns at least one photo, and stays
+  reachable when everything is filtered out (all Ultra HDR, say). Photo location access can be allowed from the
+  "hidden location" row; the check then runs again.
+- When High cannot work on this phone and Smaller would, a banner says so with measured numbers and offers "Use
+  Smaller" (the screen never switches by itself).
+- **Confirm dialog**: the HEIC is made next to the JPG and checked, only then the JPG goes to Trash for 30 days,
+  nothing is deleted for good; only the losses of the choices that are on and have photos are named (portraits lose
+  Samsung's blur data, Ultra HDR photos their extra highlight brightness, photos with extra images those pictures, odd
+  photos one pixel row or column); some apps can't open HEIC; and either "Android
+  will ask you ... once for every 200 photos" or, with media management, "the JPGs move to Trash while this screen
+  is open". A new run says that it ends Undo all for the last one.
+- **Run**: a foreground notification (dataSync, quiet, Pause action) with "Converted 120 of 1,508, 310 MB smaller so
+  far"; the same line on the screen, read by TalkBack (polite live region); Pause, Resume, Cancel; "Waiting for the
+  charger". POST_NOTIFICATIONS is asked only when Convert is tapped; the run works without it.
+- **End**: "12 MB smaller once Trash empties. 8 converted, 1 skipped: ...", Undo all, Convert more, the photos that
+  could not be converted by name, and the reasons the rest stayed. A notification says the same, or "N HEICs are
+  ready. Open Cleanup to move their JPGs to Trash."
+
+## One photo (plan g)
+
+Every step is written to `no_backup/heic-convert/journal.jsonl` (one fsynced JSON line) before the next relies on it.
+
+1. The JPG is read as the original (`setRequireOriginal`, so GPS is real) and checked by the file rules.
+2. Decoded upright in sRGB (`ImageDecoder`, every EXIF orientation applied; an Ultra HDR photo gives its base picture
+   and its gain map is let go), turned into full-range BT.601 I420, and encoded with `HeifWriter` in buffer mode (the
+   bitmap mode wrote noise on the emulator and still said it succeeded). **An odd side is trimmed first**: the frame
+   is the even top-left region (the last pixel column and/or row go, never more than one), and everything after is of
+   that region (the check decodes the HEIC back and compares it with that frame, `verify` expects its size). EXIF goes
+   in with Orientation 1 and no thumbnail when turned, and the new pixel size when turned or trimmed.
+3. The HEIC in the cache is decoded back and compared with the frame it was made from: same size, chroma within 3
+   of 255, luma SSIM at least the preset's floor (0.98 High, 0.96 Smaller), at least 10 % smaller than the JPG. A
+   miss on the floor is tried once 10 higher.
+4. A hidden (pending) row `<base>.heic` is inserted in the JPG's folder and volume; its id is journalled (`ins`)
+   before a byte is written; the bytes are copied and fsynced; it is published through `LibraryCopies.published`
+   (a publish that changes nothing is a failure) and read back: size equal, decodes at 1/8 with the frame's size.
+   DATE_TAKEN is the camera's date (MediaStore also reads it from the EXIF); the favourite mark is copied.
+5. `pub`, then the id remap (below), flushed to disk, then `map`.
+6. The JPG goes to Trash through the system's request on the screen (below), then `trash`.
+
+Crash rules (`ConvertRun.recover`, run at every start, resume, Cancel and screen open): `ins` without `pub` deletes
+the row; `pub` without `map` reverses the remap and deletes the HEIC (the JPG never moved); `map` waits for Trash and
+becomes `trash` once MediaStore says the JPG is there (or gone for good). A failure that is not a crash rolls the
+photo back the same way at once and keeps the JPG ("couldn't be saved"). A row inserted before its id reached the
+journal is the one leftover possible: it stays hidden and MediaStore removes pending rows after a week.
+
+## Trash and Undo all
+
+Android lets an app trash another app's files (the camera's JPGs) only through `MediaStore.createTrashRequest`,
+which needs an activity. On the emulator a direct `IS_TRASHED` update was refused with a
+`RecoverableSecurityException` even with media management allowed. So the worker never trashes: converted JPGs wait
+(`map`) and the screen sends them through `MediaActions.trash` in batches of 200. Without media management the
+system asks once per batch (the "Move 200 JPGs to Trash" button); with it, nothing is asked and batches go as soon as
+the screen is open (200 at a time during a run, the rest when it stops). After each answer the screen checks
+`IS_TRASHED` for every waiting JPG. This differs from the plan: a run overnight frees nothing until the screen is
+opened, and until then the JPG and its HEIC both show in Photos (and Cleanup's Similar review may pair them). So each
+batch is checked as it is asked for: a JPG whose HEIC was trashed or deleted meanwhile stays, and its stores go back
+to it.
+
+Undo all: JPGs still waiting get their stores back and lose their HEIC at once; JPGs in Trash are restored through
+`MediaActions.restore` (same batching), and each one that is back gets its stores back and loses its HEIC. A JPG
+that left Trash for good keeps its HEIC: it is the only copy.
+
+## Skip rules
+
+Quick rules (library row only): not a JPG, more pixels than `HeicBudget` (heap 4.5 bytes a pixel, 60 % of the heap,
+and the decode budget), already small (under 100 KB or 0.1 bytes a pixel: "they would save little", count only, no
+choice), last 7 days (when chosen), **dated only by its file times** (MODIFIED, ADDED, UNKNOWN: the HEIC is a new file
+and would show today; camera, file-name and set-in-Photos dates are kept), an editor Undo still pending, made by the
+editor (`_edit`, `_original`, `_rotated`), a HEIC with the same name already in the folder. An odd width or height is
+no longer a quick rule: see "Choices".
+
+File rules (first 256 KB, last 64 KB), what can never convert first: unreadable, Motion Photo (XMP or Samsung
+trailer), unusual JPEG (not 8-bit baseline/extended/progressive with 1 or 3 components, Adobe transform), Samsung edit
+history, Samsung data the app can't name, damaged EXIF, GPS without photo location access. At run time: data after the
+image that nothing explains (see below), vivid colours (more than 1 % of a 1/8 decode outside sRGB by more than 3/255),
+failed check, too little gain, not saved, **no longer there** (moved or deleted before its turn). The last was added
+while building (not in the plan).
+
+Data after the primary image is explained by the Samsung trailer (as before) and by the pictures the multi-picture
+index (MPF) lists: small ones (a preview, under 64 KB) always, big ones only for a photo let through as Ultra HDR or with
+extra images; whatever the index does not account for (more than 1 KB) still keeps the JPG ("photo with extra data").
+
+## Choices
+
+One `Allow` (`ConvertJournal.kt`) holds what a run may take, and the run's journal keeps it (a journal from before has
+none of the keys and reads as the old behaviour: nothing trimmed, Ultra HDR and extra images off). The file check asks
+with everything allowed and keeps each photo's flags (`Candidate`), so flipping a choice changes the eligible set and
+the counts at once, with no file read.
+
+| Choice | Default | What is lost | Rule |
+| --- | --- | --- | --- |
+| Include portraits | on | Samsung's blur data | Samsung `DualShot` / `Depth` trailer |
+| Trim odd-size photos | on | the last pixel column and/or row (one pixel at most) | width or height odd |
+| Include Ultra HDR photos | off | the extra highlight brightness on HDR screens (the HEIC is the base picture) | `hdrgm` / `GainMap` in the XMP |
+| Include photos with extra images inside | off | the extra picture (a depth map, a second shot) | an MPF picture over 64 KB, beyond the gain map of an Ultra HDR photo |
+
+A photo stays for each choice that is off and applies to it, so the counts of "Staying as JPG" can overlap (an
+Ultra HDR photo that is also odd-sized); the screen therefore states the number of different photos that stay, and
+`eligible + staying = the JPGs the check looked at` (unit-tested for every combination of the options). Everything
+else (Motion Photos, Samsung edit history, unreadable Samsung data, dated by file, editor files, an existing HEIC, too
+large) is not a choice.
+
+## Why Convert can be off (the gate)
+
+Every photo is checked again at run time (SSIM floor, at least 10 % smaller, one retry ten higher) and simply stays a
+JPG when it fails, so the estimate only answers "does this phone's encoder mostly work". It converts six sample
+photos (`SpaceEstimate.samplePicks`) at qualities 70, 75 ... 90 (Smaller: from 65) and stops at the first quality where
+at least **4 of 6** (two thirds, rounded up) look the same (SSIM at least the preset's floor) **and at least 2 pass**
+(`QualityLadder.isGood`); when no quality gets there, the one with the most passing samples, then the most that look the
+same (lowest on a tie). A sample **passes** when it looks the same and its HEIC is at least 10 % smaller. The second
+condition matters for small, easy photos: they reach the floor at the first quality while their HEIC is bigger than the
+JPG, and the bigger photos only get smaller from the next quality up (seen on the emulator: stopping at 70 said "not
+smaller", 75 passed 5 of 6). **A run is offered when at least 2 samples pass.** The line under the title then says, with
+the measured numbers:
+
+- offered: "4 of 6 sample photos made a good HEIC: about 2 of 3 photos are expected to convert, about 2.2 GB smaller
+  (estimate), once the JPGs leave Trash" (saving and the free space a run needs follow the share that passed, not all
+  eligible photos);
+- samples look the same but are not smaller: "At the quality that looks the same (75), this phone's HEIC is 94% of the
+  JPG's size on average, measured on 6 sample photos. Converting would save almost nothing, ...";
+- too few look the same at any quality tried, or the encoder made no HEIC at all: said as such;
+- no photo left under the choices, or not enough free space for the HEICs while the JPGs wait in Trash: said as such.
+
+Samples come from the middle of the sizes (not the smallest 15 %, nothing under 400 KB; if that leaves fewer than six,
+the six largest), evenly spread with both ends of that band in, plus the portrait and the night shot (taken 21:00 to
+05:00 local time) nearest the middle of the band when there are any; ties go by position so the picks are the same
+for the same library. Photos that need a choice (Ultra HDR, extra images) are not sampled while enough plain ones exist,
+so the picks do not move when a choice is flipped.
+
+**Details** (collapsed by default) lists each sample: its size, SSIM, HEIC size and share of the JPG at every quality
+tried, why it did not pass, and the chosen quality. The same numbers go to `logcat` (tag `HeicConvert`): the six picks
+(id, size, kind), one `estimate:` line per quality, and the final `estimate: decision=... passed=4/6 ...` line; the
+file check logs `scan: jpgs=... candidates=... stay=...` and the number of photos each choice concerns.
+
+When High fails and Smaller would pass, the banner offers Smaller (the other preset is estimated at once in that case).
+
+## UNVERIFIED (nothing can be tuned on real photos here; each is a named constant)
+
+| Constant | Value | Check on the phone |
+| --- | --- | --- |
+| `QualityLadder.REQUIRED_SHARE_NUM/DEN` | 2/3 (4 of 6) | does the chosen quality land where the run's own check passes most photos? |
+| `SpaceEstimate.MIN_PASSED` | 2 | the run's `converted / (converted + too little gain + failed check)` against the estimate's "about a of b" |
+| `QualityLadder.MAX_RATIO` | 0.9 | (unchanged) |
+| `SpaceEstimate.LOW_SHARE`, `MIN_SAMPLE_BYTES` | 15 %, 400 KB | whether the samples' share that passes matches the whole library's |
+| `SpaceEstimate.NIGHT_FROM_HOUR`, `NIGHT_UNTIL_HOUR` | 21, 5 | is "taken at night" a hard photo for the S24 encoder |
+| `SkipRules.MPF_EXTRA_LIMIT` | 64 KB | the S24's 608 "extra images" are depth maps or second shots, and what a gain map weighs there |
+| `SkipRules.TRAILING_SLACK` | 1 KB | bytes after the picture on S24 Ultra HDR files that the index does not list |
+| Ultra HDR base picture only | on API 34+ | an Ultra HDR JPG converted on the S24 looks like the same photo on a normal screen |
+
+## The id remap hook
+
+A store of the app's own that keys something by MediaStore id registers once per process:
+
+```kotlin
+MediaIdRemap.register(object : MediaIdStore {
+    override val name = "smart search"
+    override fun remap(changes: List<IdChange>): Boolean { /* move each oldId's entry to newId */ return true }  // false: could not move or save, the JPG stays
+})
+```
+
+`IdChange(oldId, newId, old: FileId, new: FileId)` carries the new file's name, folder and size, which stores that
+check an entry against its file (`SameFile`) need. `remap` must be idempotent and must accept reversed changes
+(Undo all and crash recovery call it with `IdChange.reversed()`); it runs off the main thread after the HEIC is
+published and checked, before the JPG goes to Trash. A throw is logged and the run goes on. Built in
+(`BuiltInRemaps`): dates set in Photos (`date_overrides.json`), albums of the user's own (members and cover),
+memory covers (`memories.json`), and People (`PeopleEngine.movePhotos`: faces, names and cannot-links move, the
+scan marker takes the HEIC's version so it is not scanned again). The JSON stores are flushed before Trash.
+
+Not remapped, on purpose: the library index, Cleanup's fingerprints and the places index rebuild from MediaStore
+(the HEIC is fingerprinted and placed like any new photo); favourites are MediaStore's own (copied).
+
+## Files
+
+`no_backup/heic-convert/journal.jsonl` (the last run: which photos and how far each got, compacted to one line a
+photo at the end) and `support.json` (the self-test's answer per app version and system build);
+`cache/heic-convert/` (the HEIC being made, the estimate's samples). Both are on Settings > Privacy > On this phone
+only.
+
+## Measured on the emulator (stax_test, API 35 arm64, 2 GB, software HEVC encoder)
+
+| | |
+| --- | --- |
+| Self-test (1024 x 768 ramp + noise, q70) | PSNR 42.1 dB, passes (floor 35) |
+| Estimate, 6 samples at q70 | SSIM 0.9859 to 0.9893, ratio 0.58, about 30 s with the file check |
+| 12 MP photo (4000 x 3000) | read + decode 88 to 143 ms, encode + decode-back check 0.8 to 1.4 s |
+| 23.5 MP photo (5600 x 4200) | read + decode 239 ms, encode + check 2.2 s, in the app process (192 MB heap) |
+| 48 MP photo (8000 x 6000) | skipped as too large: the budget there is about 26.8 MP |
+| 8 photos, 29.0 MB of JPG | 17.1 MB of HEIC (0.59), 11.9 MB smaller, all at q70, about 12 s |
+
+Checked there: EXIF (DateTimeOriginal, OffsetTimeOriginal, make, model, GPS) survives; an orientation-6 JPG comes
+out 3000 x 4000 with Orientation 1; DATE_TAKEN equals the JPG's; the favourite mark is copied; an album member, its
+cover and a date set in Photos move to the HEIC and back with Undo all; both Trash paths (system dialog per batch,
+and silent with media management), Undo all on both; Pause, Resume, Cancel (stops after the current photo, keeps what
+is done); "Only while charging" waits while discharging and starts when plugged in; the process killed mid-run: the
+system restarted the work after its backoff (about 45 s), the run went on by itself as background work (a
+foreground start from the background is refused and handled), and ended with exactly one HEIC per JPG and no
+pending leftovers.
+
+## Checking on the emulator (12-25 changes: odd-size trim, Ultra HDR, extra images, the gate)
+
+The unit tests cover the rules, the gate, the sampling, the trim maths, the EXIF patch and the totals (JVM only). What
+only a device shows is `PhotoConverter.prepare` with a trimmed frame and the real encoder, and the screen. **Not yet run:
+the builder never got the emulator lock (about 100 minutes of waiting), so this is the procedure and what to expect.**
+Release build (`./gradlew --offline -q :app:assembleRelease`, R8 on), emulator-5556 only, under `tmp/emu-lock.sh`:
+
+1. `tools/heic/make_fixtures.py OUT_DIR` (host; ffmpeg and sips), then push the six files to `/sdcard/DCIM/HeicMaxFix/` and
+   scan them (`am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://...`). Note the library as found
+   first (`content query --uri content://media/external/images/media`), install the release APK, `pm clear`, grant the
+   media permissions and POST_NOTIFICATIONS, `appops set com.markfoundry.gallery MANAGE_MEDIA allow`.
+2. Library, Cleanup, "Save space: JPG to HEIC". Expect in `logcat -s HeicConvert`: `scan: ... oddSizes=2 ultraHdr=2
+   extraImages=2` plus the sample photos already on the emulator, and the options rows with those counts. Default options:
+   the two odd photos and the plain one are eligible; Ultra HDR on adds `..13` (not `..15`, which also has extra images),
+   extra images on adds `..14`; "Staying as JPG" counts add up (`eligible + stay` = the JPGs listed).
+3. Convert. Expect: `..11` becomes a 2000 x 1500 HEIC, `..12` a 1500 x 2000 HEIC with Orientation 1 and no thumbnail (read it
+   back: `sips -g pixelWidth -g pixelHeight`, and the EXIF PixelXDimension/PixelYDimension are the new size); `..13` with
+   Ultra HDR on logs `srgb: gain map not carried, base picture only` (API 34+) and its HEIC matches the JPG's base picture
+   (compare with ffmpeg `ssim`); `adb logcat -b crash -d` shows nothing for the app. The estimate's Details row lists the
+   six samples; `estimate: decision=... passed=a/b` is in the log.
+4. Restore the emulator: Undo all, delete `/sdcard/DCIM/HeicMaxFix` and rescan, `pm clear`, delete every screenshot.
+
+## Only the S24 can tell
+
+The hardware HEIC image encoder's output (size, quality per setting, speed: the ladder picks the phone's own
+quality on the samples), Samsung portrait files and their trailers as the rules read them, wide-gamut (Display P3)
+camera JPGs and how many fall under "vivid colours", real time per photo and battery over 1,508 photos, the
+foreground service under One UI's battery rules, the system Trash dialog for 200 photos and Samsung Gallery's view
+of the HEICs and of the JPGs in Trash, and whether DATE_TAKEN and the favourite mark show in Samsung Gallery.
+
+## Code
+
+`convert/`: `JpegStructure`, `ExifBlock`, `SamsungTrailer`, `SkipRules`, `SpaceEstimate`, `QualityLadder`,
+`EstimateGate` (`SampleResult`, `Round`, `Decision`, `GateVerdict`), `I420` (and `OddSize`, `PlaneCompare`,
+`HeicBudget`), `ConvertJournal` (and `Allow`, `RunOptions`), `ConvertText`, `MediaIdRemap`, `ConvertPlan` (pure, with
+JVM tests); `HeicCodec` (+ `HeicDecode`, `HeicSupport`, `ConvertFiles`), `PhotoConverter`, `HeicLibrary`, `ConvertRun`
+(the per-photo loop on a port, crash-tested on the JVM), `ConvertStores`, `ConvertEngine`, `ConvertWorker`.
+`ui/cleanup/HeicConvertScreen.kt`: the card and the screen.

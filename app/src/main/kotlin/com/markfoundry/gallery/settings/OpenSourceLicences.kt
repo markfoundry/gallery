@@ -13,7 +13,7 @@ object OpenSourceLicences {
         MIT("MIT License", "licence_mit_onnxruntime", "Permission is hereby granted, free of charge"),
         BSD_3("BSD 3-Clause License", "licence_bsd_3_protobuf", "Neither the name of Google Inc."),
         BOUNCY_CASTLE("Bouncy Castle Licence (MIT)", "licence_bouncy_castle", "The Legion of the Bouncy Castle Inc."),
-        /** OpenAI CLIP's own MIT licence (its copyright line), for the Smart search model the user adds. */
+        /** OpenAI CLIP's own MIT licence (its copyright line), for the Smart search model the app downloads after the user agrees, or the user adds. */
         MIT_CLIP("MIT License (OpenAI CLIP)", "licence_mit_clip", "Copyright (c) 2021 OpenAI"),
         /** YuNet's own MIT licence (its copyright line): the face detector People ships in the APK. */
         MIT_YUNET("MIT License (YuNet)", "licence_mit_yunet", "Copyright (c) 2020 Shiqi Yu"),
@@ -34,6 +34,7 @@ object OpenSourceLicences {
                 "androidx.collection", "androidx.arch.core", "androidx.concurrent", "androidx.startup", "androidx.tracing", "androidx.profileinstaller",
                 "androidx.emoji2", "androidx.autofill", "androidx.appcompat", "androidx.customview", "androidx.interpolator", "androidx.recyclerview",
                 "androidx.vectordrawable", "androidx.versionedparcelable", "androidx.graphics", "androidx.window",
+                "androidx.heifwriter", // heicconv: Cleanup "Save space: JPG to HEIC"
             ),
         ),
         Library("Media3 (video playback)", "The Android Open Source Project", Licence.APACHE_2, listOf("androidx.media3")),
@@ -59,7 +60,7 @@ object OpenSourceLicences {
     )
 
     /**
-     * Model files, not libraries. Smart search's is not in the APK (the user adds it, docs/SMART-SEARCH.md); People's two
+     * Model files, not libraries. Smart search's is not in the APK (downloaded after the user agrees, or added by the user, docs/models.md section 10); People's two
      * face models and Live Text's two OCR models are in the APK (`assets/models/`, docs/models.md, docs/LIVE-TEXT.md). Their licences are listed with the app's notices too,
      * in a group of their own.
      */
@@ -69,6 +70,7 @@ object OpenSourceLicences {
         Library("SFace face recognizer (People)", "OpenCV Zoo", Licence.APACHE_2, emptyList()),
         Library("PP-OCRv4 text detector and recognizer (Live Text)", "PaddlePaddle authors (PaddleOCR)", Licence.APACHE_2_PADDLEOCR, emptyList()),
         Library("PP-OCRv4 ONNX conversion (Live Text)", "RapidOCR (RapidAI)", Licence.APACHE_2_RAPIDOCR, emptyList()),
+        Library("U-2-Net small, subject cut-out (Cut out subject)", "Xuebin Qin and the U-2-Net authors; ONNX file by the rembg project", Licence.APACHE_2, emptyList()),
     )
 
     fun covers(group: String): Boolean = all.any { lib -> lib.groups.any { group == it || group.startsWith("$it.") } }

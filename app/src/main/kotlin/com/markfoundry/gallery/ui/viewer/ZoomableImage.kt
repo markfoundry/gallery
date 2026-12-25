@@ -312,7 +312,7 @@ internal fun ZoomableImage(
     val gridKey = remember(item.id) { gridThumbKey(context, item) }
     val thumb = remember(item.id, item.modifiedSec) {
         ImageRequest.Builder(context)
-            .data(MediaThumb(item.uri, THUMB_PX))
+            .data(MediaThumb.revealed(item, THUMB_PX))
             .size(THUMB_PX)
             .placeholderMemoryCacheKey(gridKey)
             .build()

@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.viewer
 
 import android.content.Context
+import android.os.Build
 import android.text.format.DateFormat
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -104,10 +106,13 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.ui.components.dot.OnBlack
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
+import com.markfoundry.gallery.ui.viewer.cutout.CutoutScreen
+import com.markfoundry.gallery.ui.viewer.cutout.CutoutText
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.MediaFolders
+import com.markfoundry.gallery.actions.RotateOutcome
 import com.markfoundry.gallery.actions.WriteResult
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
@@ -117,8 +122,12 @@ import com.markfoundry.gallery.data.ViewerSession
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.ViewerPaging
+import com.markfoundry.gallery.ml.cutout.CutoutSupport
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
+import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
+import com.markfoundry.gallery.ui.privacy.SecureViewerPage
+import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.dates.DateEditDialog
 import com.markfoundry.gallery.ui.dates.DateEditText
@@ -281,6 +290,11 @@ private fun ViewerContent(
     var dateEditId by rememberSaveable { mutableStateOf<Long?>(null) }
     // The item whose location is being removed (owner request 12-25).
     var locationEditId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // cutout: the item "Cut out subject" is open for (a screen over the viewer; not kept across a restart).
+    var cutoutId by remember { mutableStateOf<Long?>(null) }
+    val cutoutItem = cutoutId?.let { liveById[it] } // gone from the library: the tool is gone and so must be the hidden toolbar
+    // rotatefix: a rotate that could not keep the photo's format, waiting for a yes to a JPEG copy.
+    var rotateAsk by remember { mutableStateOf<RotateAsk?>(null) }
     val autoHide = settings.tapToHideUi && !touchExploration
     val toggleChrome = { if (autoHide) chrome = !chrome }
 
@@ -345,7 +359,12 @@ private fun ViewerContent(
     val video = rememberViewerVideo(muted = false, settings.videoLoop)
     val autoplay = rememberVideoAutoplay(video, settings.videoAutoplayMode, touchExploration, sheetFull = sheet.detent == SheetMath.Detent.FULL)
     val motionPhotos = rememberMotionPhotos(video)
-    val settled = items.getOrNull(pager.settledPage)
+    // statsblur: a page still covered by "Blur also in the viewer until tapped" plays and probes nothing.
+    val veil = rememberViewerVeil(settings.blurInViewer)
+    // A photo of a blurred folder shown sharp must not be in the Recents card either (docs/PRIVATE-BLUR.md).
+    val onPage = items.getOrNull(pager.currentPage)
+    SecureViewerPage(onPage, covered = onPage != null && veil.covers(onPage))
+    val settled = items.getOrNull(pager.settledPage)?.takeUnless { veil.covers(it) }
     LaunchedEffect(settled?.id) {
         motionPhotos.stop()
         autoplay.bind(settled)
@@ -434,11 +453,27 @@ private fun ViewerContent(
         }
     }
 
+    // rotatefix: the outcome says what happened in plain words; a JPEG copy is made only after the user says yes.
+    suspend fun reportRotate(out: RotateOutcome, item: MediaItem) {
+        if (out.result == WriteResult.FAILED) {
+            haptics.perform(HapticFeedbackType.Reject)
+            say(out.message)
+            return
+        }
+        if (out.result == WriteResult.DONE) forgetCachedImages(context, item)
+        report(out.result, out.message, "rotate")
+    }
+
     fun rotate(item: MediaItem, degrees: Int) {
         scope.launch {
-            val r = actions.rotate(item, degrees)
-            if (r == WriteResult.DONE) forgetCachedImages(context, item)
-            report(r, if (r == WriteResult.COPIED) "Saved a rotated copy" else "Rotated", "rotate")
+            val out = actions.rotateOutcome(item, degrees)
+            val offer = out.offer
+            if (offer != null) {
+                haptics.perform(HapticFeedbackType.Reject)
+                rotateAsk = RotateAsk(item, degrees, offer)
+            } else {
+                reportRotate(out, item)
+            }
         }
     }
 
@@ -523,7 +558,9 @@ private fun ViewerContent(
                 }
             }
             val description = ViewerText.imageDescription(item.isVideo, item.takenMs, item.dateSource, zone, locale, is24h)
-            if (item.isVideo) {
+            if (veil.covers(item)) {
+                BlurredViewerPage(item, onReveal = { veil.reveal(item.id) }, modifier = pageModifier) // statsblur
+            } else if (item.isVideo) {
                 VideoPage(
                     item = item,
                     video = video,
@@ -625,6 +662,7 @@ private fun ViewerContent(
                                     report(if (ok) WriteResult.DONE else WriteResult.FAILED, "Saved the still as a copy", "save the still")
                                 }
                             },
+                            onCutOut = if (CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutId = current.id }) else null, // cutout
                         ),
                         onBack = onClose,
                         onFavorite = { actions.setFavorite(listOf(current), !current.favorite) },
@@ -716,11 +754,16 @@ private fun ViewerContent(
                     .padding(bottom = if (toolbarUp && stripSlot != null) StripSizes.strip else 0.dp),
             )
         }
+
+        // cutout: "Cut out subject" is a screen over the whole viewer (it follows the item by id, like the dialogs).
+        cutoutItem?.let { item ->
+            CutoutScreen(item, settings, onClose = { cutoutId = null }, onLibraryChanged = { vm.refresh() })
+        }
     }
 
     // The bottom actions live in the shell's one bottom slot (design 6.2): the viewer toolbar, or Restore and Delete
     // permanently for an item in the trash.
-    val toolbarVisible = chromeShown && !sheet.isOpen && !dismissing && !closing && !previewing
+    val toolbarVisible = chromeShown && !sheet.isOpen && !dismissing && !closing && !previewing && cutoutItem == null
     BarToolbar(VIEWER_TOOLBAR_KEY, visible = toolbarVisible) {
         val item = current
         val toolbarActions = if (item.expiresSec > 0) {
@@ -833,6 +876,17 @@ private fun ViewerContent(
         )
     }
 
+    rotateAsk?.let { ask ->
+        RotateOfferDialog(
+            ask,
+            onConfirm = {
+                rotateAsk = null
+                scope.launch { reportRotate(actions.rotateAsJpegCopy(ask.item, ask.degrees), ask.item) }
+            },
+            onDismiss = { rotateAsk = null },
+        )
+    }
+
     folderPick?.let { (action, item) ->
         FolderPickerSheet(
             title = if (action == FolderAction.COPY) "Copy to folder" else "Move to folder",
@@ -862,6 +916,7 @@ private fun moreMenu(
     onRotate: (Int) -> Unit,
     onSaveClip: (MotionPhotoReader.Embedded) -> Unit,
     onSaveStill: (MotionPhotoReader.Embedded) -> Unit,
+    onCutOut: (() -> Unit)? = null, // cutout
 ): List<MenuEntry> {
     if (item.expiresSec > 0) return listOf(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith))
     return buildList {
@@ -880,6 +935,7 @@ private fun moreMenu(
             add(MenuEntry("Save video as a copy", Icons.Outlined.Movie) { onSaveClip(motionClip) })
             add(MenuEntry("Save still as a copy", Icons.Outlined.Image) { onSaveStill(motionClip) })
         }
+        if (onCutOut != null) add(MenuEntry(CutoutText.MENU, Icons.Outlined.ContentCut, onClick = onCutOut)) // cutout
     }
 }
 

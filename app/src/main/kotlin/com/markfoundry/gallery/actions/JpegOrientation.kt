@@ -48,7 +48,8 @@ object JpegOrientation {
         }
     }
 
-    private fun inTiff(src: ByteSource, t0: Long, limit: Long): Found? {
+    /** The Orientation entry of the TIFF block at [t0] (also the Exif item of a HEIC), which must end by [limit]. */
+    internal fun inTiff(src: ByteSource, t0: Long, limit: Long): Found? {
         val h = src.read(t0, 8)
         if (h.size < 8) return null
         val little = when (String(h, 0, 2, Charsets.ISO_8859_1)) {

@@ -155,6 +155,11 @@ data class AppSettings(
     val videoAutoplayMode: VideoAutoplay = VideoAutoplay.MUTED,
     /** The row of thumbnails in the viewer, above the toolbar. */
     val previewStrip: Boolean = true,
+    // Private blur (statsblur, 12-25), additive. The blurred folders themselves are in private_folders.json.
+    /** Recent apps shows a blank card for Photos (FLAG_SECURE; screenshots and screen recording are blocked too). */
+    val hideRecentsPreview: Boolean = false,
+    /** The viewer shows a photo of a blurred folder blurred until it is tapped. */
+    val blurInViewer: Boolean = false,
     // Live Text (text in photos), additive and on by default: reading a photo you view costs a second of the processor, and
     // the index of all photos is built only while charging.
     val liveTextEnabled: Boolean = true,
@@ -228,6 +233,8 @@ data class AppSettings(
         .put("smartSearchAuto", smartSearchAuto)
         .put("videoAutoplayMode", videoAutoplayMode.name)
         .put("previewStrip", previewStrip)
+        .put("hideRecentsPreview", hideRecentsPreview)
+        .put("blurInViewer", blurInViewer)
         .put("liveTextEnabled", liveTextEnabled)
         .put("liveTextIndex", liveTextIndex)
         .put("liveTextCharging", liveTextCharging)
@@ -333,6 +340,8 @@ data class AppSettings(
             smartSearchAuto = o.optBoolean("smartSearchAuto", d.smartSearchAuto),
             videoAutoplayMode = SettingsMigration.autoplayMode(o),
             previewStrip = o.optBoolean("previewStrip", d.previewStrip),
+            hideRecentsPreview = o.optBoolean("hideRecentsPreview", d.hideRecentsPreview),
+            blurInViewer = o.optBoolean("blurInViewer", d.blurInViewer),
             liveTextEnabled = o.optBoolean("liveTextEnabled", d.liveTextEnabled),
             liveTextIndex = o.optBoolean("liveTextIndex", d.liveTextIndex),
             liveTextCharging = o.optBoolean("liveTextCharging", d.liveTextCharging),

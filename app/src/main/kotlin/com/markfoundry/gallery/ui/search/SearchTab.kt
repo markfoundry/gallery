@@ -82,6 +82,8 @@ import com.markfoundry.gallery.domain.SearchHistory
 import com.markfoundry.gallery.domain.SearchIndex
 import com.markfoundry.gallery.domain.SearchOrder
 import com.markfoundry.gallery.domain.SearchPrefs
+import com.markfoundry.gallery.domain.TagRef
+import com.markfoundry.gallery.domain.TagRefs
 import com.markfoundry.gallery.domain.Suggestion
 import com.markfoundry.gallery.domain.Suggestions
 import com.markfoundry.gallery.ml.ocr.LiveTextRuntime
@@ -115,6 +117,7 @@ import com.markfoundry.gallery.ui.people.rememberVisiblePeople
 import com.markfoundry.gallery.ui.settings.LiveTextSync
 import com.markfoundry.gallery.ui.settings.SmartSearchSync
 import com.markfoundry.gallery.ui.settings.rememberLiveTextUi
+import com.markfoundry.gallery.ui.tags.rememberTagLibrary
 import com.markfoundry.gallery.ui.settings.rememberSmartLibrary
 import com.markfoundry.gallery.ui.settings.rememberSmartUi
 import com.markfoundry.gallery.ui.theme.GalleryShape
@@ -205,9 +208,15 @@ fun SearchTab(
     val textVersion by liveText.version.collectAsStateWithLifecycle()
     LaunchedEffect(textSearch) { if (textSearch) liveText.warm() }
 
+    // Tags (12-25): the user's tags and ratings, laid over the index so #tag, tag chips and ratings search with everything else.
+    val tagLibrary = rememberTagLibrary()
     // Hidden albums are not searched at all (design 5.22).
-    val index by produceState<SearchIndex?>(null, all, albumPrefs.hidden, ownShown) {
-        value = withContext(Dispatchers.Default) { SearchIndex.build(Albums.visibleItems(all.orEmpty(), albumPrefs.hidden), albums = ownShown) }
+    val index by produceState<SearchIndex?>(null, all, albumPrefs.hidden, ownShown, tagLibrary) {
+        value = withContext(Dispatchers.Default) { SearchIndex.build(Albums.visibleItems(all.orEmpty(), albumPrefs.hidden), albums = ownShown, tags = tagLibrary) }
+    }
+    val tagRefs by produceState(emptyList<TagRef>(), tagLibrary, index) {
+        val idx = index ?: return@produceState
+        value = withContext(Dispatchers.Default) { TagRefs.of(tagLibrary, idx.items) }
     }
 
     val query = rememberTextFieldState()
@@ -279,9 +288,9 @@ fun SearchTab(
     val textMatches = remember(textFound, results) {
         if (textFound.isEmpty()) textFound else results?.mapTo(HashSet()) { it.id }.orEmpty().let { grid -> textFound.filter { it.item.id !in grid } }
     }
-    val suggestions by produceState(emptyList<Suggestion>(), index, text, folders, mode == SearchMode.TYPING) {
+    val suggestions by produceState(emptyList<Suggestion>(), index, text, folders, mode == SearchMode.TYPING, tagRefs) {
         val idx = index ?: return@produceState
-        if (mode == SearchMode.TYPING) value = withContext(Dispatchers.Default) { Suggestions.build(text, idx, folders) }
+        if (mode == SearchMode.TYPING) value = withContext(Dispatchers.Default) { Suggestions.build(text, idx, folders, tags = tagRefs) }
     }
 
     // A new request starts at the top with nothing selected; coming back from the viewer keeps both.
@@ -407,6 +416,8 @@ fun SearchTab(
                     } else {
                         null
                     },
+                    tags = tagRefs,
+                    onTag = { t -> choose(filters.copy(tags = (filters.tags + t.name).distinct()), "#${t.name}") },
                     smartHint = SmartInSearch.hint(settings.smartSearchEnabled, smartUi.ready, smartUi.progress, prefsNow.smartHintDismissed)?.let { h ->
                         {
                             SmartHintRow(
@@ -434,6 +445,7 @@ fun SearchTab(
                                 is Suggestion.Folder -> choose(filters.copy(folder = s.key), s.label)
                                 is Suggestion.Date -> choose(filters.copy(date = s.filter), s.label)
                                 is Suggestion.FileName -> submit(s.text)
+                                is Suggestion.Tag -> choose(filters.copy(tags = (filters.tags + s.label).distinct()), "#${s.label}")
                             }
                         },
                         onSearch = { submit() },
@@ -484,6 +496,8 @@ fun SearchTab(
                 focus.clearFocus()
             },
             onDismiss = { sheet = false },
+            tags = tagRefs,
+            rated = index?.anyRated == true,
         )
     }
 }

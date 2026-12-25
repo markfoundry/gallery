@@ -1,11 +1,15 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.data.TagsSql
+import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelConsent
+
 /**
  * Turns the permissions Android says this app requested (the merged manifest, read at run time from
  * `PackageInfo.requestedPermissions`) into the rows of the Privacy page (design 5.44). Nothing is hard-coded as
  * present or absent: a row exists only for what was requested, the internet permission is reported from the real
- * list, and a permission this file does not know is still listed by its raw name under Other, so a library cannot
- * add one quietly.
+ * list (it is there only so model files can be downloaded after the user's consent, docs/models.md), and a permission
+ * this file does not know is still listed by its raw name under Other, so a library cannot add one quietly.
  */
 object PrivacyReport {
     const val INTERNET = "android.permission.INTERNET"
@@ -32,30 +36,55 @@ object PrivacyReport {
         put(P + "ACCESS_MEDIA_LOCATION", Known(Kind.LOCATION, "Photo locations", "To show where a photo was taken and to group trips; places stay in a local index on this phone"))
         put(P + "MANAGE_MEDIA", Known(Kind.MEDIA_MANAGEMENT, "Media management", "To move and delete without a prompt each time"))
         for (p in listOf("USE_BIOMETRIC", "USE_FINGERPRINT")) put(P + p, Known(Kind.BIOMETRIC, "Fingerprint or face", "To open the Vault"))
-        put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "Only for a scan you start"))
-        // People "Scan now": a foreground service with a notification, and the wake lock WorkManager holds while it runs.
+        put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "Only for a scan or a model download you start"))
+        // People "Scan now" and model downloads: a foreground service with a notification, and the wake lock WorkManager holds while it runs.
         for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_SPECIAL_USE", "WAKE_LOCK")) {
-            put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To finish a scan you start, with a notification"))
+            put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To finish a scan or a model download you start, with a notification"))
         }
-        put(P + "ACCESS_NETWORK_STATE", Known(Kind.LIBRARY, "Network status", "Added by a library. Tells only whether the phone is online; without the internet permission the app still cannot connect"))
+        // Model downloads (owner decision 12-25): the connection, and WorkManager's wait for Wi-Fi. One row, one reason.
+        for (p in listOf("INTERNET", "ACCESS_NETWORK_STATE")) put(P + p, Known(Kind.INTERNET, "Internet", INTERNET_WHY))
         put(P + "RECEIVE_BOOT_COMPLETED", Known(Kind.LIBRARY, "Run at start-up", "Added by a library to restart scheduled work after a reboot"))
     }
 
+    private const val INTERNET_WHY = "Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data"
+
     private const val INTERNAL_SUFFIX = ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 
-    /** True when nothing on the list lets the app reach the network. */
+    /** True when INTERNET is not among [requested]: such a build can reach the network in no way at all. */
     fun offline(requested: List<String>): Boolean = INTERNET !in requested
 
+    /** The statement card on the Privacy page, from the installed app's real permission list. [connects]: it can reach the network. */
+    data class Statement(val title: String, val body: String, val connects: Boolean)
+
+    const val HONEST_SENTENCE = "Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."
+
+    fun statement(requested: List<String>): Statement =
+        if (offline(requested)) {
+            Statement("No internet permission", "This build cannot connect to anything. Model files can only be added from a folder.", connects = false)
+        } else {
+            Statement("Internet only for model downloads", HONEST_SENTENCE, connects = true)
+        }
+
+    /** The line under Privacy on the Settings home: what the consent says right now. */
+    fun summary(requested: List<String>, consent: ModelConsent): String = when {
+        offline(requested) -> "No internet permission"
+        consent.allowAll -> "Model downloads on"
+        allowedModels(consent) == 0 -> "Model downloads off"
+        allowedModels(consent) == 1 -> "Model downloads allowed for 1 model"
+        else -> "Model downloads allowed for ${allowedModels(consent)} models"
+    }
+
+    /** How many models of the catalogue the user allowed one by one (grants for files the catalogue no longer has count for nothing). */
+    fun allowedModels(consent: ModelConsent): Int = ModelCatalog.all.count { it.consentKey in consent.models }
+
     /**
-     * The permission rows in page order: Internet (only if it is ever requested), then the app's own permissions,
-     * then Other. Permissions that mean the same thing to a person (images, videos, selected photos) share one row.
+     * The permission rows in page order: Internet first, then the app's own permissions, then Other. Permissions that mean the same thing to a person (images, videos, selected photos) share one row.
      */
     fun rows(requested: List<String>): List<Row> {
         val byRow = LinkedHashMap<Pair<Kind, String>, MutableList<String>>()
         val whys = HashMap<Pair<Kind, String>, String>()
         for (p in requested.distinct()) {
             val k = when {
-                p == INTERNET -> Known(Kind.INTERNET, "Internet", "Requested. This build can connect to the internet")
                 p in known -> known.getValue(p)
                 p.endsWith(INTERNAL_SUFFIX) -> Known(
                     Kind.LIBRARY, "Internal messages", "Added by an Android library so the app can talk to itself. Other apps cannot use it",
@@ -76,6 +105,8 @@ object PrivacyReport {
         val granted: Set<String>,
         /** Null where Android has no media management (before 12). */
         val canManageMedia: Boolean?,
+        /** What the user allowed for model downloads, for the Internet row. */
+        val downloads: ModelConsent = ModelConsent(),
     )
 
     /** "Allowed", "Selected photos", "On", "Off", or null for rows without a state of their own. */
@@ -92,15 +123,24 @@ object PrivacyReport {
         }
         // Before Android 13 the storage permission is what lets the app list audio.
         Kind.AUDIO -> if (row.permissions.any { it in facts.granted } || P + "READ_EXTERNAL_STORAGE" in facts.granted) "Allowed" else "Off"
-        Kind.INTERNET, Kind.LOCATION, Kind.BIOMETRIC, Kind.NOTIFICATIONS -> if (row.permissions.any { it in facts.granted }) "Allowed" else "Off"
+        // The permission is always granted when it is requested; what the user can change is the consent for downloads.
+        Kind.INTERNET -> if (row.permissions.any { it in facts.granted }) downloadsState(facts.downloads) else "Off"
+        Kind.LOCATION, Kind.BIOMETRIC, Kind.NOTIFICATIONS -> if (row.permissions.any { it in facts.granted }) "Allowed" else "Off"
         Kind.BACKGROUND, Kind.LIBRARY, Kind.OTHER -> null
+    }
+
+    private fun downloadsState(consent: ModelConsent): String = when {
+        consent.allowAll -> "Downloads on"
+        allowedModels(consent) == 0 -> "Downloads off"
+        allowedModels(consent) == 1 -> "1 model allowed"
+        else -> "${allowedModels(consent)} models allowed"
     }
 
     /** The app's own storage folders: `filesDir`, `noBackupFilesDir`, the SQLite `databases` folder and `cacheDir`. */
     enum class Folder { FILES, NO_BACKUP, DATABASES, CACHE }
 
     /** The rows of "On this phone only" (design 5.44). */
-    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY, SMART_SEARCH, LIVE_TEXT }
+    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY, SMART_SEARCH, MODELS, LIVE_TEXT }
 
     /** One file or folder the app keeps: [path] under [folder] (a trailing `*` is a name made at run time). */
     data class Stored(val group: StoreGroup, val folder: Folder, val path: String, val what: String)
@@ -116,7 +156,7 @@ object PrivacyReport {
         Stored(StoreGroup.INDEXES, Folder.DATABASES, "cleanup_index.db", "Fingerprints of photos, to find duplicates, similar shots and blur"),
         Stored(StoreGroup.INDEXES, Folder.FILES, "places/locations.bin", "Where photos were taken, read from the photos, for Trips"),
         // WorkManager keeps its database in no_backup/ from Android 6 on (this app needs 11).
-        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "androidx.work.workdb", "Android's list of background work, for a scan you start"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "androidx.work.workdb", "Android's list of background work, for a scan or a model download you start"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "settings.json", "Settings"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "album_prefs.json", "Pinned, hidden and sorted albums"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "virtual_albums.json", "Albums you make and the photos in them"),
@@ -125,7 +165,7 @@ object PrivacyReport {
         Stored(StoreGroup.CHOICES, Folder.FILES, "search_prefs.json", "Notes you closed in Search"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "memories.json", "Memories you hid and their covers"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "onboarding.json", "Whether photo access was refused before"),
-        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "share", "Copies made to share without location; the next such share removes any over a day old"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "share", "Copies made to share without location, or a cut-out PNG; the next such share removes any over a day old"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "motion", "Motion Photo clips while they play, only the latest few"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "edit-save-*", "An edit while it is saved, as a copy or over the original"),
         // Owner request 12-25: "Replace original", "Write to the file" and "Remove location" (OriginalBackups).
@@ -139,9 +179,32 @@ object PrivacyReport {
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "copy-*", "A photo or clip while it is copied into a folder"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "rotate-*", "A photo while its rotation is checked"),
         // Smart search (owner request 12-25): files the user added, and what was made from them on this phone.
-        Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/models", "The Smart search model files you added (about 150 MB), checked against their fingerprints"),
+        Stored(
+            StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/models",
+            "The Smart search model files you downloaded or added (about 150 MB), checked against their fingerprints; a download that is not finished is kept here until it is",
+        ),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/index.bin", "512 numbers for each photo that describe what is in it, made on this phone"),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/state.json", "Whether Smart search indexing is paused"),
+        // heicconv: Cleanup "Save space: JPG to HEIC".
+        Stored(
+            StoreGroup.TEMPORARY, Folder.NO_BACKUP, "heic-convert",
+            "The last JPG to HEIC run (which photos, and how far each got) so Undo all and a restart after a crash work, " +
+                "and whether this phone can make HEIC",
+        ),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "heic-convert", "A photo while its HEIC is made and checked, deleted once it is in your library"),
+        // Tags (12-25): your own work, kept in the app only and never written into the photos.
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "tag-labels.bin", "Numbers for about 60 everyday words (beach, food, receipt...), made on this phone from the Smart search model, to suggest tags"),
+        Stored(StoreGroup.CHOICES, Folder.DATABASES, "tags.db", "Tags, star ratings and colour labels you set on photos (the photo files are not changed)"),
+        // Stats and Private blur (statsblur): additive, at the end.
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-index.db", "Camera make, model and lens read from each photo, for Stats"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-cache.json", "The last Stats numbers: counts by year and day, folders, formats and cameras"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "private_folders.json", "Folders whose thumbnails are blurred"),
+        // Model downloads (owner decision 12-25): the other models, and which downloads you allowed.
+        Stored(
+            StoreGroup.MODELS, Folder.NO_BACKUP, "models",
+            "Model files you downloaded for Live Text and Cutout, checked against their fingerprints; a download that is not finished is kept here until it is",
+        ),
+        Stored(StoreGroup.MODELS, Folder.NO_BACKUP, "model-consent.json", "Which model downloads you allowed (by model and file list, so a model whose files change asks again), and whether they may use mobile data"),
         // Live Text (12-25): the words found in photos, made on this phone from the two models inside the app.
         Stored(
             StoreGroup.LIVE_TEXT, Folder.NO_BACKUP, "livetext",
@@ -155,9 +218,11 @@ object PrivacyReport {
      */
     fun companions(path: String): List<String> = when {
         path.endsWith(".json") -> listOf(".tmp", ".bak")
+        // The tags database is moved aside (as .bak, then .bak2, .bak3, with its journal files) if it is ever found damaged, never deleted.
+        path == "tags.db" -> TagsSql.companionSuffixes
         path.endsWith(".db") || path.endsWith(".workdb") -> listOf("-journal", "-wal", "-shm")
         // The Smart search index is rewritten through a temporary file when it is compacted.
-        path == "smartsearch/index.bin" -> listOf(".tmp")
+        path == "smartsearch/index.bin" || path == "tag-labels.bin" -> listOf(".tmp")
         else -> emptyList()
     }
 

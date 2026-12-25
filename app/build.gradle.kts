@@ -1,7 +1,7 @@
 import com.android.build.api.artifact.SingleArtifact
-import javax.xml.parsers.DocumentBuilderFactory
+import com.markfoundry.gallerybuild.ManifestPolicy
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import org.w3c.dom.Element
 
 plugins {
     id("com.android.application")
@@ -53,10 +53,19 @@ android {
         includeInBundle = false
     }
 
+    // The release privacy policy lives in buildSrc (so the Gradle check can use it); the unit tests feed it bad files too.
+    sourceSets {
+        getByName("test").java.srcDir("../buildSrc/src/main/java")
+    }
+
     testOptions {
         unitTests.isReturnDefaultValues = true
-        // Tests read the manifest directly (permission hygiene).
-        unitTests.all { it.inputs.file("src/main/AndroidManifest.xml").withPropertyName("manifest") }
+        // Tests read the manifest directly (permission hygiene), the network config, and the pages that make claims about them.
+        unitTests.all {
+            it.inputs.file("src/main/AndroidManifest.xml").withPropertyName("manifest")
+            it.inputs.file("src/main/res/xml/network_security_config.xml").withPropertyName("networkConfig")
+            it.inputs.files("../README.md", "../PRIVACY.md", "../NOTICE", "../site/index.html", "../docs").withPropertyName("claims")
+        }
     }
 }
 
@@ -67,67 +76,106 @@ kotlin {
 }
 
 /**
- * The privacy promise, checked on what ships: the MERGED release manifest (after every library's manifest is merged
- * in), not the source one. Fails on INTERNET, ACCESS_NETWORK_STATE, RECEIVE_BOOT_COMPLETED or any permission that is
- * not on the allow-list, and on any custom permission other than the one androidx.core declares for its own
- * not-exported receivers. Runs before every unit test task, so `testDebugUnitTest` fails when a dependency sneaks one in.
+ * The privacy promise, checked on what ships: the MERGED release manifest (after every library's manifest is merged in)
+ * and the MERGED resources (after every flavor, build type and library is merged in), parsed as XML by
+ * buildSrc `ManifestPolicy`, the same code the unit tests feed bad files to. Since the owner's decision of 25 Dec 2026 the
+ * app may download model files, so INTERNET and ACCESS_NETWORK_STATE are allowed and nothing else about the network is:
+ * the task fails on RECEIVE_BOOT_COMPLETED, on any permission that is not on the allow-list, on an application that does
+ * not set usesCleartextTraffic to false and name a network security config, and on a merged config that allows cleartext
+ * anywhere, has an exception or a debug override, or trusts anything but the system certificates. It runs before
+ * assembleRelease, bundleRelease, the package tasks and every unit test task, so neither a build nor a test run can
+ * skip it.
  */
 abstract class MergedManifestPermissionCheck : DefaultTask() {
     @get:InputFile
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val mergedManifest: RegularFileProperty
 
+    /** The variant's merged resources (app, build type, flavors and libraries): the `<name>.xml` the manifest names is checked in every xml folder (also the qualified ones). */
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val mergedResources: DirectoryProperty
+
     @get:Input
     abstract val applicationId: Property<String>
 
     @TaskAction
     fun check() {
-        val android = "http://schemas.android.com/apk/res/android"
-        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
-            .newDocumentBuilder().parse(mergedManifest.get().asFile)
-        fun names(tag: String): List<String> {
-            val nodes = doc.getElementsByTagName(tag)
-            return (0 until nodes.length).map { (nodes.item(it) as Element).getAttributeNS(android, "name") }
+        val manifest = mergedManifest.get().asFile
+        val xml = manifest.readText()
+        val problems = ArrayList<String>(ManifestPolicy.checkManifest(xml, applicationId.get()))
+        val name = ManifestPolicy.networkConfigName(xml)
+        if (name != null) {
+            val configs = mergedResources.get().asFile.listFiles().orEmpty()
+                .filter { it.isDirectory && (it.name == "xml" || it.name.startsWith("xml-")) }
+                .map { File(it, "$name.xml") }.filter { it.isFile }
+            if (configs.isEmpty()) problems += "the merged resources have no xml/$name.xml, which the manifest names as its network security config"
+            for (config in configs) problems += ManifestPolicy.checkNetworkConfig(config.readText()).map { "${config.parentFile.name}/${config.name}: $it" }
         }
-        val receiverPermission = "${applicationId.get()}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
-        val allowed = setOf(
-            "android.permission.READ_MEDIA_IMAGES", "android.permission.READ_MEDIA_VIDEO",
-            "android.permission.READ_MEDIA_VISUAL_USER_SELECTED", "android.permission.READ_EXTERNAL_STORAGE",
-            "android.permission.ACCESS_MEDIA_LOCATION", "android.permission.MANAGE_MEDIA",
-            // People "Scan now" (owner decision 10).
-            "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
-            "android.permission.POST_NOTIFICATIONS", "android.permission.WAKE_LOCK",
-            // Vault fingerprint unlock.
-            "android.permission.USE_BIOMETRIC",
-            // Library > Audio, asked for only when it opens (formats).
-            "android.permission.READ_MEDIA_AUDIO",
-            // androidx.core: a signature permission for the app's own not-exported dynamic receivers.
-            receiverPermission,
-        )
-        val never = setOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.RECEIVE_BOOT_COMPLETED")
-        val used = names("uses-permission") + names("uses-permission-sdk-23")
-        val problems = used.filter { it in never }.map { "$it must never be in the release manifest" } +
-            used.filter { it !in never && it !in allowed }.map { "$it is not on the allow-list (app/build.gradle.kts)" } +
-            names("permission").filter { it != receiverPermission }.map { "custom permission $it is not on the allow-list" }
         if (problems.isNotEmpty()) {
-            throw GradleException("Merged release manifest ${mergedManifest.get().asFile}:\n" + problems.joinToString("\n") { "- $it" })
+            throw GradleException("Merged release manifest $manifest:\n" + problems.joinToString("\n") { "- $it" })
         }
     }
 }
 
 androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
-        val check = tasks.register<MergedManifestPermissionCheck>("check${variant.name.replaceFirstChar(Char::uppercase)}MergedManifest") {
+        val title = variant.name.replaceFirstChar(Char::uppercase)
+        val check = tasks.register<MergedManifestPermissionCheck>("check${title}MergedManifest") {
             group = "verification"
-            description = "Fails when the merged ${variant.name} manifest asks for a permission outside the allow-list."
+            description = "Fails when the merged ${variant.name} manifest or network config breaks the privacy policy."
             mergedManifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+            mergedResources.set(layout.buildDirectory.dir("intermediates/packaged_res/${variant.name}/package${title}Resources"))
             applicationId.set(variant.applicationId)
+            dependsOn("package${title}Resources")
         }
         tasks.withType<Test>().configureEach { dependsOn(check) }
+        // A build cannot skip it: the APK, the bundle and their package steps all run it first.
+        val shipping = setOf("assemble$title", "bundle$title", "package$title", "package${title}Bundle")
+        tasks.matching { it.name in shipping }.configureEach { dependsOn(check) }
     }
 }
 
-// Only Apache-2.0 / MIT / BSD libraries. No network libraries: the app never has the INTERNET permission.
+/**
+ * What ships, library by library: every `group:name` on the release runtime classpath, transitive ones included, one per
+ * line. The unit tests compare it with the checked-in `src/test/resources/shipped-artifacts.txt` and fail on ANY difference,
+ * and on any library that can open a connection (OkHttp, Cronet, Ktor, Coil's network module, a data source for http...), so
+ * a new dependency, or a new transitive one a version bump brings in, is a reviewed change and cannot arrive unnoticed.
+ */
+abstract class ShippedArtifacts : DefaultTask() {
+    @get:Input
+    abstract val artifacts: SetProperty<String>
+
+    @get:OutputFile
+    abstract val list: RegularFileProperty
+
+    @TaskAction
+    fun write() {
+        list.get().asFile.apply { parentFile.mkdirs() }.writeText(artifacts.get().sorted().joinToString("\n", postfix = "\n"))
+    }
+}
+
+val shippedArtifacts = tasks.register<ShippedArtifacts>("shippedArtifacts") {
+    group = "verification"
+    description = "Writes the group:name of every library on the release runtime classpath."
+    artifacts.set(
+        provider {
+            configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult.allComponents
+                .filter { it.id !is ProjectComponentIdentifier }
+                .mapNotNull { it.moduleVersion?.let { m -> "${m.group}:${m.name}" } }
+                .toSet()
+        },
+    )
+    list.set(layout.buildDirectory.file("generated/shipped-artifacts.txt"))
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(shippedArtifacts)
+    inputs.file(shippedArtifacts.flatMap { it.list }).withPropertyName("shippedArtifactsList")
+}
+
+// Only Apache-2.0 / MIT / BSD libraries. No network libraries (no OkHttp, Retrofit, Ktor, Coil network): the only connection
+// is net/JdkTransport, for model downloads after consent.
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")
@@ -151,6 +199,7 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     implementation("com.google.crypto.tink:tink-android:1.24.0") // Vault streaming AEAD (Apache-2.0)
     implementation("org.bouncycastle:bcprov-jdk18on:1.79") // Vault PIN KDF, pure-Java Argon2id (MIT)
+    implementation("androidx.heifwriter:heifwriter:1.2.0") // heicconv: Cleanup "Save space: JPG to HEIC" (Apache-2.0)
 
     testImplementation("junit:junit:4.13.2")
     // org.json is a stub on the JVM; this real implementation is for tests only and is not shipped.

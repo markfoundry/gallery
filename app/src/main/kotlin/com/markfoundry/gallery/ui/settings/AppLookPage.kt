@@ -172,7 +172,7 @@ private fun PreviewTile(item: MediaItem?, standIn: Color, tokens: LookTokens, sh
     Box(modifier.clip(shape).background(if (item == null) standIn else MaterialTheme.colorScheme.surfaceContainer)) {
         if (item != null) {
             AsyncImage(
-                model = MediaThumb(item.uri, px),
+                model = MediaThumb.of(item, px),
                 contentDescription = null,
                 contentScale = if (tokens.tileFit) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

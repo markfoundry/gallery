@@ -33,8 +33,8 @@ class SettingsIndexTest {
         val visible = SettingsRegistry.settings.filter { SettingsRegistry.visible(it, defaults, phone) }.map { it.key }.toSet()
         assertEquals(visible, all)
         // 16 in design 5.38, plus the owner's scroll direction (12-24), the Dot style (DESIGN-DOT 2.3), the save
-        // choice (12-25), Smart search's three switches and Live Text's three (12-25).
-        assertEquals(25, shownSettings(advanced = false).size)
+        // choice (12-25), Smart search's three switches (12-25), the recents-preview switch and Live Text's three (12-25).
+        assertEquals(26, shownSettings(advanced = false).size)
     }
 
     @Test
@@ -121,8 +121,10 @@ class SettingsIndexTest {
         // The legacy switch says nothing any more.
         assertEquals("Black background, videos play muted", SettingsIndex.summary(Page.VIEWER, defaults.copy(videoAutoplay = false), phone))
         assertEquals("Trash first, location removed when sharing", SettingsIndex.summary(Page.DELETE_SHARE, defaults, phone))
-        assertEquals("No internet permission", SettingsIndex.summary(Page.PRIVACY, defaults, phone, offline = true))
-        assertEquals("Has the internet permission", SettingsIndex.summary(Page.PRIVACY, defaults, phone, offline = false))
+        assertEquals("Model downloads off", SettingsIndex.summary(Page.PRIVACY, defaults, phone, privacy = "Model downloads off"))
+        assertEquals("No internet permission", SettingsIndex.summary(Page.PRIVACY, defaults, phone, privacy = "No internet permission"))
+        // Without anything to say, the page shows the safe default.
+        assertEquals("Model downloads off", SettingsIndex.summary(Page.PRIVACY, defaults, phone))
         assertEquals("Classic", SettingsIndex.summary(Page.LOOK, defaults, phone))
         assertEquals("4 columns, by day, bottom to top", SettingsIndex.summary(Page.GRID, defaults.copy(gridDirection = GridDirection.BOTTOM_UP), phone))
     }

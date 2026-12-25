@@ -92,8 +92,8 @@ class SettingsRegistryTest {
         // made it 17: an iPhone switcher looks for it first. The Dot style (DESIGN-DOT 2.3) made it 18, and the owner's
         // save choice (12-25, copy or replace) 19. Smart search (12-25) adds its switch and its two indexing switches,
         // all on a page of their own: 22. "Autoplay videos" replaced "Play automatically" and "Start muted" and the
-        // preview strip came in: still 22. Live Text (12-25) adds its three switches: 25.
-        assertEquals(25, simple.size)
+        // preview strip came in: still 22. "Hide app preview in recent apps" (Privacy) makes 23. Live Text (12-25) adds its three switches: 26.
+        assertEquals(26, simple.size)
         assertTrue(SettingsRegistry.videoAutoplayMode in simple)
         assertTrue(SettingsRegistry.previewStrip in simple)
         assertTrue(SettingsRegistry.gridDirection in simple)
@@ -204,7 +204,14 @@ class SettingsRegistryTest {
         // Option names count: "magazine" finds the look picker.
         assertTrue("look" in keys("magazine"))
         // Cards are searchable too.
-        assertTrue("noInternet" in keys("internet"))
+        assertTrue("internetUse" in keys("internet"))
+        assertTrue("internetUse" in keys("offline"))
+        // Owner decision 12-25: model downloads (consent, mobile data, what is downloaded) are on the Privacy page.
+        assertEquals("allowDownloads", keys("allow model downloads").first())
+        assertTrue("allowDownloads" in keys("consent"))
+        assertEquals("downloadOnMobile", keys("mobile data").first())
+        assertTrue("downloadOnMobile" in keys("cellular"))
+        assertTrue("downloadedModels" in keys("delete models"))
         assertTrue("backup" in keys("export"))
         // Owner request 12-25: the save choice is found by what people call it.
         assertEquals("saveEditMode", keys("replace original").first())
