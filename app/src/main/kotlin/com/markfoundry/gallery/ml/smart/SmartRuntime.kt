@@ -310,19 +310,22 @@ class SmartRuntime private constructor(private val app: Context) {
 
     /**
      * The vectors of [texts], each made the way a query is (both prompts, averaged, unit length), in order. Null while the
-     * text model cannot run. Opens the text model like a search does and keeps it open the same short time.
+     * text model cannot run. Opens the text model like a search does and keeps it open the same short time. A few texts at
+     * a time: the text lock is let go between them, so a search typed meanwhile waits for a moment, not for all of them.
      */
     suspend fun embedTexts(texts: List<String>): List<FloatArray?>? = withContext(Dispatchers.Default) {
         if (!readyNow) return@withContext null
         try {
-            textLock.withLock {
-                val enc = text ?: openText().also { text = it }
-                textRelease?.cancel()
-                textRelease = scope.launch {
-                    delay(SmartTuning.TEXT_SESSION_KEEP_MS)
-                    closeText()
+            texts.chunked(EMBED_CHUNK).flatMap { chunk ->
+                textLock.withLock {
+                    val enc = text ?: openText().also { text = it }
+                    textRelease?.cancel()
+                    textRelease = scope.launch {
+                        delay(SmartTuning.TEXT_SESSION_KEEP_MS)
+                        closeText()
+                    }
+                    chunk.map { enc.encode(it) }
                 }
-                texts.map { enc.encode(it) }
             }
         } catch (e: CancellationException) {
             throw e
@@ -363,6 +366,8 @@ class SmartRuntime private constructor(private val app: Context) {
         const val INDEX_FILE = "smartsearch/index.bin"
         const val STATE_FILE = "smartsearch/state.json"
         private const val MISSING_PROBLEM = "Some files were not in what you picked"
+        /** Texts embedded under one hold of the text lock (see [embedTexts]). */
+        private const val EMBED_CHUNK = 4
 
         @Volatile
         private var instance: SmartRuntime? = null
