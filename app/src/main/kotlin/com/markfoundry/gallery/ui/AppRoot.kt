@@ -61,6 +61,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.markfoundry.gallery.ui.components.dot.ShutterRoutes
 import com.markfoundry.gallery.ui.components.dot.dotShutter
 import com.markfoundry.gallery.ui.components.dot.dotShutterEnter
 import com.markfoundry.gallery.ui.components.dot.dotShutterExit
@@ -370,8 +371,11 @@ private fun Routes(
     val shutter = rememberDotShutter()
     val route = nav.currentBackStackEntryAsState().value?.destination?.route
     val lastRoute = remember { arrayOfNulls<String>(1) }
+    // A predictive back gesture pops with the normal animation: no blades after it (review 1225b, P2 11).
+    val shutterRoutes = remember { ShutterRoutes() }
     LaunchedEffect(route) {
-        if (dot && shutterApplies(lastRoute[0], route)) shutter.play(motion)
+        val play = shutterRoutes.changed(lastRoute[0], route)
+        if (dot && play) shutter.play(motion)
         lastRoute[0] = route
     }
     SharedTransitionLayout(modifier.dotShutter(shutter)) {
@@ -383,7 +387,10 @@ private fun Routes(
                 exitTransition = { if (shutters(dot)) dotShutterExit(motion) else exit(motion) },
                 popEnterTransition = { if (shutters(dot)) dotShutterEnter(motion) else popEnter(motion) },
                 popExitTransition = { if (shutters(dot)) dotShutterExit(motion) else popExit(motion) },
-                predictivePopEnterTransition = { popEnter(motion) },
+                predictivePopEnterTransition = {
+                    shutterRoutes.gesturePop(targetState.destination.route)
+                    popEnter(motion)
+                },
                 predictivePopExitTransition = { popExit(motion) },
             ) {
                 screen(Route.PHOTOS) { PhotosTab(vm, settings, actions, open, onSettings, topContent = photosTopContent) }
