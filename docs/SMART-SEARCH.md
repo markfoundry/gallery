@@ -145,7 +145,7 @@ the values and replays the emulator's scores on purpose).
 - New settings keys, additive with no schema bump: `smartSearchEnabled` (false), `smartSearchCharging` (true),
   `smartSearchAuto` (true). New Search key: `smartHintDismissed` in `search_prefs.json`.
 - Search start: a one-line hint, closed for good with its X: "Find photos by what is in them / Set up" while off,
-  "Smart search needs its model files / Add files" while the files are missing, "Smart search: indexed 1,240 of
+  "Smart search needs its model files / Get files" while the files are missing, "Smart search: indexed 1,240 of
   6,252 / Details" while the first index runs. Nothing once it is done.
 - Privacy page: a "Smart search" row with the size of the model files and of the index, and "Made and used on this
   phone; nothing is sent anywhere". `PrivacyReport` lists `smartsearch/models`, `smartsearch/index.bin` (with its

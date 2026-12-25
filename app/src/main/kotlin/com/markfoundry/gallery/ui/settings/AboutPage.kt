@@ -125,7 +125,7 @@ fun LicenceTexts(flash: Boolean) {
                 LicenceText(licence, segmentShape(rows - 1, rows))
             }
         }
-        // Smart search's model: not in the app, added by the user, listed with its own licence.
+        // Smart search's model: not in the app (downloaded after the user agrees, or added from a folder), listed with its own licence.
         for ((licence, models) in OpenSourceLicences.models.groupBy { it.licence }) {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
                 GroupLabel("Models")

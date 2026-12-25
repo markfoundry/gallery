@@ -44,6 +44,9 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Settings main, Grid (switches, direction cards), Theme and colour | Yes | Emulator |
 | Settings: App look, Privacy, Backup, other rows | Yes | Code |
 | Settings: Smart search page (paragraph, model files, index, indexing switches), Privacy row | Yes | Emulator, dark |
+| Model download consent sheet (kit `ModalBottomSheet`, three-dot handle, icon well, file lines, Download / Not now) | Yes | Code |
+| Settings: Privacy, model downloads (statement card, Allow model downloads, Download on mobile data, Downloaded models, delete dialogs) | Yes | Code |
+| Settings: Smart search, Model files with Download (about 150 MB), progress and Cancel | Yes | Code |
 | Onboarding: welcome, manage-media sheet, library loading | Yes | Code (needs a fresh install) |
 | Partial-access banner (shared `Banner`) | Yes, already Dot | Code |
 

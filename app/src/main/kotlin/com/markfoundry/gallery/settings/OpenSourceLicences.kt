@@ -13,7 +13,7 @@ object OpenSourceLicences {
         MIT("MIT License", "licence_mit_onnxruntime", "Permission is hereby granted, free of charge"),
         BSD_3("BSD 3-Clause License", "licence_bsd_3_protobuf", "Neither the name of Google Inc."),
         BOUNCY_CASTLE("Bouncy Castle Licence (MIT)", "licence_bouncy_castle", "The Legion of the Bouncy Castle Inc."),
-        /** OpenAI CLIP's own MIT licence (its copyright line), for the Smart search model the user adds. */
+        /** OpenAI CLIP's own MIT licence (its copyright line), for the Smart search model the app downloads after the user agrees, or the user adds. */
         MIT_CLIP("MIT License (OpenAI CLIP)", "licence_mit_clip", "Copyright (c) 2021 OpenAI"),
         /** YuNet's own MIT licence (its copyright line): the face detector People ships in the APK. */
         MIT_YUNET("MIT License (YuNet)", "licence_mit_yunet", "Copyright (c) 2020 Shiqi Yu"),
@@ -55,7 +55,7 @@ object OpenSourceLicences {
     )
 
     /**
-     * Model files, not libraries. Smart search's is not in the APK (the user adds it, docs/SMART-SEARCH.md); People's two
+     * Model files, not libraries. Smart search's is not in the APK (downloaded after the user agrees, or added by the user, docs/models.md section 10); People's two
      * face models are in the APK (`assets/models/`, docs/models.md). Their licences are listed with the app's notices too,
      * in a group of their own.
      */

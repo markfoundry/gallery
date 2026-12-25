@@ -222,7 +222,7 @@ fun SmartModelsRow(ctx: PageContext, shape: Shape, flash: Boolean) {
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
             title = { Text("Remove model files?") },
-            text = { Text("The ${SizeFormat.bytes(installed, locale)} of model files are deleted. Smart search stops until you add them again. The index is kept.") },
+            text = { Text("The ${SizeFormat.bytes(installed, locale)} of model files are deleted. Smart search stops until you download or add them again. The index is kept.") },
             confirmButton = {
                 Button(
                     onClick = {

@@ -84,6 +84,15 @@ class NetworkOnlyInNetTest {
     }
 
     @Test
+    fun theAppBuildsOneGatewayWithTheProductionRules() {
+        // The one place a gateway exists in the app: the host list of the catalogue, https only, nothing else.
+        val made = sources(main).filterNot { it.first.startsWith(net) }
+            .flatMap { (rel, f) -> code(f.readText()).filter { (_, l) -> "ModelGateway(" in l && "class ModelGateway" !in l }.map { (_, l) -> rel to l } }
+        assertEquals(listOf("ml/ModelRuntime.kt"), made.map { it.first })
+        assertTrue(made.single().second, "HostPolicy.production()" in made.single().second && "JdkTransport()" in made.single().second)
+    }
+
+    @Test
     fun theGatewayHasNoAndroidInIt() {
         val bad = sources(File(main, "net")).filter { (_, f) -> f.readLines().any { it.trim().startsWith("import android.") || it.trim().startsWith("import androidx.") } }.map { it.first }
         assertTrue("net/ is plain Kotlin so its rules are unit tested: $bad", bad.isEmpty())

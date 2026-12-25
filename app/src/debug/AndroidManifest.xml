@@ -15,5 +15,10 @@
             android:name=".ml.smart.SmartSearchHarnessActivity"
             android:exported="true"
             android:theme="@style/Theme.Gallery" />
+        <!-- Model downloads: runs the real downloader on the emulator against a local fake server at 10.0.2.2 (debug network config). -->
+        <activity
+            android:name=".ml.ModelDownloadHarnessActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Gallery" />
     </application>
 </manifest>
