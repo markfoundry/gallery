@@ -60,8 +60,8 @@ object SettingsIndex {
         Page.SMART_SEARCH to listOf(
             g(null, c.smartAbout),
             g(null, r.smartSearchEnabled),
-            g("Model files", c.smartModels),
-            g("Index", c.smartIndex),
+            g(null, c.smartModels),
+            g(null, c.smartIndex),
             g("Indexing", r.smartSearchCharging, r.smartSearchAuto),
         ),
         Page.BACKUP to listOf(g(null, c.backup), g(null, c.resetAll)),

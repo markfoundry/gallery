@@ -114,7 +114,8 @@ fun rememberSmartUi(library: SmartLibrary?): SmartUi {
 @Composable
 fun SmartSearchSync(settings: AppSettings, library: SmartLibrary?) {
     val context = LocalContext.current
-    val ui = rememberSmartUi(library)
+    // While Smart search is off there is nothing to count: the library is not planned at all.
+    val ui = rememberSmartUi(library.takeIf { settings.smartSearchEnabled })
     val behind = ui.progress.total > 0 && !ui.progress.complete
     LaunchedEffect(settings.smartSearchEnabled, settings.smartSearchAuto, settings.smartSearchCharging, ui.ready, behind) {
         withContext(Dispatchers.IO) {

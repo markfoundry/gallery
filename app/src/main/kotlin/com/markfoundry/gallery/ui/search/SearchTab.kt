@@ -192,7 +192,7 @@ fun SearchTab(
     // also keeps its index up with new photos.
     val smartLibrary = rememberSmartLibrary(vm)
     SmartSearchSync(settings, smartLibrary)
-    val smartUi = rememberSmartUi(smartLibrary)
+    val smartUi = rememberSmartUi(smartLibrary.takeIf { settings.smartSearchEnabled })
     val smartUsable = settings.smartSearchEnabled && smartUi.ready
     val smart = remember(context) { SmartRuntime.get(context) }
 

@@ -160,9 +160,13 @@ class SmartRuntime private constructor(private val app: Context) {
 
     private var opened: EmbeddingStore.Opened? = null
 
-    /** The index, opened on first use; null when a newer version of the app made it (it is left alone). */
+    /**
+     * The index, opened on first use; null when a newer version of the app made it (it is left alone). Only a scan
+     * [create]s the file: reading sizes, coverage or a search with no index yet leaves nothing on disk.
+     */
     @Synchronized
-    fun store(): EmbeddingStore? {
+    fun store(create: Boolean = true): EmbeddingStore? {
+        if (opened == null && !create && !indexFile.isFile) return null
         val o = opened ?: try {
             EmbeddingStore.open(indexFile, SmartModelFiles.MODEL_ID, ClipPreprocess.VERSION).also {
                 if (it is EmbeddingStore.Opened.Ready && it.invalidated) Log.i(TAG, "store: index from another model or damaged, started over")
@@ -177,7 +181,7 @@ class SmartRuntime private constructor(private val app: Context) {
 
     /** Reads the index's size and count (off the main thread). */
     suspend fun refreshIndex() = withContext(Dispatchers.IO) {
-        val s = store()
+        val s = store(create = false)
         _index.value = SmartIndexState(bytes = if (indexFile.isFile) indexFile.length() else 0L, vectors = s?.vectorCount ?: 0, newer = opened is EmbeddingStore.Opened.Newer)
     }
 
@@ -200,8 +204,9 @@ class SmartRuntime private constructor(private val app: Context) {
 
     /** Photos with a vector of those [library] makes eligible, for "Indexed 1,240 of 6,252" when no pass is running. */
     suspend fun coverage(library: SmartLibrary): SmartProgress = withContext(Dispatchers.Default) {
-        val s = store() ?: return@withContext SmartProgress(SmartPhase.INDEX_NEWER)
-        val plan = SmartPlanner.plan(library, s.meta(), System.currentTimeMillis())
+        val s = store(create = false)
+        if (s == null && opened is EmbeddingStore.Opened.Newer) return@withContext SmartProgress(SmartPhase.INDEX_NEWER)
+        val plan = SmartPlanner.plan(library, s?.meta().orEmpty(), System.currentTimeMillis())
         SmartProgress(if (plan.toEmbed.isEmpty()) SmartPhase.DONE else SmartPhase.IDLE, plan.done, plan.total)
     }
 
@@ -281,7 +286,7 @@ class SmartRuntime private constructor(private val app: Context) {
      */
     suspend fun query(query: String, allowed: ((Long) -> Boolean)? = null): List<SmartHit>? = withContext(Dispatchers.Default) {
         if (!readyNow) return@withContext null
-        val s = store() ?: return@withContext null
+        val s = store(create = false) ?: return@withContext null
         val q = try {
             encode(query)
         } catch (e: CancellationException) {
