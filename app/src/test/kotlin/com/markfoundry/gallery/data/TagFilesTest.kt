@@ -34,6 +34,26 @@ class TagFilesTest {
     }
 
     @Test
+    fun keepingAFileAsideLeavesAMarkerThatIsTakenOnceAndNothingElseDoes() {
+        val d = dir()
+        try {
+            val db = File(d, "tags.db").apply { writeBytes(byteArrayOf(1)) }
+            assertFalse(TagFiles.takeMarker(db))
+            assertEquals(".bak", TagFiles.keepAside(db))
+            assertTrue(File(d, "tags.db.kept").exists())
+            assertTrue("a restart finds it even though nothing else remembers", TagFiles.takeMarker(db))
+            assertFalse("and only once", TagFiles.takeMarker(db))
+            // A file that could not be kept leaves no marker: nothing happened to it.
+            val full = File(d, "full.db").apply { writeBytes(byteArrayOf(1)) }
+            for (suffix in TagsSql.BACKUP_SUFFIXES) File(d, "full.db$suffix").writeBytes(byteArrayOf(2))
+            assertNull(TagFiles.keepAside(full))
+            assertFalse(File(d, "full.db.kept").exists())
+        } finally {
+            d.deleteRecursively()
+        }
+    }
+
+    @Test
     fun aNameWhoseJournalFileIsStillThereIsNotReused() {
         val d = dir()
         try {

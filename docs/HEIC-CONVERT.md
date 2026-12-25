@@ -174,7 +174,7 @@ A store of the app's own that keys something by MediaStore id registers once per
 ```kotlin
 MediaIdRemap.register(object : MediaIdStore {
     override val name = "smart search"
-    override fun remap(changes: List<IdChange>) { /* move each oldId's entry to newId */ }
+    override fun remap(changes: List<IdChange>): Boolean { /* move each oldId's entry to newId */ return true }  // false: could not move or save, the JPG stays
 })
 ```
 

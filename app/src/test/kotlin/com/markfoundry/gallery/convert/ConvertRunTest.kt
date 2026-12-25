@@ -29,6 +29,9 @@ class ConvertRunTest {
         val badVerify = HashSet<Long>()
         var throwOn: Long = -1
 
+        /** The stores that fail to take a photo over, by the photo's JPG id (the names [RunPort.remap] answers with). */
+        val failingStores = HashMap<Long, List<String>>()
+
         /** The album: id to the file it was added as ([AlbumRemap] semantics: only a matching file moves). */
         val album = LinkedHashMap<Long, FileId>()
         var remapCalls = 0
@@ -102,7 +105,7 @@ class ConvertRunTest {
                 }
                 point("remapped-before-journal", c.oldId)
             }
-            return emptyList()
+            return changes.flatMap { failingStores[it.oldId] ?: failingStores[it.newId] ?: emptyList() }.distinct()
         }
 
         fun heicOf(jpgId: Long): Long? = rows.entries.firstOrNull { (_, r) -> r.file.name == "IMG_$jpgId.heic" }?.key
@@ -144,6 +147,25 @@ class ConvertRunTest {
         assertEquals(3 * 2_000_000L, seen.last().savedBytes)
         // No temp HEIC is left behind.
         assertTrue(tmp.root.walkTopDown().none { it.name.endsWith(".heic") })
+    }
+
+    @Test
+    fun aPhotoWhoseTagsCouldNotBeMovedKeepsItsJpgOutOfTrashAndItsHeicIsTakenBack() {
+        val port = FakePort()
+        val j = start(port, 1, 2)
+        // The tags store (unreadable, or its write failed) refuses photo 1 only.
+        port.failingStores[1] = listOf("tags")
+        assertEquals(ConvertRun.End.DONE, runOf(j, port).run({ false }))
+        val state = j.load()!!
+        assertEquals(Step.KEPT, state.entries.getValue(1).step)
+        assertEquals(SkipReason.NOT_SAVED, state.entries.getValue(1).reason)
+        assertFalse("the JPG with the tags stays", port.rows.getValue(1).trashed)
+        assertNull("no HEIC is left beside it", port.heicOf(1))
+        // Everything else that follows the photo is back on the JPG.
+        assertEquals("IMG_1.jpg", port.album.getValue(1).name)
+        // The other photo converts as usual.
+        assertEquals(Step.TRASHED, state.entries.getValue(2).step)
+        assertTrue(port.rows.getValue(2).trashed)
     }
 
     @Test

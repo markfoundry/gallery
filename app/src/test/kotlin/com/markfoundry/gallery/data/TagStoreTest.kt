@@ -143,6 +143,48 @@ class TagStoreTest {
     }
 
     @Test
+    fun aFileDamagedWhileTheAppRunsIsKeptTheWholeLibraryIsWrittenAgainAndTheUserIsTold() {
+        val dir = kotlin.io.path.createTempDirectory("tags-midsession").toFile()
+        try {
+            val file = java.io.File(dir, "tags.db")
+            val store = TagStore(Sqlite3FilePersistence(file), direct)
+            val beach = store.create("beach")!!
+            store.update { it.addTags(listOf(a, b), listOf(beach.id)) }
+            store.update { it.setStars(listOf(a), 4) }
+            // The file goes bad under the running app.
+            val damaged = ByteArray(200) { (it * 3 + 1).toByte() }
+            file.writeBytes(damaged)
+            store.update { it.create("sea") }
+            // The memory held everything, so the new file has everything (not only the last change), and the user is told.
+            assertTrue(store.library.keptCopy)
+            assertTrue(damaged.contentEquals(java.io.File(dir, "tags.db.bak").readBytes()))
+            val reread = Sqlite3FilePersistence(file).load()!!
+            assertEquals(listOf("beach", "sea"), reread.tags.map { it.name })
+            assertEquals(listOf("beach"), reread.tagsOf(b).map { it.name })
+            assertEquals(4, reread.starsOf(a))
+            assertTrue("the notice survives a restart", reread.keptCopy)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aFileKeptAsideJustBeforeTheAppDiedStillShowsTheNoticeAtTheNextStart() {
+        val dir = kotlin.io.path.createTempDirectory("tags-killed").toFile()
+        try {
+            val file = java.io.File(dir, "tags.db")
+            TagStore(Sqlite3FilePersistence(file), direct).create("beach")
+            // The helper moved the damaged file aside (the marker is left), and the process died before it wrote anything new.
+            assertNotNull(TagFiles.keepAside(file))
+            val next = TagStore(Sqlite3FilePersistence(file), direct)
+            assertTrue(next.library.tags.isEmpty())
+            assertTrue("the user still hears about it", next.library.keptCopy)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun aDamagedFileThatCannotBeKeptIsLeftAloneAndTheTagsAreUnreadableNotEmpty() {
         val dir = kotlin.io.path.createTempDirectory("tags-damaged-full").toFile()
         try {
@@ -274,6 +316,52 @@ class TagStoreTest {
     }
 
     @Test
+    fun aChangeThatCouldNotBeWrittenIsWrittenWithTheNextWriteThatWorksAndUntilThenRemapIsNotSaved() {
+        val fake = Fake()
+        val store = TagStore(fake, direct)
+        val beach = store.create("beach")!!
+        store.update { it.addTags(listOf(a), listOf(beach.id)) }
+        // The disk is full for this change: the write and the full rewrite both fail.
+        fake.failApply = true
+        fake.failRewrite = true
+        store.update { it.setStars(listOf(a), 5) }
+        // It comes back, and a small, unrelated write succeeds: the lost change must go out with it, not be forgotten.
+        fake.failApply = false
+        fake.failRewrite = false
+        val rewritesBefore = fake.rewrites
+        store.update { it.create("sea") }
+        assertTrue("a full rewrite carries the change that was lost", fake.rewrites > rewritesBefore)
+        assertEquals(5, fake.stored!!.starsOf(a))
+        assertEquals(listOf("beach", "sea"), fake.stored!!.tags.map { it.name })
+        // Clean again: the next write is an ordinary small one.
+        val appliedBefore = fake.applied.size
+        store.update { it.create("zoo") }
+        assertEquals(appliedBefore + 1, fake.applied.size)
+    }
+
+    @Test
+    fun remapIsNeverMovedWhileAnEarlierChangeIsStillOnlyInMemory() {
+        val fake = Fake()
+        val store = TagStore(fake, direct)
+        val beach = store.create("beach")!!
+        store.update { it.addTags(listOf(a), listOf(beach.id)) }
+        fake.failApply = true
+        fake.failRewrite = true
+        store.update { it.setStars(listOf(a), 2) }
+        // The disk comes back for a moment, but only for plain writes: the remap's own write succeeds as a rewrite or not at all.
+        fake.failApply = false
+        val heic = item(40, name = "a.heic", size = 5)
+        val change = TagIdChange(a.id, heic.id, FilePrint(a.name, a.relativePath, a.sizeBytes), FilePrint(heic.name, heic.relativePath, heic.sizeBytes))
+        assertEquals(RemapResult.NotSaved(1), store.remap(listOf(change)))
+        // Once the rewrite can succeed, the tags (with the stars lost earlier) are all on disk and the result says so.
+        fake.failRewrite = false
+        val again = item(41, name = "a2.heic", size = 6)
+        val second = store.remap(listOf(TagIdChange(heic.id, again.id, FilePrint(heic.name, heic.relativePath, heic.sizeBytes), FilePrint(again.name, again.relativePath, again.sizeBytes))))
+        assertEquals(RemapResult.Moved(1), second)
+        assertEquals(2, fake.stored!!.starsOf(again))
+    }
+
+    @Test
     fun undoingADeleteWritesTheReverseOperationsToDisk() {
         val fake = Fake()
         val store = TagStore(fake, direct)
@@ -319,7 +407,10 @@ class TagStoreTest {
         assertTrue(store.reconcile(listOf(b, c), emptyList()))
         assertEquals(1_000L, store.flow.value.entryOf(a)!!.missingSinceMs)
         now += TagLibrary.PRUNE_GRACE_MS
-        assertTrue(store.reconcile(listOf(b, c), emptyList()))
+        // The volumes could not be read: nothing is forgotten, however long it has been.
+        assertFalse(store.reconcile(listOf(b, c), emptyList()))
+        assertNotNull(store.flow.value.entryOf(a))
+        assertTrue(store.reconcile(listOf(b, c), emptyList(), mounted = setOf("external_primary")))
         assertNull(store.flow.value.entryOf(a))
     }
 

@@ -486,10 +486,11 @@ class TagLibrary private constructor(
             val after = d.after
             val ownId = (before ?: after)?.fileId ?: continue
             // An entry that is gone may have been made again for the same photo since (its tags were all taken off, then
-            // others put on): the reverse goes to THAT entry, so the photo never ends with two. Only when the photo has none
-            // is the old entry made again, under its own fileId.
+            // others put on): the reverse goes to THAT entry, so the photo never ends with two. Only an entry with the same
+            // print AND the same MediaStore id counts (another file with the same print, on another volume, is not this photo).
+            // When there is none the old entry is made again, under its own fileId.
             val replacement = if (ownId !in files && before != null) {
-                find(before.key.id, before.key.path, before.key.name, before.key.size)?.takeIf { it.fileId !in claimed }?.also { claimed += it.fileId }
+                byPrint(before.key.id, before.key.path, before.key.name, before.key.size, exactId = true, skip = claimed)?.also { claimed += it.fileId }
             } else {
                 null
             }
@@ -572,7 +573,8 @@ class TagLibrary private constructor(
      *   tags), or at once when this app deleted it for good: [deleted] has the id AND the print of each file just deleted,
      *   and the entry must be that file (a MediaStore id given to another photo since is no proof).
      * Nothing is dropped, however long it has been missing, while a volume that held tagged photos is not mounted (an SD
-     * card taken out) or when more than half of all would go: an absence is not proof. Otherwise at most [PRUNE_PER_PASS]
+     * card taken out), while the mounted volumes are not known ([mounted] null: MediaStore would not say), or when more than
+     * half of all would go: an absence is not proof. Otherwise at most [PRUNE_PER_PASS]
      * go in one pass, the ones missing longest first, so a backlog drains over a few passes instead of waiting for ever.
      */
     fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, nowMs: Long, deleted: Map<Long, FilePrint> = emptyMap(), mounted: Set<String>? = null): TagChange? {
@@ -600,25 +602,27 @@ class TagLibrary private constructor(
         val trashById = HashMap<Long, MediaItem>()
         for (item in trashed) if (item.id in wantedIds) trashById[item.id] = item
 
+        // Three passes over ALL entries, so no entry can take a photo before another entry has claimed its own: first an
+        // entry whose folder, name, size AND id are a live photo's, then the folder, name and size alone (the id changed),
+        // then the id rule (an edit or a rename). Two files with one print (the same name and size in the same folder on two
+        // volumes: a print has no volume, MediaItem carries none) therefore never swap when one is gone.
         val taken = HashSet<Long>()
         val liveHit = HashMap<Long, MediaItem>()
-        for (f in entries) {
-            val candidates = liveByName[NameSize(f.key.name, f.key.size)] ?: continue
-            var pick: MediaItem? = null
-            for (item in candidates) {
-                if (item.id in taken || !SameFile.byPrint(f.key.name, f.key.path, f.key.size, item.name, item.relativePath, item.sizeBytes)) continue
-                if (item.id == f.key.id) {
-                    pick = item
-                    break
-                }
-                if (pick == null) pick = item
-            }
-            if (pick != null) {
-                taken += pick.id
-                liveHit[f.fileId] = pick
-            }
+        val ordered = entries.sortedBy { it.fileId }
+        for (f in ordered) {
+            val item = liveById[f.key.id] ?: continue
+            if (item.id in taken || !SameFile.byPrint(f.key.name, f.key.path, f.key.size, item.name, item.relativePath, item.sizeBytes)) continue
+            taken += item.id
+            liveHit[f.fileId] = item
         }
-        for (f in entries) {
+        for (f in ordered) {
+            if (f.fileId in liveHit) continue
+            val candidates = liveByName[NameSize(f.key.name, f.key.size)] ?: continue
+            val pick = candidates.firstOrNull { it.id !in taken && SameFile.byPrint(f.key.name, f.key.path, f.key.size, it.name, it.relativePath, it.sizeBytes) } ?: continue
+            taken += pick.id
+            liveHit[f.fileId] = pick
+        }
+        for (f in ordered) {
             if (f.fileId in liveHit) continue
             val item = liveById[f.key.id] ?: continue
             if (item.id in taken || !SameFile.byId(f.key.name, f.key.path, f.key.size, item.name, item.relativePath, item.sizeBytes)) continue
@@ -647,7 +651,8 @@ class TagLibrary private constructor(
                 else -> Plan(f, f)
             }
         }
-        val volumeMissing = mounted != null && volumes.any { it !in mounted }
+        // A volume that held tagged photos is not mounted, or the read could not say which are (then perhaps one is out): hold.
+        val volumeMissing = mounted == null || volumes.any { it !in mounted }
         val due = plans.filter { it.graceDrop }
         val hold = volumeMissing || due.size > files.size * PRUNE_MAX_FRACTION
         // The ones that go this pass: the longest missing first, at most PRUNE_PER_PASS.

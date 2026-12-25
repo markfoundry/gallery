@@ -31,7 +31,7 @@ interface RunPort {
     /** Moves [ids] to Trash directly; returns those now in Trash. */
     fun trash(ids: Collection<Long>): Set<Long>
 
-    /** [MediaIdRemap.apply]: the names of stores that failed. */
+    /** [MediaIdRemap.apply]: the names of stores that failed (one that threw, or could not move or save the photo's data). */
     fun remap(changes: List<IdChange>): List<String>
 }
 
@@ -133,7 +133,13 @@ class ConvertRun(
         }
         journal.published(sid, pub.id, pub.file, pub.version)
         val failed = port.remap(listOf(IdChange(sid, pub.id, p.file, pub.file)))
-        if (failed.isNotEmpty()) log("run: $sid remapped, except in $failed")
+        if (failed.isNotEmpty()) {
+            // A store could not take the photo's data over (the tags, when their file cannot be read or saved). The JPG keeps
+            // everything keyed to it and does not go to Trash: the rest of the remap is undone and the HEIC taken back.
+            log("run: $sid not remapped in $failed; the JPG stays")
+            rollBack(sid)
+            return 0L
+        }
         journal.remapped(sid)
         if (port.canTrash && sid in port.trash(listOf(sid))) journal.trashed(sid)
         return saving(p.file, pub.file)
