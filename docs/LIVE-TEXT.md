@@ -122,13 +122,22 @@ from its still. Results are kept in memory, by photo and modified time, 24 at a 
   the foreground (the manifest's existing dataSync service) with a progress notice on its own quiet channel; automatic
   passes never show one. Opening Search keeps the index up with new photos, like Smart search.
 - **Pausing for the phone** (`TextPass`, `TextScanner`, docs/EFFICIENCY.md): the index pass is CPU and model-memory bound, so it
-  takes the app's one-heavy-scan-at-a-time gate (job "Live text": automatic for the scheduled and catch-up passes, manual for
+  takes the app's one-heavy-scan-at-a-time gate (job "Live Text": automatic for the scheduled and catch-up passes, manual for
   "Scan now"), runs on the scan thread and averages at most 0.4 of a core (0.8 for "Scan now"; a trickle while a finger is on
   the app). It does not start, or stops after the photo in hand with the group saved, on a hot phone, low memory, battery
   saver or (unplugged) under 20%; "Only while charging" is the pass's own switch and still holds. A scheduled pass that has to
   pause ends at once, before it opens the models, and is run again after 2 minutes (linear: 2, 4, 6 ...; the daily pass needs an
   idle phone, which WorkManager refuses a back-off on, so it starts a one-time catch-up pass instead). "Scan now" waits
-  in the process and lets go of the models after a long pause. What the user sees, under "Text index" on the Live Text page:
+  in the process and lets go of the models after a long pause. A second automatic pass that finds one running ends at once as
+  "nothing to do", before it takes the gate. **Photos being added to the Vault stay in the library, in the clear, until their
+  move to Trash is confirmed (the Vault's import journal exists meanwhile): their text must not reach the plain index, so the
+  pass stops while that lasts, as a backup does** (`VaultImportHold`, in the pacer's stop test too, so a "Scan now" that sleeps
+  between two photos ends when an import starts). The pacer is not asked after the last photo of a pass, so a pass that finishes
+  does not end in a pause. A pass that could not get the gate ("Scan now" waits 20 s for it) shows "Waiting: People is
+  scanning" (not "Waits for the charger") and the page says "Will try again in a few minutes" until WorkManager's retry. A
+  memory trim closes the models from a background thread (closing takes the session's lock, which a model load holds for about a
+  second, and Android calls the trim on the main thread); a pass whose next read has to reopen them and fails, because they were
+  closed meanwhile (the close is counted: `OcrService.closeCount`), ends as STOPPED, not as a broken model. What the user sees, under "Text index" on the Live Text page:
   "Paused: phone is warm" (or "low memory", "battery saver is on", "battery is low", "waiting for the charger"), "Slowed: ..."
   while it runs at half speed, or "Waiting: Smart search is scanning" while it queues behind another scan. A photo is never
   marked failed because the phone paused. Search and the viewer are not paused. The models are 16 MB, in this process: the

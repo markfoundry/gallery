@@ -252,25 +252,39 @@ and the look follow the one tag.
 **Pausing for the phone (`BackupPass`, `BackupControl.between`, docs/EFFICIENCY.md):** a backup is input and output bound and
 can last for hours, so it is paced and **not** behind the app's one-heavy-scan-at-a-time gate (it would block, or be blocked
 by, a Smart search pass for that long). The job is called "Backup": automatic for a start from opening the app, manual for
-"Back up now". After every file (a copy, and a file found already on the drive) the engine asks the pacer, which sleeps to
-keep the CPU under budget, and says stop when the phone is to be left alone: a hot phone, low memory, battery saver or an
-unplugged battery under 20% (for an automatic start; "Back up now" ignores the battery rules, not heat or memory). A stop ends
-the run at that file boundary as Stopped, never as a failed file: every file so far is in the ledger, nothing half-written is
-left, and nothing is shown as an ending (a stop the system asked for is not the user's). An automatic start asks before it
-reads the library, lists the drive or shows its notification, so on a phone that is to be left alone it ends at once and
-costs nothing; WorkManager runs it again after 2 minutes (linear: 2, 4, 6 ...; this request needs no idle phone, so the
-back-off is allowed) and it goes on from the ledger. "Back up now" is the exception, and **an owner decision to confirm**:
-it does not end, the pacer waits in the process, in 1 s slices that look for Stop, until the phone recovers, under the
-progress notification, as "Scan now" does for People and Smart search. No code of the worker sleeps (the wait is the pacer's),
-but the run does stay up during the pause, and on Android 15 a foreground service of this type counts that time against the
-day's dataSync allowance. If that is not wanted, make the job `ScanJob(JOB, MANUAL, unattended = true)` and "Back up now"
-ends and retries like an automatic start. What the user sees: while a run
-is going or queued, the card under "Back up photos" shows one more line, "Paused: phone is warm" (or "low memory", "battery
-saver is on", "battery is low") or "Slowed: ...", and the progress text reads "Getting ready" while a deferred start waits for its
-retry. The notification, its channel and id 4120 are as they were. A retry also counts toward the three tries the worker gives
-an unreadable library (`runAttemptCount`), so after three deferrals one unreadable library read gives up at once and is
-reported. UNVERIFIED: a real battery-saver or thermal pause and a real drive backup on the phone (the unit tests run the real
-engine and pacer against a plain folder and fake device states).
+"Back up now" (more of the CPU budget, 0.8 core against 0.4). **Both are unattended (decided, was an open question):** a run
+that the phone says to leave alone never waits in the process, so a foreground service never idles for hours (it would spend
+the day's dataSync time on Android 15, hold a wake lock and show a frozen notification). After every file except the last (a
+copy, and a file found already on the drive) the engine asks the pacer, which sleeps to keep the CPU under budget, and says stop
+when the phone is to be left alone: a hot phone, low memory, battery saver or an unplugged battery under 20%. These battery
+rules now apply to "Back up now" as well. A stop ends the run at that file boundary as Stopped, never as a failed file: every
+file so far is in the ledger, nothing half-written is left, and nothing is shown as an ending (a stop the system asked for is
+not the user's). Whoever called it, the worker answers `Result.retry()` and WorkManager runs it again after 2 minutes (linear:
+2, 4, 6 ...; this request needs no idle phone, so the back-off is allowed); it goes on from the ledger. The card says "Paused:
+phone is warm. It will continue on its own." until then (`BackupPageText.pausedLine`). A run asks before it reads the library,
+lists the drive or shows its notification (`BackupPass.deferred`), so on a phone that is to be left alone it ends at once and
+costs nothing. No code of the worker sleeps: the only waiting is the pacer's CPU-budget sleep between two files (1 s slices
+that look for Stop, a Vault import and the destination changing).
+
+**The Vault hold wins over the pacer.** The pacer's stop test is the run's own plus the Vault-import journal, so an import that
+starts while the run sleeps between two files ends it as "Finish adding to the Vault first" (`BackupEnd.VaultImportOpen`), not
+as a plain pause that WorkManager would run again into the same hold.
+
+**A retry from the background.** A deferred run (or any retry) that WorkManager starts while the app is not on screen cannot
+become a foreground service (Android refuses it); it then runs as plain background work, which the system limits to about
+10 minutes per run. A long backup is cut into such slices; the end of a slice is reported as Stopped (a system stop), not as a
+failure, shows nothing, and the retry goes on from the ledger. A retry also counts toward the three tries the worker gives an
+unreadable library (`runAttemptCount`): after three deferrals one unreadable library read gives up at once and is reported.
+This is accepted. The pacer is not asked after the last file, so a run that finishes does not end in a pause.
+
+**"Back up when I open the app" off.** Turning it off cancels an automatic run that is waiting for its retry
+(`BackupScheduler.cancelWaitingAutomatic`: only a queued or blocked one, never a running copy) and clears its "Paused" line; the
+worker also reads the switch at its start, so a retry that was already running ends at once. What the user sees in a pause:
+the line under "Back up photos" ("Paused: phone is warm", "low memory", "battery saver is on", "battery is low", or "Slowed:
+...") and "Getting ready" in the progress text while a deferred start waits for its retry. The notification, its channel and id
+4120 are as they were. VERIFIED only by unit tests (the real engine and pacer against a plain folder and fake device states,
+and a source guard on each line of the worker's order). UNVERIFIED: a real battery-saver or thermal pause and a real drive
+backup on the phone; the Backup pause was not run on the emulator.
 
 **Photo locations:** with the Photo locations permission the reader asks MediaStore for the original bytes
 (`setRequireOriginal`), so copies keep the GPS tag. Without it Android blanks the place inside every photo it hands
@@ -310,6 +324,7 @@ wrapper (`FaultyTarget`) and an in-memory ledger drive the failure tests.
 | `BackupStatusTest`, `BackupMessagesTest`, `BackupNoticesTest`, `BackupAutoRuleTest`, `BackupOutcomeTest`, `BackupThrottleTest` | The card and settings lines, every way a run can end and its saved form, notification text, the open-the-app rule (stopped, full drive, nothing but failures, Vault), the one-a-second throttle |
 | `NotificationIdsTest`, `BackupLogsTest`, `StoresOffMainTest` | No two notices share an id or channel; no log line carries an exception or a document id; no screen reads a store file on the main thread |
 | `DriveCopierTest`, `DriveCopyJobTest` | The copy loop over a fake phone library (skips, failures, stop between and during files, a cancel through the tally); the job runs the real `DriveCopier`: state file by file, the result, Cancel, a cancelled work that still says what it did, a failure frees the job |
+| `BackupPassTest` | The pacer around a run through the real runner, pacer and engine with fake device states: both jobs unattended, a hot, low-battery or battery-saver phone defers before anything is read (Back up now included), a mid-run pause ends as Stopped at a file boundary and shows nothing, a Vault journal that appears during a pacer sleep ends as `VaultImportOpen`, no pacer call after the last file, and source guards on the worker's order (probe, library, foreground, run), the retry answer, the `autoOnOpen` check, the status line clearing and the short linear back-off |
 | `BackupAutoLookTest`, `BackupSchedulerTest`, `BackupRunningTest`, `DrivePresenceTest` | The open-time look through its real code with a fake phone (no second library read, a bad ledger, an unread library, the gap), KEEP or REPLACE, waiting for a run to leave, the presence listing |
 | `DriveBlurGuardTest` | Every drive picture request says whether it is blurred; the grid asks the folders in the composition; the fetcher blurs before it returns; the viewer covers a blurred folder's page |
 | `DriveListingTest` | The `DocumentsContract` parsing seam with a fake cursor (columns, natural order, other files, hidden names, missing columns, bad rows); error classes |
