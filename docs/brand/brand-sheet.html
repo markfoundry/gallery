@@ -2,119 +2,91 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Brand sheet</title>
 <style>
-  :root { --ink:#1D1B1A; --page:#FCFAF8; --dusk7:#422B83; --dusk8:#2F1F60; --p5:#CC4A1E; --p7:#A83E12; --line:#E6DFD9; }
-  * { box-sizing: border-box; margin: 0; }
-  body { width: 1920px; height: 1080px; overflow: hidden; background: var(--page); color: var(--ink);
-         font: 15px/1.4 -apple-system, "Helvetica Neue", sans-serif; display: grid;
-         grid-template-columns: 520px 1fr 470px; grid-template-rows: 400px 300px 1fr; gap: 0; }
-  section { padding: 28px 32px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); position: relative; }
-  h2 { font: 600 15px/1 "Avenir Next", -apple-system, sans-serif; color: var(--p7); margin-bottom: 16px; }
-  .display { font-family: "Avenir Next", -apple-system, sans-serif; font-weight: 600; letter-spacing: -0.015em; }
-  small, .note { font-size: 12.5px; color: #5E5651; }
-  /* mark */
-  .mark { background: linear-gradient(160deg, #4C3A9E, #2F1F60); padding: 0; display: flex; align-items: center; justify-content: center; }
-  .mark img { width: 330px; margin-top: 30px; }
-  /* lockups */
-  .lock { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 12px; height: 318px; }
-  .lock div { border-radius: 14px; display: flex; align-items: center; justify-content: center; }
-  .lock img { max-height: 150px; max-width: 92%; }
-  .on-light { background: #fff; border: 1px solid var(--line); } .on-dark { background: #141312; } .on-dusk { background: var(--dusk8); }
-  /* palette */
-  .ramp { display: flex; margin-bottom: 10px; border-radius: 10px; overflow: hidden; }
-  .ramp span { flex: 1; height: 62px; padding: 8px 8px; font-size: 11.5px; line-height: 1.25; }
-  /* type */
-  .type .word { font-size: 96px; line-height: 1; margin: 4px 0 14px; }
-  .type h3 { font: 600 26px/1.15 "Avenir Next", -apple-system, sans-serif; letter-spacing: -0.01em; margin-bottom: 8px; }
-  /* masks */
-  .masks img { width: 100%; border-radius: 10px; display: block; }
-  /* rules */
-  .donts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px; }
-  .donts figure { text-align: center; }
-  .donts .box { height: 92px; border-radius: 10px; background: #fff; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative; }
-  .donts .box::after { content: ""; position: absolute; left: 8px; right: 8px; top: 50%; border-top: 2px solid #B3261E; transform: rotate(-24deg); }
-  .donts img { height: 64px; }
-  .donts figcaption { font-size: 12px; margin-top: 6px; color: #5E5651; }
-  .clear { display: flex; gap: 22px; align-items: center; }
-  .clear .zone { border: 1px dashed var(--p7); padding: 22px; background: #fff; border-radius: 6px; }
-  .clear img { height: 70px; display: block; }
-  ul { padding-left: 18px; } li { margin-bottom: 3px; }
+  :root { --paper: #FCFAF8; --ink: #1D1B1A; --ink2: #4C4744; --line: #D0C8C4; --acc: #CC4A1E; --on-light: #A83E12; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --paper: #141312; --ink: #E7E2DF; --ink2: #D0C8C4; --line: #4C4744; --on-light: #FFB599; } }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 40px 24px 64px; }
+  h1 { font-size: 30px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink2); margin: 40px 0 12px; }
+  p { margin: 0 0 10px; color: var(--ink2); }
+  .row { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-end; }
+  .row img { display: block; }
+  .sw { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+  .sw div { font-size: 14px; }
+  .sw i { display: block; height: 84px; border-radius: 16px; border: 1px solid var(--line); margin-bottom: 8px; }
+  .sw code { color: var(--ink2); font-size: 13px; }
+  .word { font-size: 84px; font-weight: 600; letter-spacing: -0.02em; line-height: 1; margin: 0 0 12px; color: var(--ink); }
+  .line { color: var(--on-light); font-weight: 500; font-size: 20px; }
+  .lock { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+  .lock img { width: 100%; border-radius: 14px; border: 1px solid var(--line); display: block; }
+  li { margin-bottom: 6px; }
+  .wide img { width: 100%; border-radius: 14px; border: 1px solid var(--line); display: block; margin-bottom: 14px; }
 </style>
 </head>
 <body>
-  <section class="mark"><img src="mark-512.png" alt="The mark: a persimmon with one calyx leaf lifted"></section>
+<main>
+  <h1>Brand sheet</h1>
+  <p>One mark: five turning leaves on a Persimmon tile. The name on the lockups is live text in the generator and can change. Everything here is a local file; this page loads nothing from the network.</p>
 
-  <section>
-    <h2>Lockups</h2>
-    <div class="lock">
-      <div class="on-light"><img src="lockup-horizontal-light.png" alt="Horizontal lockup on light"></div>
-      <div class="on-dark"><img src="lockup-horizontal-dark.png" alt="Horizontal lockup on dark"></div>
-      <div class="on-dusk"><img src="lockup-stacked-dark.png" alt="Stacked lockup on Dusk"></div>
-      <div class="on-light"><img src="lockup-horizontal-mono-light.png" alt="One-colour lockup"></div>
-    </div>
-  </section>
+  <h2>Mark</h2>
+  <div class="row">
+    <img src="mark-512.png" width="220" height="220" alt="The mark: five white leaves turning on a persimmon tile">
+    <img src="mark-256.png" width="96" height="96" alt="">
+    <img src="mark-64.png" width="48" height="48" alt="">
+    <img src="mark-32.png" width="24" height="24" alt="">
+    <img src="mark-16.png" width="16" height="16" alt="">
+    <img src="mark-mono-light.png" width="96" height="96" alt="The mark in one colour" style="background:#FFDBCE;border-radius:22px">
+    <img src="mark-mono-dark.png" width="96" height="96" alt="The mark in one colour on dark" style="background:#3A3A3C;border-radius:22px">
+  </div>
 
-  <section class="type">
-    <h2>Type</h2>
-    <div class="word display">Photos</div>
-    <h3>Your photos stay here.</h3>
-    <p>No account, no ads, no analytics. Pictures are read from this phone and stay on it.</p>
-    <p class="note" style="margin-top:12px">Shown in Avenir Next Demi Bold (already on this Mac) with the system font for text. Planned pairing, once the fonts are approved: Bricolage Grotesque for the wordmark and headlines, Figtree for text. Wordmark weight 600 to 700, tracking -1.5% at 32 px and up, one colour.</p>
-  </section>
+  <h2>Colour</h2>
+  <div class="sw">
+    <div><i style="background:#CC4A1E"></i>Persimmon<br><code>#CC4A1E</code></div>
+    <div><i style="background:#F58B45"></i>Light<br><code>#F58B45</code></div>
+    <div><i style="background:#AE3610"></i>Deep<br><code>#AE3610</code></div>
+    <div><i style="background:#A83E12"></i>Text on light<br><code>#A83E12</code></div>
+    <div><i style="background:#FFB599"></i>Accent on dark<br><code>#FFB599</code></div>
+    <div><i style="background:#1D1B1A"></i>Ink<br><code>#1D1B1A</code></div>
+    <div><i style="background:#FCFAF8"></i>Paper<br><code>#FCFAF8</code></div>
+    <div><i style="background:#141312"></i>Night<br><code>#141312</code></div>
+  </div>
+  <p style="margin-top:12px">The tile runs from Light at the top left through #D9531F to Deep at the bottom right. Text on light grounds uses #A83E12, never the tile colour.</p>
 
-  <section style="grid-column: 1 / span 2">
-    <h2>Colour</h2>
-    <div class="ramp">
-      <span style="background:#FEF2EE">Persimmon 50<br>#FEF2EE</span><span style="background:#FFDBCE">100 #FFDBCE<br>text #380D00 13.3:1</span>
-      <span style="background:#FFB599">300 #FFB599<br>on #141312 10.9:1</span><span style="background:#F2805A">400<br>#F2805A</span>
-      <span style="background:#CC4A1E;color:#fff">500 #CC4A1E<br>fills, large shapes only</span><span style="background:#A83E12;color:#fff">700 #A83E12<br>text on light 6.0:1</span>
-      <span style="background:#380D00;color:#FFDBCE">900<br>#380D00</span>
-    </div>
-    <div class="ramp">
-      <span style="background:#E7E5FB">Dusk 100<br>#E7E5FB</span><span style="background:#B0A6ED">300<br>#B0A6ED</span><span style="background:#6A53BD;color:#fff">500<br>#6A53BD</span>
-      <span style="background:#422B83;color:#fff">700 #422B83<br>white 11.0:1</span><span style="background:#2F1F60;color:#fff">800 #2F1F60<br>icon ground</span>
-      <span style="background:#1E133F;color:#FFB764">900 #1E133F<br>Apricot 10.0:1</span><span style="background:#0E0821;color:#fff">950<br>shadows</span>
-    </div>
-    <div class="ramp" style="margin-bottom:0">
-      <span style="background:#FEDEBD">Apricot 200<br>#FEDEBD</span><span style="background:#FFB764">400 #FFB764<br>light only, never text</span><span style="background:#F2A548">500<br>#F2A548</span>
-      <span style="background:#FCFAF8;border:1px solid #E6DFD9">Page light #FCFAF8<br>ink #1D1B1A 16.5:1</span><span style="background:#141312;color:#E7E2DF">Page dark #141312<br>ink #E7E2DF 14.4:1</span>
-      <span style="background:#8C9644">Calyx #8C9644<br>in the mark only</span><span style="background:#fff;border:1px solid #E6DFD9;color:#B3261E">Persimmon 500 on the light page is 4.42:1: not for small text</span>
-    </div>
-  </section>
+  <h2>Type</h2>
+  <p class="word">Photos</p>
+  <p>System font, semibold, tracking minus 2%. No bundled or web fonts.</p>
+  <p class="line">Your photos stay here.</p>
 
-  <section>
-    <h2>Voice</h2>
-    <p class="display" style="font-size:30px;line-height:1.15;margin-bottom:10px">Quiet, plain, private.</p>
-    <ul class="note">
-      <li>Sentence case. Verbs that say what happens: Move to Trash.</li>
-      <li>Say what the app does not do, in plain facts.</li>
-      <li>Errors say what happened and what to do next.</li>
-      <li>Light comes from the upper left in every picture; shadows are tinted, never black.</li>
-    </ul>
-  </section>
+  <h2>Lockups</h2>
+  <div class="lock">
+    <img src="lockup-horizontal-light.png" alt="Horizontal lockup on light">
+    <img src="lockup-horizontal-dark.png" alt="Horizontal lockup on dark">
+    <img src="lockup-horizontal-mono-light.png" alt="One-colour horizontal lockup on light">
+    <img src="lockup-horizontal-mono-dark.png" alt="One-colour horizontal lockup on dark">
+    <img src="lockup-stacked-light.png" alt="Stacked lockup on light">
+    <img src="lockup-stacked-dark.png" alt="Stacked lockup on dark">
+    <img src="lockup-stacked-mono-light.png" alt="One-colour stacked lockup on light">
+    <img src="lockup-stacked-mono-dark.png" alt="One-colour stacked lockup on dark">
+  </div>
 
-  <section class="masks" style="grid-column: 1 / span 2; border-bottom: 0">
-    <h2>The icon under eight masks and as a themed icon, the store graphic, the onboarding cards</h2>
-    <div style="display:flex;gap:20px;align-items:flex-start">
-      <img src="icon-masks.png" alt="Mask sheet" style="height: 258px; width: auto">
-      <img src="feature-graphic.png" alt="Store feature graphic" style="height: 258px; width: auto">
-      <img src="onboarding/welcome-preview-light.png" alt="Onboarding cards" style="height: 258px; width: auto">
-    </div>
-  </section>
+  <h2>Rules</h2>
+  <ul>
+    <li>Keep clear space of one leaf width around the mark.</li>
+    <li>Smallest size 24 px. Below 48 px use the tile, never the glyph alone on a busy ground.</li>
+    <li>Leaves are white on the tile, or one flat colour when themed. No other colours, no outline, no shadow on the glyph.</li>
+    <li>Do not rotate, stretch or re-space the leaves.</li>
+  </ul>
 
-  <section style="border-bottom: 0">
-    <h2>Use</h2>
-    <div class="donts">
-      <figure><div class="box"><img src="mark-256.png" style="transform:scaleX(1.5)" alt=""></div><figcaption>Do not stretch</figcaption></figure>
-      <figure><div class="box" style="background:#CC4A1E"><img src="mark-256.png" alt=""></div><figcaption>Not on Persimmon</figcaption></figure>
-      <figure><div class="box"><img src="mark-256.png" style="filter:hue-rotate(140deg)" alt=""></div><figcaption>Do not recolour</figcaption></figure>
-      <figure><div class="box"><img src="mark-256.png" style="filter:drop-shadow(0 0 5px #000)" alt=""></div><figcaption>No glow or outline</figcaption></figure>
-    </div>
-    <div class="clear">
-      <div class="zone"><img src="lockup-horizontal-light.png" alt="Clear space"></div>
-      <p class="note">Clear space: one cap height of the wordmark on every side (the lockup files already carry it); a quarter of the mark's height around the mark alone. Smallest sizes: mark 16 px, stacked 64 px wide, horizontal 96 px wide.</p>
-    </div>
-  </section>
+  <h2>In use</h2>
+  <div class="wide">
+    <img src="feature-graphic.png" alt="Store feature graphic: the icon, the name, one line and two drawn screens">
+    <img src="og-image.png" alt="Link preview image">
+    <img src="readme-header.png" alt="README header">
+  </div>
+  <p>The pictures inside the drawn screens are generated shapes, not photographs.</p>
+</main>
 </body>
 </html>
