@@ -15,5 +15,10 @@
             android:name=".ml.smart.SmartSearchHarnessActivity"
             android:exported="true"
             android:theme="@style/Theme.Gallery" />
+        <!-- Live Text: runs the real PP-OCRv4 files on the emulator and logs the recognised text and timings. -->
+        <activity
+            android:name=".ml.ocr.LiveTextHarnessActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Gallery" />
     </application>
 </manifest>
