@@ -23,7 +23,6 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiOff
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -46,6 +45,7 @@ import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.ml.PeoplePrefs
 import com.markfoundry.gallery.settings.PrivacyReport
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.people.PeopleText
 import com.markfoundry.gallery.ui.theme.GalleryShape

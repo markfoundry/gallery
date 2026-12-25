@@ -39,7 +39,6 @@ import androidx.compose.material.icons.outlined.South
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.outlined.VerticalAlignBottom
 import androidx.compose.material.icons.outlined.VerticalAlignTop
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -78,6 +77,7 @@ import com.markfoundry.gallery.settings.SettingsRegistry
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.ui.components.dot.DotHeaderContent
 import com.markfoundry.gallery.ui.components.dot.DotType
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.dot.FullReveal
 import com.markfoundry.gallery.ui.components.dot.dottedBorder
 import com.markfoundry.gallery.ui.theme.GalleryShape
