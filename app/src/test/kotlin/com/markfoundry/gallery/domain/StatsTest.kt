@@ -134,6 +134,17 @@ class StatsTest {
     }
 
     @Test
+    fun aSavedResultCountsTheStreakAgainstTheDayItIsReadOn() {
+        // Made on 24 Dec; read again on 25, 26 and 27 Dec without the library changing.
+        val s = stats(listOf(item(at(ist, 2026, 12, 23)), item(at(ist, 2026, 12, 24))))
+        val day = { d: Int -> LocalDate.of(2026, 12, d).toEpochDay() }
+        assertEquals(2, s.currentStreakAt(day(24)))
+        assertEquals(2, s.currentStreakAt(day(25)))
+        assertEquals(0, s.currentStreakAt(day(26)))
+        assertEquals(0, s.currentStreakAt(day(20) - 400))
+    }
+
+    @Test
     fun theBusiestDayHasTheMostItemsAndTheEarlierDayWinsATie() {
         val s = stats(
             listOf(

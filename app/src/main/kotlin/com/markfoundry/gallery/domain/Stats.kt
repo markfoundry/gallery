@@ -66,7 +66,10 @@ data class LibraryStats(
     /** Most items first, the small ones gathered under "Other". */
     val formats: List<FormatStat>,
     val cameras: CameraStats,
-)
+) {
+    /** [currentStreak] as of [today] (an epoch day): a result saved yesterday is read against the day it is shown on. */
+    fun currentStreakAt(today: Long): Int = StatsCompute.currentStreak(days, today)
+}
 
 /**
  * The five shades of the calendar dots: none, then four steps whose edges follow how busy this library's days are
@@ -248,7 +251,7 @@ object StatsCompute {
     }
 
     /** The run that ends on [today] or the day before: it is still alive until the next day is over. */
-    private fun currentStreak(days: List<DayStat>, today: Long): Int {
+    fun currentStreak(days: List<DayStat>, today: Long): Int {
         if (days.isEmpty()) return 0
         var i = days.lastIndex
         if (days[i].epochDay != today && days[i].epochDay != today - 1) return 0
