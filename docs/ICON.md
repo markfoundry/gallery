@@ -1,106 +1,131 @@
-# App icon: Orb
+# App icon: Persimmon
 
-The app icon is **Orb**: a glass ball holding a sunset, standing on its own shadow with a warm spot of focused light under it, on a deep indigo tile. It replaces "Horizon" (two peaks and a sun, flat). The old vector is kept in `docs/brand/old/`.
+The app icon is **the persimmon**: one fruit, leaning to the right on its own shadow, with one calyx leaf lifted, on a Dusk (indigo) tile. Lit from the upper left. It replaces "Orb" (round 2), whose files are kept in `docs/brand/old/`.
+
+Concept sentence (playbook gate G0): "A persimmon leaning on its shadow, one calyx leaf lifted." Name a stranger uses: "the persimmon". Why it belongs here: the app's accent colour is Persimmon, so the fruit is the app's own object, not a stock photo-app idea.
 
 ## How we got here
 
-- **Horizon** (original): a flat white glyph on a persimmon tile. It read as the generic "picture" glyph.
-- **Round 1** (25 Dec, never merged): four flat vector concepts (Kaki, Blink, Peel, Dot Kaki). The owner rejected all four: "none icon is good". The ask was for something with the finish of the big phone-maker and platform photo icons: 3D-looking, an image, not a drawn glyph.
-- **Round 2** (this one): four objects that are lit and rendered, not drawn. The bar: rich colour, light from one direction, depth, gloss, soft shadows, and an icon that contains an actual picture.
+- **Horizon glyph, round 1 (flat), round 2 (rendered Stack, Orb, Kaki cam, Curl):** all rejected by the owner. `docs/brand/PLAYBOOK.md` section 9 scored round 2 at 17, 17, 15 and 14 of 25: good craft, but stock subjects (sun over hills, a lens), mask-shaped silhouettes, and no Persimmon at the focal point in Orb.
+- **Round 3 (this one)** follows the playbook gate by gate: concept, distance, silhouette, monochrome, palette, light plan, render, score. Pass mark: 22 of 25 and all nine star items.
 
-### The distance rule
+## Round 3: the ideas and their scores
 
-The three reference icons all use a coloured petal, pinwheel or flower. Round 2 takes their finish, not their mark. Ruled out from the start: petals or pinwheels of any kind, a four-colour arrangement, a rainbow, a flower on pink-red, a camera-lens clip-art, and the plain mountain in a square.
+Fourteen ideas. Twelve were drawn as flat one-colour silhouettes at 108 px and 24 px (`tmp/sketch.swift`, scratch), two in words only. Scores at this stage are projected from the silhouette and the concept; the five rendered ones were scored again on the renders.
 
-## The four concepts
+| # | Idea | Projected | Outcome |
+| --- | --- | --- | --- |
+| 1 | Persimmon, leaning, one leaf lifted | 23 | rendered |
+| 2 | Persimmon with a wedge cut out | 16 | killed: the silhouette is a Pac-Man (K6, K8) |
+| 3 | Dried persimmon hanging on a string | 17 | killed: reads as an ornament or a light bulb (K2, K8) |
+| 4 | Postage stamp showing the persimmon | 21 | rendered |
+| 5 | Wall of tiles with one lifted and lit | 19 | rendered, killed after two looks |
+| 6 | Persimmon folded from paper | 20 | rendered |
+| 7 | Die-cut print in the fruit's shape | 17 | killed: a sticker, no depth (the round-2 Curl problem) |
+| 8 | Ember pebble (the Orb without a scene) | 15 | killed: a blob with no name (K2, K6, K8) |
+| 9 | Sheet of dots with a lit group | 13 | killed: noise at 24 px (K8, K9) |
+| 10 | Persimmon-shaped paper lantern | 16 | killed: reads as a festival lantern, the wrong object (K1) |
+| 11 | Persimmon leaf | 18 | killed: a generic nature mark |
+| 12 | Print folded into a bird | 14 | killed: the silhouette is a four-point sparkle |
+| 13 | Accordion-fold album (words only) | 17 | killed: a zigzag reads as the letter W or M |
+| 14 | Moth whose wings are two prints (from the name shortlist) | 21 | rendered |
 
-| Concept | What it is | Weakest point |
-| --- | --- | --- |
-| **Orb** (chosen) | A glass ball with a sunset inside, a window reflection, a floor shadow and a warm caustic spot | Says "photos" less literally than a print does; could be taken for a weather or wallpaper app without the label |
-| **Stack** | Three thick glossy prints, fanned, on a persimmon tile; the top one is a sun over the sea | Stacked prints is the most used idea in the category, so it is the least ownable |
-| **Kaki cam** | The persimmon as a glossy fruit with a camera lens for an eye, on a teal tile | Reads as a tomato to some; the leaves look like paper; the lens makes it a camera more than a gallery |
-| **Curl** | One print peeling at the corner to show another picture under it, on an amber tile | The flattest of the four, close to a sticker; small sizes lose the curl |
+### The rendered concepts (scored on the final renders)
 
-All four were rendered, looked at as images, and reworked over four rounds. What changed along the way: the first prints were washed out by reflections (darker studio, less gloss), the stack had no visible thickness (thicker slabs, more tilt), the orb's land was a pale haze (darker hills, less haze), the fruit's lens was sunk into the skin (moved proud, onto a barrel), the curl was too tight and showed the tile through the gap (looser curl, a second print under it).
+| Concept | Score | Star items failed | Verdict |
+| --- | --- | --- | --- |
+| **Persimmon** | **24** | none | **ships** |
+| Moth | 21 | K8 | reject |
+| Stamp | 21 | K3 | reject |
+| Paper | 19 | K11 | reject |
+| Lift (tiles) | 16 | K6, K21 | reject |
 
-## Why Orb
+- **Persimmon, 24.** Fails K22 only: the lower right corner of the tile is about 1.3:1 against a black wallpaper (the rest of the tile is above 1.5:1). Blind test (a fresh viewer given only the 48 px and blurred views): named it "orange persimmon on purple", guessed a food app first and a photo app second, and said it could be taken for a tomato or a small pumpkin.
+- **Moth, 21.** The most ownable silhouette of the round, and the blind viewer guessed "photo gallery" first. Fails K2 (named "card butterfly", also "bow tie"), K8 (body and antennae are about 1 px at 48 px and vanish), K10 (two equal blobs, no single focal point), K22.
+- **Stamp, 21.** Fails K3 (the blind viewer said it could be a polaroid or photo print, which is a crowded motif), K2 ("tomato stamp card"), K9 (the perforation is gone at 24 px), K10.
+- **Paper, 19.** Reads as a low-poly tomato; its shadow reaches 36.7 dp (K11); the folds vanish at 48 px.
+- **Lift, 16.** Looked like a chocolate bar in persimmon tones and like colour swatches in three hues; the most saturated pixels sit at hue 292 (K21).
 
-- **It is an object with light in it.** The glow, the window reflection and the caustic spot on the floor are what make it read as a real thing at any size, down to 24 px where it is still a lit ball with a horizon.
-- **It holds a picture.** The inside is a rendered scene, so the icon is literally an image inside an object, which is what the owner asked for.
-- **It can be named.** "The orb" or "the glass ball" is easy to say and to find on a full home screen.
-- **Nobody in the category has it.** No petals, no pinwheel, no flower, no print in a frame. Its colours (indigo with a pink-to-amber sunset) are not the rainbow-on-white, white-on-pink-red or blue that the category uses.
-- **It fits a circle.** A ball sits well in every mask, including the round and lobed ones, where square prints leave awkward corners.
+Scores are the designer's own (judgement), backed by the numbers below and one blind naming test per finalist. No second reviewer scored them.
 
-Runner-up: **Stack**. It says "photos" fastest and is well finished, but it is the idea everyone has.
+### Measured (playbook Appendix B, `tmp/bt.py`)
+
+| | Persimmon | Moth | Stamp | Paper |
+| --- | --- | --- | --- | --- |
+| Solid pixels reach (dp, pass at most 33) | 32.0 | 29.5 | 31.2 | 29.7 |
+| Shadow reaches (dp, pass at most 36) | 33.0 | 32.9 | 31.6 | 36.7 |
+| Subject-to-tile grey contrast (pass at least 2.0) | 3.22 | 5.51 | 7.14 | 2.60 |
+| Longest banding run, px (pass at most 12) | 3 | 3 | 3 | 3 |
+| Hue families (pass at most 3) | 2 | 2 | 2 | 2 |
+| Median hue of the most saturated 5% (pass 25 to 55) | 45 | 41 | 41 | 39 |
+| 512 file | RGBA, alpha 255 | RGBA | RGBA | RGBA |
+
+### Distance from the three reference icons (playbook 7.5)
+
+| Axis | Four-colour pinwheel | Translucent petals | Flower on a warm tile (unverified) |
+| --- | --- | --- | --- |
+| Shape | differs: one squat leaning body, no rotational repeat | differs | differs |
+| Motif | differs: a fruit | differs | differs |
+| Colour logic | differs: one warm family on a cool ground, no mixing by overlap | differs | differs: orange object on indigo, not petals on red |
+| Composition | differs: off-centre lean, floor shadow answers it | differs | differs |
+
+Crowded motifs ticked off: no pinwheel, flower, rainbow, landscape, sun, lens, stacked prints, polaroid, frame, heart, star or lens-eyed character.
+
+### Which name each concept suits
+
+The owner keeps the working name "Photos" for now. Persimmon works with it and would suit "Hachiya" best (a persimmon cultivar). Moth is the picture of "Printmoth" and has little meaning without that name. Stamp and Paper would also suit "Hachiya". None of them is built on "Amberola".
 
 ## Construction
 
-- Canvas 108 x 108 dp (432 px), safe zone a 66 dp (264 px) circle. One scene unit in the renderer is 10 dp.
-- **Ball:** radius 25.6 dp, centre 2 dp above the canvas centre. Traced per pixel with 2 x 2 samples at 1728 px, then scaled down. Inside: a fisheye view of the procedural sunset (sky gradient, sun with two glows, four hill layers with haze). Glass: darker and cooler towards the rim, a bright inner crescent on the side away from the light, Fresnel sky reflection, one soft-box window top left, one small hot spot, one bounce highlight bottom right, a thin rim light.
-- **Floor:** an elliptical contact shadow and, inside it, a warm spot where the ball focuses light. Both are in the foreground layer and inside the safe zone.
-- **Tile:** indigo, lighter top left, darker bottom right, with a soft violet glow behind the ball's lit side.
-- **Monochrome (themed icon):** a ring for the ball, a half disc for the sun, the land as a filled segment with a wavy top, and the floor shadow as a flat ellipse. One colour, no overlaps.
+- Canvas 108 x 108 dp (432 px); one scene unit is 10 dp. Solid pixels within radius 33 dp, shadow within 36 dp.
+- **Fruit:** a boxy, four-lobed body (2.42 x 1.78 units, scaled 0.93), tilted 27 degrees towards the viewer, turned 24 degrees and leaning 9 degrees to the right. Skin: orange at the shoulder to deep red-orange at the base, satin (roughness 0.46, half clear coat), with a warm rim on the shadow side that stands in for light through the flesh.
+- **Calyx:** four broad matte leaves; the right one is lifted. This is the asymmetric feature that replaces the round-2 lens.
+- **Light:** key upper left (warm), cool fill from the right, warm rim from behind. Highlights: one soft-box spot, one rim glint, the rim glow. Contact and cast shadow on the floor, tinted Dusk 900 to 950, down and to the right.
+- **Ground:** Dusk, #4C3A9E to #2F1F60 with grain. Why this is not the rejected Orb tile again: Orb had no Persimmon anywhere; here the indigo is the cool shadow under a Persimmon subject, it keeps its chroma, and it was lightened so the tile edge shows on dark wallpapers.
+- **Monochrome:** body, calyx and lifted leaf as one colour, with a gap between calyx and body as the inner cut. The PNG, the SVG and the Android vector are traced from one definition (`monoField` in the renderer).
 
 ### Files
 
 | File | What |
 | --- | --- |
 | `app/src/main/res/mipmap-anydpi/ic_launcher.xml` | Adaptive icon: background, foreground, monochrome |
-| `app/src/main/res/drawable-nodpi/ic_launcher_background.webp` | 432 x 432 tile gradient, lossless WebP (about 127 KB) |
-| `app/src/main/res/drawable-nodpi/ic_launcher_foreground.webp` | 432 x 432 ball and shadow on transparent, lossless WebP (about 33 KB) |
-| `app/src/main/res/drawable/ic_launcher_monochrome.xml` | Themed icon layer (vector) |
-| `docs/brand/icon-512.png` | 512 px full-bleed store image: no alpha channel, no rounded mask, no outer shadow |
-| `docs/brand/orb-foreground.png` | The foreground layer as PNG |
-| `docs/brand/orb-mark-256.png` | The bare ball, no tile |
-| `docs/brand/orb-lockup.png`, `orb-lockup-dark.png` | Ball plus the working name "Photos" for light and dark pages |
-| `docs/brand/orb-monochrome.svg` | Source of the themed layer |
-| `site/favicon.png`, `site/logo.png` | The bare ball at 64 px and the light lockup. Not wired into `site/index.html` yet: that page is one self-contained file and still draws the old mark inline in three places |
-| `docs/brand/old/horizon-foreground.xml` | Horizon, the old vector |
-| `tools/icon3d/render.swift` | The renderer |
+| `app/src/main/res/drawable-nodpi/ic_launcher_background.webp` | 432 px tile, lossless WebP |
+| `app/src/main/res/drawable-nodpi/ic_launcher_foreground.webp` | 432 px fruit and shadow on transparent, lossless WebP |
+| `app/src/main/res/drawable/ic_launcher_monochrome.xml` | Themed layer (generated vector) |
+| `docs/brand/icon-512.png` | Store image: 512 px, RGBA with alpha 255, full square |
+| `docs/brand/icon-masks.png` | Mask sheet of the shipped icon |
+| `docs/brand/` | The brand kit, see `docs/brand/README.md` |
+| `site/favicon.png`, `site/logo.png` | The mark at 64 px and the horizontal lockup. `site/index.html` still draws the old mark inline and is not rewired |
+| `docs/brand/old/` | Horizon and Orb files |
+| `tools/icon3d/render.swift` | The renderer and the kit generator |
 
-The two colours `ic_background` and `ic_foreground` were removed from `colors.xml`; only the old icon used them. The whole icon is about 160 KB in the APK.
+## Pipeline
 
-## Render pipeline
-
-One Swift file, no dependencies beyond the macOS SDK, no downloads, no network. It needs a Mac with Xcode's Swift.
-
-- **Stack, Kaki cam, Curl** are SceneKit scenes rendered off screen (`SCNRenderer` on Metal, 2048 px, 4x MSAA): physically based materials with clear coat, a drawn studio environment map for reflections, a shadow-casting key light plus fill and rim lights, custom meshes for the fruit, the leaves and the curled sheet.
-- **Orb** is traced per pixel on the CPU in the same file, because SceneKit has no real glass.
-- The "photos" inside the prints and the ball, the tile gradients, the drop shadows and the mask sheets are drawn with CoreGraphics.
+One Swift file, macOS SDK only, no downloads. `ffmpeg`, `cwebp` and `python3` are used for tests and conversion.
 
 ```sh
-# layers, tile and store image for one concept: orb | stack | kaki | curl
-swift tools/icon3d/render.swift orb tmp/icon
-# mask sheets, then the bare mark, favicons and lockups
-swift tools/icon3d/render.swift sheet tmp/icon orb stack kaki curl
-swift tools/icon3d/render.swift brand tmp/icon orb
+swiftc -O tools/icon3d/render.swift -o tmp/icon/render          # or run it with `swift`, slower
+tmp/icon/render persimmon tmp/icon                              # -bg, -fg, -fg@3x, -tile, -512; also: moth | stamp | paper | lift, and persimmon:ember | persimmon:light for another ground
+tmp/icon/render mono tmp/icon persimmon                         # -mono.png, -mono.svg, -mono.xml
+tmp/icon/render sheet tmp/icon persimmon                        # -masks.png: 8 masks x 3 wallpapers, small sizes, themed tints
+python3 tmp/bt.py tmp/icon persimmon                            # the numbers (script text is in the playbook, Appendix B)
+tmp/icon/render kit tmp/icon docs/brand "Photos"                # brand kit; the name is an argument, a font name can follow it
 
-# into the app (cwebp is from the webp package; plain PNG works too, just larger)
-cwebp -lossless -z 9 -exact tmp/icon/orb-bg.png -o app/src/main/res/drawable-nodpi/ic_launcher_background.webp
-cwebp -lossless -z 9 tmp/icon/orb-fg.png -o app/src/main/res/drawable-nodpi/ic_launcher_foreground.webp
-cp tmp/icon/orb-512.png docs/brand/icon-512.png
+cwebp -lossless -z 9 -exact tmp/icon/persimmon-bg.png -o app/src/main/res/drawable-nodpi/ic_launcher_background.webp
+cwebp -lossless -z 9 tmp/icon/persimmon-fg.png -o app/src/main/res/drawable-nodpi/ic_launcher_foreground.webp
+cp tmp/icon/persimmon-mono.xml app/src/main/res/drawable/ic_launcher_monochrome.xml
+cp tmp/icon/persimmon-512.png docs/brand/icon-512.png
 ```
 
-Run as a script the orb takes about a minute and a half. Compiled first it takes a few seconds: `swiftc -O tools/icon3d/render.swift -o tmp/icon/render`, then `tmp/icon/render orb tmp/icon`. Both give byte-identical layers (checked once). `tmp/icon/preview.html` (untracked scratch) shows all four concepts under every mask.
+Each concept went through three or four render-and-look rounds (Lift two, then killed). Appendix A views (blur, grey, 48 px, 24 px, silhouette) were made with ffmpeg and looked at for all four finalists.
 
-To switch to another concept: render it, convert its `-bg.png` and `-fg.png` the same way, and draw a monochrome layer for it (only Orb has one).
+## Weakest point
 
-## Mask test results
-
-Checked by eye on the rendered sheets (`tmp/icon/<concept>-masks.png`) and on the preview page: eight masks (circle, squircle, rounded square, square, teardrop, four-lobe clover, six-lobe flower, twelve-lobe cookie) on a light, a dark and a colourful wallpaper, and at 96, 72, 48, 36 and 24 px.
-
-Orb:
-
-- All eight masks: the ball, its shadow and the caustic spot stay inside, with tile visible all round. The first size (radius 27.2 dp) came close to the clover's notches, so the ball was reduced to 25.6 dp.
-- Light and colourful wallpapers: the indigo tile stands out clearly. Dark wallpaper: the tile edge is soft against black, but the ball carries the icon on its own.
-- 48 px: ball, sun, horizon and window reflection are all there. 24 px: a glowing ball with a horizon line; the reflection is a dot.
-- Themed light and dark: ring, sun, land and shadow read as a ball with a sunset, not a blob.
-
-The other three also hold under every mask; their sheets are in the scratch folder.
+It says "fruit" before it says "photos": the blind viewer's first guess was a food app. Some will read a tomato. The lower right corner of the tile is soft on a black wallpaper.
 
 ## Not verified
 
-- Real launcher masks on a device (Pixel, Samsung, OnePlus, Xiaomi) and their themed-icon tints. The masks above are drawn from the public rule, not taken from those launchers. To check: install a debug build, look at the home screen and the app drawer, switch the icon shape where the launcher allows it, and turn themed icons on.
-- How the indigo tile sits next to other icons on the owner's own wallpaper.
-- The icon was not installed on the emulator or on a phone in this round; it was built into the debug APK only.
-- A trademark search was not done. The distance from the three reference icons is a design judgement.
+- Real launcher masks, themed-icon tints and icon animations on a device. Every mask here is drawn from the public rule. The icon was built into the debug APK, not installed anywhere.
+- The monochrome layer was judged by eye at 48 px, not blind-tested.
+- The mock screens in the feature graphic are drawn, not real screenshots.
+- No trademark or store look-alike search was done for the icon.
