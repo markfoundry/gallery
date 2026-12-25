@@ -58,7 +58,7 @@ fun DockedNavBar(
             NavigationBarItem(
                 selected = selected,
                 onClick = { onSelect(item) },
-                icon = { Icon(if (selected && !dot) item.selectedIcon else item.icon, contentDescription = if (labels == NavLabels.NEVER) item.label else null) },
+                icon = { Icon(if (selected && !dot) item.selectedIcon else item.icon, contentDescription = if (showsLabel(labels, selected)) null else item.label) },
                 label = if (labels == NavLabels.NEVER) null else ({ NavLabel(item.label, dot) }),
                 alwaysShowLabel = labels == NavLabels.ALWAYS,
                 colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -88,7 +88,7 @@ fun NavRail(
             NavigationRailItem(
                 selected = selected,
                 onClick = { onSelect(item) },
-                icon = { Icon(if (selected && !dot) item.selectedIcon else item.icon, contentDescription = if (labels == NavLabels.NEVER) item.label else null) },
+                icon = { Icon(if (selected && !dot) item.selectedIcon else item.icon, contentDescription = if (showsLabel(labels, selected)) null else item.label) },
                 label = if (labels == NavLabels.NEVER) null else ({ NavLabel(item.label, dot) }),
                 alwaysShowLabel = labels == NavLabels.ALWAYS,
                 colors = NavigationRailItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer),
