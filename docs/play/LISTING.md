@@ -16,7 +16,7 @@ All CONFIRMED, read 25 Dec 2026.
 | Ranking, store performance, price, promotions | Not allowed in the title, icon or developer name ("#1", "Best of Play", "Popular", "10% off" are the page's examples; the examples are UNVERIFIED as exact text) | 9898842 |
 | Testimonials | "We also don't allow unattributed or anonymous user testimonials in the app's description." | 9898842 |
 | Keyword stuffing | "Avoid using repetitive or unrelated keywords or references." | 9898842 |
-| Misleading claims | "We don't allow apps that contain false or misleading information or claims", including in the description, title, icon and screenshots (wording partly paraphrased by the reader) | https://support.google.com/googleplay/android-developer/answer/18977446 |
+| Misleading claims | "We don't allow apps that contain false or misleading information or claims", including in the description, title, icon and screenshots (wording partly paraphrased by the page-reading tool) | https://support.google.com/googleplay/android-developer/answer/18977446 |
 | Brand names and logos | "Don't use a celebrity's name or a brand's logo without permission." (9898842, in the "Don't" column) | 9898842 |
 | Impersonation | App titles and icons "so similar to those of existing products or services that users may be misled" are not allowed; do not "imply that your app is related to or authorized by someone that it isn't" | https://support.google.com/googleplay/android-developer/answer/9888374 |
 | Trademarks | "We don't allow apps that infringe on others' trademarks." An app that uses another party's trademark "in a way that is likely to cause confusion" "may be suspended". Owners report through a complaint form | https://support.google.com/googleplay/android-developer/answer/9888072 |

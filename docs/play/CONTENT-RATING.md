@@ -9,7 +9,7 @@ From https://support.google.com/googleplay/android-developer/answer/9859655, rea
 - You start from the App content page, enter an email address that IARC will use for correspondence, choose a category, and answer the questionnaire. "Your responses will generate calculated ratings shown on the Summary page."
 - You receive ratings from several authorities "no matter where you're located". They include ESRB (Americas), PEGI (Europe and Middle East), USK (Germany), ClassInd (Brazil) and a generic IARC rating for other territories. "Your app can earn different ratings in different territories."
 - "Rating authorities participating in IARC may change your app's rating after a review." To appeal, use the link in the certificate email.
-- A new questionnaire is needed for app updates that change content or features. (Page wording trimmed by the reader; the policy page 9898843 says to "submit a new content rating questionnaire" in that case.)
+- A new questionnaire is needed for app updates that change content or features. (Quote trimmed by the page-reading tool; the policy page 9898843 says to "submit a new content rating questionnaire" in that case.)
 - Rules from https://support.google.com/googleplay/android-developer/answer/9898843: "Apps without a content rating will be removed from the Play Store." and "Misrepresentation of your app's content may result in removal or suspension." So answer truthfully and completely.
 
 ## 2. Category to pick
@@ -34,7 +34,7 @@ The page I could read for the question list (6159978) is a short, possibly old l
 | Unrestricted internet access | No | The app is not a browser. It downloads fixed model files from a short list of hosts after consent; any other address is refused (`net/HostPolicy.kt`) |
 | User-generated content (UGC) | No | See below |
 
-**UGC and the share sheet.** CONFIRMED (https://support.google.com/googleplay/android-developer/answer/9876937): "User-generated content (UGC) is content that users contribute to an app" and it applies to apps whose content is visible to or accessible by other users of the app (second half partly paraphrased by the reader). The page does not mention private on-device content or the Android share sheet, so whether a gallery's Share button could make it "UGC" is NOT ADDRESSED. A literal reading says no: nothing the user does is visible to other users of the app, because the app has no other users in it and no shared space. UNVERIFIED reading. If the live form asks "can users share content with others", read the sub-question: the answer is about content posted inside the app, not about handing a file to another app.
+**UGC and the share sheet.** CONFIRMED (https://support.google.com/googleplay/android-developer/answer/9876937): "User-generated content (UGC) is content that users contribute to an app" and it applies to apps whose content is visible to or accessible by other users of the app (second half partly paraphrased by the page-reading tool). The page does not mention private on-device content or the Android share sheet, so whether a gallery's Share button could make it "UGC" is NOT ADDRESSED. A literal reading says no: nothing the user does is visible to other users of the app, because the app has no other users in it and no shared space. UNVERIFIED reading. If the live form asks "can users share content with others", read the sub-question: the answer is about content posted inside the app, not about handing a file to another app.
 
 ## 4. What rating to expect
 

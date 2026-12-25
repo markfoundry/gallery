@@ -6,6 +6,7 @@ Written 25 Dec 2026 on branch `feat/playdocs`. These documents are the checklist
 
 - **CONFIRMED (URL, read 25 Dec 2026)**: the page text said it. Quotes are one short phrase.
 - **UNVERIFIED**: from memory, from a search summary, from a page I could not read, or my own estimate. Every one of these needs a check by the owner before it is relied on.
+- Pages were read through a tool that summarises and trims quotes. Quotes in these files are as that tool returned them, one short phrase each, and may be cut short.
 - The Play Console itself is behind a login and was not seen. Where a file says "the form asks", it comes from a Help page, and the live form may differ. The owner reads each form and compares.
 - Google's Help pages show no "last updated" date, only "(c) 2026 Google". The numbers here are as of the day read.
 
