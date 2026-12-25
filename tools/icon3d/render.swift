@@ -1,14 +1,19 @@
 // App icon renderer. Offline, no dependencies beyond the macOS SDK (SceneKit, CoreGraphics).
 //
-//   swift tools/icon3d/render.swift <concept> <outDir>     concept: stack | orb | kaki | curl
+//   swift tools/icon3d/render.swift <concept>[:ground] <outDir>
+//         round 3: persimmon (shipped) | moth | stamp | paper | lift, ground dusk | ember | light
+//         round 2: stack | orb | kaki | curl
+//   swift tools/icon3d/render.swift mono <outDir> <concept>...    themed layer as PNG, SVG and Android vector (round 3 concepts)
 //   swift tools/icon3d/render.swift sheet <outDir> <concept>...   mask sheets from already rendered layers
-//   swift tools/icon3d/render.swift brand <outDir> <concept>...   bare mark, favicons and lockups from rendered layers
+//   swift tools/icon3d/render.swift kit <layersDir> <outDir> [name] [font]   brand kit for the persimmon; the name is live text
+//   swift tools/icon3d/render.swift brand <outDir> <concept>...   round-2 bare mark, favicons and lockups
 //
 // For a concept it writes into <outDir>:
 //   <concept>-bg.png    432 x 432 full-bleed adaptive background
 //   <concept>-fg.png    432 x 432 transparent adaptive foreground (object + its shadow, inside the 264 px safe zone)
 //   <concept>-tile.png  1024 x 1024 full-bleed tile = the centre two thirds of bg + fg, which is what a launcher shows
-//   <concept>-512.png   the same tile at 512 x 512 with no alpha channel (store image)
+//   <concept>-fg@3x.png the foreground at 1296 x 1296, for large brand images
+//   <concept>-512.png   the same tile at 512 x 512, RGBA with alpha 255 (store image)
 // Every 3D object is rendered at 2048 px with 4x MSAA and scaled down.
 //
 // Units: the camera frames 10.8 x 10.8 scene units = the 108 dp adaptive canvas, so 1 unit = 10 dp.
@@ -108,6 +113,11 @@ let palettes: [String: Palette] = [
     "bloom": Palette(sky: [(0, 0x35157A, 1), (0.45, 0xA62AA0, 1), (0.78, 0xFF5C8C, 1), (1, 0xFFC79C, 1)],
                      sun: 0xFFF2DC, glow: 0xFFB08A, hills: [0xD0569C, 0x9A2F91, 0x62207E, 0x38125E], haze: 0xFFA6B4,
                      sunX: 0.36, sunY: 0.46),
+    // round 3, brand colours only: used for mock screens and onboarding cards
+    "emberhills": Palette(sky: [(0, 0xFEDEBD, 1), (0.55, 0xFFB764, 1), (1, 0xF2805A, 1)],
+                          sun: 0xFFF6E0, glow: 0xFFD9A0, hills: [0xCC4A1E, 0xA83E12, 0x812F11, 0x4E1C0B], haze: 0xFFB764, sunX: 0.34, sunY: 0.50, sunR: 0.07),
+    "duskhills": Palette(sky: [(0, 0x1E133F, 1), (0.45, 0x422B83, 1), (0.8, 0x6A53BD, 1), (1, 0xF2A548, 1)],
+                         sun: 0xFFE9C0, glow: 0xFFB764, hills: [0x6A53BD, 0x422B83, 0x2F1F60, 0x1E133F], haze: 0xB0A6ED, sunX: 0.66, sunY: 0.44, sunR: 0.06),
     "meadow": Palette(sky: [(0, 0x1668C9, 1), (0.5, 0x4FB2EE, 1), (1, 0xDDF6E4, 1)],
                       sun: 0xFFFEF0, glow: 0xFFF3A8, hills: [0x8FD06A, 0x55B255, 0x2C9150, 0x146C44], haze: 0xE6FBD0,
                       sunX: 0.3, sunY: 0.72, sunR: 0.08),
@@ -208,8 +218,13 @@ func background(_ concept: String, _ size: Int) -> CGImage {
     case "orb": base(0x3A2A8C, 0x150B3A, glow: 0x9A6CFF, glowAt: CGPoint(x: 0.34, y: 0.72), glowAlpha: 0.40, shade: 0x05021A)
     case "kaki": base(0x1F8A78, 0x0B4A4E, glow: 0x8CF0C8, glowAt: CGPoint(x: 0.32, y: 0.74), glowAlpha: 0.40, shade: 0x04262E)
     case "curl": base(0xFFD75A, 0xFF9A1F, glow: 0xFFF6C0, glowAt: CGPoint(x: 0.30, y: 0.74), glowAlpha: 0.55, shade: 0xC2500A)
+    // round 3 grounds (playbook 4.2)
+    case "dusk": base(0x4C3A9E, 0x2F1F60, glow: 0x8068DA, glowAt: CGPoint(x: 0.34, y: 0.70), glowAlpha: 0.24, shade: 0x1E133F)
+    case "ember": base(0x8A3212, 0x45180A, glow: 0xE0702E, glowAt: CGPoint(x: 0.34, y: 0.70), glowAlpha: 0.26, shade: 0x1E0903)
+    case "light": base(0xFFF4E6, 0xFFE2C4, glow: 0xFFFFFF, glowAt: CGPoint(x: 0.34, y: 0.70), glowAlpha: 0.50, shade: 0xD98A4E)
     default: fatalError("unknown concept \(concept)")
     }
+    if ["dusk", "ember", "light"].contains(concept) { return grain(c.makeImage()!) }
     return c.makeImage()!
 }
 
@@ -615,20 +630,422 @@ func renderOrb() -> CGImage {
     return c.makeImage()!
 }
 
+// MARK: - Round 3 helpers
+
+func spow(_ x: Float, _ e: Float) -> Float { x < 0 ? -pow(-x, e) : pow(x, e) }
+
+/// Seeded generator, so every procedural detail can be reproduced.
+struct LCG {
+    var s: UInt64
+    init(_ seed: UInt64) { s = seed &* 6364136223846793005 &+ 1442695040888963407 }
+    mutating func next() -> Float {
+        s = s &* 6364136223846793005 &+ 1442695040888963407
+        return Float((s >> 33) & 0xFFFFFF) / Float(0x1000000)
+    }
+}
+
+/// Adds about `amount` levels of monochrome noise to an opaque image (keeps gradients from banding in 8 bits).
+func grain(_ img: CGImage, amount: Float = 1.6, seed: UInt64 = 7) -> CGImage {
+    let w = img.width, h = img.height
+    var px = [UInt8](repeating: 0, count: w * h * 4)
+    var rng = LCG(seed)
+    return px.withUnsafeMutableBytes { buf -> CGImage in
+        let c = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: sRGB,
+                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let p = buf.bindMemory(to: UInt8.self)
+        for i in 0..<(w * h) {
+            let n = (rng.next() + rng.next() - 1) * amount
+            for k in 0..<3 { p[i * 4 + k] = UInt8(min(max(Float(p[i * 4 + k]) + n, 0), 255).rounded()) }
+        }
+        return c.makeImage()!
+    }
+}
+
+/// Flat-shaded mesh: every triangle keeps its own normal (folded paper, cut stone).
+func faceted(_ tris: [[SIMD3<Float>]]) -> SCNGeometry {
+    var pos = [SCNVector3](), nrm = [SCNVector3](), idx = [Int32]()
+    for t in tris {
+        var n = simd_cross(t[1] - t[0], t[2] - t[0])
+        let len = simd_length(n)
+        n = len > 1e-9 ? n / len : SIMD3<Float>(0, 1, 0)
+        for v in t {
+            idx.append(Int32(pos.count))
+            pos.append(SCNVector3(CGFloat(v.x), CGFloat(v.y), CGFloat(v.z)))
+            nrm.append(SCNVector3(CGFloat(n.x), CGFloat(n.y), CGFloat(n.z)))
+        }
+    }
+    return SCNGeometry(sources: [SCNGeometrySource(vertices: pos), SCNGeometrySource(normals: nrm)],
+                       elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
+}
+
+func colour(_ hex: UInt32) -> NSColor { NSColor(cgColor: rgb(hex))! }
+
+/// Studio with a single soft box (one window reflection) and a faint cool wall on the right.
+func quietEnvironment(box: CGFloat = 1.0, strip: CGFloat = 0.0) -> CGImage {
+    let w = 1024, h = 512
+    let c = makeCtx(w, h)
+    linear(c, [(0, 0x8E90A6, 1), (0.45, 0x7C7E90, 1), (0.55, 0x4E4A58, 1), (1, 0x2E2630, 1)], from: CGPoint(x: 0, y: h), to: .zero)
+    func soft(_ x: CGFloat, _ y: CGFloat, _ rw: CGFloat, _ rh: CGFloat, _ a: CGFloat, _ hex: UInt32) {
+        guard a > 0 else { return }
+        c.saveGState()
+        c.setShadow(offset: .zero, blur: 30, color: rgb(hex, a))
+        c.setFillColor(rgb(hex, a))
+        c.addPath(roundedRect(CGRect(x: x * CGFloat(w), y: y * CGFloat(h), width: rw * CGFloat(w), height: rh * CGFloat(h)), 22))
+        c.fillPath()
+        c.restoreGState()
+    }
+    soft(0.30, 0.64, 0.13, 0.22, box, 0xFFF8EE)
+    soft(0.58, 0.56, 0.06, 0.22, strip, 0xCFE0FF)
+    return c.makeImage()!
+}
+
+// MARK: - Round 3, concept 1: Persimmon (the fruit, leaning, one calyx leaf lifted)
+
+let k3R: Float = 2.42, k3Ry: Float = 1.78
+
+func kaki3(_ az: Float, _ pol: Float) -> SIMD3<Float> {
+    let s = sin(pol), c = cos(pol)
+    let lobes: Float = 1 + 0.062 * cos(4 * az) * s * s
+    let rho = k3R * pow(s, 0.70) * lobes
+    var y = k3Ry * spow(c, 0.80)
+    let d = exp(-pow(rho / 0.95, 2))
+    y += c > 0 ? -0.26 * d : 0.12 * d
+    return SIMD3(rho * sin(az), y, rho * cos(az))
+}
+
+/// Height of the upper skin at distance `rho` from the axis (lobes ignored: the calyx floats a hair above).
+func kaki3Top(_ rho: Float) -> Float {
+    let s = pow(min(rho / k3R, 1), 1 / 0.70)
+    let c = sqrt(max(1 - s * s, 0))
+    return k3Ry * pow(c, 0.80) - 0.26 * exp(-pow(rho / 0.95, 2))
+}
+
+func persimmonSkin() -> CGImage {
+    let w = 64, h = 1024
+    let c = makeCtx(w, h)
+    // image top = the fruit's top: sunlit orange on the shoulder, deeper and redder towards the base
+    linear(c, [(0, 0xF6982C, 1), (0.22, 0xEE7A1E, 1), (0.55, 0xDF5A16, 1), (0.85, 0xBC4010, 1), (1, 0xA2330E, 1)],
+           from: CGPoint(x: 0, y: h), to: .zero)
+    return c.makeImage()!
+}
+
+func persimmonNode(leafColour: UInt32 = 0x8C9644) -> SCNNode {
+    let group = SCNNode()
+    let fruit = surface(200, 140, wrapU: true) { u, v in kaki3(u * 2 * .pi, max(1 - v, 0.0005) * .pi) }
+    let skin = pbr(persimmonSkin(), roughness: 0.46, clearCoat: 0.55, emission: colour(0xB8350A), emissionIntensity: 0.16)
+    skin.clearCoatRoughness.contents = 0.20
+    // light passing through the flesh at grazing angles, stronger on the side away from the key
+    skin.shaderModifiers = [.surface: """
+        float rim = pow(1.0 - clamp(dot(normalize(_surface.view), _surface.normal), 0.0, 1.0), 2.6);
+        float away = clamp(0.55 + 0.45 * (_surface.normal.x - _surface.normal.y), 0.0, 1.0);
+        _surface.emission.rgb += vec3(1.0, 0.42, 0.10) * rim * (0.22 + 0.38 * away);
+        """]
+    fruit.materials = [skin]
+    group.addChildNode(SCNNode(geometry: fruit))
+    // calyx: four broad leaves lying on the shoulder; the front right one is lifted
+    let leafMat = pbr(colour(leafColour), roughness: 0.72)
+    leafMat.isDoubleSided = true
+    for k in 0..<4 {
+        let lifted = k == 1
+        let leaf = surface(44, 28) { s, t in
+            let a = (t - 0.5) * 2
+            let width = 1.02 * pow(sin(.pi * pow(s, 0.55)), 0.70) * (1 - 0.32 * s)
+            let reach: Float = lifted ? 1.80 * (s - 0.20 * s * s * s) : 1.98 * s
+            let rho = reach
+            let x = a * width
+            var y = kaki3Top(min(sqrt(rho * rho + x * x), k3R * 0.985)) + 0.06
+            y += lifted ? 1.30 * pow(s, 2.0) : 0.34 * pow(s, 4.0)
+            y += 0.10 * a * a * width
+            return SIMD3(x, y, rho)
+        }
+        leaf.materials = [leafMat]
+        let n = SCNNode(geometry: leaf)
+        n.eulerAngles = SCNVector3(0, deg(40 + 90 * CGFloat(k)), 0)
+        group.addChildNode(n)
+    }
+    let stem = SCNCone(topRadius: 0.13, bottomRadius: 0.20, height: 0.42)
+    stem.materials = [pbr(colour(0x7A6238), roughness: 0.75)]
+    let stemNode = SCNNode(geometry: stem)
+    stemNode.position = SCNVector3(0, CGFloat(kaki3Top(0)) + 0.24, 0)
+    group.addChildNode(stemNode)
+    return group
+}
+
+func renderPersimmon() -> CGImage {
+    let (scene, cam) = baseScene(keyIntensity: 980, envIntensity: 1.0)
+    scene.lightingEnvironment.contents = quietEnvironment(box: 0.95, strip: 0.0)
+    let fruit = persimmonNode()
+    fruit.eulerAngles = SCNVector3(deg(27), deg(-24), deg(-9))
+    fruit.position = SCNVector3(-0.10, 0.30, 0)
+    fruit.scale = SCNVector3(0.93, 0.93, 0.93)
+    scene.rootNode.addChildNode(fruit)
+    return snapshot(scene, cam)
+}
+
+// MARK: - Round 3, concept 2: Paper (the persimmon folded from paper)
+
+func renderPaper() -> CGImage {
+    let (scene, cam) = baseScene(keyIntensity: 1050, envIntensity: 0.75)
+    scene.lightingEnvironment.contents = quietEnvironment(box: 0.5)
+    let group = SCNNode()
+    let sides = 8
+    let rings: [(Float, Float)] = [(1.30, 0.70), (1.12, 1.95), (0.20, 2.50), (-0.92, 2.22), (-1.62, 1.20)]   // y, radius
+    func ring(_ i: Int, _ k: Int) -> SIMD3<Float> {
+        let a = (Float(k % sides) + 0.5) / Float(sides) * 2 * .pi
+        let r = rings[i].1 * (k % 2 == 0 ? 1.0 : 0.93)
+        return SIMD3(r * sin(a), rings[i].0, r * cos(a))
+    }
+    var tris = [[SIMD3<Float>]]()
+    for i in 0..<(rings.count - 1) { for k in 0..<sides {
+        let a = ring(i, k), b = ring(i, k + 1), c = ring(i + 1, k), d = ring(i + 1, k + 1)
+        tris.append([a, c, b]); tris.append([b, c, d])
+    } }
+    let top = SIMD3<Float>(0, 1.12, 0), bottom = SIMD3<Float>(0, -1.62, 0)
+    for k in 0..<sides {
+        tris.append([top, ring(0, k), ring(0, k + 1)])
+        tris.append([bottom, ring(rings.count - 1, k + 1), ring(rings.count - 1, k)])
+    }
+    let body = faceted(tris)
+    let paper = pbr(colour(0xDD5A1C), roughness: 0.66, emission: colour(0xB8380C), emissionIntensity: 0.10)
+    paper.isDoubleSided = true
+    body.materials = [paper]
+    group.addChildNode(SCNNode(geometry: body))
+    // calyx: four folded flaps, one standing up
+    var flaps = [[SIMD3<Float>]]()
+    for k in 0..<4 {
+        let a = (Float(k) + 0.30) / 4 * 2 * .pi
+        func at(_ r: Float, _ da: Float, _ y: Float) -> SIMD3<Float> { SIMD3(r * sin(a + da), y, r * cos(a + da)) }
+        let centre = SIMD3<Float>(0, 1.40, 0)
+        let l = at(1.05, -0.74, 1.36), r = at(1.05, 0.74, 1.36)
+        let tip = k == 1 ? at(1.55, 0, 2.55) : at(2.35, 0, 1.10)
+        flaps.append([centre, l, tip]); flaps.append([centre, tip, r])
+    }
+    let calyx = faceted(flaps)
+    let leafPaper = pbr(colour(0x8C9644), roughness: 0.7)
+    leafPaper.isDoubleSided = true
+    calyx.materials = [leafPaper]
+    group.addChildNode(SCNNode(geometry: calyx))
+    group.eulerAngles = SCNVector3(deg(27), deg(-20), deg(-9))
+    group.position = SCNVector3(-0.05, 0.18, 0)
+    scene.rootNode.addChildNode(group)
+    return snapshot(scene, cam)
+}
+
+// MARK: - Round 3, concept 3: Stamp (a perforated stamp that shows the persimmon)
+
+func stampPath(_ w: CGFloat, _ h: CGFloat, bite: CGFloat, nx: Int, ny: Int) -> NSBezierPath {
+    let p = NSBezierPath()
+    let px = w / CGFloat(nx), py = h / CGFloat(ny)
+    p.move(to: NSPoint(x: -w / 2, y: h / 2))
+    for i in 0..<nx {
+        let cx = -w / 2 + (CGFloat(i) + 0.5) * px
+        p.line(to: NSPoint(x: cx - bite, y: h / 2))
+        p.appendArc(withCenter: NSPoint(x: cx, y: h / 2), radius: bite, startAngle: 180, endAngle: 360, clockwise: false)
+    }
+    p.line(to: NSPoint(x: w / 2, y: h / 2))
+    for i in 0..<ny {
+        let cy = h / 2 - (CGFloat(i) + 0.5) * py
+        p.line(to: NSPoint(x: w / 2, y: cy + bite))
+        p.appendArc(withCenter: NSPoint(x: w / 2, y: cy), radius: bite, startAngle: 90, endAngle: 270, clockwise: false)
+    }
+    p.line(to: NSPoint(x: w / 2, y: -h / 2))
+    for i in 0..<nx {
+        let cx = w / 2 - (CGFloat(i) + 0.5) * px
+        p.line(to: NSPoint(x: cx + bite, y: -h / 2))
+        p.appendArc(withCenter: NSPoint(x: cx, y: -h / 2), radius: bite, startAngle: 0, endAngle: 180, clockwise: false)
+    }
+    p.line(to: NSPoint(x: -w / 2, y: -h / 2))
+    for i in 0..<ny {
+        let cy = -h / 2 + (CGFloat(i) + 0.5) * py
+        p.line(to: NSPoint(x: -w / 2, y: cy - bite))
+        p.appendArc(withCenter: NSPoint(x: -w / 2, y: cy), radius: bite, startAngle: 270, endAngle: 450, clockwise: false)
+    }
+    p.close()
+    p.flatness = 0.002
+    return p
+}
+
+func renderStamp() -> CGImage {
+    let fruit = renderPersimmon()
+    let (scene, cam) = baseScene(keyIntensity: 900, envIntensity: 0.8)
+    scene.lightingEnvironment.contents = quietEnvironment(box: 0.7)
+    let w: CGFloat = 3.9, h: CGFloat = 4.7, depth: CGFloat = 0.16
+    let slab = SCNShape(path: stampPath(w, h, bite: 0.21, nx: 6, ny: 7), extrusionDepth: depth)
+    slab.chamferRadius = 0.03; slab.chamferMode = .both
+    slab.materials = [pbr(colour(0xFFF4E4), roughness: 0.62, emission: colour(0xFFE8CC), emissionIntensity: 0.10)]
+    let node = SCNNode(geometry: slab)
+    // the picture: the fruit on an apricot field, light from the upper left
+    let tw = 1024, th = Int(1024 * (h - 0.92) / (w - 0.92))
+    let c = makeCtx(tw, th), TW = CGFloat(tw), TH = CGFloat(th)
+    linear(c, [(0, 0xFFD9A6, 1), (0.5, 0xFFC27A, 1), (1, 0xF2A04A, 1)], from: CGPoint(x: 0, y: TH), to: CGPoint(x: TW, y: 0))
+    c.setBlendMode(.screen)
+    radial(c, [(0, 0xFFF1D6, 0.75), (1, 0xFFF1D6, 0)], at: CGPoint(x: TW * 0.30, y: TH * 0.72), radius: TW * 0.62)
+    c.setBlendMode(.normal)
+    let fr = CGRect(x: TW * 0.5 - TW * 0.98, y: TH * 0.48 - TW * 0.98, width: TW * 1.96, height: TW * 1.96)
+    c.saveGState()
+    c.translateBy(x: TW * 0.57, y: TH * 0.48 - TW * 0.425); c.scaleBy(x: 1, y: 0.22)
+    radial(c, [(0, 0x7A2606, 0.60), (0.6, 0x7A2606, 0.26), (1, 0x7A2606, 0)], at: .zero, radius: TW * 0.50)
+    c.restoreGState()
+    c.draw(fruit, in: fr)
+    let picture = c.makeImage()!
+    let face = SCNPlane(width: w - 0.92, height: h - 0.92)
+    face.cornerRadius = 0.06
+    face.materials = [pbr(picture, roughness: 0.42, clearCoat: 0.25, emission: picture, emissionIntensity: 0.42)]
+    let faceNode = SCNNode(geometry: face)
+    faceNode.position = SCNVector3(0, 0, depth / 2 + 0.004)
+    node.addChildNode(faceNode)
+    node.eulerAngles = SCNVector3(deg(-16), deg(17), deg(8))
+    node.position = SCNVector3(-0.05, 0.10, 0)
+    scene.rootNode.addChildNode(node)
+    return snapshot(scene, cam)
+}
+
+// MARK: - Round 3, concept 4: Lift (a wall of tiles with one lifted and lit)
+
+func renderLift() -> CGImage {
+    let (scene, cam) = baseScene(keyIntensity: 950, envIntensity: 0.9)
+    scene.lightingEnvironment.contents = quietEnvironment(box: 0.8)
+    let board = SCNNode()
+    let tones: [UInt32] = [0x6A53BD, 0xA83E12, 0xF2A548, 0xCC4A1E, 0x422B83, 0xB0A6ED, 0xF2805A, 0x6A53BD, 0xCC4A1E]
+    let pitch: CGFloat = 1.34, side: CGFloat = 1.18
+    var n = 0
+    for j in 0..<3 { for i in 0..<3 {
+        let lit = i == 2 && j == 2
+        let box = SCNBox(width: side, height: side, length: 0.34, chamferRadius: 0.12)
+        box.chamferSegmentCount = 8
+        if lit {
+            let m = pbr(colour(0xF0763A), roughness: 0.25, clearCoat: 1, emission: colour(0xFF9A4A), emissionIntensity: 0.55)
+            box.materials = [m]
+        } else {
+            box.materials = [pbr(colour(tones[n]), roughness: 0.55, clearCoat: 0.2, emission: colour(tones[n]), emissionIntensity: 0.10)]
+        }
+        let t = SCNNode(geometry: box)
+        t.position = SCNVector3(CGFloat(i - 1) * pitch, CGFloat(j - 1) * pitch, lit ? 1.0 : 0)
+        if lit { t.eulerAngles = SCNVector3(deg(8), deg(-10), deg(6)) }
+        board.addChildNode(t)
+        n += 1
+    } }
+    board.eulerAngles = SCNVector3(0, 0, deg(34))
+    let group = SCNNode(); group.addChildNode(board)
+    group.eulerAngles = SCNVector3(deg(-50), 0, 0)
+    group.position = SCNVector3(0, -0.25, 0)
+    scene.rootNode.addChildNode(group)
+    return snapshot(scene, cam)
+}
+
+// MARK: - Round 3, concept 5: Moth (a moth whose wings are two prints)
+
+func wingPicture(_ flip: Bool) -> CGImage {
+    let w = 768, h = 1000
+    let c = makeCtx(w, h), W = CGFloat(w), H = CGFloat(h)
+    // a colour field, no scene: warm light pooling towards the body side
+    linear(c, [(0, 0xF2A548, 1), (0.45, 0xE8641E, 1), (1, 0xA83E12, 1)], from: CGPoint(x: flip ? 0 : W, y: H), to: CGPoint(x: flip ? W : 0, y: 0))
+    c.setBlendMode(.screen)
+    radial(c, [(0, 0xFFD9A0, 0.80), (0.5, 0xFFB764, 0.30), (1, 0xFFB764, 0)], at: CGPoint(x: flip ? W * 0.18 : W * 0.82, y: H * 0.74), radius: W * 0.80)
+    c.setBlendMode(.normal)
+    return grain(c.makeImage()!, amount: 2.0, seed: flip ? 11 : 12)
+}
+
+func renderMoth() -> CGImage {
+    let (scene, cam) = baseScene(keyIntensity: 950, envIntensity: 0.8)
+    scene.lightingEnvironment.contents = quietEnvironment(box: 0.7)
+    let group = SCNNode()
+    let ww: CGFloat = 2.35, wh: CGFloat = 3.05, depth: CGFloat = 0.20, corner: CGFloat = 0.42, border: CGFloat = 0.17
+    for side in [-1.0, 1.0] as [CGFloat] {
+        let path = NSBezierPath(roundedRect: NSRect(x: -ww / 2, y: -wh / 2, width: ww, height: wh), xRadius: corner, yRadius: corner)
+        path.flatness = 0.002
+        let slab = SCNShape(path: path, extrusionDepth: depth)
+        slab.chamferRadius = 0.05; slab.chamferMode = .both
+        slab.materials = [pbr(colour(0xFFF4E4), roughness: 0.6, emission: colour(0xFFE8CC), emissionIntensity: 0.10)]
+        let wing = SCNNode(geometry: slab)
+        let pic = wingPicture(side < 0)
+        let face = SCNPlane(width: ww - 2 * border, height: wh - 2 * border)
+        face.cornerRadius = corner - border; face.cornerSegmentCount = 32
+        face.materials = [pbr(pic, roughness: 0.40, clearCoat: 0.30, emission: pic, emissionIntensity: 0.30)]
+        let faceNode = SCNNode(geometry: face); faceNode.position = SCNVector3(0, 0, depth / 2 + 0.005)
+        wing.addChildNode(faceNode)
+        // hinge at the wing's inner lower corner: splay outwards, then lift the outer edge towards the viewer
+        let hinge = SCNNode()
+        wing.position = SCNVector3(side * (ww / 2 + 0.02), wh / 2 - 0.55, 0)
+        hinge.addChildNode(wing)
+        hinge.eulerAngles = SCNVector3(0, -side * deg(20), -side * deg(40))
+        hinge.position = SCNVector3(side * 0.22, -0.95, 0)
+        group.addChildNode(hinge)
+    }
+    let fur = pbr(colour(0xFEDEBD), roughness: 0.85, emission: colour(0xF2A548), emissionIntensity: 0.12)
+    let body = SCNCapsule(capRadius: 0.27, height: 2.3); body.materials = [fur]
+    let bodyNode = SCNNode(geometry: body); bodyNode.position = SCNVector3(0, -0.30, 0.34)
+    group.addChildNode(bodyNode)
+    let head = SCNSphere(radius: 0.31); head.materials = [fur]
+    let headNode = SCNNode(geometry: head); headNode.position = SCNVector3(0, 0.95, 0.36)
+    group.addChildNode(headNode)
+    for side in [-1.0, 1.0] as [CGFloat] {      // broad feathered antennae, the mark of a moth
+        let p = NSBezierPath()
+        p.move(to: NSPoint(x: 0, y: 0))
+        p.curve(to: NSPoint(x: 0.06, y: 1.15), controlPoint1: NSPoint(x: 0.20, y: 0.30), controlPoint2: NSPoint(x: 0.22, y: 0.90))
+        p.curve(to: NSPoint(x: 0, y: 0), controlPoint1: NSPoint(x: -0.06, y: 0.80), controlPoint2: NSPoint(x: -0.08, y: 0.30))
+        p.flatness = 0.002
+        let a = SCNShape(path: p, extrusionDepth: 0.08); a.materials = [fur]
+        let n = SCNNode(geometry: a)
+        n.position = SCNVector3(side * 0.18, 1.30, 0.36)
+        n.eulerAngles = SCNVector3(0, side < 0 ? deg(180) : 0, 0)
+        let holder = SCNNode(); holder.addChildNode(n)
+        n.position = SCNVector3(0, 0, 0)
+        holder.position = SCNVector3(side * 0.14, 1.12, 0.36)
+        holder.eulerAngles = SCNVector3(0, 0, -side * deg(48))
+        group.addChildNode(holder)
+    }
+    group.eulerAngles = SCNVector3(deg(-12), deg(13), deg(-7))
+    group.position = SCNVector3(0.0, 0.30, 0)
+    group.scale = SCNVector3(0.86, 0.86, 0.86)
+    scene.rootNode.addChildNode(group)
+    return snapshot(scene, cam)
+}
+
+// MARK: - Round 3 floor shadow (for objects that stand on the tile)
+
+/// Contact and cast shadow under a standing object, from its alpha bounds. Canvas units are pixels of the 1296 layer.
+func floorShadow(_ c: CGContext, under object: CGImage, canvas: CGFloat, tint: UInt32) {
+    let probe = 256
+    let b = Bitmap(resized(object, probe, probe))
+    var x0 = probe, x1 = 0, yBottom = 0
+    for y in 0..<probe { for x in 0..<probe where b.px[(y * probe + x) * 4 + 3] > 128 {
+        x0 = min(x0, x); x1 = max(x1, x); yBottom = max(yBottom, y)
+    } }
+    let k = canvas / CGFloat(probe)
+    let width = CGFloat(x1 - x0) * k, mid = CGFloat(x0 + x1) / 2 * k
+    let floorY = canvas - CGFloat(yBottom) * k + width * 0.050
+    func ellipse(_ stops: [Stop], dx: CGFloat, rw: CGFloat, rh: CGFloat, dy: CGFloat = 0) {
+        c.saveGState()
+        c.translateBy(x: mid + width * dx, y: floorY + width * dy); c.scaleBy(x: 1, y: rh / rw)
+        radial(c, stops, at: .zero, radius: width * rw)
+        c.restoreGState()
+    }
+    ellipse([(0, tint, 0.62), (0.55, tint, 0.36), (1, tint, 0)], dx: 0.15, rw: 0.60, rh: 0.14, dy: -0.020)   // cast, soft, down and right
+    ellipse([(0, tint, 0.78), (0.60, tint, 0.46), (1, tint, 0)], dx: 0.04, rw: 0.38, rh: 0.066)               // contact, tight
+}
+
 // MARK: - Layers
 
 /// Foreground layer: the object and its soft shadows on a transparent 432 canvas.
-func foreground(_ concept: String, _ object: CGImage) -> CGImage {
+func foreground(_ concept: String, _ object: CGImage, ground: String = "") -> CGImage {
     let big = 1296
     let c = makeCtx(big, big)
     let r = CGRect(x: 0, y: 0, width: big, height: big)
-    let tint: UInt32 = ["stack": 0x6E1204, "orb": 0x05021A, "kaki": 0x021A20, "curl": 0x7A2E04][concept]!
-    if concept != "orb" {       // the orb carries its own floor shadow
+    let groundTint: [String: UInt32] = ["dusk": 0x0E0821, "ember": 0x200903, "light": 0x7A3A14]
+    let tint: UInt32 = groundTint[ground] ?? ["stack": 0x6E1204, "orb": 0x05021A, "kaki": 0x021A20, "curl": 0x7A2E04][concept]!
+    if concept == "persimmon" || concept == "paper" {     // stands on the tile: contact and cast shadow on the floor
+        floorShadow(c, under: object, canvas: CGFloat(big), tint: tint)
+    } else if concept == "stamp" || concept == "lift" || concept == "moth" {   // lies just above the tile
+        drawShadow(c, of: object, in: r, dx: 22, dy: -34, blur: 64, color: rgb(tint, 0.40))
+        drawShadow(c, of: object, in: r, dx: 6, dy: -9, blur: 16, color: rgb(tint, 0.42))
+    } else if concept != "orb" {       // the orb carries its own floor shadow
         drawShadow(c, of: object, in: r, dx: 26, dy: -44, blur: 90, color: rgb(tint, 0.42))
         drawShadow(c, of: object, in: r, dx: 8, dy: -12, blur: 22, color: rgb(tint, 0.36))
     }
     c.draw(object, in: r)
-    return resized(c.makeImage()!, 432, 432)
+    return c.makeImage()!
 }
 
 func tile(_ bg: CGImage, _ fg: CGImage, _ size: Int) -> CGImage {
@@ -639,11 +1056,10 @@ func tile(_ bg: CGImage, _ fg: CGImage, _ size: Int) -> CGImage {
     return c.makeImage()!
 }
 
-/// Opaque copy (no alpha channel) for the store image.
+/// Store image: RGBA with alpha 255 everywhere (32-bit PNG, full square, no rounding, no outer shadow).
 func opaque(_ img: CGImage, _ size: Int) -> CGImage {
-    let c = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4, space: sRGB,
-                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-    c.interpolationQuality = .high
+    let c = makeCtx(size, size)
+    c.setFillColor(rgb(0x000000)); c.fill(CGRect(x: 0, y: 0, width: size, height: size))
     c.draw(resized(img, size, size), in: CGRect(x: 0, y: 0, width: size, height: size))
     return c.makeImage()!
 }
@@ -667,6 +1083,452 @@ func brand(_ dir: String, _ concept: String) {
         c.textPosition = CGPoint(x: 280, y: 82)
         CTLineDraw(line, c)
         savePNG(c.makeImage()!, "\(dir)/\(concept)-lockup\(suffix).png")
+    }
+}
+
+// MARK: - Round 3 monochrome (themed icon) layers
+//
+// Each layer is an implicit field over the 108 x 108 dp canvas (x right, y DOWN, positive inside, roughly in dp).
+// The PNG is sampled from the field; the SVG and the Android vector are traced from it (marching squares),
+// so the three files cannot drift apart.
+
+typealias Field = (Float, Float) -> Float
+
+func fRot(_ x: Float, _ y: Float, _ cx: Float, _ cy: Float, _ degrees: Float) -> (Float, Float) {
+    let a = degrees * .pi / 180, dx = x - cx, dy = y - cy
+    return (dx * cos(a) + dy * sin(a), -dx * sin(a) + dy * cos(a))
+}
+func fBox(_ u: Float, _ v: Float, _ hw: Float, _ hh: Float, _ r: Float) -> Float {      // rounded box, positive inside
+    let qx = abs(u) - hw + r, qy = abs(v) - hh + r
+    let outside = simd_length(SIMD2(max(qx, 0), max(qy, 0)))
+    return -(outside + min(max(qx, qy), 0) - r)
+}
+func fSuper(_ u: Float, _ v: Float, _ rx: Float, _ ry: Float, _ n: Float) -> Float {    // superellipse, positive inside
+    let k = pow(pow(abs(u) / rx, n) + pow(abs(v) / ry, n), 1 / n)
+    return (1 - k) * min(rx, ry)
+}
+func fLeaf(_ x: Float, _ y: Float, _ ox: Float, _ oy: Float, _ degrees: Float, _ len: Float, _ wid: Float) -> Float {
+    let (l, w) = fRot(x, y, ox, oy, degrees)
+    let s = l / len
+    if s <= 0 || s >= 1 { return -max(-l, l - len, 0.001) - abs(w) * 0.3 }
+    let profile = pow(sin(.pi * pow(s, 0.62)), 0.8) * (1 - 0.25 * s)
+    return wid * profile - abs(w)
+}
+func fCapsule(_ x: Float, _ y: Float, _ ax: Float, _ ay: Float, _ bx: Float, _ by: Float, _ r: Float) -> Float {
+    let pa = SIMD2(x - ax, y - ay), ba = SIMD2(bx - ax, by - ay)
+    let h = min(max(simd_dot(pa, ba) / simd_dot(ba, ba), 0), 1)
+    return r - simd_length(pa - ba * h)
+}
+
+func monoField(_ concept: String) -> Field {
+    switch concept {
+    case "persimmon":
+        return { x, y in
+            let (u, v) = fRot(x, y, 53.5, 58.5, 9)
+            let body = fSuper(u, v, 24.5, 18.0, 2.9)
+            let ox: Float = 57, oy: Float = 42.5
+            func calyx(_ grow: Float) -> Float {
+                func leaf(_ degrees: Float, _ len: Float, _ wid: Float) -> Float {
+                    let a = degrees * .pi / 180
+                    return fLeaf(x, y, ox - cos(a) * grow, oy - sin(a) * grow, degrees, len + 2 * grow, wid + grow)
+                }
+                return max(leaf(158, 15.5, 5.6), leaf(30, 13.5, 5.4), leaf(-62, 20, 5.6), grow + 3.6 - simd_length(SIMD2(x - ox, y - oy)))
+            }
+            return max(min(body, -calyx(2.7)), calyx(0))
+        }
+    case "paper":
+        return { x, y in
+            let (u, v) = fRot(x, y, 54, 58, 8)
+            var body: Float = 1e9       // a squat octagon: intersection of half planes
+            for (nx, ny, d) in [(1, 0, 25), (-1, 0, 25), (0, 1, 17.5), (0, -1, 15), (0.80, 0.60, 26.5), (-0.80, 0.60, 26.5), (0.78, -0.62, 25), (-0.78, -0.62, 25)] as [(Float, Float, Float)] {
+                body = min(body, d - (u * nx + v * ny))
+            }
+            let foldA = fCapsule(u, v, -9, -15, -15, 17.5, 0.9), foldB = fCapsule(u, v, 9, -15, 15, 17.5, 0.9)
+            let ox: Float = 56, oy: Float = 43
+            let star = max(fLeaf(x, y, ox, oy, 172, 21, 6), fLeaf(x, y, ox, oy, 20, 19, 6), fLeaf(x, y, ox, oy, 100, 11, 6), fLeaf(x, y, ox, oy, -55, 21, 5.5))
+            return max(min(body, -(star + 2.2), -foldA, -foldB), star)
+        }
+    case "stamp":
+        return { x, y in
+            let (u, v) = fRot(x, y, 54, 54.5, 10)
+            var paper = fBox(u, v, 19.5, 23.5, 0.5)
+            for i in 0..<6 { let cx = -19.5 + (Float(i) + 0.5) * 6.5; paper = min(paper, -(2.3 - simd_length(SIMD2(u - cx, abs(v) - 23.5)))) }
+            for i in 0..<7 { let cy = -23.5 + (Float(i) + 0.5) * 47 / 7; paper = min(paper, -(2.3 - simd_length(SIMD2(abs(u) - 19.5, v - cy)))) }
+            let picture = fBox(u, v, 14, 18, 1.2)
+            let fruit = max(fSuper(u, v - 2.5, 9.5, 7.5, 2.8), fLeaf(u, v, 1, -4, -60, 9, 2.8))
+            return max(min(paper, -picture), fruit)
+        }
+    case "moth":
+        return { x, y in
+            var wings: Float = -1e9
+            for side in [-1, 1] as [Float] {
+                let (u, v) = fRot(x, y, 54 + side * 15.5, 58.5, side * 40)
+                let wing = min(fBox(u, v, 10, 13.2, 3.4), -fBox(u, v, 6.2, 9.4, 1.8))
+                wings = max(wings, wing, fBox(u, v, 3.2, 6.2, 1.6))
+            }
+            let body = fCapsule(x, y, 54, 45, 54, 66, 2.9)
+            let feelers = max(fCapsule(x, y, 52.6, 41.5, 45.5, 33.5, 1.5), fCapsule(x, y, 55.4, 41.5, 62.5, 33.5, 1.5))
+            return max(min(wings, -(body + 2.0)), body, feelers)
+        }
+    default: fatalError("no monochrome layer for \(concept)")
+    }
+}
+
+func monoImage(_ f: Field, _ size: Int = 432) -> CGImage {
+    var px = [UInt8](repeating: 0, count: size * size * 4)
+    let k = 108 / Float(size)
+    for j in 0..<size { for i in 0..<size {
+        var hit = 0
+        for sy in 0..<4 { for sx in 0..<4 where f((Float(i) + (Float(sx) + 0.5) / 4) * k, (Float(j) + (Float(sy) + 0.5) / 4) * k) > 0 { hit += 1 } }
+        let a = UInt8(hit * 255 / 16), o = (j * size + i) * 4
+        px[o] = a; px[o + 1] = a; px[o + 2] = a; px[o + 3] = a
+    } }
+    return px.withUnsafeMutableBytes { buf in
+        CGContext(data: buf.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4, space: sRGB,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+    }
+}
+
+/// Closed outlines of the field (marching squares on a 0.25 dp grid, then simplified).
+func monoLoops(_ f: Field, step: Float = 0.25, tolerance: Float = 0.06) -> [[SIMD2<Float>]] {
+    let n = Int(108 / step)
+    var val = [Float](repeating: 0, count: (n + 1) * (n + 1))
+    for j in 0...n { for i in 0...n { val[j * (n + 1) + i] = f(Float(i) * step, Float(j) * step) } }
+    struct Key: Hashable { let a: Int, b: Int }          // an edge of the grid, by its two corner indices
+    var next = [Key: (Key, SIMD2<Float>)]()               // edge -> (following edge, this edge's crossing point)
+    func cross(_ p: Int, _ q: Int) -> (Key, SIMD2<Float>) {
+        let a = min(p, q), b = max(p, q)
+        let t = val[a] / (val[a] - val[b])
+        let pa = SIMD2(Float(a % (n + 1)), Float(a / (n + 1))) * step, pb = SIMD2(Float(b % (n + 1)), Float(b / (n + 1))) * step
+        return (Key(a: a, b: b), pa + (pb - pa) * t)
+    }
+    for j in 0..<n { for i in 0..<n {
+        let c = [j * (n + 1) + i, j * (n + 1) + i + 1, (j + 1) * (n + 1) + i + 1, (j + 1) * (n + 1) + i]   // clockwise on screen
+        let inside = c.map { val[$0] > 0 }
+        for k in 0..<4 where inside[k] && !inside[(k + 1) % 4] {      // walk with the inside on the left
+            var m = (k + 1) % 4
+            while !inside[(m + 1) % 4] { m = (m + 1) % 4 }
+            let from = cross(c[m], c[(m + 1) % 4]), to = cross(c[k], c[(k + 1) % 4])
+            next[from.0] = (to.0, from.1)
+        }
+    } }
+    var loops = [[SIMD2<Float>]]()
+    while let start = next.keys.first {
+        var loop = [SIMD2<Float>](), key = start
+        while let (following, point) = next.removeValue(forKey: key) { loop.append(point); key = following }
+        if loop.count > 8 { loops.append(simplify(loop, tolerance)) }
+    }
+    return loops
+}
+
+func simplify(_ p: [SIMD2<Float>], _ tol: Float) -> [SIMD2<Float>] {       // Douglas-Peucker on a closed loop
+    func rec(_ a: Int, _ b: Int, _ keep: inout [Bool]) {
+        guard b > a + 1 else { return }
+        var worst: Float = 0, at = a
+        let d = p[b] - p[a], len = max(simd_length(d), 1e-6)
+        for i in (a + 1)..<b {
+            let e = abs((p[i].x - p[a].x) * d.y - (p[i].y - p[a].y) * d.x) / len
+            if e > worst { worst = e; at = i }
+        }
+        if worst > tol { keep[at] = true; rec(a, at, &keep); rec(at, b, &keep) }
+    }
+    var keep = [Bool](repeating: false, count: p.count)
+    let mid = p.count / 2
+    keep[0] = true; keep[mid] = true; keep[p.count - 1] = true
+    rec(0, mid, &keep); rec(mid, p.count - 1, &keep)
+    return zip(p, keep).filter { $0.1 }.map { $0.0 }
+}
+
+func monoPathData(_ loops: [[SIMD2<Float>]]) -> String {
+    loops.map { loop in
+        "M" + loop.map { String(format: "%.2f,%.2f", $0.x, $0.y) }.joined(separator: "L") + "Z"
+    }.joined(separator: " ")
+}
+
+func mono(_ dir: String, _ concept: String) {
+    let f = monoField(concept)
+    savePNG(monoImage(f), "\(dir)/\(concept)-mono.png")
+    let d = monoPathData(monoLoops(f))
+    let svg = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="432" height="432">
+          <path fill="#1D1B1A" fill-rule="evenodd" d="\(d)"/>
+        </svg>
+
+        """
+    let xml = """
+        <?xml version="1.0" encoding="utf-8"?>
+        <!-- Themed icon layer. Generated: swift tools/icon3d/render.swift mono <outDir> \(concept). Do not edit by hand. -->
+        <vector xmlns:android="http://schemas.android.com/apk/res/android"
+            android:width="108dp"
+            android:height="108dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+            <path
+                android:fillColor="#FF000000"
+                android:fillType="evenOdd"
+                android:pathData="\(d)" />
+        </vector>
+
+        """
+    try! svg.write(toFile: "\(dir)/\(concept)-mono.svg", atomically: true, encoding: .utf8)
+    try! xml.write(toFile: "\(dir)/\(concept)-mono.xml", atomically: true, encoding: .utf8)
+    print("wrote \(dir)/\(concept)-mono.svg and .xml (\(d.count) characters of path data)")
+}
+
+// MARK: - Brand kit (wordmark, lockups, store and site images, onboarding art)
+//
+//   swift tools/icon3d/render.swift kit <layersDir> <outDir> [name] [fontPostScriptName]
+// The name is live text: change the argument and every lockup and image is redrawn.
+
+struct Ink { static let light: UInt32 = 0x1D1B1A, dark: UInt32 = 0xE7E2DF, page: UInt32 = 0xFCFAF8, pageDark: UInt32 = 0x141312 }
+
+func opaqueRGB(_ img: CGImage) -> CGImage {      // 24-bit, no alpha channel (store feature graphic)
+    let c = CGContext(data: nil, width: img.width, height: img.height, bitsPerComponent: 8, bytesPerRow: img.width * 4, space: sRGB,
+                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    c.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+    return c.makeImage()!
+}
+
+struct Wordmark {
+    let name: String, fontName: String
+    func font(_ size: CGFloat) -> CTFont {
+        if let f = NSFont(name: fontName, size: size) { return f }
+        return NSFont.systemFont(ofSize: size, weight: .semibold)
+    }
+    func line(_ size: CGFloat, _ ink: UInt32) -> CTLine {
+        // tracking: 0 to -2% at 32 px and up, +3% below 16 px (playbook section 5)
+        let kern = size >= 32 ? -0.015 * size : (size < 16 ? 0.03 * size : 0)
+        return CTLineCreateWithAttributedString(NSAttributedString(string: name, attributes: [
+            .font: font(size), .foregroundColor: NSColor(cgColor: rgb(ink))!, .kern: kern]))
+    }
+    func width(_ size: CGFloat) -> CGFloat { CTLineGetBoundsWithOptions(line(size, 0), .useGlyphPathBounds).width }
+    func capHeight(_ size: CGFloat) -> CGFloat { CTFontGetCapHeight(font(size)) }
+    /// Draws with the left edge of the ink at x and the baseline at y. Returns the ink width.
+    @discardableResult func draw(_ c: CGContext, x: CGFloat, baseline: CGFloat, size: CGFloat, ink: UInt32) -> CGFloat {
+        let l = line(size, ink), b = CTLineGetBoundsWithOptions(l, .useGlyphPathBounds)
+        c.textPosition = CGPoint(x: x - b.minX, y: baseline)
+        CTLineDraw(l, c)
+        return b.width
+    }
+}
+
+func label(_ c: CGContext, _ s: String, x: CGFloat, y: CGFloat, size: CGFloat, ink: UInt32, weight: NSFont.Weight = .regular, alpha: CGFloat = 1) {
+    let t = NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: NSColor(cgColor: rgb(ink, alpha))!])
+    c.textPosition = CGPoint(x: x, y: y); CTLineDraw(CTLineCreateWithAttributedString(t), c)
+}
+
+/// Synthetic "photos" for mock screens and cards: seeded colour fields and drawn scenes. Never a real photograph.
+func syntheticPhoto(_ k: Int, _ w: Int, _ h: Int) -> CGImage {
+    let scenes = ["emberhills", "duskhills"]
+    let fields: [[UInt32]] = [[0xFFD9A6, 0xF2805A, 0xA83E12], [0x422B83, 0x6A53BD, 0xF2A548], [0xFEDEBD, 0xFFB764, 0xCC4A1E],
+                              [0x1E133F, 0x422B83, 0xB0A6ED], [0xF2A548, 0xCC4A1E, 0x4E1C0B], [0xE7E5FB, 0xB0A6ED, 0x6A53BD]]
+    if k % 3 == 1 { let s = scenePhoto(scenes[(k / 3) % scenes.count], 512, 512); return resized(s.cropping(to: CGRect(x: 0, y: 0, width: 512, height: min(512, 512 * h / w)))!, w, h) }
+    let c = makeCtx(w, h), W = CGFloat(w), H = CGFloat(h), f = fields[k % fields.count]
+    var rng = LCG(UInt64(k) + 41)
+    linear(c, [(0, f[0], 1), (0.55, f[1], 1), (1, f[2], 1)], from: CGPoint(x: W * CGFloat(rng.next()) * 0.4, y: H), to: CGPoint(x: W * (0.6 + 0.4 * CGFloat(rng.next())), y: 0))
+    c.setBlendMode(.screen)
+    radial(c, [(0, 0xFFF1D6, 0.55), (1, 0xFFF1D6, 0)], at: CGPoint(x: W * (0.2 + 0.3 * CGFloat(rng.next())), y: H * (0.6 + 0.3 * CGFloat(rng.next()))), radius: max(W, H) * 0.6)
+    c.setBlendMode(.normal)
+    radial(c, [(0, f[2], 0.55), (1, f[2], 0)], at: CGPoint(x: W * (0.6 + 0.3 * CGFloat(rng.next())), y: H * 0.2 * CGFloat(rng.next())), radius: max(W, H) * 0.55)
+    return grain(c.makeImage()!, amount: 2.2, seed: UInt64(k) + 5)
+}
+
+final class Kit {
+    let fg: CGImage, mono: CGImage, word: Wordmark, out: String
+    init(layers: String, out: String, name: String, font: String) {
+        fg = loadPNG("\(layers)/persimmon-fg@3x.png"); mono = loadPNG("\(layers)/persimmon-mono.png")
+        word = Wordmark(name: name, fontName: font); self.out = out
+    }
+
+    /// The mark (fruit and its shadow) with its canvas centre at `centre`; `size` is the height of the 72 dp window.
+    func mark(_ c: CGContext, centre: CGPoint, size: CGFloat) {
+        let full = size * 1.5
+        c.draw(fg, in: CGRect(x: centre.x - full / 2, y: centre.y - full / 2, width: full, height: full))
+    }
+    func monoMark(_ c: CGContext, centre: CGPoint, size: CGFloat, ink: UInt32) {
+        let full = size * 1.5, r = CGRect(x: centre.x - full / 2, y: centre.y - full / 2, width: full, height: full)
+        c.saveGState(); c.clip(to: r, mask: mono); c.setFillColor(rgb(ink)); c.fill(r); c.restoreGState()
+    }
+    func dusk(_ c: CGContext, _ r: CGRect, glowAt: CGPoint = CGPoint(x: 0.3, y: 0.7)) {
+        c.saveGState(); c.clip(to: r)
+        linear(c, [(0, 0x4C3A9E, 1), (1, 0x2F1F60, 1)], from: CGPoint(x: r.minX + r.width * 0.2, y: r.maxY), to: CGPoint(x: r.minX + r.width * 0.8, y: r.minY))
+        c.setBlendMode(.screen)
+        radial(c, [(0, 0x8068DA, 0.30), (1, 0x8068DA, 0)], at: CGPoint(x: r.minX + r.width * glowAt.x, y: r.minY + r.height * glowAt.y), radius: max(r.width, r.height) * 0.55)
+        c.setBlendMode(.normal)
+        c.restoreGState()
+    }
+    func save(_ c: CGContext, _ file: String, grainy: Bool = false, rgbOnly: Bool = false) {
+        var img = c.makeImage()!
+        if grainy { img = grain(img) }
+        if rgbOnly { img = opaqueRGB(img) }
+        savePNG(img, "\(out)/\(file)")
+    }
+
+    // lockups: transparent PNGs. "light" = for light pages (dark ink), "dark" = for dark pages (light ink).
+    func lockups() {
+        for (suffix, ink) in [("light", Ink.light), ("dark", Ink.dark)] {
+            for oneColour in [false, true] {
+                let tag = oneColour ? "-mono" : ""
+                // horizontal: mark left, wordmark right, baseline on the mark's optical centre
+                let H: CGFloat = 256, size = H * 0.50, cap = word.capHeight(size), pad = cap     // clear space = one cap height
+                let mw = H * 0.78
+                let W = pad + mw + H * 0.10 + word.width(size) + pad
+                var c = makeCtx(Int(W.rounded(.up)), Int(H + 2 * pad))
+                let my = pad + H / 2
+                if oneColour { monoMark(c, centre: CGPoint(x: pad + mw / 2, y: my), size: H * 1.08, ink: ink) } else { mark(c, centre: CGPoint(x: pad + mw / 2, y: my), size: H * 1.08) }
+                word.draw(c, x: pad + mw + H * 0.10, baseline: my - cap / 2 - H * 0.02, size: size, ink: ink)
+                save(c, "lockup-horizontal\(tag)-\(suffix).png")
+                // stacked: mark above, wordmark centred under it
+                let s2 = H * 0.36, cap2 = word.capHeight(s2), pad2 = cap2, ww = word.width(s2)
+                let W2 = max(H * 0.9, ww) + 2 * pad2, H2 = pad2 + H * 0.92 + cap2 * 0.9 + cap2 + pad2
+                c = makeCtx(Int(W2.rounded(.up)), Int(H2.rounded(.up)))
+                let top = CGPoint(x: W2 / 2, y: H2 - pad2 - H * 0.46)
+                if oneColour { monoMark(c, centre: top, size: H * 1.08, ink: ink) } else { mark(c, centre: top, size: H * 1.08) }
+                word.draw(c, x: (W2 - ww) / 2, baseline: pad2, size: s2, ink: ink)
+                save(c, "lockup-stacked\(tag)-\(suffix).png")
+            }
+            let c = makeCtx(900, 260)
+            word.draw(c, x: 40, baseline: 80, size: 150, ink: ink)
+            save(c, "wordmark-\(suffix).png")
+            let m = makeCtx(512, 512)
+            monoMark(m, centre: CGPoint(x: 256, y: 256), size: 540, ink: ink)
+            save(m, "mark-mono-\(suffix).png")
+        }
+        for s in [512, 256, 64, 32, 16] {
+            let big = makeCtx(1024, 1024)
+            mark(big, centre: CGPoint(x: 512, y: 512), size: 1100)
+            savePNG(resized(big.makeImage()!, s, s), "\(out)/mark-\(s).png")
+        }
+    }
+
+    /// A floating mock screen: rounded corners (5% of the width), no device frame, synthetic photos only.
+    func screen(_ w: Int, _ h: Int, viewer: Bool) -> CGImage {
+        let c = makeCtx(w, h), W = CGFloat(w), H = CGFloat(h), u = W / 360
+        c.addPath(roundedRect(CGRect(x: 0, y: 0, width: W, height: H), W * 0.05)); c.clip()
+        if viewer {
+            c.setFillColor(rgb(Ink.pageDark)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            let ph = W * 1.25
+            c.draw(resized(scenePhoto("emberhills", 720, 720).cropping(to: CGRect(x: 72, y: 0, width: 576, height: 720))!, Int(W), Int(ph)), in: CGRect(x: 0, y: (H - ph) / 2 + 10 * u, width: W, height: ph))
+            for i in 0..<4 {
+                c.setFillColor(rgb(i == 1 ? 0xFFB599 : 0xE7E2DF, i == 1 ? 1 : 0.75))
+                c.fillEllipse(in: CGRect(x: W * (0.2 + 0.2 * CGFloat(i)) - 9 * u, y: 34 * u, width: 18 * u, height: 18 * u))
+            }
+            c.setFillColor(rgb(0xE7E2DF, 0.8)); c.addPath(roundedRect(CGRect(x: 20 * u, y: H - 46 * u, width: 90 * u, height: 10 * u), 5 * u)); c.fillPath()
+        } else {
+            c.setFillColor(rgb(Ink.page)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            word.draw(c, x: 18 * u, baseline: H - 52 * u, size: 26 * u, ink: Ink.light)
+            c.setFillColor(rgb(0xA83E12)); c.addPath(roundedRect(CGRect(x: 18 * u, y: H - 84 * u, width: 58 * u, height: 8 * u), 4 * u)); c.fillPath()
+            let gap = 3 * u, side = (W - 4 * gap) / 3
+            var k = 0, y = H - 100 * u - side
+            while y > -side {
+                for i in 0..<3 {
+                    let r = CGRect(x: gap + CGFloat(i) * (side + gap), y: y, width: side, height: side)
+                    c.saveGState(); c.addPath(roundedRect(r, 5 * u)); c.clip()
+                    c.draw(syntheticPhoto(k * 7 + 3, Int(side), Int(side)), in: r); c.restoreGState()
+                    k += 1
+                }
+                y -= side + gap
+            }
+        }
+        return c.makeImage()!
+    }
+    func floatScreen(_ c: CGContext, _ img: CGImage, _ r: CGRect, angle: CGFloat) {
+        c.saveGState()
+        c.translateBy(x: r.midX, y: r.midY); c.rotate(by: angle * .pi / 180)
+        let q = CGRect(x: -r.width / 2, y: -r.height / 2, width: r.width, height: r.height)
+        c.setShadow(offset: CGSize(width: r.width * 0.05, height: -r.width * 0.08), blur: r.width * 0.14, color: rgb(0x0E0821, 0.55))
+        c.draw(img, in: q)
+        c.restoreGState()
+    }
+
+    func applications(tagline: String) {
+        // Play feature graphic, 1024 x 500, 24-bit, no alpha. Key elements inside the central 820 x 380.
+        var c = makeCtx(1024, 500)
+        dusk(c, CGRect(x: 0, y: 0, width: 1024, height: 500))
+        mark(c, centre: CGPoint(x: 205, y: 300), size: 250)
+        word.draw(c, x: 112, baseline: 152, size: 68, ink: Ink.page)
+        label(c, tagline, x: 114, y: 104, size: 25, ink: 0xE7E5FB, weight: .medium)
+        let grid = screen(360, 720, viewer: false), view = screen(360, 720, viewer: true)
+        floatScreen(c, view, CGRect(x: 760, y: 70, width: 168, height: 336), angle: 5)
+        floatScreen(c, grid, CGRect(x: 610, y: 96, width: 178, height: 356), angle: -4)
+        save(c, "feature-graphic.png", grainy: true, rgbOnly: true)
+
+        // README header, 1280 x 320
+        c = makeCtx(1280, 320)
+        dusk(c, CGRect(x: 0, y: 0, width: 1280, height: 320))
+        mark(c, centre: CGPoint(x: 150, y: 168), size: 240)
+        word.draw(c, x: 270, baseline: 150, size: 92, ink: Ink.page)
+        label(c, tagline, x: 274, y: 98, size: 27, ink: 0xE7E5FB, weight: .medium)
+        for i in 0..<3 {
+            let side: CGFloat = 176, r = CGRect(x: 740 + CGFloat(i) * 172, y: 70 + CGFloat(i % 2) * 14, width: side, height: side)
+            c.saveGState()
+            c.translateBy(x: r.midX, y: r.midY); c.rotate(by: [(-5.0), 3.0, -2.0][i] * .pi / 180)
+            let q = CGRect(x: -side / 2, y: -side / 2, width: side, height: side)
+            c.setShadow(offset: CGSize(width: 8, height: -12), blur: 22, color: rgb(0x0E0821, 0.5))
+            c.beginTransparencyLayer(auxiliaryInfo: nil)
+            c.addPath(roundedRect(q, 20)); c.clip()
+            c.draw(syntheticPhoto([2, 4, 0][i], 352, 352), in: q)
+            c.endTransparencyLayer(); c.restoreGState()
+        }
+        save(c, "readme-header.png", grainy: true, rgbOnly: true)
+
+        // share images: 1200 x 630 (site), 1280 x 640 (repository preview)
+        for (w, h, file) in [(1200, 630, "og-image.png"), (1280, 640, "repo-preview.png")] {
+            c = makeCtx(w, h); let W = CGFloat(w), H = CGFloat(h)
+            dusk(c, CGRect(x: 0, y: 0, width: W, height: H))
+            mark(c, centre: CGPoint(x: W * 0.29, y: H * 0.52), size: H * 0.78)
+            word.draw(c, x: W * 0.52, baseline: H * 0.50, size: H * 0.19, ink: Ink.page)
+            label(c, tagline, x: W * 0.523, y: H * 0.385, size: H * 0.054, ink: 0xE7E5FB, weight: .medium)
+            save(c, file, grainy: true, rgbOnly: true)
+        }
+
+        // site hero, 1600 x 900: one signature thing, the mark
+        c = makeCtx(1600, 900)
+        dusk(c, CGRect(x: 0, y: 0, width: 1600, height: 900), glowAt: CGPoint(x: 0.62, y: 0.62))
+        mark(c, centre: CGPoint(x: 1090, y: 450), size: 760)
+        word.draw(c, x: 130, baseline: 470, size: 150, ink: Ink.page)
+        label(c, tagline, x: 136, y: 388, size: 42, ink: 0xE7E5FB, weight: .medium)
+        save(c, "site-hero.png", grainy: true, rgbOnly: true)
+
+        // social, 1:1: the mark on its ground with the key light visible
+        c = makeCtx(1024, 1024)
+        dusk(c, CGRect(x: 0, y: 0, width: 1024, height: 1024))
+        mark(c, centre: CGPoint(x: 512, y: 512), size: 1024)
+        save(c, "social-1x1.png", grainy: true, rgbOnly: true)
+    }
+
+    /// Onboarding art: the four cards of the welcome illustration as raster assets, plus a preview of the layout.
+    func onboarding() {
+        let specs: [(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [(26, 34, 150, 190, -7), (186, 14, 140, 140, 6), (150, 150, 170, 150, -2), (40, 216, 104, 104, 5)]
+        var cards = [CGImage]()
+        for (i, s) in specs.enumerated() {
+            let w = Int(s.2 * 3), h = Int(s.3 * 3)
+            let c = makeCtx(w, h), W = CGFloat(w), H = CGFloat(h)
+            if i == 0 {       // the mark on its ground
+                dusk(c, CGRect(x: 0, y: 0, width: W, height: H))
+                mark(c, centre: CGPoint(x: W / 2, y: H * 0.50), size: W * 1.12)
+                cards.append(grain(c.makeImage()!))
+            } else {
+                c.draw(syntheticPhoto([0, 2, 1, 5][i], w, h), in: CGRect(x: 0, y: 0, width: W, height: H))
+                cards.append(c.makeImage()!)
+            }
+            savePNG(cards[i], "\(out)/onboarding/card-\(i + 1).png")
+        }
+        for (suffix, page) in [("light", Ink.page), ("dark", Ink.pageDark)] {
+            let k: CGFloat = 3, c = makeCtx(Int(360 * k), Int(330 * k))
+            c.setFillColor(rgb(page)); c.fill(CGRect(x: 0, y: 0, width: 360 * k, height: 330 * k))
+            for i in [1, 3, 2, 0] {
+                let s = specs[i], r = CGRect(x: s.0 * k, y: (330 - s.1 - s.3) * k, width: s.2 * k, height: s.3 * k)
+                c.saveGState()
+                c.translateBy(x: r.midX, y: r.midY); c.rotate(by: -s.4 * .pi / 180)
+                let q = CGRect(x: -r.width / 2, y: -r.height / 2, width: r.width, height: r.height)
+                c.setShadow(offset: CGSize(width: 6 * k, height: -9 * k), blur: 16 * k, color: rgb(suffix == "light" ? 0x4E1C0B : 0x000000, suffix == "light" ? 0.28 : 0.6))
+                c.beginTransparencyLayer(auxiliaryInfo: nil)
+                c.addPath(roundedRect(q, 22 * k)); c.clip(); c.draw(cards[i], in: q)
+                c.endTransparencyLayer(); c.restoreGState()
+            }
+            save(c, "onboarding/welcome-preview-\(suffix).png")
+        }
     }
 }
 
@@ -739,7 +1601,8 @@ func wallpaper(_ c: CGContext, _ kind: Int, _ r: CGRect) {
 func sheet(_ dir: String, _ concept: String) {
     let t = loadPNG("\(dir)/\(concept)-tile.png")
     let cell: CGFloat = 230, cols = CGFloat(maskNames.count)
-    let W = Int(cell * cols + 20), H = Int(cell * 3 + 150 + 20)
+    let hasMono = FileManager.default.fileExists(atPath: "\(dir)/\(concept)-mono.png")
+    let W = Int(cell * cols + 20), H = Int(cell * 3 + 150 + 20 + (hasMono ? 150 : 0))
     let c = makeCtx(W, H)
     c.setFillColor(rgb(0x30323A)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
     for row in 0..<3 {
@@ -750,7 +1613,7 @@ func sheet(_ dir: String, _ concept: String) {
         }
     }
     // small sizes on light, dark and colourful
-    let y0: CGFloat = 10
+    let y0: CGFloat = hasMono ? 160 : 10
     for k in 0..<3 {
         let band = CGRect(x: 10 + CGFloat(k) * cell * cols / 3, y: y0, width: cell * cols / 3, height: 140)
         wallpaper(c, k, band)
@@ -758,6 +1621,23 @@ func sheet(_ dir: String, _ concept: String) {
         for s in [96, 72, 48, 36, 24] as [CGFloat] {
             drawMasked(c, resized(t, Int(s * 2), Int(s * 2)), k == 1 ? "circle" : "squircle", CGRect(x: x, y: band.midY - s / 2, width: s, height: s))
             x += s + 26
+        }
+    }
+    if hasMono {      // themed icon: the monochrome layer in three system tint pairs (background, mark), at 96, 48 and 24 px
+        let m = loadPNG("\(dir)/\(concept)-mono.png")
+        let pairs: [(UInt32, UInt32)] = [(0xE8DEF8, 0x381E72), (0x3A3A3C, 0xF2F2F7), (0xFFDBCE, 0x380D00)]
+        for (k, pair) in pairs.enumerated() {
+            let band = CGRect(x: 10 + CGFloat(k) * cell * cols / 3, y: 10, width: cell * cols / 3, height: 140)
+            wallpaper(c, k, band)
+            var x = band.minX + 24
+            for (s, mask) in [(96, "squircle"), (96, "circle"), (48, "circle"), (24, "circle")] as [(CGFloat, String)] {
+                let t = makeCtx(432, 432), full = CGRect(x: 0, y: 0, width: 432, height: 432)
+                t.setFillColor(rgb(pair.0)); t.fill(full)
+                t.clip(to: full, mask: m); t.setFillColor(rgb(pair.1)); t.fill(full)
+                let whole = t.makeImage()!.cropping(to: CGRect(x: 72, y: 72, width: 288, height: 288))!
+                drawMasked(c, whole, mask, CGRect(x: x, y: band.midY - s / 2, width: s, height: s))
+                x += s + 26
+            }
         }
     }
     savePNG(c.makeImage()!, "\(dir)/\(concept)-masks.png")
@@ -774,21 +1654,43 @@ if args[1] == "sheet" {
     for concept in args.dropFirst(3) { sheet(args[2], concept) }
     exit(0)
 }
+if args[1] == "kit" {
+    guard args.count >= 4 else { print("usage: render.swift kit <layersDir> <outDir> [name] [fontPostScriptName]"); exit(2) }
+    try? FileManager.default.createDirectory(atPath: args[3] + "/onboarding", withIntermediateDirectories: true)
+    let kit = Kit(layers: args[2], out: args[3], name: args.count > 4 ? args[4] : "Photos", font: args.count > 5 ? args[5] : "AvenirNext-DemiBold")
+    kit.lockups(); kit.applications(tagline: "Your photos stay here."); kit.onboarding()
+    exit(0)
+}
+if args[1] == "mono" {
+    for concept in args.dropFirst(3) { mono(args[2], concept) }
+    exit(0)
+}
 if args[1] == "brand" {
     for concept in args.dropFirst(3) { brand(args[2], concept) }
     exit(0)
 }
-let concept = args[1], outDir = args[2]
+// round 3 concepts take an optional ground: persimmon:dusk | persimmon:ember | persimmon:light
+let spec = args[1].split(separator: ":").map(String.init)
+let concept = spec[0], outDir = args[2]
+let defaultGround = ["persimmon": "dusk", "paper": "dusk", "stamp": "ember", "lift": "dusk", "moth": "dusk"]
+let ground = spec.count > 1 ? spec[1] : (defaultGround[concept] ?? "")
 let object: CGImage
 switch concept {
 case "stack": object = renderStack()
 case "orb": object = renderOrb()
 case "kaki": object = renderKaki()
 case "curl": object = renderCurl()
+case "persimmon": object = renderPersimmon()
+case "paper": object = renderPaper()
+case "stamp": object = renderStamp()
+case "lift": object = renderLift()
+case "moth": object = renderMoth()
 default: print("unknown concept \(concept)"); exit(2)
 }
-let bg = background(concept, 432)
-let fg = foreground(concept, object)
+let bg = background(ground.isEmpty ? concept : ground, 432)
+let fgBig = foreground(concept, object, ground: ground)
+let fg = resized(fgBig, 432, 432)
+savePNG(fgBig, "\(outDir)/\(concept)-fg@3x.png")
 savePNG(bg, "\(outDir)/\(concept)-bg.png")
 savePNG(fg, "\(outDir)/\(concept)-fg.png")
 let big = tile(bg, fg, 1024)
