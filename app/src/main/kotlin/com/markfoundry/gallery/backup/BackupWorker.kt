@@ -50,9 +50,18 @@ import kotlinx.coroutines.withContext
  */
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        BackupRunning.global.enter()
+        try {
+            runBackup()
+        } finally {
+            BackupRunning.global.exit()
+        }
+    }
+
+    private suspend fun runBackup(): Result {
         val app = applicationContext
         val config = BackupStores.config(app).flow.value
-        val tree = config.treeUri ?: return@withContext Result.success()
+        val tree = config.treeUri ?: return Result.success()
         val targetId = BackupTargetIds.saf(tree)
         fun ended(result: BackupResult, freeAtEnd: Long? = null) = BackupOutcomes.finished(app, targetId, result, freeAtEnd)
         fun nothing(end: BackupEnd) = ended(BackupResult(end, 0, 0, 0, 0, 0))
@@ -60,35 +69,35 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         if (!SafGrants.canWrite(app, tree)) {
             Log.w(TAG, "doWork: the grant for the destination is gone")
             nothing(BackupEnd.NoAccess)
-            return@withContext Result.success()
+            return Result.success()
         }
         if (MediaAccess.current(app) == Access.NONE) {
             Log.w(TAG, "doWork: no permission to read photos, not trying again")
             nothing(BackupEnd.NoLibraryAccess)
-            return@withContext Result.success()
+            return Result.success()
         }
         val items = (MediaSource.read(app) as? MediaRead.Items)?.items
         if (items == null) {
             if (runAttemptCount < MAX_LIBRARY_TRIES) {
                 Log.w(TAG, "doWork: the library could not be read, retrying later, attempt=$runAttemptCount")
-                return@withContext Result.retry()
+                return Result.retry()
             }
             Log.w(TAG, "doWork: the library could not be read after $runAttemptCount attempts, giving up")
             nothing(BackupEnd.NoLibraryAccess)
-            return@withContext Result.success()
+            return Result.success()
         }
         val vaultDir = VaultImportHold.dir(app)
         val sources = BackupPreflight.sources(config, items, vaultDir) ?: run {
             Log.i(TAG, "doWork: an import into the Vault is not finished, nothing is copied")
             nothing(BackupEnd.VaultImportOpen)
-            return@withContext Result.success()
+            return Result.success()
         }
         val target = try {
             SafBackupTarget(app, Uri.parse(tree))
         } catch (e: RuntimeException) {
             Log.w(TAG, "doWork: the destination is not a folder tree, ${e.javaClass.simpleName}")
             nothing(BackupEnd.NoAccess)
-            return@withContext Result.success()
+            return Result.success()
         }
 
         val notifier = BackupNotifier(app, id)
@@ -118,7 +127,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             else -> null
         }
         val changed = BackupStores.config(app).flow.value.treeUri != tree
-        if (result.end == BackupEnd.Stopped) {
+        return if (result.end == BackupEnd.Stopped) {
             // A cancelled job has the state CANCELLED already; one the system stopped is still running, and WorkManager runs it again.
             val byUser = changed || cancelledByUser()
             BackupEndings.toShow(result, byUser)?.let { ended(it) }
@@ -241,11 +250,13 @@ object BackupOutcomes {
     /** The page showed it, or a new run starts: it is not shown again, here or after a restart. */
     fun consumed(context: Context) {
         val finish = state.value ?: return
-        state.value = null
+        // A run that ended just now has put its own ending here: that one has not been shown, and stays.
+        if (!state.compareAndSet(finish, null)) return
         val app = context.applicationContext
         scope.launch {
             try {
-                BackupStores.ledger(app).setFinish(finish.target, finish.copy(seen = true))
+                // Written only for the ending that was shown: the write must not turn a newer one into a shown one.
+                BackupStores.ledger(app).markFinishShown(finish.target, finish.atMs)
             } catch (e: LedgerFull) {
                 Log.w("PhotoBackup", "consumed: the phone has no room to save that it was shown")
             }
@@ -286,13 +297,18 @@ object BackupScheduler {
     }
 
     /**
-     * Stops the run and returns once WorkManager has recorded it, for a change that must not happen under a run (a new
+     * Stops the run and returns once it has left its work, for a change that must not happen under a run (a new
      * destination, forgetting this one). Blocking: off the main thread. The run itself ends at its next chunk, and it
      * also stops by itself when the destination in the settings is not the one it started with.
      */
     fun stopAndWait(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(UNIQUE).result.get()
+        // WorkManager calls the job cancelled at once; the run is out of its last chunk only when it has left.
+        if (!BackupRunning.global.awaitIdle(STOP_WAIT_MS)) Log.w("PhotoBackup", "stopAndWait: the run is still going after ${STOP_WAIT_MS / 1000} s")
     }
+
+    /** A chunk of a slow card can take a few seconds; a run that has not left after this is not waited for any more. */
+    private const val STOP_WAIT_MS = 30_000L
 
     fun state(context: Context): Flow<BackupWorkState> = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(UNIQUE).map { infos ->
         val running = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }

@@ -199,6 +199,10 @@ class MemoryLedger : BackupLedger {
         finishes[target] = finish
     }
 
+    override fun markFinishShown(target: String, atMs: Long) {
+        finishes[target]?.shownIfWrittenAt(atMs)?.let { finishes[target] = it }
+    }
+
     override fun skipped(target: String): Map<String, BackupSkip> = skips[target].orEmpty().toMap()
 
     override fun skip(target: String, skip: BackupSkip) {

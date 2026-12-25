@@ -129,6 +129,11 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
     }
 
     @Synchronized
+    override fun markFinishShown(target: String, atMs: Long): Unit = guarded {
+        lastFinish(target)?.shownIfWrittenAt(atMs)?.let { setFinish(target, it) }
+    }
+
+    @Synchronized
     override fun setFinish(target: String, finish: BackupFinish): Unit = guarded {
         val values = ContentValues().apply {
             put("target", target)

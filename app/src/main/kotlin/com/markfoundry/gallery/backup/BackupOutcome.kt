@@ -15,6 +15,9 @@ data class BackupFinish(
     val target: String = "",
 )
 
+/** This ending, marked shown, when it is the one written at [atMs]; null when a later ending has taken its place (or it is shown already). */
+fun BackupFinish.shownIfWrittenAt(atMs: Long): BackupFinish? = if (this.atMs == atMs && !seen) copy(seen = true) else null
+
 object BackupFinishCodec {
     fun encode(f: BackupFinish): String {
         val r = f.result

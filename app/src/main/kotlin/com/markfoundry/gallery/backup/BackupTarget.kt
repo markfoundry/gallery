@@ -105,6 +105,12 @@ interface BackupLedger {
 
     fun setFinish(target: String, finish: BackupFinish)
 
+    /**
+     * Marks the ending written at [atMs] as shown, in one step with reading it: another run may have ended meanwhile, and
+     * its ending is not shown yet, so it is left as it is ([shownIfWrittenAt]).
+     */
+    fun markFinishShown(target: String, atMs: Long)
+
     /** Whether the phone has room to write to the ledger at all; a run does not start without it. */
     fun hasRoom(): Boolean = true
 

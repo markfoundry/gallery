@@ -19,6 +19,28 @@ class BackupOutcomeTest {
     }
 
     @Test
+    fun aLateWriteThatTheEndingWasShownNeverTurnsALaterEndingIntoAShownOne() {
+        val ledger = MemoryLedger()
+        val first = BackupFinish(BackupResult(BackupEnd.DriveFull, 2, 0, 0, 10, 5), atMs = 100, target = "t")
+        val second = BackupFinish(BackupResult(BackupEnd.Complete, 9, 0, 0, 90, 0), atMs = 200, target = "t")
+        ledger.setFinish("t", first)
+        // The page showed the first ending; before the write that says so, the next run ended and wrote its own.
+        ledger.setFinish("t", second)
+        ledger.markFinishShown("t", 100)
+        assertEquals(second, ledger.lastFinish("t"))
+        ledger.markFinishShown("t", 200)
+        assertEquals(second.copy(seen = true), ledger.lastFinish("t"))
+    }
+
+    @Test
+    fun anEndingIsShownOnlyOnceAndOnlyAtItsOwnTime() {
+        val f = BackupFinish(BackupResult(BackupEnd.Complete, 1, 0, 0, 1, 0), atMs = 100)
+        assertEquals(f.copy(seen = true), f.shownIfWrittenAt(100))
+        assertNull(f.shownIfWrittenAt(101))
+        assertNull(f.copy(seen = true).shownIfWrittenAt(100))
+    }
+
+    @Test
     fun aFinishWithNoRoomFigureReadsBackWithoutOne() {
         val f = BackupFinish(BackupResult(BackupEnd.Complete, 1, 0, 0, 10, 0), 5)
         assertNull(BackupFinishCodec.decode(BackupFinishCodec.encode(f))!!.freeAtEnd)
