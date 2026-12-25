@@ -2,6 +2,7 @@ package com.markfoundry.gallery.data
 
 import android.content.Context
 import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
@@ -238,24 +239,10 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
 
         override fun onCreate(db: SQLiteDatabase) = TagsSql.statementsFor(0, TagsSql.VERSION).forEach(db::execSQL)
 
-        // The steps run in the helper's transaction with foreign keys on (TagsSql.STEPS). Then, for a file older than
-        // TagsSql.NAMES_COLLAPSE_VERSION, tags whose names are the same by the app's rule are merged: one that cannot be
-        // merged is logged and left as it is, never a reason to fail the whole upgrade (a failed upgrade is a store that is
-        // unreadable for good).
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            TagsSql.statementsFor(oldVersion, newVersion).forEach(db::execSQL)
-            if (oldVersion >= TagsSql.NAMES_COLLAPSE_VERSION || newVersion < TagsSql.NAMES_COLLAPSE_VERSION) return
-            val names = db.rawQuery(TagsSql.LOAD[0], null).use { c ->
-                buildList { while (c.moveToNext()) add(TagsSql.TagNameRow(c.getLong(0), c.getString(1), c.getInt(2))) }
-            }
-            for (s in TagsSql.collapseNames(names)) {
-                try {
-                    db.execSQL(s.sql, s.args.toTypedArray())
-                } catch (e: SQLiteException) {
-                    Log.w(TAG, "onUpgrade: a tag name could not be merged; it is left as it is", e)
-                }
-            }
-        }
+        // The steps and the name merge run in the helper's transaction with foreign keys on, chosen from the columns the file
+        // really has (TagsUpgrade). Anything that fails except one refused rename propagates: the transaction rolls back, the
+        // file stays as it was and the next start tries again.
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = TagsUpgrade.run(AndroidUpgradeDb(db), oldVersion, newVersion)
 
         // A file from a newer app is not opened: letting the helper lower its version would make a later upgrade run steps
         // that already ran (and fail), and this app does not know what the newer one stored. The open fails, load() says
@@ -334,5 +321,25 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
     private companion object {
         const val TAG = "TagStore"
         const val NAME = "tags.db"
+    }
+}
+
+/** [UpgradeDb] on the helper's open database: a constraint failure becomes a [ConstraintViolation], nothing else is caught. */
+private class AndroidUpgradeDb(private val db: SQLiteDatabase) : UpgradeDb {
+    override fun columns(table: String): Set<String> = db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+        val name = c.getColumnIndexOrThrow("name")
+        buildSet { while (c.moveToNext()) add(c.getString(name)) }
+    }
+
+    override fun tagNames(): List<TagsSql.TagNameRow> = db.rawQuery(TagsSql.LOAD[0], null).use { c ->
+        buildList { while (c.moveToNext()) add(TagsSql.TagNameRow(c.getLong(0), c.getString(1), c.getInt(2))) }
+    }
+
+    override fun exec(stmt: Stmt) {
+        try {
+            if (stmt.args.isEmpty()) db.execSQL(stmt.sql) else db.execSQL(stmt.sql, stmt.args.toTypedArray())
+        } catch (e: SQLiteConstraintException) {
+            throw ConstraintViolation(e.message, e)
+        }
     }
 }
