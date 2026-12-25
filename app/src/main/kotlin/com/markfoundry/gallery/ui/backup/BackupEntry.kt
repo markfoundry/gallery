@@ -127,7 +127,10 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
     val config by configState.flow.collectAsStateWithLifecycle()
     val drives by DriveStores.grants(context).flow.collectAsStateWithLifecycle()
     val items by vm.items.collectAsStateWithLifecycle()
-    val albums by vm.albums.collectAsStateWithLifecycle()
+    val allAlbums by vm.albums.collectAsStateWithLifecycle()
+    // A backup folder on this phone shows up as albums of its own; they are copies, never a choice to back up.
+    val ownFolder = config.folderOnThisPhone
+    val albums = remember(allAlbums, ownFolder) { if (ownFolder == null) allAlbums else allAlbums.filterNot { BackupSelection.isInside(it.key, ownFolder) } }
     val work by remember(context) { BackupScheduler.state(context) }.collectAsStateWithLifecycle(BackupWorkState())
     val finish by BackupOutcomes.last.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
