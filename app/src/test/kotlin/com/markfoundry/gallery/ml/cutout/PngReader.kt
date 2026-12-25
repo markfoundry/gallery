@@ -5,8 +5,10 @@ import java.util.zip.CRC32
 import java.util.zip.Inflater
 
 /**
- * A tiny PNG reader for the tests (the unit-test JVM has no javax.imageio): checks the signature and every chunk's CRC,
+ * A tiny PNG reader for the tests: checks the signature and every chunk's CRC,
  * inflates the pixel data and undoes the filters, for the 8-bit RGBA files [PngWriter] makes. Anything else is refused.
+ * (It is not the only check: PngWriterTest also reads a file with the JDK's own ImageIO, called by name because the
+ * unit tests compile against the Android jar, which has no javax.imageio, while the JVM that runs them does.)
  */
 class DecodedPng(val width: Int, val height: Int, val colourType: Int, val bitDepth: Int, val chunks: List<String>, val pixels: IntArray) {
     val hasAlpha: Boolean get() = colourType == 6

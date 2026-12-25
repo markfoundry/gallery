@@ -29,9 +29,20 @@ All pure Kotlin except the four Android classes noted below, unit tested on the 
 4. **Matte** (`Matte`): min-max normalise to 0..1; the 320 x 320 matte is kept. Any size of alpha is one bilinear resize away (half-pixel centres, edges clamped), so the full-size alpha only exists while a file is written.
 5. **Verdict** (`CutoutVerdict`): "no subject" when the model's strongest answer is below 0.1 or the subject covers under 0.5% of the picture.
 6. **Preview** (`CutoutRender`): alpha at the preview size, soften edge, optional sticker border; drawn into a bitmap off the main thread. A slider drag redraws after a 40 ms pause and a newer value replaces an older one.
-7. **Files** (`CutoutExport`, `CutoutRender`, `PngWriter`): the photo is decoded again at the size the file needs (at most 12 MP, `CutoutSizing.MAX_OUTPUT_PIXELS`; a sticker at most 2048 px along the long side before its border), the alpha is built at that size, and the PNG is streamed row by row (8-bit RGBA, straight alpha, Up filter, sRGB chunk). The colours under fully transparent pixels are kept, so softening later has colour to work with. Android's PNG encoder is not used: it needs a premultiplied bitmap of the whole picture, and the JVM tests cannot run it.
+7. **Files** (`CutoutExport`, `CutoutRender`, `PngWriter`): the photo is decoded again at the size the file needs (at most 12 MP, `CutoutSizing.MAX_OUTPUT_PIXELS`; a sticker at most 2048 px along the long side before its border), the alpha is built at that size, and the PNG is streamed row by row (8-bit RGBA, straight alpha, Up filter, sRGB chunk). Fully transparent pixels are written as (0, 0, 0, 0), not with the photo's colour (see "What the file holds"). Android's PNG encoder is not used: it needs a premultiplied bitmap of the whole picture, and the JVM tests cannot run it.
 
 Memory is bounded: the preview bitmaps are about 8 MB each; a 12 MP export holds one decoded bitmap (48 MB, native), one alpha (12 MB) and the soften-edge copies (up to 24 MB more).
+
+## What the file holds (privacy)
+
+A PNG keeps a colour for every pixel, also under a transparent one, and a viewer or `magick x.png -alpha off` shows those colours. So the background that was cut away must not be in the file:
+
+- A pixel whose alpha is under `Compositing.MIN_ALPHA` (4 of 255) is written as (0, 0, 0, 0): colour and alpha. The model leaves a faint haze (alpha 1 to 3) over the background, which would otherwise carry the old colours across the whole frame.
+- `Compositing.withMatte` and `Compositing.over` (so the preview, Share, Save, Copy and Sticker, which all go through `CutoutRender.readRow`) return 0 for such a pixel, and `PngWriter` writes (0, 0, 0, 0) for any alpha-0 pixel it is given, so no path can put a colour under alpha 0.
+- A pixel with alpha of 4 or more keeps its colour: that is the subject and its soft edge. Where the model gives the background a weak but not tiny alpha (4 and up), that area keeps its colour too and shows if the alpha channel is dropped. Raising `MIN_ALPHA` hides more, and cuts the soft edge harder.
+- Tests: `CutoutRenderTest` scans every pixel of an exported PNG (all four combinations of soften edge and Sticker, haze in the matte, a photo with transparency of its own): alpha 0 is (0, 0, 0, 0) and no alpha from 1 to 3 exists. `PngWriterTest` reads a file with the JDK's own `ImageIO` as an independent check.
+
+A saved cut-out (Save) is a separate, ordinary file in `Pictures/Cutouts/`: any app with photo access can see it, and it stays there when the original later goes to the Vault. Moving a photo to the Vault removes only the temporary share copies of its cut-outs (`cache/share`), not a saved cut-out.
 
 ## The model
 

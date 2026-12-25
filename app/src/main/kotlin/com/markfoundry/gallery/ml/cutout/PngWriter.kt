@@ -7,8 +7,9 @@ import java.util.zip.DeflaterOutputStream
 
 /**
  * Writes a PNG with 8-bit red, green, blue and alpha, one row at a time, so a 12 MP cut-out never needs a second full
- * copy in memory. Straight (not premultiplied) pixels in, the same out: the transparency and the colours under it are
- * exactly what [row] gave. Marked sRGB. Every row uses the Up filter, which helps photographs and costs nothing on the
+ * copy in memory. Straight (not premultiplied) pixels in, the same out, except that a fully transparent pixel is
+ * written as (0, 0, 0, 0): whatever colour [row] left under it, the file never holds it, so dropping the alpha channel
+ * (`magick x.png -alpha off`) cannot bring a removed background back. Marked sRGB. Every row uses the Up filter, which helps photographs and costs nothing on the
  * empty rows around a subject.
  */
 object PngWriter {
@@ -35,7 +36,7 @@ object PngWriter {
             for (y in 0 until height) {
                 row(y, argb)
                 for (x in 0 until width) {
-                    val p = argb[x]
+                    val p = if (argb[x] ushr 24 == 0) 0 else argb[x]
                     val o = x * 4
                     cur[o] = (p shr 16).toByte()
                     cur[o + 1] = (p shr 8).toByte()

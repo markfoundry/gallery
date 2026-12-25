@@ -75,6 +75,9 @@ class StickerTest {
         assertEquals(red, Sticker.pixel(red, 255))
         assertEquals(0, Sticker.pixel(0, 0) ushr 24)
         assertEquals(white, Sticker.pixel(0, 255))
+        // Privacy: a faint pixel beyond the border (haze the model left behind) is dropped with its colour.
+        assertEquals(0, Sticker.pixel(argb(Compositing.MIN_ALPHA - 1, 12, 34, 56), 0))
+        assertEquals(white, Sticker.pixel(argb(Compositing.MIN_ALPHA - 1, 12, 34, 56), 255))
         // A half-covered red edge pixel over the full outline is pink: opaque, red kept, green and blue half.
         val edge = Sticker.pixel(argb(128, 255, 0, 0), 255)
         assertEquals(255, edge ushr 24)

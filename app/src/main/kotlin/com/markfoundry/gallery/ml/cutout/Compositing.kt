@@ -6,11 +6,17 @@ import kotlin.math.roundToInt
 object Compositing {
     const val WHITE = 0xFFFFFFFF.toInt()
 
-    /** [argb] with its alpha scaled by [matte] (0 to 255). The colour is kept even when the result is transparent. */
+    /** Below this alpha (of 255) a pixel is dropped: the model's faint haze would otherwise carry the old background's colour. */
+    const val MIN_ALPHA = 4
+
+    /**
+     * [argb] with its alpha scaled by [matte] (0 to 255). A result below [MIN_ALPHA] is 0 in all four channels: a PNG
+     * that dropped its alpha channel would otherwise show the background that was cut away.
+     */
     fun withMatte(argb: Int, matte: Int): Int {
         val a = argb ushr 24
         val scaled = if (a == 255) matte else (a * matte + 127) / 255
-        return (scaled shl 24) or (argb and 0x00FFFFFF)
+        return if (scaled < MIN_ALPHA) 0 else (scaled shl 24) or (argb and 0x00FFFFFF)
     }
 
     /** Scales the alpha of the first [count] pixels of [pixels] by the matte bytes from [matteOffset] on. */
@@ -18,13 +24,16 @@ object Compositing {
         for (i in 0 until count) pixels[i] = withMatte(pixels[i], matte[matteOffset + i].toInt() and 0xFF)
     }
 
-    /** [src] over [dst], both straight ARGB. Over an opaque [dst] the result is opaque; over 0 it is [src]. */
+    /**
+     * [src] over [dst], both straight ARGB. Over an opaque [dst] the result is opaque; over nothing it is [src]. A pixel
+     * fainter than [MIN_ALPHA] counts as nothing, and what comes out of nothing is 0, never a colour with no alpha.
+     */
     fun over(src: Int, dst: Int): Int {
         val sa = src ushr 24
         if (sa == 255) return src
-        if (sa == 0) return dst
         val da = dst ushr 24
-        if (da == 0) return src
+        if (sa < MIN_ALPHA) return if (da < MIN_ALPHA) 0 else dst
+        if (da < MIN_ALPHA) return src
         // Out alpha = sa + da (1 - sa); colour = (src sa + dst da (1 - sa)) / out alpha.
         val sf = sa / 255f
         val df = da / 255f * (1f - sf)

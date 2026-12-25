@@ -31,8 +31,8 @@ class CutoutRenderTest {
         val px = rows(r)
         assertEquals(red, px[3][1])
         assertEquals(0, px[3][8] ushr 24)
-        // The colour is kept under the transparent part, so softening the edge later has colour to work with.
-        assertEquals(red and 0x00FFFFFF, px[3][8] and 0x00FFFFFF)
+        // Privacy: the removed background keeps no colour at all (a PNG viewer that drops alpha must see black, not the photo).
+        assertEquals(0, px[3][8])
     }
 
     @Test
@@ -72,6 +72,89 @@ class CutoutRenderTest {
         assertTrue(image.hasAlpha)
         assertEquals(red, image.argb(1, 3))
         assertEquals(0, image.argb(8, 3) ushr 24)
+    }
+
+    /** A photo whose every pixel has its own colour, so any colour left under a transparent pixel is recognisable. */
+    private class Patterned(override val width: Int, override val height: Int, private val alpha: Int = 255) : PixelSource {
+        override fun readRows(firstRow: Int, rows: Int, into: IntArray) {
+            for (r in 0 until rows) for (x in 0 until width) {
+                val y = firstRow + r
+                into[r * width + x] = (alpha shl 24) or (((x * 7 + 1) and 0xFF) shl 16) or (((y * 13 + 5) and 0xFF) shl 8) or ((x + y + 9) and 0xFF)
+            }
+        }
+    }
+
+    /** From the left: a solid subject, haze of alpha 3, haze of alpha 1, then nothing. The model leaves haze like this. */
+    private fun withHaze(w: Int, h: Int): CutoutResult {
+        val s = CutoutSizing.MODEL_SIZE
+        val m = FloatArray(s * s) {
+            when (it % s) {
+                in 0 until s / 4 -> 1f
+                in s / 4 until s / 2 -> 0.011f
+                in s / 2 until 3 * s / 4 -> 0.004f
+                else -> 0f
+            }
+        }
+        return CutoutResult(w, h, m, peak = 1f, coverage = 0.25f)
+    }
+
+    /** Every pixel of a PNG written with this render: nothing under alpha 0 and nothing fainter than the minimum. */
+    private fun assertNothingBehindTransparency(label: String, bytes: ByteArray) {
+        val png = PngReader.read(bytes)
+        var empty = 0
+        var solid = 0
+        val leaks = ArrayList<String>()
+        for (y in 0 until png.height) for (x in 0 until png.width) {
+            val p = png.argb(x, y)
+            val a = p ushr 24
+            when {
+                a == 0 -> { empty++; if (p != 0) leaks += "($x,$y)=${Integer.toHexString(p)}" }
+                a < Compositing.MIN_ALPHA -> leaks += "($x,$y) alpha $a"
+                a == 255 -> solid++
+            }
+        }
+        assertTrue("$label: leaking pixels ${leaks.take(5)} (${leaks.size} in all)", leaks.isEmpty())
+        assertTrue("$label: the test picture has transparent pixels", empty > 0)
+        assertTrue("$label: the test picture has solid pixels", solid > 0)
+    }
+
+    @Test
+    fun noPixelOfAnExportedPngCarriesTheRemovedBackgroundOrItsHaze() {
+        val result = withHaze(1000, 8)
+        // The haze really is in the alpha the render starts from, so this test would see it if it leaked.
+        val raw = result.alpha(1000, 8)
+        assertTrue(raw.any { (it.toInt() and 0xFF) in 1 until Compositing.MIN_ALPHA })
+        for (amount in listOf(0f, 1f)) for (sticker in listOf(false, true)) {
+            val out = ByteArrayOutputStream()
+            CutoutRender(Patterned(1000, 8), result, amount, sticker).writePng(out)
+            assertNothingBehindTransparency("soften $amount, sticker $sticker", out.toByteArray())
+        }
+    }
+
+    @Test
+    fun aPhotoThatIsTransparentItselfLeavesNoColourEither() {
+        for (sticker in listOf(false, true)) {
+            val out = ByteArrayOutputStream()
+            CutoutRender(Patterned(10, 6, alpha = 0), leftHalf(), 0f, sticker).writePng(out)
+            val png = PngReader.read(out.toByteArray())
+            for (y in 0 until png.height) for (x in 0 until png.width) {
+                val p = png.argb(x, y)
+                // Nothing of the photo's colour anywhere; with a sticker only the border's own white is there.
+                val ok = p == 0 || (sticker && (p and 0x00FFFFFF) == 0x00FFFFFF)
+                assertTrue("sticker $sticker ($x,$y) = ${Integer.toHexString(p)}", ok)
+            }
+        }
+    }
+
+    @Test
+    fun theColoursOfTheSubjectAreStillThereAndOnlyTheBackgroundIsBlank() {
+        val photo = Patterned(1000, 8)
+        val out = ByteArrayOutputStream()
+        CutoutRender(photo, withHaze(1000, 8), 0f, false).writePng(out)
+        val png = PngReader.read(out.toByteArray())
+        val row = IntArray(1000).also { photo.readRows(3, 1, it) }
+        assertEquals(row[40], png.argb(40, 3))
+        assertEquals(0, png.argb(900, 3))
     }
 
     @Test
