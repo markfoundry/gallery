@@ -309,16 +309,27 @@ class SingleEngine private constructor(private val app: Context) {
     private suspend fun askTrash(made: List<Entry>): Set<Long> {
         val a = actions ?: return emptySet()
         progress(SingleText.Kind.CONVERT, made.size, made.size, "Waiting for Trash")
+        val seen = a.answered
         withContext(Dispatchers.Main) { a.trash(made.map { ConvertPlan.itemOf(it.planned) }) }
-        return awaitTrashState(made.map { it.sourceId }, wanted = true)
+        return awaitTrashState(made.map { it.sourceId }, wanted = true, seen)
     }
 
-    /** The ids of [ids] whose IS_TRASHED reads [wanted], waiting up to [TRASH_WAIT_MS] for all of them. */
-    private suspend fun awaitTrashState(ids: List<Long>, wanted: Boolean): Set<Long> {
+    /**
+     * The ids of [ids] whose IS_TRASHED reads [wanted]: waits for all of them (the owner may take a while to answer,
+     * up to [TRASH_WAIT_MS]), and once the system dialog is answered [TRASH_AFTER_ANSWER_MS] more, so "Deny" does not
+     * leave the sheet waiting. [answeredBefore] is [MediaActions.answered] before the request was made.
+     */
+    private suspend fun awaitTrashState(ids: List<Long>, wanted: Boolean, answeredBefore: Int): Set<Long> {
         val end = System.currentTimeMillis() + TRASH_WAIT_MS
+        var answeredAt = 0L
         while (true) {
             val ok = ids.filterTo(HashSet()) { library.state(it) == wanted }
-            if (ok.size == ids.size || System.currentTimeMillis() >= end) return ok
+            val now = System.currentTimeMillis()
+            if (ok.size == ids.size || now >= end) return ok
+            if ((actions?.answered ?: answeredBefore) > answeredBefore) {
+                if (answeredAt == 0L) answeredAt = now
+                if (now - answeredAt >= TRASH_AFTER_ANSWER_MS) return ok
+            }
             delay(TRASH_POLL_MS)
         }
     }
@@ -492,8 +503,9 @@ class SingleEngine private constructor(private val app: Context) {
         override suspend fun restoreJpg(id: Long): Boolean {
             val a = actions ?: return false
             withContext(Dispatchers.Main) { a.restore(listOf(ConvertPlan.itemOf(Planned(id, library.current(id) ?: FileId("", "", 0), 0, 0, 0, false)))) }
-            return awaitTrashState(listOf(id), wanted = false).contains(id)
+            return awaitTrashState(listOf(id), wanted = false, seen).contains(id)
         }
+            val seen = a.answered
 
         override fun reverseRemap(change: IdChange) {
             BuiltInRemaps.register(app)
@@ -551,6 +563,7 @@ class SingleEngine private constructor(private val app: Context) {
 
         @Volatile private var instance: SingleEngine? = null
 
+        private const val TRASH_AFTER_ANSWER_MS = 3_000L
         fun get(context: Context): SingleEngine = instance ?: synchronized(this) {
             instance ?: SingleEngine(context.applicationContext).also { instance = it }
         }
