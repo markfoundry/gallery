@@ -114,6 +114,8 @@ object PrivacyReport {
         Stored(StoreGroup.VAULT, Folder.NO_BACKUP, "vault", "Encrypted photos and videos, their encrypted list and the locked keys"),
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "library-index.db", "A copy of Android's photo list for a fast start: names, folders, sizes, dates"),
         Stored(StoreGroup.INDEXES, Folder.DATABASES, "cleanup_index.db", "Fingerprints of photos, to find duplicates, similar shots and blur"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-index.db", "Camera make, model and lens read from each photo, for Stats"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-cache.json", "The last Stats numbers: counts by year and day, folders, formats and cameras"),
         Stored(StoreGroup.INDEXES, Folder.FILES, "places/locations.bin", "Where photos were taken, read from the photos, for Trips"),
         // WorkManager keeps its database in no_backup/ from Android 6 on (this app needs 11).
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "androidx.work.workdb", "Android's list of background work, for a scan you start"),

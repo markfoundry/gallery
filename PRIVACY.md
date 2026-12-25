@@ -36,6 +36,8 @@ All of it is in the app's private storage, which other apps cannot read. Android
 |---|---|---|
 | `library-index.db` | no_backup | A copy of Android's photo list for a quick start: names, folders, sizes, dates |
 | `cleanup_index.db` | databases | Fingerprints (hashes) of photos, to find duplicates, similar shots and blur |
+| `stats-index.db` | no_backup | Camera make, model and lens read from each photo, for Stats |
+| `stats-cache.json` | no_backup | The last Stats numbers: counts by year and day, folders, formats and cameras |
 | `places/locations.bin` | files | Where photos were taken, read from the photos, for Trips |
 | `androidx.work.workdb` | no_backup | Android's list of background work, for a scan you start |
 
@@ -48,6 +50,7 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `virtual_albums.json` | files | Albums you make and the photos in them |
 | `date_overrides.json` | files | Dates you set with "In Photos only" (those files are not changed) |
 | `recent_searches.json` | files | Recent searches |
+| `private_folders.json` | files | Folders whose thumbnails are blurred |
 | `search_prefs.json` | files | Notes you closed in Search |
 | `memories.json` | files | Memories you hid and their covers |
 | `onboarding.json` | files | Whether photo access was refused before |
