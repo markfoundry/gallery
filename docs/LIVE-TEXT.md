@@ -227,9 +227,9 @@ images plus others already there).
   tested), the Search section at font 1.5 and in dark, a photo with no text, a Motion Photo, and a camera photo of any kind.
 
 **After merging main (model downloads, cutout, tags, stats, private blur), RELEASE build again**: the APK is 57,398,092 bytes
-(main alone is about 42 MB, so the two models cost about 15 MB). On the same emulator, Standard look: the index pass started
+(15 MB of it is the two models). On the same emulator, Standard look: the index pass started
 from Search and finished by itself, the log showed the models opening through the store's seam ("models loaded (6625 classes)",
-so the bundled copy was read and hashed) and "runScan: DONE" (55 s for 24 photos on a heavily loaded Mac); Search "business" listed
+nothing had been downloaded, so it was the bundled copy) and "runScan: DONE" (55 s for 24 photos on a heavily loaded Mac); Search "business" listed
 "Text in photos / 1 photo" with the word marked; the viewer's Text chip opened the overlay (thin outlines with the dark halo, the
 Copy, Copy all, Share text, Done toolbar); Settings home showed "Live Text, On, copy text and search it"; Settings > Privacy showed
 the Live Text row (16 kB, chevron) next to Smart search, Downloaded models and the others, with the grouped corners right; the
