@@ -178,9 +178,12 @@ internal fun DriveBrowser(
         selected = if (entry.docId in selected) selected - entry.docId else selected + entry.docId
     }
 
+    // Read when it is called, never from a copy taken earlier: the toolbar that calls it is composed by the shell and may
+    // still hold the first version of this function (one photo selected) after more were chosen.
     fun startCopy() {
-        if (copy != null || chosen.isEmpty()) return
-        val entries = chosen
+        if (copy != null) return
+        val entries = (listings[key] as? DriveListing.Ok)?.folder?.media.orEmpty().filter { it.docId in selected }
+        if (entries.isEmpty()) return
         val name = location.title(driveName)
         copy = CopyState(0, entries.size)
         scope.launch {
@@ -208,7 +211,7 @@ internal fun DriveBrowser(
     val toolbarKey = remember { Any() }
     BarToolbar(toolbarKey, visible = selecting && copy == null) {
         SelectionToolbar(
-            primary = ToolbarAction(DriveText.COPY, Icons.Outlined.Download, ::startCopy),
+            primary = ToolbarAction(DriveText.COPY, Icons.Outlined.Download, { startCopy() }),
             actions = emptyList(),
         )
     }
@@ -316,13 +319,16 @@ private fun FolderGrid(
         horizontalArrangement = Arrangement.spacedBy(tokens.gap),
         verticalArrangement = Arrangement.spacedBy(tokens.gap),
     ) {
-        full("summary") {
-            Text(
-                DriveText.contents(photos, videos),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = inset + Spacing.xs, vertical = Spacing.xs),
-            )
+        // "No photos or videos" above a list of folders would only say what the folders are for.
+        if (media.isNotEmpty() || folders.isEmpty()) {
+            full("summary") {
+                Text(
+                    DriveText.contents(photos, videos),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = inset + Spacing.xs, vertical = Spacing.xs),
+                )
+            }
         }
         folders.forEachIndexed { i, f ->
             full("f:${f.docId}") {

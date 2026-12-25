@@ -235,21 +235,25 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                 }
             }
             item(key = "where") { GroupLabel("Where", Modifier.padding(top = Spacing.sm)) }
-            item(key = "destination") {
-                NavRow(
-                    title = if (tree == null) "Choose a folder or drive" else "Destination",
-                    summary = if (tree == null) "A USB drive, memory card or folder" else config.destName + "\n" + BackupPageText.destination(dest.state, dest.freeBytes),
-                    shape = segmentShape(0, if (tree == null) 2 else 3),
-                    onClick = { pick.launch(null) },
-                    icon = Icons.Outlined.Usb,
-                    trailingText = if (tree == null) null else "Change",
-                )
+            // The card above already offers "Choose a folder or drive" until there is one.
+            val whereRows = if (tree == null) 1 else 3
+            if (tree != null) {
+                item(key = "destination") {
+                    NavRow(
+                        title = "Destination",
+                        summary = config.destName + "\n" + BackupPageText.destination(dest.state, dest.freeBytes),
+                        shape = segmentShape(0, whereRows),
+                        onClick = { pick.launch(null) },
+                        icon = Icons.Outlined.Usb,
+                        trailingText = "Change",
+                    )
+                }
             }
             item(key = "drives") {
                 NavRow(
                     title = "Drives and folders",
                     summary = "Browse and copy from a drive, and remove the ones you added",
-                    shape = segmentShape(1, if (tree == null) 2 else 3),
+                    shape = segmentShape(if (tree == null) 0 else 1, whereRows),
                     onClick = onOpenDrives,
                     icon = Icons.Outlined.Folder,
                 )
@@ -259,7 +263,7 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                     NavRow(
                         title = "Stop using this destination",
                         summary = "Photos forgets it. Files already copied stay where they are.",
-                        shape = segmentShape(2, 3),
+                        shape = segmentShape(2, whereRows),
                         onClick = { forget = true },
                         icon = Icons.AutoMirrored.Outlined.Undo,
                     )
