@@ -24,7 +24,9 @@ object SmartSearchText {
     fun about(photos: Int): String {
         val time = SmartNotices.estimate(photos, slow = SmartTuning.SCAN_RATE_SLOW, fast = SmartTuning.SCAN_RATE_FAST)
         val scan = if (photos > 0) {
-            "A first scan of your ${SizeFormat.count(photos)} photos and videos takes $time, then new ones are added in moments."
+            "A first scan of your ${SizeFormat.count(photos)} photos and videos takes $time with Scan now. When Photos scans by " +
+                "itself it keeps to a small share of the processor so the phone stays cool, so the time on the clock can be longer. " +
+                "After that new ones are added in moments."
         } else {
             "A first scan takes a few minutes for every thousand photos, then new ones are added in moments."
         }

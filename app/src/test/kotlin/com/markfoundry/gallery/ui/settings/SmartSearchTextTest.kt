@@ -9,6 +9,7 @@ import com.markfoundry.gallery.ml.smart.SmartWorkState
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -66,9 +67,20 @@ class SmartSearchTextTest {
     }
 
     @Test
-    fun theAboutParagraphGivesARangeForTheFirstScanAndNamesTheDownloadSize() {
-        val about = SmartSearchText.about(6252)
-        assertTrue(about, about.contains("A first scan of your 6,252 photos and videos takes about 5 to 35 minutes"))
+    fun theAboutParagraphGivesARangeThatIsNotFasterThanWhatWasMeasuredAndSaysAutomaticScansCanBeSlower() {
+        val photos = 6252
+        val about = SmartSearchText.about(photos)
+        val m = Regex("""A first scan of your 6,252 photos and videos takes about (\d+) to (\d+) minutes""").find(about)
+        assertNotNull(about, m)
+        val (fast, slow) = m!!.destructured.let { it.component1().toInt() to it.component2().toInt() }
+        assertTrue("fast $fast, slow $slow", fast < slow)
+        // Measured on the emulator (docs/EFFICIENCY.md): a pass at the automatic budget indexes 10.9 photos a second and
+        // "Scan now" has twice the budget, so nothing above 25 a second can be promised, and the slow end is no faster than
+        // the measured automatic pass.
+        assertTrue("fast end $fast min is faster than 25 photos a second", fast * 60.0 * 25 >= photos)
+        assertTrue("slow end $slow min is faster than the measured 10.9 photos a second", slow * 60.0 * 10.9 >= photos)
+        assertTrue(about, about.contains("takes about") && about.contains("with Scan now"))
+        assertTrue(about, about.contains("the time on the clock can be longer"))
         assertTrue(about.contains("about 150 MB"))
         assertTrue(SmartSearchText.about(0).contains("a few minutes for every thousand photos"))
     }
