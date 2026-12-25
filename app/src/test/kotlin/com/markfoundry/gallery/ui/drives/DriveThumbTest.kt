@@ -51,12 +51,23 @@ class DriveThumbTest {
     }
 
     @Test
-    fun theProvidersLetterboxedThumbnailIsOnlyForSmallTiles() {
-        // The picture a provider makes is often 160 x 120 with bars: fine in a small tile, soft and barred in a big one.
-        assertTrue(DriveThumbs.usesProvidedPicture(160))
-        assertTrue(DriveThumbs.usesProvidedPicture(96))
-        assertFalse(DriveThumbs.usesProvidedPicture(192))
-        assertFalse(DriveThumbs.usesProvidedPicture(384))
+    fun theProvidersPictureIsUsedWhenItIsAtLeastThreeQuartersOfTheTile() {
+        // The picture a provider makes is often 160 x 120 with bars: fine up to a tile of about 213 px, soft and barred above it.
+        assertTrue(DriveThumbs.providedIsEnough(160, 160))
+        assertTrue(DriveThumbs.providedIsEnough(160, 96))
+        assertTrue(DriveThumbs.providedIsEnough(160, 213))
+        assertFalse(DriveThumbs.providedIsEnough(160, 214))
+        assertFalse(DriveThumbs.providedIsEnough(160, 320))
+        assertTrue("a provider that makes a big picture is used for a big tile", DriveThumbs.providedIsEnough(512, 384))
+        assertFalse(DriveThumbs.providedIsEnough(0, 160))
+    }
+
+    @Test
+    fun aBlurredTileTakesTheProvidersSmallPictureAtAnySize() {
+        // The tile is made at the blur's few pixels, not at its size on screen, so the small picture is enough for a 320 px tile.
+        val px = DriveThumbs.decodePx(320, blurred = true)
+        assertTrue(DriveThumbs.providedIsEnough(160, px))
+        assertFalse("the same picture is not enough for a sharp 320 px tile", DriveThumbs.providedIsEnough(160, DriveThumbs.decodePx(320, blurred = false)))
     }
 
     @Test

@@ -46,9 +46,11 @@ start with a dot are left out. It takes any
   time the app comes back to the front, and the last good listing stays on screen while the new one is read.
 - **Thumbnails** (`DriveThumb`): Coil with its own loader, so nothing leaks into the app's main caches. A file whose
   provider says it makes thumbnails (`FLAG_SUPPORTS_THUMBNAIL`, read in the listing) is asked with
-  `DocumentsContract.getDocumentThumbnail` first **only when the tile is 160 px or less** (`DriveThumbs.usesProvidedPicture`):
-  the provider's picture is usually 160 x 120 with bars, soft and barred on a bigger tile. For a bigger tile, and when the
-  provider answers nothing, the fetcher decodes the file itself with `ImageDecoder` (scaled while decoding) or
+  `DocumentsContract.getDocumentThumbnail` **first, for every tile size**, and its picture is used when its long side is at
+  least three quarters of the size the tile is made at (`DriveThumbs.providedIsEnough`; a blurred tile is made at the blur's
+  few pixels, so any picture does): the provider's picture is usually 160 x 120 with bars, soft and barred on a bigger tile,
+  and decoding the file itself costs 3 to 10 MB read over USB per tile (round 3 found tiles of 256 to 320 px doing that).
+  For a bigger tile, and when the provider answers nothing, the fetcher decodes the file itself with `ImageDecoder` (scaled while decoding) or
   `MediaMetadataRetriever` (a video frame at 1 s), three at a time, two on a phone that reports `isLowRamDevice` or has under
   6 GB of RAM (`DriveThumbs.lanes`), because a drive is slow and the system's thumbnail service does not know a drive.
   Memory cache 24 MB, disk cache off, so no picture of a drive's file is ever written to the phone by browsing.
@@ -447,7 +449,7 @@ with where it is now:
 | `stopAndWait` returned before the run left | `BackupRunning` | |
 | Second copy could write into a file that was there | `SafBackupTarget.copyUnder` | |
 | Ledger readers outside the run crashed on a bad ledger | `BackupAutoLook`, `BackupStatus.readFrom`, `lastRunFrom` | |
-| Drive thumbnails letterboxed; lanes by RAM | `DriveThumbs.usesProvidedPicture`, `lanes` | |
+| Drive thumbnails letterboxed; lanes by RAM | `DriveThumbs.providedIsEnough`, `lanes` | |
 | `consumed()` could hide a newer ending | `BackupLedger.markFinishShown` | |
 | A second full library read on app open; a buffer per file | `BackupAutoLook` takes `vm.items`; one buffer per engine and target | |
 | The page said "Everything is backed up" over deleted copies | `DrivePresence` in `BackupStatus.read(checkDrive = true)` | |
