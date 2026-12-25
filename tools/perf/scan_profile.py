@@ -6,7 +6,8 @@
   python3 tools/perf/scan_profile.py people --label before [--seconds 60]
   python3 tools/perf/scan_profile.py fling --label before [--idle]  # a fling flow while a Smart search scan runs (--idle: no scan)
   python3 tools/perf/scan_profile.py gridscan --label before      # memory while the grid is scrolled during a pass
-  python3 tools/perf/scan_profile.py pausecheck                   # unplug at 18%: the pass pauses, says why, resumes on the charger
+  python3 tools/perf/scan_profile.py pausecheck                   # unplug at 18%: the pass ends at once ("deferred"), says why, WorkManager retries it
+  python3 tools/perf/scan_profile.py roundtrip --label before     # grid > viewer > grid: thumbnails loaded again on the way back
   python3 tools/perf/scan_profile.py cleanup-emulator             # removes what this script pushed and unroots adbd
 
 `smart` resets Smart search's index, starts one pass on the emulator the way a user does (Search tab with Smart search on,
@@ -428,8 +429,9 @@ def status_lines():
 
 def cmd_pausecheck():
     """The pause rules on a real pass: unplugged at 18% (above Android's own 15% "battery low", so WorkManager keeps the work
-    running and only the app's 20% rule can stop it) -> the automatic pass stops, Settings says why, and it goes on by
-    itself when the charger is back. The battery is put back (`cmd battery reset`) whatever happens."""
+    running and only the app's 20% rule can stop it) -> the automatic pass ends at once (it does not sleep inside the job),
+    Settings says why, and WorkManager runs it again after its short linear back-off (2 minutes) once the charger is back.
+    The battery is put back (`cmd battery reset`) whatever happens."""
     check_release()
     reset_smart()
     sh("logcat -c")
@@ -458,7 +460,7 @@ def cmd_pausecheck():
         t1 = time.time()
         n2 = index_photos()
         resumed = None
-        while time.time() - t1 < 150:
+        while time.time() - t1 < 330:
             time.sleep(3)
             if index_photos() > n2 + 5:
                 resumed = round(time.time() - t1)
@@ -470,6 +472,67 @@ def cmd_pausecheck():
         sh("cmd battery reset")
         sh(f"am force-stop {PKG}")
     report(rec)
+
+
+def reset_plain():
+    """Smart search off and nothing queued: only the grid and the viewer."""
+    root()
+    sh(f"am force-stop {PKG}")
+    d = data_dir()
+    u = uid()
+    sh(f"mkdir -p {d}/files")
+    sh(f"rm -rf {d}/no_backup/perf {d}/no_backup/people")
+    settings = json.dumps({"schemaVersion": 4, "smartSearchEnabled": False})
+    sh(f"echo '{settings}' > {d}/files/settings.json; chown {u}:{u} {d}/files/settings.json; restorecon {d}/files/settings.json")
+    sh(f"rm -f {d}/no_backup/androidx.work.workdb*")
+
+
+def thumb_loads():
+    """Sizes (px) of every thumbnail loaded since `logcat -c`. Needs the temporary line `Log.i("ThumbRT", "fetch ${data.sizePx}")`
+    at the top of MediaThumbFetcher.fetch in BOTH builds being compared (it is not in the app)."""
+    return [int(n) for n in re.findall(r"ThumbRT[^:]*: fetch (\d+)", sh("logcat -d -s ThumbRT:I"))]
+
+
+def cmd_roundtrip(label, trials):
+    """Grid > viewer > grid (docs/EFFICIENCY.md, memory cache). Drag (not fling: a fling skips tiles and the count would depend
+    on timing) down two screens and back up so the grid has loaded about three screens of thumbnails, open the first photo, page
+    through twenty-four full-size photos, go back, and drag over the same three screens again. Reports how many thumbnails were
+    loaded while filling the grid and how many had to be loaded again on the way back: fewer is better, zero is the cache
+    having kept them all."""
+    import measure
+
+    measure.PKG = PKG
+    check_release()
+    rows = []
+    down, up = measure.swipe(540, 1900, 540, 700, 900), measure.swipe(540, 700, 540, 1900, 900)
+    for t in range(trials):
+        reset_plain()
+        sh("logcat -c")
+        start_app()
+        time.sleep(3)
+        measure.seq(*([down] * 2 + [up] * 2), gap=1.4)
+        time.sleep(2)
+        n_fill = len(thumb_loads())
+        sh(measure.tap(*measure.FIRST_TILE))
+        time.sleep(1.5)
+        measure.seq(*([measure.swipe(900, 1200, 150, 1200, 120)] * 24), gap=1.0)
+        time.sleep(1)
+        n_viewer = len(thumb_loads())
+        mem_viewer = meminfo()
+        sh("input keyevent BACK")
+        time.sleep(3)
+        n_back = len(thumb_loads())
+        measure.seq(*([down] * 2 + [up] * 2), gap=1.4)
+        time.sleep(2)
+        n_again = len(thumb_loads())
+        mem_back = meminfo()
+        rows.append({
+            "trial": t + 1, "loads_filling_grid": n_fill, "loads_in_viewer": n_viewer - n_fill, "loads_on_return": n_back - n_viewer,
+            "loads_dragging_over_the_same_screens_again": n_again - n_back,
+            "pss_in_viewer": mem_viewer["total"], "pss_back_in_grid": mem_back["total"], "native_back_in_grid": mem_back["native"],
+        })
+        sh(f"am force-stop {PKG}")
+    report({"label": label, "kind": "roundtrip", "trials": rows, "at": time.strftime("%H:%M:%S")})
 
 
 def cmd_cleanup():
@@ -484,7 +547,7 @@ def main():
     if not SERIAL.startswith("emulator-"):
         sys.exit("scan_profile: emulators only")
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["install", "smart", "people", "fling", "gridscan", "pausecheck", "cleanup-emulator"])
+    ap.add_argument("cmd", choices=["install", "smart", "people", "fling", "gridscan", "pausecheck", "roundtrip", "cleanup-emulator"])
     ap.add_argument("apk", nargs="?")
     ap.add_argument("--label", default="run")
     ap.add_argument("--seconds", type=int, default=60)
@@ -504,6 +567,8 @@ def main():
         cmd_gridscan(a.label)
     elif a.cmd == "pausecheck":
         cmd_pausecheck()
+    elif a.cmd == "roundtrip":
+        cmd_roundtrip(a.label, a.runs)
     else:
         cmd_cleanup()
 
