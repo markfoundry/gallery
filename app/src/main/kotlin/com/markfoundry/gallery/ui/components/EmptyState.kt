@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -54,7 +55,7 @@ internal fun EmptyTone.well(): WellTone = when (this) {
  * The one empty, error and "working" state (design 5.46): a 112 dp icon well, a title, an optional sentence (at most
  * 280 dp wide) and an optional text button, centred in the space it is given. It scrolls when the text is very large.
  * Dot (DESIGN-DOT 5): the icon's pictogram in a [DotField] (or the icon in an outlined circle when there is none), a
- * short title in dot type, an outlined capsule action.
+ * short title in dot type, an outlined capsule action. [content] sits under the action (a progress bar and buttons, say).
  */
 @Composable
 fun EmptyState(
@@ -65,6 +66,7 @@ fun EmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     tone: EmptyTone = EmptyTone.NEUTRAL,
+    content: @Composable ColumnScope.() -> Unit = {},
 ) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
@@ -110,6 +112,7 @@ fun EmptyState(
                     TextButton(onClick = onAction, modifier = Modifier.padding(top = Spacing.sm)) { Text(actionLabel) }
                 }
             }
+            content()
         }
     }
 }

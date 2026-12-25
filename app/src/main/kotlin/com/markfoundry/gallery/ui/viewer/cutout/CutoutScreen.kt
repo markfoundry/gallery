@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Share
@@ -53,9 +54,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -87,6 +91,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelRuntime
+import com.markfoundry.gallery.ml.ModelUi
 import com.markfoundry.gallery.ml.cutout.Checkerboard
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.components.EmptyState
@@ -104,6 +111,11 @@ import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.editor.EditorBackground
 import com.markfoundry.gallery.ui.editor.EditorTheme
+import com.markfoundry.gallery.ui.models.ModelActions
+import com.markfoundry.gallery.ui.models.ModelDownloads
+import com.markfoundry.gallery.ui.models.ModelProgress
+import com.markfoundry.gallery.ui.models.rememberModelDownloads
+import com.markfoundry.gallery.ui.models.rememberModelSizes
 import com.markfoundry.gallery.ui.privacy.SecureViewerPage
 import com.markfoundry.gallery.ui.privacy.showCopyNote
 import com.markfoundry.gallery.ui.theme.GalleryShape
@@ -111,6 +123,7 @@ import com.markfoundry.gallery.ui.theme.HeaderSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.ViewerSizes
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 /**
@@ -118,6 +131,9 @@ import kotlinx.coroutines.launch
  * shows it on see-through, white, black or a colour, lets the person soften the edge or add a sticker border, and then
  * shares it as a PNG, saves a new PNG copy or copies it. The original is never changed. Like the editor it is always
  * dark, so colour judgement is never skewed by the theme.
+ *
+ * The model is a download (docs/CUTOUT.md): without it the screen asks for it (the consent sheet first), shows the download,
+ * and runs by itself once the file is on the phone ([CutoutModelGate]).
  *
  * [onClose] leaves the tool. [onLibraryChanged] runs after a copy was saved, so the shell reads the library again.
  */
@@ -150,7 +166,20 @@ internal fun CutoutScreen(
                 sayCopyNote = { note -> scope.launch { snackbars.showCopyNote(note) } },
             )
         }
-        LaunchedEffect(session) { session.start() }
+        // The model file is downloaded on request: follow where it stands (null until the first answer), ask once when it is
+        // not here, and start when it is. Closing the screen leaves a download running.
+        val downloads = rememberModelDownloads()
+        var modelUi by remember { mutableStateOf<ModelUi?>(null) }
+        var asked by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { ModelRuntime.get(context).ui(ModelCatalog.CUTOUT).collect { modelUi = it } }
+        LaunchedEffect(modelUi) {
+            if (CutoutModelGate.asksOnOpen(modelUi, asked)) {
+                asked = true
+                downloads.request(ModelCatalog.CUTOUT)
+            }
+        }
+        LaunchedEffect(session, modelUi) { if (CutoutModelGate.starts(modelUi, session.begun)) session.start() }
+        val needsModel = CutoutModelGate.needsModel(modelUi, session.begun)
         Surface(
             modifier
                 .fillMaxSize()
@@ -166,14 +195,14 @@ internal fun CutoutScreen(
                         Row(Modifier.fillMaxSize()) {
                             Column(Modifier.weight(1f).fillMaxHeight()) {
                                 TopBar(close)
-                                Stage(session, snackbars, Modifier.weight(1f).fillMaxWidth())
+                                Stage(session, snackbars, modelUi.takeIf { needsModel }, downloads, Modifier.weight(1f).fillMaxWidth())
                             }
                             Controls(session, Modifier.widthIn(max = ViewerSizes.sheetMaxWidth / 2).fillMaxHeight())
                         }
                     } else {
                         Column(Modifier.fillMaxSize()) {
                             TopBar(close)
-                            Stage(session, snackbars, Modifier.weight(1f).fillMaxWidth())
+                            Stage(session, snackbars, modelUi.takeIf { needsModel }, downloads, Modifier.weight(1f).fillMaxWidth())
                             Controls(session, Modifier.fillMaxWidth())
                         }
                     }
@@ -197,18 +226,19 @@ private fun TopBar(onClose: () -> Unit) {
 
 /**
  * The big area: the photo while it works, then the subject on the chosen background, or the reason there is none. The
- * snackbar sits at its foot, above the buttons, so a message never covers what was just tapped.
+ * snackbar sits at its foot, above the buttons, so a message never covers what was just tapped. [missingModel] is where the
+ * model download stands while the file is not on the phone (null otherwise): the model panel takes the place of the photo.
  */
 @Composable
-private fun Stage(session: CutoutSession, snackbars: SnackbarHostState, modifier: Modifier = Modifier) {
+private fun Stage(session: CutoutSession, snackbars: SnackbarHostState, missingModel: ModelUi?, downloads: ModelDownloads, modifier: Modifier = Modifier) {
     Box(modifier) {
-        StagePicture(session, Modifier.fillMaxSize())
+        StagePicture(session, missingModel, downloads, Modifier.fillMaxSize())
         SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter).padding(Spacing.m))
     }
 }
 
 @Composable
-private fun StagePicture(session: CutoutSession, modifier: Modifier = Modifier) {
+private fun StagePicture(session: CutoutSession, missingModel: ModelUi?, downloads: ModelDownloads, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val motion = LocalMotion.current
     val phase = session.phase
@@ -259,23 +289,50 @@ private fun StagePicture(session: CutoutSession, modifier: Modifier = Modifier) 
                 },
             )
         }
-        when (phase) {
-            CutoutPhase.Loading, CutoutPhase.Finding -> Working(Modifier.align(Alignment.Center))
-            CutoutPhase.NoSubject -> Box(Modifier.background(EditorBackground.copy(alpha = SCRIM)).fillMaxSize()) {
-                EmptyState(Icons.Outlined.ContentCut, CutoutText.NO_SUBJECT, body = CutoutText.NO_SUBJECT_BODY, tone = EmptyTone.NEUTRAL)
+        when {
+            missingModel != null -> Box(Modifier.background(EditorBackground.copy(alpha = SCRIM)).fillMaxSize()) { ModelNeeded(missingModel, downloads) }
+            else -> when (phase) {
+                CutoutPhase.Loading, CutoutPhase.Finding -> Working(Modifier.align(Alignment.Center))
+                CutoutPhase.NoSubject -> Box(Modifier.background(EditorBackground.copy(alpha = SCRIM)).fillMaxSize()) {
+                    EmptyState(Icons.Outlined.ContentCut, CutoutText.NO_SUBJECT, body = CutoutText.NO_SUBJECT_BODY, tone = EmptyTone.NEUTRAL)
+                }
+                is CutoutPhase.Failed -> Box(Modifier.background(EditorBackground.copy(alpha = SCRIM)).fillMaxSize()) {
+                    val retry = CutoutText.canRetry(phase.reason)
+                    EmptyState(
+                        Icons.Outlined.ContentCut, CutoutText.failureTitle(phase.reason),
+                        body = CutoutText.failureBody(phase.reason),
+                        actionLabel = if (retry) CutoutText.TRY_AGAIN else null,
+                        onAction = if (retry) ({ session.start() }) else null,
+                        tone = EmptyTone.ERROR,
+                    )
+                }
+                CutoutPhase.Ready -> Unit
             }
-            is CutoutPhase.Failed -> Box(Modifier.background(EditorBackground.copy(alpha = SCRIM)).fillMaxSize()) {
-                val retry = CutoutText.canRetry(phase.reason)
-                EmptyState(
-                    Icons.Outlined.ContentCut, CutoutText.failureTitle(phase.reason),
-                    body = CutoutText.failureBody(phase.reason),
-                    actionLabel = if (retry) CutoutText.TRY_AGAIN else null,
-                    onAction = if (retry) ({ session.start() }) else null,
-                    tone = EmptyTone.ERROR,
-                )
-            }
-            CutoutPhase.Ready -> Unit
         }
+    }
+}
+
+/**
+ * No model file on the phone yet: what is needed, its size, the download's state and the buttons that fit it (Download, Download
+ * now on mobile data, Cancel, Try again: the same ones as Settings). Once the file is here the cut-out starts by itself.
+ */
+@Composable
+private fun ModelNeeded(ui: ModelUi, downloads: ModelDownloads) {
+    val model = ModelCatalog.CUTOUT
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val sizes by rememberModelSizes(model, ui)
+    val tone = when (ui) {
+        is ModelUi.Failed -> EmptyTone.ERROR
+        is ModelUi.Waiting, is ModelUi.Downloading, is ModelUi.Retrying -> EmptyTone.WORKING
+        else -> EmptyTone.NEUTRAL
+    }
+    EmptyState(
+        Icons.Outlined.CloudDownload, CutoutText.modelTitle(ui),
+        body = CutoutText.modelBody(ui, model, locale),
+        tone = tone,
+    ) {
+        ModelProgress(ui, model, Modifier.widthIn(max = HeaderSizes.emptyBodyMaxWidth))
+        ModelActions(model, ui, downloads, sizes.partial)
     }
 }
 

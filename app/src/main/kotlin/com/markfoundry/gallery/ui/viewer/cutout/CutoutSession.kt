@@ -71,6 +71,10 @@ internal class CutoutSession(
     var phase: CutoutPhase by mutableStateOf(CutoutPhase.Loading)
         private set
 
+    /** [start] has been called: the model was on the phone then. Until it is, the screen is asking for the model (see [CutoutModelGate]). */
+    var begun: Boolean by mutableStateOf(false)
+        private set
+
     /** The photo at screen size, shown dimmed while the model works. */
     var photo: Bitmap? by mutableStateOf(null)
         private set
@@ -99,6 +103,7 @@ internal class CutoutSession(
 
     /** Starts (or restarts, after a failure) looking for the subject. */
     fun start() {
+        begun = true
         runJob?.cancel()
         previewJob?.cancel()
         phase = CutoutPhase.Loading

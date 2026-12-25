@@ -1,6 +1,12 @@
 package com.markfoundry.gallery.ui.viewer.cutout
 
+import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.ml.CatalogModel
+import com.markfoundry.gallery.ml.ModelUi
 import com.markfoundry.gallery.ml.cutout.CutoutFailure
+import com.markfoundry.gallery.ui.models.ModelsText
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /** What the person is told, in one place. */
@@ -34,6 +40,29 @@ internal object CutoutText {
     const val COULD_NOT_SHARE = "Could not make the PNG to share"
     const val COULD_NOT_SAVE = "Could not save the PNG copy"
     const val COULD_NOT_COPY = "Could not copy the cut-out"
+
+    /** Under the title of the model panel while the file is being fetched or waited for. */
+    const val MODEL_NOTE = "The cut-out starts by itself when the file is here."
+    const val WAITING_FOR_WIFI = "Waiting for Wi-Fi. Downloads use Wi-Fi unless you allow mobile data, and wait while the battery is low."
+
+    /** The model panel's title: the file is not on the phone, so there is nothing to find the subject with yet. */
+    fun modelTitle(ui: ModelUi): String = when (ui) {
+        ModelUi.Ready, is ModelUi.Missing, is ModelUi.Corrupt -> "Cut out needs a model"
+        is ModelUi.Waiting -> "Waiting to download"
+        is ModelUi.Downloading, is ModelUi.Retrying -> "Downloading the model"
+        is ModelUi.Failed -> "The model was not downloaded"
+    }
+
+    /** The model panel's sentence: what is needed, or where the download stands, or plainly why it failed (the words of the download screens). */
+    fun modelBody(ui: ModelUi, model: CatalogModel, locale: Locale): String = when (ui) {
+        ModelUi.Ready, is ModelUi.Missing ->
+            "${AppInfo.NAME} needs a small model file (${SizeFormat.bytes(model.totalBytes, locale)}) to find the subject. " +
+                "It is downloaded once, after you say yes, and then runs on this phone."
+        is ModelUi.Corrupt -> "The model file on this phone is damaged. Download it again."
+        is ModelUi.Waiting -> (if (ui.onMobile) "Waiting for a connection." else WAITING_FOR_WIFI) + " $MODEL_NOTE"
+        is ModelUi.Downloading, is ModelUi.Retrying -> ModelsText.stateLine(ui, model, 0, locale) + ". $MODEL_NOTE"
+        is ModelUi.Failed -> ModelsText.failureLine(ui.failure, model, locale)
+    }
 
     fun failureTitle(f: CutoutFailure): String = when (f) {
         CutoutFailure.MODEL -> "Cut out is not available"
