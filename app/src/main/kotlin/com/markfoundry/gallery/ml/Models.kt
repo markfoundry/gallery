@@ -56,6 +56,15 @@ object ModelFiles {
 
     fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    /**
+     * "Cut out subject" (docs/CUTOUT.md): U-2-Net small, `u2netp.onnx` from rembg's release, approved by the owner on
+     * 25 Dec 2026. Bundled in the same folder but NOT in [pins]: People's status must not depend on a file it never
+     * reads. `CutoutModelFile.matches` checks size and checksum at every load.
+     */
+    const val CUTOUT = "cutout_u2netp.onnx"
+    const val CUTOUT_BYTES = 4_574_861L
+    const val CUTOUT_SHA256 = "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8"
 }
 
 /** Where the scanner gets its models. Android: [AssetModelProvider]. Tests: fakes. */

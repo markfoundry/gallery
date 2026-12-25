@@ -190,6 +190,24 @@ class ModelIoTest {
         }
     }
 
+    /** "Cut out subject" bundles U-2-Net small beside People's files: pinned the same way, but kept out of People's list. */
+    @Test
+    fun theCutoutModelIsPinnedLikeTheOthersButIsNotPartOfPeoplesStatus() {
+        assertEquals(64, ModelFiles.CUTOUT_SHA256.length)
+        val file = java.io.File("src/main/assets/${ModelFiles.DIR}/${ModelFiles.CUTOUT}")
+        assertTrue("${ModelFiles.CUTOUT} is missing from assets/models", file.isFile)
+        val bytes = file.readBytes()
+        assertEquals(ModelFiles.CUTOUT_BYTES, bytes.size.toLong())
+        assertEquals(ModelFiles.CUTOUT_SHA256, ModelFiles.sha256Hex(bytes))
+        // Through the same checks People's files go through: the real file is READY, a changed one is BROKEN.
+        val pins = mapOf<String, String?>(ModelFiles.CUTOUT to ModelFiles.CUTOUT_SHA256)
+        assertEquals(ModelStatus.READY, ModelFiles.status(setOf(ModelFiles.CUTOUT), pins) { bytes })
+        assertEquals(ModelStatus.BROKEN, ModelFiles.status(setOf(ModelFiles.CUTOUT), pins) { bytes.copyOf().also { it[100] = (it[100] + 1).toByte() } })
+        // People's status reads only People's two files: a damaged cut-out model must not turn People BROKEN.
+        assertFalse(ModelFiles.pins().containsKey(ModelFiles.CUTOUT))
+        assertEquals(setOf(ModelFiles.DETECTOR, ModelFiles.RECOGNIZER), ModelFiles.pins().keys)
+    }
+
     @Test
     fun pinnedFilesMustBePresentAndMatch() {
         val files = mapOf(ModelFiles.DETECTOR to ByteArray(20_000) { 1 }, ModelFiles.RECOGNIZER to ByteArray(30_000) { 2 })
