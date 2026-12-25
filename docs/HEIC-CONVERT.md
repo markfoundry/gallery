@@ -158,7 +158,7 @@ blocks (not a JPG, too large for memory, a HEIC of that name already there, unus
 app cannot read, data after the picture nothing explains, location access off, damaged EXIF, unreadable, no gain). "Keep the
 JPG" (default) saves `<name>.heic` beside it and touches nothing else. "Move the JPG to Trash" remaps favourites, albums,
 People, tags, dates and memory covers to the HEIC (`MediaIdRemap`, now with tags), then asks the system for Trash; a JPG
-that Android then did not trash (declined, or no answer in two minutes) gets its stores back and both files stay, and the
+that Android then did not trash (declined: three seconds after the dialog is answered, `MediaActions.answered`; or no answer in two minutes) gets its stores back and both files stay, and the
 line says "The JPG stayed". Undo (the shell's snackbar) restores the JPG, confirms it is out of Trash, reverses the remap, and
 only then deletes the HEIC (`SingleUndo`).
 
@@ -166,7 +166,8 @@ only then deletes the HEIC (`SingleUndo`).
 the ones that shrink this photo). The size is read off the real photo: decoded once at the target size
 (`ImageDecoder.setTargetSize`, held only while the sheet is open), compressed into a stream that only counts, debounced 250
 ms and replaced when a chip moves. PNG and lossless WebP have no quality, so only Resize is offered. Saved as
-`<name>_compressed.jpg` (numbered when taken) with its EXIF, date and location unless "Remove location" is on, or over the
+`<name>_compressed.jpg` (numbered when taken) with its EXIF (PNG included), date and location unless "Remove location" is on; a date the
+file's times gave, or one the EXIF could not carry, is kept through a date set in Photos (shown as an estimate); or over the
 original through `OriginalWrites.replace` (backup, checked write, Undo for an hour) when Settings > When saving an edit and
 the photo (`ReplaceRules`) allow it; Ask offers both, Copy offers a copy only, Replace starts on replacing. Nothing is saved
 that is not smaller. Ultra HDR and Motion Photos ask for a tick (the gain map and the moving part are dropped) and are
@@ -194,12 +195,15 @@ is running.").
    with the saved size on five photos (expect within a few percent).
 4. Vivid colours (more than 1 % of the photo outside sRGB by more than 3/255) is a warning here; Samsung edit history and
    other Samsung data are blocks even with the JPG kept: they could be warnings when the JPG stays.
-5. Two minutes to answer the system's Trash dialog; an answer after that leaves the JPG in Trash with its stores on the
-   HEIC reversed (restore it from Trash and nothing is lost).
+5. Two minutes to answer the system's Trash dialog (a "Deny" is noticed after three seconds); an answer after the two minutes
+   leaves the JPG in Trash with its stores on the HEIC reversed (restore it from Trash and nothing is lost).
 6. A photo dated only by its file keeps its date through a date set in Photos (shown as an estimate): check where the HEIC sorts.
 7. The sizes of 12 MP and larger photos: peak memory is the decoded picture plus the I420 frame plus the encoder's two
    buffers (about 4.5 bytes a pixel); the same budget as the bulk tool decides "too large".
 8. The encode runs at background priority on the app's thread; HeifWriter's own handler thread keeps its default priority.
+9. On the emulator the MediaStore row of a HEIC made by `HeifWriter` reads a wrong size (for example 24585 x 2055 for a
+   2400 x 1800 photo), so Details shows that size; the file's own `ispe` is right and the picture shows correctly. The bulk
+   tool publishes the same way. Check on the phone: Details of a converted HEIC.
 
 ## Code
 

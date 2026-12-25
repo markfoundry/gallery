@@ -134,7 +134,7 @@ internal fun CompressSheet(items: List<MediaItem>, saveMode: SaveEditMode, engin
                 }
             }
         }
-        if (kind != null && (kind != CompressKind.RESIZE_ONLY || facts?.ext == "webp")) SwitchRow(SingleSheetText.REMOVE_LOCATION, stripLocation) { stripLocation = it }
+        if (kind != null) SwitchRow(SingleSheetText.REMOVE_LOCATION, stripLocation) { stripLocation = it }
 
         for (w in warnings) if (effectiveSave == CompressSave.COPY) AcceptRow(accepted, { accepted = it }, w) else Note(w)
 

@@ -107,8 +107,8 @@ class SingleCompressor(context: Context) {
     /** A session over one photo for the sheet: one decoded picture at a time, released by [CompressSession.close]. */
     fun session(item: MediaItem, facts: CompressFacts) = CompressSession(this, item, facts)
 
-    /** What a save wrote: the file, its pixel size. */
-    class Rendered(val file: File, val width: Int, val height: Int)
+    /** What a save wrote: the file, its pixel size, and whether the original's EXIF (dates, camera) went into it. */
+    class Rendered(val file: File, val width: Int, val height: Int, val exifCarried: Boolean)
 
     /**
      * Writes [item] at [preset] and [resize] into [out], carrying its EXIF (dates, camera, and the location unless
@@ -120,26 +120,29 @@ class SingleCompressor(context: Context) {
         try {
             val quality = CompressPlan.quality(facts.kind, preset) ?: FULL_QUALITY
             FileOutputStream(out).use { check(bitmap.compress(format(facts.kind, item.mime), quality, it)) { "SingleCompressor.render: the encoder refused" } }
-            if (facts.kind != CompressKind.RESIZE_ONLY || facts.ext == "webp") carryExif(item, facts, out, bitmap.width, bitmap.height, stripLocation && !forReplace, forReplace)
-            return Rendered(out, bitmap.width, bitmap.height)
+            val carried = carryExif(item, facts, out, bitmap.width, bitmap.height, stripLocation && !forReplace, forReplace)
+            return Rendered(out, bitmap.width, bitmap.height, carried)
         } finally {
             bitmap.recycle()
         }
     }
 
-    private fun carryExif(item: MediaItem, facts: CompressFacts, out: File, w: Int, h: Int, stripLocation: Boolean, forReplace: Boolean) {
+    /** True when the EXIF went into [out]; false when the original had none or a PNG/WebP would not take it (the picture is kept without). */
+    private fun carryExif(item: MediaItem, facts: CompressFacts, out: File, w: Int, h: Int, stripLocation: Boolean, forReplace: Boolean): Boolean {
         val source = EditSource.readExif(resolver, readUri(item))
-        if (source.isEmpty() && facts.kind != CompressKind.JPEG) return
+        if (source.isEmpty() && facts.kind != CompressKind.JPEG) return false
         val tags = ExifCarry.plan(source, stripLocation, if (forReplace) 0L else item.fileDateMs, ZoneId.systemDefault(), w, h, item.cameraDateMs)
-        try {
+        return try {
             ExifInterface(out).apply {
                 for ((tag, value) in tags) setAttribute(tag, value)
                 saveAttributes()
             }
+            true
         } catch (e: Exception) {
             // A JPEG without its dates and camera is a different photo: fail the save. Others keep the picture only.
             if (facts.kind == CompressKind.JPEG) throw e
             Log.w(TAG, "carryExif: ${item.id} written without EXIF", e)
+            false
         }
     }
 

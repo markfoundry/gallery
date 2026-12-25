@@ -422,7 +422,7 @@ class SingleEngine private constructor(private val app: Context) {
                     failed++
                     continue
                 }
-                val done = if (request.save == CompressSave.REPLACE) replaceOriginal(item, facts, request, tmp) else saveCopy(item, facts, tmp)
+                val done = if (request.save == CompressSave.REPLACE) replaceOriginal(item, facts, request, tmp) else saveCopy(item, facts, tmp, rendered.exifCarried)
                 if (done == null) {
                     failed++
                     continue
@@ -441,7 +441,7 @@ class SingleEngine private constructor(private val app: Context) {
     }
 
     /** The compressed [file] as a new photo next to [item]: the SingleDone, its id and its name; null when it could not be saved. */
-    private fun saveCopy(item: MediaItem, facts: CompressFacts, file: File): Triple<SingleDone, Long?, String>? {
+    private fun saveCopy(item: MediaItem, facts: CompressFacts, file: File, exifCarried: Boolean): Triple<SingleDone, Long?, String>? {
         val folder = SaveRules.targetFolder(item.relativePath)
         val stem = item.name.substringBeforeLast('.').replace(Regex("""_compressed\d*$""", RegexOption.IGNORE_CASE), "")
         val name = SingleNames.compressed(item.name, facts.kind, namesLike(folder, stem), facts.ext)
@@ -452,8 +452,11 @@ class SingleEngine private constructor(private val app: Context) {
         }
         val uri = LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, name, mime, listOf(folder), item.fileDateMs, file) ?: return null
         val id = ContentUris.parseId(uri)
-        val stored = app.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: name
-        return Triple(SingleDone.CompressedCopy(id), id, stored)
+        val row = arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.SIZE)
+        val key = app.contentResolver.query(uri, row, null, null)?.use { c -> if (c.moveToFirst()) DateKey(id, c.getString(1) ?: folder, c.getString(0) ?: name, c.getLong(2)) else null }
+        // A date only the file's times gave (no camera date), or one the EXIF could not carry, is kept in Photos as an estimate.
+        if (key != null && item.takenMs > 0 && (item.fileDateMs == 0L || !exifCarried)) DateOverrideStore.get(app).setKeys(listOf(key to item.takenMs), estimated = setOf(id))
+        return Triple(SingleDone.CompressedCopy(id), id, key?.name ?: name)
     }
 
     private fun namesLike(folder: String, stem: String): List<String> {
@@ -502,10 +505,10 @@ class SingleEngine private constructor(private val app: Context) {
     private inner class UndoPort(private val replaced: Map<Long, MediaItem>) : SingleUndo.Port {
         override suspend fun restoreJpg(id: Long): Boolean {
             val a = actions ?: return false
+            val seen = a.answered
             withContext(Dispatchers.Main) { a.restore(listOf(ConvertPlan.itemOf(Planned(id, library.current(id) ?: FileId("", "", 0), 0, 0, 0, false)))) }
             return awaitTrashState(listOf(id), wanted = false, seen).contains(id)
         }
-            val seen = a.answered
 
         override fun reverseRemap(change: IdChange) {
             BuiltInRemaps.register(app)
@@ -560,10 +563,10 @@ class SingleEngine private constructor(private val app: Context) {
         private const val EVENT_BUFFER = 8
         private const val TRASH_WAIT_MS = 120_000L
         private const val TRASH_POLL_MS = 500L
+        private const val TRASH_AFTER_ANSWER_MS = 3_000L
 
         @Volatile private var instance: SingleEngine? = null
 
-        private const val TRASH_AFTER_ANSWER_MS = 3_000L
         fun get(context: Context): SingleEngine = instance ?: synchronized(this) {
             instance ?: SingleEngine(context.applicationContext).also { instance = it }
         }
