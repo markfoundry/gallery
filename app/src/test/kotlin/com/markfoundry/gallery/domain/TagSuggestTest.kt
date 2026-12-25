@@ -66,10 +66,13 @@ class TagSuggestTest {
     }
 
     @Test
-    fun theTuningIsPinnedOnPurpose() {
-        // UNVERIFIED on real photos (docs/TAGS.md): change these with the check there.
-        assertEquals(0.25f, SuggestTuning.FLOOR, 0f)
-        assertEquals(3, SuggestTuning.MAX)
+    fun theDefaultsCutAtTheFloorAndAtTheMaximumWhateverTheirValues() {
+        // The tuning is UNVERIFIED on real photos (docs/TAGS.md) and will change: this holds for any value.
+        val above = TagSuggestions.rank(unit(0, along = SuggestTuning.FLOOR + 0.02f, other = 5), labels, emptySet())
+        assertEquals(listOf("beach"), above.map { it.name })
+        assertTrue(TagSuggestions.rank(unit(0, along = SuggestTuning.FLOOR - 0.02f, other = 5), labels, emptySet()).isEmpty())
+        val many = (1..SuggestTuning.MAX + 3).map { LabelVector("l$it", unit(0)) }
+        assertEquals(SuggestTuning.MAX, TagSuggestions.rank(unit(0), many, emptySet()).size)
     }
 
     // --- The vocabulary ---
