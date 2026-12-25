@@ -57,6 +57,26 @@ object Sqlite3Cli {
     fun render(ops: List<TagOp>): String = ops.flatMap { TagsSql.render(it) }.joinToString("\n") { bind(it) }
 
     fun schema(): String = TagsSql.statementsFor(0, TagsSql.VERSION).joinToString(";\n", postfix = ";\n")
+
+    /** The `.mode json` arrays of [TagsSql.LOAD], one per query, as the rows [TagsSql.assemble] takes. */
+    fun rowsOf(arrays: List<JSONArray>): TagRows {
+        fun JSONArray.each() = (0 until length()).map { getJSONObject(it) }
+        return TagRows(
+            arrays[0].each().map { Tag(it.getLong("id"), it.getString("name"), it.getInt("colour")) },
+            arrays[1].each().map { PrintRow(it.getLong("file_id"), it.getLong("media_id"), it.getString("path"), it.getString("name"), it.getLong("size"), it.getLong("missing_ms")) },
+            arrays[2].each().map { LinkRow(it.getLong("file_id"), it.getLong("tag_id")) },
+            arrays[3].each().map { RatingRow(it.getLong("file_id"), it.getInt("stars"), it.getInt("colour_label")) },
+            arrays[4].each().map { MetaRow(it.getString("key"), it.getString("value")) },
+        )
+    }
+
+    /** [script] run against [db] followed by every query of [TagsSql.LOAD]: what a start would read back. */
+    fun read(script: String, db: String = ":memory:"): TagLibrary {
+        val load = TagsSql.LOAD.joinToString("\n") { "$it;\n.print @@" }
+        val (code, arrays) = run("$script\n.mode json\n$load\n", db)
+        check(code == 0) { "the script failed" }
+        return TagsSql.assemble(rowsOf(arrays))
+    }
 }
 
 /**
@@ -77,13 +97,7 @@ class Sqlite3FilePersistence(val file: File) : TagPersistence {
         val read = TagsSql.LOAD.joinToString("\n") { "$it;\n.print @@" }
         val (code, arrays) = Sqlite3Cli.run(".mode json\n$read\n", file.path)
         if (code != 0) return null
-        fun JSONArray.each() = (0 until length()).map { getJSONObject(it) }
-        return TagsSql.assemble(
-            arrays[0].each().map { Tag(it.getLong("id"), it.getString("name"), it.getInt("colour")) },
-            arrays[1].each().map { PrintRow(it.getLong("media_id"), it.getString("path"), it.getString("name"), it.getLong("size"), it.getLong("missing_ms")) },
-            arrays[2].each().map { LinkRow(it.getLong("media_id"), it.getLong("tag_id")) },
-            arrays[3].each().map { RatingRow(it.getLong("media_id"), it.getInt("stars"), it.getInt("colour_label")) },
-        )
+        return TagsSql.assemble(Sqlite3Cli.rowsOf(arrays))
     }
 
     override fun apply(ops: List<TagOp>) {

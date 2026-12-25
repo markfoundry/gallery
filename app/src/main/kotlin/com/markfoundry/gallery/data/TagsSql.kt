@@ -9,11 +9,17 @@ import com.markfoundry.gallery.domain.TaggedFile
 /** One statement and what its question marks stand for (numbers as [Long] or [Int], text as [String]). */
 class Stmt(val sql: String, val args: List<Any> = emptyList())
 
-class PrintRow(val id: Long, val path: String, val name: String, val size: Long, val missingMs: Long)
+/** One row of `media_prints`: an entry's own [fileId], the MediaStore id last seen for it and its print. */
+class PrintRow(val fileId: Long, val mediaId: Long, val path: String, val name: String, val size: Long, val missingMs: Long)
 
-class LinkRow(val mediaId: Long, val tagId: Long)
+class LinkRow(val fileId: Long, val tagId: Long)
 
-class RatingRow(val mediaId: Long, val stars: Int, val label: Int)
+class RatingRow(val fileId: Long, val stars: Int, val label: Int)
+
+class MetaRow(val key: String, val value: String)
+
+/** Everything a start reads, in the order of [TagsSql.LOAD]. */
+class TagRows(val tags: List<Tag>, val prints: List<PrintRow>, val links: List<LinkRow>, val ratings: List<RatingRow>, val meta: List<MetaRow>)
 
 /**
  * The SQL behind [SqliteTagPersistence], apart from it so the JVM tests can run every statement against the desktop
@@ -25,29 +31,33 @@ class RatingRow(val mediaId: Long, val stars: Int, val label: Int)
  * work and cannot be rebuilt.
  *
  * Tables: `tags` (a name is unique without regard to ASCII case; the app also folds the rest of Unicode before it
- * writes), `media_prints` (one row per photo that has anything: its id and the folder, name and size by which it is
- * found again, [com.markfoundry.gallery.data.SameFile]), `media_tags` and `ratings`, both of which go when their photo or
- * tag does. The `media_id` of the design is the id of `media_prints`.
+ * writes), `media_prints` (one row per photo that has anything: its own `file_id`, the MediaStore id last seen for it and
+ * the folder, name and size by which it is found again, [com.markfoundry.gallery.data.SameFile]), `media_tags` and
+ * `ratings`, both of which go when their photo or tag does, and `meta` (the counters that keep ids from ever being used
+ * twice, and the volumes that held tagged photos).
  */
 object TagsSql {
     const val VERSION = 1
 
-    val TABLES = listOf("tags", "media_prints", "media_tags", "ratings")
+    val TABLES = listOf("tags", "media_prints", "media_tags", "ratings", "meta")
 
     /**
      * `STEPS[v - 1]` brings a file from version v - 1 to v; the first creates version 1. A step only ever adds (a table, a
-     * column, an index), so an upgrade keeps what is stored and an older app reading a newer file still understands it.
+     * column, an index), so an upgrade keeps what is stored. A file from a NEWER app is never opened for writing: see
+     * [openVerdict].
      */
     val STEPS: List<List<String>> = listOf(
         listOf(
             "CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, colour INTEGER NOT NULL DEFAULT 0)",
-            "CREATE TABLE media_prints (media_id INTEGER PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, " +
-                "missing_ms INTEGER NOT NULL DEFAULT 0)",
-            "CREATE TABLE media_tags (media_id INTEGER NOT NULL REFERENCES media_prints (media_id) ON DELETE CASCADE, " +
-                "tag_id INTEGER NOT NULL REFERENCES tags (id) ON DELETE CASCADE, PRIMARY KEY (media_id, tag_id))",
+            "CREATE TABLE media_prints (file_id INTEGER PRIMARY KEY, media_id INTEGER NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, " +
+                "size INTEGER NOT NULL, missing_ms INTEGER NOT NULL DEFAULT 0)",
+            "CREATE INDEX media_prints_media ON media_prints (media_id)",
+            "CREATE TABLE media_tags (file_id INTEGER NOT NULL REFERENCES media_prints (file_id) ON DELETE CASCADE, " +
+                "tag_id INTEGER NOT NULL REFERENCES tags (id) ON DELETE CASCADE, PRIMARY KEY (file_id, tag_id))",
             "CREATE INDEX media_tags_tag ON media_tags (tag_id)",
-            "CREATE TABLE ratings (media_id INTEGER PRIMARY KEY REFERENCES media_prints (media_id) ON DELETE CASCADE, " +
+            "CREATE TABLE ratings (file_id INTEGER PRIMARY KEY REFERENCES media_prints (file_id) ON DELETE CASCADE, " +
                 "stars INTEGER NOT NULL DEFAULT 0, colour_label INTEGER NOT NULL DEFAULT 0)",
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
         ),
     )
 
@@ -58,38 +68,91 @@ object TagsSql {
         return if (from >= to) emptyList() else steps.subList(from, to).flatten()
     }
 
-    /** What a start reads, in the order [assemble] takes it. */
+    /** What to do with a file whose stored version is [stored] when this app's is [ours]. */
+    enum class OpenVerdict { CREATE, UPGRADE, AS_IS, TOO_NEW }
+
+    /**
+     * A file from a newer version of the app is TOO_NEW: it must not be opened for writing, because lowering its stored
+     * version would make a later upgrade run steps that were already run (and fail), and because this app does not know what
+     * the newer one added. The caller refuses to open it (the tags then show as unreadable, and nothing is written).
+     */
+    fun openVerdict(stored: Int, ours: Int = VERSION): OpenVerdict = when {
+        stored == 0 -> OpenVerdict.CREATE
+        stored < ours -> OpenVerdict.UPGRADE
+        stored == ours -> OpenVerdict.AS_IS
+        else -> OpenVerdict.TOO_NEW
+    }
+
+    /**
+     * The names a damaged file is kept under, tried in order: the first that does not exist yet. All are taken: null, and the
+     * damaged file stays where it is (a copy is never overwritten and the file is never deleted).
+     */
+    val BACKUP_SUFFIXES = listOf(".bak", ".bak2", ".bak3")
+
+    fun backupSuffix(taken: (String) -> Boolean): String? = BACKUP_SUFFIXES.firstOrNull { !taken(it) }
+
+    /** What a start reads, as [TagRows]. */
     val LOAD = listOf(
         "SELECT id, name, colour FROM tags ORDER BY id",
-        "SELECT media_id, path, name, size, missing_ms FROM media_prints",
-        "SELECT media_id, tag_id FROM media_tags",
-        "SELECT media_id, stars, colour_label FROM ratings",
+        "SELECT file_id, media_id, path, name, size, missing_ms FROM media_prints",
+        "SELECT file_id, tag_id FROM media_tags",
+        "SELECT file_id, stars, colour_label FROM ratings",
+        "SELECT key, value FROM meta",
     )
 
     const val UPSERT_TAG = "INSERT INTO tags (id, name, colour) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name, colour = excluded.colour"
     const val DELETE_TAG = "DELETE FROM tags WHERE id = ?"
-    const val DELETE_PRINT = "DELETE FROM media_prints WHERE media_id = ?"
-    const val INSERT_PRINT = "INSERT INTO media_prints (media_id, path, name, size, missing_ms) VALUES (?, ?, ?, ?, ?)"
-    const val INSERT_LINK = "INSERT INTO media_tags (media_id, tag_id) VALUES (?, ?)"
-    const val INSERT_RATING = "INSERT INTO ratings (media_id, stars, colour_label) VALUES (?, ?, ?)"
+    const val DELETE_PRINT = "DELETE FROM media_prints WHERE file_id = ?"
+    const val UPSERT_PRINT = "INSERT INTO media_prints (file_id, media_id, path, name, size, missing_ms) VALUES (?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT (file_id) DO UPDATE SET media_id = excluded.media_id, path = excluded.path, name = excluded.name, size = excluded.size, missing_ms = excluded.missing_ms"
+    const val INSERT_LINK = "INSERT OR IGNORE INTO media_tags (file_id, tag_id) VALUES (?, ?)"
+    const val DELETE_LINKS = "DELETE FROM media_tags WHERE file_id = ?"
+    const val UPSERT_RATING = "INSERT INTO ratings (file_id, stars, colour_label) VALUES (?, ?, ?) " +
+        "ON CONFLICT (file_id) DO UPDATE SET stars = excluded.stars, colour_label = excluded.colour_label"
+    const val DELETE_RATING = "DELETE FROM ratings WHERE file_id = ?"
     const val DELETE_ALL_PRINTS = "DELETE FROM media_prints"
     const val DELETE_ALL_TAGS = "DELETE FROM tags"
 
-    /** Every fixed statement, for the schema check. */
-    val ALL_STATEMENTS = listOf(UPSERT_TAG, DELETE_TAG, DELETE_PRINT, INSERT_PRINT, INSERT_LINK, INSERT_RATING, DELETE_ALL_PRINTS, DELETE_ALL_TAGS)
+    /** A counter only ever goes up, whatever is asked: the database keeps the larger of the stored and the new value. */
+    const val RAISE_COUNTER = "INSERT INTO meta (key, value) VALUES (?, ?) " +
+        "ON CONFLICT (key) DO UPDATE SET value = CASE WHEN CAST(excluded.value AS INTEGER) > CAST(meta.value AS INTEGER) THEN excluded.value ELSE meta.value END"
+    const val PUT_META = "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value"
 
-    /** How [op] is written: PutFile replaces everything stored for the photo (and for the id it had before). */
+    const val NEXT_TAG_ID = "next_tag_id"
+    const val NEXT_FILE_ID = "next_file_id"
+    const val VOLUMES = "volumes"
+
+    /** Every fixed statement, for the schema check. */
+    val ALL_STATEMENTS = listOf(
+        UPSERT_TAG, DELETE_TAG, DELETE_PRINT, UPSERT_PRINT, INSERT_LINK, DELETE_LINKS, UPSERT_RATING, DELETE_RATING,
+        DELETE_ALL_PRINTS, DELETE_ALL_TAGS, RAISE_COUNTER, PUT_META,
+    )
+
+    /**
+     * How [op] is written. PutFile is an upsert of that one entry: its print row is updated in place (never deleted, so
+     * nothing else cascades away), its links are the ones it has now (its own links that it no longer has go; no other
+     * entry is touched), its rating is set or removed.
+     */
     fun render(op: TagOp): List<Stmt> = when (op) {
         is TagOp.PutTag -> listOf(Stmt(UPSERT_TAG, listOf(op.tag.id, op.tag.name, op.tag.colour)))
         is TagOp.DeleteTag -> listOf(Stmt(DELETE_TAG, listOf(op.id)))
-        is TagOp.DeleteFiles -> op.ids.map { Stmt(DELETE_PRINT, listOf(it)) }
+        is TagOp.DeleteFiles -> op.fileIds.map { Stmt(DELETE_PRINT, listOf(it)) }
+        is TagOp.SetCounters -> listOf(
+            Stmt(RAISE_COUNTER, listOf(NEXT_TAG_ID, op.nextTagId.toString())),
+            Stmt(RAISE_COUNTER, listOf(NEXT_FILE_ID, op.nextFileId.toString())),
+        )
+        is TagOp.SetVolumes -> listOf(Stmt(PUT_META, listOf(VOLUMES, encodeVolumes(op.names))))
         is TagOp.PutFile -> buildList {
             val f = op.file
-            op.replacing?.takeIf { it != f.key.id }?.let { add(Stmt(DELETE_PRINT, listOf(it))) }
-            add(Stmt(DELETE_PRINT, listOf(f.key.id)))
-            add(Stmt(INSERT_PRINT, listOf(f.key.id, f.key.path, f.key.name, f.key.size, f.missingSinceMs)))
-            for (t in f.tagIds.sorted()) add(Stmt(INSERT_LINK, listOf(f.key.id, t)))
-            if (f.stars > 0 || f.label > 0) add(Stmt(INSERT_RATING, listOf(f.key.id, f.stars, f.label)))
+            add(Stmt(UPSERT_PRINT, listOf(f.fileId, f.key.id, f.key.path, f.key.name, f.key.size, f.missingSinceMs)))
+            val tags = f.tagIds.sorted()
+            if (tags.isEmpty()) {
+                add(Stmt(DELETE_LINKS, listOf(f.fileId)))
+            } else {
+                add(Stmt("DELETE FROM media_tags WHERE file_id = ? AND tag_id NOT IN (${tags.joinToString(",") { "?" }})", listOf<Any>(f.fileId) + tags))
+                for (t in tags) add(Stmt(INSERT_LINK, listOf(f.fileId, t)))
+            }
+            if (f.stars > 0 || f.label > 0) add(Stmt(UPSERT_RATING, listOf(f.fileId, f.stars, f.label))) else add(Stmt(DELETE_RATING, listOf(f.fileId)))
         }
     }
 
@@ -99,21 +162,35 @@ object TagsSql {
         add(Stmt(DELETE_ALL_TAGS))
         for (t in library.tags) addAll(render(TagOp.PutTag(t)))
         for (f in library.entries) addAll(render(TagOp.PutFile(f)))
+        addAll(render(TagOp.SetCounters(library.nextTagId, library.nextFileId)))
+        addAll(render(TagOp.SetVolumes(library.volumes)))
     }
 
+    private fun encodeVolumes(names: Set<String>): String = names.sorted().joinToString("\n")
+
+    private fun decodeVolumes(raw: String?): Set<String> = raw.orEmpty().split('\n').filter { it.isNotBlank() }.toSet()
+
     /** The rows of [LOAD] as a library; links to a tag that is gone and photos with nothing left are dropped. */
-    fun assemble(tags: List<Tag>, prints: List<PrintRow>, links: List<LinkRow>, ratings: List<RatingRow>): TagLibrary {
-        val linked = links.groupBy({ it.mediaId }, { it.tagId })
-        val rated = ratings.associateBy { it.mediaId }
-        val files = prints.map { p ->
+    fun assemble(rows: TagRows): TagLibrary {
+        val linked = rows.links.groupBy({ it.fileId }, { it.tagId })
+        val rated = rows.ratings.associateBy { it.fileId }
+        val meta = rows.meta.associate { it.key to it.value }
+        val files = rows.prints.map { p ->
             TaggedFile(
-                key = TagKey(p.id, p.path, p.name, p.size),
-                tagIds = linked[p.id].orEmpty().toSet(),
-                stars = rated[p.id]?.stars ?: 0,
-                label = rated[p.id]?.label ?: 0,
+                fileId = p.fileId,
+                key = TagKey(p.mediaId, p.path, p.name, p.size),
+                tagIds = linked[p.fileId].orEmpty().toSet(),
+                stars = rated[p.fileId]?.stars ?: 0,
+                label = rated[p.fileId]?.label ?: 0,
                 missingSinceMs = p.missingMs,
             )
         }
-        return TagLibrary.of(tags, files)
+        return TagLibrary.of(
+            rows.tags,
+            files,
+            nextTagId = meta[NEXT_TAG_ID]?.toLongOrNull() ?: 1,
+            nextFileId = meta[NEXT_FILE_ID]?.toLongOrNull() ?: 1,
+            volumes = decodeVolumes(meta[VOLUMES]),
+        )
     }
 }

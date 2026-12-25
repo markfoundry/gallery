@@ -3,6 +3,7 @@ package com.markfoundry.gallery.domain
 import com.markfoundry.gallery.domain.OrganizeFixtures.item
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -121,7 +122,7 @@ class TagsTest {
         val (l, beach) = made(TagLibrary.EMPTY, "beach")
         val once = l.addTags(listOf(a), listOf(beach.id)).library
         val gone = once.removeTags(listOf(a), listOf(beach.id))
-        assertEquals(listOf<TagOp>(TagOp.DeleteFiles(listOf(a.id))), gone.ops)
+        assertEquals(listOf<TagOp>(TagOp.DeleteFiles(listOf(once.entryOf(a)!!.fileId))), gone.ops)
         assertTrue(gone.library.entriesFor(listOf(a)).all { it == null })
         // A rating keeps the photo.
         val rated = once.setStars(listOf(a), 4).library.removeTags(listOf(a), listOf(beach.id))
@@ -186,7 +187,7 @@ class TagsTest {
         assertTrue(ch.ops.first() == TagOp.DeleteTag(beach.id))
         assertTrue(ch.ops.none { it is TagOp.DeleteFiles })
         val emptied = ch.library.delete(family.id)
-        assertTrue(emptied.ops.any { it == TagOp.DeleteFiles(listOf(a.id)) })
+        assertTrue(emptied.ops.any { it == TagOp.DeleteFiles(listOf(lib.entryOf(a)!!.fileId)) })
         assertTrue(emptied.library.tags.isEmpty())
     }
 
@@ -244,11 +245,12 @@ class TagsTest {
         // Another file now has the old id (different name and size): it does not take the tags.
         val stranger = item(1, name = "other.jpg", size = 5)
         assertTrue(lib.tagsOf(stranger).isEmpty())
-        // Tagging the renumbered photo again re-keys the entry to the new id and writes it as a replacement.
-        val ch = lib.addTags(listOf(renumbered), listOf(beach.id))
-        val put = ch.ops.single() as TagOp.PutFile
+        // Tagging the renumbered photo again keeps its entry (same fileId) and re-keys it to the new id.
+        val ch = lib.setStars(listOf(renumbered), 2)
+        val put = ch.ops.filterIsInstance<TagOp.PutFile>().single()
         assertEquals(77L, put.file.key.id)
-        assertEquals(1L, put.replacing)
+        assertEquals(lib.entryOf(a)!!.fileId, put.file.fileId)
+        assertEquals(listOf("beach"), ch.library.tagsOf(renumbered).map { it.name })
     }
 
     @Test
@@ -274,9 +276,10 @@ class TagsTest {
         assertEquals(5, ch.library.starsOf(heic))
         assertEquals(3, ch.library.labelOf(heic))
         assertTrue(ch.library.tagsOf(a).isEmpty())
+        // The entry keeps its own fileId and takes the new id and print: one row updated in place.
         val put = ch.ops.single() as TagOp.PutFile
         assertEquals(heic.id, put.file.key.id)
-        assertEquals(a.id, put.replacing)
+        assertEquals(lib.entryOf(a)!!.fileId, put.file.fileId)
         // Again (a restart may apply a change twice): nothing happens.
         val twice = ch.library.remap(listOf(change))
         assertSame(ch.library, twice.library)
@@ -327,7 +330,7 @@ class TagsTest {
         assertNull(first.library.reconcile(listOf(a, c), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS - 1))
         val dropped = first.library.reconcile(listOf(a, c), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS)!!
         assertTrue(dropped.library.entriesFor(listOf(b)).all { it == null })
-        assertEquals(listOf<TagOp>(TagOp.DeleteFiles(listOf(b.id))), dropped.ops)
+        assertEquals(listOf<TagOp>(TagOp.DeleteFiles(listOf(lib.entryOf(b)!!.fileId))), dropped.ops)
         assertTrue(day * 30 == TagLibrary.PRUNE_GRACE_MS)
     }
 
@@ -348,24 +351,293 @@ class TagsTest {
         val ch = lib.reconcile(listOf(renumbered, c), emptyList(), nowMs = 1_000)!!
         val put = ch.ops.single() as TagOp.PutFile
         assertEquals(77L, put.file.key.id)
-        assertEquals(1L, put.replacing)
+        assertEquals(lib.entryOf(a)!!.fileId, put.file.fileId)
         assertEquals(listOf("beach"), ch.library.tagsOf(renumbered).map { it.name })
         assertNull(lib.reconcile(emptyList(), emptyList(), nowMs = 100 * day))
         assertNull(TagLibrary.EMPTY.reconcile(listOf(a), emptyList(), nowMs = 1))
     }
 
+    // --- Ids that are never used twice ---
+
     @Test
-    fun aPassThatWouldDropManyDropsNone() {
-        var lib = TagLibrary.EMPTY
-        val (l, t) = made(lib, "x")
-        lib = l
-        val many = (1L..120L).map { item(it, name = "p$it.jpg", size = 1000 + it) }
-        lib = lib.addTags(many, listOf(t.id)).library
-        val gone = lib.reconcile(listOf(item(500, name = "z.jpg", size = 1)), emptyList(), nowMs = 1_000)!!.library
-        // Every photo is now marked missing; a later pass past the grace would drop 120 of 120: held.
-        val later = gone.reconcile(listOf(item(500, name = "z.jpg", size = 1)), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS)
-        assertTrue(later == null || later.ops.none { it is TagOp.DeleteFiles })
-        assertEquals(120, gone.counts(many)[t.id])
+    fun aTagIdIsNeverGivenTwiceNotEvenAfterTheNewestTagIsDeleted() {
+        val (l1, beach) = made(TagLibrary.EMPTY, "beach")
+        val (l2, sea) = made(l1, "sea")
+        val gone = l2.delete(sea.id)
+        val (l3, fresh) = made(gone.library, "fresh")
+        assertTrue("a deleted tag's id must not come back", fresh.id > sea.id)
+        assertEquals(setOf(beach.id, fresh.id), l3.tags.map { it.id }.toSet())
+        // The counter is written with the tag, and what was written is enough to carry on after a restart.
+        assertTrue(l3.nextTagId > fresh.id)
+        assertTrue(l3.create("again")!!.ops.any { it is TagOp.SetCounters })
+        val reloaded = TagLibrary.of(l3.tags, l3.entries, nextTagId = l3.nextTagId, nextFileId = l3.nextFileId)
+        assertTrue(reloaded.create("next")!!.tag!!.id > fresh.id)
+    }
+
+    @Test
+    fun aSavedCounterBelowTheIdsInUseIsRaisedPastThem() {
+        val lib = TagLibrary.of(listOf(Tag(7, "x")), listOf(TaggedFile(40, TagKey(1, "DCIM/Camera/", "a.jpg", 5), setOf(7))), nextTagId = 1, nextFileId = 1)
+        assertEquals(8L, lib.create("y")!!.tag!!.id)
+        assertEquals(41L, lib.nextFileId)
+    }
+
+    // --- Names ---
+
+    @Test
+    fun aNameWithAnAccentIsTheSameNameHoweverItIsTyped() {
+        val composed = "caf\u00e9"
+        val decomposed = "cafe\u0301"
+        val (lib, cafe) = made(TagLibrary.EMPTY, decomposed)
+        // Kept in its composed form, and found by either.
+        assertEquals(composed, cafe.name)
+        assertEquals(cafe, lib.named(composed))
+        assertEquals(cafe, lib.named(decomposed.uppercase()))
+        val again = lib.create(composed)!!
+        assertSame(lib, again.library)
+        assertEquals("You already have a tag called “$composed”", lib.nameProblem(decomposed))
+        assertEquals(composed, TagNames.clean(decomposed))
+        assertEquals(TagNames.key(composed), TagNames.key(decomposed))
+    }
+
+    // --- Two photos, one id ---
+
+    private fun tagged(lib: TagLibrary, tag: Tag, vararg items: com.markfoundry.gallery.data.MediaItem) = lib.addTags(items.toList(), listOf(tag.id)).library
+
+    @Test
+    fun twoPhotosThatSwapIdsEachKeepTheirOwnTagsAndAnEditCannotOverwriteTheOther() {
+        // The same size on purpose: the id rule alone would take one for the other.
+        val x = item(5, name = "x.jpg", size = 500)
+        val y = item(6, name = "y.jpg", size = 500)
+        val (l1, beach) = made(TagLibrary.EMPTY, "beach")
+        val (l2, sea) = made(l1, "sea")
+        val lib = tagged(tagged(l2, beach, x), sea, y)
+        // A rebuild of MediaStore swaps their ids.
+        val x2 = x.copy(id = 6)
+        val y2 = y.copy(id = 5)
+        assertEquals(listOf("beach"), lib.tagsOf(x2).map { it.name })
+        assertEquals(listOf("sea"), lib.tagsOf(y2).map { it.name })
+        // Editing x (now id 6, the id y's entry was saved under) leaves y's entry alone.
+        val edited = lib.setStars(listOf(x2), 4)
+        assertEquals(1, edited.ops.filterIsInstance<TagOp.PutFile>().size)
+        assertEquals(4, edited.library.starsOf(x2))
+        assertEquals(listOf("beach"), edited.library.tagsOf(x2).map { it.name })
+        assertEquals(listOf("sea"), edited.library.tagsOf(y2).map { it.name })
+        assertEquals(0, edited.library.starsOf(y2))
+        assertEquals(2, edited.library.entries.size)
+        // Clean-up follows both photos to their new ids; neither is ever missing, so neither is dropped.
+        val rec = lib.reconcile(listOf(x2, y2), emptyList(), nowMs = 1_000)!!
+        assertEquals(setOf(6L, 5L), rec.library.entries.map { it.key.id }.toSet())
+        assertTrue(rec.library.entries.all { it.missingSinceMs == 0L })
+        assertNull(rec.library.reconcile(listOf(x2, y2), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS + 1))
+        assertEquals(listOf("beach"), rec.library.tagsOf(x2).map { it.name })
+    }
+
+    @Test
+    fun editingANewPhotoThatGotAnotherTaggedPhotosOldIdLeavesThatPhotosEntryAlone() {
+        val old = item(1, name = "old.jpg", size = 11)
+        val (l, beach) = made(TagLibrary.EMPTY, "beach")
+        val lib = tagged(l, beach, old)
+        // After a rebuild MediaStore gave id 1 to a different photo, and old.jpg has id 2.
+        val newcomer = item(1, name = "new.png", size = 99)
+        val moved = old.copy(id = 2)
+        val edited = lib.setStars(listOf(newcomer), 3)
+        assertEquals(3, edited.library.starsOf(newcomer))
+        assertEquals(listOf("beach"), edited.library.tagsOf(moved).map { it.name })
+        assertEquals(2, edited.library.entries.size)
+        // One row written, and it is the newcomer's own: nothing of old.jpg's is replaced or deleted.
+        val ops = edited.ops
+        assertEquals(1, ops.filterIsInstance<TagOp.PutFile>().size)
+        assertTrue(ops.none { it is TagOp.DeleteFiles })
+        assertNotEquals(lib.entryOf(moved)!!.fileId, ops.filterIsInstance<TagOp.PutFile>().single().file.fileId)
+    }
+
+    // --- Taking changes back ---
+
+    @Test
+    fun undoingADeleteBringsTheTagBackWithItsOwnIdAndItsPhotosAndLeavesTheTagMadeSince() {
+        val (l1, beach) = made(TagLibrary.EMPTY, "beach")
+        val lib = tagged(l1, beach, a, b)
+        val del = lib.delete(beach.id)
+        // A tag made while the Undo was waiting: before, it took the deleted tag's id (the highest was reused).
+        val (l3, fresh) = made(del.library, "fresh")
+        assertNotEquals(beach.id, fresh.id)
+        val undone = l3.undo(del.undo!!)!!.library
+        assertEquals(beach, undone.tag(beach.id))
+        assertEquals("fresh", undone.tag(fresh.id)!!.name)
+        assertEquals(listOf("beach"), undone.tagsOf(a).map { it.name })
+        assertEquals(listOf("beach"), undone.tagsOf(b).map { it.name })
+        // Photos the delete forgot (nothing else was set on them) are made again.
+        assertEquals(2, undone.entries.size)
+    }
+
+    @Test
+    fun undoKeepsWhatChangedMeanwhile() {
+        val (l1, beach) = made(TagLibrary.EMPTY, "beach")
+        val (l2, sea) = made(l1, "sea")
+        val lib = tagged(tagged(l2, beach, a), sea, a)
+        val del = lib.delete(beach.id)
+        // Meanwhile: a rename, a recolour, a rating, and the photo's file became a HEIC with another id.
+        var now = del.library.rename(sea.id, "Shore")!!.library
+        now = now.recolour(sea.id, 3).library
+        now = now.setStars(listOf(a), 2).library
+        val heic = item(40, name = "a.heic", size = 55)
+        now = now.remap(listOf(TagIdChange(a.id, heic.id, FilePrint(a.name, a.relativePath, a.sizeBytes), FilePrint(heic.name, heic.relativePath, heic.sizeBytes)))).library
+        val undone = now.undo(del.undo!!)!!.library
+        assertEquals(Tag(sea.id, "Shore", 3), undone.tag(sea.id))
+        // The tags go back on the photo where it is now, not on the old file.
+        assertEquals(listOf("beach", "Shore"), undone.tagsOf(heic).map { it.name })
+        assertEquals(2, undone.starsOf(heic))
+        assertTrue(undone.tagsOf(a).isEmpty())
+        assertEquals(1, undone.entries.size)
+    }
+
+    @Test
+    fun undoingAMergeMovesBackOnlyThePhotosThatWereMoved() {
+        val (l1, beach) = made(TagLibrary.EMPTY, "beach")
+        val (l2, sea) = made(l1, "sea")
+        // a: beach only, b: both, c: sea only.
+        val lib = tagged(tagged(l2, beach, a, b), sea, b, c)
+        val merged = lib.merge(beach.id, sea.id)!!
+        for (p in listOf(a, b, c)) assertEquals(listOf("sea"), merged.library.tagsOf(p).map { it.name })
+        val back = merged.library.undo(merged.undo!!)!!.library
+        assertEquals(listOf("beach"), back.tagsOf(a).map { it.name })
+        assertEquals(listOf("beach", "sea"), back.tagsOf(b).map { it.name })
+        assertEquals(listOf("sea"), back.tagsOf(c).map { it.name })
+        assertEquals(beach, back.tag(beach.id))
+    }
+
+    @Test
+    fun undoingABulkRatingPutsBackEachPhotosOwnRating() {
+        val lib = TagLibrary.EMPTY.setStars(listOf(a), 2).library.setStars(listOf(b), 4).library
+        val all = lib.setStars(listOf(a, b, c), 5)
+        assertEquals(listOf(5, 5, 5), listOf(a, b, c).map { all.library.starsOf(it) })
+        val back = all.library.undo(all.undo!!)!!.library
+        assertEquals(listOf(2, 4, 0), listOf(a, b, c).map { back.starsOf(it) })
+        // The photo the edit made an entry for is forgotten again.
+        assertEquals(2, back.entries.size)
+        assertNull("undone twice does nothing more", back.undo(all.undo!!))
+    }
+
+    @Test
+    fun undoingABulkEditLeavesAChangeMadeAfterIt() {
+        val lib = TagLibrary.EMPTY
+        val all = lib.setStars(listOf(a, b), 5)
+        val later = all.library.setStars(listOf(a), 1).library
+        val back = later.undo(all.undo!!)!!.library
+        // a was rated again after the bulk edit: that stays. b still had the bulk rating: it is undone.
+        assertEquals(1, back.starsOf(a))
+        assertEquals(0, back.starsOf(b))
+    }
+
+    @Test
+    fun undoingATagAddRemovesItOnlyFromWhatGotIt() {
+        val (l1, beach) = made(TagLibrary.EMPTY, "beach")
+        val lib = tagged(l1, beach, a)
+        val added = lib.addTags(listOf(a, b), listOf(beach.id))
+        val back = added.library.undo(added.undo!!)
+        // a already had it, so the add did nothing to a: only b's entry goes.
+        assertEquals(listOf("beach"), back!!.library.tagsOf(a).map { it.name })
+        assertTrue(back.library.tagsOf(b).isEmpty())
+        val removed = lib.removeTags(listOf(a), listOf(beach.id))
+        val restored = removed.library.undo(removed.undo!!)!!.library
+        assertEquals(listOf("beach"), restored.tagsOf(a).map { it.name })
+    }
+
+    @Test
+    fun undoWhenATagWithTheSameNameWasMadeMeanwhileUsesThatTag() {
+        val (l1, beach) = made(TagLibrary.EMPTY, "beach")
+        val lib = tagged(l1, beach, a)
+        val del = lib.delete(beach.id)
+        val (l3, again) = made(del.library, "Beach")
+        val undone = l3.undo(del.undo!!)!!.library
+        assertEquals(listOf(again), undone.tags)
+        assertEquals(listOf("Beach"), undone.tagsOf(a).map { it.name })
+    }
+
+    // --- What a clean-up may drop ---
+
+    private val grace = TagLibrary.PRUNE_GRACE_MS
+
+    /** [n] photos with one tag, as a library and as the photos. */
+    private fun manyTagged(n: Int): Pair<TagLibrary, List<com.markfoundry.gallery.data.MediaItem>> {
+        val (l, t) = made(TagLibrary.EMPTY, "x")
+        val photos = (1L..n.toLong()).map { item(it, name = "p$it.jpg", size = 1000 + it) }
+        return l.addTags(photos, listOf(t.id)).library to photos
+    }
+
+    /** The library after the first [gone] photos went missing and a read a month later still does not have them. */
+    private fun monthLater(lib: TagLibrary, photos: List<com.markfoundry.gallery.data.MediaItem>, gone: Int, mounted: Set<String>? = null): TagChange? {
+        val seen = photos.drop(gone) + item(9_999, name = "other.jpg", size = 1)
+        val marked = lib.reconcile(seen, emptyList(), nowMs = 1_000, mounted = mounted)?.library ?: lib
+        return marked.reconcile(seen, emptyList(), nowMs = 1_000 + grace, mounted = mounted)
+    }
+
+    private fun dropped(c: TagChange?) = c?.ops?.filterIsInstance<TagOp.DeleteFiles>()?.sumOf { it.fileIds.size } ?: 0
+
+    @Test
+    fun fiftyOrFewerGoneAndUnderHalfAreDropped() {
+        val (lib, photos) = manyTagged(1_000)
+        assertEquals(50, dropped(monthLater(lib, photos, 50)))
+        assertEquals(1, dropped(monthLater(lib, photos, 1)))
+    }
+
+    @Test
+    fun moreThanFiftyGoneAreHeldEvenWhenFarUnderHalf() {
+        // 200 of 1,000 (an SD card that stayed out for a month): over the floor, under half.
+        val (lib, photos) = manyTagged(1_000)
+        assertEquals(0, dropped(monthLater(lib, photos, 200)))
+        assertEquals(0, dropped(monthLater(lib, photos, 51)))
+        // And the tags are all still there.
+        val kept = monthLater(lib, photos, 200)?.library ?: lib
+        assertEquals(1_000, kept.entries.size)
+    }
+
+    @Test
+    fun moreThanHalfGoneAreHeldEvenWhenFewerThanFifty() {
+        val (lib, photos) = manyTagged(40)
+        assertEquals(0, dropped(monthLater(lib, photos, 30)))
+        assertEquals(0, dropped(monthLater(lib, photos, 21)))
+        // Exactly half is not more than half.
+        assertEquals(20, dropped(monthLater(lib, photos, 20)))
+    }
+
+    @Test
+    fun nothingIsDroppedWhileAVolumeThatHeldTaggedPhotosIsNotMounted() {
+        val (lib, photos) = manyTagged(10)
+        val both = setOf("external_primary", "1234-5678")
+        // A read that sees everything with both volumes mounted: they are now known.
+        val known = lib.reconcile(photos + item(9_999, name = "other.jpg", size = 1), emptyList(), nowMs = 500, mounted = both)!!
+        assertEquals(both, known.library.volumes)
+        assertTrue(known.ops.any { it == TagOp.SetVolumes(both) })
+        // The card is taken out: 3 photos are missing, a month later still: a few, but held.
+        val internalOnly = setOf("external_primary")
+        assertEquals(0, dropped(monthLater(known.library, photos, 3, mounted = internalOnly)))
+        val marked = known.library.reconcile(photos.drop(3) + item(9_999, name = "other.jpg", size = 1), emptyList(), nowMs = 1_000, mounted = internalOnly)!!.library
+        assertEquals("a volume once known stays known while photos are missing", both, marked.volumes)
+        // The same read with the card mounted and the photos still not there: now they may go.
+        assertEquals(3, dropped(monthLater(known.library, photos, 3, mounted = both)))
+        // Unknown volumes (MediaStore would not say) leave the other guards in charge.
+        assertEquals(3, dropped(monthLater(known.library, photos, 3, mounted = null)))
+    }
+
+    @Test
+    fun aVolumeThatIsOutWithNothingMissingIsForgotten() {
+        val (lib, photos) = manyTagged(5)
+        val both = setOf("external_primary", "1234-5678")
+        val known = lib.reconcile(photos + item(9_999, name = "other.jpg", size = 1), emptyList(), nowMs = 500, mounted = both)!!.library
+        // Nothing tagged is missing: the card is simply not in this read, and nothing is held for it.
+        val later = known.reconcile(photos + item(9_999, name = "other.jpg", size = 1), emptyList(), nowMs = 600, mounted = setOf("external_primary"))!!
+        assertEquals(setOf("external_primary"), later.library.volumes)
+    }
+
+    @Test
+    fun aReadWithTrashButNoLibraryIsAFailedReadAndStartsNoTimers() {
+        val (l, beach) = made(TagLibrary.EMPTY, "beach")
+        val lib = tagged(l, beach, a, b)
+        assertNull(lib.reconcile(emptyList(), listOf(b), nowMs = 100 * day))
+        assertNull(lib.reconcile(emptyList(), emptyList(), nowMs = 100 * day))
+        // With a library the same Trash is read as usual.
+        assertEquals(1_000L, lib.reconcile(listOf(c), listOf(b), nowMs = 1_000)!!.library.entryOf(a)!!.missingSinceMs)
     }
 
     // --- Big libraries ---
@@ -379,7 +651,7 @@ class TagsTest {
         lib = l2
         lib = lib.addTags(library.filter { it.id % 25 == 0L }, listOf(beach.id)).library
         lib = lib.addTags(library.filter { it.id % 40 == 0L }, listOf(other.id)).library
-        // Warm up, then time.
+        lib.warm()
         lib.itemsWith(beach.id, library)
         val t0 = System.nanoTime()
         val hits = lib.itemsWith(beach.id, library)
@@ -390,6 +662,37 @@ class TagsTest {
         assertEquals(2_000, hits.size)
         assertEquals(1_250, counts[other.id])
         assertNotNull(states)
-        assertTrue("took $ms ms", ms < 1_500)
+        // Measured 45 to 70 ms with the host busy (load 35 to 50). This is about 6 times that: a lookup that regroups the entries or
+        // scans them per photo costs seconds at this size, which is what the bound is there to catch.
+        assertTrue("took $ms ms", ms < 400)
+    }
+
+    @Test
+    fun everyPhotoOfFiftyThousandTaggedStaysCheapToReadAndToEdit() {
+        val library = (1L..50_000L).map { item(it, name = "IMG_$it.jpg", size = 10_000 + it) }
+        val (l, beach) = made(TagLibrary.EMPTY, "beach")
+        val t0 = System.nanoTime()
+        val all = l.addTags(library, listOf(beach.id))
+        val bulkMs = (System.nanoTime() - t0) / 1_000_000
+        val lib = all.library.warm()
+        // A lookup of every photo, hits and a miss each.
+        val t1 = System.nanoTime()
+        val hits = lib.itemsWith(beach.id, library)
+        val miss = lib.entryOf(item(99_999, name = "nothing.jpg", size = 1))
+        val readMs = (System.nanoTime() - t1) / 1_000_000
+        // One star on one photo of the 50,000 (the copy of the entries and the indexes, as a tap costs it).
+        val t2 = System.nanoTime()
+        val one = lib.setStars(listOf(library[10]), 5).library.warm()
+        val editMs = (System.nanoTime() - t2) / 1_000_000
+        println("TagsTest 50k tagged: bulk add $bulkMs ms, read all $readMs ms, one edit $editMs ms")
+        assertEquals(50_000, hits.size)
+        assertNull(miss)
+        assertEquals(5, one.starsOf(library[10]))
+        assertEquals(50_000, all.undo!!.deltas.size)
+        // Measured with the host busy (load 35): bulk add 100 ms, read of all 27 ms, one edit 45 ms. The bounds are 8 to 11 times that, so
+        // a slow machine passes, and an edit or a missed lookup that starts doing per-photo work of its own (many seconds here) fails.
+        assertTrue("bulk add took $bulkMs ms", bulkMs < 1_000)
+        assertTrue("reading took $readMs ms", readMs < 300)
+        assertTrue("one edit took $editMs ms", editMs < 400)
     }
 }

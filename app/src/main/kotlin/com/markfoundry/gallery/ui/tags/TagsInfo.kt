@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,7 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -73,6 +75,7 @@ fun TagsInfoRow(item: MediaItem, modifier: Modifier = Modifier) {
     val library by store.flow.collectAsStateWithLifecycle()
     val haptics = LocalHaptics.current
     val motion = LocalMotion.current
+    val scope = rememberCoroutineScope()
     val tags = remember(library, item) { library.tagsOf(item) }
     val stars = remember(library, item) { library.starsOf(item) }
     val label = remember(library, item) { library.labelOf(item) }
@@ -88,7 +91,7 @@ fun TagsInfoRow(item: MediaItem, modifier: Modifier = Modifier) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 for (t in tags) TagChip(t) {
                     haptics.perform(HapticFeedbackType.ToggleOff)
-                    store.update { it.removeTags(listOf(item), listOf(t.id)) }
+                    scope.launch { store.edit { it.removeTags(listOf(item), listOf(t.id)) } }
                 }
                 AssistChip(
                     onClick = { sheet = true },
@@ -111,8 +114,10 @@ fun TagsInfoRow(item: MediaItem, modifier: Modifier = Modifier) {
                         AssistChip(
                             onClick = {
                                 haptics.perform(HapticFeedbackType.ToggleOn)
-                                val tag = store.create(s.name) ?: return@AssistChip
-                                store.update { it.addTags(listOf(item), listOf(tag.id)) }
+                                scope.launch {
+                                    val tag = store.edit { it.create(s.name) }?.tag ?: return@launch
+                                    store.edit { it.addTags(listOf(item), listOf(tag.id)) }
+                                }
                             },
                             label = { Text(dotCase(s.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
@@ -126,8 +131,8 @@ fun TagsInfoRow(item: MediaItem, modifier: Modifier = Modifier) {
         // No icon here: a star in the gutter reads as a sixth star of the rating.
         InfoLine(null) {
             Column {
-                StarRating(stars, { n -> store.update { it.setStars(listOf(item), n) } }, Modifier.semantics { contentDescription = TagText.ratingSpoken(stars) })
-                LabelPicker(label, { n -> store.update { it.setLabel(listOf(item), n) } })
+                StarRating(stars, { n -> scope.launch { store.edit { it.setStars(listOf(item), n) } } }, Modifier.semantics { contentDescription = TagText.ratingSpoken(stars) })
+                LabelPicker(label, { n -> scope.launch { store.edit { it.setLabel(listOf(item), n) } } })
             }
         }
     }

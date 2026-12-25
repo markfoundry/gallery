@@ -33,8 +33,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,9 +53,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Holds
 import com.markfoundry.gallery.domain.Tag
+import com.markfoundry.gallery.domain.TagChange
 import com.markfoundry.gallery.domain.TagLibrary
 import com.markfoundry.gallery.domain.TagNames
 import com.markfoundry.gallery.domain.TagSheetLogic
+import com.markfoundry.gallery.domain.TagUndo
 import com.markfoundry.gallery.ui.albums.ThumbRow
 import com.markfoundry.gallery.ui.albums.appear
 import com.markfoundry.gallery.ui.albums.itemMotion
@@ -67,6 +72,9 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Tags, rating and colour label for one photo or many (the Info sheet's "Add tag", the selection's Tag). Every tap
@@ -94,34 +102,49 @@ fun TagSheet(items: List<MediaItem>, onDismiss: (changed: Boolean) -> Unit) {
     val library by store.flow.collectAsStateWithLifecycle()
     val haptics = LocalHaptics.current
     val focus = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var changed by remember { mutableStateOf(false) }
     val many = items.size > 1
-    val states = remember(library, items) { library.states(items) }
-    val stars = remember(library, items) { library.commonStars(items) }
-    val label = remember(library, items) { library.commonLabel(items) }
+    // What the photos have is read off the main thread when there are many of them (select all on 50,000 is 50,000 lookups).
+    val quick = remember(library, items) { if (items.size <= SYNC_ITEMS) sheetViewOf(library, items) else null }
+    val slow by produceState(NO_VIEW, library, items) { if (items.size > SYNC_ITEMS) value = withContext(Dispatchers.Default) { sheetViewOf(library, items) } }
+    val view = quick ?: slow
+    val states = view.states
+    val stars = view.stars
+    val label = view.label
     // Fixed while the sheet is open (rows must not jump under a finger): most used first as of opening, new tags on top.
-    val usage = remember { usageOf(store.library) }
+    val usage by produceState(emptyMap<Long, Int>(), store) { value = withContext(Dispatchers.Default) { usageOf(store.library) } }
     var made by remember { mutableStateOf(emptyList<Long>()) }
-    val order = remember(library.tags, made) { orderOf(library.tags, usage, made) }
+    val order = remember(library.tags, made, usage) { orderOf(library.tags, usage, made) }
     val needle = TagNames.key(TagNames.clean(query))
     val shown = remember(order, needle) { if (needle.isEmpty()) order else order.filter { TagNames.key(it.name).contains(needle) } }
     val creatable = TagNames.clean(query).isNotEmpty() && library.named(query) == null
+    // What each tap did, newest last: Undo takes the last one back as reverse operations on whatever the tags are now.
+    val undos = remember { mutableStateListOf<TagUndo>() }
+
+    /** Runs [change] off the main thread and remembers how to take it back. */
+    fun apply(change: (TagLibrary) -> TagChange?) {
+        changed = true
+        scope.launch { store.edit(change)?.undo?.let { undos += it } }
+    }
 
     fun create() {
-        val tag = store.create(query) ?: return
-        store.update { it.addTags(items, listOf(tag.id)) }
-        made = made + tag.id
+        val name = query
         query = ""
         changed = true
         haptics.perform(HapticFeedbackType.Confirm)
+        scope.launch {
+            val tag = store.edit { it.create(name) }?.tag ?: return@launch
+            made = made + tag.id
+            store.edit { it.addTags(items, listOf(tag.id)) }?.undo?.let { undos += it }
+        }
     }
 
     fun toggle(tag: Tag) {
         val adds = TagSheetLogic.adds(TagSheetLogic.holds(states, tag.id))
-        store.update { if (adds) it.addTags(items, listOf(tag.id)) else it.removeTags(items, listOf(tag.id)) }
-        changed = true
         haptics.perform(if (adds) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+        apply { if (adds) it.addTags(items, listOf(tag.id)) else it.removeTags(items, listOf(tag.id)) }
     }
 
     ModalBottomSheet(
@@ -149,17 +172,17 @@ fun TagSheet(items: List<MediaItem>, onDismiss: (changed: Boolean) -> Unit) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (undos.isNotEmpty()) {
+                        TextButton(onClick = {
+                            val last = undos.removeAt(undos.lastIndex)
+                            scope.launch { store.edit { it.undo(last) } }
+                        }) { Text(dotCase("Undo")) }
+                    }
                     TextButton(onClick = { onDismiss(changed) }) { Text(dotCase("Done")) }
                 }
             }
             item(key = "rating") {
-                RatingBlock(stars, label, onStars = { n ->
-                    store.update { it.setStars(items, n) }
-                    changed = true
-                }, onLabel = { n ->
-                    store.update { it.setLabel(items, n) }
-                    changed = true
-                })
+                RatingBlock(stars, label, onStars = { n -> apply { it.setStars(items, n) } }, onLabel = { n -> apply { it.setLabel(items, n) } })
             }
             item(key = "field") {
                 OutlinedTextField(
@@ -218,6 +241,16 @@ fun TagSheet(items: List<MediaItem>, onDismiss: (changed: Boolean) -> Unit) {
         }
     }
 }
+
+/** What the chosen photos have, for the sheet: per tag all or some, the rating and the label (null when they differ). */
+private class SheetView(val states: Map<Long, Holds>, val stars: Int?, val label: Int?)
+
+private fun sheetViewOf(library: TagLibrary, items: List<MediaItem>) = SheetView(library.states(items), library.commonStars(items), library.commonLabel(items))
+
+private val NO_VIEW = SheetView(emptyMap(), 0, 0)
+
+/** Up to this many photos the sheet reads its state on the spot; beyond it, off the main thread. */
+private const val SYNC_ITEMS = 200
 
 /** How many photos have each tag, whether or not they are in the library now: the order the sheet lists tags in. */
 internal fun usageOf(library: TagLibrary): Map<Long, Int> {

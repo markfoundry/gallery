@@ -1,72 +1,43 @@
 package com.markfoundry.gallery.data
 
+import com.markfoundry.gallery.domain.FilePrint
 import com.markfoundry.gallery.domain.Holds
 import com.markfoundry.gallery.domain.OrganizeFixtures.item
 import com.markfoundry.gallery.domain.Tag
+import com.markfoundry.gallery.domain.TagChange
+import com.markfoundry.gallery.domain.TagIdChange
+import com.markfoundry.gallery.domain.TagKey
 import com.markfoundry.gallery.domain.TagLibrary
 import com.markfoundry.gallery.domain.TagOp
-import java.io.File
-import java.util.concurrent.TimeUnit
+import com.markfoundry.gallery.domain.TaggedFile
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * The SQL behind [SqliteTagPersistence] ([TagsSql]) run for real by the desktop `sqlite3` tool (skipped where it is
- * missing): the schema, every statement, the rules the schema enforces, each [TagOp] replayed against the file and
- * read back into a [TagLibrary], and the upgrade path. Not covered on the JVM: Android's SQLiteDatabase itself (binding,
- * the helper's callbacks), which only a device has.
+ * The SQL behind [SqliteTagPersistence] ([TagsSql]) run for real by the desktop `sqlite3` tool ([Sqlite3Cli]; where the
+ * tool is missing these tests FAIL, they are not skipped): the schema, every statement, the rules the schema enforces,
+ * each [TagOp] replayed against the file and read back into a [TagLibrary], and the upgrade path. Not covered on the JVM:
+ * Android's SQLiteDatabase itself (binding, the helper's callbacks), which only a device has.
  */
 class TagsSqlTest {
-    private val sqlite = File("/usr/bin/sqlite3")
+    private fun run(script: String) = Sqlite3Cli.run(script)
 
-    /**
-     * Runs [script] in a fresh in-memory database with foreign keys on. A `.print @@` after a SELECT ends its output:
-     * the arrays come back one per marker, in order (an empty result prints nothing, so it is an empty array).
-     */
-    private fun run(script: String): Pair<Int, List<JSONArray>> {
-        val p = ProcessBuilder(sqlite.path, "-bail", "-json", ":memory:").redirectErrorStream(true).start()
-        p.outputStream.bufferedWriter().use { it.write("PRAGMA foreign_keys = ON;\n$script") }
-        val out = p.inputStream.bufferedReader().readText()
-        check(p.waitFor(30, TimeUnit.SECONDS)) { "sqlite3 did not finish" }
-        if (p.exitValue() != 0) return p.exitValue() to emptyList<JSONArray>().also { println(out) }
-        val pieces = out.split("@@\n").dropLast(1)
-        return 0 to pieces.map { JSONArray(it.trim().ifEmpty { "[]" }) }
-    }
+    private fun render(vararg ops: TagOp): String = Sqlite3Cli.render(ops.toList())
 
-    private fun lit(v: Any): String = when (v) {
-        is Long, is Int -> v.toString()
-        else -> "'" + v.toString().replace("'", "''") + "'"
-    }
+    private val schema get() = Sqlite3Cli.schema()
 
-    private fun render(vararg ops: TagOp): String = ops.flatMap { TagsSql.render(it) }.joinToString("\n") { st ->
-        var i = 0
-        // Arguments are placed one by one into the question marks, left to right.
-        val sql = st.sql.map { c -> if (c == '?') lit(st.args[i++]) else c.toString() }.joinToString("")
-        "$sql;"
-    }
+    private fun load(script: String): TagLibrary = Sqlite3Cli.read("$schema$script")
 
-    private val schema get() = TagsSql.statementsFor(0, TagsSql.VERSION).joinToString(";\n", postfix = ";\n")
+    private fun counts(table: String) = ".mode json\nSELECT COUNT(*) AS n FROM $table;\n.print @@\n"
 
-    private fun load(script: String): TagLibrary {
-        val read = TagsSql.LOAD.joinToString("\n") { "$it;\n.print @@" }
-        val (code, arrays) = run("$schema$script\n.mode json\n$read\n")
-        assertEquals(0, code)
-        fun JSONArray.each() = (0 until length()).map { getJSONObject(it) }
-        return TagsSql.assemble(
-            arrays[0].each().map { Tag(it.getLong("id"), it.getString("name"), it.getInt("colour")) },
-            arrays[1].each().map { PrintRow(it.getLong("media_id"), it.getString("path"), it.getString("name"), it.getLong("size"), it.getLong("missing_ms")) },
-            arrays[2].each().map { LinkRow(it.getLong("media_id"), it.getLong("tag_id")) },
-            arrays[3].each().map { RatingRow(it.getLong("media_id"), it.getInt("stars"), it.getInt("colour_label")) },
-        )
-    }
+    private fun n(arrays: List<JSONArray>, i: Int) = arrays[i].getJSONObject(0).getInt("n")
 
     @Test
     fun everyStatementCompilesAgainstTheSchema() {
-        assumeTrue("no sqlite3 on this machine", sqlite.canExecute())
         val statements = TagsSql.LOAD + TagsSql.ALL_STATEMENTS
         val script = schema + statements.joinToString(";\n", postfix = ";\n") { "EXPLAIN $it" }
         val (code, _) = run(script)
@@ -75,45 +46,40 @@ class TagsSqlTest {
 
     @Test
     fun theCheckItselfCatchesABrokenStatement() {
-        assumeTrue("no sqlite3 on this machine", sqlite.canExecute())
         val (code, _) = run(schema + "EXPLAIN SELECT id, shade FROM tags;\n")
         assertTrue(code != 0)
     }
 
     @Test
     fun aTagNameIsUniqueWithoutRegardToAsciiCase() {
-        assumeTrue("no sqlite3 on this machine", sqlite.canExecute())
         val (code, _) = run(schema + "INSERT INTO tags (id, name, colour) VALUES (1, 'Beach', 0);\nINSERT INTO tags (id, name, colour) VALUES (2, 'beach', 0);\n")
         assertTrue("the second insert must fail", code != 0)
     }
 
     @Test
     fun deletingATagTakesItsLinksAndAForgottenPhotoTakesItsPrint() {
-        assumeTrue("no sqlite3 on this machine", sqlite.canExecute())
         val a = item(1, name = "a.jpg", size = 11)
         val made = TagLibrary.EMPTY.create("beach")!!
         val put = made.library.addTags(listOf(a), listOf(made.tag!!.id))
         val del = put.library.delete(made.tag!!.id)
-        val counts = ".mode json\nSELECT COUNT(*) AS n FROM media_tags;\n.print @@\nSELECT COUNT(*) AS n FROM tags;\n.print @@\nSELECT COUNT(*) AS n FROM media_prints;\n.print @@\n"
-        fun n(arrays: List<JSONArray>, i: Int) = arrays[i].getJSONObject(0).getInt("n")
+        val tables = counts("media_tags") + counts("tags") + counts("media_prints")
         // The tag alone: the cascade takes its links, the photo's print stays.
-        val (c1, tagOnly) = run(schema + render(*(made.ops + put.ops).toTypedArray()) + "\n" + render(TagOp.DeleteTag(made.tag!!.id)) + "\n" + counts)
+        val (c1, tagOnly) = run(schema + render(*(made.ops + put.ops).toTypedArray()) + "\n" + render(TagOp.DeleteTag(made.tag!!.id)) + "\n" + tables)
         assertEquals(0, c1)
         assertEquals(listOf(0, 0, 1), listOf(n(tagOnly, 0), n(tagOnly, 1), n(tagOnly, 2)))
         // The library's whole change: the photo is forgotten too.
         assertTrue(del.ops.any { it is TagOp.DeleteFiles })
-        val (c2, all) = run(schema + render(*(made.ops + put.ops + del.ops).toTypedArray()) + "\n" + counts)
+        val (c2, all) = run(schema + render(*(made.ops + put.ops + del.ops).toTypedArray()) + "\n" + tables)
         assertEquals(0, c2)
         assertEquals(listOf(0, 0, 0), listOf(n(all, 0), n(all, 1), n(all, 2)))
     }
 
     @Test
     fun changesReplayedAgainstTheFileReadBackAsTheSameLibrary() {
-        assumeTrue("no sqlite3 on this machine", sqlite.canExecute())
         val photos = (1L..6L).map { item(it, name = "p$it.jpg", size = 100 + it) }
         val ops = ArrayList<TagOp>()
         var lib = TagLibrary.EMPTY
-        fun step(change: com.markfoundry.gallery.domain.TagChange?) {
+        fun step(change: TagChange?) {
             val c = change!!
             ops += c.ops
             lib = c.library
@@ -131,12 +97,14 @@ class TagsSqlTest {
         step(lib.rename(cafe.id, "Cafés"))
         step(lib.recolour(family.id, 6))
         step(lib.removeTags(listOf(photos[3]), listOf(beach.id)))
-        // A photo that moved to a new id (renumbered) is written as a replacement.
+        // A photo that moved to a new id (renumbered) is one entry updated in place.
         step(lib.addTags(listOf(photos[0].copy(id = 70)), listOf(cafe.id)))
         step(lib.merge(family.id, beach.id))
         val read = load(render(*ops.toTypedArray()))
         assertEquals(lib.tags, read.tags)
         assertEquals(lib.entries.toSet(), read.entries.toSet())
+        assertEquals(lib.nextTagId, read.nextTagId)
+        assertEquals(lib.nextFileId, read.nextFileId)
         // And through the library's own reading.
         val now = photos.map { if (it.id == 1L) it.copy(id = 70) else it }
         assertEquals(lib.states(now), read.states(now))
@@ -144,8 +112,31 @@ class TagsSqlTest {
     }
 
     @Test
+    fun undoReplayedAgainstTheFileReadsBackAsTheUndoneLibrary() {
+        val photos = (1L..4L).map { item(it, name = "p$it.jpg", size = 100 + it) }
+        val ops = ArrayList<TagOp>()
+        var lib = TagLibrary.EMPTY
+        fun step(change: TagChange?): TagChange {
+            val c = change!!
+            ops += c.ops
+            lib = c.library
+            return c
+        }
+        step(lib.create("beach"))
+        step(lib.create("sea"))
+        val beach = lib.named("beach")!!
+        step(lib.addTags(photos, listOf(beach.id)))
+        step(lib.setStars(photos.take(2), 3))
+        val del = step(lib.delete(beach.id))
+        step(lib.undo(del.undo!!))
+        val read = load(render(*ops.toTypedArray()))
+        assertEquals(lib.tags, read.tags)
+        assertEquals(lib.entries.toSet(), read.entries.toSet())
+        assertEquals(4, read.entries.size)
+    }
+
+    @Test
     fun aFileNameWithAQuoteAndUnicodeSurvives() {
-        assumeTrue("no sqlite3 on this machine", sqlite.canExecute())
         val odd = item(9, name = "it's \"a\" ファイル.jpg", size = 5, path = "Pictures/O'Neil/")
         var lib = TagLibrary.EMPTY
         val t = lib.create("it's mine")!!.also { lib = it.library }
@@ -164,7 +155,6 @@ class TagsSqlTest {
 
     @Test
     fun anUpgradeKeepsWhatIsAlreadyStored() {
-        assumeTrue("no sqlite3 on this machine", sqlite.canExecute())
         // The first version's file with a photo in it, then a later additive step (a column), as a real upgrade would run.
         val a = item(1, name = "a.jpg", size = 11)
         var lib = TagLibrary.EMPTY
@@ -178,21 +168,121 @@ class TagsSqlTest {
     }
 
     @Test
+    fun aFileFromANewerAppIsNeverOpenedForWriting() {
+        assertEquals(TagsSql.OpenVerdict.CREATE, TagsSql.openVerdict(0, 1))
+        assertEquals(TagsSql.OpenVerdict.AS_IS, TagsSql.openVerdict(1, 1))
+        assertEquals(TagsSql.OpenVerdict.UPGRADE, TagsSql.openVerdict(1, 3))
+        // Version 3 read by an app that knows 1: lowering the stored version would run steps 2 and 3 again later.
+        assertEquals(TagsSql.OpenVerdict.TOO_NEW, TagsSql.openVerdict(3, 1))
+        // Running steps again really does fail, which is why the file is refused instead of lowered.
+        val twice = Sqlite3Cli.run(schema + TagsSql.statementsFor(0, 1).joinToString(";\n", postfix = ";\n"))
+        assertTrue(twice.first != 0)
+    }
+
+    @Test
+    fun aDamagedFileIsKeptUnderTheFirstFreeBackupNameAndNeverOverwritten() {
+        assertEquals(".bak", TagsSql.backupSuffix { false })
+        assertEquals(".bak2", TagsSql.backupSuffix { it == ".bak" })
+        assertEquals(".bak3", TagsSql.backupSuffix { it == ".bak" || it == ".bak2" })
+        // Every name taken: no name, so the damaged file stays where it is (and nothing is deleted).
+        assertNull(TagsSql.backupSuffix { true })
+    }
+
+    @Test
     fun replacingEverythingWritesTheWholeLibraryAgain() {
-        assumeTrue("no sqlite3 on this machine", sqlite.canExecute())
         val photos = (1L..3L).map { item(it, name = "p$it.jpg", size = 100 + it) }
         var lib = TagLibrary.EMPTY
         val t = lib.create("x")!!.also { lib = it.library }
         lib = lib.addTags(photos, listOf(t.tag!!.id)).library.setStars(photos.take(1), 2).library
         // Stale content first, then the rewrite: only the library is left.
         val stale = render(TagOp.PutTag(Tag(9, "stale")))
-        val rewrite = TagsSql.rewrite(lib).joinToString("\n") { st ->
-            var i = 0
-            st.sql.map { c -> if (c == '?') lit(st.args[i++]) else c.toString() }.joinToString("") + ";"
-        }
+        val rewrite = TagsSql.rewrite(lib).joinToString("\n") { Sqlite3Cli.bind(it) }
         val read = load("$stale\n$rewrite")
         assertEquals(lib.tags, read.tags)
         assertEquals(lib.entries.toSet(), read.entries.toSet())
+        assertEquals(lib.nextFileId, read.nextFileId)
         assertFalse(read.tags.any { it.name == "stale" })
+    }
+
+    // --- Writes that never take another photo's rows ---
+
+    private fun seeded(): Triple<TagLibrary, Tag, Tag> {
+        var lib = TagLibrary.EMPTY
+        val beach = lib.create("beach")!!.also { lib = it.library }.tag!!
+        val sea = lib.create("sea")!!.also { lib = it.library }.tag!!
+        val a = item(1, name = "a.jpg", size = 11)
+        val b = item(2, name = "b.jpg", size = 12)
+        lib = lib.addTags(listOf(a, b), listOf(beach.id, sea.id)).library.setStars(listOf(a, b), 4).library.setLabel(listOf(b), 2).library
+        return Triple(lib, beach, sea)
+    }
+
+    @Test
+    fun writingOnePhotoNeverDeletesAnotherPhotosTagsOrRating() {
+        val (lib, beach, sea) = seeded()
+        val a = item(1, name = "a.jpg", size = 11)
+        // The state of the file as saved, then one star tap on a.
+        val change = lib.setStars(listOf(a), 1)
+        val saved = Sqlite3Cli.render(writeAll(lib))
+        val read = load(saved + "\n" + render(*change.ops.toTypedArray()))
+        assertEquals(1, read.starsOf(a))
+        assertEquals(listOf("beach", "sea"), read.tagsOf(a).map { it.name })
+        val b = item(2, name = "b.jpg", size = 12)
+        assertEquals(listOf("beach", "sea"), read.tagsOf(b).map { it.name })
+        assertEquals(4, read.starsOf(b))
+        assertEquals(2, read.labelOf(b))
+        assertTrue(beach.id != sea.id)
+    }
+
+    /** The ops that write [lib] whole, one entry per PutFile (what a file made by many edits holds). */
+    private fun writeAll(lib: TagLibrary): List<TagOp> =
+        lib.tags.map { TagOp.PutTag(it) } + lib.entries.map { TagOp.PutFile(it) } + TagOp.SetCounters(lib.nextTagId, lib.nextFileId)
+
+    @Test
+    fun anEntryWrittenAgainIsUpdatedInPlaceWithoutLosingItsOtherRows() {
+        val (lib, _, sea) = seeded()
+        val e = lib.entries.first { it.key.name == "b.jpg" }
+        // Same entry, one tag fewer and a new MediaStore id: the print row is updated, its rating row stays, the other entry is untouched.
+        val moved = e.copy(key = TagKey(77, e.key.path, e.key.name, e.key.size), tagIds = e.tagIds - sea.id)
+        val read = load(Sqlite3Cli.render(writeAll(lib)) + "\n" + render(TagOp.PutFile(moved)))
+        val got = read.entries.first { it.fileId == e.fileId }
+        assertEquals(moved, got)
+        assertEquals(2, read.entries.size)
+        assertEquals(setOf(77L, 1L), read.entries.map { it.key.id }.toSet())
+    }
+
+    @Test
+    fun twoEntriesThatSwapMediaStoreIdsAreWrittenOneAfterTheOther() {
+        // The media id is not unique: a swap is two plain updates. (It was the primary key once, and a swap could not be written.)
+        val x = TaggedFile(1, TagKey(5, "DCIM/Camera/", "x.jpg", 500), setOf(1))
+        val y = TaggedFile(2, TagKey(6, "DCIM/Camera/", "y.jpg", 500), setOf(1))
+        val tag = Tag(1, "t")
+        val swapped = listOf(x.copy(key = x.key.copy(id = 6)), y.copy(key = y.key.copy(id = 5)))
+        val read = load(render(TagOp.PutTag(tag), TagOp.PutFile(x), TagOp.PutFile(y)) + "\n" + render(*swapped.map { TagOp.PutFile(it) }.toTypedArray()))
+        assertEquals(swapped.toSet(), read.entries.toSet())
+    }
+
+    @Test
+    fun aCounterOnlyEverGoesUpEvenWhenAskedToGoDown() {
+        val read = load(render(TagOp.SetCounters(10, 20)) + "\n" + render(TagOp.SetCounters(3, 4)))
+        assertEquals(10L, read.nextTagId)
+        assertEquals(20L, read.nextFileId)
+    }
+
+    @Test
+    fun theVolumesRoundTrip() {
+        val read = load(render(TagOp.SetVolumes(setOf("external_primary", "1234-5678"))))
+        assertEquals(setOf("external_primary", "1234-5678"), read.volumes)
+        assertEquals(emptySet<String>(), load(render(TagOp.SetVolumes(setOf("a"))) + "\n" + render(TagOp.SetVolumes(emptySet()))).volumes)
+    }
+
+    @Test
+    fun aRemapIsOneEntryUpdatedInPlace() {
+        val (lib, _, _) = seeded()
+        val a = item(1, name = "a.jpg", size = 11)
+        val heic = item(40, name = "a.heic", size = 5)
+        val ch = lib.remap(listOf(TagIdChange(a.id, heic.id, FilePrint(a.name, a.relativePath, a.sizeBytes), FilePrint(heic.name, heic.relativePath, heic.sizeBytes))))
+        val read = load(Sqlite3Cli.render(writeAll(lib)) + "\n" + render(*ch.ops.toTypedArray()))
+        assertEquals(ch.library.entries.toSet(), read.entries.toSet())
+        assertEquals(listOf("beach", "sea"), read.tagsOf(heic).map { it.name })
     }
 }

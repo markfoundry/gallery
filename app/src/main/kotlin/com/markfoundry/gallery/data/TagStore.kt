@@ -3,6 +3,7 @@ package com.markfoundry.gallery.data
 import android.content.Context
 import android.database.DatabaseErrorHandler
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Log
 import com.markfoundry.gallery.domain.Tag
@@ -10,14 +11,18 @@ import com.markfoundry.gallery.domain.TagChange
 import com.markfoundry.gallery.domain.TagIdChange
 import com.markfoundry.gallery.domain.TagLibrary
 import com.markfoundry.gallery.domain.TagOp
+import com.markfoundry.gallery.domain.TagUndo
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /** Where tags are kept: read once at start, then each change's [TagOp]s written in order. */
 interface TagPersistence {
@@ -58,7 +63,7 @@ class TagStore internal constructor(
             if (loaded != null) break
             if (attempt < loadAttempts && retryPauseMs > 0) Thread.sleep(retryPauseMs)
         }
-        if (loaded != null) state.value = loaded else unreadableState.value = true
+        if (loaded != null) state.value = loaded.warm() else unreadableState.value = true
     }
 
     /** Everything, as of the last change. */
@@ -73,7 +78,7 @@ class TagStore internal constructor(
     fun retryLoad(): Boolean = synchronized(this) {
         if (!unreadableState.value) return true
         val loaded = persistence.load() ?: return false
-        state.value = loaded
+        state.value = loaded.warm()
         unreadableState.value = false
         true
     }
@@ -86,24 +91,24 @@ class TagStore internal constructor(
         if (unreadableState.value) return null
         val c = change(state.value) ?: return null
         if (c.library !== state.value) {
-            state.value = c.library
+            // The lookup indexes are built here, on the caller's thread (never the main one: see edit), not by the first screen to read.
+            state.value = c.library.warm()
             if (c.ops.isNotEmpty()) writer.execute { write(c.ops) }
         }
         c
     }
 
-    /** Puts back an earlier [previous] library (Undo of a delete or merge) and writes it whole. */
-    fun restore(previous: TagLibrary) = synchronized(this) {
-        if (unreadableState.value) return@synchronized
-        state.value = previous
-        writer.execute {
-            try {
-                persistence.rewrite(previous)
-            } catch (e: Exception) {
-                Log.e(TAG, "restore: the tags database cannot be written; tags stay in memory until it can", e)
-            }
-        }
-    }
+    /**
+     * [update] on a background thread: what the screens call, so a bulk edit or a big library never costs a frame. It runs
+     * even when the screen that asked has gone meanwhile (a tap is never lost to a closing sheet).
+     */
+    suspend fun edit(change: (TagLibrary) -> TagChange?): TagChange? = withContext(NonCancellable + Dispatchers.Default) { update(change) }
+
+    /**
+     * Takes an earlier change back ([TagChange.undo]) as reverse operations on the library as it is now, so whatever
+     * happened since (a rename, a photo that moved to another id) stays. Null when there was nothing left to undo.
+     */
+    fun undo(u: TagUndo): TagChange? = update { it.undo(u) }
 
     /** A tag with this name (the one that has it, when there is one); null when [name] cannot name a tag. */
     fun create(name: String, colour: Int = 0): Tag? = update { it.create(name, colour) }?.tag
@@ -114,19 +119,22 @@ class TagStore internal constructor(
      * the main thread.
      */
     fun remap(changes: List<TagIdChange>): Int {
-        val moved = update { it.remap(changes) }?.ops?.size ?: 0
+        val moved = update { it.remap(changes) }?.ops?.count { it is TagOp.PutFile } ?: 0
         if (moved > 0) flush()
         return moved
     }
 
-    /** Brings the tags in line with one full read of the library and Trash ([TagLibrary.reconcile]); true when something changed. */
-    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, deleted: Set<Long> = emptySet()): Boolean {
+    /**
+     * Brings the tags in line with one full read of the library and Trash ([TagLibrary.reconcile]); true when something
+     * changed. [mounted]: the external volumes that read saw (null when unknown).
+     */
+    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, deleted: Set<Long> = emptySet(), mounted: Set<String>? = null): Boolean {
         if (unreadableState.value) return false
         val now = clock()
         val base = state.value
         // Worked out outside the lock; only a change that landed meanwhile makes it run again inside.
-        val next = base.reconcile(live, trashed, now, deleted) ?: return false
-        update { if (it === base) next else it.reconcile(live, trashed, now, deleted) }
+        val next = base.reconcile(live, trashed, now, deleted, mounted) ?: return false
+        update { if (it === base) next else it.reconcile(live, trashed, now, deleted, mounted) }
         return true
     }
 
@@ -191,18 +199,31 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
             TagsSql.statementsFor(oldVersion, newVersion).forEach(db::execSQL)
 
-        // Steps only add, so a newer file is read as it is.
-        override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        // A file from a newer app is not opened: letting the helper lower its version would make a later upgrade run steps
+        // that already ran (and fail), and this app does not know what the newer one stored. The open fails, load() says
+        // null, and the store stays unreadable and writes nothing (TagsSql.openVerdict).
+        override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            throw SQLiteException("tags.db is version $oldVersion, from a newer Photos than this one ($newVersion): not opened")
+        }
     }
 
+    /**
+     * Moves a damaged file aside, with its own journal files, under the first free backup name ([TagsSql.backupSuffix]). A
+     * backup is never overwritten and the database is never deleted: when no name is free or the move fails, the file stays
+     * where it is, the open fails again, and the tags show as unreadable with nothing written.
+     */
     private fun keepAside(db: SQLiteDatabase) {
         val path = db.path
         runCatching { db.close() }
         val file = File(path)
-        File("$path.bak").delete()
-        if (!file.renameTo(File("$path.bak"))) file.delete()
-        for (extra in listOf("-journal", "-wal", "-shm")) File(path + extra).delete()
-        Log.w(TAG, "keepAside: the tags database was damaged; kept as tags.db.bak and started again")
+        val suffix = TagsSql.backupSuffix { File(path + it).exists() }
+        if (suffix == null || !file.renameTo(File(path + suffix))) {
+            Log.e(TAG, "keepAside: the tags database is damaged and could not be moved aside; it is left as it is")
+            return
+        }
+        // Its journal files describe the damaged file: they go with it, and must not meet the new one.
+        for (extra in SIDECARS) File(path + extra).takeIf { it.exists() }?.renameTo(File(path + suffix + extra))
+        Log.w(TAG, "keepAside: the tags database was damaged; kept as tags.db$suffix and started again")
     }
 
     @Synchronized
@@ -212,7 +233,7 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
             buildList { while (c.moveToNext()) add(Tag(c.getLong(0), c.getString(1), c.getInt(2))) }
         }
         val prints = db.rawQuery(TagsSql.LOAD[1], null).use { c ->
-            buildList { while (c.moveToNext()) add(PrintRow(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4))) }
+            buildList { while (c.moveToNext()) add(PrintRow(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getLong(4), c.getLong(5))) }
         }
         val links = db.rawQuery(TagsSql.LOAD[2], null).use { c ->
             buildList { while (c.moveToNext()) add(LinkRow(c.getLong(0), c.getLong(1))) }
@@ -220,7 +241,10 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
         val ratings = db.rawQuery(TagsSql.LOAD[3], null).use { c ->
             buildList { while (c.moveToNext()) add(RatingRow(c.getLong(0), c.getInt(1), c.getInt(2))) }
         }
-        TagsSql.assemble(tags, prints, links, ratings)
+        val meta = db.rawQuery(TagsSql.LOAD[4], null).use { c ->
+            buildList { while (c.moveToNext()) add(MetaRow(c.getString(0), c.getString(1))) }
+        }
+        TagsSql.assemble(TagRows(tags, prints, links, ratings, meta))
     } catch (e: Exception) {
         Log.e(TAG, "load: the tags database could not be read", e)
         null
@@ -250,5 +274,6 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
     private companion object {
         const val TAG = "TagStore"
         const val NAME = "tags.db"
+        val SIDECARS = listOf("-journal", "-wal", "-shm")
     }
 }

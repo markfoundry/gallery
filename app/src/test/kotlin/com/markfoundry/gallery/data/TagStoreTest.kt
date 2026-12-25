@@ -10,6 +10,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -140,8 +141,8 @@ class TagStoreTest {
         assertEquals(listOf("beach"), store.flow.value.tagsOf(b).map { it.name })
         assertEquals(3, store.flow.value.starsOf(a))
         assertEquals(3, fake.applied.size)
-        assertTrue(fake.applied[0].single() is TagOp.PutTag)
-        assertEquals(2, fake.applied[1].size)
+        assertTrue(fake.applied[0].first() is TagOp.PutTag)
+        assertEquals(2, fake.applied[1].count { it is TagOp.PutFile })
     }
 
     @Test
@@ -184,7 +185,6 @@ class TagStoreTest {
             // Written already: no waiting for the background thread.
             val last = fake.applied.last().single() as TagOp.PutFile
             assertEquals(heic.id, last.file.key.id)
-            assertEquals(a.id, last.replacing)
             assertEquals(0, store.remap(listOf(change)))
         } finally {
             worker.shutdown()
@@ -193,18 +193,35 @@ class TagStoreTest {
     }
 
     @Test
-    fun restoringAnEarlierLibraryPutsItBackOnScreenAndOnDisk() {
+    fun undoingADeleteWritesTheReverseOperationsToDisk() {
         val fake = Fake()
         val store = TagStore(fake, direct)
         val beach = store.create("beach")!!
         store.update { it.addTags(listOf(a, b), listOf(beach.id)) }
-        val before = store.library
-        store.update { it.delete(beach.id) }
+        val deleted = store.update { it.delete(beach.id) }!!
         assertTrue(store.library.tags.isEmpty())
-        store.restore(before)
-        assertSame(before, store.library)
-        assertEquals(before, fake.stored)
+        val writesBefore = fake.applied.size
+        val undone = store.undo(deleted.undo!!)
         assertEquals(listOf("beach"), store.library.tagsOf(a).map { it.name })
+        assertEquals(beach.id, store.library.tags.single().id)
+        // Written as operations on the file (tag, entries), not as a rewrite of everything.
+        assertEquals(writesBefore + 1, fake.applied.size)
+        assertEquals(0, fake.rewrites)
+        assertTrue(undone!!.ops.any { it is TagOp.PutTag })
+        // Nothing left to undo the second time.
+        assertNull(store.undo(deleted.undo!!))
+    }
+
+    @Test
+    fun anEditOffTheCallersThreadIsTheSameChangeAndSurvivesTheCallerGoing() {
+        val fake = Fake()
+        val store = TagStore(fake, direct)
+        val beach = store.create("beach")!!
+        val change = kotlinx.coroutines.runBlocking { store.edit { it.addTags(listOf(a), listOf(beach.id)) } }
+        assertEquals(listOf("beach"), store.library.tagsOf(a).map { it.name })
+        assertNotNull(change!!.undo)
+        // Its lookups are ready before anyone reads them (built on the thread that edited).
+        assertEquals(listOf("beach"), store.flow.value.tagsOf(a).map { it.name })
     }
 
     @Test
@@ -213,14 +230,26 @@ class TagStoreTest {
         var now = 1_000L
         val store = TagStore(fake, direct, clock = { now })
         val beach = store.create("beach")!!
-        store.update { it.addTags(listOf(a), listOf(beach.id)) }
+        val c = item(3, name = "c.jpg", size = 13)
+        store.update { it.addTags(listOf(a, b, c), listOf(beach.id)) }
         val before = fake.applied.size
-        assertFalse(store.reconcile(listOf(a, b), emptyList()))
+        assertFalse(store.reconcile(listOf(a, b, c), emptyList()))
         assertEquals(before, fake.applied.size)
-        assertTrue(store.reconcile(listOf(b), emptyList()))
+        assertTrue(store.reconcile(listOf(b, c), emptyList()))
         assertEquals(1_000L, store.flow.value.entryOf(a)!!.missingSinceMs)
         now += TagLibrary.PRUNE_GRACE_MS
-        assertTrue(store.reconcile(listOf(b), emptyList()))
+        assertTrue(store.reconcile(listOf(b, c), emptyList()))
         assertNull(store.flow.value.entryOf(a))
+    }
+
+    @Test
+    fun reconcileHandsTheMountedVolumesOn() {
+        val fake = Fake()
+        val store = TagStore(fake, direct)
+        val beach = store.create("beach")!!
+        store.update { it.addTags(listOf(a), listOf(beach.id)) }
+        assertTrue(store.reconcile(listOf(a, b), emptyList(), mounted = setOf("external_primary", "sd")))
+        assertEquals(setOf("external_primary", "sd"), store.library.volumes)
+        assertTrue(fake.applied.last().any { it is TagOp.SetVolumes })
     }
 }

@@ -60,6 +60,7 @@ import com.markfoundry.gallery.domain.Tag
 import com.markfoundry.gallery.domain.TagLibrary
 import com.markfoundry.gallery.domain.TagNames
 import com.markfoundry.gallery.domain.TagSummary
+import com.markfoundry.gallery.domain.TagUndo
 import com.markfoundry.gallery.domain.Sorting
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.Granularity
@@ -101,6 +102,7 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -121,6 +123,9 @@ fun TagsEntry(
 ) {
     val store = rememberTagStore()
     val snackbar = remember { SnackbarHostState() }
+    // The Undo snackbar of a delete or merge is shown from here: deleting the open tag leaves its grid at once, and a scope
+    // owned by the grid would be cancelled with it, and the Undo with it.
+    val scope = rememberCoroutineScope()
     var openId by rememberSaveable { mutableStateOf(startTagId) }
     val motion = LocalMotion.current
     BackHandler(enabled = openId != null) { openId = null }
@@ -128,9 +133,9 @@ fun TagsEntry(
     if (store == null) return
     AnimatedContent(openId, transitionSpec = { motion.fadeThrough() }, label = "tagsEntry") { id ->
         if (id == null) {
-            TagList(vm, store, snackbar, onOpenTag = { openId = it }, onBack = onBack)
+            TagList(vm, store, snackbar, scope, onOpenTag = { openId = it }, onBack = onBack)
         } else {
-            TagGrid(vm, settings, actions, store, id, snackbar, onOpen, onBack = { openId = null })
+            TagGrid(vm, settings, actions, store, id, snackbar, scope, onOpen, onBack = { openId = null })
         }
     }
 }
@@ -145,14 +150,20 @@ private sealed interface Ask {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TagList(vm: LibraryViewModel, store: TagStore, snackbar: SnackbarHostState, onOpenTag: (Long) -> Unit, onBack: () -> Unit) {
+private fun TagList(
+    vm: LibraryViewModel,
+    store: TagStore,
+    snackbar: SnackbarHostState,
+    scope: CoroutineScope,
+    onOpenTag: (Long) -> Unit,
+    onBack: () -> Unit,
+) {
     val library by store.flow.collectAsStateWithLifecycle()
     val unreadable by store.unreadable.collectAsStateWithLifecycle()
     val visible = rememberVisibleItems(vm)
     val summaries by produceState(emptyList<TagSummary>(), library, visible) { value = withContext(Dispatchers.Default) { library.summaries(visible) } }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val list = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     var ask by remember { mutableStateOf<Ask?>(null) }
     var options by remember { mutableStateOf<Long?>(null) }
     var creating by remember { mutableStateOf(false) }
@@ -220,7 +231,7 @@ private fun TagList(vm: LibraryViewModel, store: TagStore, snackbar: SnackbarHos
         if (tag == null) {
             options = null
         } else {
-            TagOptionsSheet(tag, summaries.firstOrNull { it.tag.id == id }?.count ?: 0, store, library, onDismiss = { options = null }, onAsk = { ask = it; options = null })
+            TagOptionsSheet(tag, summaries.firstOrNull { it.tag.id == id }?.count ?: 0, store, library, scope, onDismiss = { options = null }, onAsk = { ask = it; options = null })
         }
     }
     if (creating) {
@@ -233,7 +244,7 @@ private fun TagList(vm: LibraryViewModel, store: TagStore, snackbar: SnackbarHos
             onDismiss = { creating = false },
             onConfirm = { name ->
                 creating = false
-                store.create(name)
+                scope.launch { store.edit { it.create(name) } }
             },
         )
     }
@@ -250,6 +261,7 @@ private fun TagGrid(
     store: TagStore,
     id: Long,
     snackbar: SnackbarHostState,
+    scope: CoroutineScope,
     onOpen: (items: List<MediaItem>, index: Int) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -268,7 +280,6 @@ private fun TagGrid(
     val grid = rememberLazyGridState()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val undo = rememberTrashUndo(snackbar, actions) { all }
-    val scope = rememberCoroutineScope()
     var options by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf<Ask?>(null) }
     val summaries by produceState(emptyList<TagSummary>(), library, visible) { value = withContext(Dispatchers.Default) { library.summaries(visible) } }
@@ -309,7 +320,7 @@ private fun TagGrid(
         }
     }
     SelectionActionsHost(selection, photos, settings, actions, snackbar, onTrashed = undo::onTrashed)
-    if (options) TagOptionsSheet(tag, photos.size, store, library, onDismiss = { options = false }, onAsk = { ask = it; options = false })
+    if (options) TagOptionsSheet(tag, photos.size, store, library, scope, onDismiss = { options = false }, onAsk = { ask = it; options = false })
     TagAsks(ask, { ask = it }, library, summaries, store, snackbar, scope)
 }
 
@@ -330,6 +341,7 @@ private fun TagOptionsSheet(
     count: Int,
     store: TagStore,
     library: TagLibrary,
+    scope: CoroutineScope,
     onDismiss: () -> Unit,
     onAsk: (Ask) -> Unit,
 ) {
@@ -357,7 +369,7 @@ private fun TagOptionsSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = Spacing.xs, top = Spacing.xs),
             )
-            LabelPicker(tag.colour.takeIf { it > 0 }, { n -> store.update { it.recolour(tag.id, n) } }, Modifier.padding(bottom = Spacing.s))
+            LabelPicker(tag.colour.takeIf { it > 0 }, { n -> scope.launch { store.edit { it.recolour(tag.id, n) } } }, Modifier.padding(bottom = Spacing.s))
             val others = library.tags.size > 1
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
                 SegmentedListItem("Rename", segmentShape(0, 3), icon = Icons.Outlined.Edit, onClick = { onAsk(Ask.Rename(tag)) })
@@ -434,14 +446,15 @@ private fun TagAsks(
     summaries: List<TagSummary>,
     store: TagStore,
     snackbar: SnackbarHostState,
-    scope: kotlinx.coroutines.CoroutineScope,
+    scope: CoroutineScope,
 ) {
-    fun withUndo(message: String, before: TagLibrary) {
-        scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            val r = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Long)
-            if (r == SnackbarResult.ActionPerformed) store.restore(before)
-        }
+    // Undo is a set of reverse operations applied to the library as it is when the button is tapped (TagLibrary.undo), so a
+    // rename or a photo that moved meanwhile is kept, and no tag id is ever given to a different tag.
+    suspend fun showUndo(message: String, undo: TagUndo?) {
+        if (undo == null) return
+        snackbar.currentSnackbarData?.dismiss()
+        val r = snackbar.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Long)
+        if (r == SnackbarResult.ActionPerformed) store.edit { it.undo(undo) }
     }
     when (ask) {
         null -> Unit
@@ -453,7 +466,7 @@ private fun TagAsks(
             confirm = "Rename",
             onDismiss = { setAsk(null) },
             onConfirm = { name ->
-                store.update { it.rename(ask.tag.id, name) }
+                scope.launch { store.edit { it.rename(ask.tag.id, name) } }
                 setAsk(null)
             },
         )
@@ -465,10 +478,11 @@ private fun TagAsks(
             text = { Text(TagText.mergeBody(ask.from.name, ask.into.name)) },
             confirmButton = {
                 Button(onClick = {
-                    val before = store.library
-                    store.update { it.merge(ask.from.id, ask.into.id) }
                     setAsk(null)
-                    withUndo("Merged “${ask.from.name}” into “${ask.into.name}”", before)
+                    scope.launch {
+                        val change = store.edit { it.merge(ask.from.id, ask.into.id) }
+                        showUndo("Merged “${ask.from.name}” into “${ask.into.name}”", change?.undo)
+                    }
                 }) { Text(dotCase("Merge")) }
             },
             dismissButton = { TextButton(onClick = { setAsk(null) }) { Text(dotCase("Cancel")) } },
@@ -480,10 +494,11 @@ private fun TagAsks(
             text = { Text(TagText.deleteBody(ask.count)) },
             confirmButton = {
                 Button(onClick = {
-                    val before = store.library
-                    store.update { it.delete(ask.tag.id) }
                     setAsk(null)
-                    withUndo("Tag “${ask.tag.name}” deleted", before)
+                    scope.launch {
+                        val change = store.edit { it.delete(ask.tag.id) }
+                        showUndo("Tag “${ask.tag.name}” deleted", change?.undo)
+                    }
                 }) { Text(dotCase("Delete tag")) }
             },
             dismissButton = { TextButton(onClick = { setAsk(null) }) { Text(dotCase("Cancel")) } },

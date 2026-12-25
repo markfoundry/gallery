@@ -2,6 +2,7 @@ package com.markfoundry.gallery.domain
 
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.SameFile
+import java.text.Normalizer
 import java.util.Locale
 
 /** One tag the user made. [colour] is 0 (none) or 1 to [ColourLabels.COUNT], the same six hues as the colour labels. */
@@ -18,7 +19,10 @@ data class TagIdChange(val oldId: Long, val newId: Long, val old: FilePrint, val
     fun reversed(): TagIdChange = TagIdChange(newId, oldId, new, old)
 }
 
-/** Which file tags and a rating belong to: its MediaStore id and, to find it again under a new id, name, folder and size. */
+/**
+ * Where the app last saw a file: the MediaStore [id] (a hint, it changes when MediaStore is rebuilt) and the folder, name
+ * and size by which the file is found again. The id does NOT identify the entry: [TaggedFile.fileId] does.
+ */
 data class TagKey(val id: Long, val path: String, val name: String, val size: Long) {
     companion object {
         fun of(item: MediaItem) = TagKey(item.id, item.relativePath, item.name, item.sizeBytes)
@@ -29,8 +33,12 @@ data class TagKey(val id: Long, val path: String, val name: String, val size: Lo
  * What the app knows about one file: its [tagIds], its [stars] (0 for none, 1 to 5), its colour [label] (0 for none,
  * 1 to [ColourLabels.COUNT]) and, once the file has gone from the library, since when ([missingSinceMs], 0 while it is
  * there). A file with nothing left is not kept at all.
+ *
+ * [fileId] is the entry's own number, never reused and never the MediaStore id: two photos that swap MediaStore ids (a
+ * rebuild) are two entries that each update their [key], and an edit can never land on another photo's entry.
  */
 data class TaggedFile(
+    val fileId: Long,
     val key: TagKey,
     val tagIds: Set<Long> = emptySet(),
     val stars: Int = 0,
@@ -48,15 +56,31 @@ sealed interface TagOp {
     /** Delete a tag; its links to photos go with it. */
     data class DeleteTag(val id: Long) : TagOp
 
-    /** Replace everything stored for [file]'s id (and for [replacing], the id it had before, when it moved). */
-    data class PutFile(val file: TaggedFile, val replacing: Long? = null) : TagOp
+    /** Insert or update the entry [file] by its fileId: its print, its tag links and its rating. Nothing else is touched. */
+    data class PutFile(val file: TaggedFile) : TagOp
 
-    /** Forget these photos (their tags, rating and label). */
-    data class DeleteFiles(val ids: List<Long>) : TagOp
+    /** Forget these entries (their tags, rating and label), by fileId. */
+    data class DeleteFiles(val fileIds: List<Long>) : TagOp
+
+    /** The next tag id and file id to hand out; the database only ever raises them, so an id is never used twice. */
+    data class SetCounters(val nextTagId: Long, val nextFileId: Long) : TagOp
+
+    /** The external volumes that held tagged photos when last looked at (what clean-up checks before it forgets anything). */
+    data class SetVolumes(val names: Set<String>) : TagOp
 }
 
-/** The new [library], what to write ([ops]) and, for create, rename, recolour and merge, the [tag] concerned. */
-class TagChange(val library: TagLibrary, val ops: List<TagOp> = emptyList(), val tag: Tag? = null)
+/** One entry before and after a change ([before] null: it was made by the change, [after] null: the change forgot it). */
+class FileDelta(val before: TaggedFile?, val after: TaggedFile?)
+
+/**
+ * What undoes a delete, a merge or a bulk edit, as reverse operations that are applied to whatever the library is NOW
+ * ([TagLibrary.undo]): the [tags] to bring back and, per entry, what the change did to it. Anything that happened since
+ * (a rename, a recolour, a photo that moved to another id) stays.
+ */
+class TagUndo(val tags: List<Tag>, val deltas: List<FileDelta>)
+
+/** The new [library], what to write ([ops]) and, for create, rename, recolour and merge, the [tag] concerned; [undo] says how to take the change back. */
+class TagChange(val library: TagLibrary, val ops: List<TagOp> = emptyList(), val tag: Tag? = null, val undo: TagUndo? = null)
 
 /** A tag with how many of the given photos have it and the first of them (the newest, in a newest-first list). */
 data class TagSummary(val tag: Tag, val count: Int, val cover: MediaItem?)
@@ -73,12 +97,15 @@ object TagNames {
     const val MAX = 40
     private val spaces = Regex("""\s+""")
 
-    /** Trimmed, runs of spaces made one, no control characters, no leading "#", at most [MAX] characters. */
+    /**
+     * Unicode NFC (so "é" typed as one letter or as e and an accent is one name), runs of spaces made one, no control
+     * characters, no leading "#", trimmed, at most [MAX] characters.
+     */
     fun clean(raw: String): String =
-        raw.replace(spaces, " ").filterNot { it.isISOControl() }.trim().trimStart('#').trim().take(MAX).trim()
+        Normalizer.normalize(raw, Normalizer.Form.NFC).replace(spaces, " ").filterNot { it.isISOControl() }.trim().trimStart('#').trim().take(MAX).trim()
 
-    /** What two names are compared by: all of Unicode's case folding that [lowercase] knows, not only ASCII. */
-    fun key(name: String): String = name.lowercase(Locale.ROOT)
+    /** What two names are compared by: NFC, then all of Unicode's case folding that [lowercase] knows, not only ASCII. */
+    fun key(name: String): String = Normalizer.normalize(name, Normalizer.Form.NFC).lowercase(Locale.ROOT)
 }
 
 /** The rules of the tag sheet (one photo or many), kept apart so they can be tested. */
@@ -89,17 +116,42 @@ object TagSheetLogic {
     fun adds(holds: Holds): Boolean = holds != Holds.ALL
 }
 
+/** A file's name and size: the part of its print that is looked up by hash (the folder is compared after). */
+private data class NameSize(val name: String, val size: Long)
+
 /**
  * Every tag, rating and colour label the user set, as one immutable value (the screens read it from a flow; a change
- * makes a new one). Photos are found by the rule everything else of the app's own uses ([SameFile]): by their
- * MediaStore id while the size is unchanged or the name and folder are, else by folder, name and size, so a rebuilt
- * MediaStore or a renumbered file keeps its tags. Deleting a tag never touches a photo. Lookups are two hash probes
- * per photo and nothing for an empty library, so a 50,000-item index is read without cost.
+ * makes a new one). A photo is found by its folder, name and size first and by its MediaStore id second (the rule the rest
+ * of the app uses, [SameFile]), so a rebuilt MediaStore or a renumbered file keeps its tags, and two photos that swap ids
+ * each keep their own. Deleting a tag never touches a photo. Lookups are hash probes into two indexes built once per
+ * library ([warm] builds them, off the main thread), nothing for an empty library.
  */
-class TagLibrary private constructor(val tags: List<Tag>, private val files: Map<Long, TaggedFile>) {
+class TagLibrary private constructor(
+    val tags: List<Tag>,
+    private val files: Map<Long, TaggedFile>,
+    /** The next tag id: only ever raised, so the id of a deleted tag is never given to another tag. */
+    val nextTagId: Long,
+    val nextFileId: Long,
+    /** The external volumes known to hold tagged photos (see [reconcile]). */
+    val volumes: Set<String>,
+) {
     private val byId: Map<Long, Tag> = tags.associateBy { it.id }
     private val byName: Map<String, Tag> = tags.associateBy { TagNames.key(it.name) }
-    private val bySize: Map<Long, List<TaggedFile>> by lazy { files.values.groupBy { it.key.size } }
+
+    private class Index(val byNameSize: Map<NameSize, List<TaggedFile>>, val byMedia: Map<Long, List<TaggedFile>>)
+
+    private val index: Index by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        val ns = HashMap<NameSize, MutableList<TaggedFile>>(files.size * 2)
+        val media = HashMap<Long, MutableList<TaggedFile>>(files.size * 2)
+        for (f in files.values) {
+            ns.getOrPut(NameSize(f.key.name, f.key.size)) { ArrayList(1) } += f
+            media.getOrPut(f.key.id) { ArrayList(1) } += f
+        }
+        Index(ns, media)
+    }
+
+    /** Builds the lookup indexes now (the store calls this off the main thread, so no screen pays for them). */
+    fun warm(): TagLibrary = also { if (files.isNotEmpty()) index }
 
     val isEmpty: Boolean get() = tags.isEmpty() && files.isEmpty()
 
@@ -124,10 +176,23 @@ class TagLibrary private constructor(val tags: List<Tag>, private val files: Map
 
     fun entryOf(item: MediaItem): TaggedFile? = find(item.id, item.relativePath, item.name, item.sizeBytes)
 
+    /**
+     * The entry for the file with this id and print: first the entry whose folder, name and size are the file's (the one that
+     * also has its id when several do), then the entry that was last seen under this id and is still that file by the id rule.
+     */
     private fun find(id: Long, path: String, name: String, size: Long): TaggedFile? {
         if (files.isEmpty()) return null
-        files[id]?.takeIf { SameFile.byId(it.key.name, it.key.path, it.key.size, name, path, size) }?.let { return it }
-        return bySize[size]?.firstOrNull { SameFile.byPrint(it.key.name, it.key.path, it.key.size, name, path, size) }
+        val ix = index
+        var first: TaggedFile? = null
+        ix.byNameSize[NameSize(name, size)]?.let { same ->
+            for (f in same) {
+                if (!SameFile.byPrint(f.key.name, f.key.path, f.key.size, name, path, size)) continue
+                if (f.key.id == id) return f
+                if (first == null) first = f
+            }
+        }
+        if (first != null) return first
+        return ix.byMedia[id]?.firstOrNull { SameFile.byId(it.key.name, it.key.path, it.key.size, name, path, size) }
     }
 
     /** Each item's entry, or null; one pass. */
@@ -204,8 +269,9 @@ class TagLibrary private constructor(val tags: List<Tag>, private val files: Map
         val n = TagNames.clean(raw)
         if (n.isEmpty()) return null
         byName[TagNames.key(n)]?.let { return TagChange(this, tag = it) }
-        val tag = Tag((tags.maxOfOrNull { it.id } ?: 0L) + 1, n, colour.coerceIn(0, ColourLabels.COUNT))
-        return TagChange(withTags(tags + tag), listOf(TagOp.PutTag(tag)), tag)
+        val tag = Tag(nextTagId, n, colour.coerceIn(0, ColourLabels.COUNT))
+        val next = derive(tags = tags + tag, nextTagId = nextTagId + 1)
+        return TagChange(next, listOf(TagOp.PutTag(tag), TagOp.SetCounters(next.nextTagId, next.nextFileId)), tag)
     }
 
     /** Null when [raw] is taken by another tag or empty. Changing only the case of the name is allowed. */
@@ -214,51 +280,64 @@ class TagLibrary private constructor(val tags: List<Tag>, private val files: Map
         if (nameProblem(raw, exceptId = id) != null) return null
         val tag = old.copy(name = TagNames.clean(raw))
         if (tag == old) return TagChange(this, tag = old)
-        return TagChange(withTags(tags.map { if (it.id == id) tag else it }), listOf(TagOp.PutTag(tag)), tag)
+        return TagChange(derive(tags = tags.map { if (it.id == id) tag else it }), listOf(TagOp.PutTag(tag)), tag)
     }
 
     fun recolour(id: Long, colour: Int): TagChange {
         val old = byId[id] ?: return TagChange(this)
         val tag = old.copy(colour = colour.coerceIn(0, ColourLabels.COUNT))
         if (tag == old) return TagChange(this, tag = old)
-        return TagChange(withTags(tags.map { if (it.id == id) tag else it }), listOf(TagOp.PutTag(tag)), tag)
+        return TagChange(derive(tags = tags.map { if (it.id == id) tag else it }), listOf(TagOp.PutTag(tag)), tag)
     }
 
-    /** Deletes the tag and takes it off every photo. The photos themselves are not touched; one left with nothing is forgotten. */
+    /**
+     * Deletes the tag and takes it off every photo. The photos themselves are not touched; one left with nothing is
+     * forgotten. The change's [TagChange.undo] brings the tag back with the photos that had it.
+     */
     fun delete(id: Long): TagChange {
-        if (id !in byId) return TagChange(this)
+        val tag = byId[id] ?: return TagChange(this)
         val next = HashMap(files)
         val emptied = ArrayList<Long>()
-        for ((fid, f) in files) {
+        val deltas = ArrayList<FileDelta>()
+        for (f in files.values) {
             if (id !in f.tagIds) continue
             val nf = f.copy(tagIds = f.tagIds - id)
             if (nf.isEmpty) {
-                next.remove(fid)
-                emptied += fid
+                next.remove(f.fileId)
+                emptied += f.fileId
+                deltas += FileDelta(f, null)
             } else {
-                next[fid] = nf
+                next[f.fileId] = nf
+                deltas += FileDelta(f, nf)
             }
         }
         val ops = ArrayList<TagOp>()
         ops += TagOp.DeleteTag(id)
         if (emptied.isNotEmpty()) ops += TagOp.DeleteFiles(emptied)
-        return TagChange(TagLibrary(tags.filter { it.id != id }, next), ops)
+        return TagChange(derive(tags = tags.filter { it.id != id }, files = next), ops, undo = TagUndo(listOf(tag), deltas))
     }
 
-    /** Every photo with [fromId] gets [intoId] instead (once, when it had both), then [fromId] goes. Null for unknown or equal tags. */
+    /**
+     * Every photo with [fromId] gets [intoId] instead (once, when it had both), then [fromId] goes. Null for unknown or equal
+     * tags. The change's [TagChange.undo] gives [fromId] back to exactly the photos that had it, and takes [intoId] off the
+     * ones that only got it from the merge.
+     */
     fun merge(fromId: Long, intoId: Long): TagChange? {
+        val from = byId[fromId] ?: return null
         val into = byId[intoId] ?: return null
-        if (fromId == intoId || fromId !in byId) return null
+        if (fromId == intoId) return null
         val next = HashMap(files)
         val ops = ArrayList<TagOp>()
-        for ((fid, f) in files) {
+        val deltas = ArrayList<FileDelta>()
+        for (f in files.values) {
             if (fromId !in f.tagIds) continue
             val nf = f.copy(tagIds = f.tagIds - fromId + intoId)
-            next[fid] = nf
+            next[f.fileId] = nf
             ops += TagOp.PutFile(nf)
+            deltas += FileDelta(f, nf)
         }
         ops += TagOp.DeleteTag(fromId)
-        return TagChange(TagLibrary(tags.filter { it.id != fromId }, next), ops, into)
+        return TagChange(derive(tags = tags.filter { it.id != fromId }, files = next), ops, into, TagUndo(listOf(from), deltas))
     }
 
     // --- Photos ---
@@ -289,127 +368,257 @@ class TagLibrary private constructor(val tags: List<Tag>, private val files: Map
     }
 
     /**
-     * Applies [change] to the entry of every item (a new one for a photo with none), keyed by the item as it is now
-     * (so a photo found by its print takes its current id). Writes only what changed; a photo left with nothing is forgotten.
+     * Applies [change] to the entry of every item (a new one, with a new fileId, for a photo with none). The entry is
+     * found by [find] and always written under ITS OWN fileId: no other photo's entry can be overwritten, whatever
+     * MediaStore ids the photos have. The entry's key is refreshed to the item as it is now. Writes only what changed; a photo
+     * left with nothing is forgotten. The result carries the undo of the whole edit.
      */
     private inline fun edit(items: List<MediaItem>, onlyKnown: Boolean = false, change: (TaggedFile) -> TaggedFile): TagChange {
         val next = HashMap(files)
         val ops = ArrayList<TagOp>()
         val forgotten = ArrayList<Long>()
+        val deltas = ArrayList<FileDelta>()
+        val seen = HashSet<Long>()
+        var nextFile = nextFileId
         for (item in items) {
+            if (!seen.add(item.id)) continue
             val old = entryOf(item)
             if (old == null && onlyKnown) continue
             val key = TagKey.of(item)
-            val edited = change((old ?: TaggedFile(key)).copy(key = key, missingSinceMs = 0))
-            if (edited == old) continue
+            val edited = change((old ?: TaggedFile(nextFile, key)).copy(key = key, missingSinceMs = 0))
+            if (old != null && edited.tagIds == old.tagIds && edited.stars == old.stars && edited.label == old.label) continue
             if (edited.isEmpty) {
                 if (old != null) {
-                    next.remove(old.key.id)
-                    forgotten += old.key.id
+                    next.remove(old.fileId)
+                    forgotten += old.fileId
+                    deltas += FileDelta(old, null)
                 }
                 continue
             }
-            val replacing = old?.key?.id?.takeIf { it != item.id }
-            if (replacing != null) next.remove(replacing)
-            next[item.id] = edited
-            ops += TagOp.PutFile(edited, replacing)
+            if (old == null) nextFile++
+            next[edited.fileId] = edited
+            ops += TagOp.PutFile(edited)
+            deltas += FileDelta(old, edited)
         }
         if (forgotten.isNotEmpty()) ops += TagOp.DeleteFiles(forgotten)
-        return if (ops.isEmpty()) TagChange(this) else TagChange(TagLibrary(tags, next), ops)
+        if (ops.isEmpty()) return TagChange(this)
+        if (nextFile != nextFileId) ops += TagOp.SetCounters(nextTagId, nextFile)
+        return TagChange(derive(files = next, nextFileId = nextFile), ops, undo = TagUndo(emptyList(), deltas))
+    }
+
+    // --- Taking a change back ---
+
+    /**
+     * The reverse of an earlier change ([u], from [TagChange.undo]), applied to the library as it is now. Tags that were
+     * deleted or merged away come back with their own ids (a tag with the same name made since takes their place). Per
+     * entry, only what the change did is undone: the tags it added come off, the tags it removed go back on, and a rating
+     * or label goes back only if it still is what the change set. An entry the change made, and nothing else holds,
+     * is forgotten again; one it forgot is made again from what it was.
+     */
+    fun undo(u: TagUndo): TagChange? {
+        var tagList = tags
+        var nextTag = nextTagId
+        val idFor = HashMap<Long, Long>()
+        val ops = ArrayList<TagOp>()
+        for (t in u.tags) {
+            val existing = byId[t.id] ?: byName[TagNames.key(t.name)]
+            if (existing != null) {
+                idFor[t.id] = existing.id
+            } else {
+                tagList = tagList + t
+                nextTag = maxOf(nextTag, t.id + 1)
+                idFor[t.id] = t.id
+                ops += TagOp.PutTag(t)
+            }
+        }
+        val liveTags = HashSet<Long>().also { s -> tagList.mapTo(s) { it.id } }
+        fun mapped(ids: Set<Long>) = ids.mapNotNullTo(HashSet()) { (idFor[it] ?: it).takeIf { id -> id in liveTags } }
+
+        val next = HashMap(files)
+        val forgotten = ArrayList<Long>()
+        for (d in u.deltas) {
+            val before = d.before
+            val after = d.after
+            val id = (before ?: after)?.fileId ?: continue
+            val cur = files[id]
+            val base = cur ?: before?.copy(tagIds = emptySet(), stars = 0, label = 0) ?: continue
+            val added = mapped((after?.tagIds ?: emptySet()) - (before?.tagIds ?: emptySet()))
+            val removed = mapped((before?.tagIds ?: emptySet()) - (after?.tagIds ?: emptySet()))
+            val starsSet = (after?.stars ?: 0).takeIf { it != (before?.stars ?: 0) }
+            val labelSet = (after?.label ?: 0).takeIf { it != (before?.label ?: 0) }
+            val reverted = base.copy(
+                tagIds = base.tagIds - added + removed,
+                stars = if (starsSet != null && base.stars == starsSet) before?.stars ?: 0 else base.stars,
+                label = if (labelSet != null && base.label == labelSet) before?.label ?: 0 else base.label,
+            )
+            if (cur != null && reverted == cur) continue
+            if (reverted.isEmpty) {
+                if (cur != null) {
+                    next.remove(id)
+                    forgotten += id
+                }
+                continue
+            }
+            next[id] = reverted
+            ops += TagOp.PutFile(reverted)
+        }
+        if (forgotten.isNotEmpty()) ops += TagOp.DeleteFiles(forgotten)
+        if (ops.isEmpty()) return null
+        if (nextTag != nextTagId) ops += TagOp.SetCounters(nextTag, nextFileId)
+        return TagChange(derive(tags = tagList, files = next, nextTagId = nextTag), ops)
     }
 
     // --- Staying in step ---
 
     /**
-     * Moves what is kept for each [changes] old file to its new one (a JPG converted to HEIC, and Undo). Safe to apply
-     * twice; only an entry that really is the old file (same rule as [SameFile]) moves. A new file that already has
-     * tags of its own gets both sets; its own rating and label win over the old file's.
+     * Moves what is kept for each [changes] old file to its new one (a JPG converted to HEIC, and Undo): the entry keeps its
+     * own fileId and gets the new file's id and print. Safe to apply twice; only an entry that really is the old file (same
+     * rule as [SameFile]) moves. A new file that already has an entry of its own gets both sets of tags and the two
+     * entries become one; its own rating and label win over the old file's.
      */
     fun remap(changes: List<TagIdChange>): TagChange {
         if (files.isEmpty() || changes.isEmpty()) return TagChange(this)
         val next = HashMap(files)
         val ops = ArrayList<TagOp>()
+        val forgotten = ArrayList<Long>()
+        val touched = HashSet<Long>()
         for (c in changes) {
             if (c.oldId == c.newId) continue
-            val entry = next[c.oldId]?.takeIf { SameFile.byId(it.key.name, it.key.path, it.key.size, c.old.name, c.old.path, c.old.size) } ?: continue
-            val there = next[c.newId]
-            val moved = TaggedFile(
+            val entry = find(c.oldId, c.old.path, c.old.name, c.old.size)?.takeIf { it.fileId !in touched } ?: continue
+            val there = find(c.newId, c.new.path, c.new.name, c.new.size)?.takeIf { it.fileId != entry.fileId && it.fileId !in touched }
+            val moved = entry.copy(
                 key = TagKey(c.newId, c.new.path, c.new.name, c.new.size),
                 tagIds = entry.tagIds + (there?.tagIds ?: emptySet()),
                 stars = there?.stars?.takeIf { it > 0 } ?: entry.stars,
                 label = there?.label?.takeIf { it > 0 } ?: entry.label,
+                missingSinceMs = 0,
             )
-            next.remove(c.oldId)
-            next[c.newId] = moved
-            ops += TagOp.PutFile(moved, replacing = c.oldId)
+            touched += entry.fileId
+            next[entry.fileId] = moved
+            ops += TagOp.PutFile(moved)
+            if (there != null) {
+                touched += there.fileId
+                next.remove(there.fileId)
+                forgotten += there.fileId
+            }
         }
-        return if (ops.isEmpty()) TagChange(this) else TagChange(TagLibrary(tags, next), ops)
+        if (forgotten.isNotEmpty()) ops += TagOp.DeleteFiles(forgotten)
+        return if (ops.isEmpty()) TagChange(this) else TagChange(derive(files = next), ops)
     }
 
     /**
      * Brings the entries in line with one trustworthy read of the library (the caller checks full access and that both
-     * the library and Trash were read). Null when nothing changes. Per photo:
-     * - in the library: its folder, name, size and id are refreshed, any missing mark cleared;
-     * - in Trash: kept as it is, mark cleared (the photo comes back with its tags when restored);
-     * - in neither but exactly one library photo has its name, folder and size (new ids): it takes that id;
+     * the library and Trash were read; [mounted] is the set of external volumes that read saw, null when unknown). A read
+     * that shows no library at all is a failed read even when Trash answered: nothing changes. Per entry:
+     * - in the library: found by its folder, name and size first, then by its id (an edit or a rename), each library
+     *   photo for at most one entry (two photos that swapped ids each follow their own print); its key is refreshed and any
+     *   missing mark cleared;
+     * - in Trash (by id): kept as it is, mark cleared (the photo comes back with its tags when restored);
      * - in neither: marked missing at [nowMs]; dropped after [PRUNE_GRACE_MS] (a removed SD card must not cost the
      *   tags), or at once when this app deleted it for good ([deleted]).
-     * An empty read never drops anything, and a pass that would drop more than [PRUNE_FLOOR] photos and more than half
-     * of all drops none (an absence is not proof).
+     * Nothing is dropped, however long it has been missing, while a volume that held tagged photos is not mounted (an SD
+     * card taken out), when more than [PRUNE_FLOOR] photos would go, or when more than half of all would: an absence is
+     * not proof.
      */
-    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, nowMs: Long, deleted: Set<Long> = emptySet()): TagChange? {
-        if (files.isEmpty() || (live.isEmpty() && trashed.isEmpty())) return null
-        val inLibrary = HashMap<Long, MediaItem>()
-        val inTrash = HashMap<Long, MediaItem>()
-        for (item in live) if (item.id in files) inLibrary[item.id] = item
-        for (item in trashed) if (item.id in files) inTrash[item.id] = item
+    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, nowMs: Long, deleted: Set<Long> = emptySet(), mounted: Set<String>? = null): TagChange? {
+        if (files.isEmpty() || live.isEmpty()) return null
+        val entries = files.values
+        val wantedNames = HashSet<NameSize>(entries.size * 2)
+        val wantedIds = HashSet<Long>(entries.size * 2)
+        for (f in entries) {
+            wantedNames += NameSize(f.key.name, f.key.size)
+            wantedIds += f.key.id
+        }
+        val liveByName = HashMap<NameSize, MutableList<MediaItem>>()
+        val liveById = HashMap<Long, MediaItem>()
+        for (item in live) {
+            val ns = NameSize(item.name, item.sizeBytes)
+            if (ns in wantedNames) liveByName.getOrPut(ns) { ArrayList(1) } += item
+            if (item.id in wantedIds) liveById[item.id] = item
+        }
+        val trashById = HashMap<Long, MediaItem>()
+        for (item in trashed) if (item.id in wantedIds) trashById[item.id] = item
 
-        fun seenLive(f: TaggedFile) = inLibrary[f.key.id]?.takeIf { SameFile.byId(f.key.name, f.key.path, f.key.size, it.name, it.relativePath, it.sizeBytes) }
-        fun seenTrash(f: TaggedFile) = inTrash[f.key.id]?.takeIf { SameFile.byId(f.key.name, f.key.path, f.key.size, it.name, it.relativePath, it.sizeBytes) }
-
-        val unseen = files.values.filter { seenLive(it) == null && seenTrash(it) == null }
-        val sizes = unseen.mapTo(HashSet()) { it.key.size }
-        val bySize = HashMap<Long, MutableList<MediaItem>>()
-        if (sizes.isNotEmpty()) for (item in live) if (item.sizeBytes in sizes) bySize.getOrPut(item.sizeBytes) { ArrayList(1) } += item
         val taken = HashSet<Long>()
-
-        class Plan(val before: TaggedFile, val after: TaggedFile?, val replacing: Long? = null, val graceDrop: Boolean = false)
-
-        var dropping = 0
-        val plans = files.values.map { f ->
-            val item = seenLive(f)
-            if (item != null) return@map Plan(f, f.copy(key = TagKey.of(item), missingSinceMs = 0))
-            if (seenTrash(f) != null) return@map Plan(f, f.copy(missingSinceMs = 0))
-            val again = bySize[f.key.size]?.singleOrNull { it.id !in files && it.id !in taken && SameFile.byPrint(f.key.name, f.key.path, f.key.size, it.name, it.relativePath, it.sizeBytes) }
-            when {
-                again != null -> {
-                    taken += again.id
-                    Plan(f, f.copy(key = TagKey.of(again), missingSinceMs = 0), replacing = f.key.id)
+        val liveHit = HashMap<Long, MediaItem>()
+        for (f in entries) {
+            val candidates = liveByName[NameSize(f.key.name, f.key.size)] ?: continue
+            var pick: MediaItem? = null
+            for (item in candidates) {
+                if (item.id in taken || !SameFile.byPrint(f.key.name, f.key.path, f.key.size, item.name, item.relativePath, item.sizeBytes)) continue
+                if (item.id == f.key.id) {
+                    pick = item
+                    break
                 }
+                if (pick == null) pick = item
+            }
+            if (pick != null) {
+                taken += pick.id
+                liveHit[f.fileId] = pick
+            }
+        }
+        for (f in entries) {
+            if (f.fileId in liveHit) continue
+            val item = liveById[f.key.id] ?: continue
+            if (item.id in taken || !SameFile.byId(f.key.name, f.key.path, f.key.size, item.name, item.relativePath, item.sizeBytes)) continue
+            taken += item.id
+            liveHit[f.fileId] = item
+        }
+        val inTrash = HashSet<Long>()
+        for (f in entries) {
+            if (f.fileId in liveHit) continue
+            val item = trashById[f.key.id] ?: continue
+            if (SameFile.byId(f.key.name, f.key.path, f.key.size, item.name, item.relativePath, item.sizeBytes)) inTrash += f.fileId
+        }
+
+        class Plan(val before: TaggedFile, val after: TaggedFile?, val graceDrop: Boolean = false)
+
+        var unseen = 0
+        var dropping = 0
+        val plans = entries.map { f ->
+            val item = liveHit[f.fileId]
+            if (item == null && f.fileId !in inTrash) unseen++
+            when {
+                item != null -> Plan(f, f.copy(key = TagKey.of(item), missingSinceMs = 0))
+                f.fileId in inTrash -> Plan(f, f.copy(missingSinceMs = 0))
                 f.key.id in deleted -> Plan(f, null)
                 f.missingSinceMs == 0L -> Plan(f, f.copy(missingSinceMs = nowMs))
                 nowMs - f.missingSinceMs >= PRUNE_GRACE_MS -> Plan(f, null, graceDrop = true).also { dropping++ }
                 else -> Plan(f, f)
             }
         }
-        val hold = dropping > PRUNE_FLOOR && dropping > files.size * PRUNE_MAX_FRACTION
+        val volumeMissing = mounted != null && volumes.any { it !in mounted }
+        val hold = dropping > 0 && (volumeMissing || dropping > PRUNE_FLOOR || dropping > files.size * PRUNE_MAX_FRACTION)
+        // Volumes: when nothing is missing the mounted ones are the known ones; with something missing, a volume once known stays known.
+        val knownVolumes = when {
+            mounted == null -> volumes
+            unseen == 0 -> mounted
+            else -> volumes + mounted
+        }
         val next = HashMap<Long, TaggedFile>()
         val ops = ArrayList<TagOp>()
         val dropped = ArrayList<Long>()
         for (p in plans) {
             val after = if (p.graceDrop && hold) p.before else p.after
             if (after == null) {
-                dropped += p.before.key.id
+                dropped += p.before.fileId
                 continue
             }
-            next[after.key.id] = after
-            if (after != p.before) ops += TagOp.PutFile(after, p.replacing)
+            next[after.fileId] = after
+            if (after != p.before) ops += TagOp.PutFile(after)
         }
         if (dropped.isNotEmpty()) ops += TagOp.DeleteFiles(dropped)
-        return if (ops.isEmpty()) null else TagChange(TagLibrary(tags, next), ops)
+        if (knownVolumes != volumes) ops += TagOp.SetVolumes(knownVolumes)
+        return if (ops.isEmpty()) null else TagChange(derive(files = next, volumes = knownVolumes), ops)
     }
 
-    private fun withTags(list: List<Tag>) = TagLibrary(list.sortedBy { TagNames.key(it.name) }, files)
+    private fun derive(
+        tags: List<Tag> = this.tags,
+        files: Map<Long, TaggedFile> = this.files,
+        nextTagId: Long = this.nextTagId,
+        nextFileId: Long = this.nextFileId,
+        volumes: Set<String> = this.volumes,
+    ) = TagLibrary(if (tags === this.tags) tags else tags.sortedBy { TagNames.key(it.name) }, files, nextTagId, nextFileId, volumes)
 
     companion object {
         const val MAX_STARS = 5
@@ -419,18 +628,29 @@ class TagLibrary private constructor(val tags: List<Tag>, private val files: Map
         const val PRUNE_FLOOR = 50
         const val PRUNE_MAX_FRACTION = 0.5
 
-        val EMPTY = TagLibrary(emptyList(), emptyMap())
+        val EMPTY = TagLibrary(emptyList(), emptyMap(), 1, 1, emptySet())
 
-        /** From what was saved: tags by name, files by id (the last of two with one id wins). */
-        fun of(tags: Collection<Tag>, files: Collection<TaggedFile>): TagLibrary {
+        /**
+         * From what was saved: tags by name, entries by fileId (the last of two with one fileId wins). The counters are
+         * raised past every id in use, whatever was saved.
+         */
+        fun of(
+            tags: Collection<Tag>,
+            files: Collection<TaggedFile>,
+            nextTagId: Long = 1,
+            nextFileId: Long = 1,
+            volumes: Set<String> = emptySet(),
+        ): TagLibrary {
             val sorted = tags.distinctBy { it.id }.sortedBy { TagNames.key(it.name) }
             val ids = sorted.mapTo(HashSet()) { it.id }
             val kept = HashMap<Long, TaggedFile>()
             for (f in files) {
                 val clean = f.copy(tagIds = f.tagIds.filterTo(HashSet()) { it in ids }, stars = f.stars.coerceIn(0, MAX_STARS), label = f.label.coerceIn(0, ColourLabels.COUNT))
-                if (!clean.isEmpty) kept[f.key.id] = clean
+                if (!clean.isEmpty) kept[f.fileId] = clean
             }
-            return if (sorted.isEmpty() && kept.isEmpty()) EMPTY else TagLibrary(sorted, kept)
+            val nt = maxOf(nextTagId, (sorted.maxOfOrNull { it.id } ?: 0L) + 1, 1L)
+            val nf = maxOf(nextFileId, (files.maxOfOrNull { it.fileId } ?: 0L) + 1, 1L)
+            return TagLibrary(sorted, kept, nt, nf, volumes)
         }
     }
 }

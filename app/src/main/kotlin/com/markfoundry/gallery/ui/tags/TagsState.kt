@@ -72,17 +72,19 @@ fun rememberTagLibrary(): TagLibrary {
 /**
  * Keeps the tags in step with the library (the shell calls this once, like the album hub): after each full read of the
  * library and Trash, photos that moved to a new id keep their tags, and photos gone for 30 days are forgotten
- * ([TagLibrary.reconcile]). Full access only: a partial view never forgets anything.
+ * ([TagLibrary.reconcile]). Full access only: a partial view never forgets anything; nothing is forgotten while a volume
+ * that held tagged photos is not mounted, and a read with Trash but no library counts as a failed read.
  */
 @Composable
 fun rememberTagReconcile(vm: LibraryViewModel) {
     val store = rememberTagStore() ?: return
     LaunchedEffect(store, vm) {
-        combine(vm.confirmedItems, vm.trashed, vm.access) { live, bin, access -> Triple(live, bin, access) }.collectLatest { (live, bin, access) ->
-            if (live == null || access != Access.FULL) return@collectLatest
+        // The list and the volumes it was read with come as one value (like People): the guard below compares the two.
+        combine(vm.confirmedLibrary, vm.trashed, vm.access) { confirmed, bin, access -> Triple(confirmed, bin, access) }.collectLatest { (confirmed, bin, access) ->
+            if (confirmed == null || access != Access.FULL) return@collectLatest
             // Lets a reload settle: the library and Trash lists arrive one after the other.
             delay(RECONCILE_AFTER_MS)
-            withContext(Dispatchers.Default) { store.reconcile(live, bin, OrganizeStores.recentlyDeleted.ids()) }
+            withContext(Dispatchers.Default) { store.reconcile(confirmed.items, bin, OrganizeStores.recentlyDeleted.ids(), confirmed.volumes) }
         }
     }
 }
