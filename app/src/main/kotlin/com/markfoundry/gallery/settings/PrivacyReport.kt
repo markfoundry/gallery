@@ -140,7 +140,7 @@ object PrivacyReport {
     enum class Folder { FILES, NO_BACKUP, DATABASES, CACHE }
 
     /** The rows of "On this phone only" (design 5.44). */
-    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY, SMART_SEARCH, MODELS }
+    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY, SMART_SEARCH, MODELS, LIVE_TEXT }
 
     /** One file or folder the app keeps: [path] under [folder] (a trailing `*` is a name made at run time). */
     data class Stored(val group: StoreGroup, val folder: Folder, val path: String, val what: String)
@@ -228,6 +228,11 @@ object PrivacyReport {
             "Model files you downloaded for Live Text and Cutout, checked against their fingerprints; a download that is not finished is kept here until it is",
         ),
         Stored(StoreGroup.MODELS, Folder.NO_BACKUP, "model-consent.json", "Which model downloads you allowed (by model and file list, so a model whose files change asks again), and whether they may use mobile data"),
+        // Live Text (12-25): the words found in photos, made on this phone with the two downloaded model files.
+        Stored(
+            StoreGroup.LIVE_TEXT, Folder.NO_BACKUP, "livetext",
+            "The words Live Text found in your photos, as plain text, for each photo's id and when it last changed, and whether indexing is paused",
+        ),
     )
 
     /**

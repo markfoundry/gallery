@@ -71,6 +71,13 @@ object SettingsIndex {
             g(null, c.smartIndex),
             g("Indexing", r.smartSearchCharging, r.smartSearchAuto),
         ),
+        Page.LIVE_TEXT to listOf(
+            g(null, c.liveTextAbout),
+            g(null, c.liveTextModel),
+            g(null, r.liveTextEnabled),
+            g("Search", r.liveTextIndex, r.liveTextCharging),
+            g(null, c.liveTextIndexCard),
+        ),
         Page.BACKUP to listOf(g(null, c.backup), g(null, c.resetAll)),
         Page.ABOUT to listOf(g(null, c.about), g(null, c.licences)),
         Page.LICENCES to listOf(g(null, c.licenceTexts)),
@@ -185,6 +192,11 @@ object SettingsIndex {
         Page.PRIVACY -> privacy
         Page.BACKUP -> "Save or restore a settings file"
         Page.SMART_SEARCH -> if (s.smartSearchEnabled) "On, finds photos by what is in them" else "Off"
+        Page.LIVE_TEXT -> when {
+            !s.liveTextEnabled -> "Off"
+            s.liveTextIndex -> "On, copy text and search it"
+            else -> "On, copy text from a photo"
+        }
         Page.HOME, Page.PEOPLE, Page.VAULT, Page.ABOUT, Page.LICENCES -> ""
     }
 }

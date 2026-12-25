@@ -56,6 +56,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.SettingsBackupRestore
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -165,6 +166,7 @@ private val Page.icon: ImageVector
         Page.PRIVACY -> Icons.Outlined.Shield
         Page.PEOPLE -> Icons.Outlined.Face
         Page.SMART_SEARCH -> Icons.Outlined.ImageSearch
+        Page.LIVE_TEXT -> Icons.Outlined.TextFields
         Page.VAULT -> Icons.Outlined.Lock
         Page.BACKUP -> Icons.Outlined.SettingsBackupRestore
         Page.ABOUT, Page.HOME, Page.LOOK, Page.LICENCES -> Icons.Outlined.Info
@@ -209,6 +211,8 @@ fun SettingsScreen(
     // Smart search: its counts read the confirmed library; switches changed here reach WorkManager.
     val smartLibrary = rememberSmartLibrary(vm)
     SmartSearchSync(settings, rememberSmartUi(smartLibrary.takeIf { settings.smartSearchEnabled }))
+    // Live Text: its switches reach WorkManager from here too.
+    LiveTextSync(settings, rememberLiveTextUi(smartLibrary.takeIf { settings.liveTextEnabled && settings.liveTextIndex }))
 
     val first = Page.of(startPage)?.takeIf { it in SettingsIndex.layout }?.key ?: Page.HOME.key
     var stack by rememberSaveable { mutableStateOf(listOf(first)) }
@@ -504,6 +508,7 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
             buildList {
                 // Smart search (owner request 12-25): a settings page of its own, next to People.
                 add(page(Page.SMART_SEARCH))
+                add(page(Page.LIVE_TEXT))
                 val open = ctx.actions.openRoute
                 if (open != null) {
                     val a = areas

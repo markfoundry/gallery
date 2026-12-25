@@ -72,6 +72,15 @@ Each of these may also have a `.tmp` copy while it is saved, and, for the tags d
 
 Each face vector and each name is encrypted with a key that is itself locked by the Android Keystore. Photo ids, face boxes and scores stay plain so the app can look them up; they are not face templates. Videos, Trash, hidden albums and the Vault are never scanned. There is no export of face data, and no guessing of age, gender or mood.
 
+**Live Text** (on by default; the search index only fills while the phone is charging, unless you change that)
+
+| File | Folder | What it holds |
+|---|---|---|
+| `livetext/text-index.db` | no_backup | One row per photo Live Text has looked at: the text it found, as plain text and a lower-case copy for searching, a count of lines, and the photo's modified time. A photo with no text has a row with nothing in it, so it is not read again |
+| `livetext/state.json` | no_backup | Whether Live Text indexing is paused |
+
+The text is not encrypted: the file is private to the app and Android never backs it up, but anyone who can read the app's storage (a rooted phone) can read what your photos say. Turn the search index off, or delete it, if that matters to you. The text you see in the viewer is read from the photo when you open it and kept only in memory. The index is not made at all while Live Text or "Search text in photos" is off. Videos, Trash, hidden albums and the Vault are never read. The two Live Text model files are not inside the app: they are downloaded once, after you say yes (see the model downloads section), and without them Live Text does nothing.
+
 **Vault** (only after you set it up)
 
 | File | Folder | What it holds |
@@ -199,6 +208,7 @@ A few more things the app does to keep data in place:
 | What | Where |
 |---|---|
 | Face data and names | People's settings > Delete all face data (turning People off does the same) |
+| Text found in photos | Settings > Live Text > Delete text index (turning off Search text in photos stops new reading) |
 | Smart search index | Settings > Smart search > Delete the index |
 | Smart search model files | Settings > Smart search > Remove model files |
 | Any downloaded model | Settings > Privacy > Downloaded models > Delete, or Delete all models. Nothing is deleted without a tap |

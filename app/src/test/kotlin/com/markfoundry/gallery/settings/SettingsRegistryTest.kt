@@ -92,8 +92,8 @@ class SettingsRegistryTest {
         // made it 17: an iPhone switcher looks for it first. The Dot style (DESIGN-DOT 2.3) made it 18, and the owner's
         // save choice (12-25, copy or replace) 19. Smart search (12-25) adds its switch and its two indexing switches,
         // all on a page of their own: 22. "Autoplay videos" replaced "Play automatically" and "Start muted" and the
-        // preview strip came in: still 22. "Hide app preview in recent apps" (Privacy) makes 23.
-        assertEquals(23, simple.size)
+        // preview strip came in: still 22. "Hide app preview in recent apps" (Privacy) makes 23. Live Text (12-25) adds its three switches: 26.
+        assertEquals(26, simple.size)
         assertTrue(SettingsRegistry.videoAutoplayMode in simple)
         assertTrue(SettingsRegistry.previewStrip in simple)
         assertTrue(SettingsRegistry.gridDirection in simple)

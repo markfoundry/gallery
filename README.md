@@ -121,6 +121,15 @@ A few features need a model file that is too big to ship inside the app. Photos 
 - **Wi-Fi first.** Downloads wait for Wi-Fi and for the battery not to be low. Mobile data is a setting, or one tap for one download, and never while roaming. They carry on after the app is closed, resume where they stopped and can be cancelled.
 - **Checked and kept private.** Each file is kept only if its size and SHA-256 are exactly the listed ones. Models are stored in the app's own storage. Settings > Privacy > Downloaded models shows each one with its size and Delete.
 
+### Live Text
+
+Open a photo with writing in it and a small Text button appears (once the model files below are on the phone). Tap it, pick the lines you want, then copy or share them. Search finds photos by the words in them.
+
+- **On by default.** Settings > Live Text turns it off, and turns off the search side separately.
+- **Two model files, downloaded once.** Live Text reads with PP-OCRv4 from PaddleOCR, in the ONNX files by RapidOCR, about 16 MB. They are not inside the app: the first time you want Live Text, a sheet names the files and where they come from, and nothing downloads until you say Download. After that it works offline, and your photos and the words found never leave the phone.
+- **Searching text needs an index.** Photos reads each photo once, while the phone is charging by default, and keeps the text it finds in its own storage as plain text (not encrypted). Settings > Live Text shows the progress and deletes the index.
+- **Printed Chinese and English only.** No handwriting, no upside-down text, and no Hindi or other scripts yet. It is new and is being tuned on real photos.
+
 ### People
 
 - **Off until you turn it on.** When you do, Photos finds faces in your photos on the phone and groups them. Name a group to find that person in Search.
@@ -212,8 +221,8 @@ Not in the app yet:
 
 - **Save space:** turn JPEG photos into smaller HEIC files. In progress.
 - **Place names for Trips.** This needs an offline file of place names, which is not included yet. Until then a trip is named after its folder, or called something like "Weekend away".
-- **Better People and Smart search results.** Both are new and are being tuned on real photos.
-- **Checks on real phones:** fingerprint unlock, People on real faces, Smart search speed, TalkBack, camera formats, and Drives and Back up photos with a real USB drive and memory card.
+- **Better People, Smart search and Live Text results.** All three are new and are being tuned on real photos.
+- **Checks on real phones:** fingerprint unlock, People on real faces, Smart search speed, Live Text on real photos, TalkBack, camera formats, and Drives and Back up photos with a real USB drive and memory card.
 - **A final name** and a store listing.
 
 ## Requirements
@@ -222,6 +231,7 @@ Not in the app yet:
 - A phone with a 64-bit ARM processor (arm64), which most recent phones have.
 - About 40 MB of space for the app.
 - Smart search: about 150 MB more for its model files, plus the small index. Downloading them needs an internet connection once; searching never does.
+- Live Text: about 16 MB more for its two model files, downloaded once when you ask, plus the small text index.
 
 Some parts need a newer Android: media management and AVIF need Android 12, choosing only some photos needs Android 14.
 
@@ -245,6 +255,7 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 - A copy of Android's photo list (names, folders, sizes, dates), for a quick start.
 - Photo fingerprints (hashes) for Cleanup, and photo locations for Trips.
 - Your settings, albums you made, hidden albums, dates you set in Photos only, and recent searches.
+- Live Text's index of the text in your photos (plain text, on by default; you can turn it off or delete it).
 - The drives and folders you added, where your backup goes, and a list of what was already copied (names, sizes and dates, never the photos).
 - If you turn them on: People's face data (encrypted), the Vault (encrypted), Smart search's model files and index, and any model files you downloaded, with a note of which downloads you allowed.
 - Short-lived working copies while something is saved or shared. Backups of originals you replaced are deleted after an hour.
@@ -321,7 +332,7 @@ Only the copyright holder, Priyanshu Garg, can do those things or give permissio
 
 ### Third-party credits
 
-Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, Cut out subject uses U-2-Net small, and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
+Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, Live Text uses PaddleOCR's PP-OCRv4 text models (as ONNX files by RapidOCR), Cut out subject uses U-2-Net small, and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
 
 ### Contributing
 
