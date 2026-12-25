@@ -33,7 +33,6 @@ class DotKitGuardTest {
             "AlertDialog", "DropdownMenu", "LinearProgressIndicator", "CircularProgressIndicator", "CircularWavyProgressIndicator", "SnackbarHost",
         ).associateWith { SAVE_FLOW },
         "ui/dates/DateEditDialog.kt" to listOf("AlertDialog", "FilterChip", "LinearProgressIndicator").associateWith { DATE_FLOW },
-        "ui/AppRoot.kt" to mapOf("SnackbarHost" to "The shell is the integrator's file; it swaps this import when it applies the Dot kit diff."),
     )
 
     private fun importRule(name: String) = Regex("""^import\s+androidx\.compose\.material3\.$name(\s+as\s+\w+)?\s*$""")
