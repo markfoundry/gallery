@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ClearAll
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -62,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -69,6 +71,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -94,12 +97,21 @@ import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.DotText
+import com.markfoundry.gallery.ui.components.dot.DotType
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotPickSpec
+import com.markfoundry.gallery.ui.components.dot.dotTileLayer
+import com.markfoundry.gallery.ui.components.dot.drawDotSelection
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.launch
 
@@ -263,7 +275,7 @@ internal fun SetReviewScreen(
             contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
         ) {
             Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-            Text("Keep this one", modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+            Text(dotCase("Keep this one"), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
         }
     }
 }
@@ -286,11 +298,18 @@ private fun SetBlock(
 ) {
     val motion = LocalMotion.current
     val keeper = review.keeperOf(set)
+    val dot = LocalUiStyle.current.isDot
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = Spacing.screenMargin, end = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) { heading() }) {
-                Text("Set ${index + 1} of $count", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(CleanupText.setLine(kind, set), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val title = "Set ${index + 1} of $count"
+                if (dot) {
+                    // Dot: the title in dot type when it fits (it falls back to mono text when it does not); the column is the heading.
+                    DotText(title, DotType.header, spoken = title, fallback = MaterialTheme.typography.titleSmall)
+                } else {
+                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(CleanupText.setLine(kind, set), style = MaterialTheme.typography.bodySmall.monoIfDot(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Menu(
                 listOf(
@@ -338,7 +357,8 @@ private fun SetBlock(
 /**
  * A 132 dp set tile (5.35, selection look of 2.9): selected tiles shrink to 0.84 with 16 dp corners, a 3 dp `primary`
  * ring 3 dp out and a filled check; others show the white ring. The keeper carries its pill bottom start. Two caption
- * lines: the folder, then the dimensions (or the size).
+ * lines: the folder, then the dimensions (or the size). Dot: the grid's own selection (DESIGN-DOT 5, "Tile selection"),
+ * a square photo that steps inward inside a frame, with its check drawn over it.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -356,10 +376,17 @@ private fun SetTile(
     val scope = rememberCoroutineScope()
     val shake = remember { Shake() }
     val shakePx = with(LocalDensity.current) { CleanupSpec.shake.toPx() }
-    val scale by animateFloatAsState(if (selected) SELECTED_SCALE else 1f, motion.spatialFast(), label = "tileScale")
-    val corner by animateDpAsState(if (selected) Corners.m else Corners.s, motion.spatialFast(), label = "tileCorner")
-    val ring by animateFloatAsState(if (selected) 1f else 0f, motion.effects(), label = "ring")
+    val dot = LocalUiStyle.current.isDot
+    // Standard's shrink, round corners and ring; they stay still under Dot, which draws its own selection below.
+    val scale by animateFloatAsState(if (selected && !dot) SELECTED_SCALE else 1f, motion.spatialFast(), label = "tileScale")
+    val corner by animateDpAsState(if (selected && !dot) Corners.m else Corners.s, motion.spatialFast(), label = "tileCorner")
+    val ring by animateFloatAsState(if (selected && !dot) 1f else 0f, motion.effects(), label = "ring")
+    // Dot: one selection progress, read while drawing, drives the step inward and the check (7.D4).
+    val picked = if (dot) animateFloatAsState(if (selected) 1f else 0f, dotPickSpec(motion.reduced), label = "dotPick") else null
+    val tick = rememberVectorPainter(Icons.Outlined.Check)
     val primary = MaterialTheme.colorScheme.primary
+    val ink = MaterialTheme.colorScheme.onSurface
+    val paper = MaterialTheme.colorScheme.surface
     val interaction = remember { MutableInteractionSource() }
     val description = CleanupText.setTile(kind, item, index, count, keeper, selected)
     val px = with(LocalDensity.current) { CleanupSpec.setTile.roundToPx() }
@@ -388,22 +415,35 @@ private fun SetTile(
             Box(
                 Modifier
                     .fillMaxSize()
-                    // The ring sits 3 dp outside the shrunken photo, so it is drawn by the unscaled box.
-                    .drawBehind {
-                        if (ring <= 0f) return@drawBehind
-                        val stroke = CleanupSpec.ring.toPx()
-                        val out = stroke * 1.5f
-                        val w = size.width * scale + out * 2
-                        val h = size.height * scale + out * 2
-                        drawRoundRect(
-                            color = primary.copy(alpha = ring),
-                            topLeft = Offset((size.width - w) / 2, (size.height - h) / 2),
-                            size = Size(w, h),
-                            cornerRadius = CornerRadius(corner.toPx() * scale + out),
-                            style = Stroke(stroke),
-                        )
-                    }
+                    // The ring sits 3 dp outside the shrunken photo, so it is drawn by the unscaled box (Dot: the frame and the check).
+                    .then(
+                        if (picked != null) {
+                            Modifier.drawWithContent {
+                                drawContent()
+                                drawDotSelection(picked.value, 1f, ink, paper, tick)
+                            }
+                        } else {
+                            Modifier.drawBehind {
+                                if (ring <= 0f) return@drawBehind
+                                val stroke = CleanupSpec.ring.toPx()
+                                val out = stroke * 1.5f
+                                val w = size.width * scale + out * 2
+                                val h = size.height * scale + out * 2
+                                drawRoundRect(
+                                    color = primary.copy(alpha = ring),
+                                    topLeft = Offset((size.width - w) / 2, (size.height - h) / 2),
+                                    size = Size(w, h),
+                                    cornerRadius = CornerRadius(corner.toPx() * scale + out),
+                                    style = Stroke(stroke),
+                                )
+                            }
+                        },
+                    )
                     .graphicsLayer {
+                        if (picked != null) {
+                            dotTileLayer(picked.value, 1f, Corners.none)
+                            return@graphicsLayer
+                        }
                         scaleX = scale
                         scaleY = scale
                         clip = true
@@ -414,18 +454,18 @@ private fun SetTile(
                 AsyncImage(model = MediaThumb(item.uri, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 TilePill(keeper && !selected, if (kind == CleanupKind.DUPLICATES) "Keep" else "Best", Modifier.align(Alignment.BottomStart).padding(CleanupSpec.pillInset))
             }
-            PhotoCheck(selected, Modifier.align(Alignment.TopStart).padding(Spacing.s))
+            if (!dot) PhotoCheck(selected, Modifier.align(Alignment.TopStart).padding(Spacing.s))
         }
         Text(
             CleanupText.folder(item),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.monoIfDot(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = Spacing.xs + Spacing.xs / 2, start = Spacing.xs),
         )
         Text(
             CleanupText.dimensions(item),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.monoIfDot(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

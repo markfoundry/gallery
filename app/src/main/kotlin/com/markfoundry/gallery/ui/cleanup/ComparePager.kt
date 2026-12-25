@@ -66,9 +66,15 @@ import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.domain.MediaFormat
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.OnBlack
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dottedBorder
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.launch
 
@@ -105,7 +111,8 @@ internal fun ComparePager(
         if (shown.items.isEmpty()) return@AnimatedVisibility
         BackHandler(enabled = request != null, onBack = onClose)
         LightSystemBarIcons()
-        ComparePages(shown, onClose, badge, onPlay, action)
+        // Always black: under Dot its content gets the dark scheme, or the buttons are black on black in the light theme.
+        OnBlack { ComparePages(shown, onClose, badge, onPlay, action) }
     }
 }
 
@@ -125,6 +132,7 @@ private fun ComparePages(
     var zoomed by remember { mutableStateOf(false) }
     LaunchedEffect(pager.currentPage) { zoomed = false }
     val current = items[pager.currentPage.coerceIn(0, items.lastIndex)]
+    val dot = LocalUiStyle.current.isDot
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(
             state = pager,
@@ -146,14 +154,21 @@ private fun ComparePages(
         ) {
             ToolbarIconButton(ToolbarAction("Close", Icons.Outlined.Close, onClose), tint = Color.White)
             Spacer(Modifier.weight(1f))
+            val count = "${pager.currentPage + 1} of ${items.size}"
             Text(
-                "${pager.currentPage + 1} of ${items.size}",
+                dotCase(count),
                 style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = TABULAR),
                 color = Color.White,
                 modifier = Modifier
                     .background(Color.Black.copy(alpha = PILL_ALPHA), GalleryShape.full)
+                    // Dot: a dotted white outline, like the viewer's overlay chip.
+                    .then(if (dot) Modifier.dottedBorder(Color.White, GalleryShape.full) else Modifier)
                     .padding(horizontal = Spacing.sm, vertical = Spacing.xs)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        // Dot shows capitals; TalkBack still hears the words as written.
+                        if (dot) contentDescription = count
+                    },
             )
             Spacer(Modifier.weight(1f))
             Spacer(Modifier.size(Spacing.touchTarget))
@@ -175,7 +190,7 @@ private fun ComparePages(
                     badge(item)?.let { KeepPill(it) }
                     Text(
                         caption(item),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.monoIfDot(),
                         color = Color.White,
                         textAlign = TextAlign.Center,
                     )
@@ -200,6 +215,7 @@ private fun caption(item: MediaItem): String =
 @Composable
 private fun ZoomPage(item: MediaItem, active: Boolean, onZoomed: (Boolean) -> Unit, onPlay: ((MediaItem) -> Unit)?) {
     val motion = LocalMotion.current
+    val dot = LocalUiStyle.current.isDot
     val scope = rememberCoroutineScope()
     val zoom = remember { Animatable(0f) }
     var focus by remember { mutableStateOf(Offset.Zero) }
@@ -265,6 +281,7 @@ private fun ZoomPage(item: MediaItem, active: Boolean, onZoomed: (Boolean) -> Un
                     .align(Alignment.Center)
                     .size(Spacing.touchTarget + Spacing.m)
                     .background(Color.Black.copy(alpha = PILL_ALPHA), CircleShape)
+                    .then(if (dot) Modifier.dottedBorder(Color.White, CircleShape) else Modifier)
                     .semantics { contentDescription = "Play ${item.name}" },
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(Spacing.xl))

@@ -56,6 +56,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -69,10 +70,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.components.dot.DotCounter
+import com.markfoundry.gallery.ui.components.dot.DotLoader
 import com.markfoundry.gallery.ui.components.dot.DotProgress
 import com.markfoundry.gallery.ui.components.dot.DotType
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.LinearWavyProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.containerFill
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.data.CleanupReport
@@ -85,9 +91,12 @@ import com.markfoundry.gallery.ui.albums.barClearance
 import com.markfoundry.gallery.ui.components.DISABLED_ALPHA
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.EmptyTone
+import com.markfoundry.gallery.ui.components.dotSegmentOutline
+import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.Corners
+import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionEasing
@@ -222,9 +231,10 @@ private fun SummaryCard(report: CleanupReport?, modifier: Modifier = Modifier) {
         headline!!.preselected -> "You could free up to ${CleanupFormat.spokenSize(total)}. Nothing is removed until you review it."
         else -> "Found ${CleanupFormat.spokenSize(total)} to review. Nothing is removed until you review it."
     }
+    // Dot: no fill and a 28 dp outline (the border below is the outline); Standard is tonal with 20 dp corners.
     Surface(
-        color = scheme.surfaceContainerLow,
-        shape = GalleryShape.l,
+        color = containerFill(scheme.surfaceContainerLow),
+        shape = containerShape(GalleryShape.l),
         border = BorderStroke(1.dp, scheme.outlineVariant),
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -242,7 +252,13 @@ private fun SummaryCard(report: CleanupReport?, modifier: Modifier = Modifier) {
                 contentAlignment = Alignment.CenterStart,
                 label = "total",
             ) { busy ->
-                if (busy) {
+                if (busy && LocalUiStyle.current.isDot) {
+                    // Dot: the loader and a mono label, not a headline.
+                    Row(Modifier.padding(vertical = Spacing.xs), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DotSizes.gap)) {
+                        DotLoader()
+                        Text(dotCase("Checking your library"), style = MaterialTheme.typography.labelLarge)
+                    }
+                } else if (busy) {
                     Text(
                         "Checking your library",
                         style = MaterialTheme.typography.headlineSmall,
@@ -359,14 +375,17 @@ private fun CategoryRow(row: OverviewRow, shape: androidx.compose.ui.graphics.Sh
     val dim by animateFloatAsState(if (row.status == RowStatus.EMPTY) DISABLED_ALPHA else 1f, motion.effects(), label = "dim")
     val interaction = remember { MutableInteractionSource() }
     val spoken = row.spoken()
+    // Dot: one outlined group (no fill, the group's outline and a dotted divider above each row), and no category hue.
+    val dot = LocalUiStyle.current.isDot
     Surface(
         onClick = onClick,
         enabled = ready,
-        shape = shape,
-        color = scheme.surfaceContainer,
+        shape = if (dot) shape.forDot() else shape,
+        color = if (dot) Color.Transparent else scheme.surfaceContainer,
         interactionSource = interaction,
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (dot) Modifier.dotSegmentOutline(shape) else Modifier)
             .pressScale(interaction)
             .semantics(mergeDescendants = true) {
                 contentDescription = spoken
@@ -381,11 +400,13 @@ private fun CategoryRow(row: OverviewRow, shape: androidx.compose.ui.graphics.Sh
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.listItemHorizontal),
         ) {
-            Box(
-                Modifier
-                    .size(CleanupSpec.keyWidth, CleanupSpec.keyHeight)
-                    .background(CleanupSpec.colorOf(row.kind, scheme), RoundedCornerShape(Spacing.xs)),
-            )
+            if (!dot) {
+                Box(
+                    Modifier
+                        .size(CleanupSpec.keyWidth, CleanupSpec.keyHeight)
+                        .background(CleanupSpec.colorOf(row.kind, scheme), RoundedCornerShape(Spacing.xs)),
+                )
+            }
             Column(Modifier.weight(1f).clearAndSetSemantics {}) {
                 Text(
                     row.kind.title,
@@ -403,7 +424,7 @@ private fun CategoryRow(row: OverviewRow, shape: androidx.compose.ui.graphics.Sh
                     Column {
                         Text(
                             shown.supporting(),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyMedium.monoIfDot(),
                             color = scheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -433,6 +454,11 @@ private fun Checking(progress: Float?) {
     val color = MaterialTheme.colorScheme.tertiary
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
     val modifier = Modifier.padding(top = Spacing.xs).widthIn(max = CleanupSpec.checkingWidth).fillMaxWidth()
+    // Dot: a row of dots in the Dot colours (the tertiary and tonal track above are Standard's); it moves one dot at a time.
+    if (LocalUiStyle.current.isDot) {
+        DotProgress(progress?.let { value -> { value } }, modifier)
+        return
+    }
     when {
         motion.reduced && progress != null -> LinearProgressIndicator(progress = { progress }, modifier = modifier, color = color, trackColor = track)
         motion.reduced -> LinearProgressIndicator(modifier = modifier, color = color, trackColor = track)

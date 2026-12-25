@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ClearAll
@@ -44,6 +46,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -63,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
@@ -99,15 +103,21 @@ import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.FilterChip
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.components.pressScale
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
+import com.markfoundry.gallery.ui.components.dotSegmentOutline
+import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
+import com.markfoundry.gallery.ui.theme.isDot
 
 /**
  * Screenshots, Large files and Blurry (design 5.36): three review lists on one layout. Screenshots and Blurry are
@@ -286,18 +296,28 @@ internal fun ReviewListScreen(
         onClose = { compareAt = -1 },
         onPlay = onPlay,
     ) { item ->
-        val on = selection.contains(item.id)
-        if (on) {
-            FilledTonalButton(onClick = { selection.toggle(item.id) }, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
-                Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                Text("Selected for Trash", modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
-            }
-        } else {
-            Button(onClick = { selection.toggle(item.id) }, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
-                Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                Text("Select for Trash", modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
-            }
-        }
+        CompareSelectButton(selection.contains(item.id)) { selection.toggle(item.id) }
+    }
+}
+
+/**
+ * The button under a photo in the compare view: "Select for Trash", or once it is selected "Selected for Trash".
+ * Standard: a tonal button when selected, a filled one when not. Dot: the filled (inverted) button says it is
+ * selected and the outlined one says it can be, since Dot's tonal button is outlined too.
+ */
+@Composable
+private fun CompareSelectButton(on: Boolean, onClick: () -> Unit) {
+    val dot = LocalUiStyle.current.isDot
+    val padding = ButtonDefaults.ButtonWithIconContentPadding
+    val content: @Composable RowScope.() -> Unit = {
+        Icon(if (on && !dot) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+        Text(dotCase(if (on) "Selected for Trash" else "Select for Trash"), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+    }
+    when {
+        on && dot -> Button(onClick = onClick, contentPadding = padding, content = content)
+        on -> FilledTonalButton(onClick = onClick, contentPadding = padding, content = content)
+        dot -> OutlinedButton(onClick = onClick, contentPadding = padding, content = content)
+        else -> Button(onClick = onClick, contentPadding = padding, content = content)
     }
 }
 
@@ -357,8 +377,8 @@ private fun LargeChips(filter: LargeFilter, onSort: (LargeSort) -> Unit, onVideo
             FilterChip(
                 selected = false,
                 onClick = { menu = true },
-                label = { Text(filter.sort.label, maxLines = 1) },
-                trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
+                label = { Text(dotCase(filter.sort.label), maxLines = 1) },
+                trailingIcon = { Icon(if (LocalUiStyle.current.isDot) Icons.Outlined.ArrowDropDown else Icons.Filled.ArrowDropDown, contentDescription = null) },
                 shape = GalleryShape.m,
                 modifier = Modifier.semantics { stateDescription = "Sorted ${filter.sort.label.lowercase()}" },
             )
@@ -367,7 +387,7 @@ private fun LargeChips(filter: LargeFilter, onSort: (LargeSort) -> Unit, onVideo
                     DropdownMenuItem(
                         text = { Text(sort.label) },
                         leadingIcon = if (sort == filter.sort) {
-                            { Icon(Icons.Filled.CheckCircle, contentDescription = null) }
+                            { Icon(if (LocalUiStyle.current.isDot) Icons.Outlined.CheckCircle else Icons.Filled.CheckCircle, contentDescription = null) }
                         } else {
                             null
                         },
@@ -423,13 +443,17 @@ private fun LargeRow(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val description = CleanupText.largeRow(item, selected)
+    // Dot: a row of one outlined group (no fill, the group's outline and a dotted divider above), not a tonal row.
+    val dot = LocalUiStyle.current.isDot
+    val rowShape = if (dot) shape.forDot() else shape
     Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = rowShape,
+        color = if (dot) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier
             .fillMaxWidth()
+            .then(if (dot) Modifier.dotSegmentOutline(shape) else Modifier)
             .pressScale(interaction)
-            .clip(shape)
+            .clip(rowShape)
             .combinedClickable(
                 interactionSource = interaction,
                 indication = ripple(),
@@ -453,9 +477,10 @@ private fun LargeRow(
         ) {
             CleanupThumb(item, CleanupSpec.rowThumb, RoundedCornerShape(Corners.s))
             Column(Modifier.weight(1f)) {
-                Text(item.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(CleanupText.largeDetails(item), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(CleanupText.largeWhere(item), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Dot: the file name and its numbers are values, so mono.
+                Text(item.name, style = MaterialTheme.typography.bodyLarge.monoIfDot(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(CleanupText.largeDetails(item), style = MaterialTheme.typography.bodyMedium.monoIfDot(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(CleanupText.largeWhere(item), style = MaterialTheme.typography.bodySmall.monoIfDot(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             RowCheck(selected, Modifier.padding(Spacing.sm))
         }
@@ -467,8 +492,12 @@ private fun LargeRow(
 private fun ListSkeleton(kind: CleanupKind, modifier: Modifier = Modifier) {
     if (kind == CleanupKind.LARGE) {
         Column(modifier.fillMaxSize().padding(horizontal = Spacing.screenMargin, vertical = Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
+            val dot = LocalUiStyle.current.isDot
             repeat(SKELETON_ROWS) { i ->
-                Placeholder(Modifier.fillMaxWidth().heightIn(min = CleanupSpec.largeRow), segmentShape(i, SKELETON_ROWS))
+                val rowShape = segmentShape(i, SKELETON_ROWS)
+                val row = Modifier.fillMaxWidth().heightIn(min = CleanupSpec.largeRow)
+                // Dot: the final layout is an outlined group, so the skeleton is its outline.
+                if (dot) Box(row.dotSegmentOutline(rowShape)) else Placeholder(row, rowShape)
             }
         }
     } else {
