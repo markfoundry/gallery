@@ -42,7 +42,7 @@ object LiveTextText {
         else -> TextAction.NONE
     }
 
-    /** The line under "Text index". */
+    /** The line under "Text index". [retrying]: the scan status line says the pass is paused or waits for another scan, and it is queued for its retry. */
     fun indexLine(
         on: Boolean,
         index: Boolean,
@@ -54,6 +54,7 @@ object LiveTextText {
         onlyWhileCharging: Boolean,
         locale: Locale = Locale.getDefault(),
         modelReady: Boolean = true,
+        retrying: Boolean = false,
     ): String {
         val counted = if (p.total > 0) TextNotices.counted(p, locale) else null
         val size = if (bytes > 0) SizeFormat.bytes(bytes, locale) else null
@@ -62,6 +63,9 @@ object LiveTextText {
             !index -> if (size != null) "Search is off. The text index is kept ($size)." else "Search is off."
             !modelReady -> "Waiting for the model files. Download them under Model files above" + (size?.let { ". The text index is kept ($it)" } ?: "")
             work.running -> listOfNotNull(counted ?: "Getting ready", TextNotices.timeLeft(p)).joinToString(". ")
+            // A pass that was held back (another scan, a hot or low phone) is queued for its retry: the line under it says why, and
+            // the charger is not the reason.
+            work.waiting && retrying -> listOfNotNull("Will try again in a few minutes", counted).joinToString(". ")
             work.waiting && onlyWhileCharging -> listOfNotNull("Waits for the charger. Turn off Only while charging to start now", counted).joinToString(". ")
             work.waiting -> listOfNotNull("Waits until the battery is not low", counted).joinToString(". ")
             paused && !p.complete -> "Paused" + (counted?.let { ". $it" } ?: "")

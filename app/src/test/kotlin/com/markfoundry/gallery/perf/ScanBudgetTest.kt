@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.perf
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -114,6 +115,11 @@ class ScanBudgetTest {
     fun theStatusLineSaysWhatIsHappeningInPlainWords() {
         assertNull(ScanStatusText.line(ScanCondition.Idle))
         assertNull(ScanStatusText.line(ScanCondition.Running))
+        assertTrue(ScanStatusText.heldBack(ScanCondition.Paused(Reason.THERMAL)))
+        assertTrue(ScanStatusText.heldBack(ScanCondition.Waiting("Smart search")))
+        assertFalse(ScanStatusText.heldBack(ScanCondition.Running))
+        assertFalse(ScanStatusText.heldBack(ScanCondition.Slowed(Reason.THERMAL)))
+        assertFalse(ScanStatusText.heldBack(null))
         assertEquals("Paused: phone is warm", ScanStatusText.line(ScanCondition.Paused(Reason.THERMAL)))
         assertEquals("Paused: low memory", ScanStatusText.line(ScanCondition.Paused(Reason.LOW_MEMORY)))
         assertEquals("Paused: battery saver is on", ScanStatusText.line(ScanCondition.Paused(Reason.BATTERY_SAVER)))

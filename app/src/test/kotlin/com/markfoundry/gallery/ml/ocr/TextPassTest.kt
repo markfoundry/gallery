@@ -50,6 +50,9 @@ class TextPassTest {
     private val events = ArrayList<String>()
     private var closed = 0
 
+    /** An unfinished import into the Vault (its journal file exists). */
+    private var vault = false
+
     private fun run(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { withTimeout(10_000) { block() } }
 
     private fun line() = hub.conditions.value[LiveTextRuntime.JOB]
@@ -66,6 +69,7 @@ class TextPassTest {
         waitMs = waitMs,
         onManualStart = { lifted++ },
         isStopped = isStopped,
+        hold = { vault },
         onStart = { events += "start:${runner.gate.state.value.holder?.name}" },
         scanContext = scanContext,
         skipped = { "skipped" },
@@ -79,7 +83,7 @@ class TextPassTest {
 
     @Test
     fun theJobHasItsOwnNameAndItsPriorityFollowsWhoAsked() {
-        assertEquals("Live text", LiveTextRuntime.JOB)
+        assertEquals("Live Text", LiveTextRuntime.JOB)
         assertEquals(JobPriority.AUTOMATIC, auto.priority)
         assertTrue(auto.unattended)
         assertEquals(JobPriority.MANUAL, now.priority)
@@ -186,12 +190,64 @@ class TextPassTest {
     }
 
     @Test
-    fun aPassThatCannotGetTheGateInTimeIsBusyAndNeverGoesToTheForeground() = run {
+    fun aPassThatCannotGetTheGateInTimeIsBusyNeverGoesToTheForegroundAndSaysWhoItWaitsForUntilTheRetry() = run {
         val holder = runner.gate.acquire(people)
         assertEquals("busy", pass(auto, waitMs = 30))
         assertTrue("the worker was not asked to show a notification", events.isEmpty())
-        assertNull("no 'Waiting' line is left", line())
+        assertEquals("the page says what the retry waits for, not that it waits for the charger", ScanCondition.Waiting("People"), line())
         holder.close()
+        // The retry runs: the line goes with it.
+        assertEquals("ran", pass(auto))
+        assertNull(line())
+    }
+
+    @Test
+    fun aSecondAutomaticPassWhileOneRunsDoesNothingAtOnceWithoutWaitingForTheGateOrTakingTheLine() = run {
+        val first = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val running = async(Dispatchers.Default) { pass(auto) { _, _ -> first.complete(Unit); runBlocking { release.await() }; "first" } }
+        first.await()
+        // Something else holds the gate too: the second must not queue behind it for up to a minute.
+        assertEquals("skipped", pass(auto, waitMs = null))
+        assertEquals("the first one still owns the line", ScanCondition.Running, line())
+        assertTrue("and was not asked to stop", !control.preempt)
+        release.complete(Unit)
+        assertEquals("first", running.await())
+        assertNull(line())
+    }
+
+    // --- An unfinished import into the Vault ---
+
+    @Test
+    fun anImportIntoTheVaultStopsAPassBeforeItStartsAndWhileItRuns() = run {
+        vault = true
+        var scanned = false
+        assertEquals("the pass does not start while photos are being added to the Vault", "stopped", pass(auto) { _, _ -> scanned = true; "ran" })
+        assertFalse(scanned)
+        vault = false
+        pass(auto) { _, stop ->
+            assertFalse(stop())
+            vault = true
+            assertTrue("an import that starts mid-pass stops it at the next photo", stop())
+            "ran"
+        }
+    }
+
+    @Test
+    fun aScanNowThatWaitsForAPauseInTheProcessEndsAtOnceWhenAnImportIntoTheVaultBegins() = run {
+        device = DeviceState(thermalStatus = Thermal.SEVERE)
+        var sleeps = 0
+        // The Scan now job waits in the process for the pause (it is attended); the journal appears during the wait.
+        val waitingRunner = ScanRunner(ScanGate(), hub) { job, owner, stop ->
+            ScanPacer(job, { device }, { 0L }, { 0L }, { sleeps++; if (sleeps == 3) vault = true }, stop, { c, b -> hub.report(job.name, c, b, owner) }).also { it.begin() }
+        }
+        val out = TextPass.run(
+            control, waitingRunner, now,
+            paused = { false }, waitMs = null, onManualStart = { }, isStopped = { false }, hold = { vault }, onStart = { },
+            scanContext = EmptyCoroutineContext, skipped = { "skipped" }, gateBusy = { "busy" }, stopped = { "stopped" }, closeModels = { },
+        ) { pacing, _ -> if (pacing.between()) "went on" else "stopped by the wait" }
+        assertEquals("stopped by the wait", out)
+        assertTrue("it did wait first", sleeps >= 3)
     }
 
     @Test
@@ -284,4 +340,21 @@ class TextPassTest {
         assertNull(line())
         assertEquals("a pass that ran to the end leaves the models to the idle timer (the viewer may want them next)", 1, closed)
     }
+
+    @Test
+    fun aPhoneThatGetsHotWhileTheLastPhotoIsReadDoesNotTurnAFinishedPassIntoAStoppedOne() = run {
+        val store = InMemoryTextStore()
+        val library = FakeLibrary((3L downTo 1L).map { ScanItem(it, 100 + it) })
+        val recognizer = FakeRecognizer { n ->
+            if (n == 2) device = DeviceState(thermalStatus = Thermal.SEVERE)
+            "text $n"
+        }
+        val out = pass(auto) { pacing, stop ->
+            TextScanner({ true }, library, FakeDecoder(), { recognizer }, store, checkpoint = 4, pacing = pacing).run(false, stop).name
+        }
+        assertEquals("DONE", out)
+        assertEquals(setOf(3L, 2L, 1L), store.records.keys)
+        assertNull("no stale Paused line for a pass that finished", line())
+    }
 }
+

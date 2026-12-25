@@ -26,7 +26,8 @@ class TextScannerTest {
         checkpoint: Int = 2,
         pacing: Pacing = Pacing.NONE,
         releaseModels: () -> Unit = {},
-    ) = TextScanner(enabled, library, decoder, { recognizer.also { opened += it } }, store, now = { clock }, checkpoint = checkpoint, pacing = pacing, releaseModels = releaseModels)
+        modelClosures: () -> Long = { 0L },
+    ) = TextScanner(enabled, library, decoder, { recognizer.also { opened += it } }, store, now = { clock }, checkpoint = checkpoint, pacing = pacing, releaseModels = releaseModels, modelClosures = modelClosures)
 
     /** A pacer that says go on [goOn] times, then stop; each call may first report a pause round to the scan, as the real one does. */
     private class FakePacing(private val goOn: Int = Int.MAX_VALUE, private val pauses: (Int) -> Pair<Reason, Long>? = { null }) : Pacing {
@@ -186,10 +187,13 @@ class TextScannerTest {
     // --- Pacing (docs/EFFICIENCY.md): asked after every photo, a stop saves the group and ends as STOPPED ---
 
     @Test
-    fun thePacerIsAskedAfterEveryPhoto() {
+    fun thePacerIsAskedAfterEveryPhotoButTheLastOneBecauseNothingIsLeftToWaitFor() {
         val pacing = FakePacing()
         assertEquals(TextOutcome.DONE, scanner(FakeLibrary(items(5, 4, 3, 2, 1)), pacing = pacing).run())
-        assertEquals(5, pacing.calls)
+        assertEquals(4, pacing.calls)
+        val single = FakePacing(goOn = 0)
+        assertEquals("a pacer that would stop does not turn a one-photo pass into a stopped one", TextOutcome.DONE, scanner(FakeLibrary(items(7)), pacing = single).run())
+        assertEquals(0, single.calls)
     }
 
     @Test
@@ -216,7 +220,7 @@ class TextScannerTest {
         var released = 0
         val reports = mapOf(1 to (Reason.THERMAL to 5_000L), 2 to (Reason.LOW_MEMORY to 0L), 3 to (Reason.THERMAL to 44_999L), 4 to (Reason.THERMAL to 45_000L))
         val pacing = FakePacing(pauses = { reports[it] })
-        scanner(FakeLibrary(items(5, 4, 3, 2, 1)), pacing = pacing, releaseModels = { released++ }).run()
+        scanner(FakeLibrary(items(6, 5, 4, 3, 2, 1)), pacing = pacing, releaseModels = { released++ }).run()
         assertEquals("low memory, and the round at 45 s", 2, released)
     }
 
@@ -230,6 +234,22 @@ class TextScannerTest {
         assertEquals(TextOutcome.STOPPED, out)
         assertEquals(TextPhase.IDLE, progress.last().phase)
         assertEquals("what was read before is kept", setOf(4L, 3L), store.records.keys)
+    }
+
+    @Test
+    fun modelsThatAMemoryTrimClosedBetweenTwoPhotosAndWillNotOpenAgainStopThePassToo() {
+        var closures = 0L
+        // Nothing here asked for a release: the service's own trim or idle timer closed the models after the second photo was read.
+        val rec = FakeRecognizer { "x" }.apply { fail = { if (it == 2) ModelLoadException("OCR: reopen failed").also { closures++ } else null } }
+        val out = scanner(FakeLibrary(items(4, 3, 2, 1)), rec, pacing = FakePacing(), checkpoint = 4, modelClosures = { closures }).run()
+        assertEquals("the close count grew since the last read: that was a failed reopen", TextOutcome.STOPPED, out)
+        assertEquals(setOf(4L, 3L), store.records.keys)
+    }
+
+    @Test
+    fun modelsThatNeverClosedAndBreakAreStillBroken() {
+        val rec = FakeRecognizer { "x" }.apply { fail = { if (it == 2) ModelLoadException("ONNX: boom") else null } }
+        assertEquals(TextOutcome.MODEL_FAILED, scanner(FakeLibrary(items(4, 3, 2, 1)), rec, pacing = FakePacing(), checkpoint = 4, modelClosures = { 5L }).run())
     }
 
     @Test
@@ -253,11 +273,11 @@ class TextScannerTest {
                 return true
             }
         }
-        val s = TextScanner({ true }, FakeLibrary(items(2, 1)), FakeDecoder(), { FakeRecognizer { "x" } }, store, now = { clock }, nanos = { t }, checkpoint = 2, pacing = pacing)
+        val s = TextScanner({ true }, FakeLibrary(items(3, 2, 1)), FakeDecoder(), { FakeRecognizer { "x" } }, store, now = { clock }, nanos = { t }, checkpoint = 3, pacing = pacing)
         val progress = ArrayList<TextProgress>()
         s.run(onProgress = { progress += it })
-        // 2 photos in 2 s of work (20 s on the clock, 18 s of it paused): 1 photo a second, not 0.1.
-        assertEquals(1f, progress.first { it.phase == TextPhase.RUNNING && it.done == 2 }.perSecond, 0.01f)
+        // 3 photos in 2 s of work (20 s on the clock, 18 s of it paused): 1.5 photos a second, not 0.15.
+        assertEquals(1.5f, progress.first { it.phase == TextPhase.RUNNING && it.done == 3 }.perSecond, 0.01f)
     }
 
     @Test

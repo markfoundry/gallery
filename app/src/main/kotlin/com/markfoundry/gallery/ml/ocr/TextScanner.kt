@@ -56,11 +56,11 @@ enum class TextOutcome { NOT_ENABLED, NO_ACCESS, MODEL_FAILED, DONE, STOPPED, LI
  * One indexing pass, resumable (the shape of People's [com.markfoundry.gallery.ml.Scanner]): forget what left the scannable
  * set, then read the photos still to do, newest first, [checkpoint] at a time, each group written before the next starts, so
  * a stopped or killed pass loses at most one group. The recogniser is opened only when there is something to read and closed
- * when the pass ends. [pacing] is asked after every photo and sleeps, pauses or stops the pass as the phone allows
+ * when the pass ends. [pacing] is asked after every photo but the last and sleeps, pauses or stops the pass as the phone allows
  * (docs/EFFICIENCY.md): a stop saves what the group holds and ends as STOPPED; a pass that waits in the process lets go of the
  * models ([releaseModels]) when it has been paused [pauseCloseMs] or memory is short, and they open again on the next photo; a
- * photo that then cannot be read because the models cannot be opened again ends the pass as STOPPED (tried again next time),
- * not as broken models. Pure: the Android parts come in as functions and interfaces, so it runs on the JVM.
+ * photo that then cannot be read because the models cannot be opened again (they were closed since the last photo that was read:
+ * [modelClosures] grew, or this pass asked for it) ends the pass as STOPPED (tried again next time), not as broken models. Pure: the Android parts come in as functions and interfaces, so it runs on the JVM.
  */
 class TextScanner(
     private val enabled: () -> Boolean,
@@ -74,6 +74,8 @@ class TextScanner(
     private val pacing: Pacing = Pacing.NONE,
     private val releaseModels: () -> Unit = {},
     private val pauseCloseMs: Long = TextIndexTuning.PAUSE_CLOSE_MS,
+    /** How many times the models have been closed so far (by a pause, a memory trim, the idle timer): a photo that fails after it grew had to reopen them. */
+    private val modelClosures: () -> Long = { 0L },
 ) {
     fun run(manual: Boolean = false, shouldStop: () -> Boolean = { false }, onProgress: (TextProgress) -> Unit = {}): TextOutcome {
         if (!enabled()) return end(onProgress, TextPhase.NOT_ENABLED, TextOutcome.NOT_ENABLED)
@@ -100,14 +102,16 @@ class TextScanner(
             return TextOutcome.MODEL_FAILED
         }
         var rate = 0f
-        // The models were let go during a pause and no photo has been read since: a model error now is a failed reopen.
+        // The models were let go (by this pass's pause, a memory trim, a long idle) since the last photo was read: a model error now is a failed reopen.
         var released = false
+        var closuresAtRead = modelClosures()
+        val groups = plan.toScan.chunked(checkpoint.coerceAtLeast(1))
         try {
-            for (group in plan.toScan.chunked(checkpoint.coerceAtLeast(1))) {
+            for ((g, group) in groups.withIndex()) {
                 val t0 = nanos()
                 val paused0 = pacing.pausedMs
                 val records = ArrayList<TextRecord>(group.size)
-                for (item in group) {
+                for ((i, item) in group.withIndex()) {
                     if (shouldStop() || !enabled()) {
                         store.put(records)
                         onProgress(TextProgress(TextPhase.IDLE, done + records.size, total, rate, manual))
@@ -117,17 +121,20 @@ class TextScanner(
                         is Read.Done -> {
                             records += read.record
                             released = false
+                            closuresAtRead = modelClosures()
                         }
                         Read.Cancelled, Read.ModelFailed -> {
                             store.put(records)
                             // Models that opened before and will not open again are tried again next time; only models that never
                             // opened are broken.
-                            val broken = read == Read.ModelFailed && !released
+                            val broken = read == Read.ModelFailed && !released && modelClosures() == closuresAtRead
                             onProgress(TextProgress(if (broken) TextPhase.MODEL_FAILED else TextPhase.IDLE, done + records.size, total, rate, manual))
                             return if (broken) TextOutcome.MODEL_FAILED else TextOutcome.STOPPED
                         }
                     }
-                    val goOn = pacing.between { reason, pausedMs ->
+                    // Nothing is left to wait for after the last photo: a deferral there would only end a finished pass as stopped.
+                    val last = g == groups.lastIndex && i == group.lastIndex
+                    val goOn = last || pacing.between { reason, pausedMs ->
                         if (reason == Reason.LOW_MEMORY || pausedMs >= pauseCloseMs) {
                             releaseModels()
                             released = true

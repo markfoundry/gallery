@@ -5,6 +5,7 @@ import com.markfoundry.gallery.ml.WorkerVerdict
 import com.markfoundry.gallery.ml.smart.SmartPassControl
 import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.Pacing
+import com.markfoundry.gallery.perf.ScanCondition
 import com.markfoundry.gallery.perf.ScanJob
 import com.markfoundry.gallery.perf.ScanRunner
 import kotlin.coroutines.CoroutineContext
@@ -16,7 +17,7 @@ import kotlinx.coroutines.withContext
  * line and the order of events are unit tests ([TextPassTest]). The same shape as Smart search's `SmartRuntime.runScan`:
  *
  * 1. the gate (and [SmartPassControl]'s lock, the preempt and halt flags: one pass at a time, a "Scan now" stops an automatic
- *    pass and takes over);
+ *    pass and takes over, an automatic pass that finds another running does nothing, at once, without waiting for the gate);
  * 2. [onStart], which is where the worker goes to the foreground, only now that the pass holds the gate;
  * 3. the scan thread (background priority, so ONNX's pool is too);
  * 4. [Pacing.mayStart] before anything is opened: a hot or low phone defers an unattended pass at no cost (its "Paused: ..."
@@ -33,9 +34,10 @@ internal object TextPass {
 
     /**
      * Runs one pass. [skipped] is the result for an automatic pass that finds the index paused or a pass running; [gateBusy]
-     * when the gate was not free within [waitMs]; [stopped] when the pacer says the phone is to be left alone. [scan] gets
-     * the pacer and the stop test (WorkManager stopped the work, Pause, Delete, the coroutine ended, a more important scan
-     * waits for the gate) and runs on [scanContext].
+     * when the gate was not free within [waitMs] (the status line then says who it waited for until the retry, not nothing);
+     * [stopped] when the pacer says the phone is to be left alone. [scan] gets the pacer and the stop test (WorkManager stopped the
+     * work, Pause, Delete, the coroutine ended, a more important scan waits for the gate, [hold]: an unfinished import into the
+     * Vault) and runs on [scanContext]; a pacer that waits for a pause (a "Scan now") sees the same stop test.
      */
     suspend fun <R> run(
         control: SmartPassControl,
@@ -45,6 +47,7 @@ internal object TextPass {
         waitMs: Long?,
         onManualStart: () -> Unit,
         isStopped: () -> Boolean,
+        hold: () -> Boolean,
         onStart: suspend () -> Unit,
         scanContext: CoroutineContext,
         skipped: () -> R,
@@ -60,11 +63,15 @@ internal object TextPass {
             waitMs = waitMs,
             onManualStart = onManualStart,
             skipped = skipped,
-            gateBusy = gateBusy,
+            gateBusy = {
+                // The wait for the gate cleared the line; the retry is soon, and the page should say what it is waiting for until then.
+                runner.gate.state.value.holder?.let { runner.status.report(job.name, ScanCondition.Waiting(it.name)) }
+                gateBusy()
+            },
         ) { run ->
             onStart()
             withContext(scanContext) {
-                val stop = { isStopped() || control.shouldStop(manual, paused()) || !isActive || run.shouldYield() }
+                val stop = { isStopped() || hold() || control.shouldStop(manual, paused()) || !isActive || run.shouldYield() }
                 val pacing = run.pacing(stop)
                 if (!pacing.mayStart()) {
                     stopped()

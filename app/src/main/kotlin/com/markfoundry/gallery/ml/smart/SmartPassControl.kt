@@ -8,7 +8,7 @@ import kotlinx.coroutines.sync.Mutex
  * The locks and flags around one Smart search pass, apart from Android so the lease and status bugs that lived in
  * `SmartRuntime.runScan` are unit tests ([SmartPassControlTest]). One pass at a time ([scanLock]), on top of the app-wide
  * gate ([ScanRunner]): a "Scan now" stops an automatic pass and takes over, an automatic pass that finds another pass
- * running does nothing, and "Delete the index" stops any pass ([halt]).
+ * running does nothing (at once: it does not wait for the gate first), and "Delete the index" stops any pass ([halt]).
  */
 class SmartPassControl {
     /** One pass at a time, so one image model in memory at a time. */
@@ -44,7 +44,9 @@ class SmartPassControl {
         if (manual) {
             // Asks a running Smart search pass (and, through the gate, any other automatic scan) to hand over.
             preempt = true
-        } else if (paused()) {
+        } else if (paused() || scanLock.isLocked) {
+            // Another pass is running (or the index is being deleted): an automatic pass has nothing to do, so it does not queue for
+            // the gate (up to a minute), take over the status line or ask to be retried for as long as the other one runs.
             return skipped()
         }
         var turnedAway = false

@@ -21,8 +21,8 @@ class LiveTextTextTest {
     private fun action(index: Boolean = true, p: TextProgress = half, w: TextWorkState = idle, paused: Boolean = false) =
         LiveTextText.action(index, p, w, paused)
 
-    private fun line(on: Boolean = true, index: Boolean = true, bytes: Long = 700_000, c: TextCounts = counts, p: TextProgress = half, w: TextWorkState = idle, paused: Boolean = false, charging: Boolean = true) =
-        LiveTextText.indexLine(on, index, bytes, c, p, w, paused, charging, Locale.US)
+    private fun line(on: Boolean = true, index: Boolean = true, bytes: Long = 700_000, c: TextCounts = counts, p: TextProgress = half, w: TextWorkState = idle, paused: Boolean = false, charging: Boolean = true, retrying: Boolean = false) =
+        LiveTextText.indexLine(on, index, bytes, c, p, w, paused, charging, Locale.US, retrying = retrying)
 
     @Test
     fun theAboutTextIsHonestAboutWhatItReads() {
@@ -56,6 +56,10 @@ class LiveTextTextTest {
         assertEquals("Paused. Indexed 620 of 1,240", line(paused = true))
         assertEquals("Waits for the charger. Turn off Only while charging to start now. Indexed 620 of 1,240", line(w = waiting))
         assertEquals("Waits until the battery is not low. Indexed 620 of 1,240", line(w = waiting, charging = false))
+        // A Scan now that could not get the gate, or a pass the phone held back, is queued for its retry: not "waits for the charger".
+        assertEquals("Will try again in a few minutes. Indexed 620 of 1,240", line(w = waiting, retrying = true))
+        assertEquals("Will try again in a few minutes. Indexed 620 of 1,240", line(w = waiting, charging = false, retrying = true))
+        assertEquals("a pass that runs says nothing of a retry", "Indexed 620 of 1,240. About 3 minutes left", line(p = half.copy(perSecond = 5f), w = running, retrying = true))
         assertEquals("Indexed 620 of 1,240. About 3 minutes left", line(p = half.copy(perSecond = 5f), w = running))
         assertEquals("Live Text is off. The index is kept (700 KB).", line(on = false))
         assertEquals("Live Text is off.", line(on = false, bytes = 0))

@@ -49,6 +49,7 @@ import com.markfoundry.gallery.ml.ocr.TextIndexState
 import com.markfoundry.gallery.ml.ocr.TextProgress
 import com.markfoundry.gallery.ml.ocr.TextWorkState
 import com.markfoundry.gallery.ml.smart.SmartLibrary
+import com.markfoundry.gallery.perf.rememberScanHeldBack
 import com.markfoundry.gallery.perf.rememberScanStatusLine
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.components.IconWell
@@ -160,10 +161,11 @@ fun LiveTextIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
     val index = s.liveTextEnabled && s.liveTextIndex
     val modelReady = rememberModelUi(ModelCatalog.OCR).value is ModelUi.Ready
     val action = LiveTextText.action(index, ui.progress, ui.work, ui.paused, modelReady)
+    val held = rememberScanHeldBack(LiveTextRuntime.JOB)
     RowSurface(shape, highlight = flash) {
         RowContent(
             "Text index",
-            LiveTextText.indexLine(s.liveTextEnabled, s.liveTextIndex, ui.index.bytes, runtimeCounts(ui), ui.progress, ui.work, ui.paused, s.liveTextCharging, locale, modelReady),
+            LiveTextText.indexLine(s.liveTextEnabled, s.liveTextIndex, ui.index.bytes, runtimeCounts(ui), ui.progress, ui.work, ui.paused, s.liveTextCharging, locale, modelReady, retrying = held),
             icon = Icons.Outlined.Storage,
         )
         // "Paused: phone is warm", "Slowed: low memory", "Waiting: Smart search is scanning" (perf/ScanBudget).

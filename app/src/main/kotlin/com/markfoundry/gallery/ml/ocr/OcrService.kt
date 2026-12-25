@@ -19,6 +19,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -37,13 +38,20 @@ class OcrService(private val app: Context) : AutoCloseable {
     private val lock = ReentrantLock()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    private val closes = AtomicLong(0)
+
     /** The two models, opened by whoever needs them first (a pass does it on the scan thread, so ONNX's pool is at background priority). */
-    private val session = LazySession(OcrTuning.SESSION_KEEP_MS, SystemClock::elapsedRealtime, OcrTuning.SESSION_MIN_OPEN_MS) { open() }
+    private val session = LazySession(OcrTuning.SESSION_KEEP_MS, SystemClock::elapsedRealtime, OcrTuning.SESSION_MIN_OPEN_MS) { Counted(open(), closes) }
     private var release: Job? = null
+
+    /** How many times the models have been closed (idle, a pause, a trim, the end of a deferred pass): a pass compares it to know a failed read had to reopen them. */
+    fun closeCount(): Long = closes.get()
 
     init {
         // One service per process, so one registration. Closes the models when memory is short (never within a minute of opening).
-        Perf.onShortage { session.closeIfIdle(0) }
+        // Android calls this on the main thread, and closing takes the session's lock, which a model load holds for about a second:
+        // the close goes to a background thread.
+        Perf.onShortage { scope.launch { session.closeIfIdle(0) } }
         Perf.onShortage(detInputs::clear)
     }
 
@@ -125,6 +133,16 @@ class OcrService(private val app: Context) : AutoCloseable {
 
     override fun close() {
         scope.launch { lock.withLock { closeEngine() } }
+    }
+
+    /** The engine, counting its own close. */
+    private class Counted(private val engine: OcrEngine, private val closes: AtomicLong) : TextRecognizer {
+        override fun recognize(image: ArgbImage, cancelled: () -> Boolean): OcrResult? = engine.recognize(image, cancelled)
+
+        override fun close() {
+            engine.close()
+            closes.incrementAndGet()
+        }
     }
 
     private companion object {

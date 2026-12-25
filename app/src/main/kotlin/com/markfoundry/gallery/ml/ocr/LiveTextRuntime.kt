@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ml.ocr
 
 import android.content.Context
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.backup.VaultImportHold
 import com.markfoundry.gallery.data.SqliteTextIndexStore
 import com.markfoundry.gallery.data.TextCounts
 import com.markfoundry.gallery.domain.Snippet
@@ -123,6 +124,9 @@ class LiveTextRuntime private constructor(private val app: Context) {
             return TextOutcome.MODEL_FAILED
         }
         val job = TextPass.job(manual, SettingsStore(app).flow.value.liveTextCharging)
+        // Photos being added to the Vault stay in the library, in the clear, until their move to Trash is confirmed (the Vault's import
+        // journal exists meanwhile): their text must not reach the plain index, so the pass stops while that lasts, as a backup does.
+        val vaultOpen = VaultImportHold.watcher(VaultImportHold.dir(app))
         var ran = false
         try {
             return TextPass.run(
@@ -131,6 +135,7 @@ class LiveTextRuntime private constructor(private val app: Context) {
                 waitMs = waitMs,
                 onManualStart = { setPaused(false) },
                 isStopped = isStopped,
+                hold = vaultOpen,
                 onStart = {
                     ran = true
                     onStart()
@@ -152,6 +157,7 @@ class LiveTextRuntime private constructor(private val app: Context) {
                     store = sqlite,
                     pacing = pacing,
                     releaseModels = ocr::releaseIfIdle,
+                    modelClosures = ocr::closeCount,
                 )
                 scanner.run(manual, shouldStop = stop) { p ->
                     _progress.value = p
@@ -266,7 +272,7 @@ class LiveTextRuntime private constructor(private val app: Context) {
         private const val TAG = "LiveText"
 
         /** The scan's name for the gate and the status line under Settings > Live Text. Unique among the scans. */
-        const val JOB = "Live text"
+        const val JOB = "Live Text"
         const val STATE_FILE = "state.json"
         private const val SNAPSHOT_KEEP_MS = 60_000L
 
