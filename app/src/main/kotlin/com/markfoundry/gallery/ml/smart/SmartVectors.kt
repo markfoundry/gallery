@@ -32,7 +32,7 @@ object SmartTuning {
     const val PROMPT = "a photo of %s"
 
     /** The text model stays loaded this long after the last search, then its memory is given back. */
-    const val TEXT_SESSION_KEEP_MS = 60_000L
+    const val TEXT_SESSION_KEEP_MS = 45_000L
 
     /** Photos per scan step: each step is written to the index before the next starts (the resume point). */
     const val BATCH = 8
@@ -43,8 +43,17 @@ object SmartTuning {
      */
     const val MODEL_BATCH = 1
 
-    /** ONNX Runtime threads (emulator, 4 cores: 2 threads 43 images/s, 4 threads 46, 6 threads 32). */
+    /** ONNX Runtime threads for a search the user typed (emulator, 4 cores: 2 threads 43 images/s, 4 threads 46, 6 threads 32). */
     const val THREADS = 4
+
+    /**
+     * Threads for the scan, which nobody waits for: 2 (7% slower than 4 on the emulator, half the peak CPU). The vectors are
+     * the same (docs/EFFICIENCY.md); ONNX Runtime splits work across rows and channels, never inside a reduction.
+     */
+    const val SCAN_THREADS = 2
+
+    /** The image model is closed after this long unused (a pass paused for heat or memory), and opened again when it goes on. */
+    const val MODEL_IDLE_MS = 45_000L
 
     /** A photo that could not be read is tried again after this long (or at once when its file changes). */
     const val RETRY_UNREADABLE_MS = 30L * 24 * 60 * 60 * 1000

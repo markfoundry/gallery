@@ -191,4 +191,110 @@ class SmartScannerTest {
         assertEquals("about 25 minutes to 2 hours", SmartNotices.estimate(60_000, slow = 8f, fast = 40f))
         assertEquals("about 3 to 8 hours", SmartNotices.estimate(60_000, slow = 2f, fast = 6f))
     }
+
+    // --- Pacing (perf/): the phone-friendly layer must never change what a pass writes ---
+
+    private fun storeAt(name: String) = (EmbeddingStore.open(File(tmp.root, name), SmartModelFiles.MODEL_ID, ClipPreprocess.VERSION) as EmbeddingStore.Opened.Ready).store
+
+    private fun pacedScanner(
+        items: List<MediaItem>,
+        index: EmbeddingStore,
+        model: () -> ImageModel,
+        pacing: com.markfoundry.gallery.perf.Pacing,
+        thumbs: ThumbSource = ThumbSource { image(if (it.id % 2 == 0L) 0xFFFF0000.toInt() else 0xFF0000FF.toInt()) },
+    ) = SmartScanner({ true }, { true }, { true }, { index }, { SmartLibrary(items) }, thumbs, model, now = { 1_700_000_000_000L }, checkpoint = 3, pacing = pacing)
+
+    @Test
+    fun aThrottledPassWritesExactlyTheIndexAnUnthrottledPassWrites() {
+        val items = (1..11).map { testItem(it.toLong()) }
+        val a = storeAt("unpaced.bin")
+        assertEquals(SmartOutcome.DONE, pacedScanner(items, a, { FakeModel() }, com.markfoundry.gallery.perf.Pacing.NONE).run())
+
+        // A real pacer on a fake clock: every photo costs 20 ms of wall time and 40 ms of CPU, the budget is 0.4 core.
+        var wall = 0L
+        var cpu = 0L
+        val sleeps = ArrayList<Long>()
+        val pacer = com.markfoundry.gallery.perf.ScanPacer(
+            job = com.markfoundry.gallery.perf.ScanJob("Smart search", com.markfoundry.gallery.perf.JobPriority.AUTOMATIC),
+            state = { com.markfoundry.gallery.perf.DeviceState() }, now = { wall }, cpuMs = { cpu },
+            sleep = { ms ->
+                sleeps += ms
+                wall += ms
+            },
+        )
+        val b = storeAt("paced.bin")
+        val work = ThumbSource {
+            wall += 20
+            cpu += 40
+            image(if (it.id % 2 == 0L) 0xFFFF0000.toInt() else 0xFF0000FF.toInt())
+        }
+        assertEquals(SmartOutcome.DONE, pacedScanner(items, b, { FakeModel() }, pacer, work).run())
+
+        assertTrue("the pacer never slept", sleeps.sum() > 11 * 20)
+        assertEquals(11, b.vectorCount)
+        assertEquals(a.meta(), b.meta())
+        // Byte for byte the same file: same vectors, same order, same checksums.
+        assertTrue(File(tmp.root, "unpaced.bin").readBytes().contentEquals(File(tmp.root, "paced.bin").readBytes()))
+    }
+
+    @Test
+    fun aPacerThatStopsThePassKeepsEveryPhotoDoneAndTheNextPassResumes() {
+        val items = (1..9).map { testItem(it.toLong()) }
+        val index = storeAt("resume.bin")
+        var seen = 0
+        val stopAfterFour = object : com.markfoundry.gallery.perf.Pacing {
+            override fun between(whenPaused: (com.markfoundry.gallery.perf.Reason, Long) -> Unit) = ++seen < 4
+        }
+        assertEquals(SmartOutcome.STOPPED, pacedScanner(items, index, { FakeModel() }, stopAfterFour).run())
+        // One photo into the second group: it is in the index, not lost with the group.
+        assertEquals(4, index.vectorCount)
+        val model = FakeModel()
+        assertEquals(SmartOutcome.DONE, pacedScanner(items, index, { model }, com.markfoundry.gallery.perf.Pacing.NONE).run())
+        assertEquals(9, index.vectorCount)
+        assertEquals(5, model.runs)
+    }
+
+    @Test
+    fun theImageModelIsLetGoOfAfterALongPauseOrLowMemoryAndOpenedAgain() {
+        val items = (1..9).map { testItem(it.toLong()) }
+        val models = ArrayList<FakeModel>()
+        var photo = 0
+        val pacing = object : com.markfoundry.gallery.perf.Pacing {
+            override fun between(whenPaused: (com.markfoundry.gallery.perf.Reason, Long) -> Unit): Boolean {
+                photo++
+                when (photo) {
+                    // Paused for heat, but only 10 s: the model stays.
+                    2 -> whenPaused(com.markfoundry.gallery.perf.Reason.THERMAL, 10_000)
+                    // Paused for heat for a minute: gone.
+                    4 -> whenPaused(com.markfoundry.gallery.perf.Reason.THERMAL, 60_000)
+                    // Low memory: gone at once.
+                    7 -> whenPaused(com.markfoundry.gallery.perf.Reason.LOW_MEMORY, 0)
+                }
+                return true
+            }
+        }
+        val index = storeAt("pause.bin")
+        assertEquals(SmartOutcome.DONE, pacedScanner(items, index, { FakeModel().also { models += it } }, pacing).run())
+        assertEquals(9, index.vectorCount)
+        assertEquals(3, models.size)
+        assertTrue(models.all { it.closed })
+        assertEquals(listOf(4, 3, 2), models.map { it.runs })
+    }
+
+    @Test
+    fun aModelThatCannotBeOpenedAgainEndsThePassWithTheErrorStateAndKeepsEarlierPhotos() {
+        val items = (1..6).map { testItem(it.toLong()) }
+        var opens = 0
+        val index = storeAt("reopen.bin")
+        val pacing = object : com.markfoundry.gallery.perf.Pacing {
+            var photo = 0
+            override fun between(whenPaused: (com.markfoundry.gallery.perf.Reason, Long) -> Unit): Boolean {
+                if (++photo == 2) whenPaused(com.markfoundry.gallery.perf.Reason.LOW_MEMORY, 0)
+                return true
+            }
+        }
+        val out = pacedScanner(items, index, { if (++opens > 1) throw IllegalStateException("ONNX: out of memory") else FakeModel() }, pacing).run()
+        assertEquals(SmartOutcome.MODEL_FAILED, out)
+        assertEquals(2, index.vectorCount)
+    }
 }
