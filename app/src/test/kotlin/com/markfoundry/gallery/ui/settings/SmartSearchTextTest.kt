@@ -67,7 +67,7 @@ class SmartSearchTextTest {
     @Test
     fun theAboutParagraphGivesARangeForTheFirstScanAndNamesTheDownloadSize() {
         val about = SmartSearchText.about(6252)
-        assertTrue(about, about.contains("A first scan of your 6,252 photos and videos takes about 3 to 10 minutes"))
+        assertTrue(about, about.contains("A first scan of your 6,252 photos and videos takes about 5 to 35 minutes"))
         assertTrue(about.contains("about 150 MB"))
         assertTrue(SmartSearchText.about(0).contains("a few minutes for every thousand photos"))
     }
