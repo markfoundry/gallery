@@ -101,6 +101,9 @@ class BackupEngine(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val now: () -> Long = System::currentTimeMillis,
 ) {
+    /** The one buffer every read and copy of this engine goes through: a run does one thing at a time. */
+    private val buffer = ByteArray(CHUNK)
+
     private class Dir(val folders: List<String>) {
         val entries = HashMap<String, TargetEntry>()
 
@@ -152,7 +155,7 @@ class BackupEngine(
             if (control.hold()) return result(BackupEnd.VaultImportOpen)
             if (!ledger.hasRoom()) return result(BackupEnd.PhoneFull)
             val records = ledger.records(target.id)
-            val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), presence())
+            val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), DrivePresence(target)::isThere)
             jobs = resolve(plan.pending, records)
             val toCopy = jobs.filterNot { it.check }
             if (toCopy.isNotEmpty()) target.preflight()
@@ -218,34 +221,6 @@ class BackupEngine(
         }
     }
 
-    /**
-     * Whether a ledger record's copy is still on the drive with the size it had: each folder is listed once, however
-     * many records it holds. A listing that fails for a reason of its own says "there" (a copy is never made twice on
-     * a doubt); a drive that is gone ends the run.
-     */
-    private fun presence(): (BackupRecord) -> Boolean {
-        val listings = HashMap<String, Map<String, Long>?>()
-        return { r ->
-            val parts = r.destPath.split('/')
-            val folders = parts.dropLast(1)
-            val key = folders.joinToString("/").lowercase(Locale.ROOT)
-            if (key !in listings) {
-                listings[key] = try {
-                    target.list(folders).filterNot { it.isDir }.associate { it.name.lowercase(Locale.ROOT) to it.sizeBytes }
-                } catch (e: TargetUnavailable) {
-                    throw e
-                } catch (e: TargetFull) {
-                    throw e
-                } catch (e: IOException) {
-                    null
-                }
-            }
-            val seen = listings.getValue(key)
-            // A drive that does not say a size (a negative one) is believed.
-            seen == null || seen[parts.last().lowercase(Locale.ROOT)]?.let { it < 0 || it == r.sizeBytes } == true
-        }
-    }
-
     /** Where every pending file goes, reading each destination folder once. Names are claimed so two files never get one. */
     private fun resolve(pending: List<BackupSource>, records: Map<String, BackupRecord>): List<Job> {
         val dirs = HashMap<String, Dir>()
@@ -298,9 +273,8 @@ class BackupEngine(
             mine.close()
             return Compared.Different
         }
-        val buffer = ByteArray(CHUNK)
         val first = try {
-            mine.use { checksum(it, buffer, control) }
+            mine.use { checksum(it, control) }
         } catch (e: IOException) {
             there.close()
             return Compared.Different
@@ -310,7 +284,7 @@ class BackupEngine(
             return Compared.Interrupted
         }
         val second = try {
-            there.use { checksum(it, buffer, control) }
+            there.use { checksum(it, control) }
         } catch (e: TargetUnavailable) {
             throw e
         } catch (e: IOException) {
@@ -320,7 +294,7 @@ class BackupEngine(
     }
 
     /** Bytes and CRC32 of [input]; null when the run was asked to stop or hold part way. */
-    private fun checksum(input: java.io.InputStream, buffer: ByteArray, control: BackupControl): Pair<Long, Long>? {
+    private fun checksum(input: java.io.InputStream, control: BackupControl): Pair<Long, Long>? {
         val crc = CRC32()
         var total = 0L
         while (true) {
@@ -381,7 +355,6 @@ class BackupEngine(
         input.use {
             val file = target.startFile(job.dir.folders, BackupLayout.tempName(job.name))
             try {
-                val buffer = ByteArray(CHUNK)
                 val crc = CRC32()
                 var total = 0L
                 var reported = 0L
@@ -439,7 +412,6 @@ class BackupEngine(
         val input = file.readBack() ?: return ReadBack.Different
         val check = CRC32()
         var total = 0L
-        val buffer = ByteArray(CHUNK)
         input.use {
             while (true) {
                 if (control.hold() || control.stop()) return ReadBack.Interrupted

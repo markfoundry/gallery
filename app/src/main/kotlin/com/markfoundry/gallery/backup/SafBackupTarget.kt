@@ -41,6 +41,9 @@ class SafBackupTarget internal constructor(
         { freeBytesOf(context.applicationContext, treeUri.toString()) },
     )
 
+    /** The one buffer a second copy is read through, however many are made. */
+    private val copyBuffer: ByteArray by lazy { ByteArray(CHUNK) }
+
     private val dirIds = HashMap<String, String>()
     private var noMediaMade = false
 
@@ -292,7 +295,7 @@ class SafBackupTarget internal constructor(
                 val written = CRC32()
                 var total = 0L
                 input.use { i ->
-                    val buffer = ByteArray(CHUNK)
+                    val buffer = copyBuffer
                     try {
                         while (true) {
                             val n = i.read(buffer)
@@ -311,7 +314,7 @@ class SafBackupTarget internal constructor(
                 if ((size >= 0 && total != size) || second.size != total) throw IOException("the second copy has the wrong size")
                 val check = CRC32()
                 (guarded("read the second copy") { ops.openRead(made) } ?: throw IOException("could not read the second copy")).use { i ->
-                    val buffer = ByteArray(CHUNK)
+                    val buffer = copyBuffer
                     while (true) {
                         val n = i.read(buffer)
                         if (n < 0) break

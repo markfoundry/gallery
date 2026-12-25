@@ -43,7 +43,7 @@ fun rememberDrivesSummary(items: List<MediaItem>?): DrivesSummary {
             else -> {
                 // The library changes in bursts: count what is not backed up once it has settled, not at every change.
                 delay(SETTLE_MS)
-                withContext(Dispatchers.IO) { BackupStatus.toolLine(BackupStatus.read(context, config, items)) }
+                withContext(Dispatchers.IO) { BackupStatus.read(context, config, items)?.let { BackupStatus.toolLine(it) } ?: value }
             }
         }
     }

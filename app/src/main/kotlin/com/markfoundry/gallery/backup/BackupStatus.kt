@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.backup
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
+import android.net.Uri
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupPlanner
@@ -35,25 +37,75 @@ object BackupStatus {
         lastRun: BackupRun?,
         skipped: Map<String, BackupSkip> = emptyMap(),
         held: Boolean = false,
+        isOnDrive: (BackupRecord) -> Boolean = { true },
     ): BackupOverview {
         if (!config.hasDestination) return BackupOverview(configured = false)
         if (held) return BackupOverview(true, config.destName, lastRun = lastRun, heldByVault = true)
-        val plan = BackupPlanner.plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), records, skipped)
+        val plan = BackupPlanner.plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), records, skipped, isOnDrive)
         return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun, plan.skipped)
     }
 
-    /** Blocking (a ledger query): call it off the main thread. */
-    fun read(context: Context, config: BackupConfig, items: List<MediaItem>): BackupOverview {
+    /**
+     * Blocking (a ledger query): call it off the main thread. [checkDrive]: also look in the drive's folders for each copy
+     * the ledger knows, so a copy deleted there counts as not backed up (the backup page); the Library card counts by the
+     * ledger alone, since it must not wake a drive. Null when the ledger cannot be read (a full phone, a damaged file).
+     */
+    fun read(context: Context, config: BackupConfig, items: List<MediaItem>, checkDrive: Boolean = false): BackupOverview? {
         val tree = config.treeUri ?: return BackupOverview(configured = false)
-        val ledger = BackupStores.ledger(context)
-        val id = BackupTargetIds.saf(tree)
-        return overview(config, items, ledger.records(id), ledger.lastRun(id), ledger.skipped(id), VaultImportHold.isOpen(context))
+        val presence = if (checkDrive) drivePresence(context, tree) else null
+        return readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence)
     }
 
-    /** The last backup alone, for Settings, where reading every record would be too much. Blocking. */
-    fun readLastRun(context: Context, config: BackupConfig): BackupRun? {
+    /** [read] with the pieces handed in. */
+    fun readFrom(
+        ledger: BackupLedger,
+        config: BackupConfig,
+        items: List<MediaItem>,
+        held: Boolean,
+        isOnDrive: ((BackupRecord) -> Boolean)? = null,
+    ): BackupOverview? {
+        val tree = config.treeUri ?: return BackupOverview(configured = false)
+        return try {
+            val id = BackupTargetIds.saf(tree)
+            val records = ledger.records(id)
+            val lastRun = ledger.lastRun(id)
+            val skipped = ledger.skipped(id)
+            if (isOnDrive == null) {
+                overview(config, items, records, lastRun, skipped, held)
+            } else {
+                try {
+                    overview(config, items, records, lastRun, skipped, held, isOnDrive)
+                } catch (e: TargetUnavailable) {
+                    // The drive went away while it was looked at: the ledger's own count is what there is.
+                    overview(config, items, records, lastRun, skipped, held)
+                }
+            }
+        } catch (e: LedgerFull) {
+            null
+        } catch (e: SQLiteException) {
+            null
+        }
+    }
+
+    private fun drivePresence(context: Context, tree: String): ((BackupRecord) -> Boolean)? = try {
+        val presence = DrivePresence(SafBackupTarget(context, Uri.parse(tree)))
+        presence::isThere
+    } catch (e: RuntimeException) {
+        null
+    }
+
+    /** The last backup alone, for Settings, where reading every record would be too much. Blocking. Null when the ledger cannot be read. */
+    fun readLastRun(context: Context, config: BackupConfig): BackupRun? = lastRunFrom(BackupStores.ledger(context), config)
+
+    fun lastRunFrom(ledger: BackupLedger, config: BackupConfig): BackupRun? {
         val tree = config.treeUri ?: return null
-        return BackupStores.ledger(context).lastRun(BackupTargetIds.saf(tree))
+        return try {
+            ledger.lastRun(BackupTargetIds.saf(tree))
+        } catch (e: LedgerFull) {
+            null
+        } catch (e: SQLiteException) {
+            null
+        }
     }
 
     /** The short line on the Library's "Back up" tool card: a count leads, so the Dot form can show it as a number. */

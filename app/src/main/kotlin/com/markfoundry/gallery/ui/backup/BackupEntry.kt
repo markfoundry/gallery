@@ -162,7 +162,8 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
         val list = items
         // The library changes in bursts (a camera roll syncing, a scan): wait for it to settle before planning the whole ledger.
         if (list != null) delay(OVERVIEW_SETTLE_MS)
-        value = if (list == null) value else withContext(Dispatchers.IO) { BackupStatus.read(context, config, list) }
+        // The drive is looked at too (when it is there): a copy deleted on it must count as not backed up.
+        value = if (list == null) value else withContext(Dispatchers.IO) { BackupStatus.read(context, config, list, checkDrive = true) ?: value }
     }
 
     val placesHidden = remember(reload) {

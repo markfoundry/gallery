@@ -8,6 +8,7 @@ import com.markfoundry.gallery.testItem
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,6 +46,49 @@ class BackupStatusTest {
     fun otherFoldersCountWhenChosen() {
         val both = configured.copy(albums = setOf("DCIM/Camera/", "Pictures/Trips/"))
         assertEquals(6, BackupStatus.overview(both, camera + trips, emptyMap(), null).pending)
+    }
+
+    @Test
+    fun aCopyDeletedOnTheDriveIsNotBackedUpAnyMore() {
+        val ledger = camera.associate { it.relativePath + it.name to record(it) }
+        val gone = setOf(camera[1].relativePath + camera[1].name)
+        val o = BackupStatus.overview(configured, camera, ledger, null, isOnDrive = { it.key !in gone })
+        assertEquals(1, o.pending)
+        assertEquals(1_000L, o.pendingBytes)
+        assertEquals("Not backed up yet: 1", com.markfoundry.gallery.domain.BackupText.notBackedUp(o.pending, Locale.US))
+    }
+
+    @Test
+    fun aLedgerThatCannotBeReadGivesNoOverviewAndNoCrash() {
+        val full = object : BackupLedger by MemoryLedger() {
+            override fun records(target: String): Map<String, BackupRecord> = throw LedgerFull()
+        }
+        assertNull(BackupStatus.readFrom(full, configured, camera, held = false))
+        val broken = object : BackupLedger by MemoryLedger() {
+            override fun skipped(target: String) = throw android.database.sqlite.SQLiteException("malformed")
+        }
+        assertNull(BackupStatus.readFrom(broken, configured, camera, held = false))
+        assertNull(BackupStatus.lastRunFrom(object : BackupLedger by MemoryLedger() {
+            override fun lastRun(target: String) = throw LedgerFull()
+        }, configured))
+    }
+
+    @Test
+    fun theOverviewIsReadFromTheLedgerAndCountsWhatTheDriveStillHolds() {
+        val ledger = MemoryLedger()
+        val id = BackupTargetIds.saf(configured.treeUri!!)
+        for (i in camera) ledger.record(id, record(i))
+        assertEquals(0, BackupStatus.readFrom(ledger, configured, camera, held = false)!!.pending)
+        assertEquals(5, BackupStatus.readFrom(ledger, configured, camera, held = false, isOnDrive = { false })!!.pending)
+    }
+
+    @Test
+    fun aDriveThatCannotBeLookedAtIsCountedByTheLedgerAlone() {
+        val ledger = MemoryLedger()
+        val id = BackupTargetIds.saf(configured.treeUri!!)
+        for (i in camera) ledger.record(id, record(i))
+        val gone = BackupStatus.readFrom(ledger, configured, camera, held = false, isOnDrive = { throw TargetUnavailable("unplugged") })
+        assertEquals(0, gone!!.pending)
     }
 
     @Test
