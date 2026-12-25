@@ -15,7 +15,10 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -116,7 +119,8 @@ internal class TileShared(
 /**
  * What TalkBack gets from the tiles of one grid (design 8): descriptions, what a tap does, the custom actions. Built
  * only when accessibility asks; [selecting] is read inside the semantics block, so starting a selection does not
- * recompose the tiles.
+ * recompose the tiles. [items], [actions] and [source] are snapshot state for the same reason: a tile that does not
+ * recompose when the grid's list or actions change still gets its semantics built again.
  */
 @Stable
 internal class TileA11y(
@@ -124,9 +128,9 @@ internal class TileA11y(
     private val selecting: State<Boolean>,
     private val tap: (row: Int) -> Unit,
 ) {
-    var items: List<MediaItem> = emptyList()
-    var actions: TileActions? = null
-    var source: TileSource? = null
+    var items: List<MediaItem> by mutableStateOf(emptyList(), referentialEqualityPolicy())
+    var actions: TileActions? by mutableStateOf(null, referentialEqualityPolicy())
+    var source: TileSource? by mutableStateOf(null, referentialEqualityPolicy())
 
     fun describe(item: MediaItem): String = source?.describe?.invoke(item) ?: tileDescription(item)
 
