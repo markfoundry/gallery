@@ -46,6 +46,10 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Settings: Smart search page (paragraph, model files, index, indexing switches), Privacy row | Yes | Emulator, dark |
 | Onboarding: welcome, manage-media sheet, library loading | Yes | Code (needs a fresh install) |
 | Partial-access banner (shared `Banner`) | Yes, already Dot | Code |
+| Library "Map" row (`SegmentedListItem`, mini dot world in the ink colour) | Yes | Emulator (Standard look, light); Dot and dark are code |
+| Map screen (land dots, photo dots in the theme colours, zoom and recenter buttons, "no location" chip) | Yes (kit chip and buttons, canvas reads the look's colours) | Emulator (Standard look, light); Dot and dark are code |
+| Map cluster sheet and the "Open all" photo list | Yes (kit `ModalBottomSheet`, `MediaGrid`) | Emulator (Standard look, light); Dot and dark are code |
+| Map empty states (reading, no permission, no GPS) | Yes (shared `EmptyState`) | Code |
 
 ## Components
 
