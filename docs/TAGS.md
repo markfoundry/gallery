@@ -15,16 +15,19 @@ tags into the files (XMP) is an open choice for the owner, see section 9.
 - **Suggested tags:** up to three one-tap chips under the tags, only when Smart search is ready (section 6).
 - **Selection:** More > "Tag...". One sheet for many photos: each tag shows All, Some (mixed) or None; tap cycles
   it. Stars and label apply to all chosen photos. Each tap is saved at once; Done closes the sheet and ends the
-  selection.
+  selection. Every edit in the sheet can be undone with "Undo" beside "Done" (one step per tap, newest first), also
+  a star or label change on all chosen photos.
 - **Library > Tags:** every tag with its photo count, then a grid of that tag's photos (the normal `MediaGrid`).
   The "Options" button on a row (and on the grid's top bar): rename, colour, merge into another tag, delete. Deleting a tag only removes the tag
-  from photos. It never touches a photo. Delete and merge show Undo.
+  from photos. It never touches a photo. Delete and merge show Undo, also when the tag that was open is the one that
+  was deleted or merged (the Undo belongs to the Tags entry, not to the screen that closes).
 - **Search:** `#beach` (or `#"new year"`) is a tag filter and combines with every other filter. The start page lists
   your tags as chips. The filter sheet has "Rating" (Any, Rated 3+, 4+, 5) and "Tags" (Has tag, and your tags).
   Typing text suggests matching tags (at most two among other suggestions; up to six after a leading `#`).
 
-Names are 1 to 40 characters, trimmed, inner spaces folded. Two names are the same when they differ only by case
-(`Beach` and `beach`); the first spelling you typed is kept. Creating a duplicate picks the existing tag.
+Names are 1 to 40 characters, trimmed, inner spaces folded and written in Unicode NFC (a name typed with a combined
+or a decomposed accent is the same name). Two names are the same when they differ only by case (`Beach` and
+`beach`); the first spelling you typed is kept. Creating a duplicate picks the existing tag.
 
 ## 2. Where it is stored and why not `library-index.db`
 
@@ -36,29 +39,50 @@ rebuilt, so they got a durable file of their own, `databases/tags.db` (`data/Tag
 | Table | Columns | Notes |
 |---|---|---|
 | `tags` | `id`, `name` (NOCASE, UNIQUE), `colour` | colour 0 = none, 1 to 6 |
-| `media_prints` | `media_id` (PK), `path`, `name`, `size`, `missing_ms` | one row per photo that has anything set; the print is how the photo is found again |
-| `media_tags` | `media_id`, `tag_id` | both foreign keys `ON DELETE CASCADE`, index on `tag_id` |
-| `ratings` | `media_id` (PK), `stars`, `colour_label` | cascades from `media_prints` |
+| `media_prints` | `file_id` (PK), `media_id` (indexed, not unique), `path`, `name`, `size`, `missing_ms` | one row per photo that has anything set. `file_id` is the entry's own number; `media_id` is only the last MediaStore id seen |
+| `media_tags` | `file_id`, `tag_id` | both foreign keys `ON DELETE CASCADE`, index on `tag_id` |
+| `ratings` | `file_id` (PK), `stars`, `colour_label` | cascades from `media_prints` |
+| `meta` | `key` (PK), `value` | `next_tag_id` and `next_file_id` (only ever raised) and `volumes` (the storage volumes that held tagged photos) |
 
-- **Migration:** `TagsSql.VERSION = 1`. `STEPS[v - 1]` takes a file from v - 1 to v and may only add (table, column,
-  index). `onUpgrade` runs the missing steps, `onDowngrade` does nothing (an older app reads a newer file as is).
-  `TagsSqlTest` creates a file at version 1, writes data, runs an added step on top and checks the data survived.
-- **Damaged file:** moved aside as `tags.db.bak`, never deleted, and the app starts with no tags.
+- **Ids are never reused.** A tag id and a file id come from a counter kept in `meta`, so the id of a deleted tag is
+  never given to another one. That is what makes Undo safe: it can never land on something made later.
+- **Writes never delete another row.** A photo is written as an upsert of its own print row, its own links and its
+  own rating (`PutFile`). Nothing in the database is replaced as a whole except by the explicit "rewrite" below.
+- **Migration:** `TagsSql.VERSION = 1` (the schema was redefined before it shipped). `STEPS[v - 1]` takes a file from
+  v - 1 to v and may only add. `TagsSql.openVerdict` decides: create, upgrade, open as is, or refuse a file from a
+  newer app. `onDowngrade` throws, so a newer file is not opened, the helper never lowers its version (a later upgrade
+  would run `CREATE TABLE` again and fail) and the store says "could not read" and writes nothing.
+- **Damaged file:** moved aside under the first free name `tags.db.bak`, `.bak2`, `.bak3` (with its `-journal`, `-wal`,
+  `-shm`), never deleted and never overwritten; if all three names are taken, or the rename fails, the file is left in
+  place and nothing is written. Then the app starts with no tags.
+- **A database that cannot be read is never written to.** `load()` is tried 3 times (300 ms apart). If it still
+  fails, `TagStore.unreadable` is true, every change is refused, nothing at all reaches the file (`TagStoreTest`
+  compares the file byte for byte before and after), and the Info row, the Tag sheet and the Tags list show "Tags
+  could not be read" with "Try again" (`retryLoad`). Only a successful read lets writing begin.
 - **Writes:** `TagStore.update` changes the in-memory `TagLibrary` at once (a StateFlow the screens read) and queues
-  the SQL on one single-thread writer, so order is kept. A failed write triggers a full rewrite from memory.
-  `remap` waits for its write before it returns.
+  the SQL on one single-thread writer, so order is kept. A failed write triggers a full rewrite from memory. Screens
+  call `suspend TagStore.edit(change)`, which runs in `NonCancellable` on a background dispatcher, so a closing screen
+  cannot cancel half an edit and the main thread never copies the library. `remap` waits for its write.
 
 ## 3. Which file a tag belongs to
 
-A tag belongs to a file, not to a MediaStore id: ids change when a file is converted or re-indexed. Each row in
-`media_prints` carries id, folder, name and size, and the match uses the same rule as `data/SameFile`: same id with
-the same size, or same id with the same name and folder; failing that, same folder, name and size. A photo that is
-moved to another folder by Photos is carried along by its id.
+A tag belongs to a file, not to a MediaStore id: ids change when a file is converted, re-indexed or the whole
+MediaStore is rebuilt (after which one photo can carry the id another tagged photo used to have). Each entry has its
+own `fileId` and a key (last id, folder, name, size). A lookup finds the entry whose folder, name and size are the
+photo's first (the one that also has its id when several do), and only then the entry last seen under that id by the
+`data/SameFile` rule. An edit on a photo therefore never lands on another photo's entry, and two photos that swapped
+ids each keep their own tags.
 
-`TagStore.reconcile` runs when the library loads (`rememberTagReconcile` in `AppRoot`): it repairs ids, marks photos
-that are gone as missing and drops them only after 30 days (an unplugged SD card must not cost your tags). It never
-drops anything on an empty read, and holds the whole pass if it would drop more than 50 photos and more than half
-of what is kept. Photos in Trash keep their tags.
+`TagStore.reconcile` runs when the library loads (`rememberTagReconcile`): it refreshes keys, marks photos that are
+gone as missing and drops them only after 30 days. A read with no library at all (Trash only) is treated as a failed
+read and changes nothing. Nothing is dropped, however long it was missing, when any of these holds:
+
+- a storage volume that held tagged photos is not mounted (an SD card taken out; the volumes are kept in `meta`);
+- more than 50 photos would be dropped (`PRUNE_FLOOR`) **or** more than half of all entries would be (either holds
+  the whole pass);
+- the read was empty or had no library.
+
+Photos in Trash keep their tags. Photos this app deleted for good are dropped at once.
 
 ## 4. Keeping tags when a file is replaced: `remap`
 
@@ -69,8 +93,10 @@ Undo of either), call once, after the new file exists:
 TagStore.get(context).remap(listOf(TagIdChange(oldId, newId, FilePrint(oldName, oldPath, oldSize), FilePrint(newName, newPath, newSize))))
 ```
 
-It returns how many photos moved. It is safe to call twice, `TagIdChange.reversed()` is the Undo, and a new file
-that already has tags gets both sets (its own rating and label win). `TagsTest` and `TagStoreTest` cover it.
+The entry keeps its own `fileId` and takes the new id and print (one row updated in place). It returns how many
+photos moved. It is safe to call twice, `TagIdChange.reversed()` is the Undo, and a new file that already has an
+entry gets both sets of tags and the two entries become one (its own rating and label win). `TagsTest`,
+`TagsSqlTest` and `TagStoreTest` cover it.
 
 The `heicconv` branch has a registry (`convert/MediaIdRemap.kt`, `IdChange(oldId, newId, old: FileId, new: FileId)`).
 One line connects tags to it after both branches merge:
@@ -84,19 +110,24 @@ This line is not in this branch because `MediaIdRemap` is not on main.
 
 ## 5. Search
 
-`#word` and `#"two words"` become a tag term (a lone `#` stays plain text). Terms are ANDed with the date, album,
+`#word` and `#"two words"` become a tag term (a lone `#` stays plain text). A `#word` with no tag of that name is only
+text, as before tags existed: it looks for `#word` in file and folder names, and typing a `#` still offers the
+"File name" row after the tag rows. Terms are ANDed with the date, album,
 type and Smart search terms. `SearchFilters` gained `tags`, `minRating` and `tagged`; old saved filter strings still
 decode. `SearchIndex.build(items, zone, albums, tags)` adds a per-photo overlay (tag ids, stars) so a tag lookup is
 an array scan, not a query. `#tag` does not work inside the search box of an album's own page (that index has no tag
-overlay).
+overlay). The Rating group of the filter sheet shows when any photo has a rating, not only when a tag has photos.
 
 ## 6. Suggested tags
 
 - Only when Smart search is on and ready, and only for a photo that already has a stored vector. **No image is run
   through a model for this.**
 - `TagVocabulary.LABELS`: 60 everyday words (beach, sunset, food, receipt, pet...), each with a phrase for CLIP
-  ("a photo of a beach"). The text model embeds them once; the result is cached in `no_backup/tag-labels.bin` (CRC
-  and vocabulary version checked, rebuilt if either is wrong or the model changed).
+  ("a photo of a beach"). The text model embeds them once, in an app-scoped job (`data/SharedBuild.kt`) and not in the
+  Info sheet: closing the sheet only stops that sheet waiting, the job finishes and the result is kept in memory and in
+  `no_backup/tag-labels.bin` (CRC and vocabulary version checked, rebuilt if either is wrong or the model changed).
+  The text model is used 4 phrases at a time, the lock is let go between them, so a search typed meanwhile is not
+  held for seconds.
 - `TagSuggestions.rank`: cosine of the photo's stored vector against each label, drop labels the photo already has,
   keep those at or above `SuggestTuning.FLOOR`, top `SuggestTuning.MAX` (3). Chips are never applied by themselves.
 - Code: `domain/TagSuggest.kt` (pure), `data/TagSuggester.kt` (Android adapter), `SmartRuntime.vectorOf` and
@@ -127,9 +158,14 @@ uses `MaterialTheme.colorScheme`. Every label also has a name read by TalkBack, 
 
 ## 10. Tests
 
-`TagsTest` (model: CRUD, case-insensitive uniqueness, bulk add/remove with mixed state, merge, remap, reconcile,
-50k "photos with tag"), `TagsSqlTest` (every statement against the real `sqlite3`: schema, cascade, upgrade),
-`TagStoreTest` (ordering, healing, restore), `TagSearchTest` (parser, filters, suggestions, 50k index overlay),
+`TagsTest` (model: CRUD, case-insensitive and NFC uniqueness, bulk edits with mixed state, merge, ids never reused,
+Undo of delete / merge / tag edits / bulk stars after another change, swapped ids, volumes, drops of 50 or fewer, of 51
+and of more than half, Trash without library, remap, 50k timing with stated limits), `TagsSqlTest` (every statement
+against the real `sqlite3`: schema, cascade, upgrade, one photo's write never deleting another's rows, counters only
+going up, backup names). It needs `/usr/bin/sqlite3` and **fails** if it is missing; set `TAGS_SKIP_SQLITE=1` to skip
+those tests on purpose (they then show as skipped, never as passed). `TagStoreTest` (ordering, healing, restore, a
+failed read then a write leaves the file byte for byte as it was), `SharedBuildTest` (the app-scoped build outlives
+the screen that asked), `TagSearchTest` (parser, filters, suggestions, the `#1` file-name fallback, 50k index overlay),
 `TagSuggestTest` (ranking with synthetic vectors, cache file), `TagTextTest` (copy), plus the existing lint tests
 (`DotKitGuardTest`, `DpLiteralLintTest`, `StoredDataTest`, `RouteTest`, `SmartPurityTest`).
 
@@ -145,3 +181,7 @@ uses `MaterialTheme.colorScheme`. Every label also has a name read by TalkBack, 
   are code-checked (kit wrappers, 48 dp targets, no raw dp, the lint tests) and listed as "Code" in `DOT-COVERAGE.md`.
 - **Not exercised on a device:** the selection "Tag..." sheet with a mixed state, `#tag` and the filter groups in
   Search (all unit-tested), merge and delete with Undo.
+- **After the review of 25 Dec (data safety fixes): nothing was run on the emulator.** Covered by unit tests only. Not
+  testable on the JVM: the hoisted coroutine scope that keeps the Undo snackbar alive when the open tag is deleted
+  (a UI change), the `onDowngrade` throw (Android's SQLite helper), and the read-only notice's look. Please check those
+  three on a device.

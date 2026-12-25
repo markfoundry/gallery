@@ -48,6 +48,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Partial-access banner (shared `Banner`) | Yes, already Dot | Code |
 | Tags: Library card, Tags list, a tag's grid, tag options sheet | Yes (dot heading, mono counts, outlined groups) | Code |
 | Tags: tag sheet from the selection menu, Info sheet tags row (chips, stars, colour dots) | Yes (kit sheet, chips, dot heading) | Code |
+| Tags: "Tags could not be read" notice (Info row, Tag sheet, Tags list) with Try again | Yes (text and a kit text button, scheme colours) | Code |
 | Search: tag chips on the start page, Rating and Tags groups in the filter sheet | Yes (kit chips) | Code |
 
 ## Components
