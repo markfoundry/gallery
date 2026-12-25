@@ -1,0 +1,65 @@
+# Developing
+
+Notes for building and testing the app. The user-facing overview is the [README](../README.md).
+
+The repository is private and not open to contributions: the licence ([PolyForm Strict 1.0.0](../LICENSE)) does not allow changes or new works by anyone but the copyright holder.
+
+## What you need
+
+- JDK 17 or newer (the one bundled with Android Studio works).
+- The Android SDK with platform 37. `local.properties` (not committed) points Gradle at it with `sdk.dir=...`.
+- Everything else comes from the Gradle wrapper: Gradle 9.3.1, AGP 9.1.0, Kotlin 2.5.0, Compose BOM 2026.12.00.
+
+Targets: `compileSdk 37`, `targetSdk 36`, `minSdk 30` (Android 11).
+
+## Build, test, install
+
+```sh
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+- **arm64 only.** `abiFilters` keeps only `arm64-v8a` (ONNX Runtime ships about 75 MB of native code for four ABIs). Use an arm64 phone or an arm64 emulator image.
+- **Release build:** `./gradlew :app:assembleRelease` (R8 and resource shrinking). There is no release key yet: it is signed with the debug key and is for local use only.
+- **Permission check.** `checkReleaseMergedManifest` reads the merged release manifest and fails on `INTERNET`, `ACCESS_NETWORK_STATE`, `RECEIVE_BOOT_COMPLETED`, or any permission not on the allow-list in `app/build.gradle.kts`. Every unit test task depends on it, so `testDebugUnitTest` fails when a dependency adds one.
+- **Tests are JVM unit tests** (`app/src/test`). There is no `androidTest` source set yet.
+- Performance measurements use a speed-compiled release build: see [PERFORMANCE.md](PERFORMANCE.md) and `tools/perf/`.
+
+## Model files
+
+**People (bundled).** The YuNet detector and the SFace int8 recognizer are in `app/src/main/assets/models/`, with their SHA-256 pinned in `ModelFiles` (`ml/Models.kt`). The app refuses any other file. `.onnx` files are stored uncompressed (`androidResources { noCompress += "onnx" }`). Debug builds can use fake face models behind a flag file: [models.md](models.md), section 8.
+
+**Smart search (not bundled, never committed).** The five CLIP files are installed by the user from a folder. Their sizes and SHA-256 are pinned in `ml/smart/SmartModelFiles.kt` and listed in [SMART-SEARCH.md](SMART-SEARCH.md). Never commit them.
+
+Tests that need the real files are skipped unless `SMART_SEARCH_MODELS` names the folder that holds them:
+
+```sh
+SMART_SEARCH_MODELS=/path/to/smartsearch ./gradlew :app:testDebugUnitTest
+```
+
+`SmartInstallTest` then checks the pins against the files, and `ClipTokenizerTest` runs against the real vocabulary. Tuning on a device uses the debug-only harness activity (SMART-SEARCH.md, section 7).
+
+## Licences of what ships
+
+Only Apache-2.0, MIT and BSD libraries. A new dependency needs:
+
+1. an entry in `settings/OpenSourceLicences.kt` (unit tests fail when an `implementation` line or a group on the release classpath is not covered, or a licence has no text in `res/raw`);
+2. a line in [NOTICE](../NOTICE), and its licence text in [licenses/](../licenses/) if it is a new one.
+
+## Where the docs are
+
+| File | What it covers |
+|---|---|
+| [PLAN.md](PLAN.md) | What the app is, decisions, tiers, milestones, risks |
+| [PROGRESS.md](PROGRESS.md) | Milestone notes |
+| [FORMATS.md](FORMATS.md) | Every format: what is listed, shown, played and saved, per Android version |
+| [SMART-SEARCH.md](SMART-SEARCH.md) | Smart search: model files and pins, index format, scan, query, tuning |
+| [models.md](models.md) | People: face models, face data at rest, "Scan now", engine API |
+| [places.md](places.md) | Offline places and Trips, and how to add the GeoNames file |
+| [ACCESSIBILITY.md](ACCESSIBILITY.md) | TalkBack, text size, touch, motion: what is covered and checked |
+| [DOT-COVERAGE.md](DOT-COVERAGE.md) | Which screens follow the Dot look |
+| [PERFORMANCE.md](PERFORMANCE.md) | How the release build is measured, results, open items |
+| [DEVICE-CHECKLIST.md](DEVICE-CHECKLIST.md) | What to try first on a real phone |
+| [REVIEW-1225.md](REVIEW-1225.md), [REVIEW-1225b.md](REVIEW-1225b.md) | Code review rounds and their fixes |
+
+User-facing documents: [README](../README.md), [PRIVACY.md](../PRIVACY.md), [NOTICE](../NOTICE), and the local landing page `site/index.html` (one self-contained file, no external requests).

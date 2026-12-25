@@ -1,0 +1,170 @@
+Photos (working name)
+Copyright (c) 2026 Priyanshu Garg (https://github.com/Priyans-hu)
+Licensed under the PolyForm Strict License 1.0.0. See LICENSE.
+
+THIRD-PARTY NOTICES
+
+The app contains, or works with, the third-party libraries and model files
+below. They are not covered by the PolyForm Strict License. Each keeps its own
+licence; the full texts are in the licenses/ folder. The same list is in the
+app under Settings > About > Open source licences, built from
+app/src/main/kotlin/com/markfoundry/gallery/settings/OpenSourceLicences.kt.
+
+Versions are the direct dependencies in app/build.gradle.kts. Libraries those
+pull in are covered by the Maven groups named under "Covers".
+
+
+LIBRARIES
+---------
+
+AndroidX and Jetpack Compose
+  By:       The Android Open Source Project
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://developer.android.com/jetpack/androidx
+  Uses:     Compose BOM 2026.12.00 (compose ui, foundation, material3),
+            activity-compose 1.13.1, core-ktx 1.20.0,
+            lifecycle-runtime-compose and lifecycle-viewmodel-compose 2.11.1,
+            navigation-compose 2.10.2, exifinterface 1.4.2,
+            work-runtime-ktx 2.11.2
+  Covers:   androidx.compose, activity, core, lifecycle, navigation,
+            navigationevent, exifinterface, work, room, sqlite, savedstate,
+            annotation, collection, arch.core, concurrent, startup, tracing,
+            profileinstaller, emoji2, autofill, appcompat, customview,
+            interpolator, recyclerview, vectordrawable, versionedparcelable,
+            graphics, window
+
+Media3 (video playback)
+  By:       The Android Open Source Project
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://github.com/androidx/media
+  Uses:     media3-exoplayer 1.11.2, media3-ui 1.11.2
+  Covers:   androidx.media3
+
+Material icons
+  By:       Google
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://github.com/google/material-design-icons
+  Uses:     material-icons-extended (version from the Compose BOM)
+  Covers:   androidx.compose.material
+
+Compose Multiplatform parts
+  By:       JetBrains
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://github.com/JetBrains/compose-multiplatform
+  Covers:   org.jetbrains.compose, org.jetbrains.androidx
+
+Kotlin, kotlinx.coroutines and kotlinx.serialization
+  By:       JetBrains
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://kotlinlang.org
+            https://github.com/Kotlin/kotlinx.coroutines
+            https://github.com/Kotlin/kotlinx.serialization
+  Covers:   org.jetbrains.kotlin, org.jetbrains.kotlinx, org.jetbrains
+
+Coil (image loading)
+  By:       Coil Contributors
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://github.com/coil-kt/coil
+  Uses:     coil-compose 3.7.0, coil-gif 3.7.0
+  Covers:   io.coil-kt
+
+Okio
+  By:       Square, Inc.
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://github.com/square/okio
+  Covers:   com.squareup.okio
+
+Accompanist Drawable Painter
+  By:       Google
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://github.com/google/accompanist
+  Covers:   com.google.accompanist
+
+Guava, failureaccess and ListenableFuture
+  By:       Google
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://github.com/google/guava
+  Covers:   com.google.guava
+
+Gson
+  By:       Google
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://github.com/google/gson
+  Covers:   com.google.code.gson
+
+Error Prone annotations
+  By:       Google
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://github.com/google/error-prone
+  Covers:   com.google.errorprone
+
+JSR 305 annotations
+  By:       FindBugs
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Covers:   com.google.code.findbugs
+
+JSpecify annotations
+  By:       The JSpecify Authors
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://jspecify.dev
+  Covers:   org.jspecify
+
+Tink (Vault encryption)
+  By:       Google
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://github.com/tink-crypto/tink-java
+  Uses:     tink-android 1.24.0
+  Covers:   com.google.crypto.tink
+
+Protocol Buffers (inside Tink)
+  By:       Google
+  Licence:  BSD 3-Clause License (licenses/BSD-3-Clause-Protocol-Buffers.txt)
+  Project:  https://github.com/protocolbuffers/protobuf
+  Note:     Tink carries its own copy of the protobuf runtime
+            (com.google.crypto.tink.shaded.protobuf).
+
+ONNX Runtime (People and Smart search, on the phone)
+  By:       Microsoft
+  Licence:  MIT License (licenses/MIT-ONNX-Runtime.txt)
+  Project:  https://github.com/microsoft/onnxruntime
+  Uses:     onnxruntime-android 1.22.0
+  Covers:   com.microsoft.onnxruntime
+
+Bouncy Castle (Vault PIN key)
+  By:       The Legion of the Bouncy Castle
+  Licence:  Bouncy Castle Licence, MIT style (licenses/Bouncy-Castle.txt)
+  Project:  https://www.bouncycastle.org
+  Uses:     bcprov-jdk18on 1.79 (without its post-quantum parameter tables)
+  Covers:   org.bouncycastle
+
+
+MODEL FILES
+-----------
+
+YuNet face detector (People), bundled in the app
+  By:       Shiqi Yu, via the OpenCV Zoo
+  Licence:  MIT License (licenses/MIT-YuNet.txt)
+  Project:  https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+  File:     face_detection_yunet_2023mar.onnx, 232,589 bytes, stored as
+            app/src/main/assets/models/face_detection_yunet.onnx
+            SHA-256 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
+
+SFace face recognizer (People), bundled in the app
+  By:       OpenCV Zoo
+  Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
+  Project:  https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface
+  File:     face_recognition_sface_2021dec_int8.onnx, 9,896,933 bytes, stored as
+            app/src/main/assets/models/face_recognition_sface.onnx
+            SHA-256 2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a
+
+CLIP ViT-B/32, image and text models (Smart search), added by the user
+  By:       OpenAI; int8 ONNX export of openai/clip-vit-base-patch32 by
+            Xenova on Hugging Face (the export adds no licence of its own)
+  Licence:  MIT License (licenses/MIT-OpenAI-CLIP.txt)
+  Project:  https://github.com/openai/CLIP
+  Files:    vision_model_quantized.onnx, text_model_quantized.onnx,
+            vocab.json, merges.txt, preprocessor_config.json. Not in the app
+            or this repository; sizes and SHA-256 are in docs/SMART-SEARCH.md.
+  Note:     licenses/MIT-OpenAI-CLIP.txt is the standard MIT text with
+            OpenAI's copyright line. It has not yet been compared with the
+            LICENSE file in the CLIP repository.
