@@ -81,6 +81,8 @@ internal class TileBadges(
     val text: TextStyle,
     val dot: Boolean = false,
     val signal: Color = Color.Unspecified,
+    /** formats: the "GIF" label, laid out once per grid (null: no GIF badge). */
+    val gif: TextLayoutResult? = null,
 )
 
 @Composable
@@ -101,7 +103,7 @@ internal fun rememberTileBadges(
         // Undo the part of the font scale above the cap, so the pill never outgrows a small tile.
         val cap = if (fontScale > BADGE_MAX_FONT_SCALE) BADGE_MAX_FONT_SCALE / fontScale else 1f
         val text = base.copy(color = Color.White, fontSize = base.fontSize * cap, lineHeight = 14.sp * cap)
-        TileBadges(showVideo, showFavorite, style, play, heart, check, measurer, text, dot, signal)
+        TileBadges(showVideo, showFavorite, style, play, heart, check, measurer, text, dot, signal, gif = measurer.measure("GIF", text))
     }
 }
 
@@ -121,9 +123,26 @@ internal fun DrawScope.drawTileBadges(
     favorite: Float,
     favoriteScale: Float,
     duration: TextLayoutResult?,
+    gif: Boolean = false,
 ) {
     val inset = BadgeInset.toPx()
     val rtl = layoutDirection == LayoutDirection.Rtl
+    // formats: a GIF says so where a video shows its play badge, under the same setting and style.
+    val gifLabel = badges.gif
+    if (gif && !video && badges.showVideo && gifLabel != null) {
+        val textW = gifLabel.size.width.toFloat()
+        val textH = gifLabel.size.height.toFloat()
+        val h = textH + PillPadVertical.toPx() * 2
+        val w = textW + PillPadEnd.toPx() * 2
+        val left = if (rtl) box.left + inset else box.right - inset - w
+        val top = box.bottom - inset - h
+        if (badges.style == BadgeStyle.PILL) {
+            drawRoundRect(if (badges.dot) DotPill else BadgePill, Offset(left, top), Size(w, h), CornerRadius(h / 2))
+        } else {
+            drawText(gifLabel, color = PlainShadow, topLeft = Offset(left + PillPadEnd.toPx(), top + (h - textH) / 2 + ShadowOffset.toPx()))
+        }
+        drawText(gifLabel, topLeft = Offset(left + PillPadEnd.toPx(), top + (h - textH) / 2))
+    }
     if (video && badges.showVideo) {
         val glyph = (if (badges.dot) DotPlayGlyph else PlayGlyph).toPx()
         val textW = duration?.size?.width?.toFloat() ?: 0f
