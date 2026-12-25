@@ -9,10 +9,17 @@ import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import com.markfoundry.gallery.data.MediaItem
-import com.markfoundry.gallery.ml.ModelFiles
+import com.markfoundry.gallery.ml.BundledOrDownloaded
+import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelLoadException
-import java.io.FileNotFoundException
+import com.markfoundry.gallery.ml.ModelRuntime
 import java.nio.FloatBuffer
+
+/** The cut-out model on this phone: the file the user downloaded through the model catalogue, nothing bundled. */
+object CutoutModels {
+    fun source(context: Context): CutoutModelSource =
+        CutoutModelSource(ModelCatalog.CUTOUT, BundledOrDownloaded(ModelRuntime.get(context).store) { null })
+}
 
 /** A [PixelSource] over a software bitmap. `getPixels` hands back straight (not premultiplied) ARGB. */
 class BitmapPixelSource(private val bitmap: Bitmap) : PixelSource {
@@ -58,8 +65,8 @@ object CutoutDecoder {
 }
 
 /**
- * U-2-Net small on ONNX Runtime (CPU). The file is read from the app's assets and checked against its pin first; the
- * session is opened from those bytes and closed with [close]. Only the first output is asked for: it is the
+ * U-2-Net small on ONNX Runtime (CPU). The file is the one the user downloaded ([CutoutModels]), checked against its pin
+ * first; the session is opened from those bytes and closed with [close]. Only the first output is asked for: it is the
  * network's fused answer (`d0` in the paper), the one rembg uses. UNVERIFIED on a real photo (docs/CUTOUT.md).
  */
 class OrtMatteModel private constructor(private val env: OrtEnvironment, private val session: OrtSession) : MatteModel, AutoCloseable {
@@ -95,12 +102,7 @@ class OrtMatteModel private constructor(private val env: OrtEnvironment, private
     companion object {
         /** Throws [ModelLoadException] for a missing, changed or unloadable model; never anything else. */
         fun open(context: Context, threads: Int = THREADS): OrtMatteModel {
-            val bytes = try {
-                context.assets.open("${ModelFiles.DIR}/${CutoutModelFile.NAME}").use { it.readBytes() }
-            } catch (e: FileNotFoundException) {
-                throw ModelLoadException("The cut-out model is not in the app", e)
-            }
-            if (!CutoutModelFile.matches(bytes)) throw ModelLoadException("The cut-out model file is not the approved one")
+            val bytes = CutoutModels.source(context).bytes()
             try {
                 val env = OrtEnvironment.getEnvironment()
                 val session = OrtSession.SessionOptions().use { options ->
