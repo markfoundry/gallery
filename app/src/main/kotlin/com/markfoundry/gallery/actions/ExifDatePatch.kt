@@ -1,8 +1,10 @@
 package com.markfoundry.gallery.actions
 
+import java.time.DateTimeException
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.Locale
@@ -29,6 +31,19 @@ object ExifDateTags {
         val w = wall.format(t)
         val o = offset.format(t)
         return linkedMapOf(ORIGINAL to w, DIGITIZED to w, OFFSET_ORIGINAL to o, OFFSET_DIGITIZED to o)
+    }
+
+    /**
+     * The zone a new date is written in: the file's own OffsetTimeOriginal when it has a readable one (the camera's
+     * clock, so a shift moves its wall clock by the shift only), else [fallback] (the phone's).
+     */
+    fun zoneOf(tags: Map<String, String>, fallback: ZoneId): ZoneId {
+        val o = tags[OFFSET_ORIGINAL]?.trim()?.trimEnd('\u0000') ?: return fallback
+        return try {
+            ZoneOffset.of(o)
+        } catch (_: DateTimeException) {
+            fallback
+        }
     }
 
     /** The instant (whole seconds) DateTimeOriginal and its offset in [tags] stand for, or null when either is missing. */

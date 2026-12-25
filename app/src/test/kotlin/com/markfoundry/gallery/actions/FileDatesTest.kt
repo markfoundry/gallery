@@ -5,6 +5,7 @@ import com.markfoundry.gallery.testItem
 import java.io.File
 import java.nio.file.Files
 import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -114,7 +115,8 @@ class FileDatesTest {
         val out = write(listOf(a, b))
         assertEquals(listOf(a, b), out.written)
         assertEquals(0, phone.rewrites)
-        val want = ExifDateTags.values(newMs, zone)
+        // In the camera's own offset (+01:00), not the phone's.
+        val want = ExifDateTags.values(newMs, ZoneOffset.of("+01:00"))
         assertTrue(ExifDateTags.holds(phone.tags(1), want))
         assertEquals(newMs, ExifDateTags.instant(phone.tags(2)))
         assertEquals(before.size, phone.files.getValue(1).length().toInt())
@@ -223,10 +225,24 @@ class FileDatesTest {
         assertEquals(testItem(2).takenMs, phone.taken[2])
         assertEquals(listOf("IMG_1_copy.jpg", "IMG_2_copy.jpg"), out.copies.map { it.name })
         val copyTags = ExifDatePatch.read(ArraySource(phone.inserted[0].second))
-        assertTrue(ExifDateTags.holds(copyTags, ExifDateTags.values(newMs, zone)))
+        assertTrue(ExifDateTags.holds(copyTags, ExifDateTags.values(newMs, ZoneOffset.of("+01:00"))))
         // A type that keeps no date here: Photos keeps the copy's.
         assertEquals(listOf(out.copies[1] to newMs), out.copyDates)
         assertEquals(out.copies, runBlocking { dates.undo(out.undo, zone) }.copies)
+    }
+
+    @Test
+    fun aWriteKeepsTheCamerasOwnOffsetSoTheWallClockMovesByTheShiftOnly() {
+        // The camera wrote 18:42:05 at +01:00; the phone is at +05:30. Two days later is 16 Jul, 18:42:05, still +01:00.
+        val a = jpeg(1)
+        val shifted = ExifDateTags.instant(DateFixtures.CAMERA)!! + 2 * 86_400_000L
+        runBlocking { dates.write(listOf(a to shifted), DateSaveMode.WRITE_FILE, zone) }
+        assertEquals("2019:07:16 18:42:05", phone.tags(1)[ExifDateTags.ORIGINAL])
+        assertEquals("+01:00", phone.tags(1)[ExifDateTags.OFFSET_ORIGINAL])
+        runBlocking { dates.write(listOf(a to shifted), DateSaveMode.COPY, zone) }
+        val copy = ExifDatePatch.read(ArraySource(phone.inserted.last().second))
+        assertEquals("2019:07:16 18:42:05", copy[ExifDateTags.ORIGINAL])
+        assertEquals("+01:00", copy[ExifDateTags.OFFSET_DIGITIZED])
     }
 
     @Test

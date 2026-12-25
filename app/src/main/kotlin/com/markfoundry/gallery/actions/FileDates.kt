@@ -114,7 +114,8 @@ data class DateUndoOutcome(val restored: Int, val failed: Int, val copies: List<
  * thread on [io], one item at a time so Cancel ([stop], between items) stops it where it is; what was done stays done
  * and can be undone.
  * - Write to the file, JPEG, PNG and WebP: a copy of the original gets DateTimeOriginal, DateTimeDigitized and their
- *   offsets ([ExifDatePatch] in place when the tags are there, else a rewrite), is checked (the tags read back, a
+ *   offsets, in the file's own offset when it has one, else the phone's ([ExifDateTags.zoneOf]), ([ExifDatePatch] in
+ *   place when the tags are there, else a rewrite), is checked (the tags read back, a
  *   JPEG's image data is unchanged), then replaces the original by [ReplaceEngine]'s protocol: backup, verified write,
  *   the old bytes put back on any failure. The backup is not kept: Undo writes the old tag values back the same way.
  * - HEIC, AVIF, GIF and videos: only DATE_TAKEN in Android's library changes (the file keeps its own date). When
@@ -269,7 +270,7 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
         val way = DateFileRules.way(item)
         when {
             mode == DateSaveMode.COPY -> copy(item, ms, way, zone)
-            way == DateWriteWay.EXIF -> intoFile(item, ExifDateTags.values(ms, zone), record = true)
+            way == DateWriteWay.EXIF -> intoFile(item, { now -> ExifDateTags.values(ms, ExifDateTags.zoneOf(now, zone)) }, record = true)
             else -> intoLibrary(item, ms)
         }
     } catch (e: SecurityException) {
@@ -280,7 +281,7 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
 
     private suspend fun undoOne(u: DateUndo, zone: ZoneId): Result = try {
         when (u) {
-            is DateUndo.Tags -> intoFile(u.item, u.before, record = false).first
+            is DateUndo.Tags -> intoFile(u.item, { u.before }, record = false).first
             is DateUndo.Library -> if (port.setDateTaken(u.item, u.before)) Result.DONE else Result.FAILED
             is DateUndo.Copy -> Result.DONE
         }
@@ -290,12 +291,16 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
         Result.FAILED
     }
 
-    /** [tags] into a copy of the original, checked, then over the original. [record]: return the old values for Undo. */
-    private suspend fun intoFile(item: MediaItem, tags: Map<String, String?>, record: Boolean): Pair<Result, DateUndo?> {
+    /**
+     * The tags [tagsFor] gives for the file's own (its offset is kept) into a copy of the original, checked, then over
+     * the original. [record]: return the old values for Undo.
+     */
+    private suspend fun intoFile(item: MediaItem, tagsFor: (Map<String, String>) -> Map<String, String?>, record: Boolean): Pair<Result, DateUndo?> {
         val temp = port.temp()
         try {
             if (!port.copyOriginal(item, temp)) return Result.FAILED to null
             val now = port.readTags(temp)
+            val tags = tagsFor(now)
             val before: Map<String, String?> = ExifDateTags.ALL.associateWith { now[it] }
             if (record && ExifDateTags.holds(now, tags)) return Result.DONE to null
             if (!tagged(temp, item.mime, tags)) return Result.FAILED to null
@@ -319,7 +324,9 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
         val temp = port.temp()
         try {
             if (!port.copyOriginal(item, temp)) return Result.FAILED to null
-            if (way == DateWriteWay.EXIF && !tagged(temp, item.mime, ExifDateTags.values(ms, zone))) return Result.FAILED to null
+            if (way == DateWriteWay.EXIF && !tagged(temp, item.mime, ExifDateTags.values(ms, ExifDateTags.zoneOf(port.readTags(temp), zone)))) {
+                return Result.FAILED to null
+            }
             val copy = port.insertCopy(item, temp, CopyNames.copy(item.name), ms) ?: return Result.FAILED to null
             return Result.DONE to DateUndo.Copy(copy)
         } finally {

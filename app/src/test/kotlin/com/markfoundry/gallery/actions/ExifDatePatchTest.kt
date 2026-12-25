@@ -3,6 +3,7 @@ package com.markfoundry.gallery.actions
 import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayInputStream
 import java.time.ZoneId
+import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -81,5 +82,13 @@ class ExifDatePatchTest {
         assertEquals("+00:00", ExifDateTags.values(0, ZoneId.of("UTC"))[ExifDateTags.OFFSET_ORIGINAL])
         assertEquals(1_766_000_000_000L, ExifDateTags.instant(winter))
         assertNull(ExifDateTags.instant(mapOf(ExifDateTags.ORIGINAL to "2019:07:14 18:42:05")))
+    }
+
+    @Test
+    fun aNewDateIsWrittenInTheFilesOwnOffsetWhenItHasOne() {
+        val phone = ZoneId.of("Asia/Kolkata")
+        assertEquals(ZoneOffset.of("+01:00"), ExifDateTags.zoneOf(DateFixtures.CAMERA, phone))
+        assertEquals(phone, ExifDateTags.zoneOf(mapOf(ExifDateTags.OFFSET_ORIGINAL to "   :  "), phone))
+        assertEquals(phone, ExifDateTags.zoneOf(emptyMap(), phone))
     }
 }
