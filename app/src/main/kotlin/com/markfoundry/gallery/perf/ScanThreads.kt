@@ -12,10 +12,15 @@ import kotlinx.coroutines.asCoroutineDispatcher
  * run at a time.
  */
 object ScanThreads {
+    private const val NAME = "scan-bg"
+
+    /** True on the scan thread: [Perf.gated] must never be called from there (a wait would block the scan that holds the gate). */
+    fun isScanThread(): Boolean = Thread.currentThread().name == NAME
+
     val dispatcher: CoroutineDispatcher = Executors.newSingleThreadExecutor { r ->
         Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
             r.run()
-        }, "scan-bg").apply { isDaemon = true }
+        }, NAME).apply { isDaemon = true }
     }.asCoroutineDispatcher()
 }

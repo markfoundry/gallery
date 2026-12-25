@@ -201,9 +201,9 @@ class SmartRuntime private constructor(private val app: Context) {
     /** "Delete the index": stops indexing, removes the file. A newer version's file is removed too (the user asked). */
     suspend fun deleteIndex() = withContext(Dispatchers.IO) {
         // A running pass stops at its next checkpoint (a few seconds) instead of finishing first.
-        halt = true
+        control.halt = true
         scanLock.withLock {
-            halt = false
+            control.halt = false
             synchronized(this@SmartRuntime) {
                 (opened as? EmbeddingStore.Opened.Ready)?.store?.delete()
                 indexFile.delete()
@@ -225,14 +225,10 @@ class SmartRuntime private constructor(private val app: Context) {
 
     // --- Scanning ---
 
+    private val control = SmartPassControl()
+
     /** One pass at a time, so one image model in memory at a time. */
-    val scanLock = Mutex()
-
-    /** Set while a "Scan now" waits for an automatic pass to stop and hand over the lock. */
-    @Volatile private var preempt = false
-
-    /** Set while "Delete the index" waits for any pass to stop. */
-    @Volatile private var halt = false
+    val scanLock get() = control.scanLock
 
     /**
      * One pass. A manual one stops an automatic one that is running and takes over; an automatic one finding another
@@ -250,41 +246,19 @@ class SmartRuntime private constructor(private val app: Context) {
     ): SmartOutcome {
         enabled = SettingsStore(app).flow.value.smartSearchEnabled
         val job = ScanJob(JOB, if (manual) JobPriority.MANUAL else JobPriority.AUTOMATIC, onlyWhileCharging = SettingsStore(app).flow.value.smartSearchCharging)
-        if (manual) {
-            // Asks a running Smart search pass (and, through the gate, any other automatic scan) to hand over.
-            preempt = true
-        } else if (paused) {
-            return SmartOutcome.DONE
-        }
-        var skipped = false
         var ran = false
         try {
             // One heavy scan at a time across the app (Perf.gate): People, Cleanup and Places wait for this one, and it for them.
-            return Perf.gated(
-                job,
+            return control.pass(
+                Perf.runner, job, manual,
+                paused = { paused },
                 waitMs = waitMs,
-                busy = {
-                    if (skipped) {
-                        SmartOutcome.DONE
-                    } else {
-                        Log.i(TAG, "runScan: another scan holds the phone, trying again later")
-                        SmartOutcome.STOPPED
-                    }
+                onManualStart = { setPaused(false) },
+                skipped = { SmartOutcome.DONE },
+                gateBusy = {
+                    Log.i(TAG, "runScan: another scan holds the phone, trying again later")
+                    SmartOutcome.STOPPED
                 },
-                enter = {
-                    preempt = false
-                    if (manual) {
-                        scanLock.lock()
-                        setPaused(false)
-                        true
-                    } else if (paused || !scanLock.tryLock()) {
-                        skipped = true
-                        false
-                    } else {
-                        true
-                    }
-                },
-                leave = { scanLock.unlock() },
             ) { run ->
                 ran = true
                 enabled = SettingsStore(app).flow.value.smartSearchEnabled
@@ -303,7 +277,7 @@ class SmartRuntime private constructor(private val app: Context) {
                 }
                 // On the scan thread (background priority, so ONNX's pool is too).
                 withContext(ScanThreads.dispatcher) {
-                    val stop = { isStopped() || halt || (!manual && (preempt || paused)) || !isActive || run.shouldYield() }
+                    val stop = { isStopped() || control.shouldStop(manual, paused) || !isActive || run.shouldYield() }
                     val pacing = run.pacing(stop)
                     if (!pacing.mayStart()) {
                         SmartOutcome.STOPPED
@@ -316,7 +290,6 @@ class SmartRuntime private constructor(private val app: Context) {
                 }.also { Log.i(TAG, "runScan: $it") }
             }
         } finally {
-            preempt = false
             if (ran) {
                 refreshIndex()
                 _version.update { it + 1 }

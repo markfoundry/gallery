@@ -411,7 +411,8 @@ class PlaceIndex private constructor(private val app: Context) {
 
     companion object {
         /** Not a user's scan: it runs by itself whenever a screen needs places, so it obeys an unattended pass's rules. */
-        private val JOB = ScanJob("Places", JobPriority.AUTOMATIC)
+        const val JOB_NAME = "Places"
+        private val JOB = ScanJob(JOB_NAME, JobPriority.AUTOMATIC)
 
         /** One low-priority thread: the scan never competes with the grid's thumbnail loads. */
         private val worker = Executors.newSingleThreadExecutor { r ->

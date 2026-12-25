@@ -12,6 +12,8 @@ import com.markfoundry.gallery.domain.SimilarCandidate
 import com.markfoundry.gallery.domain.SimilarSet
 import com.markfoundry.gallery.edit.Raster
 import com.markfoundry.gallery.perf.Pacing
+import com.markfoundry.gallery.perf.ScanJob
+import com.markfoundry.gallery.perf.ScanRunner
 import com.markfoundry.gallery.perf.ScanYielded
 import java.io.InputStream
 import kotlin.coroutines.coroutineContext
@@ -315,6 +317,27 @@ class CleanupScanner(
             }
             done += chunk.size
             onProgress(ScanProgress(phase, done, total))
+        }
+    }
+}
+
+/**
+ * How the cleanup analysis takes its turn at the one-heavy-scan-at-a-time gate, apart from Android so the lease and status
+ * handling are unit tests: an attempt that yields (a "Scan now" took the gate, a screen scan was told to stop) gives the gate
+ * back, waits for it again and goes on from the records the attempt saved.
+ */
+internal object CleanupPass {
+    /** The finished report. [attempt] returns null, or throws [ScanYielded], when it made way for another scan. */
+    suspend fun untilDone(runner: ScanRunner, job: ScanJob, attempt: suspend (ScanRunner.Run) -> CleanupReport?): CleanupReport {
+        while (true) {
+            val done = runner.gated(job, busy = { null }) { run ->
+                try {
+                    attempt(run)
+                } catch (_: ScanYielded) {
+                    null
+                }
+            }
+            if (done != null) return done
         }
     }
 }

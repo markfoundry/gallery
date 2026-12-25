@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.Bundle
+import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
@@ -56,7 +57,8 @@ object Perf {
     private val power by lazy { app.getSystemService(PowerManager::class.java) }
     private val stateFile by lazy { File(app.noBackupFilesDir, "perf/scan-state.json") }
 
-    private val runner: ScanRunner by lazy {
+    /** The runner behind [gated] and [paced], for wiring that keeps its own locks (Smart search's [com.markfoundry.gallery.ml.smart.SmartPassControl]). */
+    internal val runner: ScanRunner by lazy {
         ScanRunner(
             gate = ScanGate(),
             // The file is read only when a scan needs it (never while a screen shows the lines on the main thread).
@@ -117,6 +119,14 @@ object Perf {
         lastInputMs = SystemClock.elapsedRealtime()
     }
 
+    /**
+     * Registers [release] to run when memory is short or the app leaves the screen (see [MemoryGuard.onShortage]); nothing
+     * before [init] (unit tests). Register once per process (a companion's pool), never per scan: a registration is kept.
+     */
+    fun onShortage(release: () -> Unit) {
+        if (ready) memory.onShortage(release)
+    }
+
     /** From `Application.onTrimMemory`. */
     fun onTrim(level: Int) {
         if (ready) memory.onTrim(level)
@@ -172,6 +182,10 @@ object Perf {
 
     private fun makePacing(job: ScanJob, owner: Any, shouldStop: () -> Boolean): Pacing {
         if (!ready) return Pacing.NONE
+        return OffMainThread(paceOf(job, owner, shouldStop))
+    }
+
+    private fun paceOf(job: ScanJob, owner: Any, shouldStop: () -> Boolean): Pacing {
         // An interrupt (the executor is shutting down) ends this pass. The thread's flag is not set again: that would make
         // the next sleep on the thread (the next pass) return at once; this pacer remembers it instead.
         val interrupted = AtomicBoolean(false)
@@ -201,6 +215,14 @@ object Perf {
         } catch (e: Exception) {
             Log.w(TAG, "saveState: not saved", e)
         }
+    }
+}
+
+/** [Pacing.between] sleeps: on the main thread it would freeze the screen, so that is a bug to fail on at once. */
+internal class OffMainThread(private val inner: Pacing) : Pacing by inner {
+    override fun between(whenPaused: (Reason, Long) -> Unit): Boolean {
+        check(Looper.myLooper() != Looper.getMainLooper()) { "Pacing.between: called on the main thread, where it would sleep" }
+        return inner.between(whenPaused)
     }
 }
 

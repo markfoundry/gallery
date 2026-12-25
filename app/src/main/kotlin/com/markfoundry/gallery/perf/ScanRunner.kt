@@ -71,6 +71,8 @@ class ScanRunner(
         leave: suspend () -> Unit = {},
         body: suspend (Run) -> R,
     ): R {
+        // Waiting here, on the thread the scan that holds the gate runs on, would never end.
+        check(!ScanThreads.isScanThread()) { "ScanRunner.gated: called on the scan thread" }
         val lease = acquire(job, waitMs) ?: return busy()
         val run = Run(lease, job, this)
         var entered = false

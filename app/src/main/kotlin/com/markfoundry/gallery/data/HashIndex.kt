@@ -18,7 +18,6 @@ import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.ScanJob
 import com.markfoundry.gallery.perf.ScanThreads
-import com.markfoundry.gallery.perf.ScanYielded
 import java.io.InputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -263,25 +262,18 @@ class CleanupEngine private constructor(context: Context) {
             try {
                 // Screenshots and large files need no hashing: they show at once, even while another scan holds the gate.
                 _state.update { s -> if (s.report == null) s.copy(report = CleanupReport.metadataOnly(items)) else s }
-                var report: CleanupReport? = null
-                while (report == null) {
-                    // One heavy scan at a time (Perf.gate). A "Scan now" elsewhere takes the gate: this scan waits for it and
-                    // goes on from the records it saved (every 50 files).
-                    report = Perf.gated(scan, busy = { null }) { run ->
-                        try {
-                            withContext(ScanThreads.dispatcher) {
-                                val running = coroutineContext[Job]
-                                val pacing = run.pacing { running?.isActive == false || run.shouldYield() }
-                                CleanupScanner(source, store, pacing = pacing).scan(
-                                    items,
-                                    onProgress = { p -> _state.update { it.copy(progress = p) } },
-                                    // A finished earlier report stays until this one finishes (5.46: keep the previous state).
-                                    onPartial = { partial -> _state.update { s -> if (s.report?.complete == true) s else s.copy(report = partial) } },
-                                )
-                            }
-                        } catch (_: ScanYielded) {
-                            null
-                        }
+                // One heavy scan at a time (Perf.gate). A "Scan now" elsewhere takes the gate: this scan waits for it and
+                // goes on from the records it saved (every 50 files).
+                val report = CleanupPass.untilDone(Perf.runner, scan) { run ->
+                    withContext(ScanThreads.dispatcher) {
+                        val running = coroutineContext[Job]
+                        val pacing = run.pacing { running?.isActive == false || run.shouldYield() }
+                        CleanupScanner(source, store, pacing = pacing).scan(
+                            items,
+                            onProgress = { p -> _state.update { it.copy(progress = p) } },
+                            // A finished earlier report stays until this one finishes (5.46: keep the previous state).
+                            onPartial = { partial -> _state.update { s -> if (s.report?.complete == true) s else s.copy(report = partial) } },
+                        )
                     }
                 }
                 _state.update { it.copy(report = report, running = false) }
