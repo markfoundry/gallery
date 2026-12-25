@@ -1,0 +1,74 @@
+package com.markfoundry.gallery.domain
+
+import com.markfoundry.gallery.data.drive.TreeIds
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * What Settings > Back up photos remembers: the destination (a tree the user picked, and its name), which folders to take,
+ * how to arrange them there, and whether to start when the app opens with the drive in. Kept in its own file, not in
+ * [com.markfoundry.gallery.settings.AppSettings]: a settings file saved on one phone must not carry the Uri of a drive
+ * that is on another.
+ */
+data class BackupConfig(
+    val treeUri: String? = null,
+    val destName: String = "",
+    val albums: Set<String> = BackupSelection.DEFAULT_ALBUMS,
+    val arrangement: BackupArrangement = BackupArrangement.BY_DATE,
+    /** "Back up when I open the app and the drive is there": off until the user turns it on. */
+    val autoOnOpen: Boolean = false,
+) {
+    val hasDestination: Boolean get() = treeUri != null
+
+    /**
+     * The folder the backup writes into when it is on this phone's own storage ("BackupTest/Trips/Photos backup"), else
+     * null. It is the backup's own folder under the picked one, never the picked one itself: choosing DCIM or the whole
+     * phone must not hide the Camera folder. Its copies carry a `.nomedia` file and are not in the library; anything
+     * of that folder that is (an older copy, a scanner that ran first) is left out of what is backed up.
+     */
+    val folderOnThisPhone: String?
+        get() {
+            val tree = treeUri ?: return null
+            if (!TreeIds.isPhoneStorage(tree)) return null
+            val picked = TreeIds.treeDocumentId(tree)?.let(TreeIds::pathOf)?.trim('/') ?: return null
+            return if (picked.isEmpty()) BackupLayout.FOLDER else "$picked/${BackupLayout.FOLDER}"
+        }
+
+    /** A new destination; the other choices stay. */
+    fun withDestination(uri: String, name: String): BackupConfig = copy(treeUri = uri, destName = name)
+
+    /** No destination any more; which folders, the arrangement and the open-the-app choice stay for the next one. */
+    fun withoutDestination(): BackupConfig = copy(treeUri = null, destName = "")
+
+    /** [album] ticked or unticked (compared without case or the last slash). */
+    fun toggled(album: String): BackupConfig {
+        val key = BackupSelection.normal(album)
+        val has = albums.any { BackupSelection.normal(it) == key }
+        return copy(albums = if (has) albums.filterNot { BackupSelection.normal(it) == key }.toSet() else albums + album)
+    }
+
+    fun toJson(): String = JSONObject()
+        .put("version", VERSION)
+        .put("tree", treeUri ?: "")
+        .put("name", destName)
+        .put("albums", JSONArray().also { a -> albums.forEach { a.put(it) } })
+        .put("layout", arrangement.name)
+        .put("auto", autoOnOpen)
+        .toString()
+
+    companion object {
+        const val VERSION = 1
+
+        fun fromJsonObject(o: JSONObject?): BackupConfig {
+            if (o == null) return BackupConfig()
+            val folders = o.optJSONArray("albums")?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).takeIf(String::isNotBlank) }.toSet() }
+            return BackupConfig(
+                treeUri = o.optString("tree").takeIf { it.isNotBlank() },
+                destName = o.optString("name"),
+                albums = folders ?: BackupSelection.DEFAULT_ALBUMS,
+                arrangement = BackupArrangement.of(o.optString("layout")),
+                autoOnOpen = o.optBoolean("auto", false),
+            )
+        }
+    }
+}

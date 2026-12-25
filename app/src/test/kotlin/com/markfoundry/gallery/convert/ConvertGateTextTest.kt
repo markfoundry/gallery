@@ -107,10 +107,12 @@ class ConvertGateTextTest {
     }
 
     @Test
-    fun theTotalsAddUpToTheLibrarysJpgs() {
-        assertEquals("2,683 will be converted; 2,417 stay JPG", ConvertText.willConvert(2683, 2417, en))
-        assertEquals("1 will be converted; 1 stays JPG", ConvertText.willConvert(1, 1, en))
-        assertEquals("1,000 will be converted; 0 stay JPG", ConvertText.willConvert(1000, 0, en))
+    fun theTotalsSayHowManyWillBeTriedAndHowManyAreExpectedToConvert() {
+        assertEquals("2,683 will be tried, about 1,800 expected to convert; 2,417 stay JPG", ConvertText.willConvert(2683, 2417, expected = 1800, locale = en))
+        assertEquals("2,683 will be tried, nearly all expected to convert; 2,417 stay JPG", ConvertText.willConvert(2683, 2417, expected = 2683, locale = en))
+        // No estimate to lean on: no share is claimed.
+        assertEquals("1 will be tried; 1 stays JPG", ConvertText.willConvert(1, 1, locale = en))
+        assertEquals("1,000 will be tried; 0 stay JPG", ConvertText.willConvert(1000, 0, locale = en))
         assertEquals("2,417 photos stay as JPG", ConvertText.staying(2417, reasonTotal = 2417, locale = en))
         assertEquals("1 photo stays as JPG", ConvertText.staying(1, reasonTotal = 1, locale = en))
         assertEquals(
@@ -120,16 +122,68 @@ class ConvertGateTextTest {
     }
 
     @Test
+    fun theExpectedCountIsTheSamplesShareOfThePhotosLikeThem() {
+        assertEquals(2, fourOfSix.expectedCount(3)) // 4 of 6 pass: two thirds
+        assertEquals(1800, fourOfSix.expectedCount(2700))
+        assertEquals(0, decision(results = Array(6) { r(0.9) }).expectedCount(500))
+        assertEquals(500, decision(results = Array(6) { r(0.99) }).expectedCount(500))
+    }
+
+    @Test
+    fun theSavingIsClaimedOnlyForPhotosAsBigAsTheSamplesButTheSpaceNeededForAll() {
+        val d = fourOfSix
+        // 6.6 GB of photos like the samples save a third; the same words under the line, from the like-sample bytes.
+        val line = ConvertText.gateLine(d, estimating = false, eligibleCount = 100, eligibleBytes = 6_600_000_000, freeBytes = 50_000_000_000, locale = en, likeSampleBytes = 3_300_000_000)
+        assertTrue(line.line, line.line.contains("about 1.1 GB smaller"))
+        // The free space a run needs is worked out over every eligible photo.
+        val tight = ConvertText.gateLine(d, estimating = false, eligibleCount = 100, eligibleBytes = 6_600_000_000, freeBytes = 1_100_000_000, locale = en, likeSampleBytes = 3_300_000_000)
+        assertFalse(tight.canConvert)
+        assertTrue(tight.line, tight.line.startsWith("Not enough free space: a run needs about 2.7 GB"))
+    }
+
+    @Test
+    fun aFailedEstimateSaysSoInsteadOfWorkingOutForever() {
+        val failed = ConvertText.gateLine(null, estimating = false, eligibleCount = 5, eligibleBytes = 1, freeBytes = -1, locale = en, failed = true)
+        assertFalse(failed.canConvert)
+        assertTrue(failed.line, failed.line.startsWith("The saving could not be worked out"))
+        // While a retry runs it is working again.
+        assertEquals("Working out the saving on a few photos. Convert turns on when that is done.", ConvertText.gateLine(null, estimating = true, eligibleCount = 5, eligibleBytes = 1, freeBytes = -1, locale = en, failed = true).line)
+    }
+
+    @Test
+    fun whenNoSampleCouldBeTriedTheLineSaysWhyInsteadOfBlamingTheEncoder() {
+        val unreadable = decision(results = Array(6) { SampleResult(4 * mb, reason = SkipReason.UNREADABLE) })
+        assertEquals(GateVerdict.NO_HEIC, unreadable.verdict)
+        assertEquals("The 6 sample photos could not be tried (6 photos that can't be read), so your JPGs stay as they are.", ConvertText.gate(unreadable, 1, en))
+        val mixed = decision(results = Array(6) { SampleResult(4 * mb, reason = if (it < 4) SkipReason.UNREADABLE else SkipReason.TOO_LARGE) })
+        assertEquals("The 6 sample photos could not be tried (4 photos that can't be read, 2 photos too large), so your JPGs stay as they are.", ConvertText.gate(mixed, 1, en))
+        // The encoder's own failure keeps the encoder wording.
+        val encoder = decision(results = Array(6) { SampleResult(4 * mb, reason = SkipReason.FAILED_CHECK) })
+        assertEquals("This phone's encoder made no HEIC from the 6 sample photos, so your JPGs stay as they are.", ConvertText.gate(encoder, 1, en))
+        val one = decision(results = arrayOf(SampleResult(4 * mb, reason = SkipReason.TOO_LARGE)))
+        assertEquals("The sample photo could not be tried (1 photo too large), so your JPGs stay as they are.", ConvertText.gate(one, 1, en))
+    }
+
+    @Test
+    fun theDetailsHeadlineDoesNotSayChosenWhenTheGateSaidNo() {
+        val no = decision(QualityPreset.HIGH, 90, *Array(6) { r(0.985, ratio = 0.95) })
+        assertFalse(no.canRun)
+        assertEquals("Best was quality 90: 0 of 6 samples pass (2 needed)", ConvertText.details(no, en)[0].headline)
+        assertEquals("Quality 75 chosen: 4 of 6 samples pass", ConvertText.details(fourOfSix, en)[0].headline)
+    }
+
+    @Test
     fun theDetailsListEverySampleAtEveryQualityTried() {
         val rounds = listOf(
             Round(70, listOf(r(0.96, 0.5, label = "portrait"), r(0.99, 0.95), r(null))),
             Round(75, listOf(r(0.985, 0.5, label = "portrait"), r(0.99, 0.95), r(null))),
         )
         val d = Decision.of(QualityPreset.HIGH, rounds)
-        // 1 of 3 reached the floor at 70 (needs 2), 2 of 3 at 75: chosen 75; the 0.95 sample looks the same but is not smaller.
+        // 1 of 3 reached the floor at 70 (needs 2), 2 of 3 at 75: 75 is the best; the 0.95 sample looks the same but is not smaller,
+        // so only 1 passes and the gate says no: the headline does not say "chosen".
         assertEquals(75, d.quality)
         val rows = ConvertText.details(d, en)
-        assertEquals("Quality 75 chosen: 1 of 3 samples pass", rows[0].headline)
+        assertEquals("Best was quality 75: 1 of 3 samples pass (2 needed)", rows[0].headline)
         assertEquals(listOf("Tried 70, 75.", "A sample passes when its HEIC looks the same (SSIM at least 0.98) and is at least 10% smaller than its JPG."), rows[0].lines)
         assertEquals(4, rows.size)
         assertEquals("Sample 1, 4 MB, portrait: passes", rows[1].headline)

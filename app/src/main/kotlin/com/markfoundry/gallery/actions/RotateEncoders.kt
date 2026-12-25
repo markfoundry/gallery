@@ -47,17 +47,12 @@ internal object RotateEncoders {
             val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, item.uri)) { d, info, _ ->
                 val w = info.size.width
                 val h = info.size.height
-                if (format == ReencodeFormat.JPEG) {
-                    // The JPEG copy was asked for by name: it may come out smaller than the photo (decoded and turned together fit the budget).
-                    d.setTargetSampleSize(RotateRules.jpegSampleSize(w, h, budget))
-                } else if (!DecodeBudget.allows(w, h, budget / 2)) {
-                    // PNG, WebP and HEIC are never down-sampled: the decoded picture and the turned one are alive together.
-                    error("$w x $h does not fit the decode budget of $budget")
+                val heap = (Runtime.getRuntime().maxMemory() * HEAP_SHARE / HEAP_BYTES_PER_PIXEL).toLong()
+                when (val plan = RotateRules.decodePlan(format, w, h, budget, heap)) {
+                    is RotateRules.DecodePlan.Refuse -> error(plan.why)
+                    is RotateRules.DecodePlan.Sample -> if (plan.size > 1) d.setTargetSampleSize(plan.size)
                 }
                 if (heic) {
-                    val heap = (Runtime.getRuntime().maxMemory() * HEAP_SHARE / HEAP_BYTES_PER_PIXEL).toLong()
-                    if (w.toLong() * h > minOf(heap, budget)) error("$w x $h does not fit a HEIC encode")
-                    if (w % 2 != 0 || h % 2 != 0) error("$w x $h is odd")
                     d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
                 } else {
                     d.setUnpremultipliedRequired(true)

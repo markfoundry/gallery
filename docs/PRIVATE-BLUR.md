@@ -124,7 +124,8 @@ Not covered, by design or by limit:
   MediaStore Uri, or the system files provider's document id) follows the viewer's rule above: the first file is the
   one opened, every other page is covered and asks the Vault's lock (a PIN-only Vault cannot be opened from there, so
   those pages stay covered), and the secure window is held while one is sharp. A Uri that does not say where the file
-  is (a chat app, a browser) is not in a blurred folder as far as the app can tell, and is shown.
+  is (a chat app, a browser) is not in a blurred folder as far as the app can tell, and is shown. A drive's folder
+  opened from Settings > Drives uses the same standalone viewer and the same rule (the photo tapped is the opened one).
 - A covered page shows no name, folder, place, people or tags (the Details sheet is closed and cannot be opened), and
   offers no Edit, Cut out, Print, Set as, Share, Open with, Motion Photo copies, Copy/Move to folder or Rotate (`CoveredPage`,
   one table: a move takes the photo out of the blurred folder, a copy or the rotated copy of a PNG puts a sharp one in

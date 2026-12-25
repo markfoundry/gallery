@@ -151,6 +151,43 @@ class HeifRotateTest {
         assertTrue(ok(noThumb, 90) is HeifRotate.Plan.InPlace)
     }
 
+    /** Big-endian TIFF blocks (as [HeifBuilder.exifItem] writes them) whose Orientation cannot be read, each by a different fault. */
+    private val unreadableOrientation: Map<String, (ByteArray) -> Unit> = mapOf(
+        "LONG type" to { t -> t[24] = 0; t[25] = 4 },
+        "count 2" to { t -> t[29] = 2 },
+        "IFD past the item" to { t -> t[4] = 0x10 },
+        "byte order" to { t -> t[0] = 'X'.code.toByte(); t[1] = 'X'.code.toByte() },
+        "magic" to { t -> t[3] = 43 },
+    )
+
+    @Test
+    fun anOrientationTheReaderCannotReadIsNotTakenForMissingWhenThereIsAThumbnail() {
+        for ((name, damage) in unreadableOrientation) {
+            val b = HeifBuilder.phone(angle = 3, exifOrientation = null).apply { exifItem(3, 6, damage = damage) }.build().bytes
+            assertTrue("$name: ${(plan(b, 90) as? HeifRotate.Plan.Refused)?.reason}", plan(b, 90) is HeifRotate.Plan.Refused)
+            assertTrue(name, refusal(b).contains("Exif Orientation"))
+        }
+    }
+
+    @Test
+    fun anOrientationTheReaderCannotReadLeavesTheExifAloneWhenThereIsNoThumbnail() {
+        for ((name, damage) in unreadableOrientation) {
+            val b = HeifBuilder.phone(angle = 3, exifOrientation = null, thumbnail = false).apply { exifItem(3, 6, damage = damage) }.build().bytes
+            val p = ok(b, 90) as HeifRotate.Plan.InPlace
+            assertEquals(name, 1, p.patches.size)
+            assertNull(name, p.expect.exifOrientation)
+        }
+    }
+
+    @Test
+    fun anExifItemTooShortForATiffBlockIsUnreadableToo() {
+        val b = HeifBuilder.phone(angle = 3, exifOrientation = null).apply {
+            item(3, "Exif", byteArrayOf(0, 0, 0, 6, 'E'.code.toByte(), 'x'.code.toByte()))
+            ref("cdsc", 3, primary)
+        }.build().bytes
+        assertTrue(refusal(b).contains("Exif Orientation"))
+    }
+
     @Test
     fun anExifOrientationAlreadyRightIsLeftAlone() {
         // irot 0 with Exif 1 turned a whole way round again is the same picture.
@@ -570,20 +607,35 @@ class HeifRotateTest {
     }
 
     @Test
-    fun aToneMappedDerivedItemOrAnyItemMadeFromTheFamilyIsRefused() {
-        // tmap (an Ultra HDR style derived item) built from the primary and a gain map: turning only the primary would half-turn it.
+    fun aToneMapItemIsRefusedEvenWhenNothingIsDerivedFromTheFamily() {
+        // A tmap whose dimg points only at an image outside the family: only the tmap rule can refuse it.
         val b = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply {
-            item(4, "hvc1", ByteArray(60) { 5 }, listOf(1, 2, 3))
+            item(4, "hvc1", ByteArray(60) { 5 }, listOf(1, 2))
             item(5, "tmap", ByteArray(20) { 6 })
-            ref("dimg", 5, 1, 4)
+            ref("dimg", 5, 4)
         }
-        assertTrue(refusal(b.build().bytes).contains("derived"))
-        // An overlay or an identity item over a family member too.
-        val iden = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply {
+        val reason = refusal(b.build().bytes)
+        assertTrue(reason, reason.contains("tone-map"))
+    }
+
+    @Test
+    fun anItemMadeFromAFamilyMemberIsRefusedWhateverItsType() {
+        // An identity or overlay item over a family member, with no tmap in the file: only the dimg rule can refuse it.
+        for (type in listOf("iden", "iovl")) {
+            val b = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply {
+                item(5, type, ByteArray(1))
+                ref("dimg", 5, 2)
+            }
+            val reason = refusal(b.build().bytes)
+            assertTrue("$type: $reason", reason.contains("derived (dimg)"))
+        }
+        // The same item over a picture outside the family is nobody's business.
+        val outside = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply {
+            item(4, "hvc1", ByteArray(60) { 5 }, listOf(1, 2))
             item(5, "iden", ByteArray(1))
-            ref("dimg", 5, 2)
+            ref("dimg", 5, 4)
         }
-        assertTrue(refusal(iden.build().bytes).contains("derived"))
+        assertTrue(ok(outside.build().bytes, 90) is HeifRotate.Plan.InPlace)
     }
 
     @Test
@@ -687,7 +739,7 @@ class HeifRotateTest {
         val bad = built.copyOf()
         bad[countAt] = 0xFF.toByte()
         bad[countAt + 1] = 0xFF.toByte()
-        assertTrue(refusal(bad).isNotEmpty())
+        assertTrue(refusal(bad), refusal(bad).contains("extents past the end of its box"))
     }
 
     @Test

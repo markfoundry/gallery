@@ -108,7 +108,7 @@ class MediaThumbFetcher(private val data: MediaThumb, private val options: Optio
 }
 
 /** [source] as the small blurred bitmap of [ThumbBlur]; [source] is recycled. */
-private fun blurred(source: Bitmap): Bitmap {
+internal fun blurred(source: Bitmap): Bitmap {
     val soft = source.let { src ->
         // A hardware bitmap cannot be read: copy it to memory first.
         val readable = if (src.config == Bitmap.Config.HARDWARE) src.copy(Bitmap.Config.ARGB_8888, false) ?: return@let null else src

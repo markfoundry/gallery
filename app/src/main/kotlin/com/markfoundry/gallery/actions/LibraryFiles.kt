@@ -58,7 +58,35 @@ internal object LibraryCopies {
         insertAt(context, collection, name, mime, folders, takenMs, from)?.uri
 
     /** [insert] that also says which folder the copy landed in: the system may have taken another than the first asked for. */
-    fun insertAt(context: Context, collection: Uri, name: String, mime: String, folders: List<String>, takenMs: Long, from: File): LandedCopy? {
+    fun insertAt(context: Context, collection: Uri, name: String, mime: String, folders: List<String>, takenMs: Long, from: File): LandedCopy? =
+        insertFromAt(context, collection, name, mime, folders, takenMs, { from.inputStream() })
+
+    /**
+     * [insert] for bytes that are not in a file here (a photo on a USB drive): [source] opens a fresh stream each time
+     * it is called (null: it cannot be read). With [expectedBytes] 0 or more, a copy of any other length is a failure.
+     */
+    fun insertFrom(
+        context: Context,
+        collection: Uri,
+        name: String,
+        mime: String,
+        folders: List<String>,
+        takenMs: Long,
+        source: () -> java.io.InputStream?,
+        expectedBytes: Long = -1L,
+    ): Uri? = insertFromAt(context, collection, name, mime, folders, takenMs, source, expectedBytes)?.uri
+
+    /** [insertFrom] that also says which folder the copy landed in. */
+    fun insertFromAt(
+        context: Context,
+        collection: Uri,
+        name: String,
+        mime: String,
+        folders: List<String>,
+        takenMs: Long,
+        source: () -> java.io.InputStream?,
+        expectedBytes: Long = -1L,
+    ): LandedCopy? {
         val resolver = context.contentResolver
         for (folder in folders.filter { it.isNotEmpty() }.distinct()) {
             val values = ContentValues().apply {
@@ -70,7 +98,9 @@ internal object LibraryCopies {
             }
             val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: continue
             val ok = runCatching {
-                resolver.openOutputStream(uri, "wt")?.use { out -> from.inputStream().use { it.copyTo(out, 256 * 1024) } } != null
+                resolver.openOutputStream(uri, "wt")?.use { out ->
+                    source()?.use { it.copyTo(out, 256 * 1024) }?.let { copied -> expectedBytes < 0 || copied == expectedBytes }
+                } == true
             }.getOrDefault(false)
             // Shown only once complete; a publish that throws or changes no row (the volume went away) removes the row,
             // so the screen never says "Copied" for a row MediaStore will expire (review 1225b, P2 14).

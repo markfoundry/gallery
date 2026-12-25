@@ -51,6 +51,7 @@ Everything that is not the timeline lives in the Library tab.
 - **Tools:** People, Vault and Cleanup.
 - **Tags:** put tags, stars and a colour label on photos, then open them from Library > Tags or type `#beach` in Search. They stay in Photos only: the files are not changed.
 - **Stats and blur:** Library > Stats shows your library in numbers (years, a calendar of dots, busiest day, streaks, folders, formats, cameras). Blur the thumbnails of any folder so a glance sees nothing; it hides, it does not lock, the Vault does that.
+- **Drives and back up:** browse a USB drive or card, and copy new photos to one.
 
 You can also move or copy photos to another folder.
 
@@ -155,6 +156,12 @@ Find what takes up space: **Duplicates**, **Similar shots**, **Screenshots**, **
 - Photos can be the picker when another app asks you to choose a photo or video.
 - **Library > Audio** lists music, recordings and voice notes and plays them: pause, seek, skip 10 seconds, speed from 0.5x to 2x, and loop. It asks for audio access the first time you open it. Audio never shows up in the Photos grid.
 
+### Drives and back up
+
+- **Library > Drives and folders** adds a USB drive, memory card or any folder with Android's folder picker. Photos lists the photos and videos in it, opens them in the viewer, and copies the ones you select to this phone (Pictures, in a folder named like the one they came from). It reads only the folders you added and never changes anything on a drive.
+- **Library > Back up photos** copies new photos and videos to a folder or drive you choose. It takes the Camera folder unless you pick others, arranges files by year and month or like on the phone, copies one file at a time into a "Photos backup" folder, reads every copy back to check it and goes on from where it stopped. It never deletes anything from the phone, never writes over a file already there (a clash gets a number), leaves out the Vault and Trash, and waits while photos you chose for the Vault are still being added. It shows "Not backed up yet" and the date of the last backup, and can start when you open the app with the drive in (off until you turn it on).
+- A backup goes only where you point it. Nothing is sent anywhere else.
+
 ## Formats
 
 Photos uses Android's own decoders and adds none. What a phone can show depends partly on the phone. When a file cannot be shown, Photos says so and offers **Open with another app** and **Share**.
@@ -205,7 +212,7 @@ Not in the app yet:
 - **Save space:** turn JPEG photos into smaller HEIC files. In progress.
 - **Place names for Trips.** This needs an offline file of place names, which is not included yet. Until then a trip is named after its folder, or called something like "Weekend away".
 - **Better People and Smart search results.** Both are new and are being tuned on real photos.
-- **Checks on real phones:** fingerprint unlock, People on real faces, Smart search speed, TalkBack, and camera formats.
+- **Checks on real phones:** fingerprint unlock, People on real faces, Smart search speed, TalkBack, camera formats, and Drives and Back up photos with a real USB drive and memory card.
 - **A final name** and a store listing.
 
 ## Requirements
@@ -228,8 +235,8 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 | Music and audio | Only for Library > Audio | The first time you open Audio |
 | Media management (optional) | To move, delete and edit without a prompt each time | Offered once. You allow it in Android's settings |
 | Fingerprint or face | To open the Vault | No prompt |
-| Notifications | Only for a scan or a model download you start | When you tap Scan now |
-| Work in the background | To finish a scan or a model download you start, with a notification | No prompt |
+| Notifications | Only for a scan, a backup or a model download you start | When you tap Scan now or Back up now |
+| Work in the background | To finish a scan, a backup, a copy from a drive or a model download you start, with a notification | No prompt |
 | Internet | Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data | Nothing connects until you tap Download on a sheet, or turn on Allow model downloads |
 
 **What Photos keeps on the phone**
@@ -237,6 +244,7 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 - A copy of Android's photo list (names, folders, sizes, dates), for a quick start.
 - Photo fingerprints (hashes) for Cleanup, and photo locations for Trips.
 - Your settings, albums you made, hidden albums, dates you set in Photos only, and recent searches.
+- The drives and folders you added, where your backup goes, and a list of what was already copied (names, sizes and dates, never the photos).
 - If you turn them on: People's face data (encrypted), the Vault (encrypted), Smart search's model files and index, and any model files you downloaded, with a note of which downloads you allowed.
 - Short-lived working copies while something is saved or shared. Backups of originals you replaced are deleted after an hour.
 
@@ -265,7 +273,7 @@ Inside the app, **Settings > Privacy** lists every permission (read from Android
 No. Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier. There is no account and no server of ours. The only requests are for model files you chose, to huggingface.co or github.com and the download servers they hand the files to. Check App info > Permissions on your phone, and Settings > Privacy in the app.
 
 **Does it back up my photos?**
-No. It is a gallery, not a backup. Keep your own backup of anything that matters.
+Only if you ask. Library > Back up photos copies new photos to a USB drive, memory card or folder you choose. Nothing goes to the internet, and it never deletes anything from the phone. Keep your own second copy of anything that matters.
 
 **Why does it ask for media management (MANAGE_MEDIA)?**
 Without it, Android shows a confirmation each time an app moves, deletes or edits a photo. With it, Photos can do that in one tap. It is optional. Deleted items still go to Trash for 30 days.

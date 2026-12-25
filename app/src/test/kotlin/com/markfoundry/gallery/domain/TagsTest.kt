@@ -350,13 +350,39 @@ class TagsTest {
         val (l, beach) = made(TagLibrary.EMPTY, "beach")
         val lib = l.addTags(listOf(a), listOf(beach.id)).library
         val renumbered = a.copy(id = 77)
-        val ch = lib.reconcile(listOf(renumbered, c), emptyList(), nowMs = 1_000)!!
-        val put = ch.ops.single() as TagOp.PutFile
+        val ch = lib.reconcile(listOf(renumbered, c), emptyList(), nowMs = 1_000, mounted = setOf("external_primary"))!!
+        val put = ch.ops.filterIsInstance<TagOp.PutFile>().single()
         assertEquals(77L, put.file.key.id)
         assertEquals(lib.entryOf(a)!!.fileId, put.file.fileId)
         assertEquals(listOf("beach"), ch.library.tagsOf(renumbered).map { it.name })
         assertNull(lib.reconcile(emptyList(), emptyList(), nowMs = 100 * day))
         assertNull(TagLibrary.EMPTY.reconcile(listOf(a), emptyList(), nowMs = 1))
+    }
+
+    @Test
+    fun whileAVolumeIsOutOrUnknownAPhotoWithTheSamePrintOnAnotherVolumeDoesNotTakeAnEntryOver() {
+        // The same folder, name and size on the card and on the phone: a print has no volume.
+        val onCard = item(100, name = "x.jpg", size = 500)
+        val onPhone = item(7, name = "x.jpg", size = 500)
+        val (l, beach) = made(TagLibrary.EMPTY, "beach")
+        val tagged = tagged(l, beach, onCard)
+        val both = setOf("external_primary", "card")
+        val known = tagged.reconcile(listOf(onCard, onPhone), emptyList(), nowMs = 1_000, mounted = both)!!.library
+        assertEquals(both, known.volumes)
+        // The card is pulled: the phone's copy is another file, so the entry stays the card's, missing, and nothing drops it.
+        val out = known.reconcile(listOf(onPhone), emptyList(), nowMs = 2_000, mounted = setOf("external_primary"))!!.library
+        assertEquals(100L, out.entries.single().key.id)
+        assertEquals(2_000L, out.entries.single().missingSinceMs)
+        // The volumes not being known is the same.
+        val unknown = known.reconcile(listOf(onPhone), emptyList(), nowMs = 2_000, mounted = null)!!.library
+        assertEquals(100L, unknown.entries.single().key.id)
+        // Nothing drops it however late, while the card is out.
+        assertNull(out.reconcile(listOf(onPhone), emptyList(), nowMs = 2_000 + TagLibrary.PRUNE_GRACE_MS + 1, mounted = setOf("external_primary")))
+        // The card is back: its own photo is found by its id again.
+        val back = out.reconcile(listOf(onCard, onPhone), emptyList(), nowMs = 3_000, mounted = both)!!.library
+        assertEquals(0L, back.entries.single().missingSinceMs)
+        assertEquals(100L, back.entries.single().key.id)
+        assertEquals(listOf("beach"), back.tagsOf(onCard).map { it.name })
     }
 
     // --- Ids that are never used twice ---
@@ -443,10 +469,11 @@ class TagsTest {
         assertEquals(0, edited.library.starsOf(y2))
         assertEquals(2, edited.library.entries.size)
         // Clean-up follows both photos to their new ids; neither is ever missing, so neither is dropped.
-        val rec = lib.reconcile(listOf(x2, y2), emptyList(), nowMs = 1_000)!!
+        val mounted = setOf("external_primary")
+        val rec = lib.reconcile(listOf(x2, y2), emptyList(), nowMs = 1_000, mounted = mounted)!!
         assertEquals(setOf(6L, 5L), rec.library.entries.map { it.key.id }.toSet())
         assertTrue(rec.library.entries.all { it.missingSinceMs == 0L })
-        assertNull(rec.library.reconcile(listOf(x2, y2), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS + 1))
+        assertNull(rec.library.reconcile(listOf(x2, y2), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS + 1, mounted = mounted))
         assertEquals(listOf("beach"), rec.library.tagsOf(x2).map { it.name })
     }
 

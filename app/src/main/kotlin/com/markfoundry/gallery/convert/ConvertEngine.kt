@@ -12,13 +12,16 @@ import com.markfoundry.gallery.edit.Saver
 import java.io.File
 import java.util.EnumMap
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -37,8 +40,12 @@ import kotlinx.coroutines.withContext
 class ConvertEngine private constructor(private val app: Context) {
     enum class Support { CHECKING, NONE, OK }
 
-    /** The file check's result before options: [skipped] holds what no option changes. */
-    class Scan(val candidates: List<Candidate>, val skipped: Map<SkipReason, Int>, val nowMs: Long, val key: Long, val jpgCount: Int)
+    /**
+     * The file check's result before options: [skipped] holds what no option changes. [key] is the library's fingerprint
+     * (the same library gives the same key); [generation] counts the runs of the check, so an answer made for an earlier
+     * run is told apart even when a forced check finds the same library.
+     */
+    class Scan(val candidates: List<Candidate>, val skipped: Map<SkipReason, Int>, val nowMs: Long, val key: Long, val jpgCount: Int, val generation: Long = 0)
 
     /** The estimate's answer for one preset: [Decision.quality] is HeifWriter's for this phone, [Decision.canRun] says whether a run is offered. */
     data class Estimate(val preset: QualityPreset, val key: Long, val decision: Decision) {
@@ -60,6 +67,8 @@ class ConvertEngine private constructor(private val app: Context) {
         val estimates: Map<QualityPreset, Estimate> = emptyMap(),
         /** The preset whose six sample photos are being converted now. */
         val estimatingPreset: QualityPreset? = null,
+        /** The preset whose estimate failed (a read or decode error, not a "no"): the screen offers a retry. */
+        val estimateFailed: QualityPreset? = null,
         val run: RunState? = null,
         val progress: ConvertRun.Progress? = null,
         val running: Boolean = false,
@@ -67,6 +76,8 @@ class ConvertEngine private constructor(private val app: Context) {
         /** JPGs Undo all must get back from Trash through the system dialog (no media management). */
         val toRestore: List<Long> = emptyList(),
         val undoing: Boolean = false,
+        /** The stores that could not give the photos back at the last Undo all: nothing was deleted, and a retry is safe. */
+        val undoBlocked: List<String> = emptyList(),
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.e(TAG, "scope: failed", e) })
@@ -80,6 +91,7 @@ class ConvertEngine private constructor(private val app: Context) {
     @Volatile private var cancelRequested = false
     private var scanJob: Job? = null
     private var estimateJob: Job? = null
+    private val scanGenerations = AtomicLong()
 
     init {
         scope.launch {
@@ -156,6 +168,7 @@ class ConvertEngine private constructor(private val app: Context) {
         if (!force && (_state.value.scan?.key == key || (scanJob?.isActive == true && scanKey == key))) return
         scanKey = key
         scanJob?.cancel()
+        val generation = scanGenerations.incrementAndGet()
         scanJob = scope.launch {
             val job = coroutineContext.job
             val now = System.currentTimeMillis()
@@ -178,12 +191,13 @@ class ConvertEngine private constructor(private val app: Context) {
                         }
                         when (v) {
                             is SkipRules.Verdict.Skip -> skip(v.reason)
-                            is SkipRules.Verdict.Convert -> candidates += Candidate(item, v.portrait, v.ultraHdr, v.extraImages, OddSize.isOdd(item.width, item.height))
+                            is SkipRules.Verdict.Convert -> candidates += Candidate(item, v.portrait, v.ultraHdr, v.extraImages, v.oddSize)
                         }
                         if (i % PROGRESS_EVERY == 0) _state.update { it.copy(checking = i to pass.size) }
                     }
-                    Log.i(TAG, "scan: jpgs=${jpgs.size} candidates=${candidates.size} stay=${skipped.values.sum()} ${choiceLine(candidates)} skipped=$skipped")
-                    _state.update { it.copy(scan = Scan(candidates, skipped, now, key, jpgs.size), estimates = emptyMap()) }
+                    val byDefault = ConvertPlan.eligible(candidates, skipped, now, Allow(), olderThanWeek = false)
+                    Log.i(TAG, "scan: jpgs=${jpgs.size} candidates=${candidates.size} stayFixed=${skipped.values.sum()} stayByDefault=${byDefault.stay} convertByDefault=${byDefault.items.size} ${choiceLine(candidates)} skipped=$skipped")
+                    _state.update { it.copy(scan = Scan(candidates, skipped, now, key, jpgs.size, generation), estimates = emptyMap(), estimateFailed = null) }
                 } finally {
                     if (scanKey == key) _state.update { it.copy(checking = null) }
                 }
@@ -199,66 +213,80 @@ class ConvertEngine private constructor(private val app: Context) {
 
     private fun choiceLine(candidates: List<Candidate>) = ConvertPlan.choiceCounts(candidates).let { "portraits=${it.portraits} ultraHdr=${it.ultraHdr} extraImages=${it.extraImages} oddSizes=${it.oddSizes}" }
 
-    /** The photos the estimate samples: those that need no choice of the user's, so the picks do not move when the options do. */
-    private fun samplePool(candidates: List<Candidate>): List<Candidate> =
-        candidates.filter { !it.ultraHdr && !it.extraImages }.takeIf { it.size >= SpaceEstimate.SAMPLES } ?: candidates
-
     /**
      * The estimate (plan e, f): [SpaceEstimate.SAMPLES] photos of the file check, from the middle of the sizes, are really
      * converted into the cache, from the preset's start quality up to the lowest at which enough of them look the same
-     * ([QualityLadder.decide]); [Decision] says whether a run is offered and what to expect. The options only filter the
-     * photos, so the answer is kept when they change ([Estimate.savingFor]). When High fails, Smaller is tried at once so the
-     * screen can offer it ([ConvertText.offersSmaller]).
+     * and are smaller ([QualityLadder.decide]); [Decision] says whether a run is offered and what to expect. The options
+     * only filter the photos, so the answer is kept when they change ([Estimate.savingFor]). When High fails, Smaller is
+     * tried at once so the screen can offer it ([ConvertText.offersSmaller]). One estimate at a time: a newer one waits
+     * for the older to stop, and each works on its own file. [force] runs it again after a failure.
      */
-    fun estimate(preset: QualityPreset) {
+    fun estimate(preset: QualityPreset, force: Boolean = false) {
         val scan = _state.value.scan ?: return
-        val pool = samplePool(scan.candidates)
+        val pool = EstimateFlow.samplePool(scan.candidates)
         if (pool.isEmpty()) return
-        val key = estimateKeyOf(scan, preset)
+        val key = EstimateFlow.estimateKey(scan.generation, preset)
         val s = _state.value
-        if (s.estimates[preset]?.key == key || (s.estimatingPreset == preset && estimateKey == key)) return
-        estimateJob?.cancel()
+        if (!force && (s.estimates[preset]?.key == key || (s.estimatingPreset == preset && estimateKey == key) || s.estimateFailed == preset)) return
+        estimateKey = key
+        _state.update { it.copy(estimatingPreset = preset, estimateFailed = null) }
+        val previous = estimateJob
         estimateJob = scope.launch {
             val job = coroutineContext.job
+            previous?.cancelAndJoin()
             var ranKey = key
+            var ranPreset = preset
             try {
                 var next: QualityPreset? = preset
                 while (next != null) {
+                    job.ensureActive()
                     val p: QualityPreset = next
-                    ranKey = estimateKeyOf(scan, p)
+                    ranPreset = p
+                    ranKey = EstimateFlow.estimateKey(scan.generation, p)
                     estimateKey = ranKey
                     _state.update { it.copy(estimatingPreset = p) }
                     val decision = decide(p, pool, job)
-                    // The file check may have run again meanwhile (new scan, estimates cleared): an answer for the old one is dropped.
-                    _state.update { if (it.scan?.key == scan.key) it.copy(estimates = it.estimates + (p to Estimate(p, ranKey, decision))) else it }
-                    val smallerKnown = _state.value.estimates[QualityPreset.SMALLER]?.key == estimateKeyOf(scan, QualityPreset.SMALLER)
+                    job.ensureActive()
+                    // The file check may have run again meanwhile (new generation, estimates cleared): an answer for the old one is dropped.
+                    _state.update { EstimateFlow.accept(it, scan.generation, Estimate(p, ranKey, decision)) }
+                    val smallerKnown = _state.value.estimates[QualityPreset.SMALLER]?.key == EstimateFlow.estimateKey(scan.generation, QualityPreset.SMALLER)
                     next = if (p == QualityPreset.HIGH && !decision.canRun && !smallerKnown) QualityPreset.SMALLER else null
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "estimate: $ranPreset failed", e)
+                if (estimateKey == ranKey) _state.update { if (it.scan?.generation == scan.generation) it.copy(estimateFailed = ranPreset) else it }
             } finally {
                 if (estimateKey == ranKey) _state.update { it.copy(estimatingPreset = null) }
             }
         }
     }
 
-    private fun estimateKeyOf(scan: Scan, preset: QualityPreset) = scan.key * 31 + preset.ordinal
-
     /** The six samples at each quality of the ladder until the gate has its answer; every quality and the decision go to logcat (tag HeicConvert). */
     private fun decide(preset: QualityPreset, pool: List<Candidate>, job: Job): Decision {
         val picks = SpaceEstimate.samplePicks(pool.map { PickCandidate(it.item.sizeBytes, it.portrait, SpaceEstimate.isNight(it.item.takenMs)) }).map { pool[it] }
         Log.i(TAG, "estimate: $preset samples=${picks.map { "${it.item.id}:${it.item.sizeBytes}${sampleLabel(it).let { l -> if (l.isEmpty()) "" else ":$l" }}" }}")
-        val out = File(ConvertFiles.temp(app), "sample.heic")
-        return HeicCodec().use { codec ->
-            val converter = PhotoConverter(app, codec)
-            QualityLadder.decide(preset) { q ->
-                job.ensureActive()
-                val results = picks.map { c ->
-                    val r = converter.trial(c.item.id, q, Allow.ALL, out)
-                    SampleResult(c.item.sizeBytes, r?.first, r?.second, sampleLabel(c))
+        // Its own file: two estimates never write or delete each other's sample.
+        val out = File(ConvertFiles.temp(app), "sample-${UUID.randomUUID()}.heic")
+        return try {
+            HeicCodec().use { codec ->
+                val converter = PhotoConverter(app, codec)
+                QualityLadder.decide(preset) { q ->
+                    val results = picks.map { c ->
+                        job.ensureActive()
+                        when (val t = converter.trial(c.item.id, preset, q, Allow.ALL, out)) {
+                            is PhotoConverter.Trial.Made -> SampleResult(c.item.sizeBytes, t.ssim, t.heicBytes, sampleLabel(c))
+                            is PhotoConverter.Trial.Stayed -> SampleResult(c.item.sizeBytes, label = sampleLabel(c), reason = t.reason)
+                        }
+                    }
+                    Log.i(TAG, "estimate: $preset q=$q ssim=${results.map { it.ssim?.let { v -> "%.4f".format(v) } }} bytes=${results.map { "${it.heicBytes}/${it.jpgBytes}" }} stays=${results.mapNotNull { it.reason?.name }}")
+                    results
                 }
-                Log.i(TAG, "estimate: $preset q=$q ssim=${results.map { it.ssim?.let { v -> "%.4f".format(v) } }} bytes=${results.map { "${it.heicBytes}/${it.jpgBytes}" }}")
-                results
-            }
-        }.also { Log.i(TAG, it.logLine()) }
+            }.also { Log.i(TAG, it.logLine()) }
+        } finally {
+            out.delete()
+        }
     }
 
     private fun sampleLabel(c: Candidate): String =
@@ -268,24 +296,36 @@ class ConvertEngine private constructor(private val app: Context) {
 
     fun freeBytes(): Long = library.freeBytes()
 
-    /** Starts a run of what is eligible now with [options] at the estimate's quality. False when it cannot start. */
-    fun start(options: RunOptions): Boolean {
-        val s = _state.value
-        // The gate said no: too few samples made a good HEIC, so this phone is not shown to manage it.
-        val estimate = s.estimates[options.preset]?.takeIf { it.decision.canRun } ?: return false
-        val el = eligible(options.allow, options.onlyOlderThanWeek) ?: return false
-        if (el.items.isEmpty() || s.running || s.run?.let { !it.ended || it.waitingForTrash().isNotEmpty() } == true) return false
+    /**
+     * Starts a run of what is eligible now with [options] at the estimate's quality, deciding from one snapshot of the
+     * state ([EstimateFlow.start]). Null when it started, else why it did not (in words for the screen).
+     */
+    fun start(options: RunOptions): String? {
+        val go = when (val d = EstimateFlow.start(_state.value, options)) {
+            is EstimateFlow.Start.Refused -> return d.why
+            is EstimateFlow.Start.Go -> d
+        }
         scope.launch {
-            runLock.withLock {
-                journal.begin(UUID.randomUUID().toString(), System.currentTimeMillis(), options, el.items.map(ConvertPlan::planned))
-                journal.quality(estimate.quality)
+            val began = runLock.withLock {
+                // What the last run left half done is put right first: a new journal would forget its HEIC, a permanent duplicate.
+                journal.load()?.let { newRun().recover(it) }
+                if (journal.load()?.let { ConvertJournal.recovery(it).isNotEmpty() } == true) return@withLock false
+                journal.begin(UUID.randomUUID().toString(), System.currentTimeMillis(), options, go.items.map(ConvertPlan::planned))
+                journal.quality(go.quality)
+                true
+            }
+            if (!began) {
+                Log.w(TAG, "start: the last run still has a HEIC to put right (a store cannot give its photo back); no new run")
+                _state.update { it.copy(lastEnd = ConvertRun.End.NOT_READY) }
+                reloadNow()
+                return@launch
             }
             cancelRequested = false
             _state.update { it.copy(lastEnd = null, progress = null) }
             reloadNow()
             ConvertWork.enqueue(app, options.onlyWhileCharging)
         }
-        return true
+        return null
     }
 
     /** The worker's body: the run under the lock, its progress mirrored here. */
@@ -384,7 +424,7 @@ class ConvertEngine private constructor(private val app: Context) {
         if (s.running || s.run == null) return
         scope.launch {
             runLock.withLock {
-                _state.update { it.copy(undoing = true) }
+                _state.update { it.copy(undoing = true, undoBlocked = emptyList()) }
                 val run = journal.load() ?: return@withLock
                 finishUndo(run.waitingForTrash())
             }
@@ -414,15 +454,8 @@ class ConvertEngine private constructor(private val app: Context) {
 
     private fun finishUndo(entries: List<Entry>, deleteHeic: Boolean = true) {
         if (entries.isEmpty()) return
-        BuiltInRemaps.register(app)
-        val changes = entries.mapNotNull { e -> e.newId?.let { id -> e.target?.let { t -> IdChange(e.sourceId, id, e.planned.file, t).reversed() } } }
-        MediaIdRemap.apply(changes)
-        BuiltInRemaps.flush()
-        for (e in entries) {
-            val id = e.newId
-            if (deleteHeic && id != null && !library.delete(id)) Log.w(TAG, "finishUndo: HEIC $id of ${e.sourceId} could not be deleted")
-            journal.undone(e.sourceId)
-        }
+        val failed = newRun().undo(entries, deleteHeic)
+        if (failed.isNotEmpty()) _state.update { it.copy(undoBlocked = failed) }
     }
 
     companion object {
@@ -466,11 +499,10 @@ internal class AndroidRunPort(private val converter: PhotoConverter?, private va
 
     override fun trash(ids: Collection<Long>): Set<Long> = emptySet()
 
-    override fun remap(changes: List<IdChange>): List<String> {
-        val failed = MediaIdRemap.apply(changes)
-        BuiltInRemaps.flush()
-        return failed
-    }
+    // Each JSON store answers only once its write is on disk (BuiltInRemaps).
+    override fun remap(changes: List<IdChange>): List<String> = MediaIdRemap.apply(changes)
+
+    override fun storesNotReady(): List<String> = MediaIdRemap.notReady()
 
     private companion object {
         const val TAG = "HeicConvert"

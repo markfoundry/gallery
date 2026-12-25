@@ -10,6 +10,7 @@ import java.security.MessageDigest
 object JpegOrientation {
     private const val ORIENTATION = 0x0112
     private const val SHORT = 3
+    private const val MAX_ENTRIES = 1000
 
     /** The Orientation value [value] stored at file [offset] ([little]-endian). */
     class Found(val offset: Long, val little: Boolean, val value: Int)
@@ -48,30 +49,44 @@ object JpegOrientation {
         }
     }
 
-    /** The Orientation entry of the TIFF block at [t0] (also the Exif item of a HEIC), which must end by [limit]. */
-    internal fun inTiff(src: ByteSource, t0: Long, limit: Long): Found? {
+    /** What a TIFF block says about the Orientation: none, a value the reader understood, or something it cannot read. */
+    sealed interface TiffOrientation {
+        /** A readable block that has no Orientation tag. */
+        data object Absent : TiffOrientation
+
+        class Read(val found: Found) : TiffOrientation
+
+        /** The block, its IFD or the Orientation entry is damaged or of a shape the reader does not take (a LONG, a count other than 1). */
+        data object Unreadable : TiffOrientation
+    }
+
+    /** The Orientation entry of the TIFF block at [t0] (also the Exif item of a HEIC), which must end by [limit]; null unless it reads ([readTiff]). */
+    internal fun inTiff(src: ByteSource, t0: Long, limit: Long): Found? = (readTiff(src, t0, limit) as? TiffOrientation.Read)?.found
+
+    /** [inTiff] with the reason for "no": [TiffOrientation.Absent] only when the block reads and has no such tag. */
+    internal fun readTiff(src: ByteSource, t0: Long, limit: Long): TiffOrientation {
         val h = src.read(t0, 8)
-        if (h.size < 8) return null
+        if (h.size < 8) return TiffOrientation.Unreadable
         val little = when (String(h, 0, 2, Charsets.ISO_8859_1)) {
             "II" -> true
             "MM" -> false
-            else -> return null
+            else -> return TiffOrientation.Unreadable
         }
-        if (u16(h, 2, little) != 42) return null
+        if (u16(h, 2, little) != 42) return TiffOrientation.Unreadable
         val ifd0 = u32(h, 4, little)
         val countBytes = src.read(t0 + ifd0, 2)
-        if (countBytes.size < 2) return null
+        if (countBytes.size < 2) return TiffOrientation.Unreadable
         val n = u16(countBytes, 0, little)
-        for (i in 0 until minOf(n, 1000)) {
+        for (i in 0 until minOf(n, MAX_ENTRIES)) {
             val e = t0 + ifd0 + 2 + 12L * i
-            if (e + 12 > limit) return null
+            if (e + 12 > limit) return TiffOrientation.Unreadable
             val entry = src.read(e, 12)
-            if (entry.size < 12) return null
+            if (entry.size < 12) return TiffOrientation.Unreadable
             if (u16(entry, 0, little) != ORIENTATION) continue
-            if (u16(entry, 2, little) != SHORT || u32(entry, 4, little) != 1L) return null
-            return Found(e + 8, little, u16(entry, 8, little))
+            if (u16(entry, 2, little) != SHORT || u32(entry, 4, little) != 1L) return TiffOrientation.Unreadable
+            return TiffOrientation.Read(Found(e + 8, little, u16(entry, 8, little)))
         }
-        return null
+        return if (n > MAX_ENTRIES) TiffOrientation.Unreadable else TiffOrientation.Absent
     }
 
     // ExifInterface's rotation orders: a quarter turn moves one step; flipped orientations stay flipped.

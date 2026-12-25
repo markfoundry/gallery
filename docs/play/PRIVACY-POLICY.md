@@ -1,0 +1,136 @@
+# Privacy policy
+
+This is the text to publish at the privacy policy URL. Replace every `<...>` placeholder before it goes live. It is written to match what the app really does (read from the code and from `PRIVACY.md`, `docs/models.md` section 10 and the manifest on main b309490). If the app changes, change this page first.
+
+Placeholders to fill:
+
+| Placeholder | What goes there |
+|---|---|
+| `<app name>` | The store name the owner picks (the working name is "Photos") |
+| `<developer name>` | The developer name exactly as it shows on the Play listing |
+| `<support email>` | A mailbox you read. Play shows it on the listing too |
+| `<effective date>` | The day this version goes live |
+
+Text starts below the line. The same text, styled, is in `site/privacy.html`.
+
+---
+
+# Privacy policy for <app name>
+
+Effective <effective date>. App by <developer name>.
+
+## The short version
+
+- <app name> keeps your photos on your phone. It has no account, no ads and no analytics.
+- <app name> does not collect your data. It has no server of its own, so there is nowhere for your data to go.
+- The app can connect to the internet for one reason: to download model files you choose, so that features like Smart search can run on your phone. It sends none of your photos or data when it does.
+- Everything the app makes (indexes, settings, face groups, the Vault) stays in the app's private storage on your phone. Android does not back it up. Uninstalling the app removes it.
+
+## What the app can see on your phone
+
+The app asks Android for these. You can see and change each one in Android Settings > Apps > <app name> > Permissions.
+
+| Permission | What it is used for | When it is asked |
+|---|---|---|
+| Photos and videos | To show your library. On Android 14 and newer you can allow only some photos | At first start |
+| Photo locations | To read where a photo was taken, for the Map and Trips. Places stay in an index on your phone | With photo access |
+| Music and audio | Only for Library > Audio | The first time you open Audio |
+| Media management (optional) | To move, delete and edit photos without Android asking each time. Deleted items still go to Trash first | Offered once. You allow it in Android settings, or not |
+| Fingerprint or face unlock | To open the Vault. The app never sees your fingerprint or face. Android does the check and tells the app yes or no | When you set up the Vault |
+| Notifications | To show progress of a scan, a conversion or a download that you start | When you start one of those |
+| Run in the background | To finish a scan, a conversion, a backup or a download that you start, with a notification | No prompt |
+| Internet | Only to download the model files described below | Nothing connects until you allow a download |
+
+## What the app keeps on your phone
+
+All of this is in the app's private storage. Other apps cannot read it. Android's cloud backup and phone-to-phone transfer are turned off for it.
+
+- **Indexes.** A copy of Android's photo list (names, folders, sizes, dates) for a quick start. Fingerprints (hashes) of photos, for finding duplicates and similar shots. The camera make, model and lens read from photos, for Stats. Where photos were taken, for the Map and Trips.
+- **Your choices.** Settings, pinned and hidden albums, albums you make, dates you set inside the app only, tags, star ratings and colour labels, recent searches, folders you blur.
+- **Smart search (only if you turn it on).** The model files, and an index of 512 numbers per photo that describe what is in it. They are made on your phone.
+- **People (only if you turn it on).** See "Faces" below.
+- **Vault (only if you set it up).** See "The Vault" below.
+- **Short-lived working files.** Copies made while you share, edit, convert or move a photo. Backups of originals you replaced, so Undo works. These are deleted after an hour, at the next start, or when the job ends.
+
+Settings > Privacy in the app lists every file with its size.
+
+## What never leaves your phone
+
+Your photos, videos, locations, face data, names, tags, searches and settings are never sent anywhere. The app has no account, no sign-in and no server of ours.
+
+When you use Share, the file you pick goes to the app you pick, as with any Android app. The app removes the photo's location from the shared copy by default. You can change that in Settings.
+
+## The one network use: model downloads
+
+Some features need AI model files that are too big to put inside the app. The app downloads them after you say yes.
+
+- **You decide first.** Nothing downloads until you tap Download on a sheet that names the files, their sizes, where they come from and what is sent, or you turn on Allow model downloads in Settings > Privacy. Turning that off again withdraws your permission and stops anything running.
+- **Where from.** `huggingface.co` and the download servers it hands over to (under `hf.co` and `huggingface.co`), and `github.com` with its release servers `objects.githubusercontent.com` and `release-assets.githubusercontent.com`. Any other address is refused.
+- **What is downloaded.** The Smart search model (OpenAI CLIP ViT-B/32, about 150 MB, MIT licence). The Live Text model (PP-OCRv4 by RapidOCR, about 15 MB, Apache 2.0). The Cutout model (u2netp, about 4.5 MB, Apache 2.0). All three come the same way, after you say yes, and only when you turn on or use the feature that needs them. The two face models for People are inside the app and are not downloaded.
+- **What is sent.** A plain request for the file, over an encrypted https connection. It carries the file name in the address, a fixed user agent (`Photos-model-download`), and, when a download is resumed, a range of the file and the file's own version tag. It carries no cookie, no account, no identifier of you or your phone, and nothing about your photos.
+- **What the host can see.** Like any website, Hugging Face and GitHub can see your phone's IP address and which file you asked for. Their own privacy policies apply to that: <https://huggingface.co/privacy> and <https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement>. <developer name> does not receive that information.
+- **What is checked.** Each file must match an exact size and SHA-256 fingerprint built into the app. Any other file is deleted and nothing is installed.
+- **When.** On Wi-Fi unless you allow mobile data, and not while the battery is low. A download shows a notification and you can pause or cancel it.
+- **After that.** The model runs on your phone with no connection.
+
+Nothing else in the app uses the network: no analytics, no crash reports, no update checks, no ads, no links that load web pages inside the app.
+
+One note about something the app does not control. Android's emoji library may ask the phone's own font provider (on most phones, Google Play services) for a current emoji font. That request is made by Android and the font provider, not by this app, and it hands over nothing of yours.
+
+## Faces (People)
+
+People is **off until you turn it on**. When it is on:
+
+- The app finds faces in your photos and groups similar ones. This happens on your phone with two small models that are inside the app.
+- For each face it stores a list of numbers (a "face vector") and the position of the face, in the app's private storage. Each face vector and each name you give is encrypted with a key held in the Android Keystore.
+- Nothing about faces is sent anywhere. <developer name> cannot see it.
+- Videos, Trash, hidden albums and the Vault are not scanned. The app does not guess age, gender or mood.
+- You can delete all face data in one step: People settings > Delete all face data. Turning People off does the same. Uninstalling the app or clearing its storage also removes it.
+- Face data is kept until you delete it or remove the app.
+
+Some places have laws about face and biometric data. The face data in this app stays on your own phone and is never given to <developer name> or anyone else, but if you live where such a law applies and you are not comfortable, leave People off. It is off by default.
+
+## The Vault
+
+The Vault is a locked place for photos and videos you want out of the main library.
+
+- Items you move in are encrypted on your phone and leave your library. The original goes to Trash only after the encrypted copy has been checked.
+- You open it with a 6-digit PIN or, if you choose, your fingerprint or face. A recovery code is shown once when you set it up.
+- There is no way to recover the Vault without your PIN or recovery code. <developer name> cannot reset it.
+- If you uninstall the app, clear its data or reset the phone, the Vault is deleted. An export file you make is the only copy you control. Export files are encrypted. You choose where they are saved, and they stay there if you uninstall the app.
+
+## Location data
+
+Photos can carry the place they were taken. With the photo-location permission the app reads that place from your own photos, keeps it in an index on your phone, and uses it for the Map and Trips. It is never sent anywhere. Sharing removes it from the shared copy by default.
+
+## Children
+
+<app name> is a general tool for everyone. It is not made for children, and it does not knowingly collect any data from anyone, children included, because it collects no data.
+
+## Your choices and how to delete everything
+
+| What | Where |
+|---|---|
+| Face data and names | People settings > Delete all face data |
+| Smart search index | Settings > Smart search > Delete the index |
+| Downloaded model files | Settings > Privacy > Downloaded models > Delete, or Settings > Smart search > Remove model files |
+| Permission to download models | Settings > Privacy > Allow model downloads: off |
+| Recent searches | Settings > Privacy > Clear recent searches |
+| The Vault | Vault settings > Delete Vault |
+| Everything the app keeps | Android Settings > Apps > <app name> > Storage > Clear storage, or uninstall the app |
+
+Clearing storage or uninstalling does not touch your photos in the shared library, or export and backup files you saved elsewhere.
+
+Because <developer name> holds none of your data, there is nothing to look up, correct or send back on request. If you still want to ask, write to <support email>.
+
+## Third parties
+
+No third party receives your data from the app. The libraries inside the app run on your phone, and their licences are listed in the app under Settings > About > Open source licences. The only outside parties your phone talks to are the file hosts above, and only when you download a model.
+
+## Changes
+
+If this policy changes, the new version goes on this page with a new effective date, before the app version that needs it is released. Earlier versions are available on request at <support email>.
+
+## Contact
+
+<support email>

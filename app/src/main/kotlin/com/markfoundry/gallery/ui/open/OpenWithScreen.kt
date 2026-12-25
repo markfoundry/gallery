@@ -60,6 +60,7 @@ import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
 import com.markfoundry.gallery.ui.privacy.CoveredPage
 import com.markfoundry.gallery.ui.privacy.PageAction
 import com.markfoundry.gallery.ui.privacy.SecureViewerPages
+import com.markfoundry.gallery.ui.privacy.ViewerVeil
 import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -87,17 +88,23 @@ internal data class Opened(
     val index: Int,
     /** What the file's header said (null: not known), for "GIF (animated)". */
     val animated: Boolean? = null,
-    /** The library folder the Uri says it is in (MediaStore's RELATIVE_PATH), "" when it does not say ([OpenFolders]). */
+    /** The library's folder key of the file ("DCIM/Camera/") when it is known (a drive's photo, or a MediaStore Uri's RELATIVE_PATH), for the private-folder rule. */
     val folder: String = "",
+    /** The album name that goes with [folder] when the Uri says it, else "". */
     val bucket: String = "",
 ) {
     /** As a library-shaped item for the viewer's pages: negative id, its own Uri, no date; its folder when known. */
     fun item(): MediaItem = MediaItem(
-        id = -(index + 1L), isVideo = kind == FormatKind.VIDEO, mime = mime, name = name, takenMs = 0, dateSource = DateSource.UNKNOWN,
+        id = idAt(index), isVideo = kind == FormatKind.VIDEO, mime = mime, name = name, takenMs = 0, dateSource = DateSource.UNKNOWN,
         sizeBytes = sizeBytes, width = 0, height = 0, durationMs = 0, bucket = bucket, relativePath = folder, favorite = false, source = uri,
     )
 
-    fun track(): AudioTrack = AudioTrack(-(index + 1L), FormatSupport.extension(name).let { name.removeSuffix(".$it") }.ifEmpty { name }, name, 0, sizeBytes, mime, 0, source = uri)
+    fun track(): AudioTrack = AudioTrack(idAt(index), FormatSupport.extension(name).let { name.removeSuffix(".$it") }.ifEmpty { name }, name, 0, sizeBytes, mime, 0, source = uri)
+
+    companion object {
+        /** The id [item] gives the file at [index] (negative: it is not the library's). */
+        fun idAt(index: Int): Long = -(index + 1L)
+    }
 }
 
 /** What another app handed over: one audio file plays in the audio player; photos and videos open in a pager. */
@@ -128,9 +135,20 @@ internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit, blurI
                 onShare = { HandOff.share(context, listOf(track.uri), track.mime) },
             )
         }
-        else -> ExternalViewer(list, onClose, blurInViewer)
+        else -> {
+            // blurfix2: the first file handed over is the one the user opened; the others are reached by swiping.
+            val veil = rememberViewerVeil(blurInViewer, list.first().item().id)
+            ExternalViewer(list, onClose, veil = remember(veil) { ExternalVeil(veil) })
+        }
     }
 }
+
+/**
+ * A drive's private folders in the standalone viewer (docs/PRIVATE-BLUR.md): [veil] covers the pages of blurred folders
+ * until tapped (`Opened.folder` is the key it asks about), and [picture] draws the blurred tile of one (null: the library's own,
+ * which loads the tile from the file's Uri).
+ */
+internal class ExternalVeil(val veil: ViewerVeil, val picture: (@Composable (Opened, Modifier) -> Unit)? = null)
 
 /**
  * The standalone viewer: swipes only through the handed-over items, zooms photos, plays videos (the library
@@ -138,9 +156,9 @@ internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit, blurI
  * edit: these files are not the library's.
  */
 @Composable
-private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit, blurInViewer: Boolean) {
+internal fun ExternalViewer(items: List<Opened>, onClose: () -> Unit, startIndex: Int = 0, veil: ExternalVeil? = null) {
     val context = LocalContext.current
-    val pager = rememberPagerState { items.size }
+    val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0))) { items.size }
     val video = rememberViewerVideo(muted = false, loop = false)
     val colors = viewerColors(ViewerBackground.BLACK)
     var chrome by remember { mutableStateOf(true) }
@@ -155,20 +173,22 @@ private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit, blurInViewe
         )
     }
     val current = items[pager.settledPage.coerceIn(0, items.lastIndex)]
-    // blurfix2: a file the Uri places in a blurred folder follows the viewer's rule: the first one handed over is the one
-    // the user opened, every other page is reached by swiping and is covered (and asks the Vault's lock to show).
-    val veil = rememberViewerVeil(blurInViewer, items.first().item().id)
+    // A page the veil still covers plays and loads nothing, and a page reached by swiping asks the Vault's lock to show
+    // (blurfix2); one shown sharp from a blurred folder, or half visible during a swipe, is kept out of the Recents card.
+    val currentItem = remember(current) { current.item() }
+    val currentCovered = veil != null && veil.veil.covers(currentItem)
     val revealGate = rememberRevealGate(onOpenVault = null) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
-    val currentCovered = veil.covers(current.item())
-    SecureViewerPages(
-        onScreen = {
-            val shown = pager.layoutInfo.visiblePagesInfo.mapNotNull { items.getOrNull(it.index)?.item() }
-            shown + current.item()
-        },
-        covered = veil::covers,
-    )
+    if (veil != null) {
+        SecureViewerPages(
+            onScreen = {
+                val shown = pager.layoutInfo.visiblePagesInfo.mapNotNull { items.getOrNull(it.index)?.item() }
+                shown + currentItem
+            },
+            covered = veil.veil::covers,
+        )
+    }
     LaunchedEffect(pager.settledPage, currentCovered) {
-        video.bind(current.item().takeIf { current.kind == FormatKind.VIDEO && !current.gone && !currentCovered }, autoplay = true)
+        video.bind(currentItem.takeIf { current.kind == FormatKind.VIDEO && !current.gone && !currentCovered }, autoplay = true)
     }
     Box(Modifier.fillMaxSize().background(colors.background).onSizeChanged { height.floatValue = it.height.toFloat() }) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { items[it].index }) { page ->
@@ -177,10 +197,11 @@ private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit, blurInViewe
             val openWith = { HandOff.openWith(context, o.uri, o.mime) }
             val share = { HandOff.share(context, listOf(o.uri), o.mime) }
             when {
-                !o.gone && veil.covers(item) -> BlurredViewerPage(
-                    item,
-                    onReveal = { if (veil.needsGate(item)) revealGate.request { veil.reveal(item.id) } else veil.reveal(item.id) },
-                )
+                veil != null && !o.gone && veil.veil.covers(item) -> {
+                    val reveal = { if (veil.veil.needsGate(item)) revealGate.request { veil.veil.reveal(item.id) } else veil.veil.reveal(item.id) }
+                    val draw = veil.picture
+                    if (draw != null) BlurredViewerPage(item, onReveal = reveal, picture = { draw(o, it) }) else BlurredViewerPage(item, onReveal = reveal)
+                }
                 o.gone -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     ImageProblemState(ImageProblem.MISSING, FormatSupport.label(o.mime, o.name), null, null, null)
                 }
@@ -246,7 +267,7 @@ private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit, blurInViewe
                 }
             }
         }
-        if (current.kind == FormatKind.VIDEO && !current.gone && video.loadedId == current.item().id && !video.failed) {
+        if (current.kind == FormatKind.VIDEO && !current.gone && !currentCovered && video.loadedId == currentItem.id && !video.failed) {
             AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
                 VideoControls(video, colors, Modifier.background(colors.scrim).navigationBarsPadding().padding(bottom = Spacing.s))
             }

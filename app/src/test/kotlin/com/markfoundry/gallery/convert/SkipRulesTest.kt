@@ -78,8 +78,8 @@ class SkipRulesTest {
         assertEquals(SkipRules.Verdict.Skip(SkipReason.ULTRA_HDR), SkipRules.fromFile(facts(Jpeg.camera(), MediaFeatures(ultraHdr = true)), Allow(), true))
         val mpf = Jpeg.file(Jpeg.exif(TiffBuilder(false).camera()), Jpeg.mpf(listOf(4_000_000, 300_000)), Jpeg.sof(), Jpeg.scan())
         assertEquals(SkipRules.Verdict.Skip(SkipReason.EXTRA_IMAGES), SkipRules.fromFile(facts(mpf), Allow(), true))
-        // A tiny MPF thumbnail is not a reason.
-        val smallMpf = Jpeg.file(Jpeg.exif(TiffBuilder(false).camera()), Jpeg.mpf(listOf(4_000_000, 20_000)), Jpeg.sof(), Jpeg.scan())
+        // A large thumbnail in the MPF index is not a reason (the HEIC makes its own); a small picture of another type is.
+        val smallMpf = Jpeg.withPictures(listOf(JpegStructure.MPF_THUMBNAIL_1 to 20_000))
         assertEquals(SkipRules.Verdict.Convert(false), SkipRules.fromFile(facts(smallMpf), Allow(), true))
         val cmyk = Jpeg.file(Jpeg.exif(TiffBuilder(false).camera()), Jpeg.sof(components = 4), Jpeg.scan())
         assertEquals(SkipRules.Verdict.Skip(SkipReason.UNUSUAL_JPEG), SkipRules.fromFile(facts(cmyk), Allow.ALL, true))
@@ -169,22 +169,39 @@ class SkipRulesTest {
 
     @Test
     fun theMultiPictureBytesAfterThePrimaryImageAreExplainedOnlyForWhatWasAllowed() {
-        val info = JpegStructure.read(ArraySource(mpfFile(300_000, 20_000)))!!
-        // A small preview is always explained (the HEIC drops it, nothing worth keeping); a big picture only when allowed.
-        assertEquals(20_000L, SkipRules.mpfBytes(info, includeExtra = false))
-        assertEquals(320_000L, SkipRules.mpfBytes(info, includeExtra = true))
-        assertNull(SkipRules.trailing(fileSize = 1_000 + 320_000, imageEnd = 1_000, trailer = null, explainedExtra = 320_000))
-        assertEquals(SkipReason.EXTRA_DATA, SkipRules.trailing(fileSize = 1_000 + 320_000, imageEnd = 1_000, trailer = null, explainedExtra = 20_000))
-        // Bytes the multi-picture index does not account for still keep the JPG.
-        assertEquals(SkipReason.EXTRA_DATA, SkipRules.trailing(fileSize = 1_000 + 330_000, imageEnd = 1_000, trailer = null, explainedExtra = 320_000))
-        assertNull(SkipRules.trailing(fileSize = 1_000 + 320_500, imageEnd = 1_000, trailer = null, explainedExtra = 320_000))
+        val gain = Jpeg.withPictures(listOf(0 to 300_000, JpegStructure.MPF_THUMBNAIL_1 to 20_000), xmp = "<x:xmpmeta Item:Semantic=\"GainMap\"/>")
+        val info = JpegStructure.read(ArraySource(gain))!!
+        val c = MpfImages.classify(info, ultraHdr = true)
+        val end = JpegStructure.imageEnd(ArraySource(gain), info)!!
+        val size = gain.size.toLong()
+        // The gain map when allowed, a large thumbnail always.
+        assertNull(SkipRules.trailing(size, end, null, MpfImages.ranges(c, allowGainMap = true, allowExtra = false)))
+        assertEquals(SkipReason.EXTRA_DATA, SkipRules.trailing(size, end, null, MpfImages.ranges(c, allowGainMap = false, allowExtra = false)))
+        // Bytes nobody lists still keep the JPG.
+        assertEquals(SkipReason.EXTRA_DATA, SkipRules.trailing(size + 10_000, end, null, MpfImages.ranges(c, allowGainMap = true, allowExtra = false)))
+        assertNull(SkipRules.trailing(size + 500, end, null, MpfImages.ranges(c, allowGainMap = true, allowExtra = false)))
+        // A picture the index puts somewhere else (past the end of the file) explains nothing, whatever its size.
+        assertEquals(SkipReason.EXTRA_DATA, SkipRules.trailing(fileSize = 301_500, imageEnd = 1_000, trailer = null, covered = listOf(ByteRange(900_000, 1_200_000))))
+        assertNull(SkipRules.trailing(fileSize = 301_500, imageEnd = 1_000, trailer = null, covered = listOf(ByteRange(1_000, 301_000))))
+        // Plain bytes after the picture, no index: as before.
+        assertNull(SkipRules.trailing(fileSize = 1000, imageEnd = 1000, trailer = null))
+        assertEquals(SkipReason.EXTRA_DATA, SkipRules.trailing(fileSize = 9000, imageEnd = 1000, trailer = null))
         // A Samsung trailer after the pictures is explained as before.
-        assertNull(SkipRules.trailing(fileSize = 900_000, imageEnd = 1_000, trailer = SamsungTrailer.Trailer(1_000 + 300_000, listOf("Image_UTC_Data"), true), explainedExtra = 300_000))
+        assertNull(SkipRules.trailing(fileSize = 900_000, imageEnd = 1_000, trailer = SamsungTrailer.Trailer(1_000 + 300_000, listOf("Image_UTC_Data"), true), covered = listOf(ByteRange(1_000, 301_000))))
     }
 
     @Test
-    fun theCountInAReasonRowHasThousandsSeparatorsLikeTheTotals() {
-        assertEquals("${CleanupFormat.count(4017)} already small", SkipReason.ALREADY_SMALL.count(4017))
-        assertEquals("1 photo with extra images inside", SkipReason.EXTRA_IMAGES.count(1))
+    fun theCountInAReasonRowHasThousandsSeparatorsInTheLocale() {
+        assertEquals("4,017 already small", SkipReason.ALREADY_SMALL.count(4017, java.util.Locale.US))
+        assertEquals("4.017 already small", SkipReason.ALREADY_SMALL.count(4017, java.util.Locale.GERMANY))
+        assertEquals("1 photo with extra images inside", SkipReason.EXTRA_IMAGES.count(1, java.util.Locale.US))
+    }
+
+    @Test
+    fun anOddSizeIsReadFromTheFilesOwnFrameNotFromMediaStore() {
+        fun verdict(w: Int, h: Int) = SkipRules.fromFile(facts(Jpeg.file(Jpeg.exif(TiffBuilder(false).camera()), Jpeg.sof(w = w, h = h), Jpeg.scan())), Allow(), true)
+        assertEquals(SkipRules.Verdict.Convert(portrait = false, oddSize = true), verdict(4001, 3000))
+        assertEquals(SkipRules.Verdict.Convert(portrait = false, oddSize = true), verdict(4000, 3001))
+        assertEquals(SkipRules.Verdict.Convert(portrait = false, oddSize = false), verdict(4000, 3000))
     }
 }

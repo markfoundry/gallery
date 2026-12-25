@@ -135,6 +135,28 @@ class ConvertPlanTest {
     }
 
     @Test
+    fun theEligibleSetCountsTheChoicesOfItsOwnPhotosOnly() {
+        val all = listOf(cand(1, odd = true), cand(2, ultraHdr = true), cand(3, extra = true, odd = true), cand(4, portrait = true), cand(5, odd = true, ageDays = 2))
+        // Ultra HDR is off, extra images are off: their photos are not in the run, so the run loses nothing of theirs.
+        val e = ConvertPlan.eligible(all, emptyMap(), now, Allow(), olderThanWeek = true)
+        assertEquals(listOf(1L, 4L), e.items.map { it.id })
+        assertEquals(ConvertPlan.ChoiceCounts(portraits = 1, ultraHdr = 0, extraImages = 0, oddSizes = 1), e.choices)
+        // The screen's counts over every candidate stay as they were.
+        assertEquals(ConvertPlan.ChoiceCounts(portraits = 1, ultraHdr = 1, extraImages = 1, oddSizes = 3), ConvertPlan.choiceCounts(all))
+    }
+
+    @Test
+    fun theBytesLikeTheSamplesLeaveOutTheSmallerPhotos() {
+        val big = Candidate(testItem(1, sizeBytes = 4_000_000), false)
+        val small = Candidate(testItem(2, sizeBytes = 150_000), false)
+        val e = ConvertPlan.eligible(listOf(big, small), emptyMap(), now, Allow(), olderThanWeek = false)
+        assertEquals(4_150_000L, e.bytes)
+        assertEquals(4_000_000L, e.bytesAtLeast(400_000))
+        assertEquals(1, e.countAtLeast(400_000))
+        assertEquals(4_150_000L, e.bytesAtLeast(0))
+    }
+
+    @Test
     fun theChoicesShowHowManyPhotosTheyWouldAdd() {
         val all = listOf(cand(1), cand(2, odd = true), cand(3, odd = true), cand(4, ultraHdr = true), cand(5, extra = true), cand(6, portrait = true), cand(7, ultraHdr = true, extra = true))
         assertEquals(ConvertPlan.ChoiceCounts(portraits = 1, ultraHdr = 2, extraImages = 2, oddSizes = 2), ConvertPlan.choiceCounts(all))
