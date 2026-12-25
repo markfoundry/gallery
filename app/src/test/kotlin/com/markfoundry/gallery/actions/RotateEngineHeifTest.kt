@@ -49,6 +49,9 @@ class RotateEngineHeifTest {
         var failRestoreCalls = false
         var throwInWritePatches = false
         var throwIn: String? = null
+
+        /** The decoder shows [KnownPixels] turned by the raw irot byte of the primary, per the standard's words, not per HeifRotate. */
+        var knownPixels = false
         var changeBeforeWrite = false
         var probeIgnoresIrot = false
         var lieAboutEncoderProbe = false
@@ -129,6 +132,11 @@ class RotateEngineHeifTest {
                 HeifLayout.read(ArraySource(file.readBytes()))
             } catch (_: HeifUnsupported) {
                 return flat()
+            }
+            if (knownPixels) {
+                val irot = h.propsOf(h.primary).firstOrNull { it.second.type == "irot" }
+                val byte = irot?.let { h.meta[it.second.box.body.toInt()].toInt() and 3 } ?: 0
+                return KnownPixels.probe(KnownPixels.SHOWN[byte])
             }
             val ispe = h.props.first { it.type == "ispe" }
             val w = Isobmff.u32(h.meta, ispe.box.body.toInt() + 4).toInt()
@@ -228,6 +236,24 @@ class RotateEngineHeifTest {
         val again = runBlocking { RotateEngine(q).rotateOutcome(heif, 90) }
         assertEquals(WriteResult.COPIED, again.result)
         assertEquals(listOf("IMG_1_rotated.heif" to "image/heif"), q.saved)
+    }
+
+    @Test
+    fun theTurnTheFileShowsIsTheKnownRotatedPicture_notOnlyWhatHeifRotateCallsRight() {
+        // The fake decoder shows 1 2 3 / 4 5 6 turned by the raw irot byte as the standard says; the expected result is typed by hand.
+        val exifFor = intArrayOf(1, 8, 3, 6)
+        for (start in 0..3) {
+            for ((degrees, table) in listOf(90 to KnownPixels.RIGHT_OF, -90 to KnownPixels.LEFT_OF)) {
+                val (p, _) = fresh(HeifBuilder.phone(angle = start, exifOrientation = exifFor[start]))
+                p.knownPixels = true
+                val out = run(p, degrees = degrees)
+                assertEquals("start $start, $degrees: ${out.message}", WriteResult.DONE, out.result)
+                val shown = p.decodeProbe(p.original)!!
+                val expected = KnownPixels.probe(table[start])
+                assertEquals("start $start, $degrees", expected.cells.toList(), shown.cells.toList())
+                assertEquals(expected.width, shown.width)
+            }
+        }
     }
 
     @Test

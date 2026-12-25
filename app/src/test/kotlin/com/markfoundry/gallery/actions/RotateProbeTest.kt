@@ -76,4 +76,21 @@ class RotateProbeTest {
         val p = DecodeProbe.of(24, 24) { x, _ -> if (x < 12) 0 else 240 }
         for (r in 0 until n) for (c in 0 until n) assertEquals(if (c < n / 2) 0 else 240, at(p, r, c))
     }
+
+    @Test
+    fun aKnownPictureTurnedRightIsTheKnownPixels() {
+        // Stated by hand in KnownPixels, not computed by the probe: 1 2 3 / 4 5 6 turned right is 4 1 / 5 2 / 6 3.
+        for (start in 0..3) {
+            val shown = KnownPixels.probe(KnownPixels.SHOWN[start])
+            assertCells("right from $start", KnownPixels.probe(KnownPixels.RIGHT_OF[start]), shown.turned(90))
+            assertCells("left from $start", KnownPixels.probe(KnownPixels.LEFT_OF[start]), shown.turned(-90))
+            assertCells("half from $start", KnownPixels.probe(KnownPixels.SHOWN[(start + 2) % 4]), shown.turned(180))
+        }
+    }
+
+    private fun assertCells(what: String, expected: DecodeProbe, actual: DecodeProbe) {
+        assertEquals("$what: width", expected.width, actual.width)
+        assertEquals("$what: height", expected.height, actual.height)
+        assertEquals(what, expected.cells.toList(), actual.cells.toList())
+    }
 }
