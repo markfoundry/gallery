@@ -1,0 +1,173 @@
+package com.markfoundry.gallery.convert
+
+import android.Manifest
+import android.content.ContentUris
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.provider.MediaStore
+import android.util.Log
+import com.markfoundry.gallery.actions.BackupState
+import com.markfoundry.gallery.actions.OpenSource
+import com.markfoundry.gallery.actions.OriginalBackups
+import com.markfoundry.gallery.actions.PfdSource
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.edit.DecodeBudget
+import com.markfoundry.gallery.edit.FeatureDetector
+import com.markfoundry.gallery.edit.Saver
+import java.io.File
+
+/**
+ * What the single-photo tools read of a JPG before anything is made: its row, its first 256 KB and last 64 KB (the bulk
+ * tool's file check, kept whole instead of stopping at the first reason), the phone's limits. Nothing is decoded.
+ */
+class SingleInspector(context: Context) {
+    private val app = context.applicationContext
+
+    val canReadLocation: Boolean
+        get() = app.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun uri(id: Long): Uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id).let { if (canReadLocation) MediaStore.setRequireOriginal(it) else it }
+
+    private fun open(id: Long): OpenSource? = runCatching { app.contentResolver.openFileDescriptor(uri(id), "r")?.let(::PfdSource) }.getOrNull()
+
+    /** The facts for [item]; [heicNames] are the library's HEICs ([SkipRules.heicKey]). */
+    fun facts(item: MediaItem, heicNames: Set<String>): SingleRules.Facts {
+        val file = open(item.id)?.use { src ->
+            val info = JpegStructure.read(src)
+            val block = info?.let { ExifBlock.extract(src, it) }
+            val head = src.read(0, FeatureDetector.HEAD_BYTES)
+            val tail = src.read((src.size - FeatureDetector.TAIL_BYTES).coerceAtLeast(0), FeatureDetector.TAIL_BYTES)
+            SkipRules.FileFacts(info, FeatureDetector.detect(head, tail), SamsungTrailer.read(src), block?.let(ExifBlock::facts), block != null)
+        }
+        val budget = HeicBudget.pixels(Runtime.getRuntime().maxMemory(), DecodeBudget.forTotalMemory(Saver.totalMemory(app)))
+        return SingleRules.Facts(item, file, canReadLocation, budget, keptBackups(), heicNames)
+    }
+
+    /** Photos replaced in the editor within the hour (read only: the editor's own store deletes the expired ones). */
+    private fun keptBackups(): Set<Long> {
+        val now = System.currentTimeMillis()
+        val backups = OriginalBackups(File(app.noBackupFilesDir, OriginalBackups.DIR))
+        return backups.dir.listFiles()?.mapNotNull { f -> f.name.removeSuffix(".orig").takeIf { f.name.endsWith(".orig") }?.toLongOrNull() }
+            ?.filterTo(HashSet()) { id -> backups.note(id)?.let { it.state == BackupState.KEPT && now - it.atMs in 0 until OriginalBackups.KEEP_MS } == true }
+            ?: emptySet()
+    }
+}
+
+/**
+ * One JPG to one checked HEIC in the cache for a photo the owner chose (plan g, steps 1 and 2), where the bulk tool's
+ * skip reasons that [SingleRules] turned into warnings no longer stop it: the same read and decode as [PhotoConverter]
+ * (sRGB, upright, `setRequireOriginal`), an odd size is trimmed by a pixel row or column, and the same per-photo check
+ * ([PhotoConverter.encodeChecked], [QualityLadder.judge], one retry higher). Nothing in the library is touched.
+ */
+class SingleConverter(context: Context, private val codec: HeicCodec) {
+    private val app = context.applicationContext
+    private val converter = PhotoConverter(app, codec)
+
+    sealed interface Result {
+        /** [vivid]: colours outside sRGB were toned down (more than 1 % of the photo). */
+        class Ready(val file: File, val quality: Int, val ssim: Double, val width: Int, val height: Int, val vivid: Boolean) : Result
+
+        /** The JPG stays; [heicBytes] is what the HEIC would have been when it was made (the "would not get smaller" number). */
+        class Stays(val reason: SkipReason, val heicBytes: Long? = null) : Result
+    }
+
+    private val canReadLocation get() = converter.canReadLocation
+
+    private fun readUri(id: Long): Uri = converter.uriOf(id).let { if (canReadLocation) MediaStore.setRequireOriginal(it) else it }
+
+    /**
+     * Converts [id] at [preset]'s start quality into [out]. [accepted]: the warnings the owner ticked (they decide
+     * whether bytes after the picture are explained). A photo whose colours need toning down is converted and reported
+     * as [Result.Ready.vivid]; [requireVividAccepted] turns that into a stay when the owner did not accept it.
+     */
+    fun convert(id: Long, jpgBytes: Long, preset: QualityPreset, accepted: Set<SkipReason>, requireVividAccepted: Boolean, out: File): Result {
+        val src = runCatching { app.contentResolver.openFileDescriptor(readUri(id), "r")?.let(::PfdSource) }.getOrNull() ?: return Result.Stays(SkipReason.UNREADABLE)
+        val exif: ByteArray?
+        src.use {
+            val info = JpegStructure.read(it) ?: return Result.Stays(SkipReason.UNREADABLE)
+            if (!SingleRules.explainsTrailingData(accepted)) {
+                SkipRules.trailing(it.size, JpegStructure.imageEnd(it, info), SamsungTrailer.read(it))?.let { r -> return Result.Stays(r) }
+            }
+            exif = ExifBlock.extract(it, info)
+        }
+        val gamut = runCatching { HeicDecode.outOfGamut { ImageDecoder.createSource(app.contentResolver, readUri(id)) } }.getOrElse { return Result.Stays(SkipReason.UNREADABLE) }
+        val vivid = gamut > HeicDecode.GAMUT_LIMIT
+        if (vivid && requireVividAccepted && SkipReason.VIVID_COLOURS !in accepted) return Result.Stays(SkipReason.VIVID_COLOURS)
+        val frame = try {
+            prepared(id, exif) ?: return Result.Stays(SkipReason.DAMAGED_DETAILS)
+        } catch (e: OutOfMemoryError) {
+            return Result.Stays(SkipReason.TOO_LARGE)
+        } catch (e: Exception) {
+            Log.w(TAG, "convert: $id could not be decoded", e)
+            return Result.Stays(SkipReason.UNREADABLE)
+        }
+        var q = preset.start
+        var tries = 0
+        while (true) {
+            tries++
+            val ssim = try {
+                converter.encodeChecked(frame, q, out)
+            } catch (e: OutOfMemoryError) {
+                out.delete()
+                return Result.Stays(SkipReason.TOO_LARGE)
+            } catch (e: Exception) {
+                Log.w(TAG, "convert: $id failed at quality $q", e)
+                out.delete()
+                return Result.Stays(SkipReason.FAILED_CHECK)
+            }
+            if (ssim == null) {
+                out.delete()
+                return Result.Stays(SkipReason.FAILED_CHECK)
+            }
+            when (QualityLadder.judge(preset, ssim, out.length(), jpgBytes)) {
+                QualityLadder.Check.KEEP_HEIC -> return Result.Ready(out, q, ssim, frame.width, frame.height, vivid)
+                QualityLadder.Check.TOO_LITTLE_GAIN -> {
+                    val bytes = out.length()
+                    out.delete()
+                    return Result.Stays(SkipReason.TOO_LITTLE_GAIN, bytes)
+                }
+                QualityLadder.Check.RETRY_HIGHER -> {
+                    val next = if (tries == 1) QualityLadder.retry(q) else null
+                    if (next == null) {
+                        out.delete()
+                        return Result.Stays(SkipReason.FAILED_CHECK)
+                    }
+                    q = next
+                }
+            }
+        }
+    }
+
+    /** The upright sRGB frame of the JPG, trimmed to an even size; null when its EXIF cannot be patched for it. */
+    private fun prepared(id: Long, exif: ByteArray?): PhotoConverter.Frame? {
+        val bitmap = HeicDecode.srgb(ImageDecoder.createSource(app.contentResolver, readUri(id)))
+        try {
+            val w = bitmap.width and 1.inv()
+            val h = bitmap.height and 1.inv()
+            val pixels = i420(bitmap, w, h)
+            val upright = exif?.let { ExifBlock.forUpright(it, w, h) ?: return null }
+            return PhotoConverter.Frame(pixels, w, h, upright, portrait = false)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun i420(bitmap: Bitmap, w: Int, h: Int): ByteArray {
+        val out = I420.allocate(w, h)
+        val r0 = IntArray(w)
+        val r1 = IntArray(w)
+        for (y in 0 until h step 2) {
+            bitmap.getPixels(r0, 0, w, 0, y, w, 1)
+            bitmap.getPixels(r1, 0, w, 0, y + 1, w, 1)
+            I420.putRows(out, w, h, y, r0, r1)
+        }
+        return out
+    }
+
+    private companion object {
+        const val TAG = "SingleConvert"
+    }
+}
