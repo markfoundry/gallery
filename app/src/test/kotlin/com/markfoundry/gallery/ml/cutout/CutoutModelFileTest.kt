@@ -51,6 +51,9 @@ class CutoutModelFileTest {
         assertTrue("the assets folder is missing: ${assets.absolutePath}", assets.isDirectory)
         val found = assets.walkTopDown().filter { it.isFile && (it.name.contains("u2net", ignoreCase = true) || it.name.contains("cutout", ignoreCase = true)) }.toList()
         assertTrue("cut-out files in the assets: $found", found.isEmpty())
+        // A renamed copy counts too: nothing with the pinned size and the pinned SHA-256, whatever it is called.
+        val copies = assets.walkTopDown().filter { it.isFile && it.length() == CutoutModelFile.BYTES && ModelFiles.sha256Hex(it.readBytes()) == CutoutModelFile.SHA256 }.toList()
+        assertTrue("the pinned model file under another name in the assets: $copies", copies.isEmpty())
     }
 
     @Test

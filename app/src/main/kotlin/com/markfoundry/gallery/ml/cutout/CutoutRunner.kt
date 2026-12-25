@@ -18,7 +18,7 @@ object CutoutRunner {
         return bitmap!!
     }
 
-    /** Opens the model, finds the subject in [preview] and closes the model again (a 4.5 MB file: opening is quick). */
+    /** Opens the model, finds the subject in [preview] and closes the model again (a 4.6 MB file: opening is quick). */
     fun findSubject(context: Context, preview: Bitmap, cancelled: () -> Boolean, onStage: (CutoutStage) -> Unit = {}): CutoutResult {
         var model: OrtMatteModel? = null
         var result: CutoutResult? = null

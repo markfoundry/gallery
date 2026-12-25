@@ -7,6 +7,7 @@ import com.markfoundry.gallery.ml.ModelLoadException
 import com.markfoundry.gallery.ml.ModelStore
 import com.markfoundry.gallery.net.RemoteFile
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -97,5 +98,57 @@ class CutoutModelSourceTest {
         assertTrue(s.available())
         File(tmp.root, toy.dir).deleteRecursively()
         assertFalse("Delete under Privacy > Downloaded models must switch Cut out off at once", s.available())
+    }
+
+    @Test
+    fun anUnreadableFileIsALoadFailureNotAnIoError() {
+        // The contract of OrtMatteModel.open: a ModelLoadException and nothing else (the old asset read caught FileNotFoundException).
+        val s = CutoutModelSource(toy, BundledOrDownloaded(ModelStore(tmp.root, listOf(toy))) { throw IOException("disk went away") })
+        try {
+            s.bytes()
+            fail("expected a load failure")
+        } catch (e: ModelLoadException) {
+            assertTrue(e.message!!, e.message!!.contains("could not be read"))
+            assertTrue(e.cause is IOException)
+        }
+    }
+
+    @Test
+    fun bytesThatAreNotThePinnedFileAreRefusedWhereverTheyComeFrom() {
+        // The in-memory check in bytes(): whatever the store handed over, ONNX Runtime only gets the pinned bytes.
+        val wrong = ByteArray(bytes.size) { 9 }
+        val other = CutoutModelSource(toy, BundledOrDownloaded(ModelStore(tmp.root, listOf(toy))) { wrong })
+        try {
+            other.bytes()
+            fail("expected the wrong bytes to be refused")
+        } catch (e: ModelLoadException) {
+            assertTrue(e.message!!, e.message!!.contains("is not the approved file"))
+        }
+        // The same seam with the right bytes passes, so the refusal above is the check and not the seam.
+        assertArrayEquals(bytes, CutoutModelSource(toy, BundledOrDownloaded(ModelStore(tmp.root, listOf(toy))) { bytes }).bytes())
+        // And a short copy of the right size claim is refused too.
+        try {
+            CutoutModelSource(toy, BundledOrDownloaded(ModelStore(tmp.root, listOf(toy))) { bytes.copyOf(bytes.size - 1) }).bytes()
+            fail("expected the short bytes to be refused")
+        } catch (_: ModelLoadException) {
+        }
+    }
+
+    @Test
+    fun aFileSwappedAfterTheStoreTrustedItIsStillRefusedAtLoad() {
+        val file = File(dir(), CutoutModelFile.NAME)
+        file.writeBytes(bytes)
+        val stamp = file.lastModified()
+        val s = source()
+        assertTrue("the store looks at the file once and trusts it by path, size and time", s.available())
+        // Same size, same modification time, other bytes: the store's memory still says "pinned file".
+        file.writeBytes(ByteArray(bytes.size) { 7 })
+        assertTrue(file.setLastModified(stamp))
+        try {
+            s.bytes()
+            fail("expected the swapped file to be refused")
+        } catch (e: ModelLoadException) {
+            assertTrue(e.message!!, e.message!!.contains("is not the approved file"))
+        }
     }
 }

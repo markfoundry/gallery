@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ml.cutout
 import com.markfoundry.gallery.ml.BundledOrDownloaded
 import com.markfoundry.gallery.ml.CatalogModel
 import com.markfoundry.gallery.ml.ModelLoadException
+import java.io.IOException
 
 /**
  * Where "Cut out subject" gets its one file: the one the user downloaded ([BundledOrDownloaded], with nothing bundled). The
@@ -13,10 +14,17 @@ class CutoutModelSource(
     private val model: CatalogModel,
     private val source: BundledOrDownloaded,
 ) {
-    /** The model's bytes, checked against its pin. A [ModelLoadException] when the file is missing or is not the pinned one. */
+    /**
+     * The model's bytes, checked against its pin. A [ModelLoadException], and nothing else, when the file is missing, cannot be
+     * read or is not the pinned one.
+     */
     fun bytes(): ByteArray {
         val pin = model.files.single()
-        val bytes = source.bytes(model, pin.name) ?: throw ModelLoadException("Cutout: ${pin.name} is missing: the model has not been downloaded")
+        val bytes = try {
+            source.bytes(model, pin.name)
+        } catch (e: IOException) {
+            throw ModelLoadException("Cutout: ${pin.name} could not be read", e)
+        } ?: throw ModelLoadException("Cutout: ${pin.name} is missing: the model has not been downloaded")
         if (!CutoutModelFile.matches(bytes, pin.bytes, pin.sha256)) throw ModelLoadException("Cutout: ${pin.name} is not the approved file")
         return bytes
     }
