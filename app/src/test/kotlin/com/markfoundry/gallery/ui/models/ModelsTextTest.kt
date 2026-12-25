@@ -42,7 +42,12 @@ class ModelsTextTest {
 
     @Test
     fun theSheetSaysWhatIsSentAndWhatIsChecked() {
-        assertTrue(ModelsText.SENT.startsWith("What is sent: one plain GET request for each file."))
+        // Review 25 Dec, P3: "one plain GET for each file" was false: a redirect and a resume are more requests.
+        assertTrue(ModelsText.SENT.startsWith("What is sent: plain GET requests, at least one for each file"))
+        assertTrue(ModelsText.SENT.contains("passes the download on to another server"))
+        assertTrue(ModelsText.SENT.contains("resumes"))
+        assertTrue(ModelsText.SENT.contains("ETag or date the server gave"))
+        assertFalse(ModelsText.SENT.contains("one plain GET"))
         assertTrue(ModelsText.SENT.contains("nothing about your photos"))
         assertTrue(ModelsText.SENT.contains("IP address"))
         assertTrue(ModelsText.CHECKED.contains("size and SHA-256"))
@@ -56,6 +61,7 @@ class ModelsTextTest {
         assertTrue(ModelsText.networkLine(mobileData = false).contains("Wi-Fi"))
         assertTrue(ModelsText.networkLine(mobileData = false).contains("battery"))
         assertTrue(ModelsText.networkLine(mobileData = true).contains("mobile data"))
+        assertTrue(ModelsText.networkLine(mobileData = true).contains("never while roaming"))
     }
 
     @Test
@@ -135,11 +141,13 @@ class ModelsTextTest {
         assertEquals("Off. Photos asks before it downloads each model file. Allowed so far: 2.", ModelsText.allowLine(allowAll = false, allowed = 2))
         assertTrue(ModelsText.allowLine(allowAll = true, allowed = 0).startsWith("On. Photos downloads the model files its features need, from the sources named in Privacy"))
         assertEquals("Off. Downloads wait for Wi-Fi.", ModelsText.mobileLine(false))
-        assertEquals("On. Downloads may use mobile data.", ModelsText.mobileLine(true))
+        assertEquals("On. Downloads may use mobile data, but never while roaming.", ModelsText.mobileLine(true))
+        // The master switch, said plainly: off withdraws every permission given on a sheet too.
         assertEquals(
-            "Turning this off also withdraws the permissions you gave on earlier prompts.",
+            "This is one switch for every model. Turning it off also withdraws the permissions you gave on earlier prompts, so each model asks again.",
             ModelsText.OFF_WITHDRAWS,
         )
+        assertTrue(ModelsText.allowLine(allowAll = true, allowed = 0).endsWith(ModelsText.OFF_WITHDRAWS))
     }
 
     @Test
@@ -153,9 +161,11 @@ class ModelsTextTest {
     @Test
     fun allowingEveryDownloadIsConfirmedWithTheSourcesAndTheHonestSentence() {
         val body = ModelsText.allowBody()
-        assertTrue(body.contains("huggingface.co, github.com"))
+        // The sources and the servers they hand the files to: every host of the allow-list the catalogue uses.
+        assertTrue(body, body.contains("from huggingface.co and github.com and the download servers they hand the files to ("))
+        for (host in ModelCatalog.all.flatMap { it.hosts + it.cdnHosts }.distinct()) assertTrue("$host is not named", host in body)
         assertTrue(body.contains("It never sends your photos, data or any identifier."))
-        assertTrue(body.endsWith("withdraws the permissions you gave on earlier prompts."))
+        assertTrue(body.endsWith("withdraws the permissions you gave on earlier prompts, so each model asks again."))
         assertEquals("Allow all model downloads?", ModelsText.ALLOW_TITLE)
     }
 

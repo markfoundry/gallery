@@ -22,13 +22,14 @@ object ModelsText {
     const val RETRY = "Try again"
     const val DOWNLOAD_NOW_ON_MOBILE = "Download now on mobile data"
 
-    const val SENT = "What is sent: one plain GET request for each file. No account, no cookies, no identifier of you or your phone, " +
-        "and nothing about your photos. The server can see your phone's IP address, as any website can."
+    const val SENT = "What is sent: plain GET requests, at least one for each file (more when the source passes the download on to another " +
+        "server, or when a download resumes: it then sends back the ETag or date the server gave for that file). No account, no cookies, " +
+        "no identifier of you or your phone, and nothing about your photos. The server can see your phone's IP address, as any website can."
 
     const val CHECKED = "What is checked: Photos keeps a file only if its size and SHA-256 fingerprint are exactly the ones listed here. " +
         "Any other file is deleted and nothing is installed."
 
-    const val OFF_WITHDRAWS = "Turning this off also withdraws the permissions you gave on earlier prompts."
+    const val OFF_WITHDRAWS = "This is one switch for every model. Turning it off also withdraws the permissions you gave on earlier prompts, so each model asks again."
 
     const val DELETE_ALL_TITLE = "Delete all downloaded models?"
 
@@ -62,7 +63,7 @@ object ModelsText {
 
     fun networkLine(mobileData: Boolean): String =
         if (mobileData) {
-            "It uses Wi-Fi or mobile data, and waits while the battery is low."
+            "It uses Wi-Fi or mobile data (never while roaming), and waits while the battery is low."
         } else {
             "It waits for Wi-Fi and for the battery not to be low. You can use mobile data for this file from its row afterwards."
         }
@@ -130,15 +131,18 @@ object ModelsText {
         }
 
     /** What turning "Allow model downloads" on means, before it is on: which sources, and that nothing about the user is sent. */
-    fun allowBody(): String =
-        "Photos will download the model files its features need without asking each time, from " +
-            "${ModelCatalog.all.flatMap { it.hosts }.distinct().joinToString(", ")}. ${PrivacyReport.HONEST_SENTENCE} " +
-            "Turning it off again withdraws the permissions you gave on earlier prompts."
+    fun allowBody(): String {
+        val sources = ModelCatalog.all.flatMap { it.hosts }.distinct().joinToString(" and ")
+        val servers = ModelCatalog.all.flatMap { it.cdnHosts }.distinct().joinToString(", ")
+        return "Photos will download the model files its features need without asking each time, from $sources and the download servers " +
+            "they hand the files to ($servers). ${PrivacyReport.HONEST_SENTENCE} " +
+            "Turning it off again withdraws the permissions you gave on earlier prompts, so each model asks again."
+    }
 
     /** The line under Smart search's model while files picked from a folder are being copied in. */
     const val COPYING_FILES = "Copying the files you chose. Download is back when that is done"
 
-    fun mobileLine(on: Boolean): String = if (on) "On. Downloads may use mobile data." else "Off. Downloads wait for Wi-Fi."
+    fun mobileLine(on: Boolean): String = if (on) "On. Downloads may use mobile data, but never while roaming." else "Off. Downloads wait for Wi-Fi."
 
     fun deleteTitle(model: CatalogModel) = "Delete the ${model.title}?"
 
