@@ -59,7 +59,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -84,15 +86,26 @@ import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.data.Exif
 import com.markfoundry.gallery.data.MediaDetails
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.dot.AssistChip
+import com.markfoundry.gallery.ui.components.dot.DotSheetHandle
+import com.markfoundry.gallery.ui.components.dot.DotText
+import com.markfoundry.gallery.ui.components.dot.DotType
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dotSegmentOutline
+import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.formatDuration
+import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.dates.DateEditText
 import com.markfoundry.gallery.ui.people.PeopleInPhotoRow
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalThemeFlags
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.ViewerSizes
+import com.markfoundry.gallery.ui.theme.isDot
 import java.time.ZoneId
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineStart
@@ -249,19 +262,20 @@ internal fun InfoSheet(
                 .navigationBarsPadding()
                 .padding(bottom = Spacing.l),
         ) {
-            Handle()
+            val dot = LocalUiStyle.current.isDot
+            if (dot) DotSheetHandle(edge = false) else Handle()
             val dateLine = ViewerText.longDate(item.takenMs, zone, locale)
             Column(Modifier.padding(horizontal = Spacing.l - Spacing.xs)) {
-                Text(dateLine ?: "Date unknown", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
-                val time = ViewerText.timeAndZone(item.takenMs, zone, locale, is24h)
-                if (time != null || onEditDate != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (time != null) Text(time, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        // Design 5.10: a separate button; the date is kept by Photos only, never written to the file.
-                        if (onEditDate != null) {
-                            TextButton(onClick = onEditDate, modifier = Modifier.semantics { contentDescription = DateEditText.EDIT_LABEL }) {
-                                Text(DateEditText.EDIT)
-                            }
+                if (dot) {
+                    DotDateLines(item, dateLine, zone, locale, is24h, onEditDate)
+                } else {
+                    Text(dateLine ?: "Date unknown", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
+                    val time = ViewerText.timeAndZone(item.takenMs, zone, locale, is24h)
+                    if (time != null || onEditDate != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (time != null) Text(time, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            // Design 5.10: a separate button; the date is kept by Photos only, never written to the file.
+                            if (onEditDate != null) EditDateButton(onEditDate)
                         }
                     }
                 }
@@ -271,62 +285,114 @@ internal fun InfoSheet(
             }
             QuickActions(item, onSetAs, onPrint, onCopyTo, onMoveToVault, onAddToAlbum)
 
-            InfoRow(
-                Icons.AutoMirrored.Outlined.InsertDriveFile,
-                item.name,
-                ViewerText.fileLine(item.width, item.height, item.sizeBytes, item.mime, item.isVideo),
-                onCopy = { copy("File name", item.name) },
-            )
-            if (item.isVideo) {
-                val d = details
-                val line = ViewerText.videoLine(item.durationMs.takeIf { it > 0 }?.let(::formatDuration), d?.frameRate)
-                val codec = ViewerText.codec(d?.codecMime)
-                if (line != null || codec != null) {
-                    InfoRow(Icons.Outlined.Videocam, line ?: codec.orEmpty(), if (line != null) codec else null, onCopy = { copy("Video", listOfNotNull(line, codec).joinToString(", ")) })
-                }
-            } else {
-                val photo = details?.photo
-                when {
-                    photo == null -> Unit
-                    photo.camera != null || ViewerText.cameraLine(photo) != null -> {
-                        val title = photo.camera ?: "Camera"
-                        val sub = listOfNotNull(ViewerText.cameraLine(photo), photo.lens).joinToString("\n").ifEmpty { null }
-                        InfoRow(Icons.Outlined.CameraAlt, title, sub, onCopy = { copy("Camera", listOfNotNull(photo.camera, sub).joinToString(", ")) }, modifier = fadeIn)
-                    }
-                    else -> InfoRow(Icons.Outlined.CameraAlt, "No camera details in this file", null, modifier = fadeIn)
-                }
-            }
-            details?.let { d ->
-                val lat = d.photo.latitude
-                val lon = d.photo.longitude
-                when {
-                    !d.locationReadable -> InfoRow(
-                        Icons.Outlined.LocationOff,
-                        "Location hidden",
-                        "Photos needs permission to read where this was taken",
-                        trailing = { TextButton(onClick = { allowLocation.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text("Allow") } },
-                        modifier = fadeIn,
-                    )
-                    lat != null && lon != null -> {
-                        val text = ViewerText.coordinates(lat, lon)
-                        InfoRow(Icons.Outlined.Place, text, null, onCopy = { copy("Location", text) }, modifier = fadeIn)
-                    }
-                    else -> InfoRow(Icons.Outlined.LocationOff, "No location", null, modifier = fadeIn)
-                }
-            }
-            val folder = item.relativePath.trimEnd('/').ifEmpty { item.bucket }
-            if (folder.isNotEmpty()) {
-                InfoRow(
-                    Icons.Outlined.Folder,
-                    item.bucket.ifEmpty { folder.substringAfterLast('/') },
-                    folder,
-                    onClick = onShowInFolder,
-                    onCopy = { copy("Folder", "$folder/${item.name}") },
-                    trailing = onShowInFolder?.let { open -> { TextButton(onClick = open) { Text("Show in folder") } } },
+            val rows = buildList {
+                add(
+                    InfoRowData(
+                        Icons.AutoMirrored.Outlined.InsertDriveFile,
+                        item.name,
+                        ViewerText.fileLine(item.width, item.height, item.sizeBytes, item.mime, item.isVideo),
+                        onCopy = { copy("File name", item.name) },
+                    ),
                 )
+                if (item.isVideo) {
+                    val d = details
+                    val line = ViewerText.videoLine(item.durationMs.takeIf { it > 0 }?.let(::formatDuration), d?.frameRate)
+                    val codec = ViewerText.codec(d?.codecMime)
+                    if (line != null || codec != null) {
+                        add(InfoRowData(Icons.Outlined.Videocam, line ?: codec.orEmpty(), if (line != null) codec else null, onCopy = { copy("Video", listOfNotNull(line, codec).joinToString(", ")) }))
+                    }
+                } else {
+                    val photo = details?.photo
+                    when {
+                        photo == null -> Unit
+                        photo.camera != null || ViewerText.cameraLine(photo) != null -> {
+                            val title = photo.camera ?: "Camera"
+                            val sub = listOfNotNull(ViewerText.cameraLine(photo), photo.lens).joinToString("\n").ifEmpty { null }
+                            add(InfoRowData(Icons.Outlined.CameraAlt, title, sub, onCopy = { copy("Camera", listOfNotNull(photo.camera, sub).joinToString(", ")) }, modifier = fadeIn))
+                        }
+                        else -> add(InfoRowData(Icons.Outlined.CameraAlt, "No camera details in this file", null, modifier = fadeIn))
+                    }
+                }
+                details?.let { d ->
+                    val lat = d.photo.latitude
+                    val lon = d.photo.longitude
+                    when {
+                        !d.locationReadable -> add(
+                            InfoRowData(
+                                Icons.Outlined.LocationOff,
+                                "Location hidden",
+                                "Photos needs permission to read where this was taken",
+                                trailing = { TextButton(onClick = { allowLocation.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text(dotCase("Allow")) } },
+                                modifier = fadeIn,
+                                // A sentence, not a value: sans under Dot too.
+                                subtitleIsValue = false,
+                            ),
+                        )
+                        lat != null && lon != null -> {
+                            val text = ViewerText.coordinates(lat, lon)
+                            add(InfoRowData(Icons.Outlined.Place, text, null, onCopy = { copy("Location", text) }, modifier = fadeIn))
+                        }
+                        else -> add(InfoRowData(Icons.Outlined.LocationOff, "No location", null, modifier = fadeIn))
+                    }
+                }
+                val folder = item.relativePath.trimEnd('/').ifEmpty { item.bucket }
+                if (folder.isNotEmpty()) {
+                    add(
+                        InfoRowData(
+                            Icons.Outlined.Folder,
+                            item.bucket.ifEmpty { folder.substringAfterLast('/') },
+                            folder,
+                            onClick = onShowInFolder,
+                            onCopy = { copy("Folder", "$folder/${item.name}") },
+                            trailing = onShowInFolder?.let { open -> { TextButton(onClick = open) { Text(dotCase("Show in folder")) } } },
+                        ),
+                    )
+                }
             }
+            InfoRows(rows, dot)
             // People (people3): who is in this photo, while People is on (design 5.10).
             if (!item.isVideo) PeopleInPhotoRow(item.id)
+        }
+    }
+}
+
+/** "Edit" beside the time: opens "Change date and time" (dates4). */
+@Composable
+private fun EditDateButton(onEditDate: () -> Unit) {
+    TextButton(onClick = onEditDate, modifier = Modifier.semantics { contentDescription = DateEditText.EDIT_LABEL }) {
+        Text(dotCase(DateEditText.EDIT))
+    }
+}
+
+/**
+ * The Dot date block (DESIGN-DOT 5, viewer info sheet): the date in dot type at dot.header ("24 DEC 2026"), heard as
+ * the long date, then the weekday, time and zone in mono capitals ("THU / 18:42 / GMT+5:30"), heard as written in
+ * Standard, and the Edit button.
+ */
+@Composable
+private fun DotDateLines(item: MediaItem, dateLine: String?, zone: ZoneId, locale: java.util.Locale, is24h: Boolean, onEditDate: (() -> Unit)?) {
+    val scheme = MaterialTheme.colorScheme
+    DotText(
+        ViewerText.dotDate(item.takenMs, zone, locale) ?: "DATE UNKNOWN",
+        DotType.header,
+        color = scheme.onSurface,
+        spoken = dateLine ?: "Date unknown",
+        heading = true,
+        fallback = MaterialTheme.typography.titleLarge,
+        modifier = Modifier.padding(top = Spacing.xs),
+    )
+    val time = ViewerText.timeAndZone(item.takenMs, zone, locale, is24h)
+    if (time != null || onEditDate != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (time != null) {
+                Text(
+                    ViewerText.dotTime(item.takenMs, zone, locale, is24h).orEmpty(),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { contentDescription = time },
+                )
+            }
+            if (onEditDate != null) EditDateButton(onEditDate)
         }
     }
 }
@@ -373,6 +439,38 @@ private fun QuickChip(label: String, icon: ImageVector, enabled: Boolean = true,
     )
 }
 
+/** What one details row shows and does; [subtitleIsValue] false keeps a sentence in sans under Dot. */
+private class InfoRowData(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String?,
+    val onClick: (() -> Unit)? = null,
+    val onCopy: (() -> Unit)? = null,
+    val trailing: (@Composable () -> Unit)? = null,
+    val modifier: Modifier = Modifier,
+    val subtitleIsValue: Boolean = true,
+)
+
+/**
+ * The details rows. Standard: one after another (design 5.10). Dot: one outlined group split by dotted dividers, each
+ * icon in an outlined circle, values in mono (DESIGN-DOT 5, "Info sheet").
+ */
+@Composable
+private fun InfoRows(rows: List<InfoRowData>, dot: Boolean) {
+    if (!dot) {
+        rows.forEach { InfoRow(it.icon, it.title, it.subtitle, it.onClick, it.onCopy, it.trailing, it.modifier) }
+        return
+    }
+    Column(
+        Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s),
+        verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
+    ) {
+        rows.forEachIndexed { i, r ->
+            DotInfoRow(r, segmentShape(i, rows.size))
+        }
+    }
+}
+
 /** One row: a 24 dp icon and two lines, read as one node by TalkBack; long press copies (design 5.10). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -385,24 +483,11 @@ private fun InfoRow(
     trailing: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val interactive = onClick != null || onCopy != null
     Row(
         modifier
             .fillMaxWidth()
             .heightIn(min = Spacing.touchTarget)
-            .then(
-                if (interactive) {
-                    Modifier.combinedClickable(
-                        role = if (onClick != null) Role.Button else null,
-                        onClickLabel = if (onClick != null) "Show in folder" else null,
-                        onLongClickLabel = if (onCopy != null) "Copy" else null,
-                        onClick = { onClick?.invoke() },
-                        onLongClick = onCopy,
-                    )
-                } else {
-                    Modifier
-                },
-            )
+            .then(rowActions(onClick, onCopy))
             .semantics(mergeDescendants = true) {}
             .padding(horizontal = Spacing.l - Spacing.xs, vertical = Spacing.sm - 1.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -418,6 +503,49 @@ private fun InfoRow(
         trailing?.invoke()
     }
 }
+
+/** The Dot form of [InfoRow]: part of the outlined group in [shape], the icon in a 40 dp outlined circle, a mono value line. */
+@Composable
+private fun DotInfoRow(r: InfoRowData, shape: Shape) {
+    val scheme = MaterialTheme.colorScheme
+    Box(r.modifier.fillMaxWidth().dotSegmentOutline(shape).clip(shape.forDot())) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = LocalLookTokens.current.listItemMinHeight)
+                .then(rowActions(r.onClick, r.onCopy))
+                .semantics(mergeDescendants = true) {}
+                .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            IconWell(r.icon)
+            Column(Modifier.weight(1f)) {
+                Text(r.title, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!r.subtitle.isNullOrEmpty()) {
+                    val style = if (r.subtitleIsValue) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall
+                    Text(r.subtitle, style = style, color = scheme.onSurfaceVariant)
+                }
+            }
+            r.trailing?.invoke()
+        }
+    }
+}
+
+/** Tap (show in folder) and long press (copy) on a details row, or nothing. */
+@OptIn(ExperimentalFoundationApi::class)
+private fun rowActions(onClick: (() -> Unit)?, onCopy: (() -> Unit)?): Modifier =
+    if (onClick != null || onCopy != null) {
+        Modifier.combinedClickable(
+            role = if (onClick != null) Role.Button else null,
+            onClickLabel = if (onClick != null) "Show in folder" else null,
+            onLongClickLabel = if (onCopy != null) "Copy" else null,
+            onClick = { onClick?.invoke() },
+            onLongClick = onCopy,
+        )
+    } else {
+        Modifier
+    }
 
 private val HANDLE_W: Dp = ViewerSizes.handleWidth
 private val HANDLE_H: Dp = ViewerSizes.handleHeight
