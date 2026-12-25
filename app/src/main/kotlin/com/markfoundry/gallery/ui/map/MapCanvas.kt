@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.map
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -108,8 +109,9 @@ internal fun MapCanvas(
 
     fun radiusOf(lv: ClusterLevel, i: Int): Float = MapDots.radius(lv.count[i], lv.maxCount, metrics.dotMin, metrics.dotMax)
 
+    Box(modifier.fillMaxSize()) {
     Canvas(
-        modifier
+        Modifier
             .fillMaxSize()
             .onSizeChanged { state.resize(it.width.toFloat(), it.height.toFloat()) }
             .semantics { contentDescription = description }
@@ -177,6 +179,9 @@ internal fun MapCanvas(
                 }
             }
         }
+    }
+    // TalkBack cannot see dots: the biggest places in view are buttons of their own (docs/MAP.md, Accessibility).
+    if (rememberTouchExploration() && !backdrop) PlaceNodes(state, level, onCluster)
     }
 }
 
