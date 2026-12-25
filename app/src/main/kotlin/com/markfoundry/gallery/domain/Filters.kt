@@ -86,14 +86,21 @@ data class SearchFilters(
     }
 }
 
-/** The Search screen's own small state on disk: whether the "Set up People" card was closed for good (design 5.21). */
-data class SearchPrefs(val peopleCardDismissed: Boolean = false) {
-    fun toJson(): String = JSONObject().put("version", 1).put("peopleCardDismissed", peopleCardDismissed).toString()
+/**
+ * The Search screen's own small state on disk: whether the "Set up People" card (design 5.21) and the Smart search hint
+ * were closed for good. The Smart search key was added later without a version bump: a file without it reads false.
+ */
+data class SearchPrefs(val peopleCardDismissed: Boolean = false, val smartHintDismissed: Boolean = false) {
+    fun toJson(): String = JSONObject().put("version", 1)
+        .put("peopleCardDismissed", peopleCardDismissed)
+        .put("smartHintDismissed", smartHintDismissed)
+        .toString()
 
     companion object {
         /** Never throws: a missing or broken file is the defaults. */
         fun fromJson(text: String?): SearchPrefs = try {
-            SearchPrefs(peopleCardDismissed = JSONObject(text ?: return SearchPrefs()).optBoolean("peopleCardDismissed", false))
+            val o = JSONObject(text ?: return SearchPrefs())
+            SearchPrefs(peopleCardDismissed = o.optBoolean("peopleCardDismissed", false), smartHintDismissed = o.optBoolean("smartHintDismissed", false))
         } catch (_: Exception) {
             SearchPrefs()
         }

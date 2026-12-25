@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
@@ -126,6 +127,7 @@ internal fun StartSections(
     stagger: Boolean = true,
     onStaggered: () -> Unit = {},
     peopleRow: (@Composable () -> Unit)? = null,
+    smartHint: (@Composable () -> Unit)? = null,
 ) {
     val dates = remember(years) { listOf(DateFilter.Preset(DatePreset.THIS_MONTH), DateFilter.OnThisDay) + years.take(MAX_YEAR_CHIPS).map { DateFilter.Year(it) } }
     val bigFolders = remember(folders) { folders.sortedByDescending { it.count }.take(MAX_FOLDER_CHIPS) }
@@ -152,6 +154,8 @@ internal fun StartSections(
         if (showPeopleCard) add("people" to { PeopleCard(onSetUpPeople, onDismissPeople) })
         // People (people3): the row of faces while People is on.
         if (peopleRow != null) add("peopleRow" to peopleRow)
+        // Smart search's one-line hint, only while it has something to say (off, no model files, first index running).
+        if (smartHint != null) add("smartHint" to smartHint)
         // With no photos yet there are no dates to offer.
         if (years.isNotEmpty()) add("dates" to {
             Section("Dates") {
@@ -317,7 +321,7 @@ internal fun TypeChips(filters: SearchFilters, onFilters: (SearchFilters) -> Uni
 
 /**
  * While typing (design 5.22): up to six rows, each saying what it is ("Coorg trip, folder, 214"). With nothing to
- * suggest, one row runs the text as typed.
+ * suggest, one row runs the text as typed. [smartRow], under People's names: "Photos that look like ..." (ml/smart).
  */
 @Composable
 internal fun SuggestionList(
@@ -327,10 +331,13 @@ internal fun SuggestionList(
     onSearch: () -> Unit,
     people: List<PersonSummary> = emptyList(),
     onPerson: (Long) -> Unit = {},
+    smartRow: String? = null,
+    onSmart: () -> Unit = {},
 ) {
     val rows: List<Pair<Suggestion?, String>> = suggestions.map { it to "${it.kind} · ${SizeFormat.items(it.count)}" }
         .ifEmpty { if (people.isEmpty()) listOf(null to "Search file names, folders and dates") else emptyList() }
-    val total = people.size + rows.size
+    val smartRows = listOfNotNull(smartRow)
+    val total = people.size + smartRows.size + rows.size
     LazyColumn(
         contentPadding = PaddingValues(start = Spacing.screenMargin, end = Spacing.screenMargin, top = Spacing.s, bottom = barClearance() + Spacing.m),
         verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
@@ -346,9 +353,19 @@ internal fun SuggestionList(
                 modifier = itemMotion().semantics(mergeDescendants = true) { contentDescription = "${p.name}, person, ${PeopleText.photos(p.photoCount)}" },
             )
         }
+        itemsIndexed(smartRows, key = { _, _ -> "smart" }) { j, label ->
+            SegmentedListItem(
+                headline = label,
+                supporting = "Smart search · by what is in the photo",
+                icon = Icons.Outlined.ImageSearch,
+                shape = segmentShape(people.size + j, total),
+                onClick = onSmart,
+                modifier = itemMotion().semantics(mergeDescendants = true) { contentDescription = "$label, Smart search" },
+            )
+        }
         val keys = uniqueSuggestionKeys(rows.map { it.first })
         itemsIndexed(rows, key = { i, _ -> keys[i] }) { j, (s, supporting) ->
-            val i = j + people.size
+            val i = j + people.size + smartRows.size
             SegmentedListItem(
                 headline = s?.label ?: "Search for “${text.trim()}”",
                 supporting = supporting,
