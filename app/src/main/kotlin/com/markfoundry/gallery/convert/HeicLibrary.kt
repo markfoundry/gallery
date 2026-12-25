@@ -16,8 +16,8 @@ import java.io.FileOutputStream
  * The converter's writes to MediaStore (plan g, step 3, and Undo): the HEIC goes in as a hidden row next to its JPG,
  * its id is handed to [onInserted] (the journal) before a byte is written, and it is shown only through
  * [LibraryCopies.published] (a publish that changes no row is a failure and the row is deleted). Rows the app made are
- * its own, so deleting them needs no dialog. Trashing the JPG directly works only with media management; the screen
- * asks the system otherwise (through `MediaActions`).
+ * its own, so deleting them needs no dialog. The JPGs are another app's: only the system's request, from the screen
+ * (`MediaActions`), can move them to Trash or back.
  */
 class HeicLibrary(context: Context) {
     private val app = context.applicationContext
@@ -133,27 +133,6 @@ class HeicLibrary(context: Context) {
         return runCatching {
             resolver.query(uriOf(id), arrayOf(MediaStore.MediaColumns.IS_TRASHED), args, null)?.use { c -> if (c.moveToFirst()) c.getInt(0) == 1 else null }
         }.getOrNull()
-    }
-
-    /** Ids among [ids] that MediaStore says are in Trash now. */
-    fun trashedNow(ids: Collection<Long>): Set<Long> = ids.filterTo(HashSet()) { state(it) == true }
-
-    /** With media management: moves the JPGs to Trash directly. Returns those MediaStore then reports as trashed. */
-    fun trashDirect(ids: Collection<Long>): Set<Long> {
-        for (id in ids) {
-            runCatching { resolver.update(uriOf(id), ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }, null, null) }
-                .onFailure { Log.w(TAG, "trashDirect: $id refused", it) }
-        }
-        return trashedNow(ids)
-    }
-
-    /** With media management: back from Trash directly (Undo). Returns those no longer trashed. */
-    fun restoreDirect(ids: Collection<Long>): Set<Long> {
-        for (id in ids) {
-            runCatching { resolver.update(uriOf(id), ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 0) }, null, null) }
-                .onFailure { Log.w(TAG, "restoreDirect: $id refused", it) }
-        }
-        return ids.filterTo(HashSet()) { state(it) == false }
     }
 
     /** Free bytes on the volume photos are written to (cache-clearable space counted). */

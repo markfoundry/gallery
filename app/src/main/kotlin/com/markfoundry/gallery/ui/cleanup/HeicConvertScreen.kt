@@ -157,6 +157,24 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
     }
     val onAllowLocation = { allowLocation.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }
     val onlyCharging = charging ?: ((eligible?.items?.size ?: 0) > ConvertPlan.CHARGING_DEFAULT_OVER)
+    // With media management the system's Trash and Restore requests ask nothing: they go as soon as there is a batch
+    // (each batch once; a refused one waits for the button).
+    val manage = remember(run, s.toRestore) { MediaManage.isGranted(context) }
+    val waiting = run?.waitingForTrash()?.size ?: 0
+    var trashAskedAt by remember { mutableStateOf(-1) }
+    LaunchedEffect(manage, waiting, s.running) {
+        if (manage && waiting > 0 && waiting != trashAskedAt && (!s.running || waiting >= ConvertPlan.DIALOG_CHUNK)) {
+            trashAskedAt = waiting
+            engine.nextTrashBatch().takeIf { it.isNotEmpty() }?.let(actions::trash)
+        }
+    }
+    var restoreAskedAt by remember { mutableStateOf(-1) }
+    LaunchedEffect(manage, s.toRestore.size) {
+        if (manage && s.toRestore.isNotEmpty() && s.toRestore.size != restoreAskedAt) {
+            restoreAskedAt = s.toRestore.size
+            engine.restoreBatch().takeIf { it.isNotEmpty() }?.let(actions::restore)
+        }
+    }
     val askNotifications = rememberNotificationAsk()
 
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
@@ -451,7 +469,11 @@ private fun ConfirmDialog(count: Int, portraits: Boolean, replacesUndo: Boolean,
                     append("Some apps and websites can't open HEIC.")
                 }
                 Text(caveats)
-                if (!MediaManage.isGranted(context)) Text("Android will ask you to allow moving the JPGs to Trash, once for every 200 photos.")
+                if (MediaManage.isGranted(context)) {
+                    Text("The JPGs move to Trash while this screen is open, without asking (media management is on).")
+                } else {
+                    Text("Android will ask you to allow moving the JPGs to Trash, once for every 200 photos.")
+                }
                 if (replacesUndo) Text("Undo all for your last conversion ends here.")
             }
         },
@@ -515,7 +537,10 @@ private fun RunBody(
                 val undone = run.entries.values.count { it.step == Step.UNDONE }
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                     Text(if (run.cancelled) "Stopped" else "Done", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-                    Text(ConvertText.summary(run.converted().size, run.savedBytes(), skipped, failed), style = MaterialTheme.typography.bodyMedium)
+                    // HEICs whose JPG waits for Trash count as converted: the banner below says what is left to do.
+                    val made = run.undoable()
+                    val saved = made.sumOf { (it.planned.file.size - (it.target?.size ?: it.planned.file.size)).coerceAtLeast(0) }
+                    Text(ConvertText.summary(made.size, saved, skipped, failed), style = MaterialTheme.typography.bodyMedium)
                     if (undone > 0) Text("${CleanupFormat.count(undone, "photo was", "photos were")} put back as JPG.", style = MaterialTheme.typography.bodyMedium)
                 }
             }
@@ -526,7 +551,7 @@ private fun RunBody(
                 val chunk = minOf(waiting, ConvertPlan.DIALOG_CHUNK)
                 Banner(
                     "${CleanupFormat.count(waiting, "HEIC is", "HEICs are")} ready and checked. " +
-                        if (manage) "Their JPGs can go to Trash now." else "Android asks you to allow moving their JPGs to Trash, once for every 200 photos. With media management access (Settings) the app does it without asking.",
+                        if (manage) "Their JPGs go to Trash 200 at a time, and the rest when the run stops." else "Android asks you to allow moving their JPGs to Trash, once for every 200 photos. With media management access (Settings) the app does it without asking.",
                     icon = Icons.Outlined.Info,
                     actions = listOf(BannerAction(if (manage) "Move JPGs to Trash" else "Move ${CleanupFormat.count(chunk)} JPGs to Trash", onTrash)),
                 )

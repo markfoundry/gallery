@@ -5,7 +5,6 @@ import android.util.Log
 import com.markfoundry.gallery.actions.BackupState
 import com.markfoundry.gallery.actions.OriginalBackups
 import com.markfoundry.gallery.data.MediaItem
-import com.markfoundry.gallery.data.MediaManage
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.edit.DecodeBudget
@@ -85,7 +84,7 @@ class ConvertEngine private constructor(private val app: Context) {
         reload(recover = true)
     }
 
-    private fun port(converter: PhotoConverter?) = AndroidRunPort(app, converter, library)
+    private fun port(converter: PhotoConverter?) = AndroidRunPort(converter, library)
 
     /** A run on this phone; the stores a remap (or its reversal in recovery) must reach are registered first. */
     private fun newRun(converter: PhotoConverter? = null): ConvertRun {
@@ -125,10 +124,11 @@ class ConvertEngine private constructor(private val app: Context) {
             ?.filterTo(HashSet()) { id ->
                 backups.note(id)?.let { it.state == BackupState.KEPT && nowMs - it.atMs in 0 until OriginalBackups.KEEP_MS } == true
             } ?: emptySet()
-        val heics = all.filter { it.mime.equals("image/heic", true) || it.mime.equals("image/heif", true) }
-            .mapTo(HashSet()) { SkipRules.heicKey(it.relativePath, it.name) }
-        return QuickContext(nowMs, onlyOlderThanWeek = false, pixelBudget = budget, keptBackups = kept, heicNames = heics)
+        return QuickContext(nowMs, onlyOlderThanWeek = false, pixelBudget = budget, keptBackups = kept, heicNames = heicNames(all))
     }
+
+    private fun heicNames(all: List<MediaItem>): Set<String> = all.filter { it.mime.equals("image/heic", true) || it.mime.equals("image/heif", true) }
+        .mapTo(HashSet()) { SkipRules.heicKey(it.relativePath, it.name) }
 
     /** The card's numbers: quick rules only, no file read (cheap enough for every library change). */
     fun card(items: List<MediaItem>) {
@@ -146,7 +146,8 @@ class ConvertEngine private constructor(private val app: Context) {
      */
     fun scan(items: List<MediaItem>, force: Boolean = false) {
         val jpgs = visible(items)
-        val key = ConvertPlan.fingerprint(jpgs)
+        // HEICs count too: one deleted (Undo all) lets its JPG back in ("already has a HEIC").
+        val key = ConvertPlan.fingerprint(jpgs) * 31 + heicNames(items).hashCode()
         if (!force && (_state.value.scan?.key == key || (scanJob?.isActive == true && scanKey == key))) return
         scanKey = key
         scanJob?.cancel()
@@ -312,21 +313,12 @@ class ConvertEngine private constructor(private val app: Context) {
     }
 
     /**
-     * The next JPGs waiting for Trash: with media management they go now and the list is empty; otherwise up to
-     * [ConvertPlan.DIALOG_CHUNK] for the screen to hand to the system dialog (`MediaActions.trash`).
+     * The next JPGs waiting for Trash, up to [ConvertPlan.DIALOG_CHUNK], for the screen to hand to `MediaActions.trash`.
+     * Android lets an app trash another app's files only through its request (emulator, 12-25: a direct IS_TRASHED
+     * update is refused even with media management), which needs an activity: with media management it asks nothing.
      */
-    fun nextTrashBatch(): List<MediaItem> {
-        val waiting = _state.value.run?.waitingForTrash().orEmpty()
-        if (waiting.isEmpty()) return emptyList()
-        if (MediaManage.isGranted(app)) {
-            scope.launch {
-                waiting.chunked(ConvertPlan.DIALOG_CHUNK).forEach { chunk -> library.trashDirect(chunk.map { it.sourceId }) }
-                confirmNow()
-            }
-            return emptyList()
-        }
-        return waiting.take(ConvertPlan.DIALOG_CHUNK).map { ConvertPlan.itemOf(it.planned) }
-    }
+    fun nextTrashBatch(): List<MediaItem> =
+        _state.value.run?.waitingForTrash().orEmpty().take(ConvertPlan.DIALOG_CHUNK).map { ConvertPlan.itemOf(it.planned) }
 
     /** After a system Trash or Restore dialog: notes what MediaStore now says, then goes on with Undo all. */
     fun afterSystemDialog() {
@@ -344,8 +336,8 @@ class ConvertEngine private constructor(private val app: Context) {
 
     /**
      * Undo all (plan h): JPGs still waiting get their stores back and lose their HEIC at once; JPGs in Trash come back
-     * first (directly with media management, else through [State.toRestore] and the system dialog), then the same.
-     * A JPG that left Trash for good keeps its HEIC: it is the only copy.
+     * first, through [State.toRestore] and the system's request on the screen (no dialog with media management), then
+     * the same. A JPG that left Trash for good keeps its HEIC: it is the only copy.
      */
     fun undoAll() {
         val s = _state.value
@@ -355,10 +347,6 @@ class ConvertEngine private constructor(private val app: Context) {
                 _state.update { it.copy(undoing = true) }
                 val run = journal.load() ?: return@withLock
                 finishUndo(run.waitingForTrash())
-                val trashed = run.converted().map { it.sourceId }
-                if (MediaManage.isGranted(app)) {
-                    trashed.chunked(ConvertPlan.DIALOG_CHUNK).forEach { library.restoreDirect(it) }
-                }
             }
             continueUndo()
         }
@@ -410,7 +398,7 @@ class ConvertEngine private constructor(private val app: Context) {
 }
 
 /** [RunPort] on MediaStore, the converter and [MediaIdRemap]. */
-internal class AndroidRunPort(private val app: Context, private val converter: PhotoConverter?, private val library: HeicLibrary) : RunPort {
+internal class AndroidRunPort(private val converter: PhotoConverter?, private val library: HeicLibrary) : RunPort {
     override fun current(id: Long): FileId? = library.current(id)
 
     override fun convert(p: Planned, preset: QualityPreset, quality: Int, includePortraits: Boolean, out: File): PhotoConverter.Outcome {
@@ -433,9 +421,10 @@ internal class AndroidRunPort(private val app: Context, private val converter: P
 
     override fun freeBytes() = library.freeBytes()
 
-    override val canTrash: Boolean get() = MediaManage.isGranted(app)
+    // The JPGs are another app's files (the camera's): only the system's request can trash them, from the screen.
+    override val canTrash: Boolean = false
 
-    override fun trash(ids: Collection<Long>) = library.trashDirect(ids)
+    override fun trash(ids: Collection<Long>): Set<Long> = emptySet()
 
     override fun remap(changes: List<IdChange>): List<String> {
         val failed = MediaIdRemap.apply(changes)
