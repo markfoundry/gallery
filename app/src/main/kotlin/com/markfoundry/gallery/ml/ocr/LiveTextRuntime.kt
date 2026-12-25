@@ -9,6 +9,7 @@ import com.markfoundry.gallery.domain.TextSearch
 import com.markfoundry.gallery.domain.TextSnapshot
 import com.markfoundry.gallery.ml.ImageDecoderPhotoDecoder
 import com.markfoundry.gallery.ml.MediaStoreScanLibrary
+import com.markfoundry.gallery.ml.ModelLoadException
 import com.markfoundry.gallery.ml.ScanPlanner
 import com.markfoundry.gallery.ml.ScanRules
 import com.markfoundry.gallery.ml.smart.SmartLibrary
@@ -149,6 +150,27 @@ class LiveTextRuntime private constructor(private val app: Context) {
         stateFile.takeIf { it.isFile }?.readText()?.let { JSONObject(it).optBoolean("paused", false) } ?: false
     } catch (_: Exception) {
         false
+    }
+
+    // --- Reading one photo (the viewer) ---
+
+    /** The viewer's last few reads, by photo and modified time. */
+    val cache = OcrCache()
+
+    /**
+     * The text of one library photo for the viewer: from [cache], else decoded and read now. Null when the photo could not be
+     * decoded, the models could not load, or the caller was cancelled (a swipe) before the work was done.
+     */
+    suspend fun read(id: Long, modifiedSec: Long): OcrResult? = withContext(Dispatchers.Default) {
+        cache.get(id, modifiedSec)?.let { return@withContext it }
+        val image = ImageDecoderPhotoDecoder(app, OcrTuning.DECODE_LONG_SIDE).decode(id) ?: return@withContext null
+        val result = try {
+            ocr.use { it.recognize(image) { !isActive } }
+        } catch (e: ModelLoadException) {
+            Log.w(TAG, "read: the OCR models could not be loaded", e)
+            null
+        }
+        result?.also { cache.put(id, modifiedSec, it) }
     }
 
     // --- Searching ---

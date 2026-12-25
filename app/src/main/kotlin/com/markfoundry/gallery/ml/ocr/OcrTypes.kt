@@ -33,6 +33,23 @@ data class Quad(val tl: Pt, val tr: Pt, val br: Pt, val bl: Pt) {
         return true
     }
 
+    /** How far (x, y) is from the box: 0 inside, else the gap to the nearest edge. */
+    fun distanceTo(x: Float, y: Float): Float {
+        if (contains(x, y)) return 0f
+        val p = points
+        var best = Float.MAX_VALUE
+        for (i in p.indices) best = minOf(best, segmentDistance(p[i], p[(i + 1) % p.size], x, y))
+        return best
+    }
+
+    private fun segmentDistance(a: Pt, b: Pt, x: Float, y: Float): Float {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val len2 = dx * dx + dy * dy
+        val t = if (len2 == 0f) 0f else (((x - a.x) * dx + (y - a.y) * dy) / len2).coerceIn(0f, 1f)
+        return hypot(x - (a.x + t * dx), y - (a.y + t * dy))
+    }
+
     private fun Pt.scaled(sx: Float, sy: Float) = Pt(x * sx, y * sy)
 
     private fun dist(a: Pt, b: Pt) = hypot(b.x - a.x, b.y - a.y)
