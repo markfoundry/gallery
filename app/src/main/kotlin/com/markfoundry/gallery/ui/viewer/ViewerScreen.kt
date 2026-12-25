@@ -59,6 +59,8 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.Compress
+import androidx.compose.material.icons.outlined.Transform
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -108,6 +110,13 @@ import com.markfoundry.gallery.ui.components.dot.OnBlack
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.viewer.cutout.CutoutScreen
 import com.markfoundry.gallery.ui.viewer.cutout.CutoutText
+import com.markfoundry.gallery.convert.SingleEngine
+import com.markfoundry.gallery.ui.viewer.convert.SingleKind
+import com.markfoundry.gallery.ui.viewer.convert.SingleMenu
+import com.markfoundry.gallery.ui.viewer.convert.SingleRequest
+import com.markfoundry.gallery.ui.viewer.convert.SingleSheetHost
+import com.markfoundry.gallery.ui.viewer.convert.SingleSheetText
+import com.markfoundry.gallery.ui.viewer.convert.rememberHeicUnavailable
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.actions.MediaActions
@@ -303,6 +312,10 @@ private fun ViewerContent(
     // cutout: the item "Cut out subject" is open for (a screen over the viewer; not kept across a restart).
     var cutoutId by remember { mutableStateOf<Long?>(null) }
     val cutoutItem = cutoutId?.let { liveById[it] } // gone from the library: the tool is gone and so must be the hidden toolbar
+    // heicsingle: "Convert to HEIC..." and "Compress..." (the photos' ids, so the sheet follows the library), and the new photo to jump to.
+    var singleRequest by remember { mutableStateOf<SingleRequest?>(null) }
+    var singleJump by remember { mutableStateOf<Long?>(null) }
+    val heicUnavailable = rememberHeicUnavailable()
     // rotatefix: a rotate that could not keep the photo's format, waiting for a yes to a JPEG copy.
     var rotateAsk by remember { mutableStateOf<RotateAsk?>(null) }
     val autoHide = settings.tapToHideUi && !touchExploration
@@ -706,6 +719,8 @@ private fun ViewerContent(
                                 }
                             },
                             onCutOut = if (offers(PageAction.CUT_OUT) && CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutId = current.id }) else null, // cutout
+                            onConvert = if (offers(PageAction.CONVERT) && SingleMenu.canConvert(current) && !heicUnavailable) ({ singleRequest = SingleRequest(SingleKind.CONVERT, listOf(current.id)) }) else null, // heicsingle
+                            onCompress = if (offers(PageAction.COMPRESS) && SingleMenu.canCompress(current)) ({ singleRequest = SingleRequest(SingleKind.COMPRESS, listOf(current.id)) }) else null, // heicsingle
                         ),
                         onBack = onClose,
                         onFavorite = { actions.setFavorite(listOf(current), !current.favorite) },
@@ -917,6 +932,29 @@ private fun ViewerContent(
         )
     }
 
+    // heicsingle: the sheet, and the jump to the photo a run made (once the library shows it, next to the one that was open).
+    singleRequest?.let { r ->
+        SingleSheetHost(r, r.ids.mapNotNull { liveById[it] }, settings, actions, onClose = { singleRequest = null })
+    }
+    LaunchedEffect(Unit) {
+        SingleEngine.get(context).events.collect { e -> if (e is SingleEngine.Event.Finished && e.newIds.isNotEmpty()) singleJump = e.newIds.first() }
+    }
+    LaunchedEffect(liveById, singleJump) {
+        val id = singleJump ?: return@LaunchedEffect
+        val made = liveById[id] ?: return@LaunchedEffect
+        singleJump = null
+        val base = vm.viewer.value?.items ?: sessionItems
+        val list = ViewerPaging.reinsert(base, made, sessionIndexOf(currentItems.getOrNull(pager.currentPage) ?: made) + 1) { a, b -> a.id == b.id }
+        jumpTo.value = made.id
+        vm.openViewer(list, list.indexOfFirst { it.id == made.id })
+    }
+    LaunchedEffect(singleJump) {
+        if (singleJump != null) {
+            delay(SINGLE_JUMP_WAIT_MS)
+            singleJump = null
+        }
+    }
+
     rotateAsk?.let { ask ->
         RotateOfferDialog(
             ask,
@@ -965,6 +1003,8 @@ private fun moreMenu(
     onSaveStill: (MotionPhotoReader.Embedded) -> Unit,
     onCutOut: (() -> Unit)? = null, // cutout
     covered: Boolean = false, // blurfix2: a covered page offers only what never draws the photo
+    onConvert: (() -> Unit)? = null, // heicsingle
+    onCompress: (() -> Unit)? = null, // heicsingle
 ): List<MenuEntry> {
     if (item.expiresSec > 0) {
         return if (CoveredPage.offers(PageAction.OPEN_WITH, covered)) listOf(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith)) else emptyList()
@@ -990,6 +1030,8 @@ private fun moreMenu(
             add(MenuEntry("Save still as a copy", Icons.Outlined.Image) { onSaveStill(motionClip) })
         }
         if (onCutOut != null) add(MenuEntry(CutoutText.MENU, Icons.Outlined.ContentCut, onClick = onCutOut)) // cutout
+        if (onConvert != null) add(MenuEntry(SingleSheetText.CONVERT_MENU, Icons.Outlined.Transform, onClick = onConvert)) // heicsingle
+        if (onCompress != null) add(MenuEntry(SingleSheetText.COMPRESS_MENU, Icons.Outlined.Compress, onClick = onCompress)) // heicsingle
     }
 }
 
@@ -1099,6 +1141,8 @@ private const val VIEWER_TOOLBAR_KEY = "viewer"
 private const val SNACK_WITH_ACTION_MS = 6_000L
 private const val TRASH_SETTLE_MS = 1_500L
 private const val CLOSE_FALLBACK_MS = 800L
+/** heicsingle: how long the viewer waits for a new photo to show in the library before it stops looking for it. */
+private const val SINGLE_JUMP_WAIT_MS = 15_000L
 /** The top chrome eases in from a quarter of its height above. */
 private const val CHROME_SLIDE_PARTS = 4
 private const val CHIP_POP_SCALE = 0.9f

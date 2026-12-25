@@ -145,6 +145,9 @@ Any other host is refused. A redirect is checked again, hop by hop, and at most 
 | `location-*` | cache | A photo while its location is removed and checked |
 | `copy-*` | cache | A photo or clip while it is copied into a folder |
 | `rotate-*` | cache | A photo while its rotation is checked |
+| `heic-convert/single.jsonl` | no_backup | The one-photo or selection conversion that is running (which photos, and how far each got), so a restart after a crash puts it right. Deleted when it ends |
+| `heic-convert/single-preview` | cache | The test HEIC the Convert sheet makes to show its true size. Deleted when the sheet closes or the conversion uses it |
+| `heic-convert/single` | cache | A photo while its HEIC or its smaller copy is made and checked. Deleted once it is in your library |
 
 ## What changes your shared photo library
 

@@ -12,6 +12,8 @@ class CoveredPageTest {
         PageAction.OPEN_WITH, PageAction.MOTION_CHIP, PageAction.MOTION_COPY,
         // They would put the photo sharp in another folder (or hand a sharp copy to one), past the Vault's lock.
         PageAction.COPY_OR_MOVE, PageAction.ROTATE,
+        // Convert and Compress decode the photo and write a sharp copy beside it (heicsingle).
+        PageAction.CONVERT, PageAction.COMPRESS,
     )
 
     @Test

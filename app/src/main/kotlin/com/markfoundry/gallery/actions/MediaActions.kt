@@ -246,8 +246,18 @@ class MediaActions internal constructor(
         override fun changed() = this@MediaActions.changed()
     }
 
+    /** How many system dialogs this launched have been answered: a caller that waits on a Trash or Restore dialog reads it to know the answer came. */
+    @Volatile
+    var answered: Int = 0
+        private set
+
+    /** Called (on the main thread) after any dialog this launched is answered: a Trash request of a conversion that gave up waiting settles on it. */
+    @Volatile
+    var onAnswered: (() -> Unit)? = null
+
     /** Any system dialog this launched answered. */
     internal fun onSystemResult(ok: Boolean) {
+        answered++
         ActionText.lostAnswer(waiting = waiting != null, asked = asking?.value == true, allowed = ok)?.let { text ->
             status()?.message(text) ?: Toast.makeText(context, text, Toast.LENGTH_LONG).show()
         }
@@ -255,6 +265,7 @@ class MediaActions internal constructor(
         waiting?.complete(ok)
         waiting = null
         changed()
+        onAnswered?.invoke()
     }
 
     /**

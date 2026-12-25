@@ -3,7 +3,7 @@ package com.markfoundry.gallery.ui.privacy
 /** What the viewer can do with the page it is on. */
 enum class PageAction {
     EDIT, CUT_OUT, DETAILS, PRINT, SET_AS, SHARE, OPEN_WITH, MOTION_CHIP, MOTION_COPY,
-    FAVORITE, TRASH, MOVE_TO_VAULT, ADD_TO_ALBUM, COPY_OR_MOVE, ROTATE,
+    FAVORITE, TRASH, MOVE_TO_VAULT, ADD_TO_ALBUM, COPY_OR_MOVE, ROTATE, CONVERT, COMPRESS,
 }
 
 /**

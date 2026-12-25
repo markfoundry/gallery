@@ -236,7 +236,10 @@ class ConvertEngine private constructor(private val app: Context) {
             previous?.cancelAndJoin()
             var ranKey = key
             var ranPreset = preset
+            var held = false
             try {
+                // One heavy job at a time with the single-photo tool: wait for its run to end (SingleGate).
+                held = SingleGate.gate.enter(RunGate.Who.BULK)
                 var next: QualityPreset? = preset
                 while (next != null) {
                     job.ensureActive()
@@ -259,6 +262,7 @@ class ConvertEngine private constructor(private val app: Context) {
                 if (estimateKey == ranKey) _state.update { if (it.scan?.generation == scan.generation) it.copy(estimateFailed = ranPreset) else it }
             } finally {
                 if (estimateKey == ranKey) _state.update { it.copy(estimatingPreset = null) }
+                if (held) SingleGate.gate.leave(RunGate.Who.BULK)
             }
         }
     }
@@ -306,13 +310,19 @@ class ConvertEngine private constructor(private val app: Context) {
             is EstimateFlow.Start.Go -> d
         }
         scope.launch {
-            val began = runLock.withLock {
-                // What the last run left half done is put right first: a new journal would forget its HEIC, a permanent duplicate.
-                journal.load()?.let { newRun().recover(it) }
-                if (journal.load()?.let { ConvertJournal.recovery(it).isNotEmpty() } == true) return@withLock false
-                journal.begin(UUID.randomUUID().toString(), System.currentTimeMillis(), options, go.items.map(ConvertPlan::planned))
-                journal.quality(go.quality)
-                true
+            // The recovery below can move stores back: not while a single photo's run is moving them.
+            SingleGate.gate.enter(RunGate.Who.BULK)
+            val began = try {
+                runLock.withLock {
+                    // What the last run left half done is put right first: a new journal would forget its HEIC, a permanent duplicate.
+                    journal.load()?.let { newRun().recover(it) }
+                    if (journal.load()?.let { ConvertJournal.recovery(it).isNotEmpty() } == true) return@withLock false
+                    journal.begin(UUID.randomUUID().toString(), System.currentTimeMillis(), options, go.items.map(ConvertPlan::planned))
+                    journal.quality(go.quality)
+                    true
+                }
+            } finally {
+                SingleGate.gate.leave(RunGate.Who.BULK)
             }
             if (!began) {
                 Log.w(TAG, "start: the last run still has a HEIC to put right (a store cannot give its photo back); no new run")
@@ -330,6 +340,8 @@ class ConvertEngine private constructor(private val app: Context) {
 
     /** The worker's body: the run under the lock, its progress mirrored here. */
     fun runWork(shouldStop: () -> Boolean, onProgress: (ConvertRun.Progress) -> Unit): ConvertRun.End {
+        // A single-photo run (SingleGate) finishes first; a Pause or Cancel meanwhile ends the wait.
+        if (!SingleGate.gate.enterBlocking(RunGate.Who.BULK, shouldStop = { shouldStop() || cancelRequested })) return ConvertRun.End.STOPPED
         // Recovery at start or a Cancel may hold the lock for a moment; never give up the run for it.
         runLock.lock()
         var end = ConvertRun.End.STOPPED
@@ -347,6 +359,7 @@ class ConvertEngine private constructor(private val app: Context) {
         } finally {
             _state.update { it.copy(running = false, lastEnd = end) }
             runLock.unlock()
+            SingleGate.gate.leave(RunGate.Who.BULK)
             reloadNow()
         }
     }
@@ -403,8 +416,13 @@ class ConvertEngine private constructor(private val app: Context) {
     /** After a system Trash or Restore dialog: notes what MediaStore now says, then goes on with Undo all. */
     fun afterSystemDialog() {
         scope.launch {
-            confirmNow()
-            if (_state.value.undoing) continueUndo()
+            SingleGate.gate.enter(RunGate.Who.BULK)
+            try {
+                confirmNow()
+                if (_state.value.undoing) continueUndo()
+            } finally {
+                SingleGate.gate.leave(RunGate.Who.BULK)
+            }
         }
     }
 
@@ -423,12 +441,17 @@ class ConvertEngine private constructor(private val app: Context) {
         val s = _state.value
         if (s.running || s.run == null) return
         scope.launch {
-            runLock.withLock {
-                _state.update { it.copy(undoing = true, undoBlocked = emptyList()) }
-                val run = journal.load() ?: return@withLock
-                finishUndo(run.waitingForTrash())
+            SingleGate.gate.enter(RunGate.Who.BULK)
+            try {
+                runLock.withLock {
+                    _state.update { it.copy(undoing = true, undoBlocked = emptyList()) }
+                    val run = journal.load() ?: return@withLock
+                    finishUndo(run.waitingForTrash())
+                }
+                continueUndo()
+            } finally {
+                SingleGate.gate.leave(RunGate.Who.BULK)
             }
-            continueUndo()
         }
     }
 
