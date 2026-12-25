@@ -12,8 +12,8 @@ class BackupAutoRuleTest {
     private fun ended(end: BackupEnd, copied: Int = 0, failed: Int = 0, freeAtEnd: Long? = null) =
         BackupFinish(BackupResult(end, copied, 0, failed, 0, 0), now - 1, freeAtEnd)
 
-    private fun start(last: BackupFinish? = null, freeNow: Long? = 5 * gb, pending: Int = 3, held: Boolean = false, running: Boolean = false) =
-        BackupAutoRule.shouldStart(reachable = true, canWrite = true, pending = pending, running = running, held = held, last = last, freeNow = freeNow)
+    private fun start(last: BackupFinish? = null, freeNow: Long? = 5 * gb, pending: Int = 3, held: Boolean = false, running: Boolean = false, nowMs: Long = now) =
+        BackupAutoRule.shouldStart(reachable = true, canWrite = true, pending = pending, running = running, held = held, last = last, freeNow = freeNow, nowMs = nowMs)
 
     @Test
     fun offByDefaultNeverLooks() {
@@ -64,12 +64,24 @@ class BackupAutoRuleTest {
     fun aDriveThatWasTooFullWaitsUntilItHasMoreRoom() {
         val full = ended(BackupEnd.DriveFull, copied = 9, freeAtEnd = 1 * gb)
         assertFalse(start(last = full, freeNow = 1 * gb))
-        assertFalse(start(last = full, freeNow = null))
         assertTrue(start(last = full, freeNow = 2 * gb))
         val refused = ended(BackupEnd.Refused(needed = 10 * gb, free = 3 * gb), freeAtEnd = 3 * gb)
         assertFalse(start(last = refused, freeNow = 3 * gb))
         assertFalse("more room, but still not enough", start(last = refused, freeNow = 5 * gb))
         assertTrue(start(last = refused, freeNow = 11 * gb))
+    }
+
+    @Test
+    fun aFullDriveThatDoesNotSayHowMuchRoomItHasIsTriedAgainOnceADay() {
+        // Room that cannot be compared: waiting for it to grow would be waiting for ever.
+        val full = ended(BackupEnd.DriveFull, copied = 9, freeAtEnd = null)
+        assertFalse(start(last = full, freeNow = null))
+        assertFalse(start(last = full, freeNow = 5 * gb, nowMs = full.atMs + BackupAutoRule.RETRY_UNKNOWN_ROOM_MS - 1))
+        assertTrue(start(last = full, freeNow = null, nowMs = full.atMs + BackupAutoRule.RETRY_UNKNOWN_ROOM_MS))
+        assertTrue(start(last = full, freeNow = 5 * gb, nowMs = full.atMs + BackupAutoRule.RETRY_UNKNOWN_ROOM_MS))
+        val known = ended(BackupEnd.DriveFull, freeAtEnd = 1 * gb)
+        assertFalse("the drive does say now, and it has no more room", start(last = known, freeNow = 1 * gb, nowMs = known.atMs + BackupAutoRule.RETRY_UNKNOWN_ROOM_MS * 3))
+        assertTrue("a drive that says nothing now is tried once a day too", start(last = known, freeNow = null, nowMs = known.atMs + BackupAutoRule.RETRY_UNKNOWN_ROOM_MS))
     }
 
     @Test
@@ -81,11 +93,16 @@ class BackupAutoRuleTest {
     }
 
     @Test
-    fun aFullPhoneAWriteProtectedDriveAndNoPhotoAccessWaitForTheUser() {
+    fun aFullPhoneAndAWriteProtectedDriveWaitForTheUser() {
         assertFalse(start(last = ended(BackupEnd.PhoneFull)))
         assertFalse(start(last = ended(BackupEnd.ReadOnly)))
-        assertFalse(start(last = ended(BackupEnd.NoLibraryAccess)))
-        assertFalse(start(last = ended(BackupEnd.NoAccess)))
+    }
+
+    @Test
+    fun aGrantOrAPhotoPermissionThatCameBackIsNotWaitedFor() {
+        // The look already checked both live (canWrite, and the library's access before it asked): what the last run said is old news.
+        assertTrue(start(last = ended(BackupEnd.NoAccess)))
+        assertTrue(start(last = ended(BackupEnd.NoLibraryAccess)))
     }
 
     @Test
