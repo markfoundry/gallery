@@ -49,6 +49,13 @@ enum class MotionPref { SYSTEM, FULL, REDUCED }
 enum class GridDirection { TOP_DOWN, BOTTOM_UP }
 
 /**
+ * What Save does in the editor (owner request 12-25): ASK shows the choice with "Save as copy" picked, COPY and REPLACE
+ * skip it ("Always do this"). A photo that cannot be replaced is always saved as a copy. Date changes start on the
+ * matching choice: In Photos only, Save a copy with this date, Write to the file.
+ */
+enum class SaveEditMode { ASK, COPY, REPLACE }
+
+/**
  * Every visual and behavioural choice lives here, with a default on each field.
  * Stored as one JSON file. [SCHEMA_VERSION] only goes up; [fromJson] reads old files (see [SettingsMigration])
  * and falls back to defaults. To add a setting: add the field with a default, write it in [toJson], read it in
@@ -128,6 +135,8 @@ data class AppSettings(
     // Schema 4
     /** Palette, type, shape, motion and dot parts. Pinned by every look; editing it by hand makes the look Custom. */
     val uiStyle: UiStyle = UiStyle.STANDARD,
+    // Added after schema 4 without a version bump: additive, and a file without the key reads the default.
+    val saveEditMode: SaveEditMode = SaveEditMode.ASK,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -190,6 +199,7 @@ data class AppSettings(
         .put("onboardingDone", onboardingDone)
         .put("gridDirection", gridDirection.name)
         .put("uiStyle", uiStyle.name)
+        .put("saveEditMode", saveEditMode.name)
         .toString()
 
     companion object {
@@ -286,6 +296,7 @@ data class AppSettings(
             onboardingDone = o.optBoolean("onboardingDone", d.onboardingDone),
             gridDirection = enumOr(o.optString("gridDirection"), d.gridDirection),
             uiStyle = enumOr(o.optString("uiStyle"), d.uiStyle),
+            saveEditMode = enumOr(o.optString("saveEditMode"), d.saveEditMode),
         )
 
         internal inline fun <reified E : Enum<E>> enumOr(name: String, fallback: E): E =

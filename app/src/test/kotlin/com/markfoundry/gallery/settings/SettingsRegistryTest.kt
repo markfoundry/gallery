@@ -73,6 +73,9 @@ class SettingsRegistryTest {
         assertEquals(MotionPref.entries.size, SettingsRegistry.motion.options.size)
         assertEquals(UiStyle.entries.toList(), SettingsRegistry.uiStyle.options.map { it.value })
         assertEquals(GridDirection.entries.toList(), SettingsRegistry.gridDirection.options.map { it.value })
+        assertEquals(SaveEditMode.entries.toList(), SettingsRegistry.saveEditMode.options.map { it.value })
+        assertEquals("Ask every time", SettingsRegistry.saveEditMode.label(defaults))
+        assertEquals("Always replace the original", SettingsRegistry.saveEditMode.label(defaults.copy(saveEditMode = SaveEditMode.REPLACE)))
         assertEquals("Bottom to top", SettingsRegistry.gridDirection.label(defaults.copy(gridDirection = GridDirection.BOTTOM_UP)))
         assertEquals(AppSettings.VAULT_LOCK_CHOICES, SettingsRegistry.vaultLockAfter.options.map { it.value })
         assertEquals("Library", SettingsRegistry.startTab.label(defaults.copy(startTab = StartTab.ALBUMS)))
@@ -83,9 +86,11 @@ class SettingsRegistryTest {
     fun simpleModeShowsSeventeenEverydaySettings() {
         val simple = SettingsRegistry.settings.filter { it.simple && SettingsRegistry.visible(it, defaults, phone) }
         // Design 5.38: "Simple shows about 16 settings in total across pages". The owner's scroll direction (12-24)
-        // made it 17: an iPhone switcher looks for it first. The Dot style (DESIGN-DOT 2.3) made it 18.
-        assertEquals(18, simple.size)
+        // made it 17: an iPhone switcher looks for it first. The Dot style (DESIGN-DOT 2.3) made it 18, and the owner's
+        // save choice (12-25, copy or replace) 19.
+        assertEquals(19, simple.size)
         assertTrue(SettingsRegistry.gridDirection in simple)
+        assertTrue(SettingsRegistry.saveEditMode in simple)
         // Android 11 has no wallpaper colours: that one is hidden, not broken.
         assertFalse(SettingsRegistry.visible(SettingsRegistry.dynamicColor, defaults, Env(30)))
     }
@@ -166,6 +171,10 @@ class SettingsRegistryTest {
         // Cards are searchable too.
         assertTrue("noInternet" in keys("internet"))
         assertTrue("backup" in keys("export"))
+        // Owner request 12-25: the save choice is found by what people call it.
+        assertEquals("saveEditMode", keys("replace original").first())
+        assertTrue("saveEditMode" in keys("overwrite"))
+        assertTrue("saveEditMode" in keys("exif"))
         // Someone coming from an iPhone finds the scroll direction.
         assertEquals("gridDirection", keys("scroll direction").first())
         assertTrue("gridDirection" in keys("iphone"))

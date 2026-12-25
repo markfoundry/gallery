@@ -31,8 +31,9 @@ class SettingsIndexTest {
         val all = shownSettings(advanced = true).map { it.key }.toSet()
         val visible = SettingsRegistry.settings.filter { SettingsRegistry.visible(it, defaults, phone) }.map { it.key }.toSet()
         assertEquals(visible, all)
-        // 16 in design 5.38, plus the owner's scroll direction (12-24) and the Dot style (DESIGN-DOT 2.3).
-        assertEquals(18, shownSettings(advanced = false).size)
+        // 16 in design 5.38, plus the owner's scroll direction (12-24), the Dot style (DESIGN-DOT 2.3) and the save
+        // choice (12-25).
+        assertEquals(19, shownSettings(advanced = false).size)
     }
 
     @Test
@@ -40,7 +41,7 @@ class SettingsIndexTest {
         val s = defaults.copy(videoLoop = true)
         val simple = SettingsIndex.shown(Page.VIEWER, s, phone, advanced = false).flatMap { it.entries }.map { it.key }
         assertFalse("videoLoop" in simple)
-        assertEquals(listOf("viewerBackground", "swipeDownToClose", "videoAutoplay", "videoMute"), simple)
+        assertEquals(listOf("viewerBackground", "swipeDownToClose", "videoAutoplay", "videoMute", "saveEditMode"), simple)
         assertTrue(s.videoLoop)
     }
 
