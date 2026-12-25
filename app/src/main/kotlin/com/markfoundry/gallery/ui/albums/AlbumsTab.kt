@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -117,6 +118,8 @@ import com.markfoundry.gallery.ui.components.SegmentedListItem
 import com.markfoundry.gallery.ui.components.SettingsButton
 import com.markfoundry.gallery.ui.components.Tool
 import com.markfoundry.gallery.ui.components.ToolCard
+import com.markfoundry.gallery.ui.tags.TagText
+import com.markfoundry.gallery.ui.tags.rememberTagLibrary
 import com.markfoundry.gallery.ui.components.ToolGroup
 import com.markfoundry.gallery.ui.components.dot.dotBarHairline
 import com.markfoundry.gallery.ui.components.dot.dotCase
@@ -184,6 +187,7 @@ fun AlbumsTab(
     val peopleOn = rememberPeopleOn()
     val vaultSetUp = rememberVaultSetUp()
     val audio = rememberAudioSummary() // formats
+    val tagCount = rememberTagLibrary().tags.size // tags
 
     val tokens = LocalLookTokens.current
     val haptics = LocalHaptics.current
@@ -279,6 +283,8 @@ fun AlbumsTab(
                     onVault = { onOpenRoute(if (vaultSetUp == false) Route.VAULT_SETUP else Route.VAULT) },
                     onCleanup = { onOpenRoute(Route.CLEANUP) },
                     onTrash = { onOpenCollection(CollectionKind.TRASH) },
+                    tags = TagText.libraryStatus(tagCount), // tags
+                    onTags = { onOpenRoute(Route.TAGS) },
                 )
             }
             fullSpan("albums-header") {
@@ -471,14 +477,17 @@ private fun Tools(
     onVault: () -> Unit,
     onCleanup: () -> Unit,
     onTrash: () -> Unit,
+    tags: String,
+    onTags: () -> Unit,
 ) {
-    // Dot style: one outlined group of four rows instead of the 2 x 2 grid (DESIGN-DOT 5).
+    // Dot style: one outlined group of rows instead of the 2 x 2 grid (DESIGN-DOT 5).
     if (LocalUiStyle.current.isDot) {
         val tools = listOf(
             Tool(Icons.Outlined.Face, "People", people, onPeople),
             Tool(Icons.Outlined.Lock, "Vault", vault, onVault),
             Tool(Icons.Outlined.CleaningServices, "Cleanup", cleanup, onCleanup),
             Tool(Icons.Outlined.Delete, "Trash", trash, onTrash),
+            Tool(Icons.Outlined.Sell, "Tags", tags, onTags), // tags
         )
         ToolGroup(tools, Modifier.hiddenHeading("Tools"))
         return
@@ -492,6 +501,8 @@ private fun Tools(
             ToolCard(Icons.Outlined.CleaningServices, "Cleanup", onCleanup, Modifier.weight(1f).fillMaxHeight(), status = cleanup)
             ToolCard(Icons.Outlined.Delete, "Trash", onTrash, Modifier.weight(1f).fillMaxHeight(), status = trash)
         }
+        // tags: a card of its own under the four (Library > Tags).
+        ToolCard(Icons.Outlined.Sell, "Tags", onTags, Modifier.fillMaxWidth(), status = tags)
     }
 }
 
