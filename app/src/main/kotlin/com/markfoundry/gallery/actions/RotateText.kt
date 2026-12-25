@@ -59,7 +59,7 @@ object RotateText {
                 "It can save a rotated copy that is encoded again, at about the same size, but the copy loses what the encoder " +
                 "does not carry: an HDR gain map or tone map, depth and other extra images, the embedded thumbnail, colours beyond 8-bit sRGB, " +
                 "and other metadata such as XMP and maker notes.$location " +
-                "The copy is a new photo: favourites, tags and albums stay on the original. The original stays as it is.",
+                "The copy is a new photo: favorites, tags and albums stay on the original. The original stays as it is.",
             confirm = "Save as HEIC copy",
             dismiss = "Cancel",
         )
