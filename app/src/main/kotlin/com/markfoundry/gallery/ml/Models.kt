@@ -56,6 +56,18 @@ object ModelFiles {
 
     fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    // Live Text (text in photos). PP-OCRv4 detector and Chinese + English recognizer, ONNX by RapidOCR (Apache-2.0), approved
+    // by the owner 25 Dec 2026 (docs/LIVE-TEXT.md). Kept out of [pins]: People's status check hashes every file in it.
+    const val OCR_DETECTOR = "ocr_detector.onnx"
+    const val OCR_RECOGNIZER = "ocr_recognizer.onnx"
+    const val OCR_DETECTOR_SHA256 = "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9"
+    const val OCR_RECOGNIZER_SHA256 = "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b"
+    const val OCR_DETECTOR_BYTES = 4_745_517L
+    const val OCR_RECOGNIZER_BYTES = 10_857_958L
+
+    /** The two OCR files with their checksums. */
+    fun ocrPins(): Map<String, String> = linkedMapOf(OCR_DETECTOR to OCR_DETECTOR_SHA256, OCR_RECOGNIZER to OCR_RECOGNIZER_SHA256)
 }
 
 /** Where the scanner gets its models. Android: [AssetModelProvider]. Tests: fakes. */
