@@ -23,6 +23,8 @@ import com.markfoundry.gallery.domain.GeoBounds
 import com.markfoundry.gallery.domain.MapClusters
 import com.markfoundry.gallery.domain.MapPoints
 import com.markfoundry.gallery.domain.MapSummary
+import com.markfoundry.gallery.domain.PrivateFolders
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -63,6 +65,12 @@ internal object MapHub {
         val clusters = before?.clusters?.withPoints(built.points) ?: MapClusters(built.points)
         return MapData(built.points, built.summary, clusters, built.points.bounds(), canRead, built.unlocated, source).also(::keep)
     }
+
+    /**
+     * The albums the map leaves out: the hidden ones, and the blurred folders while they are blurred. A dot, a place and a
+     * date of a blurred folder's photo are a picture of it too (docs/PRIVATE-BLUR.md); "Show blurred folders" brings them back.
+     */
+    fun hiddenFor(hidden: Set<String>, folders: PrivateFolders): Set<String> = if (!folders.any || folders.revealed) hidden else hidden + folders.keys
 
     private val lock = Any()
 
@@ -123,11 +131,14 @@ internal fun rememberMapData(vm: LibraryViewModel, read: Boolean): MapData? {
     // index3: the place index forgets photos that are gone, so it only syncs with a read checked against MediaStore.
     val confirmed by vm.confirmedItems.collectAsStateWithLifecycle()
     if (read) LaunchedEffect(confirmed, index, canRead) { confirmed?.let(index::sync) }
-    val data by produceState(MapHub.peek(), items, albums.hidden, table, loaded, canRead) {
+    // blurfix2: the blurred folders are left out like hidden albums, and the newest build in the process is only a first
+    // frame when it was made without them.
+    val hidden = MapHub.hiddenFor(albums.hidden, PrivateBlur.current)
+    val data by produceState(MapHub.peek()?.takeIf { it.source.hidden == hidden }, items, hidden, table, loaded, canRead) {
         val library = items
         if (library == null || !loaded) return@produceState
         val previous = value
-        value = withContext(Dispatchers.Default) { MapHub.build(library, albums.hidden, table, canRead, previous) }
+        value = withContext(Dispatchers.Default) { MapHub.build(library, hidden, table, canRead, previous) }
     }
     return data
 }

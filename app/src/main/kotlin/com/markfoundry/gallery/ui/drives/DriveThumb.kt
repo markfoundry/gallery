@@ -61,18 +61,28 @@ object DriveThumbs {
         return stepped.coerceIn(MIN_PX, MAX_PX)
     }
 
-    /** The largest tile the provider's own picture is used for: it is often 160 x 120 with bars, soft and barred on a bigger tile. */
-    const val PROVIDED_MAX_PX = 160
-
     private const val ROOMY_RAM_BYTES = 6L * 1024 * 1024 * 1024
 
-    fun usesProvidedPicture(sizePx: Int): Boolean = sizePx <= PROVIDED_MAX_PX
+    /**
+     * Whether the provider's own picture, [longSide] px on its long side, will do for a tile made at [px]: three quarters
+     * of it or more. It is asked for first because it is a small file (the file itself is 3 to 10 MB read over USB for a
+     * tile); it is often 160 x 120 with bars, which is soft and barred in a bigger tile, so that one is decoded instead.
+     * A blurred tile is made at [decodePx], a few pixels, and any provider picture is enough.
+     */
+    fun providedIsEnough(longSide: Int, px: Int): Boolean = longSide > 0 && longSide * 4 >= px * 3
 
     /** How many pictures are made at once: a phone flagged low-RAM or under 6 GB (or one that does not say) makes two. */
     fun lanes(lowRam: Boolean, totalRamBytes: Long): Int = if (lowRam || totalRamBytes < ROOMY_RAM_BYTES) 2 else 3
 
     /** What to decode at: a blurred tile ends as a few pixels, so more than the blur needs is wasted work. */
     fun decodePx(sizePx: Int, blurred: Boolean): Int = ThumbBlur.decodePx(sizePx, blurred)
+
+    /**
+     * What a request gets of the picture [made] (the provider's, a decoded photo or a video frame): a sharp request, [made];
+     * a blurred one only what [blur] makes of it, nothing when that fails. The sharp picture of a blurred request is never
+     * returned, whatever the blur does (an exception leaves before anything is returned).
+     */
+    fun <T : Any> finished(blurred: Boolean, made: T?, blur: (T) -> T?): T? = if (blurred) made?.let(blur) else made
 
     /** The factor that brings [longSide] down to [target]; never above 1 (a small picture is not enlarged). */
     fun scale(longSide: Int, target: Int): Float = if (longSide <= target || longSide <= 0) 1f else target.toFloat() / longSide
@@ -94,9 +104,9 @@ class DriveThumbFetcher(private val data: DriveThumb, private val options: Optio
     override suspend fun fetch(): FetchResult? = gateFor(options.context).withPermit {
         withContext(Dispatchers.IO) {
             val bitmap = try {
-                val made = (if (data.provided && DriveThumbs.usesProvidedPicture(data.sizePx)) providers() else null) ?: if (data.video) frame() else decode()
+                val made = (if (data.provided) providers() else null) ?: if (data.video) frame() else decode()
                 // A blurred request gets only the blurred picture: a failed blur gives none, never the sharp one.
-                if (data.blurred && made != null) blurred(made) else made
+                DriveThumbs.finished(data.blurred, made) { blurred(it) }
             } catch (e: Exception) {
                 Log.w(TAG, "fetch: could not make a thumbnail, ${e.javaClass.simpleName}")
                 null
@@ -110,9 +120,10 @@ class DriveThumbFetcher(private val data: DriveThumb, private val options: Optio
 
     private val px: Int get() = DriveThumbs.decodePx(data.sizePx, data.blurred)
 
-    /** The provider's own thumbnail; null when it has none for this file (the caller then decodes the file). */
+    /** The provider's own thumbnail when it has one big enough for this tile; null otherwise (the caller then decodes the file). */
     private fun providers(): Bitmap? = try {
         DocumentsContract.getDocumentThumbnail(options.context.contentResolver, Uri.parse(data.uri), Point(px, px), null)
+            ?.takeIf { DriveThumbs.providedIsEnough(max(it.width, it.height), px) }
     } catch (e: Exception) {
         null
     }

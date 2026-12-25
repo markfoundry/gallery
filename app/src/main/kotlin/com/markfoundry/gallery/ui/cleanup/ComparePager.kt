@@ -76,6 +76,7 @@ import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.PrivateText
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.launch
 
@@ -283,7 +284,7 @@ private fun ZoomPage(item: MediaItem, active: Boolean, onZoomed: (Boolean) -> Un
                     .size(Spacing.touchTarget + Spacing.m)
                     .background(Color.Black.copy(alpha = PILL_ALPHA), CircleShape)
                     .then(if (dot) Modifier.dottedBorder(Color.White, CircleShape) else Modifier)
-                    .semantics { contentDescription = "Play ${item.name}" },
+                    .semantics { contentDescription = PrivateText.playLabel(item.name, PrivateBlur.current.isBlurred(item)) },
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(Spacing.xl))
             }

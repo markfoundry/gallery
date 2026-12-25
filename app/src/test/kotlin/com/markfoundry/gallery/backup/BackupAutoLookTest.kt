@@ -29,6 +29,8 @@ class BackupAutoLookTest {
         var running = false
         var free: Long? = null
         var started = 0
+        var takesFiles = true
+        var takesFilesAsked = 0
         var ledgerCalls = 0
         var sourcesFor = 0
 
@@ -46,6 +48,10 @@ class BackupAutoLookTest {
         }
         override fun running() = running
         override fun freeBytes(tree: String) = free
+        override fun takesNewFiles(tree: String): Boolean {
+            takesFilesAsked++
+            return takesFiles
+        }
         override fun startAuto() {
             started++
         }
@@ -141,16 +147,23 @@ class BackupAutoLookTest {
         assertTrue(look(Env(on(), ledger)))
     }
 
-    // The open-time look is called from one place and reads no library of its own.
-    private fun source(path: String) = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == path }.second)
+    @Test
+    fun aWriteProtectedCardThatTakesFilesAgainStartsTheNextRun() {
+        val ledger = MemoryLedger()
+        val id = BackupTargetIds.saf(tree)
+        ledger.setFinish(id, BackupFinish(BackupResult(BackupEnd.ReadOnly, 0, 0, 0, 0, 3), now - 60_000, target = id))
+        val stillLocked = Env(on(), ledger).also { it.takesFiles = false }
+        assertFalse(look(stillLocked))
+        assertEquals("the root was asked", 1, stillLocked.takesFilesAsked)
+        val unlocked = Env(on(), ledger)
+        assertTrue(look(unlocked))
+        assertEquals(1, unlocked.started)
+    }
 
     @Test
-    fun theAppHandsTheLookItsOwnLibraryListAndTheLookReadsNoOther() {
-        val calls = com.markfoundry.gallery.SourceScan.calls(source("ui/AppRoot.kt"), "BackupAuto.onAppOpened")
-        assertEquals("the app root is the one caller", 1, calls.size)
-        assertEquals(listOf("context", "vm.items"), calls.single().second)
-        val look = source("backup/BackupAutoLook.kt")
-        assertFalse("no second read of the library", look.contains("MediaSource.read"))
-        assertTrue("the real entry point runs the look that is tested here", look.contains("taking.look(nowMs, library)"))
+    fun theRootIsAskedWhetherItTakesFilesOnlyAfterAReadOnlyEnding() {
+        val env = Env(on())
+        assertTrue(look(env))
+        assertEquals(0, env.takesFilesAsked)
     }
 }

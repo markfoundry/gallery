@@ -27,10 +27,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
+import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
 import com.markfoundry.gallery.data.fileDateMs
 import com.markfoundry.gallery.data.OrganizeStores
+import com.markfoundry.gallery.edit.DecodeBudget
+import com.markfoundry.gallery.edit.Saver
 import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.VaultInbox
 import java.io.File
@@ -138,17 +141,33 @@ class MediaActions internal constructor(
     suspend fun rotate(item: MediaItem, degrees: Int): WriteResult = rotateOutcome(item, degrees).result
 
     /**
-     * [rotate] with the words the screen says, and the offer of a JPEG copy when nothing that keeps the format worked.
-     * One rotate runs at a time: a second tap while one is working is ignored (a double tap is one turn). Never throws.
+     * [rotate] with the words the screen says, and the offer of a copy when nothing that keeps the format worked. One
+     * rotate runs at a time for the whole app ([ROTATE_FLIGHT]): a tap while one is working is told so, and a double tap
+     * is one turn. The rotate runs on the app's scope, so a photo being written is finished (or put back) even when the
+     * viewer is closed mid-way. A photo dated only by its file's last change keeps that date after a turn in place.
+     * Never throws.
      */
-    suspend fun rotateOutcome(item: MediaItem, degrees: Int): RotateOutcome =
-        ROTATE_FLIGHT.runOrSkip { withContext(Dispatchers.IO) { rotateEngine().rotateOutcome(item, degrees) } } ?: RotateOutcome(WriteResult.CANCELLED, "")
+    suspend fun rotateOutcome(item: MediaItem, degrees: Int): RotateOutcome = rotating(item) { rotateEngine(it).rotateOutcome(item, degrees) }
 
-    /** The JPEG copy of a rotate, after the user said yes to [RotateOutcome.offer]. */
-    suspend fun rotateAsJpegCopy(item: MediaItem, degrees: Int): RotateOutcome =
-        ROTATE_FLIGHT.runOrSkip { withContext(Dispatchers.IO) { rotateEngine().rotateAsJpegCopy(item, degrees) } } ?: RotateOutcome(WriteResult.CANCELLED, "")
+    /** The JPEG copy of a rotate, after the user said yes to a [RotateText.OfferKind.JPEG_COPY] offer. */
+    suspend fun rotateAsJpegCopy(item: MediaItem, degrees: Int): RotateOutcome = rotating(item) { rotateEngine(it).rotateAsJpegCopy(item, degrees) }
 
-    private fun rotateEngine() = RotateEngine(Rotating()) { where, e -> Log.w(TAG, "rotate: $where: ${e.javaClass.simpleName}: ${e.message}") }
+    /** The re-encoded HEIC copy of a rotate, after the user said yes to a [RotateText.OfferKind.HEIC_COPY] offer. */
+    suspend fun rotateAsHeicCopy(item: MediaItem, degrees: Int): RotateOutcome = rotating(item) { rotateEngine(it).rotateAsHeicCopy(item, degrees) }
+
+    /** [block] gets the port of this one rotate, so the folder a copy landed in ([Rotating.landed]) goes with its outcome (blurfix2). */
+    private suspend fun rotating(item: MediaItem, block: suspend (Rotating) -> RotateOutcome): RotateOutcome =
+        ROTATE_FLIGHT.run {
+            val port = Rotating()
+            block(port).landedIn(port.landed).also { out ->
+                RotateRules.dateToKeep(out.result, item)?.let { ms ->
+                    runCatching { DateOverrideStore.get(app).set(listOf(item to ms), estimated = setOf(item.id)) }
+                        .onFailure { Log.w(TAG, "rotating: could not keep the date of ${item.id}", it) }
+                }
+            }
+        } ?: RotateOutcome(WriteResult.CANCELLED, RotateText.stillRotating())
+
+    private fun rotateEngine(port: Rotating = Rotating()) = RotateEngine(port) { where, e -> Log.w(TAG, "rotate: $where: ${e.javaClass.simpleName}: ${e.message}") }
 
     /**
      * Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. The
@@ -238,17 +257,13 @@ class MediaActions internal constructor(
         changed()
     }
 
-    /** Runs [write] directly when allowed, else after the system's write dialog. A SecurityException means "ask". */
-    private suspend fun withWriteAccess(item: MediaItem, write: suspend () -> WriteResult): WriteResult {
-        if (MediaManage.isGranted(context)) {
-            val direct = runCatching { withContext(Dispatchers.IO) { write() } }
-            direct.getOrNull()?.let { return it }
-            if (direct.exceptionOrNull() !is SecurityException) return WriteResult.FAILED
-        }
-        val allowed = askWrite(listOf(item)) ?: return WriteResult.FAILED
-        if (!allowed) return WriteResult.CANCELLED
-        return runCatching { withContext(Dispatchers.IO) { write() } }.getOrDefault(WriteResult.FAILED)
-    }
+    /**
+     * Runs [write] directly when allowed, else after the system's write dialog ([WriteAccess]). A SecurityException means
+     * "ask". With [direct] the write is tried first even without media management, so a grant the user gave a moment ago
+     * is used again and no second dialog comes.
+     */
+    private suspend fun withWriteAccess(item: MediaItem, direct: Boolean = false, write: suspend () -> WriteResult): WriteResult =
+        WriteAccess.run(tryDirect = direct || MediaManage.isGranted(context), ask = { askWrite(listOf(item)) }, write = write)
 
     /**
      * One system write dialog for all of [items]: true when allowed, false when not, null when it could not be asked
@@ -401,20 +416,23 @@ class MediaActions internal constructor(
         override fun platformOrientation(file: File): Int? =
             runCatching { ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }.getOrNull()
 
-        override suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult =
-            writeStrictly(item, listOf(HeifRotate.Patch(offset, expected, bytes)), null)
-
-        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult =
-            writeStrictly(item, patches, snapshotSize)
-
         /** [PatchWrite] on the original: it checks what it reads whole before writing, and puts back what it wrote if a write fails. */
-        private suspend fun writeStrictly(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long?): WriteResult = withWriteAccess(item) {
+        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult = withWriteAccess(item, direct = true) {
             resolver.openFileDescriptor(item.uri, "rw")?.use { pfd ->
                 val input = FileInputStream(pfd.fileDescriptor).channel
                 val output = FileOutputStream(pfd.fileDescriptor).channel
                 PatchWrite.apply(ChannelIo(input, output), patches, snapshotSize)
             } ?: WriteResult.FAILED
         }
+
+        private val journal by lazy { RotateJournal(File(app.noBackupFilesDir, "rotate-journal")) }
+
+        override fun journalBegin(item: MediaItem, snapshotSize: Long, patches: List<HeifRotate.Patch>) =
+            journal.begin(RotateJournal.Entry(item.uri.toString(), snapshotSize, patches))
+
+        override fun journalEnd(item: MediaItem) = journal.end(item.uri.toString())
+
+        override fun journalPending(item: MediaItem): RotateJournal.Entry? = journal.pending(item.uri.toString())
 
         override fun addOrientation(file: File, orientation: Int): Boolean = runCatching {
             ExifInterface(file).apply {
@@ -426,8 +444,31 @@ class MediaActions internal constructor(
 
         override fun saveCopy(item: MediaItem, file: File): Boolean = saveCopyAs(item, file, "image/jpeg", "jpg")
 
-        override fun saveCopyAs(item: MediaItem, file: File, mime: String, extension: String): Boolean =
-            LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "${item.name.substringBeforeLast('.')}_rotated.$extension", mime, listOf(item.relativePath, "Pictures/"), item.fileDateMs, file) != null
+        /** Where the last rotated copy landed (the folder MediaStore stored), for the note when it is not a blurred folder. */
+        var landed: String? = null
+
+        /**
+         * The copy goes next to the original, on the same storage volume (a photo on an SD card gets its copy there); when
+         * that volume refuses it, or the volume cannot be told (a file another app handed over), on the phone's own storage.
+         */
+        override fun saveCopyAs(item: MediaItem, file: File, mime: String, extension: String): Boolean {
+            landed = null
+            val name = "${item.name.substringBeforeLast('.')}_rotated.$extension"
+            val folders = listOf(item.relativePath, "Pictures/")
+            val own = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val volume = runCatching {
+                resolver.query(item.uri, arrayOf(MediaStore.MediaColumns.VOLUME_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull()
+            val beside = volume?.takeIf { it != MediaStore.VOLUME_EXTERNAL_PRIMARY }?.let { runCatching { MediaStore.Images.Media.getContentUri(it) }.getOrNull() }
+            // ONE landing path: the folder MediaStore stored for the copy, read back, whichever volume took it.
+            val copy = beside?.let { LibraryCopies.insertAt(app, it, name, mime, folders, item.fileDateMs, file) }
+                ?: LibraryCopies.insertAt(app, own, name, mime, folders, item.fileDateMs, file)
+                ?: return false
+            landed = copy.path
+            return true
+        }
+
+        override fun decodeBudget(): Long = DecodeBudget.forTotalMemory(Saver.totalMemory(app))
 
         override fun decodeProbe(file: File): DecodeProbe? = RotateEncoders.probe(file)
 
@@ -452,8 +493,8 @@ class MediaActions internal constructor(
         const val SHARE_DIR = "share"
         const val JPEG_COPY_QUALITY = 95
 
-        /** One rotate at a time over the whole app (see [rotateOutcome]). */
-        val ROTATE_FLIGHT = SingleFlight()
+        /** One rotate at a time over the whole app, on the app's scope (see [rotateOutcome]). */
+        val ROTATE_FLIGHT by lazy { RotateFlight(SCOPE, Dispatchers.IO) }
         val FILES: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
         /** Bulk actions outlive the screen that started them (trash from the viewer, then close it). */

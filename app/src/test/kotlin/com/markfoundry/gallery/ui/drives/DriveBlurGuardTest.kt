@@ -25,7 +25,7 @@ class DriveBlurGuardTest {
     fun theBrowserAsksTheFoldersOnceInTheCompositionAndKeysItsRequestsByTheAnswer() {
         val browser = text("ui/drives/DriveBrowser.kt")
         assertTrue("the grid reads the private folders in the composition", browser.contains("PrivateBlur.current"))
-        assertTrue("the answer is by the file's folder path", browser.contains("TreeIds.folderKeyOf("))
+        assertTrue("the answer is by the folder the file came from (a backup copy) or its own path", browser.contains("copies.folderKeyOf("))
         val remembered = SourceScan.remembers(browser).filter { (_, _, body) -> body.contains("thumbRequest(") }
         assertTrue(remembered.isNotEmpty())
         for ((line, keys, _) in remembered) assertTrue("line $line: a request is keyed by the blur answer: $keys", keys.any { it == "blurred" })
@@ -33,14 +33,12 @@ class DriveBlurGuardTest {
 
     @Test
     fun theFetcherNeverHandsBackTheSharpPictureOfABlurredRequest() {
+        // What the rule does is tested on DriveThumbs.finished (DriveThumbTest); here only that fetch builds its result from it,
+        // with the library's own blur, and gives no image when that fails.
         val thumb = text("ui/drives/DriveThumb.kt")
-        // Whatever a blurred request decodes (the provider's picture, the file, a video frame) goes through the blur before it leaves fetch.
-        assertTrue(thumb.contains("data.blurred"))
         assertTrue("the blur is the library's own", thumb.contains("import com.markfoundry.gallery.ui.thumbs.blurred"))
         val fetch = thumb.substringAfter("override suspend fun fetch()").substringBefore("/** The provider's own thumbnail")
-        val blurAt = fetch.indexOf("blurred(")
-        val resultAt = fetch.indexOf("ImageFetchResult(")
-        assertTrue("blurred() is called before the result is built", blurAt in 0 until resultAt)
+        assertTrue("the picture of every route goes through finished()", fetch.contains("DriveThumbs.finished(data.blurred, made)"))
         assertTrue("a failed blur gives no image, never the sharp one", fetch.contains("return@withContext null"))
     }
 

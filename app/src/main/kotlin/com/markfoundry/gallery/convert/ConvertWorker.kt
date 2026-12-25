@@ -95,7 +95,8 @@ object ConvertWork {
 /** The run's notifications: progress (quiet, with Pause) and the end (what happened, what is left to do). */
 internal object ConvertNotifications {
     const val CHANNEL_ID = "heic_convert"
-    const val PROGRESS_ID = 4108
+    /** Its own id: 4108 is Smart search's, and both can run at once (NotificationIdsTest). */
+    const val PROGRESS_ID = 4123
     const val DONE_ID = 4109
     const val TITLE = "Saving space: JPG to HEIC"
     const val PAUSE = "Pause"

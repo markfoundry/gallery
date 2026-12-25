@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.data.drive
 
-import java.net.URLDecoder
+import java.io.ByteArrayOutputStream
 
 /**
  * Reads the tree Uris the system folder picker returns (`content://com.android.externalstorage.documents/tree/1234-ABCD%3ADCIM`)
@@ -17,8 +17,26 @@ object TreeIds {
         if (i < 0) return null
         val part = uri.substring(i + "/tree/".length).substringBefore('/')
         if (part.isEmpty()) return null
-        // A plus in a Uri is a plus, not a space (URLDecoder reads it as one).
-        return runCatching { URLDecoder.decode(part.replace("+", "%2B"), "UTF-8") }.getOrNull()
+        return percentDecoded(part)
+    }
+
+    /**
+     * [part] with its %XX escapes read as UTF-8 bytes; null for an escape that is not two hex digits. A plus in a Uri is a
+     * plus, not a space. Plain Kotlin on purpose: nothing of `java.net` is needed to read a folder's id.
+     */
+    private fun percentDecoded(part: String): String? {
+        val out = ByteArrayOutputStream(part.length)
+        var i = 0
+        while (i < part.length) {
+            val at = part.indexOf('%', i).let { if (it < 0) part.length else it }
+            out.write(part.substring(i, at).toByteArray(Charsets.UTF_8))
+            if (at == part.length) break
+            if (at + 3 > part.length) return null
+            val byte = part.substring(at + 1, at + 3).takeIf { h -> h.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' } }?.toInt(16) ?: return null
+            out.write(byte)
+            i = at + 3
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
     }
 
     fun authority(uri: String): String? =

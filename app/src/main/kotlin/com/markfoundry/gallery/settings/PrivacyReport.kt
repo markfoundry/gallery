@@ -178,6 +178,11 @@ object PrivacyReport {
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "location-*", "A photo while its location is removed and checked"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "copy-*", "A photo or clip while it is copied into a folder"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "rotate-*", "A photo while its rotation is checked"),
+        Stored(
+            StoreGroup.TEMPORARY, Folder.NO_BACKUP, "rotate-journal",
+            "A note of the few bytes a Rotate is about to change in a photo, so a rotate the app was stopped in can be put right; " +
+                "deleted when the turn is done or put back, and after a month at the latest",
+        ),
         // Smart search (owner request 12-25): files the user added, and what was made from them on this phone.
         Stored(
             StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/models",

@@ -8,11 +8,17 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
-/** One file or folder at the destination. [modifiedMs] 0: the drive does not say. */
-data class TargetEntry(val name: String, val sizeBytes: Long, val modifiedMs: Long, val isDir: Boolean)
+/**
+ * One file or folder at the destination. [modifiedMs] 0: the drive does not say. [ref] is the target's own handle for it
+ * (a document id) when the listing gave one, so a listed file is opened without looking its name up in the folder again.
+ */
+data class TargetEntry(val name: String, val sizeBytes: Long, val modifiedMs: Long, val isDir: Boolean, val ref: String? = null)
 
 /** The destination cannot be reached any more: unplugged, the grant was taken back, the provider is gone. The run stops. */
 class TargetUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** A stop (or a hold) was asked while a finished file was being given its name by a second copy; nothing of it is left. */
+class CommitInterrupted : IOException("stopped while the copy was being finished")
 
 /** The destination is full. The run stops. */
 class TargetFull(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -53,8 +59,12 @@ interface BackupTarget {
     /** What is in [dir]; empty when the folder does not exist yet. */
     fun list(dir: List<String>): List<TargetEntry>
 
-    /** A file already at the destination, to read; null when it is not there (or cannot be read). Never changes anything. */
-    fun open(dir: List<String>, name: String): InputStream?
+    /**
+     * A file already at the destination, to read; null when it is not there (or cannot be read). Never changes anything.
+     * An [entry] that [list] returned is opened by its handle: looking a name up lists the folder, which for every file of
+     * a folder of thousands (a lost ledger) would be thousands of listings.
+     */
+    fun open(dir: List<String>, entry: TargetEntry): InputStream?
 
     /** Starts a new file called [tempName] in [dir] (making the folders). It is not a backup until [TargetFile.commit]. */
     fun startFile(dir: List<String>, tempName: String): TargetFile
@@ -72,6 +82,12 @@ interface TargetFile {
 
     /** The finished file, read back from the drive to check it (after [finish], before [commit]); null when the drive cannot. */
     fun readBack(): InputStream?
+
+    /**
+     * From now on [stop] is asked while [commit] works at length (a drive that cannot rename gets a second copy of the
+     * whole file); when it says true [commit] throws [CommitInterrupted] and leaves no second copy. Most targets rename and ask nothing.
+     */
+    fun interruptWhen(stop: () -> Boolean) {}
 
     /** Gives the finished file its name and, where the drive can hold it, its modified time. Throws if [name] is taken. */
     fun commit(name: String, modifiedMs: Long)

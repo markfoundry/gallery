@@ -32,8 +32,8 @@ class FileBackupTarget(
     override fun list(dir: List<String>): List<TargetEntry> =
         dirOf(dir).listFiles().orEmpty().map { TargetEntry(it.name, it.length(), it.lastModified(), it.isDirectory) }
 
-    override fun open(dir: List<String>, name: String): InputStream? =
-        File(dirOf(dir), name).takeIf { it.isFile }?.inputStream()
+    override fun open(dir: List<String>, entry: TargetEntry): InputStream? =
+        File(dirOf(dir), entry.name).takeIf { it.isFile }?.inputStream()
 
     override fun startFile(dir: List<String>, tempName: String): TargetFile {
         val d = dirOf(dir)

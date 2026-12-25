@@ -113,6 +113,7 @@ import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.MediaFolders
 import com.markfoundry.gallery.actions.RotateOutcome
+import com.markfoundry.gallery.actions.RotateText
 import com.markfoundry.gallery.actions.WriteResult
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
@@ -121,12 +122,19 @@ import com.markfoundry.gallery.data.MotionPhotoReader
 import com.markfoundry.gallery.data.ViewerSession
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.domain.BlurredCopies
+import com.markfoundry.gallery.domain.CopyNote
 import com.markfoundry.gallery.domain.ViewerPaging
 import com.markfoundry.gallery.ml.cutout.CutoutSupport
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
-import com.markfoundry.gallery.ui.privacy.SecureViewerPage
+import com.markfoundry.gallery.ui.privacy.CoveredPage
+import com.markfoundry.gallery.ui.privacy.PageAction
+import com.markfoundry.gallery.ui.privacy.SecureViewerPages
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.rememberRevealGate
+import com.markfoundry.gallery.ui.privacy.showCopyNote
 import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.dates.DateEditDialog
@@ -169,6 +177,7 @@ fun ViewerScreen(
     onClose: () -> Unit,
     onEdit: ((MediaItem) -> Unit)? = null,
     onShowInFolder: ((String) -> Unit)? = null,
+    onOpenVault: (() -> Unit)? = null, // blurfix2: the lock a covered page asks before it shows
 ) {
     val session by vm.viewer.collectAsStateWithLifecycle()
     // Built with each load off the main thread: opening a photo in a large library does not index it again.
@@ -198,7 +207,7 @@ fun ViewerScreen(
         return
     }
 
-    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, items, liveById, settings, colors, actions, onClose, onEdit, onShowInFolder)
+    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, items, liveById, settings, colors, actions, onClose, onEdit, onShowInFolder, onOpenVault)
 }
 
 /** What the user did that only shows its result after the library reloads (or a system dialog is confirmed). */
@@ -226,6 +235,7 @@ private fun ViewerContent(
     onClose: () -> Unit,
     onEdit: ((MediaItem) -> Unit)?,
     onShowInFolder: ((String) -> Unit)?,
+    onOpenVault: (() -> Unit)?,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -359,11 +369,28 @@ private fun ViewerContent(
     val video = rememberViewerVideo(muted = false, settings.videoLoop)
     val autoplay = rememberVideoAutoplay(video, settings.videoAutoplayMode, touchExploration, sheetFull = sheet.detent == SheetMath.Detent.FULL)
     val motionPhotos = rememberMotionPhotos(video)
-    // statsblur: a page still covered by "Blur also in the viewer until tapped" plays and probes nothing.
-    val veil = rememberViewerVeil(settings.blurInViewer)
-    // A photo of a blurred folder shown sharp must not be in the Recents card either (docs/PRIVATE-BLUR.md).
-    val onPage = items.getOrNull(pager.currentPage)
-    SecureViewerPage(onPage, covered = onPage != null && veil.covers(onPage))
+    // blurfix2: a page of a blurred folder is covered unless it is the photo the user opened (docs/PRIVATE-BLUR.md); a
+    // covered page plays and probes nothing, and showing one reached by swiping asks the Vault's lock like Show does.
+    // The photo the user opened is pinned once: the session's index moves when a photo is trashed (the next one takes its
+    // place) and Undo opens a new session, and neither makes a page reached by swiping an "opened" one.
+    val openedId = rememberSaveable { startId ?: Long.MIN_VALUE }
+    val veil = rememberViewerVeil(settings.blurInViewer, openedId.takeIf { it != Long.MIN_VALUE })
+    val revealGate = rememberRevealGate(onOpenVault, ::say)
+    // A photo of a blurred folder shown sharp must not be in the Recents card either, and a half-visible one during a
+    // swipe must not be in a screenshot: the window is held while any page on screen is a sharp photo of a marked folder.
+    SecureViewerPages(
+        onScreen = {
+            val shown = pager.layoutInfo.visiblePagesInfo.mapNotNull { currentItems.getOrNull(it.index) }
+            shown + listOfNotNull(currentItems.getOrNull(pager.currentPage))
+        },
+        covered = veil::covers,
+    )
+    // One question for every action of the page: is it covered (ui/privacy/CoveredPage.kt)?
+    val currentCovered = veil.covers(current)
+    fun offers(action: PageAction) = CoveredPage.offers(action, currentCovered)
+    // Cut out shows its photo sharp: when the page is covered again (the app was left), it goes with it.
+    val cutoutCovered = cutoutItem?.let { veil.covers(it) } == true
+    LaunchedEffect(cutoutCovered) { if (cutoutCovered) cutoutId = null }
     val settled = items.getOrNull(pager.settledPage)?.takeUnless { veil.covers(it) }
     LaunchedEffect(settled?.id) {
         motionPhotos.stop()
@@ -374,7 +401,14 @@ private fun ViewerContent(
             if (settings.motionPhotoAutoplay && motionPhotos.isMotion(settled.id)) motionPhotos.play(settled, hold = false)
         }
     }
-    LaunchedEffect(current.id) { if (!current.isVideo) motionPhotos.probe(current) }
+    LaunchedEffect(current.id, currentCovered) { if (!current.isVideo && !currentCovered) motionPhotos.probe(current) }
+    // The details of a page that is covered (name, folder, place, people, tags) are gone with it, the sheet too.
+    LaunchedEffect(currentCovered) {
+        if (currentCovered) {
+            sheet.close()
+            sheet.visible.snapTo(0f)
+        }
+    }
     // Swiping to the next item stops the sound at once (5.8).
     LaunchedEffect(pager.currentPage) { if (pager.currentPage != pager.settledPage) video.pause() }
 
@@ -438,11 +472,12 @@ private fun ViewerContent(
         }
     }
 
-    fun report(result: WriteResult, done: String, verb: String) {
+    fun report(result: WriteResult, done: String, verb: String, copyNote: CopyNote? = null) {
         when (result) {
             WriteResult.DONE, WriteResult.COPIED -> {
                 haptics.perform(HapticFeedbackType.Confirm)
-                say(done)
+                // A copy that landed where nothing is blurred says so instead (blurfix2), with one tap to blur that folder.
+                if (copyNote != null) scope.launch { snackbars.showCopyNote(copyNote) } else say(done)
                 vm.refresh()
             }
             WriteResult.CANCELLED -> Unit
@@ -455,26 +490,39 @@ private fun ViewerContent(
 
     // rotatefix: the outcome says what happened in plain words; a JPEG copy is made only after the user says yes.
     suspend fun reportRotate(out: RotateOutcome, item: MediaItem) {
+        // A write that could not be put back: whatever is on screen is stale, show the file as it is now.
+        if (out.fileMayHaveChanged) {
+            forgetCachedImages(context, item)
+            vm.refresh()
+        }
         if (out.result == WriteResult.FAILED) {
             haptics.perform(HapticFeedbackType.Reject)
             say(out.message)
             return
         }
+        // A tap while another rotate is working says so; a refused dialog says nothing.
+        if (out.result == WriteResult.CANCELLED && out.message.isNotEmpty()) {
+            say(out.message)
+            return
+        }
         if (out.result == WriteResult.DONE) forgetCachedImages(context, item)
-        report(out.result, out.message, "rotate")
+        // A rotated copy that landed where nothing is blurred says so instead (blurfix2).
+        report(out.result, out.message, "rotate", BlurredCopies.note(item, out.copyPath, PrivateBlur.current))
+    }
+
+    // An offer (a JPEG copy, or a re-encoded HEIC copy) is asked first; anything else is told in the snackbar.
+    suspend fun settleRotate(out: RotateOutcome, item: MediaItem, degrees: Int) {
+        val offer = out.offer
+        if (offer != null) {
+            haptics.perform(HapticFeedbackType.Reject)
+            rotateAsk = RotateAsk(item, degrees, offer)
+        } else {
+            reportRotate(out, item)
+        }
     }
 
     fun rotate(item: MediaItem, degrees: Int) {
-        scope.launch {
-            val out = actions.rotateOutcome(item, degrees)
-            val offer = out.offer
-            if (offer != null) {
-                haptics.perform(HapticFeedbackType.Reject)
-                rotateAsk = RotateAsk(item, degrees, offer)
-            } else {
-                reportRotate(out, item)
-            }
-        }
+        scope.launch { settleRotate(actions.rotateOutcome(item, degrees), item, degrees) }
     }
 
     // Back undoes the most recent thing first (4.4): the sheet, then the zoom. Closing is left to the navigation host,
@@ -485,7 +533,7 @@ private fun ViewerContent(
 
     val doubleTap = ZoomLimits.doubleTapScale(settings.doubleTapZoomPercent)
     val swipeDown by rememberUpdatedState(settings.swipeDownToClose)
-    val swipeUp by rememberUpdatedState(settings.viewerInfoOnSwipeUp)
+    val swipeUp by rememberUpdatedState(settings.viewerInfoOnSwipeUp && offers(PageAction.DETAILS))
     val dismissPx = with(density) { DismissMath.DISMISS_DP.dp.toPx() }
     val flingPx = with(density) { DismissMath.FLING_DP_PER_S.dp.toPx() }
 
@@ -559,7 +607,11 @@ private fun ViewerContent(
             }
             val description = ViewerText.imageDescription(item.isVideo, item.takenMs, item.dateSource, zone, locale, is24h)
             if (veil.covers(item)) {
-                BlurredViewerPage(item, onReveal = { veil.reveal(item.id) }, modifier = pageModifier) // statsblur
+                BlurredViewerPage(
+                    item,
+                    onReveal = { if (veil.needsGate(item)) revealGate.request { veil.reveal(item.id) } else veil.reveal(item.id) },
+                    modifier = pageModifier,
+                ) // statsblur
             } else if (item.isVideo) {
                 VideoPage(
                     item = item,
@@ -643,7 +695,8 @@ private fun ViewerContent(
                         favorite = null, // the heart lives in the floating toolbar pill
                         menu = moreMenu(
                             item = current,
-                            motionClip = motionPhotos.clipOf(current.id),
+                            motionClip = motionPhotos.clipOf(current.id)?.takeIf { offers(PageAction.MOTION_COPY) },
+                            covered = currentCovered,
                             onFolder = { action -> folderPick = action to current },
                             onAddToAlbum = albumHub?.let { hub -> { hub.addToAlbum(listOf(current)) } }, // albums3
                             onSetAs = { if (!ViewerIntents.setAs(context, current)) say("No app on this phone can use this") },
@@ -652,17 +705,17 @@ private fun ViewerContent(
                             onRotate = { degrees -> rotate(current, degrees) },
                             onSaveClip = { clip ->
                                 scope.launch {
-                                    val ok = withContext(Dispatchers.IO) { MotionFiles.saveClip(context, current, clip) }
-                                    report(if (ok) WriteResult.DONE else WriteResult.FAILED, "Saved the video as a copy", "save the video")
+                                    val saved = withContext(Dispatchers.IO) { MotionFiles.saveClip(context, current, clip) }
+                                    report(if (saved != null) WriteResult.DONE else WriteResult.FAILED, "Saved the video as a copy", "save the video", BlurredCopies.note(current, saved?.path, PrivateBlur.current))
                                 }
                             },
                             onSaveStill = { clip ->
                                 scope.launch {
-                                    val ok = withContext(Dispatchers.IO) { MotionFiles.saveStill(context, current, clip) }
-                                    report(if (ok) WriteResult.DONE else WriteResult.FAILED, "Saved the still as a copy", "save the still")
+                                    val saved = withContext(Dispatchers.IO) { MotionFiles.saveStill(context, current, clip) }
+                                    report(if (saved != null) WriteResult.DONE else WriteResult.FAILED, "Saved the still as a copy", "save the still", BlurredCopies.note(current, saved?.path, PrivateBlur.current))
                                 }
                             },
-                            onCutOut = if (CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutId = current.id }) else null, // cutout
+                            onCutOut = if (offers(PageAction.CUT_OUT) && CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutId = current.id }) else null, // cutout
                         ),
                         onBack = onClose,
                         onFavorite = { actions.setFavorite(listOf(current), !current.favorite) },
@@ -670,7 +723,7 @@ private fun ViewerContent(
                     ChipRow {
                         // The chip pops in once the file is known to be a Motion Photo (the probe is async).
                         AnimatedVisibility(
-                            visible = motionPhotos.isMotion(current.id),
+                            visible = motionPhotos.isMotion(current.id) && offers(PageAction.MOTION_CHIP),
                             enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = CHIP_POP_SCALE),
                             exit = fadeOut(motion.effectsFast()),
                         ) {
@@ -727,7 +780,7 @@ private fun ViewerContent(
             }
         }
 
-        if (sheet.isOpen) {
+        if (sheet.isOpen && offers(PageAction.DETAILS)) {
             InfoSheet(
                 state = sheet,
                 item = current,
@@ -791,7 +844,11 @@ private fun ViewerContent(
             )
         } else {
             listOfNotNull(
-                ToolbarAction("Share", Icons.Outlined.Share, { actions.share(listOf(item), settings.stripLocationOnShare) }),
+                if (CoveredPage.offers(PageAction.SHARE, currentCovered)) {
+                    ToolbarAction("Share", Icons.Outlined.Share, { actions.share(listOf(item), settings.stripLocationOnShare) })
+                } else {
+                    null
+                },
                 ToolbarAction(
                     if (item.favorite) "Remove from Favorites" else "Add to Favorites",
                     if (item.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
@@ -799,14 +856,18 @@ private fun ViewerContent(
                     signal = item.favorite,
                 ),
                 // The editor is for photos only (review P2): no Edit on a video.
-                if (item.isVideo) {
+                if (item.isVideo || !CoveredPage.offers(PageAction.EDIT, currentCovered)) {
                     null
                 } else {
                     ToolbarAction("Edit", Icons.Outlined.Tune, {
                         if (onEdit != null) onEdit(item) else if (!ViewerIntents.edit(context, item)) say("No app on this phone can edit this")
                     })
                 },
-                ToolbarAction("Details", Icons.Outlined.Info, { if (sheet.isOpen) sheet.close() else sheet.open() }),
+                if (CoveredPage.offers(PageAction.DETAILS, currentCovered)) {
+                    ToolbarAction("Details", Icons.Outlined.Info, { if (sheet.isOpen) sheet.close() else sheet.open() })
+                } else {
+                    null
+                },
                 // vault3: Move to Vault hands the item to the vault, which opens to finish it.
                 ToolbarAction("Move to Vault", Icons.Outlined.Lock, { actions.moveToVault(listOf(item)) }),
                 ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, { trash(item) }),
@@ -889,7 +950,13 @@ private fun ViewerContent(
             ask,
             onConfirm = {
                 rotateAsk = null
-                scope.launch { reportRotate(actions.rotateAsJpegCopy(ask.item, ask.degrees), ask.item) }
+                scope.launch {
+                    val out = when (ask.offer.kind) {
+                        RotateText.OfferKind.JPEG_COPY -> actions.rotateAsJpegCopy(ask.item, ask.degrees)
+                        RotateText.OfferKind.HEIC_COPY -> actions.rotateAsHeicCopy(ask.item, ask.degrees)
+                    }
+                    settleRotate(out, ask.item, ask.degrees)
+                }
             },
             onDismiss = { rotateAsk = null },
         )
@@ -925,19 +992,26 @@ private fun moreMenu(
     onSaveClip: (MotionPhotoReader.Embedded) -> Unit,
     onSaveStill: (MotionPhotoReader.Embedded) -> Unit,
     onCutOut: (() -> Unit)? = null, // cutout
+    covered: Boolean = false, // blurfix2: a covered page offers only what never draws the photo
 ): List<MenuEntry> {
-    if (item.expiresSec > 0) return listOf(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith))
+    if (item.expiresSec > 0) {
+        return if (CoveredPage.offers(PageAction.OPEN_WITH, covered)) listOf(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith)) else emptyList()
+    }
     return buildList {
         // albums3: the picker of the user's own albums (photos from anywhere, nothing moved).
         add(MenuEntry("Add to album", Icons.Outlined.PhotoAlbum, enabled = onAddToAlbum != null) { onAddToAlbum?.invoke() })
-        add(MenuEntry("Move to folder...", Icons.Outlined.DriveFileMove) { onFolder(FolderAction.MOVE) })
-        add(MenuEntry("Copy to folder...", Icons.Outlined.ContentCopy) { onFolder(FolderAction.COPY) })
-        if (!item.isVideo) add(MenuEntry("Set as...", Icons.Outlined.Wallpaper, onClick = onSetAs))
-        add(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith))
+        if (CoveredPage.offers(PageAction.COPY_OR_MOVE, covered)) {
+            add(MenuEntry("Move to folder...", Icons.Outlined.DriveFileMove) { onFolder(FolderAction.MOVE) })
+            add(MenuEntry("Copy to folder...", Icons.Outlined.ContentCopy) { onFolder(FolderAction.COPY) })
+        }
+        if (!item.isVideo && CoveredPage.offers(PageAction.SET_AS, covered)) add(MenuEntry("Set as...", Icons.Outlined.Wallpaper, onClick = onSetAs))
+        if (CoveredPage.offers(PageAction.OPEN_WITH, covered)) add(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith))
         if (!item.isVideo) {
-            add(MenuEntry("Print", Icons.Outlined.Print, onClick = onPrint))
-            add(MenuEntry("Rotate left", Icons.AutoMirrored.Outlined.RotateLeft) { onRotate(-90) })
-            add(MenuEntry("Rotate right", Icons.AutoMirrored.Outlined.RotateRight) { onRotate(90) })
+            if (CoveredPage.offers(PageAction.PRINT, covered)) add(MenuEntry("Print", Icons.Outlined.Print, onClick = onPrint))
+            if (CoveredPage.offers(PageAction.ROTATE, covered)) {
+                add(MenuEntry("Rotate left", Icons.AutoMirrored.Outlined.RotateLeft) { onRotate(-90) })
+                add(MenuEntry("Rotate right", Icons.AutoMirrored.Outlined.RotateRight) { onRotate(90) })
+            }
         }
         if (motionClip != null) {
             add(MenuEntry("Save video as a copy", Icons.Outlined.Movie) { onSaveClip(motionClip) })

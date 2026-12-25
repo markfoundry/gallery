@@ -48,7 +48,12 @@ import kotlinx.coroutines.withContext
  */
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        BackupRunning.global.enter()
+        // One run at a time. "Back up now" and an automatic start are two pieces of work, and neither replaces the other: one
+        // that finds a run going ends at once, so a press can never cancel a run that has just begun.
+        if (!BackupRunning.global.tryEnter()) {
+            Log.i(TAG, "doWork: a run is going already, this one has nothing to do")
+            return@withContext Result.success()
+        }
         try {
             runBackup()
         } finally {
@@ -275,17 +280,20 @@ data class BackupWorkState(
 }
 
 object BackupScheduler {
-    const val UNIQUE = "photo-backup-now"
+    /** On every piece of backup work, whatever its name: Stop, the page and the open-time look all follow the tag. */
+    const val TAG = "photo-backup-now"
+    private const val UNIQUE_NOW = "photo-backup-now"
+    private const val UNIQUE_AUTO = "photo-backup-auto"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
-     * What to do with a run that is queued or going when another is asked for. One going is left alone (a second press does
-     * not start a second one). One only queued (an automatic run waiting for the battery) is replaced by "Back up now",
-     * which has no such wait; an automatic start never replaces what the user queued.
+     * "Back up now" and an automatic start (not on a low battery: it may wait for the charger) are two pieces of work under
+     * two names, both started with KEEP, so neither ever cancels the other: a press while the automatic run waits for the
+     * battery runs at once, and one while a run goes does nothing, with no step in between to go wrong. The worker lets only
+     * one run be inside its work ([BackupRunning.tryEnter]); an automatic run that comes after has nothing new to do.
      */
-    fun policy(running: Boolean, auto: Boolean): ExistingWorkPolicy =
-        if (running || auto) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
+    fun uniqueFor(auto: Boolean): String = if (auto) UNIQUE_AUTO else UNIQUE_NOW
 
     /** "Back up now", or a run started by opening the app with the drive in ([auto]: not on a low battery). */
     fun start(context: Context, auto: Boolean = false) {
@@ -293,25 +301,16 @@ object BackupScheduler {
         val request = OneTimeWorkRequestBuilder<BackupWorker>()
             .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(auto).build())
             .setInputData(workDataOf(BackupWorker.KEY_AUTO to auto))
-            .addTag(UNIQUE)
+            .addTag(TAG)
             .build()
         BackupOutcomes.consumed(app)
-        // Off the main thread: it asks WorkManager what is going before it decides.
-        scope.launch {
-            val work = WorkManager.getInstance(app)
-            val running = try {
-                work.getWorkInfosForUniqueWork(UNIQUE).get().any { it.state == WorkInfo.State.RUNNING }
-            } catch (e: Exception) {
-                Log.w("PhotoBackup", "start: could not ask what is running, ${e.javaClass.simpleName}")
-                true
-            }
-            work.enqueueUniqueWork(UNIQUE, policy(running, auto), request)
-        }
+        // Off the main thread: WorkManager's own database.
+        scope.launch { WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request) }
     }
 
     /** "Stop": what was copied stays, and the next run goes on from there. */
     fun stop(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(UNIQUE)
+        WorkManager.getInstance(context).cancelAllWorkByTag(TAG)
     }
 
     /**
@@ -320,7 +319,7 @@ object BackupScheduler {
      * also stops by itself when the destination in the settings is not the one it started with.
      */
     fun stopAndWait(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(UNIQUE).result.get()
+        WorkManager.getInstance(context).cancelAllWorkByTag(TAG).result.get()
         // WorkManager calls the job cancelled at once; the run is out of its last chunk only when it has left.
         if (!BackupRunning.global.awaitIdle(STOP_WAIT_MS)) Log.w("PhotoBackup", "stopAndWait: the run is still going after ${STOP_WAIT_MS / 1000} s")
     }
@@ -328,7 +327,7 @@ object BackupScheduler {
     /** A chunk of a slow card can take a few seconds; a run that has not left after this is not waited for any more. */
     private const val STOP_WAIT_MS = 30_000L
 
-    fun state(context: Context): Flow<BackupWorkState> = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(UNIQUE).map { infos ->
+    fun state(context: Context): Flow<BackupWorkState> = WorkManager.getInstance(context).getWorkInfosByTagFlow(TAG).map { infos ->
         val running = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
         val queued = infos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
         val p = running?.progress

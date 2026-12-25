@@ -10,6 +10,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.markfoundry.gallery.R
@@ -18,6 +19,7 @@ import com.markfoundry.gallery.backup.BackupThrottle
 import com.markfoundry.gallery.data.drive.DriveCopyRequest
 import java.io.File
 import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -30,7 +32,8 @@ import kotlinx.coroutines.withContext
 class DriveCopyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val app = applicationContext
-        val request = DriveCopyRequests.read(app)
+        val dir = app.noBackupFilesDir
+        val request = DriveCopyRequests.read(dir)
         if (request == null) {
             Log.w(TAG, "doWork: no request to copy")
             return@withContext Result.success()
@@ -40,22 +43,37 @@ class DriveCopyWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val updates = BackupThrottle(UPDATE_EVERY_MS)
         val tally = CopyTally()
         val folder = com.markfoundry.gallery.data.drive.DriveCopy.phoneFolder("Pictures", request.folderName)
-        DriveCopyJob.execute(
-            total = request.entries.size,
-            onCancelled = { tally.outcome(folder, stopped = true) },
-        ) { stopped, progress ->
-            DriveCopier.run(
-                app, request.tree, request.folderName, request.entries,
-                stopped = { stopped() || isStopped },
-                progress = { done, total ->
-                    progress(done, total)
-                    if (foreground && updates.due()) setForegroundAsync(notifier.info(DriveCopyNotices.of(CopyState(done, total))))
-                },
-                tally = tally,
-            )
+        try {
+            DriveCopyJob.execute(
+                total = request.entries.size,
+                onCancelled = { tally.outcome(folder, stopped = true) },
+                willRetry = { !cancelledByUser() },
+            ) { stopped, progress ->
+                DriveCopier.run(
+                    app, request.tree, request.folderName, request.entries,
+                    stopped = { stopped() || isStopped },
+                    progress = { done, total ->
+                        progress(done, total)
+                        if (foreground && updates.due()) setForegroundAsync(notifier.info(DriveCopyNotices.of(CopyState(done, total))))
+                    },
+                    tally = tally,
+                )
+            }
+        } catch (e: CancellationException) {
+            // Stop on the notification ends the copy for good, and its list of names goes; the system stopping it runs it again from the list.
+            DriveCopyRequests.finish(dir, cancelled = true, byUser = cancelledByUser())
+            throw e
         }
-        DriveCopyRequests.clear(app)
+        DriveCopyRequests.finish(dir, cancelled = false, byUser = false)
         Result.success()
+    }
+
+    /** WorkManager calls a job the user cancelled CANCELLED at once; one the system stopped is still running, and is run again. */
+    private fun cancelledByUser(): Boolean = try {
+        WorkManager.getInstance(applicationContext).getWorkInfoById(id).get()?.state == WorkInfo.State.CANCELLED
+    } catch (e: Exception) {
+        Log.w(TAG, "cancelledByUser: could not read the work's state, ${e.javaClass.simpleName}")
+        false
     }
 
     /** Asked for by WorkManager when it runs this work in the foreground itself (Android 11). */
@@ -119,10 +137,10 @@ internal class DriveCopyNotifier(private val context: Context, workId: UUID) {
 internal object DriveCopyRequests {
     private const val FILE = "drive-copy-request.json"
 
-    private fun file(context: Context) = File(context.applicationContext.noBackupFilesDir, FILE)
+    private fun file(dir: File) = File(dir, FILE)
 
-    fun write(context: Context, request: DriveCopyRequest) {
-        val target = file(context)
+    fun write(dir: File, request: DriveCopyRequest) {
+        val target = file(dir)
         val temp = File(target.parentFile, "$FILE.tmp")
         temp.writeText(request.toJson())
         if (!temp.renameTo(target)) {
@@ -131,9 +149,17 @@ internal object DriveCopyRequests {
         }
     }
 
-    fun read(context: Context): DriveCopyRequest? = file(context).takeIf { it.isFile }?.let { DriveCopyRequest.fromJson(runCatching { it.readText() }.getOrNull()) }
+    fun read(dir: File): DriveCopyRequest? = file(dir).takeIf { it.isFile }?.let { DriveCopyRequest.fromJson(runCatching { it.readText() }.getOrNull()) }
 
-    fun clear(context: Context) {
-        file(context).delete()
+    fun clear(dir: File) {
+        file(dir).delete()
+    }
+
+    /**
+     * The copy ended or was stopped: the request goes, except for a copy the system stopped ([cancelled] and not [byUser]),
+     * which runs again from it. PRIVACY.md says the file is kept only until the copy is done.
+     */
+    fun finish(dir: File, cancelled: Boolean, byUser: Boolean) {
+        if (!cancelled || byUser) clear(dir)
     }
 }

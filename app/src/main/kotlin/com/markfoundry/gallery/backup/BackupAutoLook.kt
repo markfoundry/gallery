@@ -2,10 +2,12 @@ package com.markfoundry.gallery.backup
 
 import android.content.Context
 import android.database.sqlite.SQLiteException
+import android.net.Uri
 import android.util.Log
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.markfoundry.gallery.data.Access
+import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.drive.DriveSource
@@ -13,6 +15,7 @@ import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupPlanner
 import com.markfoundry.gallery.domain.BackupSource
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +37,9 @@ internal interface AutoEnv {
     fun ledger(): BackupLedger
     fun running(): Boolean
     fun freeBytes(tree: String): Long?
+
+    /** The drive's root says it takes new files now (a write-protected card is not asked to take any). */
+    fun takesNewFiles(tree: String): Boolean
     fun startAuto()
 }
 
@@ -67,7 +73,9 @@ internal class BackupAutoLook(private val env: AutoEnv, private val libraryWaitM
             val pending = if (sources == null) 0 else BackupPlanner.plan(sources, ledger.records(id), ledger.skipped(id)).pending.size
             val last = ledger.lastFinish(id)
             val free = if (last != null) env.freeBytes(tree) else null
-            if (BackupAutoRule.shouldStart(reachable, canWrite, pending, env.running(), held = sources == null, last = last, freeNow = free, nowMs = nowMs)) {
+            // Asked only when it decides: after a run that ended write-protected.
+            val takes = last?.result?.end == BackupEnd.ReadOnly && pending > 0 && env.takesNewFiles(tree)
+            if (BackupAutoRule.shouldStart(reachable, canWrite, pending, env.running(), held = sources == null, last = last, freeNow = free, nowMs = nowMs, takesNewFiles = takes)) {
                 Log.i(TAG, "look: the drive is here and $pending files are new, starting a backup")
                 env.startAuto()
                 return true
@@ -88,6 +96,17 @@ internal class BackupAutoLook(private val env: AutoEnv, private val libraryWaitM
     }
 }
 
+/**
+ * The library list the open-time look reads: the confirmed one (a sync with MediaStore has finished), never the saved copy
+ * the screen shows first, which can still hold a photo that was deleted or lack one that was added. Only [of] makes one,
+ * from the library screen's own model, so nothing else can be handed to the look.
+ */
+class BackupLibrary private constructor(internal val items: Flow<List<MediaItem>?>) {
+    companion object {
+        fun of(vm: LibraryViewModel): BackupLibrary = BackupLibrary(vm.confirmedItems)
+    }
+}
+
 /** What the app looks at when it comes to the front, if "Back up when I open the app" is on. */
 object BackupAuto {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -95,12 +114,12 @@ object BackupAuto {
 
     /**
      * Off the main thread, everything, even reading the choices: this runs each time the app comes to the front.
-     * [library] is the screen's own list (null until it is read): the look does not read the library again.
+     * [library] is the screen's own confirmed list (null until it is read): the look does not read the library again.
      */
-    fun onAppOpened(context: Context, library: Flow<List<MediaItem>?>, nowMs: Long = System.currentTimeMillis()) {
+    fun onAppOpened(context: Context, library: BackupLibrary, nowMs: Long = System.currentTimeMillis()) {
         val app = context.applicationContext
         val taking = synchronized(this) { look ?: BackupAutoLook(DeviceAutoEnv(app)).also { look = it } }
-        scope.launch { taking.look(nowMs, library) }
+        scope.launch { taking.look(nowMs, library.items) }
     }
 }
 
@@ -115,8 +134,18 @@ private class DeviceAutoEnv(private val app: Context) : AutoEnv {
 
     override fun ledger(): BackupLedger = BackupStores.ledger(app)
     override fun running(): Boolean =
-        WorkManager.getInstance(app).getWorkInfosForUniqueWork(BackupScheduler.UNIQUE).get().any { it.state == WorkInfo.State.RUNNING }
+        WorkManager.getInstance(app).getWorkInfosByTag(BackupScheduler.TAG).get().any { it.state == WorkInfo.State.RUNNING }
 
     override fun freeBytes(tree: String): Long? = SafBackupTarget.freeBytesOf(app, tree)
+
+    override fun takesNewFiles(tree: String): Boolean = try {
+        SafBackupTarget(app, Uri.parse(tree)).preflight()
+        true
+    } catch (e: IOException) {
+        false
+    } catch (e: RuntimeException) {
+        false
+    }
+
     override fun startAuto() = BackupScheduler.start(app, auto = true)
 }

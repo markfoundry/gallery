@@ -30,6 +30,9 @@ class SafBackupTargetTest {
         return file
     }
 
+    /** An entry known by its name only (a file the engine has not listed): the target finds it by looking. */
+    private fun named(name: String) = TargetEntry(name, 0, 0, false)
+
     private fun engine(t: BackupTarget) = BackupEngine(t, ledger, phone, BackupArrangement.BY_DATE, utc) { 1_800_000_000_000L }
 
     // ---- where the copies go
@@ -261,9 +264,9 @@ class SafBackupTargetTest {
     fun aCopyAlreadyThereCanBeReadAndANameThatIsNotThereCannot() {
         val t = target()
         engine(t).run(listOf(phone.add(1)))
-        assertArrayEquals(phone.content(1), t.open(listOf("2026", "12"), "IMG_1.jpg")!!.use { it.readBytes() })
-        assertNull(t.open(listOf("2026", "12"), "IMG_9.jpg"))
-        assertNull(t.open(listOf("2027"), "IMG_1.jpg"))
+        assertArrayEquals(phone.content(1), t.open(listOf("2026", "12"), named("IMG_1.jpg"))!!.use { it.readBytes() })
+        assertNull(t.open(listOf("2026", "12"), named("IMG_9.jpg")))
+        assertNull(t.open(listOf("2027"), named("IMG_1.jpg")))
     }
 
     @Test
@@ -275,6 +278,48 @@ class SafBackupTargetTest {
         assertEquals(1, r.alreadyThere)
         assertEquals(0, r.copied)
         assertEquals(2, provider.files().size)
+    }
+
+    @Test
+    fun aLostLedgerListsEachFolderOnceNotOncePerFile() {
+        // Reinstall, a new phone or a ledger that was damaged: every file is a check job, and each is read from the drive.
+        // A listing per file would be n * n rows over binder for n files in one folder.
+        val files = (1L..40L).map { phone.add(it) }
+        engine(target()).run(files)
+        ledger.clear(target().id)
+        val before = provider.childrenCalls
+        val r = engine(target()).run(files)
+        assertEquals(40, r.alreadyThere)
+        assertEquals(0, r.copied)
+        val listings = provider.childrenCalls - before
+        assertTrue("$listings listings for 40 files", listings <= 6)
+    }
+
+    @Test
+    fun aMixedRunOfNewAndAlreadyThereFilesStillListsEachFolderOnce() {
+        val old = (1L..10L).map { phone.add(it) }
+        engine(target()).run(old)
+        ledger.clear(target().id)
+        val fresh = (11L..20L).map { phone.add(it) }
+        val before = provider.childrenCalls
+        val r = engine(target()).run(old + fresh)
+        assertEquals(10, r.alreadyThere)
+        assertEquals(10, r.copied)
+        val listings = provider.childrenCalls - before
+        assertTrue("$listings listings", listings <= 8)
+    }
+
+    @Test
+    fun anEntryThatWasListedIsOpenedByItsDocumentIdEvenWhenItsNameHasMovedOn() {
+        val t = target()
+        engine(t).run(listOf(phone.add(1)))
+        val entry = t.list(listOf("2026", "12")).single()
+        val before = provider.childrenCalls
+        assertArrayEquals(phone.content(1), t.open(listOf("2026", "12"), entry)!!.use { it.readBytes() })
+        assertEquals("no listing to open a listed entry", before, provider.childrenCalls)
+        // An entry the drive no longer has (taken out meanwhile) is simply not there.
+        provider.nodes.values.removeAll { it.name == "IMG_1.jpg" }
+        assertNull(t.open(listOf("2026", "12"), entry))
     }
 
     @Test
@@ -347,13 +392,29 @@ class SafBackupTargetTest {
     }
 
     @Test
-    fun theWordsOfTheWholeFailureChainTellWhatWentWrong() {
+    fun theWordsOfAFailureTellWhatWentWrong() {
+        // Over binder only the message of an exception travels, and the external storage provider puts the errno in it.
         provider.createThrows = IllegalStateException("Failed to touch /storage/1234-ABCD/x: java.io.IOException: Read-only file system")
         assertThrows(TargetReadOnly::class.java) { target().startFile(listOf("a"), "x.photos-part") }
-        provider.createThrows = IllegalStateException("crash", IOException("write failed: ENOSPC (No space left on device)"))
+        provider.createThrows = IllegalStateException("Failed to touch /storage/1234-ABCD/x: java.io.IOException: No space left on device")
         assertThrows(TargetFull::class.java) { target().startFile(listOf("a"), "x.photos-part") }
-        provider.createThrows = IllegalStateException("outer", IllegalArgumentException("inner: EROFS"))
-        assertThrows(TargetReadOnly::class.java) { target().startFile(listOf("a"), "x.photos-part") }
+        provider.createThrows = IllegalStateException("Failed to touch /storage/1234-ABCD/x: java.io.IOException: File too large")
+        assertThrows(TargetFileTooBig::class.java) { target().startFile(listOf("a"), "x.photos-part") }
+    }
+
+    @Test
+    fun aSecondCopyThatIsAskedToStopLeavesNothingBehindAndTheRunEndsStopped() {
+        // A provider that cannot rename gets the finished file copied under its name; a stop in the middle of that copy ends
+        // it at the next chunk, and neither the second copy nor the temporary one is left.
+        provider.renameSupported = false
+        val big = phone.add(1, size = 700_000)
+        val stopWhileCopying = BackupControl(stop = { BackupLayout.fileName("IMG_1.jpg") in provider.created })
+        val r = engine(target()).run(listOf(big), stopWhileCopying)
+        assertEquals(BackupEnd.Stopped, r.end)
+        assertEquals(0, r.copied)
+        assertEquals(0, r.failed)
+        assertTrue("nothing is recorded", ledger.records(target().id).isEmpty())
+        assertEquals("no photo, no partial file", listOf("Photos backup/.nomedia"), provider.files())
     }
 
     @Test

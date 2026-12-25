@@ -13,7 +13,7 @@ object DriveCopyNotices {
     const val CHANNEL_NAME = "Copy to phone"
     const val CHANNEL_DESCRIPTION = "Progress of a copy from a drive that you started. Shown only while it runs."
 
-    /** Own id: People's scan 4107, Smart search 4108, the HEIC run 4108 and 4109, Back up photos 4120, model downloads 4121 (NotificationIdsTest). */
+    /** Own id: People's scan 4107, Smart search 4108, the HEIC run 4123 and 4109, Back up photos 4120, model downloads 4121 (NotificationIdsTest). */
     const val NOTIFICATION_ID = 4122
     const val TITLE = "Copying to this phone"
     const val STOP = "Stop"

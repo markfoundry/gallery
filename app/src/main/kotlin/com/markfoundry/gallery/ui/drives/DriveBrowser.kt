@@ -85,11 +85,11 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.markfoundry.gallery.data.LibraryViewModel
+import com.markfoundry.gallery.data.drive.BackupCopies
 import com.markfoundry.gallery.data.drive.DriveEntry
 import com.markfoundry.gallery.data.drive.DriveListing
 import com.markfoundry.gallery.data.drive.DriveProblem
 import com.markfoundry.gallery.data.drive.DriveSource
-import com.markfoundry.gallery.data.drive.TreeIds
 import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.EmptyState
@@ -135,6 +135,7 @@ internal fun DriveBrowser(
     driveName: String,
     loader: ImageLoader,
     listings: MutableMap<String, DriveListing>,
+    copies: BackupCopies,
     viewerOpen: Boolean,
     onGo: (DriveLocation?) -> Unit,
     onView: (Int) -> Unit,
@@ -269,6 +270,7 @@ internal fun DriveBrowser(
                         photos = media.count { !it.isVideo },
                         videos = media.count { it.isVideo },
                         tree = location.tree,
+                        copies = copies,
                         loader = loader,
                         selected = selected,
                         selecting = selecting,
@@ -295,6 +297,7 @@ private fun FolderGrid(
     photos: Int,
     videos: Int,
     tree: String,
+    copies: BackupCopies,
     loader: ImageLoader,
     selected: Set<String>,
     selecting: Boolean,
@@ -340,7 +343,7 @@ private fun FolderGrid(
         }
         itemsIndexed(media, key = { _, e -> "m:${e.docId}" }, contentType = { _, _ -> "tile" }) { i, e ->
             val context = LocalContext.current
-            val blurred = privateFolders.any && privateFolders.isBlurred(TreeIds.folderKeyOf(tree, e.docId))
+            val blurred = privateFolders.any && privateFolders.isBlurred(copies.folderKeyOf(tree, e.docId, privateFolders))
             val request = remember(e.docId, bucket, blurred) { thumbRequest(context, tree, e, bucket, blurred) }
             DriveTile(
                 entry = e,

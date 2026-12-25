@@ -3,6 +3,8 @@ package com.markfoundry.gallery.ui.drives
 import com.markfoundry.gallery.ui.thumbs.ThumbBlur
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -51,12 +53,44 @@ class DriveThumbTest {
     }
 
     @Test
-    fun theProvidersLetterboxedThumbnailIsOnlyForSmallTiles() {
-        // The picture a provider makes is often 160 x 120 with bars: fine in a small tile, soft and barred in a big one.
-        assertTrue(DriveThumbs.usesProvidedPicture(160))
-        assertTrue(DriveThumbs.usesProvidedPicture(96))
-        assertFalse(DriveThumbs.usesProvidedPicture(192))
-        assertFalse(DriveThumbs.usesProvidedPicture(384))
+    fun theProvidersPictureIsUsedWhenItIsAtLeastThreeQuartersOfTheTile() {
+        // The picture a provider makes is often 160 x 120 with bars: fine up to a tile of about 213 px, soft and barred above it.
+        assertTrue(DriveThumbs.providedIsEnough(160, 160))
+        assertTrue(DriveThumbs.providedIsEnough(160, 96))
+        assertTrue(DriveThumbs.providedIsEnough(160, 213))
+        assertFalse(DriveThumbs.providedIsEnough(160, 214))
+        assertFalse(DriveThumbs.providedIsEnough(160, 320))
+        assertTrue("a provider that makes a big picture is used for a big tile", DriveThumbs.providedIsEnough(512, 384))
+        assertFalse(DriveThumbs.providedIsEnough(0, 160))
+    }
+
+    @Test
+    fun aSharpRequestGetsThePictureAsItIsAndNeverCallsTheBlur() {
+        var blurs = 0
+        assertEquals("sharp", DriveThumbs.finished(false, "sharp") { blurs++; "blur" })
+        assertNull(DriveThumbs.finished(false, null as String?) { blurs++; "blur" })
+        assertEquals(0, blurs)
+    }
+
+    @Test
+    fun aBlurredRequestGetsOnlyWhatTheBlurMakes() {
+        assertEquals("blur(sharp)", DriveThumbs.finished(true, "sharp") { "blur($it)" })
+    }
+
+    @Test
+    fun aBlurredRequestWhoseBlurFailsGetsNothingNotTheSharpPicture() {
+        assertNull(DriveThumbs.finished(true, "sharp") { null })
+        assertNull("no picture, no blur", DriveThumbs.finished(true, null as String?) { "blur" })
+        // A blur that throws leaves before anything is returned: the fetcher turns it into no image.
+        assertThrows(IllegalStateException::class.java) { DriveThumbs.finished(true, "sharp") { error("out of memory") } }
+    }
+
+    @Test
+    fun aBlurredTileTakesTheProvidersSmallPictureAtAnySize() {
+        // The tile is made at the blur's few pixels, not at its size on screen, so the small picture is enough for a 320 px tile.
+        val px = DriveThumbs.decodePx(320, blurred = true)
+        assertTrue(DriveThumbs.providedIsEnough(160, px))
+        assertFalse("the same picture is not enough for a sharp 320 px tile", DriveThumbs.providedIsEnough(160, DriveThumbs.decodePx(320, blurred = false)))
     }
 
     @Test

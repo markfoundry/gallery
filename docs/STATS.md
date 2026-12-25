@@ -79,9 +79,18 @@ EXIF make, model and lens need a file read per photo, so they are read in a back
 - It runs while the Stats screen is open (stops when it closes; what was read is kept). When something is left to read,
   `CameraDetailsScheduler.ensure` first queues one `WorkManager` pass that runs only while charging and the battery is
   not low (`camera-details`, unique, KEEP), then the screen's own pass starts: leaving mid-pass cannot lose the worker.
-  A worker that finds the screen's pass running comes back later (retry). The screen's pass starts again only when the
-  photos it reads change (`CameraDetailsPass.workKey`), not for a heart or a rename. A storage error (a full disk) in the
-  pass is logged and leaves the numbers on screen as they were.
+  A worker that finds the screen's pass running comes back later (retry). The screen's pass waits for a pass that still
+  holds the lock (`PassLock.whenFree`: the worker, or its own just-cancelled one) instead of giving up, so a library
+  change while Stats is open, or a phone unplugged under the worker, never leaves the rest unread. The screen's pass starts
+  again only when the photos it reads change (`CameraDetailsPass.workKey`, made off the main thread by `cameraPassWork`),
+  not for a heart or a rename; it stops when the screen is left for another app (ON_STOP) and goes on when it is back.
+  A storage error (a full disk) in the pass is logged and leaves the numbers on screen as they were.
+- Rows of photos the pass no longer sees are dropped only with full access and while every volume that held photos is
+  mounted (`CameraPrune`; the volumes seen so far are kept in a small `volume` table of `stats-index.db`, schema 2, added
+  without dropping the rows). A memory card that is out, or access narrowed to a few photos, drops nothing. The charging
+  worker checks access first and reads the mounted volumes before and after the library.
+- The day for the streak and the calendar is read again each time the screen comes back; camera names are cleaned once per
+  raw name (a Stats tick runs over every photo read).
 - The screen says "Reading camera details 4,200 of 15,306" with a bar (a count, not a spinner). When the pass is not
   running and not finished it says "4,200 of 15,306 read. The rest is read while the phone charges."
 - A photo that cannot be opened right now is skipped for this pass and tried at the next; a photo with no readable

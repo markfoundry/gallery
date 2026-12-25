@@ -10,11 +10,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.BlurredCopies
+import com.markfoundry.gallery.domain.CopyNote
 import com.markfoundry.gallery.ml.cutout.BitmapPixelSource
 import com.markfoundry.gallery.ml.cutout.CutoutFailure
 import com.markfoundry.gallery.ml.cutout.CutoutRender
 import com.markfoundry.gallery.ml.cutout.CutoutResult
 import com.markfoundry.gallery.ml.cutout.CutoutRunner
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -62,6 +65,8 @@ internal class CutoutSession(
     private val libraryChanged: () -> Unit,
     /** Share, Save or Copy ended: true when it did what was asked (for the haptic). */
     private val finished: (Boolean) -> Unit,
+    /** The saved copy landed in a folder that is not blurred although the photo's is (blurfix2). */
+    private val sayCopyNote: (CopyNote) -> Unit = { say(it.message) },
 ) {
     var phase: CutoutPhase by mutableStateOf(CutoutPhase.Loading)
         private set
@@ -174,13 +179,14 @@ internal class CutoutSession(
 
     fun saveCopy() = make(CutoutJob.SAVE, CutoutText.COULD_NOT_SAVE) { file ->
         val saved = withContext(Dispatchers.IO) { CutoutExport.saveToLibrary(context, item, file) }
-        if (saved) {
-            say(CutoutText.SAVED)
+        if (saved != null) {
+            val note = BlurredCopies.note(item, saved.path, PrivateBlur.current)
+            if (note != null) sayCopyNote(note) else say(CutoutText.SAVED)
             libraryChanged()
         } else {
             say(CutoutText.COULD_NOT_SAVE)
         }
-        saved
+        saved != null
     }
 
     fun copy() = make(CutoutJob.COPY, CutoutText.COULD_NOT_COPY) { file ->

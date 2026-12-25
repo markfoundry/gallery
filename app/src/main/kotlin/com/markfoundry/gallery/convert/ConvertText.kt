@@ -94,26 +94,47 @@ object ConvertText {
                 "Only ${d.reached} of ${d.samples} sample photos made a HEIC that looks the same as its JPG ($tried), so your JPGs stay as they are."
             }
         }
-        GateVerdict.NO_HEIC -> "This phone's encoder made no HEIC from ${if (d.samples == 1) "the sample photo" else "the ${d.samples} sample photos"}, so your JPGs stay as they are."
+        GateVerdict.NO_HEIC -> noHeic(d, locale)
         GateVerdict.NO_SAMPLES -> "No photo could be tried as a sample, so your JPGs stay as they are."
+    }
+
+    private val encoderReasons = setOf(SkipReason.FAILED_CHECK, SkipReason.NOT_SAVED)
+
+    /** No sample made a HEIC: the encoder's fault only when that is what stopped them; else the reason the photos could not be tried. */
+    private fun noHeic(d: Decision, locale: Locale): String {
+        val which = if (d.samples == 1) "the sample photo" else "the ${d.samples} sample photos"
+        val reasons = d.stayReasons
+        if (reasons.isEmpty() || reasons.keys.any { it in encoderReasons }) return "This phone's encoder made no HEIC from $which, so your JPGs stay as they are."
+        return "$which could not be tried (${reasons(reasons, locale)}), so your JPGs stay as they are.".replaceFirstChar { it.uppercase() }
     }
 
     /**
      * The line under the title and whether Convert is on. Every way Convert can be off has its own words: nothing left
      * under the choices made, still working it out, the gate said no, or the phone has too little room for the HEICs
      * while the JPGs wait in Trash.
-     * [freeBytes] below 0 is unknown and blocks nothing.
+     * [freeBytes] below 0 is unknown and blocks nothing. [likeSampleBytes] is the part of [eligibleBytes] in photos as big
+     * as the samples: the saving is claimed for those only. [failed]: the estimate could not be made (a retry is offered).
      */
-    fun gateLine(d: Decision?, estimating: Boolean, eligibleCount: Int, eligibleBytes: Long, freeBytes: Long, locale: Locale = Locale.getDefault()): GateLine = when {
+    fun gateLine(
+        d: Decision?,
+        estimating: Boolean,
+        eligibleCount: Int,
+        eligibleBytes: Long,
+        freeBytes: Long,
+        locale: Locale = Locale.getDefault(),
+        likeSampleBytes: Long = eligibleBytes,
+        failed: Boolean = false,
+    ): GateLine = when {
         eligibleCount == 0 -> GateLine("No photo can be converted with the choices below. Turn one on to include more.", false)
+        failed && !estimating && d == null -> GateLine("The saving could not be worked out: a photo could not be read or the encoder stopped. Try again.", false)
         estimating || d == null -> GateLine("Working out the saving on a few photos. Convert turns on when that is done.", false)
-        !d.canRun -> GateLine(gate(d, eligibleBytes, locale), false)
+        !d.canRun -> GateLine(gate(d, likeSampleBytes, locale), false)
         freeBytes in 0 until d.neededFor(eligibleBytes) -> GateLine(
             "Not enough free space: a run needs about ${CleanupFormat.size(d.neededFor(eligibleBytes), locale)} free while the JPGs wait in Trash, " +
                 "and this phone has ${CleanupFormat.size(freeBytes, locale)}.",
             false,
         )
-        else -> GateLine(gate(d, eligibleBytes, locale), true)
+        else -> GateLine(gate(d, likeSampleBytes, locale), true)
     }
 
     /** High fails the gate and Smaller would pass: say so and offer it (never switched silently). */
@@ -124,9 +145,20 @@ object ConvertText {
         "Smaller would work: ${smaller.passed} of ${smaller.samples} sample photos made a good HEIC at that setting, " +
             "about ${CleanupFormat.size(smaller.savingFor(eligibleBytes), locale)} smaller (estimate)."
 
-    /** "2,683 will be converted; 2,417 stay JPG": under the Convert button, adding up to the library's JPGs. */
-    fun willConvert(convert: Int, stay: Int, locale: Locale = Locale.getDefault()): String =
-        "${CleanupFormat.count(convert, locale)} will be converted; ${CleanupFormat.count(stay, locale)} ${if (stay == 1) "stays" else "stay"} JPG"
+    /**
+     * "2,683 will be tried, about 1,800 expected to convert; 2,417 stay JPG": under the Convert button. Every photo is
+     * checked again when its turn comes and stays a JPG when its HEIC is not good enough, so only the estimate's share
+     * ([expected], when it is known) is claimed.
+     */
+    fun willConvert(tried: Int, stay: Int, expected: Int? = null, locale: Locale = Locale.getDefault()): String {
+        val head = "${CleanupFormat.count(tried, locale)} will be tried"
+        val share = when {
+            expected == null -> ""
+            expected >= tried -> ", nearly all expected to convert"
+            else -> ", about ${CleanupFormat.count(expected, locale)} expected to convert"
+        }
+        return "$head$share; ${CleanupFormat.count(stay, locale)} ${if (stay == 1) "stays" else "stay"} JPG"
+    }
 
     /**
      * The heading of the reasons: the number of different photos that stay. When the reasons' counts add up to more
@@ -142,7 +174,7 @@ object ConvertText {
         val chosen = d.chosen ?: return listOf(DetailRow("No sample photo was tried", emptyList()))
         val floor = String.format(locale, "%.2f", d.preset.floor)
         val head = DetailRow(
-            "Quality ${d.quality} chosen: ${d.passed} of ${d.samples} samples pass",
+            if (d.canRun) "Quality ${d.quality} chosen: ${d.passed} of ${d.samples} samples pass" else "Best was quality ${d.quality}: ${d.passed} of ${d.samples} samples pass (${minOf(SpaceEstimate.MIN_PASSED, d.samples)} needed)",
             listOf(
                 "Tried ${d.rounds.joinToString(", ") { it.quality.toString() }}.",
                 "A sample passes when its HEIC looks the same (SSIM at least $floor) and is at least 10% smaller than its JPG.",

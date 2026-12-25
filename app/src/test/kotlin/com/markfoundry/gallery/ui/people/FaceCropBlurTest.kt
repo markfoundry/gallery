@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.people
 
 import com.markfoundry.gallery.domain.PrivateFolders
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,8 +56,20 @@ class FaceCropBlurTest {
     }
 
     @Test
-    fun anUnknownFolderIsNeverBlurred() {
-        assertFalse(FaceCrops.blurredFor(blurredDiary, folderOf = null))
+    fun anUnknownFolderIsBlurredWhileAnyFolderIsMarkedBecauseTheLookupFailingMustNotShowIt() {
+        assertTrue(FaceCrops.blurredFor(blurredDiary, folderOf = null))
+        assertTrue("a lookup that found nothing", FaceCrops.blurredFor(blurredDiary, folderOf = ""))
+        assertFalse("nothing is marked, so nothing is hidden", FaceCrops.blurredFor(PrivateFolders(), folderOf = null))
         assertFalse(FaceCrops.blurredFor(PrivateFolders(), folderOf = diary))
+        assertFalse("shown for the session", FaceCrops.blurredFor(blurredDiary.reveal(true), folderOf = null))
+    }
+
+    @Test
+    fun aPictureMadeForOtherKeysNeverDrawsForTheCurrentOnes() {
+        val old = "sharp" to "faceA/folders-before"
+        // The keys changed (a folder was marked): for that first frame the picture made before must not draw.
+        assertEquals("blurred-from-cache", currentOrCached(old.second to old.first, "faceA/folders-now", cached = "blurred-from-cache"))
+        assertEquals(null, currentOrCached(old.second to old.first, "faceA/folders-now", cached = null))
+        assertEquals("sharp", currentOrCached(old.second to old.first, "faceA/folders-before", cached = null))
     }
 }

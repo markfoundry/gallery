@@ -13,6 +13,16 @@ class BackupRunning {
         synchronized(lock) { inside++ }
     }
 
+    /**
+     * Enters only when no run is inside: the one check that cannot race with a second piece of work starting (a press of
+     * "Back up now" and an automatic start are two). False means one is going, and the caller ends at once.
+     */
+    fun tryEnter(): Boolean = synchronized(lock) {
+        if (inside > 0) return false
+        inside++
+        true
+    }
+
     fun exit() {
         synchronized(lock) {
             inside--

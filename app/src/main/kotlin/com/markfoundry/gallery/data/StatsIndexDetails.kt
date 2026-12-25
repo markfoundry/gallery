@@ -33,6 +33,11 @@ interface CameraDetailStore {
     /** Drops every row whose id is not in [keep]; returns how many. */
     fun prune(keep: Set<Long>): Int
 
+    /** The external volumes the rows may belong to ([CameraPrune]). Empty when none was saved yet. */
+    fun volumes(): Set<String> = emptySet()
+
+    fun saveVolumes(volumes: Set<String>) {}
+
     fun count(): Int
 
     /** Deletes everything, including the file. Never throws. */
@@ -207,14 +212,19 @@ class SqliteCameraStore(context: Context) : CameraDetailStore {
 
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE camera (id INTEGER PRIMARY KEY, modified INTEGER NOT NULL, size INTEGER NOT NULL, make TEXT, model TEXT, lens TEXT)")
+            db.execSQL(CREATE_VOLUMES)
         }
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
+        // 1 to 2 adds the volumes table and keeps every row: the cache costs a file read per photo, never throw it away.
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 1) recreate(db) else db.execSQL(CREATE_VOLUMES)
+        }
 
         override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = recreate(db)
 
         private fun recreate(db: SQLiteDatabase) {
             db.execSQL("DROP TABLE IF EXISTS camera")
+            db.execSQL("DROP TABLE IF EXISTS volume")
             onCreate(db)
         }
     }
@@ -270,6 +280,24 @@ class SqliteCameraStore(context: Context) : CameraDetailStore {
     }
 
     @Synchronized
+    override fun volumes(): Set<String> {
+        val out = HashSet<String>()
+        db().rawQuery("SELECT name FROM volume", null).use { while (it.moveToNext()) out += it.getString(0) }
+        return out
+    }
+
+    @Synchronized
+    override fun saveVolumes(volumes: Set<String>) = write { db ->
+        db.execSQL("DELETE FROM volume")
+        val insert = db.compileStatement("INSERT INTO volume (name) VALUES (?)")
+        for (v in volumes) {
+            insert.clearBindings()
+            insert.bindString(1, v)
+            insert.executeInsert()
+        }
+    }
+
+    @Synchronized
     override fun count(): Int = db().rawQuery("SELECT COUNT(*) FROM camera", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
     @Synchronized
@@ -294,7 +322,8 @@ class SqliteCameraStore(context: Context) : CameraDetailStore {
 
     companion object {
         const val FILE_NAME = "stats-index.db"
-        private const val SCHEMA = 1
+        private const val SCHEMA = 2
+        private const val CREATE_VOLUMES = "CREATE TABLE IF NOT EXISTS volume (name TEXT PRIMARY KEY)"
         private const val PAGE = 4_000
     }
 }

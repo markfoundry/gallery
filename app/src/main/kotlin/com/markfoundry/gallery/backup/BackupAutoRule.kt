@@ -7,8 +7,9 @@ import com.markfoundry.gallery.domain.BackupSpace
  * look is cheap (the drive's root folder answers or not) but not free, so it happens at most every [MIN_GAP_MS].
  *
  * A run that would only end the way the last one did is not started on its own: a drive that was full waits until it has
- * more room, a run the user stopped waits for the user, a run that copied nothing and only failed waits for something
- * new. Without this every opening of the app would start the same run again.
+ * more room, a write-protected one until its root takes new files again, a run the user stopped waits for the user, a run
+ * that copied nothing and only failed waits for something new. Without this every opening of the app would start the same
+ * run again.
  */
 object BackupAutoRule {
     const val MIN_GAP_MS = 15 * 60_000L
@@ -24,7 +25,8 @@ object BackupAutoRule {
      * Whether the look found a reason to start: the drive is there with write access, something is new ([pending] counts
      * only files that can still succeed), nothing runs, no Vault import is [held] open, and [last] (how the previous run
      * ended) is not a reason to wait. [freeNow]: the room on the drive now, null when it does not say. [nowMs] dates the wait
-     * for a drive whose room cannot be compared.
+     * for a drive whose room cannot be compared. [takesNewFiles]: the drive's root says it takes new files now; asked of the
+     * drive only after a run that ended write-protected (a card whose lock was switched off, or that was put back).
      */
     fun shouldStart(
         reachable: Boolean,
@@ -35,11 +37,13 @@ object BackupAutoRule {
         last: BackupFinish? = null,
         freeNow: Long? = null,
         nowMs: Long = 0L,
+        takesNewFiles: Boolean = false,
     ): Boolean {
         if (!reachable || !canWrite || pending <= 0 || running || held) return false
         val r = last?.result ?: return true
         return when (r.end) {
-            BackupEnd.Stopped, BackupEnd.PhoneFull, BackupEnd.ReadOnly -> false
+            BackupEnd.Stopped, BackupEnd.PhoneFull -> false
+            BackupEnd.ReadOnly -> takesNewFiles
             BackupEnd.DriveFull, is BackupEnd.Refused -> roomGrew(last, freeNow, nowMs)
             // The caller checked the grant and the photo permission just now: whatever the last run met is over.
             BackupEnd.NoAccess, BackupEnd.NoLibraryAccess -> true

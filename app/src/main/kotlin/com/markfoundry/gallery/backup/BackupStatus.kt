@@ -78,6 +78,9 @@ object BackupStatus {
                 } catch (e: TargetUnavailable) {
                     // The drive went away while it was looked at: the ledger's own count is what there is.
                     overview(config, items, records, lastRun, skipped, held)
+                } catch (e: TargetFull) {
+                    // DrivePresence tells a full drive on, since a copy is never made on a doubt; reading is not writing.
+                    overview(config, items, records, lastRun, skipped, held)
                 }
             }
         } catch (e: LedgerFull) {
@@ -199,7 +202,7 @@ object BackupMessages {
             )
             BackupEnd.ReadOnly -> BackupMessage(
                 BackupMessage.Tone.ERROR, if (dest.isBlank()) "The drive is write-protected" else "$name is write-protected",
-                "Switch off the lock on the card or drive, or choose another folder or drive.",
+                "Switch off the lock on the card or drive, then back up again. Or choose another folder or drive.",
             )
             BackupEnd.NoLibraryAccess -> BackupMessage(
                 BackupMessage.Tone.ERROR, "Photos cannot read your photos and videos",

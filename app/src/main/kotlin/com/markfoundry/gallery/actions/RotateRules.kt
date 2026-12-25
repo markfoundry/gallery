@@ -1,7 +1,9 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.FormatSniffer
 import com.markfoundry.gallery.domain.FormatSupport
+import com.markfoundry.gallery.edit.DecodeBudget
 import com.markfoundry.gallery.edit.ReplaceRules
 
 /** What the rotate does with a file, by its format (docs/ROTATE.md). The rule: the format and the size class stay. */
@@ -48,6 +50,30 @@ object RotateRules {
         return sample
     }
 
+    /** How the encoder's decode goes ([decodePlan]): [Sample] by a sample size (1 is whole), or [Refuse] with the reason. */
+    sealed interface DecodePlan {
+        data class Sample(val size: Int) : DecodePlan
+
+        data class Refuse(val why: String) : DecodePlan
+    }
+
+    /**
+     * The decode of a [width] x [height] photo for an encoder of [format] on a phone with a decode [budget] (pixels) and
+     * room for [heapPixels] pixels of HeifWriter frames. PNG, WebP and HEIC are never down-sampled: the decoded picture
+     * and the turned one are alive together, so a photo above half the budget is refused (the screen then offers the JPEG
+     * copy). The JPEG copy was asked for by name and is decoded down-sampled to fit ([jpegSampleSize]). A HEIC encode also
+     * needs even sides and a frame that fits the heap.
+     */
+    fun decodePlan(format: ReencodeFormat, width: Int, height: Int, budget: Long, heapPixels: Long = Long.MAX_VALUE): DecodePlan {
+        if (format == ReencodeFormat.JPEG) return DecodePlan.Sample(jpegSampleSize(width, height, budget))
+        if (!DecodeBudget.allows(width, height, budget / 2)) return DecodePlan.Refuse("$width x $height does not fit the decode budget of $budget")
+        if (format == ReencodeFormat.HEIC) {
+            if (width.toLong() * height > minOf(heapPixels, budget)) return DecodePlan.Refuse("$width x $height does not fit a HEIC encode")
+            if (width % 2 != 0 || height % 2 != 0) return DecodePlan.Refuse("$width x $height is odd")
+        }
+        return DecodePlan.Sample(1)
+    }
+
     /**
      * The strategy for a file whose first bytes are [head] and whose library type is [mime]. The header decides (a HEIC
      * named .jpg is a HEIC); the type only when the header says nothing.
@@ -78,14 +104,22 @@ object RotateRules {
     }
 
     /**
-     * The extension and type of a rotated copy of the HEIF file [name] listed as [mime]: a .heif or .hif original gives a
-     * .heif / .hif copy (image/heif), a .heic one a .heic copy; a HEIF named anything else is saved as .heic.
+     * The extension and type of a rotated copy of the HEIF file [name]: a .heif or .hif original gives a .heif / .hif copy
+     * (image/heif), a .heic one a .heic copy (image/heic); a HEIF named anything else is saved as .heic. The type follows
+     * the extension that was chosen, whatever the library listed: a pair that disagrees makes
+     * MediaStore append the type's own extension (`x_rotated.heif.heic`).
      */
-    fun heifCopyKind(name: String, mime: String): Pair<String, String> {
+    fun heifCopyKind(name: String): Pair<String, String> {
         val ext = name.substringAfterLast('.', "").lowercase().takeIf { it in HEIF_EXTENSIONS } ?: "heic"
-        val type = mime.lowercase().takeIf { it == "image/heic" || it == "image/heif" } ?: if (ext == "heic") "image/heic" else "image/heif"
-        return ext to type
+        return ext to if (ext == "heic") "image/heic" else "image/heif"
     }
+
+    /**
+     * The date Photos must keep for [item] after a rotate that ended [result]: a turn in place changes the file's last
+     * change, which dates a photo that has no other date, and it would jump to "today" ([ReplaceRules.keepDate], as the
+     * editor's Replace does). Null for a copy (a new photo with its own date) and for anything that wrote nothing.
+     */
+    fun dateToKeep(result: WriteResult, item: MediaItem): Long? = if (result == WriteResult.DONE) ReplaceRules.keepDate(item) else null
 
     private val HEIF_EXTENSIONS = setOf("heic", "heif", "hif")
 

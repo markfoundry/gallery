@@ -52,7 +52,7 @@ class SafBackupTarget internal constructor(
 
     /** An IOException as the engine should see it: full, gone, write-protected, too big for the drive, or just this file. */
     private fun translate(e: IOException): IOException {
-        if (e is TargetUnavailable || e is TargetFull || e is TargetReadOnly || e is TargetFileTooBig) return e
+        if (e is TargetUnavailable || e is TargetFull || e is TargetReadOnly || e is TargetFileTooBig || e is CommitInterrupted) return e
         return classify(e) ?: if (!ops.reachable()) TargetUnavailable("the drive went away", e) else e
     }
 
@@ -169,12 +169,13 @@ class SafBackupTarget internal constructor(
 
     override fun list(dir: List<String>): List<TargetEntry> {
         val id = resolveDir(BASE + dir, create = false) ?: return emptyList()
-        return children(id).map { TargetEntry(it.name, it.size, it.modified, it.isDir) }
+        return children(id).map { TargetEntry(it.name, it.size, it.modified, it.isDir, it.docId) }
     }
 
-    override fun open(dir: List<String>, name: String): InputStream? {
+    override fun open(dir: List<String>, entry: TargetEntry): InputStream? {
+        entry.ref?.let { docId -> return guarded("open copy") { ops.openRead(docId) } }
         val id = resolveDir(BASE + dir, create = false) ?: return null
-        val child = children(id).firstOrNull { it.name == name && !it.isDir } ?: return null
+        val child = children(id).firstOrNull { it.name == entry.name && !it.isDir } ?: return null
         return guarded("open copy") { ops.openRead(child.docId) }
     }
 
@@ -218,6 +219,11 @@ class SafBackupTarget internal constructor(
 
     private inner class SafFile(private var docId: String, private val parent: String, private val writer: DocWriter) : TargetFile {
         private var closed = false
+        private var stopWhen: () -> Boolean = { false }
+
+        override fun interruptWhen(stop: () -> Boolean) {
+            stopWhen = stop
+        }
 
         override val output = object : java.io.OutputStream() {
             override fun write(b: Int) = io { writer.stream.write(b) }
@@ -298,6 +304,7 @@ class SafBackupTarget internal constructor(
                     val buffer = copyBuffer
                     try {
                         while (true) {
+                            if (stopWhen()) throw CommitInterrupted()
                             val n = i.read(buffer)
                             if (n < 0) break
                             out.stream.write(buffer, 0, n)
@@ -316,6 +323,7 @@ class SafBackupTarget internal constructor(
                 (guarded("read the second copy") { ops.openRead(made) } ?: throw IOException("could not read the second copy")).use { i ->
                     val buffer = copyBuffer
                     while (true) {
+                        if (stopWhen()) throw CommitInterrupted()
                         val n = i.read(buffer)
                         if (n < 0) break
                         check.update(buffer, 0, n)

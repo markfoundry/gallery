@@ -5,6 +5,9 @@ import com.markfoundry.gallery.testItem
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -48,6 +51,15 @@ class RotateEngineHeifTest {
         /** Every [writePatches] after the first one fails at once (the engine's own restore cannot write either). */
         var failRestoreCalls = false
         var throwInWritePatches = false
+
+        /** Called once, after the first write has landed (a test cancels the caller or runs the phone out of memory here). */
+        var onLanded: (() -> Unit)? = null
+        var oomOnNextOpen = false
+
+        /** The phone's decode budget in pixels. */
+        var budget = 48_000_000L
+
+        override fun decodeBudget(): Long = budget
         var throwIn: String? = null
 
         /** The decoder shows [KnownPixels] turned by the raw irot byte of the primary, per the standard's words, not per HeifRotate. */
@@ -62,6 +74,10 @@ class RotateEngineHeifTest {
 
         override fun open(item: MediaItem): OpenSource {
             if (throwIn == "open") throw java.io.IOException("open failed")
+            if (oomOnNextOpen) {
+                oomOnNextOpen = false
+                throw OutOfMemoryError("test")
+            }
             return FileSource(original)
         }
 
@@ -70,9 +86,24 @@ class RotateEngineHeifTest {
             return File(dir, "temp-${System.nanoTime()}.${original.extension}").also { original.copyTo(it) }
         }
 
-        override fun platformOrientation(file: File): Int? = null
+        /** What the phone's Exif reader says of a patched file, when a test wants it to disagree with the bytes. */
+        var platformSays: Int? = null
 
-        override suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult = WriteResult.FAILED
+        /** Like ExifInterface on a HEIC: the Orientation of the Exif item, 1 (normal) when there is none or it cannot be read. */
+        override fun platformOrientation(file: File): Int? {
+            platformSays?.let { return it }
+            val bytes = file.readBytes()
+            val src = ArraySource(bytes)
+            val h = try {
+                HeifLayout.read(src)
+            } catch (_: HeifUnsupported) {
+                return null
+            }
+            val item = h.items.values.firstOrNull { it.type == "Exif" } ?: return 1
+            val r = h.dataRanges(item.id)?.singleOrNull() ?: return 1
+            val tiff = r.start + 4 + Isobmff.u32(src.read(r.start, 4), 0)
+            return (JpegOrientation.readTiff(src, tiff, r.end) as? JpegOrientation.TiffOrientation.Read)?.found?.value ?: 1
+        }
 
         override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult {
             patchCalls++
@@ -95,6 +126,12 @@ class RotateEngineHeifTest {
                 }
                 PatchWrite.apply(io, patches, snapshotSize)
             }
+            if (result == WriteResult.DONE && onLanded != null) {
+                val hook = onLanded!!
+                onLanded = null
+                hook()
+                currentCoroutineContext().ensureActive()
+            }
             if (result == WriteResult.DONE && damageOnWrite && !damaged) {
                 damaged = true
                 RandomAccessFile(original, "rw").use { raf ->
@@ -104,6 +141,24 @@ class RotateEngineHeifTest {
             }
             return result
         }
+
+        val journal = RotateJournal(File(dir, "journal"))
+
+        /** The note cannot be kept (a full disk): the engine must write nothing. */
+        var journalFails = false
+        var journalEnds = 0
+
+        override fun journalBegin(item: MediaItem, snapshotSize: Long, patches: List<HeifRotate.Patch>) {
+            if (journalFails) throw java.io.IOException("no space left for the note")
+            journal.begin(RotateJournal.Entry("item:${item.id}", snapshotSize, patches))
+        }
+
+        override fun journalEnd(item: MediaItem) {
+            journalEnds++
+            journal.end("item:${item.id}")
+        }
+
+        override fun journalPending(item: MediaItem): RotateJournal.Entry? = journal.pending("item:${item.id}")
 
         override fun addOrientation(file: File, orientation: Int): Boolean = false
 
@@ -201,7 +256,7 @@ class RotateEngineHeifTest {
         val (p, before) = fresh(canRead = false)
         val out = run(p)
         assertEquals(WriteResult.COPIED, out.result)
-        assertEquals("Saved a rotated copy as HEIC", out.message)
+        assertEquals("Saved a rotated copy as HEIC. Location could not be copied: the app is not allowed to read it.", out.message)
         assertTrue(p.original.readBytes().contentEquals(before))
         assertEquals(listOf("IMG_1_rotated.heic" to "image/heic"), p.saved)
         assertEquals(2, angle(p.savedFiles.single()))
@@ -230,10 +285,9 @@ class RotateEngineHeifTest {
         assertEquals(WriteResult.COPIED, out.result)
         assertEquals(listOf("IMG_1_rotated.heif" to "image/heif"), p.saved)
         // The re-encode of a file the reader does not understand does too.
-        val junk = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
-        val q = phone(junk)
+        val q = phone(junkHeic)
         q.encoderSize = nearSource(q)
-        val again = runBlocking { RotateEngine(q).rotateOutcome(heif, 90) }
+        val again = runBlocking { RotateEngine(q).rotateAsHeicCopy(heif, 90) }
         assertEquals(WriteResult.COPIED, again.result)
         assertEquals(listOf("IMG_1_rotated.heif" to "image/heif"), q.saved)
     }
@@ -254,6 +308,35 @@ class RotateEngineHeifTest {
                 assertEquals(expected.width, shown.width)
             }
         }
+    }
+
+    @Test
+    fun aPlatformThatReadsAnotherOrientationThanWasPatchedStopsTheWriteBeforeTheOriginalIsTouched() {
+        // The bytes say Exif 3 after the turn, but the phone's own reader does not agree: nothing is written.
+        val (p, before) = fresh()
+        p.platformSays = 1
+        val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        assertNull(out.offer)
+        assertEquals(0, p.patchCalls)
+        assertTrue(p.original.readBytes().contentEquals(before))
+        // The same for a rebuilt copy: nothing is saved.
+        val b = HeifBuilder().apply {
+            val hvc = hvcC()
+            item(1, "hvc1", ByteArray(500) { (it * 7).toByte() }, listOf(hvc, ispe(60, 40)))
+            exifItem(3, 1)
+        }
+        val (q, _) = fresh(b)
+        q.platformSays = 1
+        assertEquals(WriteResult.FAILED, run(q).result)
+        assertTrue(q.saved.isEmpty())
+    }
+
+    @Test
+    fun theWriteGoesAheadWhenThePhoneReadsTheNewOrientation() {
+        val (p, _) = fresh()
+        assertEquals(WriteResult.DONE, run(p).result)
+        assertEquals(3, p.platformOrientation(p.original))
     }
 
     @Test
@@ -299,6 +382,7 @@ class RotateEngineHeifTest {
         val out = run(p)
         assertEquals(WriteResult.FAILED, out.result)
         assertEquals(RotateText.notRestored(), out.message)
+        assertTrue("the screen reloads the photo", out.fileMayHaveChanged)
         assertEquals("the turn is still in the file", angle(p.original.readBytes()) , (angle(before) + 3) % 4)
     }
 
@@ -327,6 +411,103 @@ class RotateEngineHeifTest {
         val out = run(p)
         assertEquals(WriteResult.FAILED, out.result)
         assertTrue(p.original.readBytes().contentEquals(before))
+    }
+
+    @Test
+    fun aCallerThatGoesAwayAfterAHeicWriteLandedFindsItPutBack() {
+        val (p, before) = fresh()
+        var outcome: RotateOutcome? = null
+        runBlocking {
+            val job = launch { outcome = RotateEngine(p).rotateOutcome(heic, 90) }
+            p.onLanded = { job.cancel() }
+            job.join()
+            assertTrue(job.isCancelled)
+        }
+        assertNull(outcome)
+        assertTrue("the original is as it was", p.original.readBytes().contentEquals(before))
+        assertTrue(dir.listFiles()!!.none { it.name.startsWith("temp-") || it.name.startsWith("rotate-") })
+    }
+
+    @Test
+    fun anOutOfMemoryReadingTheHeicBackIsPutBackAndSaidAsAFailure() {
+        val (p, before) = fresh()
+        p.onLanded = { p.oomOnNextOpen = true }
+        val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        assertEquals(RotateText.failed(), out.message)
+        assertTrue(p.original.readBytes().contentEquals(before))
+    }
+
+    /** A phone file whose thumbnail and picture have their own irot, so the turn is three separate writes (thumbnail, picture, Exif). */
+    private fun separateIrots() = HeifBuilder.phone(angle = 3, exifOrientation = 6, share = false)
+
+    @Test
+    fun aRotateTheAppWasKilledInIsPutRightAtTheNextRotateOfThatPhoto() {
+        val (p, before) = fresh(separateIrots())
+        // The first write lands (the thumbnail's irot), then the process dies: nothing more is written, not even the put-back.
+        p.failWrites = 2..1000
+        val first = run(p)
+        assertEquals(RotateText.notRestored(), first.message)
+        val half = p.original.readBytes()
+        assertEquals("the thumbnail turned", (angle(before, 2) + 3) % 4, angle(half, 2))
+        assertEquals("the picture did not", angle(before, 1), angle(half, 1))
+        assertNotNull("the note is kept", p.journal.pending("item:1"))
+        // The phone is back: the next rotate puts the file right first, then turns it, thumbnail and picture alike.
+        p.failWrites = IntRange.EMPTY
+        val out = run(p)
+        assertEquals(out.message, WriteResult.DONE, out.result)
+        val after = p.original.readBytes()
+        assertEquals((angle(before, 1) + 3) % 4, angle(after, 1))
+        assertEquals(angle(after, 1), angle(after, 2))
+        assertEquals(0, p.encoderCalls.size)
+        assertNull("the note is gone", p.journal.pending("item:1"))
+    }
+
+    @Test
+    fun aFinishedWriteWhoseNoteWasLeftBehindIsNeverUndone() {
+        val b = separateIrots().build().bytes
+        val (p, _) = fresh(separateIrots())
+        assertEquals(WriteResult.DONE, run(p).result)
+        // The note of that finished write is still there (the delete failed): the next rotate must not turn it back first.
+        val plan = HeifRotate.plan(ArraySource(b), 90) as HeifRotate.Plan.InPlace
+        p.journal.begin(RotateJournal.Entry("item:1", b.size.toLong(), plan.patches))
+        assertEquals(WriteResult.DONE, run(p).result)
+        assertEquals("turned twice, not once", (angle(b, 1) + 6) % 4, angle(p.original.readBytes(), 1))
+        assertNull(p.journal.pending("item:1"))
+    }
+
+    @Test
+    fun aNoteForAFileSomeoneElseChangedIsDroppedAndTheRotateGoesOn() {
+        val b = separateIrots().build().bytes
+        val (p, _) = fresh(separateIrots())
+        val plan = HeifRotate.plan(ArraySource(b), 90) as HeifRotate.Plan.InPlace
+        // The note says another size: this is not the file it was made for.
+        p.journal.begin(RotateJournal.Entry("item:1", b.size.toLong() + 5, plan.patches))
+        assertEquals(WriteResult.DONE, run(p).result)
+        assertNull(p.journal.pending("item:1"))
+    }
+
+    @Test
+    fun aWriteThatCannotKeepItsNoteWritesNothing() {
+        val (p, before) = fresh()
+        p.journalFails = true
+        val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        assertEquals(RotateText.failed(), out.message)
+        assertNull(out.offer)
+        assertEquals(0, p.patchCalls)
+        assertTrue(p.original.readBytes().contentEquals(before))
+    }
+
+    @Test
+    fun aRotateThatFinishesOrIsPutBackLeavesNoNote() {
+        val (p, _) = fresh()
+        assertEquals(WriteResult.DONE, run(p).result)
+        assertNull(p.journal.pending("item:1"))
+        val (q, _) = fresh()
+        q.damageOnWrite = true
+        assertEquals(WriteResult.FAILED, run(q).result)
+        assertNull(q.journal.pending("item:1"))
     }
 
     @Test
@@ -366,19 +547,78 @@ class RotateEngineHeifTest {
         assertTrue(p.original.readBytes().contentEquals(before))
     }
 
+    private val junkHeic = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
+
+    private fun runAsHeicCopy(p: HeicPhone, degrees: Int = 90) = runBlocking { RotateEngine(p).rotateAsHeicCopy(heic, degrees) }
+
     @Test
-    fun aHeicTheReaderDoesNotUnderstandIsReencodedAsHeicNearItsOldSize() {
+    fun aHeicTheReaderDoesNotUnderstandIsOfferedAHeicCopyAndNothingIsMadeUntilYes() {
         // Valid ftyp, then rubbish where meta should be.
-        val junk = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
-        val p = phone(junk)
+        val p = phone(junkHeic)
         p.encoderSize = nearSource(p)
         val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        val offer = out.offer!!
+        assertEquals(RotateText.OfferKind.HEIC_COPY, offer.kind)
+        assertEquals("Save as HEIC copy", offer.confirm)
+        assertTrue(offer.body.contains("gain map"))
+        assertEquals("no encode ran before the yes", 0, p.encoderCalls.size)
+        assertTrue(p.saved.isEmpty())
+        assertEquals(0, p.reencodedJpeg)
+        assertTrue(p.original.readBytes().contentEquals(junkHeic))
+    }
+
+    @Test
+    fun aYesToTheHeicOfferEncodesAHeicCopyNearItsOldSize() {
+        val p = phone(junkHeic)
+        p.encoderSize = nearSource(p)
+        val out = runAsHeicCopy(p)
         assertEquals(WriteResult.COPIED, out.result)
         assertEquals("Saved a rotated copy as HEIC", out.message)
         assertEquals(listOf("IMG_1_rotated.heic" to "image/heic"), p.saved)
         assertTrue(RotateRules.withinCap(p.savedFiles.single().size.toLong(), p.original.length()))
         assertTrue(p.encoderCalls.size in 1..6)
         assertEquals(0, p.reencodedJpeg)
+    }
+
+    @Test
+    fun everyKindOfRefusalIsOfferedNeverCopiedOnItsOwn() {
+        val grouped = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply {
+            extraMetaChildren += Isobmff.box("grpl", Isobmff.box("altr", ByteArray(4), Isobmff.be32(1), Isobmff.be32(1), Isobmff.be32(2)))
+        }.build().bytes
+        val mirrored = HeifBuilder().apply {
+            item(1, "hvc1", ByteArray(500) { (it * 7).toByte() }, listOf(hvcC(), ispe(4000, 3000), imir()))
+        }.build().bytes
+        val oddlyTurned = HeifBuilder().apply {
+            val i = ispe(64, 48)
+            item(1, "hvc1", ByteArray(200), listOf(i, irot(3)))
+            item(2, "hvc1", ByteArray(80), listOf(i, irot(1)))
+            ref("auxl", 2, 1)
+        }.build().bytes
+        for ((name, bytes) in listOf("group" to grouped, "mirror" to mirrored, "angles differ" to oddlyTurned, "unreadable" to junkHeic)) {
+            val p = phone(bytes)
+            p.encoderSize = nearSource(p)
+            val out = run(p)
+            assertEquals(name, WriteResult.FAILED, out.result)
+            assertEquals(name, RotateText.OfferKind.HEIC_COPY, out.offer?.kind)
+            assertTrue(name, p.saved.isEmpty() && p.encoderCalls.isEmpty() && p.writes.isEmpty())
+            assertTrue(name, p.original.readBytes().contentEquals(bytes))
+        }
+    }
+
+    @Test
+    fun aHeicOfferWithoutLocationAccessSaysLocationWillNotCarry() {
+        val p = phone(junkHeic, canReadLocation = false)
+        assertTrue(run(p).offer!!.body.contains("location"))
+    }
+
+    @Test
+    fun aHeicCopyWithoutLocationAccessSaysLocationWasNotCopied() {
+        val p = phone(junkHeic, canReadLocation = false)
+        p.encoderSize = nearSource(p)
+        val out = runAsHeicCopy(p)
+        assertEquals(WriteResult.COPIED, out.result)
+        assertTrue(out.message, out.message.endsWith("Location could not be copied: the app is not allowed to read it."))
     }
 
     @Test
@@ -418,10 +658,9 @@ class RotateEngineHeifTest {
 
     @Test
     fun aHeicCopyThatCannotStayNearTheSizeIsNeverSavedAsJpegWithoutAsking() {
-        val junk = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
-        val p = phone(junk)
+        val p = phone(junkHeic)
         p.encoderSize = { p.original.length() * 3 }   // far over 1.3 x the source at every quality
-        val out = run(p)
+        val out = runAsHeicCopy(p)
         assertEquals(WriteResult.FAILED, out.result)
         assertNotNull(out.offer)
         assertEquals("Save as JPEG copy", out.offer!!.confirm)
@@ -432,9 +671,8 @@ class RotateEngineHeifTest {
 
     @Test
     fun withoutAnyHeicEncoderTheOfferIsTheOnlyWayOn() {
-        val junk = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
-        val p = phone(junk)
-        val out = run(p)
+        val p = phone(junkHeic)
+        val out = runAsHeicCopy(p)
         assertEquals(WriteResult.FAILED, out.result)
         assertNotNull(out.offer)
         assertEquals(0, p.reencodedJpeg)
@@ -442,11 +680,10 @@ class RotateEngineHeifTest {
 
     @Test
     fun aReencodeThatTheDecoderShowsTheWrongWayIsNotSaved() {
-        val junk = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
-        val p = phone(junk)
+        val p = phone(junkHeic)
         p.encoderSize = nearSource(p)
         p.lieAboutEncoderProbe = true
-        val out = run(p)
+        val out = runAsHeicCopy(p)
         assertEquals(WriteResult.FAILED, out.result)
         assertTrue(p.saved.isEmpty())
         assertNotNull(out.offer)
@@ -527,6 +764,19 @@ class RotateEngineHeifTest {
         assertEquals(WriteResult.FAILED, g.result)
         assertTrue(g.message.contains("GIF"))
         assertEquals(0, p.encoderCalls.size)
+    }
+
+    @Test
+    fun theJpegOfferStatesTheSmallerSizeOfAPhotoThatWillBeDownSampled() {
+        val avif = heic.copy(name = "IMG_9.avif", mime = "image/avif", width = 7000, height = 5000)
+        val head = Isobmff.box("ftyp", "avif".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(100)
+        val p = phone(head, ext = "avif")
+        p.budget = 48_000_000L
+        val big = runBlocking { RotateEngine(p).rotateOutcome(avif, 90) }
+        assertTrue(big.offer!!.body, big.offer!!.body.contains("3500 x 2500"))
+        assertTrue(big.offer!!.body, big.offer!!.body.contains("7000 x 5000"))
+        val small = runBlocking { RotateEngine(p).rotateOutcome(avif.copy(width = 4000, height = 3000), 90) }
+        assertTrue(!small.offer!!.body.contains("smaller"))
     }
 
     @Test
