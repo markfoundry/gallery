@@ -64,8 +64,11 @@ class EstimateAndQualityTest {
     }
 
     @Test
-    fun noSamplesMeansTheStartQuality() {
-        assertEquals(70, QualityLadder.choose(QualityPreset.HIGH) { emptyList() })
+    fun noSampleMadeAHeicMeansNoQuality() {
+        // Every sample failed (a broken full-size encoder): nothing proves the phone can do it, so no run is offered.
+        assertNull(QualityLadder.choose(QualityPreset.HIGH) { emptyList() })
+        // Some samples failing for their own reasons does not stop the others from choosing.
+        assertEquals(70, QualityLadder.choose(QualityPreset.HIGH) { listOf(0.99) })
     }
 
     @Test

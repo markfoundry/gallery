@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -50,6 +51,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.convert.ConvertEngine
 import com.markfoundry.gallery.convert.ConvertPlan
@@ -177,6 +179,7 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
     }
     val askNotifications = rememberNotificationAsk()
 
+    val scope = rememberCoroutineScope()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
@@ -200,7 +203,7 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
                 onPause = engine::pause,
                 onResume = engine::resume,
                 onCancel = engine::cancel,
-                onTrash = { engine.nextTrashBatch().takeIf { it.isNotEmpty() }?.let(actions::trash) },
+                onTrash = { scope.launch { engine.nextTrashBatch().takeIf { it.isNotEmpty() }?.let(actions::trash) } },
                 onRestore = { engine.restoreBatch().takeIf { it.isNotEmpty() }?.let(actions::restore) },
                 onStopUndo = engine::stopUndo,
                 onUndo = { confirmUndo = true },
@@ -376,7 +379,7 @@ private fun OptionsBody(
                 Text(ConvertText.eligible(eligible.items.size, eligible.bytes), style = MaterialTheme.typography.titleMedium)
                 val line = when {
                     s.estimating || estimate == null -> "Working out the saving on a few photos"
-                    estimate.ratio == null -> "Couldn't estimate the saving: most sample photos would stay JPG"
+                    estimate.ratio == null -> "Too few sample photos made a good enough HEIC on this phone, so nothing can be converted"
                     else -> "${ConvertText.estimate(estimate.savingFor(eligible.bytes))} smaller (estimate), once the JPGs leave Trash"
                 }
                 Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -419,7 +422,7 @@ private fun OptionsBody(
         item(key = "convert") {
             Button(
                 onClick = onConvert,
-                enabled = estimate != null && !s.estimating && !tooFull,
+                enabled = estimate?.ratio != null && !s.estimating && !tooFull,
                 modifier = Modifier.fillMaxWidth().padding(top = Spacing.s),
             ) { Text(dotCase("Convert ${CleanupFormat.count(eligible.items.size, "photo", "photos")}")) }
         }

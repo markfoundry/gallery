@@ -21,12 +21,15 @@ object QualityLadder {
 
     /**
      * From [QualityPreset.start] up in steps of [STEP] to [MAX]: the first quality at which every sample's SSIM
-     * ([trial] gives them for a quality) reaches the floor. Null when none does (the phone's HEIC is not good enough).
+     * ([trial] gives them for a quality) reaches the floor. Null when none does (the phone's HEIC is not good enough),
+     * and when no sample made a HEIC at all (nothing shows this phone can).
      */
     fun choose(preset: QualityPreset, trial: (Int) -> List<Double>): Int? {
         var q = preset.start
         while (q <= MAX) {
-            if (trial(q).all { it >= preset.floor }) return q
+            val ssims = trial(q)
+            if (ssims.isEmpty()) return null
+            if (ssims.all { it >= preset.floor }) return q
             q += STEP
         }
         return null
