@@ -282,11 +282,17 @@ blocks (not a JPG, too large for memory, a HEIC of that name already there, unus
 app cannot read, data after the picture nothing explains, location access off, damaged EXIF, unreadable, no gain). "Keep the
 JPG" (default) saves `<name>.heic` beside it and touches nothing else. "Move the JPG to Trash" remaps favourites, albums,
 People, tags, dates and memory covers to the HEIC (`MediaIdRemap`; a store that does not take a photo over, such as tags that
-cannot be saved, leaves the JPG alone and not in Trash, as in the bulk run), then asks the system for Trash; a JPG
-that Android then did not trash (declined: three seconds after the dialog is answered, `MediaActions.answered`; or no answer in two minutes) gets its stores back and both files stay, and the
-line says "The JPG stayed". Undo (the shell's snackbar) restores the JPG, confirms it is out of Trash, reverses the remap (the
-HEIC stays when a store does not take its data back), and
-only then deletes the HEIC (`SingleUndo`).
+cannot be saved, leaves the JPG alone and not in Trash, as in the bulk run; the run stops before an encode when a store already
+knows it would refuse, `End.NOT_READY`), then asks the system for Trash and waits (`TrashWait`). What the wait ends with decides
+what is done (`SingleSettle`): every JPG in Trash is done; a dialog the asking screen saw answered, three seconds
+(`MediaActions.answered` of the screen that asked) before a JPG that is still not in Trash, is a "no": the stores go back to the
+JPG, and only after that does the date rule of the HEIC apply (a reversal moves a date override back onto the JPG), and the line says "The JPG stayed". No answer in two
+minutes (the phone slept with the dialog up) or Cancel is not a "no": the stores stay on the HEIC, the journal keeps the photo,
+and the line says "The JPG moves to Trash when you allow it"; the answer, whenever it comes, settles it a moment later
+(`MediaActions.onAnswered`), and so does the next start or run. The journal is deleted only when no photo is undecided or half done.
+Undo (the shell's snackbar) reads the JPG's state when it runs: it brings the JPG back from Trash (one request for all the
+photos), confirms it is out, reverses the remap (the HEIC stays when a store does not take its data back, and the stores that did
+are put on the HEIC again), and only then deletes the HEIC, never while its JPG is in Trash or gone (`SingleUndo`).
 
 **Compress...** Medium (quality 80), Small (65), Tiny (50), and Resize: keep, 2048, 1600 or 1080 px on the long side (only
 the ones that shrink this photo). The size is read off the real photo: decoded once at the target size
@@ -301,16 +307,32 @@ copy-only. A selection is always saved as copies.
 
 **Runs.** `SingleEngine` is the app's, not the sheet's: a run continues when the viewer closes or the phone turns, and its
 result (and Undo) comes in the shell's snackbar. Conversion is the bulk tool's own `ConvertRun` loop over its own journal
-(`no_backup/heic-convert/single.jsonl`, deleted at the end, recovered at the next start like the bulk run) and its own temp
-folders; the bulk journal is never touched. One run at a time (`SingleGate`), never beside a bulk run ("A bulk conversion
-is running.").
+(`no_backup/heic-convert/single.jsonl`, put right at the next start, and before every run, like the bulk run) and its own temp
+folders; the bulk journal is never touched. The work runs on the engine's own two threads at background priority. A
+selection of three or more photos also keeps the process in the foreground with a notification and Cancel
+(`SingleRunWorker`, channel `single_convert`, ids 4124 and 4125); a run the system ended anyway is told at the next start
+("A conversion stopped part way ...").
+
+**One lock (`SingleGate`).** One process-wide gate: a single-photo run, its estimate and its Undo on one side; the bulk
+tool's estimate, run (the worker waits for it) and Undo all on the other, which may overlap each other as before. A refused
+side says "A bulk conversion is running." or "Another conversion is running."
+
+**Compress rules that need the opened file.** An animated WebP or PNG is not offered (a smaller file would keep one frame; in a
+selection it stays and is counted). The decoder is the truth about an Ultra HDR gain map: one the file's XMP did not show is
+found at decode and treated as Ultra HDR (Convert asks for the Ultra HDR tick, or the photo stays; Compress asks the HDR tick
+and Replace is blocked). Replace is blocked for Samsung edit history, camera data or portrait data (a copy goes on, with a
+note), and while the editor's one-hour backup of the photo exists (a second replace would lose the first original). "Remove
+location" is honoured when replacing, and a location Photos cannot read no longer blocks a replace that removes it. A selection
+is checked photo by photo.
 
 **For the integrator.**
-- `ConvertEngine`'s run lock is private and that file is heicmax's, so a single run only reads the bulk state. The other
-  direction needs one line each in `ConvertEngine.start` and `runWork`: refuse while `SingleGate.gate.busy`.
+- `ConvertEngine` takes `SingleGate.gate` in `estimate` (waits), `runWork` (waits, Pause ends the wait), `undoAll` and
+  `afterSystemDialog`; `start` only queues, the encode is `runWork`.
 - "A selection of more than about 10 photos uses the bulk worker" is not done: the worker's journal has no "keep the JPG"
-  mode and no item list. Selections of any size run in the app's process with progress and Cancel in the sheet.
-- `DateOverrideStore.setKeys` got an `estimated` parameter; `BuiltInRemaps` registers tags.
+  mode and no item list. Selections run in the app's process, kept in the foreground by `SingleRunWorker`; a run the system
+  ends anyway loses its remaining photos (they stay as they were) and is told at the next start.
+- `DateOverrideStore.setKeys` got an `estimated` parameter; `MediaActions` got `onAnswered`; `HeicSupport.cached` reads the kept answer.
+- The notification ids 4124 and 4125 are named constants (`SingleNotifications`): list them in `NotificationIdsTest` after usbbackup lands.
 
 **UNVERIFIED (nothing here was tuned on real photos).** Check each on the S24.
 1. Start qualities 70 and 65 and their floors 0.98 and 0.96 were tuned on the emulator's software encoder; the S24's hardware
@@ -321,8 +343,11 @@ is running.").
    with the saved size on five photos (expect within a few percent).
 4. Vivid colours (more than 1 % of the photo outside sRGB by more than 3/255) is a warning here; Samsung edit history and
    other Samsung data are blocks even with the JPG kept: they could be warnings when the JPG stays.
-5. Two minutes to answer the system's Trash dialog (a "Deny" is noticed after three seconds); an answer after the two minutes
-   leaves the JPG in Trash with its stores on the HEIC reversed (restore it from Trash and nothing is lost).
+5. Two minutes to answer the system's Trash dialog (a "Deny" is noticed after three seconds). After two minutes nothing is
+   undone: the stores stay on the HEIC and settle when the dialog is answered. If the process dies with the dialog still up
+   and the owner allows it later, the JPG goes to Trash while its stores were already put back on it at the next start:
+   restore it from Trash and nothing is lost. Check: sleep the phone with the dialog up, allow it three minutes later, and see
+   where the albums and tags are.
 6. A photo dated only by its file keeps its date through a date set in Photos (shown as an estimate): check where the HEIC sorts.
 7. The sizes of 12 MP and larger photos: peak memory is the decoded picture plus the I420 frame plus the encoder's two
    buffers (about 4.5 bytes a pixel); the same budget as the bulk tool decides "too large".
@@ -330,6 +355,12 @@ is running.").
 9. On the emulator the MediaStore row of a HEIC made by `HeifWriter` reads a wrong size (for example 24585 x 2055 for a
    2400 x 1800 photo), so Details shows that size; the file's own `ispe` is right and the picture shows correctly. The bulk
    tool publishes the same way. Check on the phone: Details of a converted HEIC.
+
+10. New checks of the 12-25 review round, all by reading code and JVM tests, none on a phone: the animated WebP head (first
+    64 KB, VP8X flag or ANIM/ANMF chunk) and APNG (`acTL` before `IDAT`) tests, `hasGainmap()` at decode (API 34+ only), the
+    Samsung trailer kinds that block a replace (edit history, other, portrait), the single photo's 50 MB free margin (the
+    bulk loop's 500 MB is kept for the bulk tool), the foreground notification of a selection (Android may refuse it when
+    the run starts in the background), and the three seconds after an answer.
 
 ## Code
 
