@@ -6,10 +6,17 @@ import com.markfoundry.gallery.testItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.After
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class MapHubTest {
+    // The hub keeps its newest build for the process: every test starts and ends without one.
+    @Before
+    @After
+    fun forgetTheLastBuild() = MapHub.reset()
+
     private fun inFolder(item: MediaItem, path: String) = item.copy(relativePath = path, bucket = path.trim('/'))
 
     private val items = listOf(
@@ -79,9 +86,33 @@ class MapHubTest {
     }
 
     @Test
-    fun aScreenThatOpensLaterStartsFromTheLastBuild() {
+    fun aScreenThatOpensLaterStartsFromTheLastBuildAndTheLastToLeaveDropsIt() {
+        MapHub.enter() // the Library's card
         val a = MapHub.build(items, emptySet(), table, canRead = true, previous = null)
-        // The Library card and the Map screen each start with no previous result of their own.
+        assertSame(a, MapHub.peek())
+        // The Library card and the Map screen each start with no previous result of their own, and the second opens
+        // while the first is still on the screen.
+        MapHub.enter()
         assertSame(a, MapHub.build(items, emptySet(), table, canRead = true, previous = null))
+        MapHub.leave()
+        assertSame("one screen is still open", a, MapHub.peek())
+        MapHub.leave()
+        assertNull("nobody is left to start from it: the library list is not kept alive", MapHub.peek())
+    }
+
+    @Test
+    fun aBuildThatFinishesAfterTheLastScreenLeftIsNotKept() {
+        MapHub.enter()
+        MapHub.leave()
+        MapHub.build(items, emptySet(), table, canRead = true, previous = null)
+        assertNull(MapHub.peek())
+    }
+
+    @Test
+    fun leavingMoreThanEnteringNeverGoesNegative() {
+        MapHub.leave()
+        MapHub.enter()
+        val a = MapHub.build(items, emptySet(), table, canRead = true, previous = null)
+        assertSame(a, MapHub.peek())
     }
 }

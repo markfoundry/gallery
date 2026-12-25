@@ -6,6 +6,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -17,6 +19,8 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.MapSizes
 import com.markfoundry.gallery.ui.theme.isDot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The Library's Map entry (a row like Audio's, so Dot draws it as an outlined group of one): the name, what the map
@@ -43,7 +47,12 @@ private fun MapPreview(data: MapData?) {
     val mask = rememberLandMask()
     val scheme = MaterialTheme.colorScheme
     val land = remember(mask) { mask?.level(LandMask.MAX_LEVEL)?.let(::landPoints) ?: FloatArray(0) }
-    val photos = remember(data) { data?.takeIf { it.points.size > 0 }?.clusters?.level(PREVIEW_LEVEL)?.let(::photoPoints) ?: FloatArray(0) }
+    // Grouping every photo is a sort of the whole library: off the main thread, and only for photos that changed (the
+    // clusters object stays the same while the places do). The dots already shown stay until the new ones are ready.
+    val clusters = data?.takeIf { it.points.size > 0 }?.clusters
+    val photos by produceState(FloatArray(0), clusters) {
+        value = if (clusters == null) FloatArray(0) else withContext(Dispatchers.Default) { photoPoints(clusters.level(PREVIEW_LEVEL)) }
+    }
     Canvas(Modifier.size(MapSizes.previewWidth, MapSizes.previewHeight).clearAndSetSemantics { }) {
         val landColor = scheme.onSurfaceVariant.copy(alpha = PREVIEW_LAND_ALPHA)
         val landR = size.width / LAND_DOTS_ACROSS * PREVIEW_LAND_SHARE

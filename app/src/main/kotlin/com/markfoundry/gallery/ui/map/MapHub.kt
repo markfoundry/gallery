@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.map
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,14 +61,39 @@ internal object MapHub {
         val visible = Albums.visibleItems(items, hidden)
         val built = MapPoints.of(visible, locate = { table[it.id] }, known = { table.knows(it) })
         val clusters = before?.clusters?.withPoints(built.points) ?: MapClusters(built.points)
-        return MapData(built.points, built.summary, clusters, built.points.bounds(), canRead, built.unlocated, source).also { last = it }
+        return MapData(built.points, built.summary, clusters, built.points.bounds(), canRead, built.unlocated, source).also(::keep)
     }
 
-    /** The newest build in this process: a screen that opens later starts from it instead of from nothing. */
+    private val lock = Any()
+
+    /** How many screens use the map's data right now (the Library's card, the Map screen). */
+    private var users = 0
+
+    /** The newest build in this process: a screen that opens while another is open starts from it instead of from nothing. */
     @Volatile private var last: MapData? = null
 
     /** [last], for a screen's first frame. */
     fun peek(): MapData? = last
+
+    /** A screen that draws from the map's data is on. */
+    fun enter() = synchronized(lock) { users++ }
+
+    /** A screen is gone. When none is left the newest build goes too: it holds the library's items and need not outlive the screens. */
+    fun leave() = synchronized(lock) {
+        users = maxOf(users - 1, 0)
+        if (users == 0) last = null
+    }
+
+    /** Only while a screen is on: a build that finishes after the last one left must not bring the library back to life. */
+    private fun keep(data: MapData) = synchronized(lock) {
+        if (users > 0) last = data
+    }
+
+    /** Starts over (tests). */
+    internal fun reset() = synchronized(lock) {
+        users = 0
+        last = null
+    }
 }
 
 /**
@@ -79,6 +105,11 @@ internal object MapHub {
 @Composable
 internal fun rememberMapData(vm: LibraryViewModel, read: Boolean): MapData? {
     val context = LocalContext.current
+    // First: it must be counted before the build below can finish and ask whether anybody is there to keep it for.
+    DisposableEffect(Unit) {
+        MapHub.enter()
+        onDispose { MapHub.leave() }
+    }
     val items by vm.items.collectAsStateWithLifecycle()
     val albums by remember(context) { OrganizeStores.albumPrefs(context) }.flow.collectAsStateWithLifecycle()
     val index = remember(context) { PlaceIndex.get(context) }
