@@ -116,7 +116,7 @@
             </intent-filter>
         </activity>
 
-        <!-- WorkManager's foreground service, used by People "Scan now", the JPG to HEIC run and model downloads. Android 14+ needs the type declared. -->
+        <!-- WorkManager's foreground service, used by People "Scan now", Smart search, "Back up now", Copy to phone from a drive, (heicconv) the JPG to HEIC run and model downloads. Android 14+ needs the type declared. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"

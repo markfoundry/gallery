@@ -48,6 +48,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Stats photos (a day, year, folder, format or hour) | Yes (the album grid and bar) | Emulator, Standard |
 | Library: Stats row in the tools group, "folders are blurred" row | Yes | Emulator, light and dark |
 | Album options: "Blur thumbnails" entry; Settings > Privacy: Blurred folders card and the two switches | Yes | Emulator, Standard (Privacy card); Dot code only |
+| Drives and folders (list, folder rows, tiles, selection ring and check, copy card), Back up photos (status card, rows, folders sheet) | Yes (kit `AlertDialog`, `ModalBottomSheet`, `Checkbox`, `Switch`, `LinearProgressIndicator`, `SnackbarHost`; outlined containers) | Emulator: Back up page in Dot light, and dark at font 1.5; folders sheet, Drives list, browser and selection in Dot light. Copy progress card, the progress bar and the dialogs: code |
 | Settings: Smart search page (paragraph, model files, index, indexing switches), Privacy row | Yes | Emulator, dark |
 | Model download consent sheet (kit `ModalBottomSheet`, three-dot handle, icon well, file lines, Download / Not now) | Yes | Emulator, Dot dark and light, Standard light and dark, and at font scale 1.5 in Dot dark and Standard light (the facts scroll, Download and Not now stay in reach) |
 | Settings: Privacy, model downloads (statement card, Allow model downloads with its confirm dialog, Download on mobile data, Downloaded models row, On this phone only row) | Yes | Emulator, same combinations. The delete dialogs and the "Delete all models" row need a downloaded model: Code |
@@ -58,10 +59,16 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Map screen (land dots, photo dots in the theme colours, zoom and recenter buttons, "no location" chip) | Yes (kit chip and buttons, canvas reads the look's colours) | Emulator (Standard look, light); Dot and dark are code |
 | Map cluster sheet and the "Open all" photo list | Yes (kit `ModalBottomSheet`, `MediaGrid`) | Emulator (Standard look, light); Dot and dark are code |
 | Map empty states (reading, no permission, no GPS) | Yes (shared `EmptyState`) | Code |
+| Convert to HEIC... and Compress... sheets (viewer > More, selection menu): kit sheet, chips, checkbox, switch, loader, progress, outlined choice rows, dot heading | Yes | Code (kit guard test); emulator in Dot noted in HEIC-CONVERT.md |
 | Tags: Library card, Tags list, a tag's grid, tag options sheet | Yes (dot heading, mono counts, outlined groups) | Code |
 | Tags: tag sheet from the selection menu, Info sheet tags row (chips, stars, colour dots) | Yes (kit sheet, chips, dot heading) | Code |
 | Tags: "Tags could not be read" notice (Info row, Tag sheet, Tags list) with Try again | Yes (text and a kit text button, scheme colours) | Code |
 | Search: tag chips on the start page, Rating and Tags groups in the filter sheet | Yes (kit chips) | Code |
+| Viewer: Live Text chip, line overlay (dark halo under a white outline, dotted in Dot; picked lines tinted, red in Dot) and the Copy, Copy all, Share text, Done toolbar | Yes (the overlay is drawn on a canvas in the look's colours, no Material component; `DotPalette.SIGNAL_DARK` for the picked fill) | Emulator, release build, Standard and Dot; the chip and toolbar at font scale 1.5. Dark is the viewer's own always-dark ground |
+| Settings: Live Text page (honest copy, three switches, index progress, Scan now, Pause, Delete text index) and its Privacy row | Yes | Emulator, release build, Standard light, Dot light and Dot dark; font scale 1.5 for the page is code |
+| Search: "Text in photos" list under the results (photo, excerpt with the matched words marked, date) | Yes (outlined rows, bold underlined match, mono header in Dot) | Emulator, release build, Standard and Dot light; dark and font scale 1.5 are code |
+| Viewer: "Get Live Text" chip (cloud icon, black 50%; dotted in Dot) while the model files are not on the phone, and the consent sheet it opens | Yes (`OverlayChip`, the kit `ModalBottomSheet` of the model downloads) | Emulator, release build, Standard; Dot and the sheet's own looks are code and the model-download rows above |
+| Settings: Live Text > Model files (state line, Download (about 16 MB), progress, Cancel, Try again) | Yes (`ModelActions`, `ModelProgress`, the shared `RowSurface`) | Emulator, release build, Standard, model missing; the running download needs a real host: Code |
 
 ## Components
 

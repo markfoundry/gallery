@@ -123,7 +123,7 @@ Protocol Buffers (inside Tink)
   Note:     Tink carries its own copy of the protobuf runtime
             (com.google.crypto.tink.shaded.protobuf).
 
-ONNX Runtime (People and Smart search, on the phone)
+ONNX Runtime (People, Smart search and Live Text, on the phone)
   By:       Microsoft
   Licence:  MIT License (licenses/MIT-ONNX-Runtime.txt)
   Project:  https://github.com/microsoft/onnxruntime
@@ -156,6 +156,27 @@ SFace face recognizer (People), bundled in the app
   File:     face_recognition_sface_2021dec_int8.onnx, 9,896,933 bytes, stored as
             app/src/main/assets/models/face_recognition_sface.onnx
             SHA-256 2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a
+
+PP-OCRv4 text detector and recognizer (Live Text), downloaded on request
+  By:       PaddlePaddle authors (PaddleOCR); ONNX files by RapidAI (RapidOCR)
+  Licence:  Apache License 2.0 (licenses/Apache-2.0-PaddleOCR.txt for the
+            models, licenses/Apache-2.0-RapidOCR.txt for the ONNX conversion)
+  Project:  https://github.com/PaddlePaddle/PaddleOCR and
+            https://github.com/RapidAI/RapidOCR
+  Files:    ocr_det.onnx (ch_PP-OCRv4_det_infer.onnx), 4,745,517 bytes
+            SHA-256 d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9
+            ocr_rec.onnx (ch_PP-OCRv4_rec_infer.onnx), 10,857,958 bytes
+            SHA-256 48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b
+            Photos does not contain these files. After you say yes it
+            downloads them from huggingface.co (SWHL/RapidOCR) into its own
+            storage and checks the size and SHA-256 above.
+  Dictionary: There is no dictionary file of its own. The recognizer's list of
+            6,623 characters is part of ocr_rec.onnx (its "character"
+            metadata), and Photos reads it from there when the model loads.
+            It is never copied out, shipped or downloaded separately, so it
+            is covered by whatever terms the model file itself carries
+            (Apache License 2.0 above). RapidOCR's own notes on dictionaries
+            were not read offline: the owner may confirm them (docs/LIVE-TEXT.md).
 
 U-2-Net small, subject cut-out (Cut out subject), bundled in the app
   By:       Xuebin Qin and the U-2-Net authors. The ONNX file is the

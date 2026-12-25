@@ -20,8 +20,8 @@ This page matches what the app shows under **Settings > Privacy**. That page rea
 | `READ_MEDIA_AUDIO` | Music and audio | Only for Library > Audio | The first time you open Audio (Android 13 and newer; before that the storage permission covers it) |
 | `MANAGE_MEDIA` (optional, Android 12 and newer) | Media management | To move, delete and edit without a prompt each time. Deletes still go to Trash first | Offered once. You allow it in Android's settings, or not |
 | `USE_BIOMETRIC` | Fingerprint or face | To open the Vault | No prompt |
-| `POST_NOTIFICATIONS` | Notifications | Only for a scan or a model download you start | When you tap Scan now (Android 13 and newer). A model download does not ask for it; its notification shows only if notifications are allowed |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK` | Work in the background | To finish a scan or a model download you start, with a notification | No prompt |
+| `POST_NOTIFICATIONS` | Notifications | Only for a scan, a backup or a model download you start | When you tap Scan now or Back up now (Android 13 and newer). A backup runs the same if you say no; only its notification is hidden. A model download does not ask for it; its notification shows only if notifications are allowed |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK` | Work in the background | To finish a scan, a backup, a copy from a drive or a model download you start, with a notification | No prompt |
 | `...DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Internal messages | Added by an Android library so the app can talk to itself. Other apps cannot use it | No prompt |
 | `INTERNET`, `ACCESS_NETWORK_STATE` | Internet | Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data | Nothing connects until you tap Download on a sheet or turn on Allow model downloads |
 
@@ -41,7 +41,9 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `stats-cache.json` | no_backup | The last Stats numbers: counts by year and day, folders, formats and cameras |
 | `places/locations.bin` | files | Where photos were taken, read from the photos, for Trips |
 | `tag-labels.bin` | no_backup | Numbers for about 60 everyday words (beach, food, receipt...), made on this phone from the Smart search model, to suggest tags. Exists only after Smart search is set up |
-| `androidx.work.workdb` | no_backup | Android's list of background work, for a scan or a model download you start |
+| `androidx.work.workdb` | no_backup | Android's list of background work, for a scan, a backup or a model download you start |
+| `drive-copy-request.json` | no_backup | The names (and Android's ids) of the photos and videos a Copy to phone from a drive is copying, kept only until it is done, so it can go on if Android closes the app. No photo content |
+| `backup-ledger.db` | no_backup | Which photos were copied to your backup folder or drive, and when: the photo's folder, name, size and date, and the name it was given there, the files the drive refused for their size, and how the last run ended. No photo content |
 
 **Your choices**
 
@@ -57,6 +59,8 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `search_prefs.json` | files | Notes you closed in Search |
 | `memories.json` | files | Memories you hid and their covers |
 | `onboarding.json` | files | Whether photo access was refused before |
+| `drives.json` | files | The drives and folders you added under Library > Drives and folders: the address Android gave Photos, a name and the date |
+| `backup.json` | files | Where your backup goes, which folders it takes, how it arranges them, and whether it starts when you open the app |
 
 Each of these may also have a `.tmp` copy while it is saved, and, for the tags database, a `.bak`, `.bak2` or `.bak3` copy (with its journal files) and a `.kept` marker if it was ever found damaged. The databases may have their usual `-journal`, `-wal` and `-shm` files next to them.
 
@@ -67,6 +71,15 @@ Each of these may also have a `.tmp` copy while it is saved, and, for the tags d
 | `people` | no_backup | Face vectors and names (encrypted), face boxes, and the People switch |
 
 Each face vector and each name is encrypted with a key that is itself locked by the Android Keystore. Photo ids, face boxes and scores stay plain so the app can look them up; they are not face templates. Videos, Trash, hidden albums and the Vault are never scanned. There is no export of face data, and no guessing of age, gender or mood.
+
+**Live Text** (on by default; the search index only fills while the phone is charging, unless you change that)
+
+| File | Folder | What it holds |
+|---|---|---|
+| `livetext/text-index.db` | no_backup | One row per photo Live Text has looked at: the text it found, as plain text and a lower-case copy for searching, a count of lines, and the photo's modified time. A photo with no text has a row with nothing in it, so it is not read again |
+| `livetext/state.json` | no_backup | Whether Live Text indexing is paused |
+
+The text is not encrypted: the file is private to the app and Android never backs it up, but anyone who can read the app's storage (a rooted phone) can read what your photos say. Turn the search index off, or delete it, if that matters to you. The text you see in the viewer is read from the photo when you open it and kept only in memory. The index is not made at all while Live Text or "Search text in photos" is off. Videos, Trash, hidden albums and the Vault are never read. The two Live Text model files are not inside the app: they are downloaded once, after you say yes (see the model downloads section), and without them Live Text does nothing.
 
 **Vault** (only after you set it up)
 
@@ -142,6 +155,9 @@ Any other host is refused. A redirect is checked again, hop by hop, and at most 
 | `copy-*` | cache | A photo or clip while it is copied into a folder |
 | `rotate-*` | cache | A photo while its rotation is checked |
 | `perf/scan-state.json` | no_backup | Why a scan is paused (a warm phone, low memory, battery) and how long it waits before it looks again. Gone once the scan runs |
+| `heic-convert/single.jsonl` | no_backup | The one-photo or selection conversion that is running (which photos, and how far each got), so a restart after a crash puts it right. Deleted when it ends |
+| `heic-convert/single-preview` | cache | The test HEIC the Convert sheet makes to show its true size. Deleted when the sheet closes or the conversion uses it |
+| `heic-convert/single` | cache | A photo while its HEIC or its smaller copy is made and checked. Deleted once it is in your library |
 
 ## What changes your shared photo library
 
@@ -154,6 +170,8 @@ Your photos live in Android's shared library, which your camera and other apps u
 - **Replace original**, **Write to the file** (a date) and **Remove from the file** (a location) change the file itself, after an exact backup is kept for Undo.
 - **Move to folder** moves the file.
 - **Move to Vault** takes the photo out of the library: the encrypted copy is checked first, then the original goes to Trash.
+- **Copy to phone**, from a drive you added, adds new files under Pictures (a video under Pictures or Movies). Nothing on the drive is changed.
+- **Back up photos** only reads your library. It writes copies to the folder or drive you chose, and never changes or deletes anything on the phone.
 
 Dates set with **In Photos only** never touch the file.
 
@@ -168,9 +186,17 @@ Dates set with **In Photos only** never touch the file.
 A few more things the app does to keep data in place:
 
 - **Sharing removes location** from the shared copy by default (Settings > Delete and share).
-- **Scan notifications show counts only**, never a name or a face.
+- **Scan and backup notifications show counts only**, never a name or a face.
 - **The Vault recovery code** is cleared from the clipboard a minute after you copy it. Your keyboard app may keep its own copy.
 - **Screenshots of the Vault** come out black.
+
+## Drives and backup
+
+- **You choose where.** A drive, card or folder is added with Android's folder picker. Android then lets Photos read that one folder (for a backup destination, also write to it). Photos sees nothing else on the drive. Remove it under Library > Drives and folders, or stop using a backup destination in Back up photos, and Photos gives the permission back.
+- **A backup goes only there.** Copies are written to the folder you picked and nowhere else. Inside it, Photos makes a folder called "Photos backup" with an empty `.nomedia` file, so the gallery does not list the copies as a second set of photos. A copy is written under a temporary name, read back from the drive and checked against the original, and only then renamed. A file already there is never written over. While photos you chose for the Vault are still in your library waiting to move to Trash, nothing is copied, so no photo is backed up without its protection.
+- **The list of what was copied** (`backup-ledger.db`) holds each photo's folder, name, size and date, and the name it was given at the destination, the files the drive refused for their size, and how the last run ended. It holds no photo content and is not backed up by Android.
+- **A backup runs without the notification.** If you do not allow notifications, it still runs; only the progress notice is hidden.
+- **Copy to phone from a drive** runs as work Android keeps going after you leave the app, with its own notification (a count and a Stop button, never a name). If you do not allow notifications it still runs.
 
 ## Files you add or make
 
@@ -183,6 +209,7 @@ A few more things the app does to keep data in place:
 | What | Where |
 |---|---|
 | Face data and names | People's settings > Delete all face data (turning People off does the same) |
+| Text found in photos | Settings > Live Text > Delete text index (turning off Search text in photos stops new reading) |
 | Smart search index | Settings > Smart search > Delete the index |
 | Smart search model files | Settings > Smart search > Remove model files |
 | Any downloaded model | Settings > Privacy > Downloaded models > Delete, or Delete all models. Nothing is deleted without a tap |

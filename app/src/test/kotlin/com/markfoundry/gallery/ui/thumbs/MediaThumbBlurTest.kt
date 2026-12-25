@@ -97,6 +97,7 @@ class MediaThumbBlurTest {
         val listed = mapOf(
             "ui/thumbs/MediaThumb.kt" to "the fetcher: blurred requests are blurred here",
             "ui/people/FaceCrop.kt" to "face crops: blurred for a blurred folder",
+            "ui/drives/DriveThumb.kt" to "pictures of files on a card or drive: blurred for a blurred folder (DriveBlurGuardTest)",
             "ui/viewer/ViewerPrint.kt" to "prints the photo the user opened",
             "ui/viewer/DetailLayer.kt" to "sharp zoom detail of the photo the user opened (a covered page is never a photo page)",
             "ui/audio/AudioDetails.kt" to "an audio file's own cover art, not a library photo",
@@ -110,6 +111,44 @@ class MediaThumbBlurTest {
             val text = SourceScan.code(SourceScan.files().first { it.first == blurring }.second)
             assertTrue("$blurring must blur what it decodes for a blurred folder", text.contains("ThumbBlur.blurred"))
         }
+    }
+
+    /**
+     * The editor and Cut out decode and draw the photo they work on at full detail, outside the Coil fetcher, so the blur
+     * rule cannot apply to them: they are opened only on a page that shows the photo, and while their photo is in a marked
+     * folder they hold the secure window themselves (`SecureViewerPage`), as a viewer page does.
+     */
+    @Test
+    fun theEditorAndCutOutDecodeByHandAndHoldTheSecureWindowForAMarkedFolder() {
+        val decode = Regex("""ImageDecoder\.(decodeBitmap|decodeDrawable)|BitmapFactory\.decode|BitmapRegionDecoder|loadThumbnail""")
+        val decoders = mapOf("edit/EditSource.kt" to "ui/editor/EditorScreen.kt", "ml/cutout/CutoutAndroid.kt" to "ui/viewer/cutout/CutoutScreen.kt")
+        val files = SourceScan.files().toMap()
+        val found = SourceScan.files()
+            .filter { (rel, _) -> rel.startsWith("edit/") || rel.startsWith("ml/cutout/") }
+            .filter { (_, f) -> decode.containsMatchIn(SourceScan.code(f)) }
+            .map { it.first }.toSet()
+        assertEquals("Another file in the editor or Cut out decodes a photo by hand: list it with the screen that holds the window", decoders.keys, found)
+        for ((decoder, screen) in decoders) {
+            val text = SourceScan.code(files.getValue(screen))
+            assertTrue("$screen shows what $decoder decodes, so it must hold the secure window for a marked folder", text.contains("SecureViewerPage("))
+        }
+    }
+
+    /** A photo drawn from a bitmap (not through Coil) skips the blur rule: every such screen file is listed with its reason. */
+    @Test
+    fun everyScreenFileThatDrawsADecodedBitmapIsOnTheListWithItsReason() {
+        val drawn = Regex("""asImageBitmap|BitmapPainter|Image\(\s*bitmap""")
+        val listed = mapOf(
+            "ui/people/FaceCrop.kt" to "face crops: blurred for a blurred folder",
+            "ui/viewer/cutout/CutoutScreen.kt" to "Cut out: holds the secure window for a marked folder",
+            "ui/editor/PreviewRender.kt" to "the editor preview: the editor holds the secure window for a marked folder",
+            "ui/editor/MarkupTool.kt" to "drawn text labels, not a photo",
+        )
+        val found = SourceScan.files()
+            .filter { (rel, _) -> rel.startsWith("ui/") && !rel.startsWith("ui/vault/") }
+            .filter { (_, f) -> drawn.containsMatchIn(SourceScan.code(f)) }
+            .map { it.first }.toSet()
+        assertEquals("A screen file draws a decoded bitmap: apply the private-folder rule or the hold, and list it here", listed.keys, found)
     }
 
     @Test

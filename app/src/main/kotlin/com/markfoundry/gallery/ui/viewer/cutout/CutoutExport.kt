@@ -17,6 +17,8 @@ import com.markfoundry.gallery.ml.cutout.CutoutRender
 import com.markfoundry.gallery.ml.cutout.CutoutResult
 import com.markfoundry.gallery.ml.cutout.CutoutSizing
 import com.markfoundry.gallery.ml.cutout.CutoutSupport
+import com.markfoundry.gallery.domain.BlurredCopies
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import java.io.File
 
 /**
@@ -91,9 +93,19 @@ internal object CutoutExport {
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
     }.onFailure { Log.w(TAG, "copy: clipboard refused", it) }.isSuccess
 
-    /** A new PNG in the library, dated like the original when it has a real date. The original is untouched. */
-    fun saveToLibrary(context: Context, item: MediaItem, file: File): Boolean =
-        LibraryCopies.insert(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, file.name, "image/png", FOLDERS, item.fileDateMs, file) != null
+    /**
+     * A new PNG in the library, dated like the original when it has a real date. The original is untouched. A photo of a
+     * blurred folder gets its copy in that folder first (`BlurredCopies`). Null when it could not be saved, else the
+     * folder it landed in.
+     */
+    fun saveToLibrary(context: Context, item: MediaItem, file: File): Saved? {
+        val folders = BlurredCopies.folders(item, PrivateBlur.current, FOLDERS)
+        val landed = LibraryCopies.insertAt(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, file.name, "image/png", folders, item.fileDateMs, file) ?: return null
+        return Saved(landed.path)
+    }
+
+    /** [path]: where the saved PNG is (its RELATIVE_PATH), null when unknown. */
+    class Saved(val path: String?)
 
     private fun uri(context: Context, file: File) = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 }

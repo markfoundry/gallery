@@ -160,6 +160,11 @@ data class AppSettings(
     val hideRecentsPreview: Boolean = false,
     /** The viewer shows a photo of a blurred folder blurred until it is tapped. */
     val blurInViewer: Boolean = false,
+    // Live Text (text in photos), additive and on by default: reading a photo you view costs a second of the processor, and
+    // the index of all photos is built only while charging.
+    val liveTextEnabled: Boolean = true,
+    val liveTextIndex: Boolean = true,
+    val liveTextCharging: Boolean = true,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -230,6 +235,9 @@ data class AppSettings(
         .put("previewStrip", previewStrip)
         .put("hideRecentsPreview", hideRecentsPreview)
         .put("blurInViewer", blurInViewer)
+        .put("liveTextEnabled", liveTextEnabled)
+        .put("liveTextIndex", liveTextIndex)
+        .put("liveTextCharging", liveTextCharging)
         .toString()
 
     companion object {
@@ -334,6 +342,9 @@ data class AppSettings(
             previewStrip = o.optBoolean("previewStrip", d.previewStrip),
             hideRecentsPreview = o.optBoolean("hideRecentsPreview", d.hideRecentsPreview),
             blurInViewer = o.optBoolean("blurInViewer", d.blurInViewer),
+            liveTextEnabled = o.optBoolean("liveTextEnabled", d.liveTextEnabled),
+            liveTextIndex = o.optBoolean("liveTextIndex", d.liveTextIndex),
+            liveTextCharging = o.optBoolean("liveTextCharging", d.liveTextCharging),
         )
 
         internal inline fun <reified E : Enum<E>> enumOr(name: String, fallback: E): E =

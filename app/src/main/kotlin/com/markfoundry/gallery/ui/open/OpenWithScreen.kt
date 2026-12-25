@@ -3,7 +3,10 @@ package com.markfoundry.gallery.ui.open
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -53,6 +56,13 @@ import com.markfoundry.gallery.ui.audio.AudioTrack
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
+import com.markfoundry.gallery.ui.privacy.CoveredPage
+import com.markfoundry.gallery.ui.privacy.PageAction
+import com.markfoundry.gallery.ui.privacy.SecureViewerPages
+import com.markfoundry.gallery.ui.privacy.ViewerVeil
+import com.markfoundry.gallery.ui.privacy.rememberRevealGate
+import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.viewer.ImageProblem
 import com.markfoundry.gallery.ui.viewer.ImageProblemState
@@ -78,19 +88,28 @@ internal data class Opened(
     val index: Int,
     /** What the file's header said (null: not known), for "GIF (animated)". */
     val animated: Boolean? = null,
+    /** The library's folder key of the file ("DCIM/Camera/") when it is known (a drive's photo, or a MediaStore Uri's RELATIVE_PATH), for the private-folder rule. */
+    val folder: String = "",
+    /** The album name that goes with [folder] when the Uri says it, else "". */
+    val bucket: String = "",
 ) {
-    /** As a library-shaped item for the viewer's pages: negative id, its own Uri, no date. */
+    /** As a library-shaped item for the viewer's pages: negative id, its own Uri, no date; its folder when known. */
     fun item(): MediaItem = MediaItem(
-        id = -(index + 1L), isVideo = kind == FormatKind.VIDEO, mime = mime, name = name, takenMs = 0, dateSource = DateSource.UNKNOWN,
-        sizeBytes = sizeBytes, width = 0, height = 0, durationMs = 0, bucket = "", relativePath = "", favorite = false, source = uri,
+        id = idAt(index), isVideo = kind == FormatKind.VIDEO, mime = mime, name = name, takenMs = 0, dateSource = DateSource.UNKNOWN,
+        sizeBytes = sizeBytes, width = 0, height = 0, durationMs = 0, bucket = bucket, relativePath = folder, favorite = false, source = uri,
     )
 
-    fun track(): AudioTrack = AudioTrack(-(index + 1L), FormatSupport.extension(name).let { name.removeSuffix(".$it") }.ifEmpty { name }, name, 0, sizeBytes, mime, 0, source = uri)
+    fun track(): AudioTrack = AudioTrack(idAt(index), FormatSupport.extension(name).let { name.removeSuffix(".$it") }.ifEmpty { name }, name, 0, sizeBytes, mime, 0, source = uri)
+
+    companion object {
+        /** The id [item] gives the file at [index] (negative: it is not the library's). */
+        fun idAt(index: Int): Long = -(index + 1L)
+    }
 }
 
 /** What another app handed over: one audio file plays in the audio player; photos and videos open in a pager. */
 @Composable
-internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit) {
+internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit, blurInViewer: Boolean = false) {
     val context = LocalContext.current
     val opened by produceState<List<Opened>?>(null, incoming) {
         value = withContext(Dispatchers.IO) { incoming.mapIndexed { i, inc -> resolve(context, inc, i) } }
@@ -116,9 +135,20 @@ internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit) {
                 onShare = { HandOff.share(context, listOf(track.uri), track.mime) },
             )
         }
-        else -> ExternalViewer(list, onClose)
+        else -> {
+            // blurfix2: the first file handed over is the one the user opened; the others are reached by swiping.
+            val veil = rememberViewerVeil(blurInViewer, list.first().item().id)
+            ExternalViewer(list, onClose, veil = remember(veil) { ExternalVeil(veil) })
+        }
     }
 }
+
+/**
+ * A drive's private folders in the standalone viewer (docs/PRIVATE-BLUR.md): [veil] covers the pages of blurred folders
+ * until tapped (`Opened.folder` is the key it asks about), and [picture] draws the blurred tile of one (null: the library's own,
+ * which loads the tile from the file's Uri).
+ */
+internal class ExternalVeil(val veil: ViewerVeil, val picture: (@Composable (Opened, Modifier) -> Unit)? = null)
 
 /**
  * The standalone viewer: swipes only through the handed-over items, zooms photos, plays videos (the library
@@ -126,9 +156,9 @@ internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit) {
  * edit: these files are not the library's.
  */
 @Composable
-private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit) {
+internal fun ExternalViewer(items: List<Opened>, onClose: () -> Unit, startIndex: Int = 0, veil: ExternalVeil? = null) {
     val context = LocalContext.current
-    val pager = rememberPagerState { items.size }
+    val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0))) { items.size }
     val video = rememberViewerVideo(muted = false, loop = false)
     val colors = viewerColors(ViewerBackground.BLACK)
     var chrome by remember { mutableStateOf(true) }
@@ -143,8 +173,22 @@ private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit) {
         )
     }
     val current = items[pager.settledPage.coerceIn(0, items.lastIndex)]
-    LaunchedEffect(pager.settledPage) {
-        video.bind(current.item().takeIf { current.kind == FormatKind.VIDEO && !current.gone }, autoplay = true)
+    // A page the veil still covers plays and loads nothing, and a page reached by swiping asks the Vault's lock to show
+    // (blurfix2); one shown sharp from a blurred folder, or half visible during a swipe, is kept out of the Recents card.
+    val currentItem = remember(current) { current.item() }
+    val currentCovered = veil != null && veil.veil.covers(currentItem)
+    val revealGate = rememberRevealGate(onOpenVault = null) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+    if (veil != null) {
+        SecureViewerPages(
+            onScreen = {
+                val shown = pager.layoutInfo.visiblePagesInfo.mapNotNull { items.getOrNull(it.index)?.item() }
+                shown + currentItem
+            },
+            covered = veil.veil::covers,
+        )
+    }
+    LaunchedEffect(pager.settledPage, currentCovered) {
+        video.bind(currentItem.takeIf { current.kind == FormatKind.VIDEO && !current.gone && !currentCovered }, autoplay = true)
     }
     Box(Modifier.fillMaxSize().background(colors.background).onSizeChanged { height.floatValue = it.height.toFloat() }) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { items[it].index }) { page ->
@@ -153,6 +197,11 @@ private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit) {
             val openWith = { HandOff.openWith(context, o.uri, o.mime) }
             val share = { HandOff.share(context, listOf(o.uri), o.mime) }
             when {
+                veil != null && !o.gone && veil.veil.covers(item) -> {
+                    val reveal = { if (veil.veil.needsGate(item)) revealGate.request { veil.veil.reveal(item.id) } else veil.veil.reveal(item.id) }
+                    val draw = veil.picture
+                    if (draw != null) BlurredViewerPage(item, onReveal = reveal, picture = { draw(o, it) }) else BlurredViewerPage(item, onReveal = reveal)
+                }
                 o.gone -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     ImageProblemState(ImageProblem.MISSING, FormatSupport.label(o.mime, o.name), null, null, null)
                 }
@@ -203,18 +252,22 @@ private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit) {
             ) {
                 ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onClose), tint = colors.content)
                 Column(Modifier.weight(1f).padding(horizontal = Spacing.s)) {
-                    Text(current.name.ifEmpty { "Shared file" }, color = colors.content, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (currentCovered) "Blurred ${if (current.kind == FormatKind.VIDEO) "video" else "photo"}" else current.name.ifEmpty { "Shared file" }, color = colors.content, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val sub = listOfNotNull(
-                        FormatSupport.label(current.mime, current.name, current.animated).ifEmpty { null },
+                        FormatSupport.label(current.mime, current.name, current.animated).ifEmpty { null }.takeIf { !currentCovered },
                         if (items.size > 1) "${pager.settledPage + 1} of ${items.size}" else null,
                     ).joinToString(" · ")
                     if (sub.isNotEmpty()) Text(sub, color = colors.contentVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
-                ToolbarIconButton(ToolbarAction("Share", Icons.Outlined.Share, { HandOff.share(context, listOf(current.uri), current.mime) }), tint = colors.content)
-                ToolbarIconButton(ToolbarAction("Open with another app", Icons.AutoMirrored.Outlined.OpenInNew, { HandOff.openWith(context, current.uri, current.mime) }), tint = colors.content)
+                if (CoveredPage.offers(PageAction.SHARE, currentCovered)) {
+                    ToolbarIconButton(ToolbarAction("Share", Icons.Outlined.Share, { HandOff.share(context, listOf(current.uri), current.mime) }), tint = colors.content)
+                }
+                if (CoveredPage.offers(PageAction.OPEN_WITH, currentCovered)) {
+                    ToolbarIconButton(ToolbarAction("Open with another app", Icons.AutoMirrored.Outlined.OpenInNew, { HandOff.openWith(context, current.uri, current.mime) }), tint = colors.content)
+                }
             }
         }
-        if (current.kind == FormatKind.VIDEO && !current.gone && video.loadedId == current.item().id && !video.failed) {
+        if (current.kind == FormatKind.VIDEO && !current.gone && !currentCovered && video.loadedId == currentItem.id && !video.failed) {
             AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
                 VideoControls(video, colors, Modifier.background(colors.scrim).navigationBarsPadding().padding(bottom = Spacing.s))
             }
@@ -259,7 +312,23 @@ private fun resolve(context: Context, inc: Incoming, index: Int): Opened {
     val providerType = decodeOrNull { resolver.getType(uri) }
     val sniffed = head?.let(FormatSniffer::sniff)
     val mime = OpenRequests.mime(inc.mime, providerType, name, sniffed?.format?.mimes?.first()) ?: "application/octet-stream"
-    return Opened(uri, mime, name, size, FormatSupport.kindOf(mime, name), gone = head == null, index = index, animated = sniffed?.animated)
+    val (folder, bucket) = folderOf(context, uri)
+    return Opened(uri, mime, name, size, FormatSupport.kindOf(mime, name), gone = head == null, index = index, animated = sniffed?.animated, folder = folder, bucket = bucket)
+}
+
+/** The library folder and album name of a handed-over [uri], or "" and "" when it does not say (docs/PRIVATE-BLUR.md). */
+private fun folderOf(context: Context, uri: Uri): Pair<String, String> {
+    if (uri.authority == MediaStore.AUTHORITY) {
+        val row = decodeOrNull {
+            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) OpenFolders.normalized(c.getString(0)) to c.getString(1).orEmpty() else null
+            }
+        }
+        return row ?: ("" to "")
+    }
+    val id = decodeOrNull { DocumentsContract.getDocumentId(uri) }
+    val path = OpenFolders.ofDocument(uri.authority, id).orEmpty()
+    return path to path.trimEnd('/').substringAfterLast('/')
 }
 
 /** Share and Open with for handed-over files (only what the sender granted is passed on; no persistable grant). */

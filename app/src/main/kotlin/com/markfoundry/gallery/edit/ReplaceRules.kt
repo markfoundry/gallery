@@ -14,6 +14,9 @@ enum class ReplaceBlock(val text: String) {
     ULTRA_HDR("Ultra HDR photos are saved as a copy. Replacing would lose the HDR."),
     TRANSPARENCY("Photos with see-through areas are saved as a copy. They would turn white."),
     LOCATION_HIDDEN("To replace, allow Photos to read photo locations. Without it the location would be lost."),
+    ANIMATED("Animated pictures are saved as a copy. Replacing would keep only the first frame."),
+    SAMSUNG_DATA("Photos with Samsung edit history or camera data are saved as a copy. Replacing would drop it."),
+    UNDO_PENDING("Replaced within the hour already. Another replace would lose that original, so save a copy."),
 }
 
 /** The encoding a replaced original is written in: always its own format, so its name and type stay true. */
@@ -37,17 +40,34 @@ object ReplaceRules {
         else -> null
     }
 
-    /** What keeps [mime] from being replaced, or null when it can be. */
-    fun block(mime: String, features: MediaFeatures, hasAlpha: Boolean, canReadLocation: Boolean): ReplaceBlock? {
+    /**
+     * What keeps [mime] from being replaced, or null when it can be. The last four are what only the decoded or opened file shows:
+     * [animated] (only the first frame would be written), [hasGainmap] (the decoder found an Ultra HDR gain map the XMP did not
+     * show), [samsungData] (edit history, camera data or a portrait's blur data in the trailer) and [backupKept] (the editor's
+     * one-hour backup of this photo exists: a second replace would take its place and the first original would be lost).
+     */
+    fun block(
+        mime: String,
+        features: MediaFeatures,
+        hasAlpha: Boolean,
+        canReadLocation: Boolean,
+        animated: Boolean = false,
+        hasGainmap: Boolean = false,
+        samsungData: Boolean = false,
+        backupKept: Boolean = false,
+    ): ReplaceBlock? {
         val m = mime.lowercase(Locale.ROOT)
         return when {
             m == "image/heic" || m == "image/heif" -> ReplaceBlock.HEIC
             m == "image/avif" -> ReplaceBlock.AVIF
             m == "image/gif" -> ReplaceBlock.GIF
             format(m) == null -> ReplaceBlock.OTHER_FORMAT
+            animated -> ReplaceBlock.ANIMATED
             features.motionPhoto -> ReplaceBlock.MOTION_PHOTO
-            features.ultraHdr -> ReplaceBlock.ULTRA_HDR
+            features.ultraHdr || hasGainmap -> ReplaceBlock.ULTRA_HDR
+            samsungData -> ReplaceBlock.SAMSUNG_DATA
             hasAlpha -> ReplaceBlock.TRANSPARENCY
+            backupKept -> ReplaceBlock.UNDO_PENDING
             !canReadLocation -> ReplaceBlock.LOCATION_HIDDEN
             else -> null
         }

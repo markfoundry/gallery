@@ -135,6 +135,10 @@ internal fun Results(
     bestMatch: Boolean = false,
     onBestMatch: () -> Unit = {},
     smartUsable: Boolean = false,
+    // Live Text: photos whose text matched (below the grid, or alone), and whether text in photos is searched at all.
+    textMatches: List<TextMatch> = emptyList(),
+    textSearch: Boolean = false,
+    onOpenText: (List<MediaItem>, Int) -> Unit = { _, _ -> },
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val hideKeyboard = remember(keyboard) {
@@ -147,20 +151,19 @@ internal fun Results(
     }
     val list = results ?: return
     Column(Modifier.fillMaxSize().nestedScroll(hideKeyboard)) {
-        if (list.isEmpty()) {
+        if (list.isEmpty() && textMatches.isEmpty()) {
             EmptyState(
                 Icons.Outlined.SearchOff,
                 if (smart) SmartInSearch.noResultsTitle(query) else noResultsTitle(query),
                 Modifier.appear(),
                 body = when {
                     smart -> SmartInSearch.noResultsBody(query)
-                    smartUsable -> SmartInSearch.SEARCH_SCOPE_WITH_SMART
-                    else -> SEARCH_SCOPE_TEXT
+                    else -> LiveTextInSearch.scope(textSearch, smartUsable)
                 },
                 actionLabel = if (filtersActive) "Clear filters" else null,
                 onAction = if (filtersActive) onClearFilters else null,
             )
-        } else {
+        } else if (list.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(start = Spacing.screenMargin + Spacing.xs, end = Spacing.s), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     ResultCount(list.size)
@@ -177,7 +180,7 @@ internal fun Results(
                     onOpen = { openInGridOrder(list, it, settings.gridDirection, onOpen) },
                     selection = selection,
                     state = grid,
-                    contentPadding = PaddingValues(bottom = barClearance() + Spacing.m),
+                    contentPadding = PaddingValues(bottom = if (textMatches.isEmpty()) barClearance() + Spacing.m else Spacing.m),
                     grouped = !(smart && bestMatch) && order != SearchOrder.LARGEST,
                     fastScroll = settings.fastScroller,
                     direction = settings.gridDirection,
@@ -186,8 +189,20 @@ internal fun Results(
                 )
             }
         }
+        // Live Text: under the grid it takes the lower part, with nothing above it it takes the screen.
+        if (textMatches.isNotEmpty()) {
+            TextMatchesPanel(
+                textMatches,
+                onOpen = onOpenText,
+                bottomPadding = barClearance() + Spacing.m,
+                modifier = Modifier.weight(if (list.isEmpty()) 1f else TEXT_PANEL_WEIGHT),
+            )
+        }
     }
 }
+
+/** With photos above it, the text panel gets this share of the grid's height. */
+private const val TEXT_PANEL_WEIGHT = 0.6f
 
 @Composable
 private fun ResultCount(n: Int, modifier: Modifier = Modifier) {

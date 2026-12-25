@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Face
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.SettingsBackupRestore
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -95,6 +97,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.backup.BackupStatus
+import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.ui.components.dot.PushedTitle
 import com.markfoundry.gallery.settings.UiStyle
 import com.markfoundry.gallery.data.LibraryViewModel
@@ -162,6 +166,7 @@ private val Page.icon: ImageVector
         Page.PRIVACY -> Icons.Outlined.Shield
         Page.PEOPLE -> Icons.Outlined.Face
         Page.SMART_SEARCH -> Icons.Outlined.ImageSearch
+        Page.LIVE_TEXT -> Icons.Outlined.TextFields
         Page.VAULT -> Icons.Outlined.Lock
         Page.BACKUP -> Icons.Outlined.SettingsBackupRestore
         Page.ABOUT, Page.HOME, Page.LOOK, Page.LICENCES -> Icons.Outlined.Info
@@ -206,6 +211,8 @@ fun SettingsScreen(
     // Smart search: its counts read the confirmed library; switches changed here reach WorkManager.
     val smartLibrary = rememberSmartLibrary(vm)
     SmartSearchSync(settings, rememberSmartUi(smartLibrary.takeIf { settings.smartSearchEnabled }))
+    // Live Text: its switches reach WorkManager from here too.
+    LiveTextSync(settings, rememberLiveTextUi(smartLibrary.takeIf { settings.liveTextEnabled && settings.liveTextIndex }))
 
     val first = Page.of(startPage)?.takeIf { it in SettingsIndex.layout }?.key ?: Page.HOME.key
     var stack by rememberSaveable { mutableStateOf(listOf(first)) }
@@ -479,6 +486,14 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
     val areas by produceState<AreaFacts?>(null, resumes) {
         value = withContext(Dispatchers.IO) { readOnDevice(context).let { AreaFacts(it.peopleOn, it.vaultSetUp) } }
     }
+    // usbbackup: the photo backup's one line (its last run), read from the backup's own files.
+    val photoBackup by produceState(BackupStatus.NOT_SET_UP, resumes) {
+        // The first call of BackupStores.config reads its file: off the main thread, with the rest.
+        value = withContext(Dispatchers.IO) {
+            val config = BackupStores.config(context).flow.value
+            BackupStatus.settingsLine(config.hasDestination, BackupStatus.readLastRun(context, config))
+        }
+    }
     val hits = remember(query, s, ctx.env) { SettingsRegistry.search(query, s, ctx.env) }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) onDone() }
 
@@ -493,11 +508,13 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
             buildList {
                 // Smart search (owner request 12-25): a settings page of its own, next to People.
                 add(page(Page.SMART_SEARCH))
+                add(page(Page.LIVE_TEXT))
                 val open = ctx.actions.openRoute
                 if (open != null) {
                     val a = areas
                     add(HomeRow("people", "People", if (a?.peopleOn == true) "On, face data stays on this phone" else "Off", Page.PEOPLE.icon) { open("people") })
                     add(HomeRow("vault", "Vault", if (a?.vaultSetUp == true) "Set up, locked with your PIN" else "Not set up", Page.VAULT.icon) { open("vault") })
+                    add(HomeRow("photobackup", "Back up photos", photoBackup, Icons.Outlined.Backup) { open("backup") }) // usbbackup
                 }
                 add(page(Page.BACKUP))
             },

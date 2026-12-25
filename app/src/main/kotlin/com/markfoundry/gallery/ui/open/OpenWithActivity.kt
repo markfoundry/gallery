@@ -35,7 +35,7 @@ class OpenWithActivity : ComponentActivity() {
         setContent {
             val settings by store.flow.collectAsStateWithLifecycle()
             SecureAppWindow(settings.hideRecentsPreview) // statsblur: "Hide app preview in recent apps" covers every screen of the app
-            GalleryTheme(settings) { OpenWithScreen(incoming, onClose = ::finish) }
+            GalleryTheme(settings) { OpenWithScreen(incoming, onClose = ::finish, blurInViewer = settings.blurInViewer) }
         }
     }
 

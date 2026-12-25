@@ -1,0 +1,217 @@
+package com.markfoundry.gallery.backup
+
+import android.content.Context
+import android.database.sqlite.SQLiteException
+import android.net.Uri
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.BackupConfig
+import com.markfoundry.gallery.domain.BackupPlanner
+import com.markfoundry.gallery.domain.BackupRecord
+import com.markfoundry.gallery.domain.BackupRun
+import com.markfoundry.gallery.domain.BackupSkip
+import com.markfoundry.gallery.domain.BackupSelection
+import com.markfoundry.gallery.domain.BackupText
+import java.time.ZoneId
+import java.util.Locale
+
+/** Where a backup stands, for the Library card and the backup page: nothing here touches the drive. */
+data class BackupOverview(
+    val configured: Boolean,
+    val destName: String = "",
+    /** Files in the chosen folders that are not in the ledger yet. */
+    val pending: Int = 0,
+    val pendingBytes: Long = 0,
+    val lastRun: BackupRun? = null,
+    /** Files the drive refused for their size, left alone until they change. */
+    val skipped: Int = 0,
+    /** Adding photos to the Vault is not finished: nothing is backed up until it is. */
+    val heldByVault: Boolean = false,
+)
+
+object BackupStatus {
+    /** Works out the overview from the pieces; the Android side below reads them. */
+    fun overview(
+        config: BackupConfig,
+        items: List<MediaItem>,
+        records: Map<String, BackupRecord>,
+        lastRun: BackupRun?,
+        skipped: Map<String, BackupSkip> = emptyMap(),
+        held: Boolean = false,
+        isOnDrive: (BackupRecord) -> Boolean = { true },
+    ): BackupOverview {
+        if (!config.hasDestination) return BackupOverview(configured = false)
+        if (held) return BackupOverview(true, config.destName, lastRun = lastRun, heldByVault = true)
+        val plan = BackupPlanner.plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), records, skipped, isOnDrive)
+        return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun, plan.skipped)
+    }
+
+    /**
+     * Blocking (a ledger query): call it off the main thread. [checkDrive]: also look in the drive's folders for each copy
+     * the ledger knows, so a copy deleted there counts as not backed up (the backup page); the Library card counts by the
+     * ledger alone, since it must not wake a drive. Null when the ledger cannot be read (a full phone, a damaged file).
+     */
+    fun read(context: Context, config: BackupConfig, items: List<MediaItem>, checkDrive: Boolean = false): BackupOverview? {
+        val tree = config.treeUri ?: return BackupOverview(configured = false)
+        val presence = if (checkDrive) drivePresence(context, tree) else null
+        return readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence)
+    }
+
+    /** [read] with the pieces handed in. */
+    fun readFrom(
+        ledger: BackupLedger,
+        config: BackupConfig,
+        items: List<MediaItem>,
+        held: Boolean,
+        isOnDrive: ((BackupRecord) -> Boolean)? = null,
+    ): BackupOverview? {
+        val tree = config.treeUri ?: return BackupOverview(configured = false)
+        return try {
+            val id = BackupTargetIds.saf(tree)
+            val records = ledger.records(id)
+            val lastRun = ledger.lastRun(id)
+            val skipped = ledger.skipped(id)
+            if (isOnDrive == null) {
+                overview(config, items, records, lastRun, skipped, held)
+            } else {
+                try {
+                    overview(config, items, records, lastRun, skipped, held, isOnDrive)
+                } catch (e: TargetUnavailable) {
+                    // The drive went away while it was looked at: the ledger's own count is what there is.
+                    overview(config, items, records, lastRun, skipped, held)
+                } catch (e: TargetFull) {
+                    // DrivePresence tells a full drive on, since a copy is never made on a doubt; reading is not writing.
+                    overview(config, items, records, lastRun, skipped, held)
+                }
+            }
+        } catch (e: LedgerFull) {
+            null
+        } catch (e: SQLiteException) {
+            null
+        }
+    }
+
+    private fun drivePresence(context: Context, tree: String): ((BackupRecord) -> Boolean)? = try {
+        val presence = DrivePresence(SafBackupTarget(context, Uri.parse(tree)))
+        presence::isThere
+    } catch (e: RuntimeException) {
+        null
+    }
+
+    /** The last backup alone, for Settings, where reading every record would be too much. Blocking. Null when the ledger cannot be read. */
+    fun readLastRun(context: Context, config: BackupConfig): BackupRun? = lastRunFrom(BackupStores.ledger(context), config)
+
+    fun lastRunFrom(ledger: BackupLedger, config: BackupConfig): BackupRun? {
+        val tree = config.treeUri ?: return null
+        return try {
+            ledger.lastRun(BackupTargetIds.saf(tree))
+        } catch (e: LedgerFull) {
+            null
+        } catch (e: SQLiteException) {
+            null
+        }
+    }
+
+    /** The short line on the Library's "Back up" tool card: a count leads, so the Dot form can show it as a number. */
+    fun toolLine(o: BackupOverview, locale: Locale = Locale.getDefault()): String = when {
+        !o.configured -> TOOL_NOT_SET_UP
+        o.heldByVault -> "Waiting for the Vault"
+        o.pending > 0 -> "${com.markfoundry.gallery.domain.SizeFormat.count(o.pending, locale)} to back up"
+        else -> "Up to date"
+    }
+
+    const val TOOL_NOT_SET_UP = "Not set up"
+    const val TOOL_RUNNING = "Backing up now"
+
+    /** The one line under Settings' "Back up photos" row. */
+    fun settingsLine(configured: Boolean, run: BackupRun?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+        if (!configured) NOT_SET_UP else BackupText.lastBackup(run, zone, locale)
+
+    const val NOT_SET_UP = "Copy new photos to a drive or folder"
+}
+
+/** How a run's end reads on the backup page. */
+data class BackupMessage(val tone: Tone, val title: String, val body: String) {
+    enum class Tone { INFO, WARNING, ERROR }
+}
+
+object BackupMessages {
+    const val VAULT_FIRST = "Finish adding to the Vault first"
+    private const val TOO_BIG_BODY = "A drive formatted as FAT32 cannot hold a file over 4 GB. Format it as exFAT, or choose another drive for these."
+
+    /** Shown while an import into the Vault is unfinished, and when a run ended because of it. */
+    fun vaultHold() = BackupMessage(
+        BackupMessage.Tone.WARNING, VAULT_FIRST,
+        "Some photos you chose for the Vault are still in your library. Open the Vault and finish adding them, or leave them there, then back up again. " +
+            "Until then nothing is copied, so no photo is backed up without its protection.",
+    )
+
+    private fun tooBig(n: Int) = if (n > 0) " $TOO_BIG_BODY" else ""
+
+    /** What to tell the user about how [r] ended, or null when it went as hoped. [dest] is the drive's name. */
+    fun finish(r: BackupResult, dest: String, locale: Locale = Locale.getDefault()): BackupMessage? {
+        val name = dest.ifBlank { "the drive" }
+        fun files(n: Int) = BackupText.files(n, locale)
+        fun were(n: Int) = if (n == 1) "was" else "were"
+        return when (val end = r.end) {
+            BackupEnd.Complete -> when {
+                r.failed == 0 && r.skipped == 0 -> null
+                r.failed == 0 -> BackupMessage(
+                    BackupMessage.Tone.WARNING, if (r.skipped == 1) "1 file is too big for this drive" else "${files(r.skipped)} are too big for this drive",
+                    "$TOO_BIG_BODY Everything else was copied.",
+                )
+                r.failed == 1 -> BackupMessage(
+                    BackupMessage.Tone.WARNING, "1 file could not be copied",
+                    "It is still in the not-backed-up count. Back up again to try it once more." + tooBig(r.skipped),
+                )
+                else -> BackupMessage(
+                    BackupMessage.Tone.WARNING, "${files(r.failed)} could not be copied",
+                    "They are still in the not-backed-up count. Back up again to try them once more." + tooBig(r.skipped),
+                )
+            }
+            is BackupEnd.Refused -> BackupMessage(
+                BackupMessage.Tone.ERROR, "Not enough room on $name",
+                "This backup needs ${com.markfoundry.gallery.domain.SizeFormat.bytes(end.needed, locale)} and the drive has " +
+                    "${com.markfoundry.gallery.domain.SizeFormat.bytes(end.free, locale)} free. Choose fewer folders or free up space on the drive.",
+            )
+            BackupEnd.DriveFull -> BackupMessage(
+                BackupMessage.Tone.ERROR, if (dest.isBlank()) "The drive is full" else "$name is full",
+                if (r.copied > 0) {
+                    "${files(r.copied)} ${were(r.copied)} copied before it filled up. Free up space on the drive and back up again to go on."
+                } else {
+                    "Free up space on the drive and back up again."
+                },
+            )
+            BackupEnd.Unavailable -> BackupMessage(
+                BackupMessage.Tone.ERROR, if (dest.isBlank()) "The drive was disconnected" else "$name was disconnected",
+                if (r.copied > 0) {
+                    "${files(r.copied)} ${were(r.copied)} copied before it stopped. Plug it back in and back up again to go on. Nothing was lost."
+                } else {
+                    "Plug it back in and try again."
+                },
+            )
+            BackupEnd.NoAccess -> BackupMessage(
+                BackupMessage.Tone.ERROR, "Photos can no longer write to ${if (dest.isBlank()) "the drive" else name}",
+                "Android took the permission back. Choose the folder or drive again.",
+            )
+            BackupEnd.VaultImportOpen -> vaultHold()
+            BackupEnd.PhoneFull -> BackupMessage(
+                BackupMessage.Tone.ERROR, "Not enough room on this phone",
+                "Photos needs a little room on this phone to keep its list of what is copied. " +
+                    (if (r.copied > 0) "${files(r.copied)} ${were(r.copied)} copied before it ran out. " else "") +
+                    "Free up some space and back up again to go on.",
+            )
+            BackupEnd.ReadOnly -> BackupMessage(
+                BackupMessage.Tone.ERROR, if (dest.isBlank()) "The drive is write-protected" else "$name is write-protected",
+                "Switch off the lock on the card or drive, then back up again. Or choose another folder or drive.",
+            )
+            BackupEnd.NoLibraryAccess -> BackupMessage(
+                BackupMessage.Tone.ERROR, "Photos cannot read your photos and videos",
+                "Allow Photos to see photos and videos in the phone's settings, then back up again.",
+            )
+            BackupEnd.Stopped -> BackupMessage(
+                BackupMessage.Tone.INFO, "Stopped",
+                if (r.copied > 0) "${files(r.copied)} ${were(r.copied)} copied. Back up again to go on from there." else "Back up again whenever you like.",
+            )
+        }
+    }
+}

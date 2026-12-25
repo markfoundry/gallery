@@ -60,6 +60,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.markfoundry.gallery.backup.BackupAuto // usbbackup
+import com.markfoundry.gallery.backup.BackupLibrary // usbbackup
 import com.markfoundry.gallery.ui.components.dot.ShutterRoutes
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.components.dot.dotShutter
@@ -75,6 +77,7 @@ import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.CleanupEngine
+import com.markfoundry.gallery.domain.BlurredCopies
 import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.domain.CollectionKind
 import com.markfoundry.gallery.settings.AppSettings
@@ -110,6 +113,8 @@ import com.markfoundry.gallery.ui.library.PhotosTab
 import com.markfoundry.gallery.ui.map.MapEntry // worldmap
 import com.markfoundry.gallery.ui.editor.EditorScreen
 import com.markfoundry.gallery.ui.editor.showSavedCopy
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.showCopyNote
 import com.markfoundry.gallery.ui.memories.MemoriesEntry
 import com.markfoundry.gallery.ui.memories.MemoryStrip
 import com.markfoundry.gallery.ui.onboarding.LibraryLoading
@@ -133,6 +138,8 @@ import kotlinx.coroutines.launch
 import com.markfoundry.gallery.ui.audio.AudioEntry // formats
 import com.markfoundry.gallery.ui.tags.TagsEntry // tags
 import com.markfoundry.gallery.ui.tags.rememberTagReconcile // tags
+import com.markfoundry.gallery.ui.backup.BackupEntry // usbbackup
+import com.markfoundry.gallery.ui.drives.DrivesEntry // usbbackup
 import com.markfoundry.gallery.ui.open.LibraryOpenRequests // formats
 import com.markfoundry.gallery.ui.stats.StatsEntry // statsblur
 
@@ -164,6 +171,8 @@ object Route {
     const val AUDIO = "audio" // formats: Library > Audio
     const val TAGS = "tags" // tags: Library > Tags
     const val STATS = "stats" // statsblur: Library > Stats
+    const val DRIVES = "drives" // usbbackup: Library > Drives and folders
+    const val BACKUP = "backup" // usbbackup: Settings > Back up photos
 
     /** The three tab roots, in bar order. */
     val tabs = listOf(PHOTOS, ALBUMS, SEARCH)
@@ -179,6 +188,7 @@ object Route {
         AUDIO, // formats
         TAGS, // tags
         STATS, // statsblur
+        DRIVES, BACKUP, // usbbackup
     )
 
     fun startOf(tab: StartTab): String = when (tab) {
@@ -231,6 +241,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
     // Access can change in system settings and photos change while we are away (only then does it load again).
     LifecycleResumeEffect(Unit) {
         vm.refreshIfChanged()
+        BackupAuto.onAppOpened(context, BackupLibrary.of(vm)) // usbbackup: only does anything when the user turned "when I open the app" on
         onPauseOrDispose {}
     }
     val nav = rememberNavController()
@@ -446,6 +457,9 @@ private fun Routes(
                 screen(Route.AUDIO) { AudioEntry(onBack = { nav.popBackStack() }) } // formats
                 screen(Route.TAGS) { TagsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // tags
                 screen(Route.STATS) { StatsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // statsblur
+                // usbbackup
+                screen(Route.DRIVES) { DrivesEntry(vm, settings, onBack = { nav.popBackStack() }, onOpenBackup = { nav.navigate(Route.BACKUP) { launchSingleTop = true } }) }
+                screen(Route.BACKUP) { BackupEntry(vm, onBack = { nav.popBackStack() }, onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } }) }
                 screen(Route.HIDDEN_ALBUMS) {
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
                 }
@@ -457,6 +471,7 @@ private fun Routes(
                             nav.popBackStack()
                         },
                         onEdit = { item -> nav.navigate("editor/${item.id}") },
+                        onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } }, // blurfix2: the lock for a covered page
                         onShowInFolder = { key ->
                             vm.closeViewer()
                             nav.popBackStack()
@@ -475,8 +490,14 @@ private fun Routes(
                             onSaved = { copy ->
                                 nav.popBackStack()
                                 scope.launch {
-                                    messages.showSavedCopy {
-                                        vm.items.value?.firstOrNull { it.id == copy.id }?.let { open(listOf(it), 0) }
+                                    // blurfix2: a copy of a blurred photo that landed in a folder nothing blurs says so instead of "View".
+                                    val note = BlurredCopies.note(target, copy.relativePath, PrivateBlur.current)
+                                    if (note != null) {
+                                        messages.showCopyNote(note)
+                                    } else {
+                                        messages.showSavedCopy {
+                                            vm.items.value?.firstOrNull { it.id == copy.id }?.let { open(listOf(it), 0) }
+                                        }
                                     }
                                 }
                             },

@@ -7,6 +7,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 
 /** Photos and videos, with the bytes they take. */
@@ -286,10 +287,34 @@ object StatsCompute {
 
 /** How camera names are written, so "SAMSUNG" and "samsung " are one camera. */
 internal object MediaFormatNames {
-    fun device(make: String?, model: String?): String? =
-        MediaFormat.camera(make?.squish(), model?.squish())?.takeIf { it.isNotEmpty() }
+    /**
+     * A Stats tick cleans the camera name of every photo read so far, and a library has a handful of distinct names:
+     * each raw name is cleaned once (the answer is kept per make, then per model; "" holds "no name").
+     */
+    private val devices = ConcurrentHashMap<String, ConcurrentHashMap<String, String>>()
+    private val lenses = ConcurrentHashMap<String, String>()
 
-    fun lens(lens: String?): String? = lens?.squish()?.takeIf { it.isNotEmpty() }
+    fun device(make: String?, model: String?): String? {
+        val byModel = modelsOf(make ?: NONE)
+        return byModel.getOrPut(model ?: NONE) { MediaFormat.camera(make?.squish(), model?.squish())?.takeIf { it.isNotEmpty() }.orEmpty() }.ifEmpty { null }
+    }
+
+    fun lens(lens: String?): String? {
+        if (lens == null) return null
+        if (lenses.size > MAX_NAMES) lenses.clear()
+        return lenses.getOrPut(lens) { lens.squish() }.ifEmpty { null }
+    }
+
+    private fun modelsOf(make: String): ConcurrentHashMap<String, String> {
+        if (devices.size > MAX_NAMES) devices.clear()
+        return devices.getOrPut(make) { ConcurrentHashMap() }
+    }
+
+    /** The key of a missing make or model: different from an empty one, which squishes to an empty name. */
+    private const val NONE = "\u0000"
+
+    /** Raw EXIF text is at most a few dozen distinct values; a library of odd files must not grow the cache without end. */
+    private const val MAX_NAMES = 2_000
 
     private val SPACES = Regex("\\s+")
 

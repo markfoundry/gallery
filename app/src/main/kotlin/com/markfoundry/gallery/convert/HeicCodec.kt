@@ -63,19 +63,24 @@ class HeicCodec : Closeable {
 internal object HeicDecode {
     private const val TAG = "HeicConvert"
 
-    fun srgb(source: ImageDecoder.Source, sample: Int = 1): Bitmap {
-        val bitmap = ImageDecoder.decodeBitmap(source) { d, _, _ ->
-            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
-            if (sample > 1) d.setTargetSampleSize(sample)
-        }
-        // An Ultra HDR photo decodes as its base (SDR) picture with the gain map attached for drawing on HDR screens.
-        // The HEIC takes the base pixels only (HeifWriter cannot keep the gain map), so say so and let go of it.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && bitmap.hasGainmap()) {
+    fun srgb(source: ImageDecoder.Source, sample: Int = 1): Bitmap = ImageDecoder.decodeBitmap(source) { d, _, _ ->
+        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+        if (sample > 1) d.setTargetSampleSize(sample)
+    }
+
+    /**
+     * An Ultra HDR photo decodes as its base (SDR) picture with the gain map attached for drawing on HDR screens. The
+     * decoder, not the file's XMP, says whether there is one (API 34 and up; before that none is ever attached).
+     */
+    fun hasGainmap(bitmap: Bitmap): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && bitmap.hasGainmap()
+
+    /** The HEIC takes the base pixels only (HeifWriter cannot keep the gain map), so say so and let go of it. */
+    fun dropGainmap(bitmap: Bitmap) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             Log.i(TAG, "srgb: gain map not carried, base picture only")
             bitmap.gainmap = null
         }
-        return bitmap
     }
 
     /** The I420 frame of the top-left [w] x [h] region of [bitmap] (sRGB; both even, at most its size; all of it by default). */
@@ -152,14 +157,19 @@ object HeicSupport {
 
     private fun isHardware(info: MediaCodecInfo) = info.isHardwareAccelerated
 
+    /** The answer kept for this app version and system build, or null when there is none yet: no self-test is run. Small file read: off the main thread. */
+    fun cached(context: Context): Boolean? {
+        val file = File(File(context.applicationContext.noBackupFilesDir, ConvertFiles.DIR), FILE)
+        val key = "${appVersion(context)}|${Build.FINGERPRINT}"
+        return runCatching { JSONObject(file.readText()) }.getOrNull()?.takeIf { it.optString("key") == key }?.optBoolean("ok")
+    }
+
     /** The cached answer, or the self-test run now (a second or two, off the main thread). */
     fun check(context: Context): Boolean {
         val dir = File(context.applicationContext.noBackupFilesDir, ConvertFiles.DIR)
         val file = File(dir, FILE)
         val key = "${appVersion(context)}|${Build.FINGERPRINT}"
-        runCatching { JSONObject(file.readText()) }.getOrNull()?.let { o ->
-            if (o.optString("key") == key) return o.optBoolean("ok")
-        }
+        cached(context)?.let { return it }
         val ok = hasEncoder() && selfTest(File(context.applicationContext.cacheDir, ConvertFiles.DIR))
         dir.mkdirs()
         DurableJson.write(file, JSONObject().put("key", key).put("ok", ok).put("encoders", encoders().joinToString("; ")).toString())

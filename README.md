@@ -51,6 +51,7 @@ Everything that is not the timeline lives in the Library tab.
 - **Tools:** People, Vault and Cleanup.
 - **Tags:** put tags, stars and a colour label on photos, then open them from Library > Tags or type `#beach` in Search. They stay in Photos only: the files are not changed.
 - **Stats and blur:** Library > Stats shows your library in numbers (years, a calendar of dots, busiest day, streaks, folders, formats, cameras). Blur the thumbnails of any folder so a glance sees nothing; it hides, it does not lock, the Vault does that.
+- **Drives and back up:** browse a USB drive or card, and copy new photos to one.
 
 You can also move or copy photos to another folder.
 
@@ -74,6 +75,7 @@ Change one of a look's settings and it becomes Custom, so your tweaks are kept. 
 - Videos start muted. Choose Off, Muted or With sound.
 - GIFs and animated WebP play. Motion Photos play their moving part.
 - **Cut out subject** (More menu): lifts the person, pet or object out of the background on the phone. Preview it on see-through, white, black or colour, soften the edge, add a white sticker border, then share it as a PNG, save it as a new PNG copy or copy it. The original is never changed.
+- **Convert to HEIC** and **Compress** (More menu, and the selection menu for several photos): turn a JPG into a smaller HEIC, or shrink a JPG, PNG or WebP by quality and size, and see the new size before you save. The JPG is kept unless you choose to move it to Trash; a compressed photo is saved as a copy or replaces the original, as you set for edits. Both have Undo.
 - Rotate left or right keeps the file's format and size: a JPEG changes only its orientation, a HEIC changes only its rotation flag and stays a HEIC of the same size. PNG and WebP are saved as a rotated copy in the same format. A JPEG copy is made only if you ask for it, and animated pictures are not rotated.
 
 ### Editing
@@ -120,6 +122,15 @@ A few features need a model file that is too big to ship inside the app. Photos 
 - **Wi-Fi first.** Downloads wait for Wi-Fi and for the battery not to be low. Mobile data is a setting, or one tap for one download, and never while roaming. They carry on after the app is closed, resume where they stopped and can be cancelled.
 - **Checked and kept private.** Each file is kept only if its size and SHA-256 are exactly the listed ones. Models are stored in the app's own storage. Settings > Privacy > Downloaded models shows each one with its size and Delete.
 
+### Live Text
+
+Open a photo with writing in it and a small Text button appears (once the model files below are on the phone). Tap it, pick the lines you want, then copy or share them. Search finds photos by the words in them.
+
+- **On by default.** Settings > Live Text turns it off, and turns off the search side separately.
+- **Two model files, downloaded once.** Live Text reads with PP-OCRv4 from PaddleOCR, in the ONNX files by RapidOCR, about 16 MB. They are not inside the app: the first time you want Live Text, a sheet names the files and where they come from, and nothing downloads until you say Download. After that it works offline, and your photos and the words found never leave the phone.
+- **Searching text needs an index.** Photos reads each photo once, while the phone is charging by default, and keeps the text it finds in its own storage as plain text (not encrypted). Settings > Live Text shows the progress and deletes the index.
+- **Printed Chinese and English only.** No handwriting, no upside-down text, and no Hindi or other scripts yet. It is new and is being tuned on real photos.
+
 ### People
 
 - **Off until you turn it on.** When you do, Photos finds faces in your photos on the phone and groups them. Name a group to find that person in Search.
@@ -155,6 +166,12 @@ Find what takes up space: **Duplicates**, **Similar shots**, **Screenshots**, **
 - Other apps can open photos, videos and audio files in Photos, and share photos and videos into it. Photos reads only what the other app allowed.
 - Photos can be the picker when another app asks you to choose a photo or video.
 - **Library > Audio** lists music, recordings and voice notes and plays them: pause, seek, skip 10 seconds, speed from 0.5x to 2x, and loop. It asks for audio access the first time you open it. Audio never shows up in the Photos grid.
+
+### Drives and back up
+
+- **Library > Drives and folders** adds a USB drive, memory card or any folder with Android's folder picker. Photos lists the photos and videos in it, opens them in the viewer, and copies the ones you select to this phone (Pictures, in a folder named like the one they came from). It reads only the folders you added and never changes anything on a drive.
+- **Library > Back up photos** copies new photos and videos to a folder or drive you choose. It takes the Camera folder unless you pick others, arranges files by year and month or like on the phone, copies one file at a time into a "Photos backup" folder, reads every copy back to check it and goes on from where it stopped. It never deletes anything from the phone, never writes over a file already there (a clash gets a number), leaves out the Vault and Trash, and waits while photos you chose for the Vault are still being added. It shows "Not backed up yet" and the date of the last backup, and can start when you open the app with the drive in (off until you turn it on).
+- A backup goes only where you point it. Nothing is sent anywhere else.
 
 ## Formats
 
@@ -205,8 +222,8 @@ Not in the app yet:
 
 - **Save space:** turn JPEG photos into smaller HEIC files. In progress.
 - **Place names for Trips.** This needs an offline file of place names, which is not included yet. Until then a trip is named after its folder, or called something like "Weekend away".
-- **Better People and Smart search results.** Both are new and are being tuned on real photos.
-- **Checks on real phones:** fingerprint unlock, People on real faces, Smart search speed, TalkBack, and camera formats.
+- **Better People, Smart search and Live Text results.** All three are new and are being tuned on real photos.
+- **Checks on real phones:** fingerprint unlock, People on real faces, Smart search speed, Live Text on real photos, TalkBack, camera formats, and Drives and Back up photos with a real USB drive and memory card.
 - **A final name** and a store listing.
 
 ## Requirements
@@ -215,6 +232,7 @@ Not in the app yet:
 - A phone with a 64-bit ARM processor (arm64), which most recent phones have.
 - About 40 MB of space for the app.
 - Smart search: about 150 MB more for its model files, plus the small index. Downloading them needs an internet connection once; searching never does.
+- Live Text: about 16 MB more for its two model files, downloaded once when you ask, plus the small text index.
 
 Some parts need a newer Android: media management and AVIF need Android 12, choosing only some photos needs Android 14.
 
@@ -229,8 +247,8 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 | Music and audio | Only for Library > Audio | The first time you open Audio |
 | Media management (optional) | To move, delete and edit without a prompt each time | Offered once. You allow it in Android's settings |
 | Fingerprint or face | To open the Vault | No prompt |
-| Notifications | Only for a scan or a model download you start | When you tap Scan now |
-| Work in the background | To finish a scan or a model download you start, with a notification | No prompt |
+| Notifications | Only for a scan, a backup or a model download you start | When you tap Scan now or Back up now |
+| Work in the background | To finish a scan, a backup, a copy from a drive or a model download you start, with a notification | No prompt |
 | Internet | Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data | Nothing connects until you tap Download on a sheet, or turn on Allow model downloads |
 
 **What Photos keeps on the phone**
@@ -238,6 +256,8 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 - A copy of Android's photo list (names, folders, sizes, dates), for a quick start.
 - Photo fingerprints (hashes) for Cleanup, and photo locations for Trips.
 - Your settings, albums you made, hidden albums, dates you set in Photos only, and recent searches.
+- Live Text's index of the text in your photos (plain text, on by default; you can turn it off or delete it).
+- The drives and folders you added, where your backup goes, and a list of what was already copied (names, sizes and dates, never the photos).
 - If you turn them on: People's face data (encrypted), the Vault (encrypted), Smart search's model files and index, and any model files you downloaded, with a note of which downloads you allowed.
 - Short-lived working copies while something is saved or shared. Backups of originals you replaced are deleted after an hour.
 
@@ -266,7 +286,7 @@ Inside the app, **Settings > Privacy** lists every permission (read from Android
 No. Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier. There is no account and no server of ours. The only requests are for model files you chose, to huggingface.co or github.com and the download servers they hand the files to. Check App info > Permissions on your phone, and Settings > Privacy in the app.
 
 **Does it back up my photos?**
-No. It is a gallery, not a backup. Keep your own backup of anything that matters.
+Only if you ask. Library > Back up photos copies new photos to a USB drive, memory card or folder you choose. Nothing goes to the internet, and it never deletes anything from the phone. Keep your own second copy of anything that matters.
 
 **Why does it ask for media management (MANAGE_MEDIA)?**
 Without it, Android shows a confirmation each time an app moves, deletes or edits a photo. With it, Photos can do that in one tap. It is optional. Deleted items still go to Trash for 30 days.
@@ -313,7 +333,7 @@ Only the copyright holder, Priyanshu Garg, can do those things or give permissio
 
 ### Third-party credits
 
-Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, Cut out subject uses U-2-Net small, and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
+Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, Live Text uses PaddleOCR's PP-OCRv4 text models (as ONNX files by RapidOCR), Cut out subject uses U-2-Net small, and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
 
 ### Contributing
 

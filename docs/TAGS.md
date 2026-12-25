@@ -84,6 +84,9 @@ rebuilt, so they got a durable file of their own, `databases/tags.db` (`data/Tag
     in memory) is written to the new file, then the notice is set;
   - at the **next start** when the app died after the move and before telling (the marker is still there).
 
+  The marker is removed only after the write that carries the notice (or a full rewrite of a library that has it) has
+  succeeded, never when it is merely looked at: a restart before the notice reached the disk still tells the user.
+
   `TagStoreTest` runs all three on real garbage files, and the damage is what the `sqlite3` tool itself reports ("file is
   not a database"), not a check of ours. Not run on the JVM: Android's `SQLiteDatabaseCorruptException` and the helper's own
   call of the error handler. `.kept` is counted in the Privacy page's size of `tags.db` and listed in `PRIVACY.md`.
@@ -96,9 +99,14 @@ rebuilt, so they got a durable file of their own, `databases/tags.db` (`data/Tag
   call `suspend TagStore.edit(change)`, which runs in `NonCancellable` on a background dispatcher, so a closing screen
   cannot cancel half an edit and the main thread never copies the library. `remap` waits for its write.
 - **A write that could not be saved is not forgotten.** When a write and the full rewrite that follows it both fail (a
-  full disk), the store is "not on disk": from then on EVERY write is a full rewrite of the library as it is, until one
-  succeeds. A later small write that happens to work therefore can never hide the change that was lost. `remap` answers
-  `Moved` only when the write was clean.
+  full disk), the store is "not on disk": from then on a write is a full rewrite of the library as it is, until one
+  succeeds, and only the NEWEST queued write rewrites (the older ones are covered by it, so N quick taps cost one rewrite,
+  not N). If that rewrite fails, the small write is still tried (it may work where the big one could not), but the store
+  stays "not on disk": a small write that happens to work can never hide the change that was lost. `remap` answers `Moved`
+  only when the write was clean, and `TagStore.healthy` (readable and on disk) is what the converter checks before each photo.
+- **An upgrade ends with a read check.** The last thing `onUpgrade` does is ask each start query for zero rows
+  (`LIMIT 0`); one that cannot be answered throws, so a file the app could not read afterwards is rolled back, never stamped
+  as version 2.
 
 ## 3. Which file a tag belongs to
 
@@ -118,6 +126,18 @@ entry). But when one of the two has no entry yet, tagging it takes the other's e
 photo that MediaStore renumbered), and after a MediaStore rebuild the two cannot be told apart at all. Telling them apart
 needs the volume on `MediaItem` and in `media_prints`, which is a change to the library index and the media source (other
 builders' files) and a schema step; it is left as it is.
+
+While a volume that held tagged photos is out, or the mounted volumes are not known, clean-up also does not hand an entry
+over to a photo by its print alone (the second pass is skipped): the photo with that print may be the twin on another
+volume, not the entry's own. Such an entry waits, marked missing, and nothing drops it (see below); it is found again by
+its id when its volume is back, or by its print once every volume is accounted for.
+
+**Undo after a re-tag and a renumber can differ (accepted).** Undo reverses one change on the entry that has the change's
+own print and MediaStore id. If, after that change, every tag was taken off the photo (its entry was forgotten), it was
+tagged again (a new entry) and MediaStore then gave it another id, Undo finds no entry with the old id and makes the old
+one again. No photo has that id any more, so the restored tags show on no photo and the entry is dropped by the usual
+30-day clean-up; the tags the photo has now are untouched and none that are visible are lost. In every other order Undo is
+exact (`TagsTest`).
 
 `TagStore.reconcile` runs when the library loads (`rememberTagReconcile`): it refreshes keys, marks photos that are
 gone as missing and drops them only after 30 days. A read with no library at all (Trash only) is treated as a failed
@@ -165,8 +185,13 @@ entry gets both sets of tags and the two entries become one (its own rating and 
 The converter's registry (`convert/MediaIdRemap.kt`) has tags registered in `convert/ConvertStores.kt` (`TagsRemap`): a
 `MediaIdStore.remap` now answers a Boolean, which for tags is `result.canTrashOriginal`. `MediaIdRemap.apply` reports a
 store that threw or answered false, and `ConvertRun` then keeps that photo's JPG: it is not sent to Trash, the rest of its
-remap is undone and its HEIC is taken back (the photo is noted as "not saved" and can be converted again). `ConvertRunTest`
-and `MediaIdRemapTest` cover it. Another area that registers a store must answer true only when its data is safe.
+remap is undone and its HEIC is taken back (the photo is noted as "its tags couldn't be moved" and can be converted again).
+Before each photo the converter asks `TagStore.healthy` (`MediaIdStore.ready`): while the file cannot be read, or something
+on screen is not on disk, the run ends at once with its own notice (Tags, Try again) instead of encoding photos it would
+have to throw away. Undo all, the crash recovery and the roll-back never delete a HEIC (nor note the photo as undone)
+while a store that held the photo's data cannot give it back: with tags unreadable the HEIC stays, the screen says so, and
+Undo all is asked again once Try again worked. `ConvertRunTest`, `MediaIdRemapTest` and `TagStoreTest` cover it. Another
+area that registers a store must answer true only when its data is safe (and true when it only keeps a rebuildable cache).
 
 ## 5. Search
 

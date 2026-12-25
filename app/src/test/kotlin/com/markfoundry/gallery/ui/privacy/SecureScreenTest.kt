@@ -36,4 +36,14 @@ class SecureScreenTest {
         assertFalse(SecureScreen.holdsViewerPage(PrivateFolders(), diary, covered = false))
         assertFalse(SecureScreen.holdsViewerPage(blurred, null, covered = false))
     }
+
+    @Test
+    fun aHalfVisibleSharpPageOfABlurredFolderKeepsTheWindowSecureDuringASwipe() {
+        // The page being left is another folder's; the page coming in is a sharp photo of a blurred one.
+        val onScreen = listOf(camera, diary)
+        assertTrue(SecureScreen.holdsViewerPages(blurred, onScreen) { false })
+        assertFalse("covered: nothing sharp is on screen", SecureScreen.holdsViewerPages(blurred, onScreen) { true })
+        assertFalse(SecureScreen.holdsViewerPages(blurred, listOf(camera)) { false })
+        assertFalse(SecureScreen.holdsViewerPages(blurred, emptyList()) { false })
+    }
 }

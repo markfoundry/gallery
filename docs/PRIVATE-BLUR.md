@@ -10,9 +10,26 @@ secure place; the screens say so in the same words ("Hides pictures from a glanc
 - Album options > "Blur thumbnails" / "Unblur thumbnails" on any real folder album. Persisted in `private_folders.json`.
 - Library: while any folder is blurred a row "Show blurred folders" appears under the tools; Settings > Privacy has a
   "Blurred folders" card with the same switch and a per-folder "Unblur".
-- Settings > Privacy > "Blur also in the viewer until tapped" (default off): a photo of a blurred folder opens as a
-  blurred picture with "Blurred. Tap to show"; one tap shows that photo for this viewing. It is an Advanced setting in
-  the registry, so in Simple mode the same switch also sits in the "Blurred folders" card once a folder is blurred.
+- The viewer covers pages of blurred folders (the page-cover rule, `ViewerVeil`): a page shows as a blurred picture with
+  "Blurred. Tap to show", and one tap shows that page for this viewing. The photo you OPENED by tapping it in a grid is
+  the one exception: opening it was the deliberate act, so it is shown sharp. Every page you reach by SWIPING is covered
+  and asks the same lock as "Show blurred folders" (`RevealGate`: the Vault's fingerprint or face prompt, the Vault's own
+  screen for a PIN-only Vault, nothing when no Vault is set up or it is open), because a friend who swipes on from an
+  unblurred photo must not see the blurred folder's photos or get them with a bare tap.
+- Settings > Privacy > "Blur also in the viewer until tapped" (default off): turns the exception off. The photo you
+  opened is covered too, and a tap shows it (a plain tap, no lock: you just opened it yourself). It is an Advanced
+  setting in the registry, so in Simple mode the same switch also sits in the "Blurred folders" card once a folder is blurred.
+
+  | Page | setting off | setting on |
+  |---|---|---|
+  | the photo opened by tap | shown | covered, plain tap shows it |
+  | a page reached by swiping | covered, tap asks the lock | covered, tap asks the lock |
+  | any page of a folder that is not blurred, or after "Show blurred folders" | shown | shown |
+
+  A page shown by a tap is covered again when the app leaves the screen, except the opened photo with the setting off
+  (it stays as it always was). "The opened photo" is pinned once, when the viewer opens (kept across a rotation). It is not
+  re-derived from the session: a trashed photo shifts the next one into its index, and Undo opens a new session on the
+  restored photo, and neither may turn a page reached by swiping into an opened one.
 - Settings > Privacy > "Hide app preview in recent apps" (default off): the app switcher shows a blank card
   (FLAG_SECURE through the Vault's own reference-counted `VaultSecureWindow`). Side effect, said in the copy:
   screenshots and screen recording are blocked in the app while it is on. It covers every screen of the app
@@ -27,8 +44,9 @@ secure place; the screens say so in the same words ("Hides pictures from a glanc
 
 The Recents card is taken as the app leaves, before the screen draws once more, so blur coming back on at `onStop` is
 too late for it. The window therefore holds the Vault's secure window (`SecureScreen`, `ui/privacy/SecureScreen.kt`)
-while blurred folders are shown, and while a photo of a blurred folder is open sharp in the viewer (the setting
-"Blur also in the viewer" off, or the photo tapped open). While it is held, screenshots and screen recording are
+while blurred folders are shown, and while any page on screen in the viewer is a sharp photo of a blurred folder (the
+opened photo, or a page the user showed). A half-visible page during a swipe counts too. The editor and Cut out hold it
+for as long as the photo they show is in a blurred folder. While it is held, screenshots and screen recording are
 blocked, as with "Hide app preview". The hold is released by the next draw after the app returns.
 
 ## Reveal gate (reused, nothing invented)
@@ -75,13 +93,24 @@ review and the compare pager (the full-size picture there is not loaded for a bl
 Settings, and the system picker (`PickActivity`).
 
 Viewer: the preview strip and the scrub preview follow the folder rule (blurred unless revealed). The photo page itself
-follows "Blur also in the viewer until tapped" (`ViewerVeil`); with it off, opening a photo is the deliberate act and
-shows it (`MediaThumb.revealed`).
+follows the page-cover rule above (`ViewerVeil`): the photo opened by tap is shown (`MediaThumb.revealed`) unless
+"Blur also in the viewer until tapped" is on; pages reached by swiping are covered.
 
-Faces: People face crops (`FaceCrop`) of photos in blurred folders are drawn blurred too. A crop is blurred by where its
+Faces: People face crops (`FaceCrop`) of photos in blurred folders are drawn blurred too, never for one frame sharp after a
+folder is marked (a value made for other keys does not draw), and a photo whose folder cannot be read is blurred while
+any folder is marked (failing open would show it). A crop is blurred by where its
 photo is now, not where it was when the crop was made: People hands the crops the library's current folder for each
 photo (`LocalFacePhotos`), so a photo moved into a blurred folder is re-blurred at once and one moved out gets its
 sharp crop back. Where the library is not known the folder is read from MediaStore for each crop that is made.
+
+Copies the app makes (blurfix2): a rotated copy, an edited copy, a cut-out, the still or clip of a Motion Photo. A copy
+of a photo from a blurred folder tries that folder first (`BlurredCopies.folders`: rotate, Motion Photo and now Cut out).
+The system only takes some folders per media type (photos: DCIM/ and Pictures/), so a photo from `Download/` or
+WhatsApp Images cannot get its copy next to it: the copy goes to `Pictures/` or `Pictures/Edited/` as before, and the
+screen says "The copy is in <folder> and is not blurred" with a one-tap "Blur that folder too" (`BlurredCopies.note`,
+read from the RELATIVE_PATH MediaStore stored, not from the folder asked for). Not covered: "Copy to folder" (the user
+picks the folder), and the copies a date or location edit makes with "keep the original" (they sit next to the original,
+and only fall back to `Pictures/` or `Movies/` when its folder will not take them; no note there yet).
 
 Not covered, by design or by limit:
 
@@ -89,6 +118,20 @@ Not covered, by design or by limit:
 - Anything outside the app: the share sheet, other apps, the system photo picker's own grid, Android's recents card
   (use the FLAG_SECURE setting for that).
 - Names and counts: Stats and the Library still list a blurred folder's name and size.
+- The Map leaves out the dots, places and dates of blurred folders while they are blurred (they are treated like hidden
+  albums, `MapHub.hiddenFor`); "Show blurred folders" brings them back, so the "N photos on the map" count drops too.
+- Open with and share-in (the standalone viewer, `OpenWithScreen`): a handed-over photo whose Uri says its folder (a
+  MediaStore Uri, or the system files provider's document id) follows the viewer's rule above: the first file is the
+  one opened, every other page is covered and asks the Vault's lock (a PIN-only Vault cannot be opened from there, so
+  those pages stay covered), and the secure window is held while one is sharp. A Uri that does not say where the file
+  is (a chat app, a browser) is not in a blurred folder as far as the app can tell, and is shown. A drive's folder
+  opened from Settings > Drives uses the same standalone viewer and the same rule (the photo tapped is the opened one).
+- A covered page shows no name, folder, place, people or tags (the Details sheet is closed and cannot be opened), and
+  offers no Edit, Cut out, Print, Set as, Share, Open with, Motion Photo copies, Copy/Move to folder or Rotate (`CoveredPage`,
+  one table: a move takes the photo out of the blurred folder, a copy or the rotated copy of a PNG puts a sharp one in
+  another, all without the Vault's lock); Cut out closes when its page is covered again. Favourite, Move to Vault,
+  Trash and Add to album stay: none of them draws the photo or makes it sharp. The date in the top bar stays.
+- The preview strip and the scrub preview are blurred by the folder rule, as before.
 - A blurred tile is decoded at no more than 96 px (`ThumbBlur.DECODE_PX`): it ends as 24 px, so a full-size thumbnail
   would be wasted work.
 

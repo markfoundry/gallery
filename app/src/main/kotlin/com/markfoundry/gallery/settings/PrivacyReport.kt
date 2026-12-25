@@ -36,10 +36,10 @@ object PrivacyReport {
         put(P + "ACCESS_MEDIA_LOCATION", Known(Kind.LOCATION, "Photo locations", "To show where a photo was taken and to group trips; places stay in a local index on this phone"))
         put(P + "MANAGE_MEDIA", Known(Kind.MEDIA_MANAGEMENT, "Media management", "To move and delete without a prompt each time"))
         for (p in listOf("USE_BIOMETRIC", "USE_FINGERPRINT")) put(P + p, Known(Kind.BIOMETRIC, "Fingerprint or face", "To open the Vault"))
-        put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "Only for a scan or a model download you start"))
-        // People "Scan now" and model downloads: a foreground service with a notification, and the wake lock WorkManager holds while it runs.
+        put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "Only for a scan, a backup or a model download you start"))
+        // People "Scan now", "Back up now", Copy to phone and model downloads: a foreground service with a notification, and the wake lock WorkManager holds while it runs.
         for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_SPECIAL_USE", "WAKE_LOCK")) {
-            put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To finish a scan or a model download you start, with a notification"))
+            put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To finish a scan, a backup, a copy from a drive or a model download you start, with a notification"))
         }
         // Model downloads (owner decision 12-25): the connection, and WorkManager's wait for Wi-Fi. One row, one reason.
         for (p in listOf("INTERNET", "ACCESS_NETWORK_STATE")) put(P + p, Known(Kind.INTERNET, "Internet", INTERNET_WHY))
@@ -140,7 +140,7 @@ object PrivacyReport {
     enum class Folder { FILES, NO_BACKUP, DATABASES, CACHE }
 
     /** The rows of "On this phone only" (design 5.44). */
-    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY, SMART_SEARCH, MODELS }
+    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY, SMART_SEARCH, MODELS, LIVE_TEXT }
 
     /** One file or folder the app keeps: [path] under [folder] (a trailing `*` is a name made at run time). */
     data class Stored(val group: StoreGroup, val folder: Folder, val path: String, val what: String)
@@ -156,7 +156,7 @@ object PrivacyReport {
         Stored(StoreGroup.INDEXES, Folder.DATABASES, "cleanup_index.db", "Fingerprints of photos, to find duplicates, similar shots and blur"),
         Stored(StoreGroup.INDEXES, Folder.FILES, "places/locations.bin", "Where photos were taken, read from the photos, for Trips"),
         // WorkManager keeps its database in no_backup/ from Android 6 on (this app needs 11).
-        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "androidx.work.workdb", "Android's list of background work, for a scan or a model download you start"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "androidx.work.workdb", "Android's list of background work, for a scan, a backup or a model download you start"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "settings.json", "Settings"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "album_prefs.json", "Pinned, hidden and sorted albums"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "virtual_albums.json", "Albums you make and the photos in them"),
@@ -180,6 +180,11 @@ object PrivacyReport {
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "rotate-*", "A photo while its rotation is checked"),
         // Efficiency (owner request 12-25): a scan that paused for a warm phone or low memory remembers how long it waits.
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "perf/scan-state.json", "Why a scan is paused (a warm phone, low memory, battery) and how long it waits before it looks again; gone once the scan runs"),
+        Stored(
+            StoreGroup.TEMPORARY, Folder.NO_BACKUP, "rotate-journal",
+            "A note of the few bytes a Rotate is about to change in a photo, so a rotate the app was stopped in can be put right; " +
+                "deleted when the turn is done or put back, and after a month at the latest",
+        ),
         // Smart search (owner request 12-25): files the user added, and what was made from them on this phone.
         Stored(
             StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/models",
@@ -194,6 +199,16 @@ object PrivacyReport {
                 "and whether this phone can make HEIC",
         ),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "heic-convert", "A photo while its HEIC is made and checked, deleted once it is in your library"),
+        // heicsingle: "Convert to HEIC..." and "Compress..." on one photo or a selection.
+        Stored(
+            StoreGroup.TEMPORARY, Folder.NO_BACKUP, "heic-convert/single.jsonl",
+            "The one-photo or selection conversion that is running (which photos, and how far each got), so a restart after a crash puts it right; deleted when it ends",
+        ),
+        Stored(
+            StoreGroup.TEMPORARY, Folder.CACHE, "heic-convert/single-preview",
+            "The test HEIC the Convert sheet makes to show its true size, deleted when the sheet closes or the conversion uses it",
+        ),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "heic-convert/single", "A photo while its HEIC or its smaller copy is made and checked, deleted once it is in your library"),
         // Tags (12-25): your own work, kept in the app only and never written into the photos.
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "tag-labels.bin", "Numbers for about 60 everyday words (beach, food, receipt...), made on this phone from the Smart search model, to suggest tags"),
         Stored(StoreGroup.CHOICES, Folder.DATABASES, "tags.db", "Tags, star ratings and colour labels you set on photos (the photo files are not changed)"),
@@ -201,12 +216,25 @@ object PrivacyReport {
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-index.db", "Camera make, model and lens read from each photo, for Stats"),
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-cache.json", "The last Stats numbers: counts by year and day, folders, formats and cameras"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "private_folders.json", "Folders whose thumbnails are blurred"),
+        // Drives and Back up photos (usbbackup): the folders you pointed the app at, and what it copied there.
+        Stored(StoreGroup.CHOICES, Folder.FILES, "drives.json", "Drives and folders you added to browse or back up to"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "backup.json", "Where Back up photos puts copies, which folders it takes and how it arranges them"),
+        Stored(
+            StoreGroup.INDEXES, Folder.NO_BACKUP, "backup-ledger.db",
+            "Which photos and videos were copied to your backup folder, and when: names, sizes and where they went. The copies themselves are in the folder you chose",
+        ),
+        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "drive-copy-request.json", "The names of the photos and videos a Copy to phone is copying, until it is done"),
         // Model downloads (owner decision 12-25): the other models, and which downloads you allowed.
         Stored(
             StoreGroup.MODELS, Folder.NO_BACKUP, "models",
             "Model files you downloaded for Live Text and Cutout, checked against their fingerprints; a download that is not finished is kept here until it is",
         ),
         Stored(StoreGroup.MODELS, Folder.NO_BACKUP, "model-consent.json", "Which model downloads you allowed (by model and file list, so a model whose files change asks again), and whether they may use mobile data"),
+        // Live Text (12-25): the words found in photos, made on this phone with the two downloaded model files.
+        Stored(
+            StoreGroup.LIVE_TEXT, Folder.NO_BACKUP, "livetext",
+            "The words Live Text found in your photos, as plain text, for each photo's id and when it last changed, and whether indexing is paused",
+        ),
     )
 
     /**

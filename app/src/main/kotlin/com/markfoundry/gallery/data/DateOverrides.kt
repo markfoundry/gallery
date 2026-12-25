@@ -177,7 +177,7 @@ class DateOverrideStore internal constructor(private val state: JsonFileState<Da
     fun reset(items: List<MediaItem>): DateChange = change(items.map { DateKey.of(it) to null })
 
     /** Dates for files known by their key only (a copy just added, not yet in the library list). */
-    fun setKeys(dates: List<Pair<DateKey, Long>>): DateChange = change(dates)
+    fun setKeys(dates: List<Pair<DateKey, Long>>, estimated: Set<Long> = emptySet()): DateChange = change(dates, estimated)
 
     fun undo(change: DateChange) = state.update { it.undo(change) }
 

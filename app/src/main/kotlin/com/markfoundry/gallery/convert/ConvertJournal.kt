@@ -57,8 +57,16 @@ data class Entry(
     /** The HEIC's `ScanPlanner.version` (its DATE_MODIFIED in seconds), for People. */
     val version: Long? = null,
     val reason: SkipReason? = null,
+    /** The JPG as it was when the HEIC was made (edited since the run was planned: not [Planned.file]); null in a journal that did not record it. */
+    val from: FileId? = null,
 ) {
     val sourceId: Long get() = planned.sourceId
+
+    /** The JPG the stores were told about: what every reversal of this photo's remap must use. */
+    val jpg: FileId get() = from ?: planned.file
+
+    /** The remap this photo went through (JPG to HEIC); null while there is no HEIC. */
+    fun remapChange(): IdChange? = newId?.let { id -> target?.let { IdChange(sourceId, id, jpg, it) } }
 }
 
 /** What a restart must do for a photo the app died in the middle of. */
@@ -121,8 +129,9 @@ class ConvertJournal(val file: File) {
 
     fun inserted(sourceId: Long, newId: Long) = append(JSONObject().put("e", "ins").put("id", sourceId).put("new", newId))
 
-    fun published(sourceId: Long, newId: Long, file: FileId, version: Long) =
-        append(target(JSONObject().put("e", "pub").put("id", sourceId).put("new", newId), file).put("ver", version))
+    /** [from]: the JPG as it is now, when it may differ from the planned one (an edit since); a reversal uses it. */
+    fun published(sourceId: Long, newId: Long, file: FileId, version: Long, from: FileId? = null) =
+        append(source(target(JSONObject().put("e", "pub").put("id", sourceId).put("new", newId), file).put("ver", version), from))
 
     fun remapped(sourceId: Long) = append(JSONObject().put("e", "map").put("id", sourceId))
 
@@ -173,11 +182,12 @@ class ConvertJournal(val file: File) {
                         target = targetOf(o),
                         version = o.optLong("ver", -1).takeIf { it >= 0 },
                         reason = reasonOf(o),
+                        from = sourceOf(o),
                     )
                 }
                 "q" -> quality = o.optInt("q").takeIf { it > 0 }
                 "ins" -> if (e != null) entries[sid] = e.copy(step = Step.INSERTED, newId = o.optLong("new"))
-                "pub" -> if (e != null) entries[sid] = e.copy(step = Step.PUBLISHED, newId = o.optLong("new"), target = targetOf(o), version = o.optLong("ver"))
+                "pub" -> if (e != null) entries[sid] = e.copy(step = Step.PUBLISHED, newId = o.optLong("new"), target = targetOf(o), version = o.optLong("ver"), from = sourceOf(o))
                 "map" -> if (e != null) entries[sid] = e.copy(step = Step.REMAPPED)
                 "trash" -> if (e != null) entries[sid] = e.copy(step = Step.TRASHED)
                 "keep" -> if (e != null) entries[sid] = Entry(e.planned, Step.KEPT, reason = reasonOf(o))
@@ -208,6 +218,7 @@ class ConvertJournal(val file: File) {
                 e.target?.let { target(o, it) }
                 e.version?.let { o.put("ver", it) }
                 e.reason?.let { o.put("why", it.name) }
+                source(o, e.from)
                 w.write(o.toString()); w.write("\n")
             }
             run.quality?.let { w.write(JSONObject().put("e", "q").put("q", it).toString()); w.write("\n") }
@@ -241,6 +252,8 @@ class ConvertJournal(val file: File) {
 
     private fun target(o: JSONObject, f: FileId) = o.put("tname", f.name).put("tpath", f.path).put("tsize", f.size)
 
+    private fun source(o: JSONObject, f: FileId?) = if (f == null) o else o.put("sname", f.name).put("spath", f.path).put("ssize", f.size)
+
     private fun planOf(o: JSONObject): Planned? {
         val id = o.optLong("id", -1)
         val name = o.optString("name")
@@ -249,6 +262,8 @@ class ConvertJournal(val file: File) {
     }
 
     private fun targetOf(o: JSONObject): FileId? = o.optString("tname").takeIf { it.isNotEmpty() }?.let { FileId(it, o.optString("tpath"), o.optLong("tsize")) }
+
+    private fun sourceOf(o: JSONObject): FileId? = o.optString("sname").takeIf { it.isNotEmpty() }?.let { FileId(it, o.optString("spath"), o.optLong("ssize")) }
 
     private fun reasonOf(o: JSONObject): SkipReason? = o.optString("why").takeIf { it.isNotEmpty() }?.let { runCatching { SkipReason.valueOf(it) }.getOrNull() }
 

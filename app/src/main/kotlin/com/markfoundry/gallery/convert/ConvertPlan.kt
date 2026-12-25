@@ -23,7 +23,20 @@ class Candidate(
  * stay for both), so it can add up to more than [stay], the number of different photos that stay as JPG.
  * `items.size + stay` is the number of JPGs the check looked at.
  */
-data class Eligible(val items: List<MediaItem>, val bytes: Long, val skipped: Map<SkipReason, Int>, val stay: Int)
+data class Eligible(
+    val items: List<MediaItem>,
+    val bytes: Long,
+    val skipped: Map<SkipReason, Int>,
+    val stay: Int,
+    /** How many of the [items] each choice concerns (what the confirm dialog may say is lost). */
+    val choices: ConvertPlan.ChoiceCounts = ConvertPlan.ChoiceCounts(0, 0, 0, 0),
+) {
+    /** Bytes of the [items] of at least [minBytes]: the photos that look like the sample photos (see [Decision.smallestSample]). */
+    fun bytesAtLeast(minBytes: Long): Long = items.sumOf { if (it.sizeBytes >= minBytes) it.sizeBytes else 0L }
+
+    /** How many of the [items] are at least [minBytes]. */
+    fun countAtLeast(minBytes: Long): Int = items.count { it.sizeBytes >= minBytes }
+}
 
 /** Pure steps between the library list, the screen's options and a run (plan g, h). */
 object ConvertPlan {
@@ -52,17 +65,19 @@ object ConvertPlan {
     fun eligible(candidates: List<Candidate>, skipped: Map<SkipReason, Int>, nowMs: Long, allow: Allow, olderThanWeek: Boolean): Eligible {
         val counts = HashMap(skipped)
         val items = ArrayList<MediaItem>(candidates.size)
+        val chosen = ArrayList<Candidate>(candidates.size)
         var stay = skipped.values.sum()
         for (c in candidates) {
             val reasons = blockedBy(c, nowMs, allow, olderThanWeek)
             if (reasons.isEmpty()) {
                 items += c.item
+                chosen += c
             } else {
                 stay++
                 for (r in reasons) counts[r] = (counts[r] ?: 0) + 1
             }
         }
-        return Eligible(items, items.sumOf { it.sizeBytes }, counts, stay)
+        return Eligible(items, items.sumOf { it.sizeBytes }, counts, stay, choiceCounts(chosen))
     }
 
     /** How many of the checked photos each choice concerns, whether or not it is on (for the options' texts). */

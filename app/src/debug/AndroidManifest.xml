@@ -15,6 +15,12 @@
             android:name=".ml.smart.SmartSearchHarnessActivity"
             android:exported="true"
             android:theme="@style/Theme.Gallery" />
+        <!-- Live Text: runs the real PP-OCRv4 files on the emulator and logs the recognised text and timings. -->
+        <activity
+            android:name=".ml.ocr.LiveTextHarnessActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@style/Theme.Gallery" />
         <!-- Model downloads: runs the real downloader on the emulator against a local fake server at 10.0.2.2:18765 (debug network config). Needs DUMP, which only adb's shell holds, so no other app can start it. -->
         <activity
             android:name=".ml.ModelDownloadHarnessActivity"
