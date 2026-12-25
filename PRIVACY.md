@@ -38,7 +38,7 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `cleanup_index.db` | databases | Fingerprints (hashes) of photos, to find duplicates, similar shots and blur |
 | `places/locations.bin` | files | Where photos were taken, read from the photos, for Trips |
 | `androidx.work.workdb` | no_backup | Android's list of background work, for a scan or backup you start |
-| `backup-ledger.db` | no_backup | Which photos were copied to your backup folder or drive, and when: the photo's folder, name, size and date, and the name it was given there. No photo content |
+| `backup-ledger.db` | no_backup | Which photos were copied to your backup folder or drive, and when: the photo's folder, name, size and date, and the name it was given there, the files the drive refused for their size, and how the last run ended. No photo content |
 
 **Your choices**
 
@@ -128,8 +128,8 @@ A few more things the app does to keep data in place:
 ## Drives and backup
 
 - **You choose where.** A drive, card or folder is added with Android's folder picker. Android then lets Photos read that one folder (for a backup destination, also write to it). Photos sees nothing else on the drive. Remove it under Library > Drives and folders, or stop using a backup destination in Back up photos, and Photos gives the permission back.
-- **A backup goes only there.** Copies are written to the folder you picked and nowhere else. A copy is written under a temporary name, checked against the original, and only then renamed. A file already there is never written over.
-- **The list of what was copied** (`backup-ledger.db`) holds each photo's folder, name, size and date, and the name it was given at the destination. It holds no photo content and is not backed up by Android.
+- **A backup goes only there.** Copies are written to the folder you picked and nowhere else. Inside it, Photos makes a folder called "Photos backup" with an empty `.nomedia` file, so the gallery does not list the copies as a second set of photos. A copy is written under a temporary name, read back from the drive and checked against the original, and only then renamed. A file already there is never written over. While photos you chose for the Vault are still in your library waiting to move to Trash, nothing is copied, so no photo is backed up without its protection.
+- **The list of what was copied** (`backup-ledger.db`) holds each photo's folder, name, size and date, and the name it was given at the destination, the files the drive refused for their size, and how the last run ended. It holds no photo content and is not backed up by Android.
 - **A backup runs without the notification.** If you do not allow notifications, it still runs; only the progress notice is hidden.
 
 ## Files you add or make
