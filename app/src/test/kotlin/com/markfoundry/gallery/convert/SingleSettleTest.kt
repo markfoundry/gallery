@@ -68,6 +68,16 @@ class SingleSettleTest {
         assertEquals(TrashWait.End.DONE, TrashWait(0).poll(500, allThere = true, answeredSinceAsked = false, cancelled = true))
     }
 
+    @Test
+    fun aRunWhoseScreenIsGoneAskedNothingAndLeavesTheJpgWithItsStores() {
+        // No dialog exists, so no answer will ever come: waiting for one would leave the stores on the HEIC for good.
+        assertTrue(TrashWait.End.NOT_ASKED.settlesAsAnswered)
+        assertTrue(TrashWait.End.DONE.settlesAsAnswered)
+        assertTrue(TrashWait.End.ANSWERED.settlesAsAnswered)
+        assertFalse(TrashWait.End.WAITED_OUT.settlesAsAnswered)
+        assertFalse(TrashWait.End.CANCELLED.settlesAsAnswered)
+    }
+
     // --- what is done with each JPG
 
     @Test

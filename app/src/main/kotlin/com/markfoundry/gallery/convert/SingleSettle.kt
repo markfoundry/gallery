@@ -9,18 +9,21 @@ import com.markfoundry.gallery.data.isSet
  * asking screen saw ([answeredSinceAsked]) lets a JPG that is not in Trash count as declined.
  */
 class TrashWait(private val startMs: Long, private val timeoutMs: Long = TIMEOUT_MS, private val afterAnswerMs: Long = AFTER_ANSWER_MS) {
-    enum class End {
+    enum class End(val settlesAsAnswered: Boolean) {
         /** Every JPG is where the request wanted it. */
-        DONE,
+        DONE(true),
 
         /** The dialog was answered and, a moment later, some JPGs are not in Trash: declined. */
-        ANSWERED,
+        ANSWERED(true),
 
         /** No answer seen in time: nothing is known, the JPGs are left waiting. */
-        WAITED_OUT,
+        WAITED_OUT(false),
 
         /** The owner stopped waiting. Nothing is known either. */
-        CANCELLED,
+        CANCELLED(false),
+
+        /** The screen that asks is gone, so no dialog was shown and none will answer: the JPGs stay with their stores. */
+        NOT_ASKED(true),
     }
 
     private var answeredAt = 0L
