@@ -35,6 +35,26 @@ class BackupRunningTest {
     }
 
     @Test
+    fun onlyOneRunCanBeInsideAtATime() {
+        val running = BackupRunning()
+        assertTrue(running.tryEnter())
+        assertFalse("a second piece of work finds one going and ends", running.tryEnter())
+        running.exit()
+        assertTrue("the next can go once it has left", running.tryEnter())
+        running.exit()
+        assertTrue(running.awaitIdle(timeoutMs = 20))
+    }
+
+    @Test
+    fun aWorkThatWasRefusedLeavesNothingToWaitFor() {
+        val running = BackupRunning()
+        running.tryEnter()
+        running.tryEnter()
+        running.exit()
+        assertTrue("the refused one never entered, so one exit is all", running.awaitIdle(timeoutMs = 20))
+    }
+
+    @Test
     fun twoRunsAreBothWaitedFor() {
         val running = BackupRunning()
         running.enter()
