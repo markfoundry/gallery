@@ -11,6 +11,7 @@ import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.data.OrganizeStores
+import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.SizedPool
 import kotlin.math.max
 import kotlin.math.min
@@ -61,12 +62,6 @@ fun attachedVolumes(context: Context): Set<String>? = try {
  * from, so an accepted face is never blown up much into the 112 px crop.
  */
 class ImageDecoderPhotoDecoder(private val context: Context, private val longSide: Int = ANALYSIS_LONG_SIDE) : PhotoDecoder {
-    /**
-     * A 12 MP photo decoded at 1600 px is a 7.7 MB pixel array; a scan makes one per photo and a camera roll has only a few
-     * sizes, so the arrays are reused instead of each becoming garbage (docs/EFFICIENCY.md).
-     */
-    private val pixels = SizedPool<IntArray>(maxKept = 2, maxBytes = 16L shl 20, bytesPer = 4, create = { IntArray(it) }, size = { it.size })
-
     override fun recycle(image: ArgbImage) = pixels.give(image.pixels)
 
     override fun decode(photoId: Long): ArgbImage? {
@@ -94,6 +89,14 @@ class ImageDecoderPhotoDecoder(private val context: Context, private val longSid
     }
 
     companion object {
+        /**
+         * A 12 MP photo decoded at 1600 px is a 7.7 MB pixel array; a scan makes one per photo and a camera roll has only a few
+         * sizes, so the arrays are reused instead of each becoming garbage (docs/EFFICIENCY.md). One pool for the process,
+         * emptied on a memory trim.
+         */
+        private val pixels = SizedPool<IntArray>(maxKept = 2, maxBytes = 16L shl 20, bytesPer = 4, create = { IntArray(it) }, size = { it.size })
+            .also { Perf.onShortage(it::clear) }
+
         /** Long side of the image faces are detected in and cropped from. A calibration constant. */
         const val ANALYSIS_LONG_SIDE = 1600
         private const val TAG = "PeopleScan"

@@ -12,6 +12,7 @@ import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.ml.ArgbImage
+import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.SizedPool
 
 /**
@@ -21,9 +22,6 @@ import com.markfoundry.gallery.perf.SizedPool
  */
 class MediaStoreThumbs(context: Context) : ThumbSource {
     private val resolver = context.applicationContext.contentResolver
-
-    /** A scan loads thumbnails of a few sizes one after another; their pixel arrays are reused (docs/EFFICIENCY.md). */
-    private val pixels = SizedPool<IntArray>(maxKept = 2, maxBytes = 8L shl 20, bytesPer = 4, create = { IntArray(it) }, size = { it.size })
 
     override fun recycle(image: ArgbImage) = pixels.give(image.pixels)
 
@@ -49,6 +47,10 @@ class MediaStoreThumbs(context: Context) : ThumbSource {
 
     private companion object {
         const val TAG = "SmartSearch"
+
+        /** A scan loads thumbnails of a few sizes one after another; their pixel arrays are reused, and let go of on a memory trim (docs/EFFICIENCY.md). */
+        val pixels = SizedPool<IntArray>(maxKept = 2, maxBytes = 8L shl 20, bytesPer = 4, create = { IntArray(it) }, size = { it.size })
+            .also { Perf.onShortage(it::clear) }
     }
 }
 

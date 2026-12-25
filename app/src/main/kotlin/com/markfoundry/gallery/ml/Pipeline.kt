@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ml
 
+import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.SizedPool
 import kotlin.math.max
 import kotlin.math.min
@@ -161,9 +162,6 @@ class YuNetDetector(
         fixedW = shape[3].takeIf { it > 0 }?.toInt()
     }
 
-    /** The model's input for one photo, reused: 3.7 MB at 640 x 480, and a scan makes one per photo. */
-    private val planar = SizedPool<FloatArray>(maxKept = 2, maxBytes = 16L shl 20, bytesPer = 4, create = { FloatArray(it) }, size = { it.size })
-
     override fun detect(image: ArgbImage): List<DetectedFace> {
         val p = YuNet.plan(image.width, image.height, fixedW, fixedH)
         val input = ImageOps.letterbox(image, p.width, p.height, p.scale)
@@ -187,6 +185,15 @@ class YuNetDetector(
     }
 
     override fun close() = runner.close()
+
+    private companion object {
+        /**
+         * The model's input for one photo, reused: 3.7 MB at 640 x 480, and a scan makes one per photo. One pool for the process
+         * (the detector is opened again after every long pause), emptied on a memory trim.
+         */
+        val planar = SizedPool<FloatArray>(maxKept = 2, maxBytes = 16L shl 20, bytesPer = 4, create = { FloatArray(it) }, size = { it.size })
+            .also { Perf.onShortage(it::clear) }
+    }
 }
 
 /** SFace (face_recognition_sface_2021dec) constants from the OpenCV Zoo demo. UNVERIFIED for the int8 file. */
