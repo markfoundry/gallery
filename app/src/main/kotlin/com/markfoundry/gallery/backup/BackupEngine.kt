@@ -155,6 +155,7 @@ class BackupEngine(
             val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), presence())
             jobs = resolve(plan.pending, records)
             val toCopy = jobs.filterNot { it.check }
+            if (toCopy.isNotEmpty()) target.preflight()
             val needed = toCopy.sumOf { it.source.sizeBytes }
             val space = BackupSpace.check(needed, if (toCopy.isEmpty()) null else target.freeBytes())
             if (space is BackupSpace.Refused) return BackupResult(BackupEnd.Refused(space.needed, space.free), 0, 0, 0, 0, jobs.size)

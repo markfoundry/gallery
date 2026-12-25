@@ -41,6 +41,12 @@ interface BackupTarget {
     /** The drive keeps the modified time a file is given, so a file there can be told from another by it. */
     val keepsModifiedTime: Boolean
 
+    /**
+     * Asked before a run that has files to write, once: throws [TargetReadOnly] when the destination takes no writes at all
+     * (a write-protected card), [TargetUnavailable] when it is not there. The default asks nothing.
+     */
+    fun preflight() {}
+
     /** Bytes free at the destination; null when it does not say. */
     fun freeBytes(): Long?
 

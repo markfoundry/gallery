@@ -34,6 +34,10 @@ internal class FakeDocumentProvider : DocumentOps {
     /** Names whose written bytes come out flipped (a drive that corrupts). */
     var corruptNames = emptySet<String>()
     var refuseCreateOf = emptySet<String>()
+    /** A write-protected card: creating anything fails the way the external storage provider reports it. */
+    var readOnly = false
+    /** The card is write-protected but its folders still say they take new files (a provider that does not check). */
+    var flagsLie = false
     var autoRename = true
     var sizeUnknown = false
     var childrenCalls = 0
@@ -87,7 +91,8 @@ internal class FakeDocumentProvider : DocumentOps {
 
     private fun child(n: Node) = DocChild(
         n.id, n.name, n.mime, if (sizeUnknown || n.dir) -1L else n.bytes.size.toLong(), n.modified,
-        if (n.canRename && renameSupported) Document.FLAG_SUPPORTS_RENAME else 0,
+        (if (n.canRename && renameSupported) Document.FLAG_SUPPORTS_RENAME else 0) or
+            (if (n.dir && (!readOnly || flagsLie)) Document.FLAG_DIR_SUPPORTS_CREATE else 0),
     )
 
     override fun children(parentId: String): List<DocChild> {
@@ -99,6 +104,11 @@ internal class FakeDocumentProvider : DocumentOps {
     override fun create(parentId: String, mime: String, name: String): String? {
         if (!online) throw IllegalStateException("provider gone")
         createThrows?.let { throw it }
+        if (readOnly) {
+            // FileSystemProvider.createDocument: a failed mkdir says only that, a failed touch carries the errno text.
+            throw if (mime == Document.MIME_TYPE_DIR) IllegalStateException("Failed to mkdir /storage/1234-ABCD/$name")
+            else IllegalStateException("Failed to touch /storage/1234-ABCD/$name: java.io.IOException: Read-only file system")
+        }
         if (name in refuseCreateOf) return null
         val n = Node("n${next++}", parentId, unique(parentId, name), mime == Document.MIME_TYPE_DIR, mime)
         nodes[n.id] = n

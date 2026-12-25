@@ -233,6 +233,54 @@ class SafBackupTargetTest {
     }
 
     @Test
+    fun aWriteProtectedCardEndsTheRunAsReadOnlyBeforeAnythingIsTried() {
+        provider.readOnly = true
+        val r = engine(target()).run((1L..5L).map { phone.add(it) })
+        assertEquals(BackupEnd.ReadOnly, r.end)
+        assertEquals(0, r.failed)
+        assertEquals("not one folder or file was asked for", emptyList<String>(), provider.created)
+        assertTrue(phone.opens.isEmpty())
+    }
+
+    @Test
+    fun aCardThatSaysItTakesFilesButIsWriteProtectedEndsReadOnlyAtTheFirstFile() {
+        // The folders were made before the card was locked; the provider does not check, so a file is the first thing refused.
+        provider.put("Photos backup/.nomedia")
+        provider.put("Photos backup/2026/12/")
+        provider.readOnly = true
+        provider.flagsLie = true
+        val r = engine(target()).run((1L..5L).map { phone.add(it) })
+        assertEquals(BackupEnd.ReadOnly, r.end)
+        assertEquals(0, r.failed)
+        assertEquals("the first file ends it, the others are not tried", 1, phone.opens.size)
+    }
+
+    @Test
+    fun aWriteProtectedCardWithNothingToCopyIsNotAnError() {
+        val t = target()
+        val files = listOf(phone.add(1))
+        engine(t).run(files)
+        provider.readOnly = true
+        assertEquals(BackupEnd.Complete, engine(target()).run(files).end)
+    }
+
+    @Test
+    fun theWordsOfTheWholeFailureChainTellWhatWentWrong() {
+        provider.createThrows = IllegalStateException("Failed to touch /storage/1234-ABCD/x: java.io.IOException: Read-only file system")
+        assertThrows(TargetReadOnly::class.java) { target().startFile(listOf("a"), "x.photos-part") }
+        provider.createThrows = IllegalStateException("crash", IOException("write failed: ENOSPC (No space left on device)"))
+        assertThrows(TargetFull::class.java) { target().startFile(listOf("a"), "x.photos-part") }
+        provider.createThrows = IllegalStateException("outer", IllegalArgumentException("inner: EROFS"))
+        assertThrows(TargetReadOnly::class.java) { target().startFile(listOf("a"), "x.photos-part") }
+    }
+
+    @Test
+    fun aProviderThatIsNotTheStorageOneIsNotJudgedByItsFlags() {
+        provider.readOnly = true
+        target(treeUri = "content://com.example.cloud.documents/tree/root").preflight()
+    }
+
+    @Test
     fun aProviderThatStillAnswersButFailsOddlyFailsOnlyThisFile() {
         for (oddity in listOf(UnsupportedOperationException("no"), NullPointerException("npe"), IllegalArgumentException("bad id"), IllegalStateException("crash"))) {
             provider.createThrows = oddity

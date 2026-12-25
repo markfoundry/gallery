@@ -16,6 +16,9 @@ internal class DocChild(val docId: String, val name: String, val mime: String, v
 
     /** The provider says this document can be renamed. */
     val canRename: Boolean get() = flags and Document.FLAG_SUPPORTS_RENAME != 0
+
+    /** The provider says this folder takes new files. */
+    val canCreate: Boolean get() = flags and Document.FLAG_DIR_SUPPORTS_CREATE != 0
 }
 
 /** A stream to a new document, and the call that makes its bytes reach the drive ([sync] throws when they did not). */

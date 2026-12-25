@@ -50,13 +50,20 @@ class SafBackupTarget internal constructor(
     /** An IOException as the engine should see it: full, gone, write-protected, too big for the drive, or just this file. */
     private fun translate(e: IOException): IOException {
         if (e is TargetUnavailable || e is TargetFull || e is TargetReadOnly || e is TargetFileTooBig) return e
-        val text = e.message.orEmpty()
+        return classify(e) ?: if (!ops.reachable()) TargetUnavailable("the drive went away", e) else e
+    }
+
+    /**
+     * What the words of a failure and of everything under it say (the external storage provider wraps the errno in an
+     * IllegalStateException: "Failed to touch ...: java.io.IOException: Read-only file system"); null when they say nothing.
+     */
+    private fun classify(e: Throwable): IOException? {
+        val text = generateSequence(e) { it.cause }.take(CAUSES).mapNotNull { it.message }.joinToString(" | ")
         return when {
             "ENOSPC" in text || "No space left" in text || "EDQUOT" in text -> TargetFull("the drive is full", e)
             "EFBIG" in text || "File too large" in text -> TargetFileTooBig("the file is too big for the drive", e)
             "EROFS" in text || "Read-only file system" in text -> TargetReadOnly("the drive is write-protected", e)
-            !ops.reachable() -> TargetUnavailable("the drive went away", e)
-            else -> e
+            else -> null
         }
     }
 
@@ -74,6 +81,7 @@ class SafBackupTarget internal constructor(
         // A provider that fails oddly (a bad id, an operation it lacks, a crash inside it) is gone only if it stops
         // answering; one that still answers has failed this file, and the run goes on with the next.
         if (e !is IllegalArgumentException && e !is IllegalStateException && e !is UnsupportedOperationException && e !is NullPointerException) throw e
+        classify(e)?.let { throw it }
         throw if (ops.reachable()) IOException("the drive failed ($what): ${e.javaClass.simpleName}", e) else TargetUnavailable("the drive did not answer ($what)", e)
     }
 
@@ -126,6 +134,17 @@ class SafBackupTarget internal constructor(
             noMediaMade = true
         }
         return folder
+    }
+
+    /**
+     * A write-protected card: the storage provider does not mark its folders as taking new files, and every attempt then
+     * fails the same way. Said once here, so the run ends as read-only instead of failing each file. Other providers do not
+     * all report this flag, so they are judged by what a write says.
+     */
+    override fun preflight() {
+        if (TreeIds.authority(tree) != TreeIds.EXTERNAL_STORAGE) return
+        val root = guarded("check the drive") { ops.info(rootId) } ?: return
+        if (root.isDir && !root.canCreate) throw TargetReadOnly("the drive takes no new files")
     }
 
     override fun freeBytes(): Long? = free()
@@ -297,6 +316,7 @@ class SafBackupTarget internal constructor(
         const val BASE_NAME = BackupLayout.FOLDER
         val BASE = listOf(BackupLayout.FOLDER)
         private const val CHUNK = 256 * 1024
+        private const val CAUSES = 6
 
         /**
          * The room left on the destination's volume. The provider's roots table says it, but Android shows it to the
