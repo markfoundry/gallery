@@ -225,3 +225,28 @@ Opens on Picks (designer's choice, two runners-up, top three per icon, each with
 - No blind-viewer naming test and no `bt.py` measurements; the store listing was not searched for look-alikes beyond the four reference screenshots.
 - The picker was rendered in headless Chrome from a file URL with the network blocked: Picks in light and dark, Explore in light and dark, no page errors. A scripted run clicked a pick, Pin, the Solid chip, Surprise me 500 times (never a flagged or low pair), the arrow and number keys, a pin's remove button, mask, wallpaper, theme and Copy. In headless Chrome the clipboard is not reachable, so Copy took its fallback and showed the text; a real clipboard write was not seen. Safari and Firefox were not run.
 - Scores: the four judgement criteria were set by one person and not checked by a second viewer.
+
+## 6. Trial: Bloom sunrise on white and on black
+
+After the final icon was applied the owner leaned towards icon 6 and asked to see it once on a white and on a black ground, with the bloom and the hill coloured for each. This is a trial. Nothing is applied; the app's icon is still icon 1.
+
+Sheet: `docs/brand/round5-bloom-white-black.png`. The same eight pairs are a group on the picker's Picks view. To try one: `tools/icon3d/apply.sh 6 round5 "<tile>" "<glyph>"`.
+
+The geometry of icon 6 is unchanged (bloom, hill, the 2.4 dp cut, hill in the background layer). Only colour was designed: eight new tiles that each carry their own hill, and six bloom colourings (Ember, Wine, Rosehip for white grounds; Amber glow, Flame, Rose glow for black). The pair of 7 shares one persimmon hill. The new tiles and glyphs are also available to the other icons in the picker, where the tiles are plain white or black.
+
+| # | Pair | Contrast | Score | Rank in icon 6 | Weakest point |
+| --- | --- | ---: | ---: | ---: | --- |
+| 1 | Porcelain / Ember | 4.4 | 84.6 | 98 of 1000 | Two hues (wine and persimmon) on white is the busiest of the white set. |
+| 2 | Linen / Wine | 8.0 | 76.4 | 406 of 1000 | The pale hill gives the tile the weakest edge on a white wallpaper. |
+| 3 | Chalk / Rosehip | 3.3 | 85.7 | 78 of 1000 | The ink hill is heavy and the bloom has the lowest contrast of the set. |
+| 4 | Onyx / Amber glow | 13.1 | 78.6 | 304 of 1000 | The dark hill fades on a black wallpaper, so only the bloom is left. |
+| 5 | Jet / Flame | 11.2 | 76.3 | 418 of 1000 | On a black wallpaper the tile has no edge at all; the hill carries the shape. |
+| 6 | Coal / Rose glow | 9.5 | 78.1 | 331 of 1000 | No Persimmon anywhere, so it is the furthest from the app's accent. |
+| 7 light | Day / Ember | 4.4 | 80.1 | 234 of 1000 | Hill and bloom share one hue, so it leans on lightness alone. |
+| 7 dark | Night / Amber glow | 13.2 | 84.0 | 114 of 1000 | The bloom changes colour between the halves; the hill is what ties them. |
+
+All blooms are warm and in one hue family, so none of the eight carries a distance flag: a white tile with a many-coloured flower would be near the big photo apps, and these are not that.
+
+By eye: for white, 7 light (Day / Ember); for black, 7 dark (Night / Amber glow). The pair reads as one icon in two modes because the hill is the same shape and the same colour in both. Android has no separate light and dark launcher icon, so a pair can only ship as one of the two, or as a user-selectable alternate icon, which the app does not have.
+
+Pairs in the picker after this trial: 3,913, of which 360 are flagged too close. The earlier counts in section 5 are from before the trial tiles were added.

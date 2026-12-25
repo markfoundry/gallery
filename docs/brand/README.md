@@ -27,6 +27,7 @@ The app name is a working name. Pass another name to `round5.sh` and every locku
 | `social-1x1.png` | Square image, 1024 x 1024 |
 | `readme-header.png` | Banner, 1280 x 320 |
 | `site-hero.png` | 1600 x 900 |
+| `round5-bloom-white-black.png` | Trial sheet: icon 6 on white and on black (not applied) |
 | `round5-colour-picker.html` | The picker: every tile and glyph for icons 1, 2, 4 and 6, with the picks |
 | `round5/1`, `round5/2`, `round5/4`, `round5/6` | The four round-5 icons in their round-5 colours, ready for `apply.sh <n>` |
 | `PLAYBOOK.md`, `SOURCES.md` | The rules the rounds were judged by, and where they came from |
