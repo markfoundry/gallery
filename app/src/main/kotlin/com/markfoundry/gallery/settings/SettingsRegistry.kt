@@ -799,7 +799,7 @@ object SettingsRegistry {
             listOf("index", "scan", "scan now", "progress", "pause", "delete", "rebuild", "live text", "text"),
         )
         val liveTextModel = CardEntry(
-            "liveTextModel", "Model files", "Download the 15 MB of model files Live Text reads with", Page.LIVE_TEXT,
+            "liveTextModel", "Model files", "Download the 16 MB of model files Live Text reads with", Page.LIVE_TEXT,
             listOf("model", "files", "download", "ocr", "onnx", "live text", "15 mb", "install"),
         )
         val all = listOf(

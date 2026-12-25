@@ -16,7 +16,7 @@ enum class TextAction { SCAN_NOW, PAUSE, RESUME, NONE }
 object LiveTextText {
     const val LIMITS = "It reads printed Chinese and English only. It does not read handwriting or Hindi yet, and text that is upside down is missed. " +
         "In small English print it sometimes leaves out the spaces between words."
-    const val PRIVACY = "Nothing leaves this phone. Live Text never sends a photo or a word. Its two model files (about 15 MB) are downloaded once, after you say yes, and then run on this phone."
+    const val PRIVACY = "Nothing leaves this phone. Live Text never sends a photo or a word. Its two model files (about 16 MB) are downloaded once, after you say yes, and then run on this phone."
     const val STORED = "The words it finds are kept in the app's own storage, as plain text that only Photos can open. " +
         "Photos in the Trash, in hidden albums and in the Vault are never read."
 

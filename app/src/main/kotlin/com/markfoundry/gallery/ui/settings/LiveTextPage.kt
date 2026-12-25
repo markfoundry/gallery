@@ -127,7 +127,7 @@ fun LiveTextAboutCard(ctx: PageContext, shape: Shape, flash: Boolean) {
 }
 
 /**
- * "Model files": the two PP-OCRv4 files Live Text reads with (about 15 MB). Downloaded once, after the sheet that names them,
+ * "Model files": the two PP-OCRv4 files Live Text reads with (about 16 MB). Downloaded once, after the sheet that names them,
  * then used offline. Its state, progress, Download / Cancel / Try again; Delete is under Settings > Privacy > Downloaded models.
  */
 @Composable

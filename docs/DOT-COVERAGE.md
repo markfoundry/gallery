@@ -67,7 +67,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Settings: Live Text page (honest copy, three switches, index progress, Scan now, Pause, Delete text index) and its Privacy row | Yes | Emulator, release build, Standard light, Dot light and Dot dark; font scale 1.5 for the page is code |
 | Search: "Text in photos" list under the results (photo, excerpt with the matched words marked, date) | Yes (outlined rows, bold underlined match, mono header in Dot) | Emulator, release build, Standard and Dot light; dark and font scale 1.5 are code |
 | Viewer: "Get Live Text" chip (cloud icon, black 50%; dotted in Dot) while the model files are not on the phone, and the consent sheet it opens | Yes (`OverlayChip`, the kit `ModalBottomSheet` of the model downloads) | Emulator, release build, Standard; Dot and the sheet's own looks are code and the model-download rows above |
-| Settings: Live Text > Model files (state line, Download (about 15 MB), progress, Cancel, Try again) | Yes (`ModelActions`, `ModelProgress`, the shared `RowSurface`) | Emulator, release build, Standard, model missing; the running download needs a real host: Code |
+| Settings: Live Text > Model files (state line, Download (about 16 MB), progress, Cancel, Try again) | Yes (`ModelActions`, `ModelProgress`, the shared `RowSurface`) | Emulator, release build, Standard, model missing; the running download needs a real host: Code |
 
 ## Components
 

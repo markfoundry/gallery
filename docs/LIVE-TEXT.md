@@ -30,7 +30,7 @@ comes back; the earlier bundled copies were removed from this branch's history).
   not embed it, which this design cannot use (UNVERIFIED).
 - **Without the files** (a fresh install, a deleted model, a failed download): the viewer reads nothing and shows a "Get Live
   Text" chip; the index pass is not scheduled (and `runScan` returns `MODEL_FAILED` without touching a photo, so nothing is marked
-  failed); Settings > Live Text shows Model files with Download (about 15 MB), progress, Cancel and Try again; the index row
+  failed); Settings > Live Text shows Model files with Download (about 16 MB), progress, Cancel and Try again; the index row
   says it waits for the model files and offers no Scan now. Search still finds what an earlier index holds. Nothing crashes.
 - **Ready again**: a finished download flips `ModelUi.Ready`, which restarts the viewer's read and `LiveTextSync` (it
   schedules the daily and catch-up passes). Deleting the model under Settings > Privacy > Downloaded models switches it off
@@ -144,7 +144,7 @@ and the Vault never appear (the search only sees the visible library).
 ## 6. Settings (Settings > Live Text)
 
 `liveTextEnabled` (on), `liveTextIndex` (on, "Search text in photos"), `liveTextCharging` (on, "Only while charging").
-Model files (state, Download (about 15 MB), progress, Cancel, Try again; Delete is under Privacy > Downloaded models). Progress ("Indexed 1,240 of 6,252", time left), Scan now, Pause and Resume, "Delete text index" (stops the pass, removes the
+Model files (state, Download (about 16 MB), progress, Cancel, Try again; Delete is under Privacy > Downloaded models). Progress ("Indexed 1,240 of 6,252", time left), Scan now, Pause and Resume, "Delete text index" (stops the pass, removes the
 file). Honest copy at the top: printed Chinese and English only, no handwriting, no Hindi or other scripts yet, plain text on
 the phone. Privacy page: a Live Text row with the size of the index. Everything is in the settings search.
 
@@ -249,7 +249,7 @@ images plus others already there).
   tested), the Search section at font 1.5 and in dark, a photo with no text, a Motion Photo, and a camera photo of any kind.
 
 **After merging main (model downloads, cutout, tags, stats, private blur), RELEASE build again**: the APK is 57,398,092 bytes
-(15 MB of it is the two models). On the same emulator, Standard look: the index pass started
+(the two models are 15.6 MB of it). On the same emulator, Standard look: the index pass started
 from Search and finished by itself, the log showed the models opening through the store's seam ("models loaded (6625 classes)",
 nothing had been downloaded, so it was the bundled copy) and "runScan: DONE" (55 s for 24 photos on a heavily loaded Mac); Search "business" listed
 "Text in photos / 1 photo" with the word marked; the viewer's Text chip opened the overlay (thin outlines with the dark halo, the
@@ -276,7 +276,42 @@ The models were bundled until the owner's decision of 25 Dec 2026 (the section 1
 3. Screens: the viewer's "Get Live Text" chip (`LiveTextOffer`, `LiveTextOfferChip`), Settings > Live Text > Model files
    (`LiveTextModelRow`, the registry card `liveTextModel`), the index row waiting line.
 4. Words: NOTICE ("downloaded on request", the dictionary note), PRIVACY.md, README (size 55 MB back to 40 MB, a Live Text line of
-   15 MB), `LiveTextText.PRIVACY`, docs/models.md, the licences comment.
+   16 MB), `LiveTextText.PRIVACY`, docs/models.md, the licences comment.
 
 Not changed: the consent, host list, downloader and worker of the model downloads (main's, as merged). The download itself was
 not run against the real host from here (no real host may be reached): UNVERIFIED on a phone, the same list as docs/models.md 10.9.
+
+## 12. Release build, models downloaded on request (emulator, 25 Dec 2026)
+
+`app-release.apk` (R8 shrunk) after merging main: **41,958,652 bytes**, no `ocr_*` entry in its `assets/models/` (the earlier
+bundled build was 57,398,092). `emulator-5556`, Standard look, light. Two images rendered with Java2D (the invoice page, a menu)
+in `Pictures/lt-check`. The model files were put in place with `adb root`, `adb push` into `no_backup/models/ppocr-v4/`, `chown`
+and `restorecon` to the app's user, then `adb unroot` (the release build is not debuggable, so `run-as` is not possible); they are the
+two approved files from `tmp/models/dl`. The download itself was **not** run: Download was never tapped, no real host was
+contacted.
+
+**State A, model files missing** (fresh `pm clear`):
+- A photo showed the chip "Get Live Text" (cloud icon, black pill). Tapping it raised the consent sheet: "Download the Live Text
+  model?", the honest sentence, "15.6 MB in 2 files (15,603,475 bytes)", both file names with sizes and the first 12 hex digits of
+  each SHA-256, the source host and the CDN hosts, what is sent, what is checked, the network rule, "Licence: Apache License
+  2.0.", Download and Not now. "Not now" closed it, allowed nothing, and the chip went away for the rest of the run.
+- Settings > Live Text: Model files "Not downloaded. 15.6 MB" with "Download (about 16 MB)"; the Text index row said "Waiting for
+  the model files. Download them under Model files above" and had no Scan now.
+- Search "business": "No results", no crash. No Live Text work was scheduled (nothing in the log).
+- `adb logcat -b crash -d`: nothing for the app.
+
+**State B, model files present**:
+- The viewer showed the Text chip (no offer), the overlay with its outlined lines, and the toolbar. The log showed the models
+  opening through the store ("models loaded (6625 classes)").
+- The index pass started by itself when the files were seen (Search tab) and finished: "runScan: DONE" in 6 s for 21 photos
+  (13 with text). Search "business" listed "Text in photos / 1 photo".
+- Settings > Live Text: Model files "Downloaded. 15.6 MB on this phone"; Text index "Up to date: 21 photos, 13 with text, 16.4 KB".
+- Settings > Privacy > Downloaded models listed "Live Text model, Downloaded. 15.6 MB on this phone" with Delete; Delete and
+  its confirm ("Delete the Live Text model? ... Live Text stops until you download it again") removed the files, and the next
+  photo showed "Get Live Text" again. The existing index kept answering searches, as designed.
+- `adb logcat -b crash -d`: nothing for the app. Left behind: nothing (images, MediaStore rows, app data and the root state
+  undone; font scale 1.0, night mode off).
+
+Not done on the emulator: the same states in the Dot look and in dark, the offer chip at font scale 1.5, a download against a
+real host (resume, Wi-Fi only, the foreground notice, the failure texts), Not now then Download from the Settings button, a
+model that was deleted while the viewer was open, and Chinese queries.

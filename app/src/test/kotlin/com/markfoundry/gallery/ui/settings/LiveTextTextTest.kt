@@ -80,7 +80,7 @@ class LiveTextTextTest {
     @Test
     fun theWordsSayTheModelFilesAreDownloadedNotBundled() {
         assertTrue(LiveTextText.PRIVACY.contains("downloaded once, after you say yes"))
-        assertTrue(LiveTextText.PRIVACY.contains("about 15 MB"))
+        assertTrue(LiveTextText.PRIVACY.contains("about 16 MB"))
         assertFalse(LiveTextText.PRIVACY.contains("inside the app"))
         assertFalse(LiveTextText.about(100).contains("inside the app"))
         assertEquals("Get Live Text", LiveTextText.OFFER_CHIP)
