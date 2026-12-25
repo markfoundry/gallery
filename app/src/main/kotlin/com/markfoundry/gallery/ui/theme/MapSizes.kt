@@ -37,7 +37,8 @@ object MapSizes {
     val sheetThumb: Dp = 72.dp
     /** A thumbnail is asked for at this size. */
     val sheetThumbPx: Dp = 144.dp
-    /** The Library card's little map. */
-    val previewWidth: Dp = 96.dp
-    val previewHeight: Dp = 56.dp
+    /** The Library card's little map, and the radius of a photo dot on it. */
+    val previewWidth: Dp = 84.dp
+    val previewHeight: Dp = 44.dp
+    val previewDot: Dp = 2.dp
 }

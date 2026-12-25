@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.map
 
 import com.markfoundry.gallery.domain.ClusterLevel
+import com.markfoundry.gallery.domain.MapSummary
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.roundToInt
@@ -86,5 +87,14 @@ object MapText {
         val a = text(first)
         val b = text(last)
         return if (a == b) a else "$a to $b"
+    }
+
+    /** The Library card's second line: what the map holds, or why it holds nothing yet. */
+    fun libraryStatus(summary: MapSummary?, canRead: Boolean, locale: java.util.Locale = java.util.Locale.getDefault()): String = when {
+        summary == null -> "Where your photos were taken"
+        !canRead -> "Allow photo locations to see them here"
+        summary.located > 0 -> "${photos(summary.located, locale)} with a place"
+        summary.reading -> "Reading places"
+        else -> "No photo has a place yet"
     }
 }

@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.map
 import com.markfoundry.gallery.domain.ClusterLevel
 import com.markfoundry.gallery.domain.MapClusters
 import com.markfoundry.gallery.domain.MapPoints
+import com.markfoundry.gallery.domain.MapSummary
 import java.time.ZoneId
 import java.util.Locale
 import org.junit.Assert.assertEquals
@@ -121,5 +122,18 @@ class MapDotsTest {
         assertEquals("Mar 2024", MapText.dateRange(listOf(0L, ms(2024, 3, 2)), zone, Locale.US))
         assertNull(MapText.dateRange(listOf(0L, 0L), zone, Locale.US))
         assertNull(MapText.dateRange(emptyList(), zone, Locale.US))
+    }
+
+    @Test
+    fun theLibraryCardSaysWhatTheMapHasWithoutClaimingMore() {
+        val none = MapSummary(total = 10, located = 0, unlocated = 10, unread = 0)
+        val some = MapSummary(total = 10, located = 1204, unlocated = 6, unread = 0)
+        val busy = MapSummary(total = 10, located = 0, unlocated = 2, unread = 8)
+        assertEquals("Where your photos were taken", MapText.libraryStatus(null, canRead = true, Locale.US))
+        assertEquals("Allow photo locations to see them here", MapText.libraryStatus(some, canRead = false, Locale.US))
+        assertEquals("1,204 photos with a place", MapText.libraryStatus(some, canRead = true, Locale.US))
+        assertEquals("Reading places", MapText.libraryStatus(busy, canRead = true, Locale.US))
+        assertEquals("No photo has a place yet", MapText.libraryStatus(none, canRead = true, Locale.US))
+        assertEquals("1 photo with a place", MapText.libraryStatus(some.copy(located = 1), canRead = true, Locale.US))
     }
 }
