@@ -67,20 +67,9 @@ internal object HeicDecode {
         if (sample > 1) d.setTargetSampleSize(sample)
     }
 
-    /** The I420 frame of [bitmap] (sRGB, even size), two rows at a time. */
-    fun i420(bitmap: Bitmap): ByteArray {
-        val w = bitmap.width
-        val h = bitmap.height
-        val out = I420.allocate(w, h)
-        val r0 = IntArray(w)
-        val r1 = IntArray(w)
-        for (y in 0 until h step 2) {
-            bitmap.getPixels(r0, 0, w, 0, y, w, 1)
-            bitmap.getPixels(r1, 0, w, 0, y + 1, w, 1)
-            I420.putRows(out, w, h, y, r0, r1)
-        }
-        return out
-    }
+    /** The I420 frame of the top-left [w] x [h] region of [bitmap] (sRGB; both even, at most its size; all of it by default). */
+    fun i420(bitmap: Bitmap, w: Int = bitmap.width, h: Int = bitmap.height): ByteArray =
+        I420.frame(w, h) { y, into -> bitmap.getPixels(into, 0, w, 0, y, w, 1) }
 
     /**
      * Share of pixels outside sRGB by more than 3/255, from a 1/8 decode in extended sRGB. Zero for sRGB files (the
