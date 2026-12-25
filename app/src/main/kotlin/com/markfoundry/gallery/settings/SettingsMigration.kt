@@ -66,11 +66,10 @@ internal object SettingsMigration {
      * read: every saved file holds its old default (sound on), which cannot be told apart from a choice. An unknown
      * value falls back the same way.
      */
-    fun autoplayMode(o: JSONObject): VideoAutoplay {
-        val stored = VideoAutoplay.entries.firstOrNull { it.name == o.optString("videoAutoplayMode") }
-        if (stored != null) return stored
-        return if (o.optBoolean("videoAutoplay", true)) VideoAutoplay.MUTED else VideoAutoplay.OFF
-    }
+    fun autoplayMode(o: JSONObject): VideoAutoplay = AppSettings.enumOr(
+        o.optString("videoAutoplayMode"),
+        if (o.optBoolean("videoAutoplay", true)) VideoAutoplay.MUTED else VideoAutoplay.OFF,
+    )
 
     private fun accent(o: JSONObject): Int {
         val raw = o.optInt("accent", 0)
