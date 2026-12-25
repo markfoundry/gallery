@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.AppName
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
@@ -362,7 +363,7 @@ private fun MapEmpty(data: MapData?, onOpenRoute: (String) -> Unit) {
         !data.canRead -> EmptyState(
             Icons.Outlined.LocationOff,
             "Allow photo locations",
-            body = "Photos reads the place a camera saved in each photo, on this phone only. Nothing is sent anywhere.",
+            body = "${AppName.NAME} reads the place a camera saved in each photo, on this phone only. Nothing is sent anywhere.",
             actionLabel = if (asked) "Open settings" else "Allow",
             onAction = {
                 if (asked) {

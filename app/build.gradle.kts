@@ -32,6 +32,12 @@ val uploadKey: Properties? = if (uploadKeyProblem == null) Properties().apply { 
 val appVersionCodeValue = providers.gradleProperty("appVersionCode").get().toInt()
 val appVersionNameValue = providers.gradleProperty("appVersionName").get()
 
+// The app's name (gradle.properties, appName): the launcher label as the generated string app_name, and AppName.NAME / AppName.SLUG for the texts.
+val appNameValue = providers.gradleProperty("appName").get()
+val appSlugValue = appNameValue.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+check(Regex("""[\p{L}\p{N}][\p{L}\p{N} ._-]*""").matches(appNameValue)) { "appName in gradle.properties may hold letters, digits, spaces, dots, dashes and underscores only: $appNameValue" }
+check(appSlugValue.isNotEmpty()) { "appName in gradle.properties needs at least one letter or digit" }
+
 android {
     namespace = "com.markfoundry.gallery"
     compileSdk = 37
@@ -43,6 +49,9 @@ android {
         targetSdk = 36
         versionCode = appVersionCodeValue
         versionName = appVersionNameValue
+        resValue("string", "app_name", appNameValue)
+        buildConfigField("String", "APP_NAME", "\"$appNameValue\"")
+        buildConfigField("String", "APP_SLUG", "\"$appSlugValue\"")
         // ONNX Runtime ships ~75 MB of native code for four ABIs; every phone this runs on (Android 11+) is arm64.
         // Kept for the bundle too: the .aab carries arm64-v8a native code only.
         ndk { abiFilters += "arm64-v8a" }
@@ -67,6 +76,11 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
+        resValues = true
     }
 
     compileOptions {
@@ -262,7 +276,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.11.2")
     // People: background face scan (Apache-2.0).
     implementation("androidx.work:work-runtime-ktx:2.11.2")
-    // People: runs the YuNet and SFace face models on the device (MIT). Models are not bundled, see docs/models.md.
+    // People: runs the face models (bundled in assets/models/) and the downloaded models on the device (MIT), see docs/models.md.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     implementation("com.google.crypto.tink:tink-android:1.24.0") // Vault streaming AEAD (Apache-2.0)
     implementation("org.bouncycastle:bcprov-jdk18on:1.79") // Vault PIN KDF, pure-Java Argon2id (MIT)

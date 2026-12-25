@@ -496,7 +496,7 @@ private fun VaultGridPage(
     val toolbarKey = remember { Any() }
     BarToolbar(toolbarKey, visible = selecting) {
         SelectionToolbar(
-            primary = ToolbarAction("Move out", Icons.Outlined.LockOpen, { if (onMoveOut(chosen())) selection.clear() }, enabled = idle),
+            primary = ToolbarAction("Move out of Vault", Icons.Outlined.LockOpen, { if (onMoveOut(chosen())) selection.clear() }, enabled = idle),
             actions = listOf(
                 ToolbarAction("Export a copy", Icons.Outlined.SaveAlt, { if (onCopyOut(chosen())) selection.clear() }, enabled = idle),
                 ToolbarAction("Delete", Icons.Outlined.DeleteForever, { confirmDelete = chosen() }, enabled = idle, destructive = true),

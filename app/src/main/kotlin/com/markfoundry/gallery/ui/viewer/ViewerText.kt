@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.viewer
 
+import com.markfoundry.gallery.AppName
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.domain.MediaFormat
 import com.markfoundry.gallery.domain.PhotoDetails
@@ -73,8 +74,8 @@ internal object ViewerText {
         DateSource.MODIFIED -> "Date from last change"
         DateSource.ADDED -> "Date from when the file was added"
         DateSource.UNKNOWN -> "No date in this file"
-        DateSource.SET -> "Date set in Photos"
-        DateSource.SET_ESTIMATE -> "Estimated date, shifted in Photos"
+        DateSource.SET -> "Date set in ${AppName.NAME}"
+        DateSource.SET_ESTIMATE -> "Estimated date, shifted in ${AppName.NAME}"
     }
 
     /** "12.5 MP, 4080 x 3060, 3.4 MB, JPEG"; parts that are unknown are left out ([FileFormatLine] with the name). */

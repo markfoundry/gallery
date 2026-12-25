@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.AppName
 import com.markfoundry.gallery.data.Exif
 import com.markfoundry.gallery.data.MediaDetails
 import com.markfoundry.gallery.data.MediaItem
@@ -324,7 +325,7 @@ internal fun InfoSheet(
                             InfoRowData(
                                 Icons.Outlined.LocationOff,
                                 "Location hidden",
-                                "Photos needs permission to read where this was taken",
+                                "${AppName.NAME} needs permission to read where this was taken",
                                 trailing = { TextButton(onClick = { allowLocation.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }) { Text(dotCase("Allow")) } },
                                 modifier = fadeIn,
                                 // A sentence, not a value: sans under Dot too.

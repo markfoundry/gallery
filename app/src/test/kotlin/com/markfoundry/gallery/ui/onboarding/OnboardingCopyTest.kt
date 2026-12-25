@@ -31,6 +31,14 @@ class OnboardingCopyTest {
     }
 
     @Test
+    fun theWelcomeCountsTheLooksTheAppHas() {
+        // The text said "Four Looks" for a while after the fifth (Dot) arrived.
+        val words = mapOf(3 to "Three", 4 to "Four", 5 to "Five", 6 to "Six", 7 to "Seven")
+        val shape = OnboardingCopy.FACTS.single { it.title == "Yours to shape" }.body
+        assertTrue(shape, shape.startsWith("${words.getValue(com.markfoundry.gallery.settings.LookPresets.all.size)} Looks"))
+    }
+
+    @Test
     fun theWelcomeHasThreeFacts() {
         assertEquals(listOf("Nothing of yours is sent", "Trash first", "Yours to shape"), OnboardingCopy.FACTS.map { it.title })
         assertEquals("Photos goes online only to download model files you choose. Never your photos or data.", OnboardingCopy.FACTS.first().body)

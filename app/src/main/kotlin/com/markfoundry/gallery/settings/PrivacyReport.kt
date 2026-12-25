@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.AppName
 import com.markfoundry.gallery.data.TagsSql
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelConsent
@@ -56,7 +57,7 @@ object PrivacyReport {
     /** The statement card on the Privacy page, from the installed app's real permission list. [connects]: it can reach the network. */
     data class Statement(val title: String, val body: String, val connects: Boolean)
 
-    const val HONEST_SENTENCE = "Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."
+    const val HONEST_SENTENCE = "${AppName.NAME} can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."
 
     fun statement(requested: List<String>): Statement =
         if (offline(requested)) {
@@ -160,7 +161,7 @@ object PrivacyReport {
         Stored(StoreGroup.CHOICES, Folder.FILES, "settings.json", "Settings"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "album_prefs.json", "Pinned, hidden and sorted albums"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "virtual_albums.json", "Albums you make and the photos in them"),
-        Stored(StoreGroup.CHOICES, Folder.FILES, "date_overrides.json", "Dates you set with \"In Photos only\" (those files are not changed)"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "date_overrides.json", "Dates you set with \"In ${AppName.NAME} only\" (those files are not changed)"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "recent_searches.json", "Recent searches"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "search_prefs.json", "Notes you closed in Search"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "memories.json", "Memories you hid and their covers"),

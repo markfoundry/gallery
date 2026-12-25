@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.models
 
+import com.markfoundry.gallery.AppName
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ml.CatalogModel
 import com.markfoundry.gallery.ml.FailureKind
@@ -26,7 +27,7 @@ object ModelsText {
         "server, or when a download resumes: it then sends back the ETag or date the server gave for that file). No account, no cookies, " +
         "no identifier of you or your phone, and nothing about your photos. The server can see your phone's IP address, as any website can."
 
-    const val CHECKED = "What is checked: Photos keeps a file only if its size and SHA-256 fingerprint are exactly the ones listed here. " +
+    const val CHECKED = "What is checked: ${AppName.NAME} keeps a file only if its size and SHA-256 fingerprint are exactly the ones listed here. " +
         "Any other file is deleted and nothing is installed."
 
     const val OFF_WITHDRAWS = "This is one switch for every model. Turning it off also withdraws the permissions you gave on earlier prompts, so each model asks again."
@@ -103,14 +104,14 @@ object ModelsText {
     fun failureLine(f: WorkFailure, model: CatalogModel, locale: Locale): String = when (f.kind) {
         FailureKind.NO_SPACE -> "Not enough free space. It needs about ${SizeFormat.bytes(f.needed, locale)} and ${SizeFormat.bytes(f.free, locale)} is free. Free some space and try again."
         FailureKind.HASH -> "${f.name.ifEmpty { "A file" }} did not match its fingerprint, so it was deleted. Nothing was installed. The file on the server may have changed."
-        FailureKind.SIZE -> "${f.name.ifEmpty { "A file" }} on the server is not the size Photos expects, so nothing was kept."
+        FailureKind.SIZE -> "${f.name.ifEmpty { "A file" }} on the server is not the size ${AppName.NAME} expects, so nothing was kept."
         FailureKind.HTTP -> when {
             f.code == 404 -> "The server no longer has the file (404)."
             f.code == 408 || f.code == 429 || f.code in 500..599 -> "The server is busy (${f.code}). Try again later."
             else -> "The server answered ${f.code}, not the file."
         }
         FailureKind.NETWORK -> "The connection failed. Check it and try again."
-        FailureKind.HOST -> "Photos refused the address, because it is not one of the download sources it lists."
+        FailureKind.HOST -> "${AppName.NAME} refused the address, because it is not one of the download sources it lists."
         FailureKind.STORAGE -> "The file could not be saved on this phone."
         FailureKind.NO_CONSENT -> "Downloads are off. Say yes on the next prompt, or turn on Allow model downloads in Settings > Privacy."
         FailureKind.BAD_ANSWER -> "The server's answer could not be used, so the download stopped. Nothing was installed. Try again later."
@@ -125,16 +126,16 @@ object ModelsText {
 
     fun allowLine(allowAll: Boolean, allowed: Int): String =
         if (allowAll) {
-            "On. Photos downloads the model files its features need, from the sources named in Privacy, without asking. $OFF_WITHDRAWS"
+            "On. ${AppName.NAME} downloads the model files its features need, from the sources named in Privacy, without asking. $OFF_WITHDRAWS"
         } else {
-            "Off. Photos asks before it downloads each model file." + if (allowed > 0) " Allowed so far: $allowed." else ""
+            "Off. ${AppName.NAME} asks before it downloads each model file." + if (allowed > 0) " Allowed so far: $allowed." else ""
         }
 
     /** What turning "Allow model downloads" on means, before it is on: which sources, and that nothing about the user is sent. */
     fun allowBody(): String {
         val sources = ModelCatalog.all.flatMap { it.hosts }.distinct().joinToString(" and ")
         val servers = ModelCatalog.all.flatMap { it.cdnHosts }.distinct().joinToString(", ")
-        return "Photos will download the model files its features need without asking each time, from $sources and the download servers " +
+        return "${AppName.NAME} will download the model files its features need without asking each time, from $sources and the download servers " +
             "they hand the files to ($servers). ${PrivacyReport.HONEST_SENTENCE} " +
             "Turning it off again withdraws the permissions you gave on earlier prompts, so each model asks again."
     }

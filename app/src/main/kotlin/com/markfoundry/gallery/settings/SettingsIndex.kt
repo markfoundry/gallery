@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.AppName
+
 /**
  * How the settings pages are laid out (design 5.38 to 5.45): each page is groups of entries, an optional label above
  * each group. The registry says what a setting is; this says where it sits. Pure Kotlin so the layout, the search
@@ -55,7 +57,7 @@ object SettingsIndex {
             g(null, c.internetUse),
             g("Model downloads", c.allowDownloads, c.downloadOnMobile),
             g("Downloaded models", c.downloadedModels),
-            g("Permissions Photos asks for", c.permissions),
+            g("Permissions ${AppName.NAME} asks for", c.permissions),
             g("On this phone only", c.onDevice),
             g("Search", r.saveRecentSearches, c.clearRecentSearches),
             g("Library index", c.rebuildIndex),

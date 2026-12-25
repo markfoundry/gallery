@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.AppName
 import com.markfoundry.gallery.data.DateKey
 import com.markfoundry.gallery.data.MediaItem
 import java.io.File
@@ -134,7 +135,7 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
         stop: () -> Boolean = { false },
         progress: (Int) -> Unit = {},
     ): DateWriteOutcome {
-        require(mode != DateSaveMode.PHOTOS_ONLY) { "FileDates.write: Photos only is the date store's, not a file write" }
+        require(mode != DateSaveMode.PHOTOS_ONLY) { "FileDates.write: ${AppName.NAME} only is the date store's, not a file write" }
         val written = ArrayList<MediaItem>()
         val copies = ArrayList<NewCopy>()
         val copyDates = ArrayList<Pair<NewCopy, Long>>()

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.domain
 
+import com.markfoundry.gallery.AppName
 import com.markfoundry.gallery.data.DateSource
 import java.time.Instant
 import java.time.ZoneId
@@ -151,8 +152,8 @@ object MediaFormat {
         DateSource.MODIFIED -> "Estimated from when the file was last changed"
         DateSource.ADDED -> "Estimated from when the file was added"
         DateSource.UNKNOWN -> "No date recorded"
-        DateSource.SET -> "Set in Photos"
-        DateSource.SET_ESTIMATE -> "Estimated, then shifted in Photos"
+        DateSource.SET -> "Set in ${AppName.NAME}"
+        DateSource.SET_ESTIMATE -> "Estimated, then shifted in ${AppName.NAME}"
     }
 
     /** "JPEG image", "MP4 video", from a MIME type (format names from [FormatSupport.label]). */

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.AppName
 import org.json.JSONObject
 
 /**
@@ -579,7 +580,7 @@ object SettingsRegistry {
     // Private blur (statsblur, 12-25): folders are marked in the album options sheet; these two switches go with them.
     val hideRecentsPreview = ToggleSetting(
         "hideRecentsPreview", "Hide app preview in recent apps",
-        "Recent apps shows a blank card for Photos. Screenshots and screen recording stop working in the app too",
+        "Recent apps shows a blank card for ${AppName.NAME}. Screenshots and screen recording stop working in the app too",
         Page.PRIVACY, true,
         listOf("recent apps", "recents", "app switcher", "overview", "preview", "screenshot", "secure", "blank", "hide", "private"),
         { it.hideRecentsPreview }, { s, v -> s.copy(hideRecentsPreview = v) },
@@ -683,7 +684,7 @@ object SettingsRegistry {
         // Model downloads (owner decision 12-25). Their state is the consent file (ml/ModelConsent), not AppSettings, so a
         // restored settings backup can never turn a download on.
         val allowDownloads = CardEntry(
-            "allowDownloads", "Allow model downloads", "Off: Photos asks before each download. On: it downloads the models its features need without asking",
+            "allowDownloads", "Allow model downloads", "Off: ${AppName.NAME} asks before each download. On: it downloads the models its features need without asking",
             Page.PRIVACY,
             listOf("download", "downloads", "model", "models", "consent", "allow", "internet", "network", "ask", "smart search", "live text", "cutout"),
         )
@@ -696,7 +697,7 @@ object SettingsRegistry {
             listOf("models", "delete models", "storage", "size", "space", "remove", "download", "clip", "ocr", "u2net"),
         )
         val permissions = CardEntry(
-            "permissions", "Permissions Photos asks for", "Each one, its state and why", Page.PRIVACY,
+            "permissions", "Permissions ${AppName.NAME} asks for", "Each one, its state and why", Page.PRIVACY,
             listOf("permission", "access", "photos", "videos", "location", "selected", "allow", "library"),
         )
         val onDevice = CardEntry(
@@ -721,7 +722,7 @@ object SettingsRegistry {
             listOf("defaults", "factory", "reset", "clear", "start over"),
         )
         val about = CardEntry(
-            "about", "About Photos", "Version, licence and the working name", Page.ABOUT,
+            "about", "About ${AppName.NAME}", "Version, licence and the working name", Page.ABOUT,
             listOf("version", "build", "licence", "license", "polyform", "name", "copyright", "about"),
         )
         val licences = CardEntry(

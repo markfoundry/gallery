@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Photos</string>
+    <!-- app_name (the launcher label) is generated from appName in gradle.properties, see app/build.gradle.kts. -->
 </resources>

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.dates
 
+import com.markfoundry.gallery.AppName
 import com.markfoundry.gallery.actions.DateSaveMode
 import com.markfoundry.gallery.actions.DateUndoOutcome
 import com.markfoundry.gallery.actions.DateWriteOutcome
@@ -14,15 +15,15 @@ internal object DateEditText {
 
     /** Where the new date goes (owner request 12-25), the single item's last step. */
     const val WHERE = "Save the new date"
-    const val PHOTOS_ONLY = "In Photos only"
+    const val PHOTOS_ONLY = "In ${AppName.NAME} only"
 
     /** A date kept by Photos stays out of the file; a copy made in Photos later (folder copy, edit, rotate, Vault) carries it. */
-    const val PHOTOS_ONLY_LINE = "The file is not changed. Copies you make in Photos take this date."
+    const val PHOTOS_ONLY_LINE = "The file is not changed. Copies you make in ${AppName.NAME} take this date."
     const val WRITE_FILE = "Write to the file"
     const val WRITE_FILE_LINE = "The date goes into the file, same name and folder, so other apps see it too. Undo puts the old one back."
     const val COPY = "Save a copy with this date"
     const val COPY_LINE = "A new copy next to the original carries the date. The original is not changed."
-    const val WRITE_NEEDS_LOCATION = "To write to the file, allow Photos to read photo locations. Without it the location in the file would be lost."
+    const val WRITE_NEEDS_LOCATION = "To write to the file, allow ${AppName.NAME} to read photo locations. Without it the location in the file would be lost."
     const val RESET = "Reset to original"
     const val EDIT = "Edit"
     const val EDIT_LABEL = "Edit date and time"
@@ -111,7 +112,7 @@ internal object DateEditText {
                 o.copies.isNotEmpty() -> "Saved a copy with this date"
                 o.libraryOnly == 1 -> "Date saved in Android's library. This type of file keeps its own"
                 o.written.isNotEmpty() -> "Date written to the file"
-                o.kept.isNotEmpty() -> "Android would not take this date, so it is saved in Photos only"
+                o.kept.isNotEmpty() -> "Android would not take this date, so it is saved in ${AppName.NAME} only"
                 o.declined > 0 -> "Not allowed. Nothing changed"
                 o.couldNotAsk > 0 -> "Could not ask for access. Nothing changed"
                 o.stopped -> "Stopped. Nothing changed"
@@ -128,7 +129,7 @@ internal object DateEditText {
         }
         if (!copy && o.libraryOnly > 0) parts += "${o.libraryOnly} only in Android's library"
         val photos = o.kept.size + if (copy) 0 else guesses
-        if (photos > 0) parts += "$photos kept in Photos only"
+        if (photos > 0) parts += "$photos kept in ${AppName.NAME} only"
         if (copy && guesses > 0) parts += "$guesses not copied, their date is only an estimate"
         if (o.failed > 0) parts += "${o.failed} could not be ${if (copy) "copied" else "written"}"
         if (o.declined > 0) parts += "${o.declined} not allowed"

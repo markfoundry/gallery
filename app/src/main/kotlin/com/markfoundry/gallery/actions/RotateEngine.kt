@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.AppName
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.FormatSniffer
 import java.io.Closeable
@@ -328,7 +329,7 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
             temp.delete()
         } ?: return failed()
         val expected = shown.turned(degrees)
-        val encoder = port.encoder(item, degrees, format) ?: return offer(name, "Photos could not turn this $name photo without changing its format.")
+        val encoder = port.encoder(item, degrees, format) ?: return offer(name, "${AppName.NAME} could not turn this $name photo without changing its format.")
         encoder.use {
             val lossy = format == ReencodeFormat.WEBP_LOSSY || format == ReencodeFormat.HEIC
             val found: File? = if (lossy) {

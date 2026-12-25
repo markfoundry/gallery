@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import com.markfoundry.gallery.AppName
 import com.markfoundry.gallery.data.IndexProgress
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ui.components.EmptyState
@@ -64,7 +65,7 @@ internal fun PhotosReadError(onRebuild: () -> Unit, modifier: Modifier = Modifie
         icon = Icons.Outlined.ErrorOutline,
         title = "Could not read your library",
         modifier = modifier,
-        body = "The photos are safe. Photos will rebuild its index.",
+        body = "The photos are safe. ${AppName.NAME} will rebuild its index.",
         actionLabel = "Rebuild",
         onAction = onRebuild,
         tone = EmptyTone.ERROR,
