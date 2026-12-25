@@ -117,14 +117,22 @@ object PrivacyReport {
         Stored(StoreGroup.CHOICES, Folder.FILES, "settings.json", "Settings"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "album_prefs.json", "Pinned, hidden and sorted albums"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "virtual_albums.json", "Albums you make and the photos in them"),
-        Stored(StoreGroup.CHOICES, Folder.FILES, "date_overrides.json", "Dates you set in Photos (the files are not changed)"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "date_overrides.json", "Dates you set with \"In Photos only\" (those files are not changed)"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "recent_searches.json", "Recent searches"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "search_prefs.json", "Notes you closed in Search"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "memories.json", "Memories you hid and their covers"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "onboarding.json", "Whether photo access was refused before"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "share", "Copies made to share without location; the next such share removes any over a day old"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "motion", "Motion Photo clips while they play, only the latest few"),
-        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "edit-save-*", "An edited copy while it is saved"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "edit-save-*", "An edit while it is saved, as a copy or over the original"),
+        // Owner request 12-25: "Replace original", "Write to the file" and "Remove location" (OriginalBackups).
+        Stored(
+            StoreGroup.TEMPORARY, Folder.NO_BACKUP, "originals",
+            "Exact copies of originals you replaced or wrote a date or location change into, so Undo can put them back. " +
+                "Each is deleted after an hour, at the next start, or once a date change has checked out",
+        ),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "date-write-*", "A photo while a new date is written into it and checked"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "location-*", "A photo while its location is removed and checked"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "copy-*", "A photo or clip while it is copied into a folder"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "rotate-*", "A photo while its rotation is checked"),
     )

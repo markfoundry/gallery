@@ -20,6 +20,8 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -200,6 +202,22 @@ class MediaActions internal constructor(
     private fun setFolder(item: MediaItem, folder: String): Boolean {
         val values = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, folder) }
         return resolver.update(item.uri, values, null, null) > 0
+    }
+
+    /**
+     * "Replace original" (editor), "Write to the file" (dates) and "Remove location" (owner request 12-25): originals
+     * overwritten in place behind a checked backup, with the same access rules as [rotate] (straight through with
+     * media management, else the system's write dialog).
+     */
+    val originals: OriginalWrites by lazy { OriginalWrites(app, Gate()) }
+
+    /** Write access and the system dialog for [OriginalWrites]. */
+    private inner class Gate : WriteGate {
+        override val canManage: Boolean get() = MediaManage.isGranted(context)
+
+        override suspend fun ask(items: List<MediaItem>): Boolean? = askWrite(items)
+
+        override fun changed() = this@MediaActions.changed()
     }
 
     /** Any system dialog this launched answered. */
@@ -459,7 +477,7 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
         val actions = holder[0]
         if (actions != null) actions.onSystemResult(it.resultCode == Activity.RESULT_OK) else latest.value()
     }
-    return remember(context) {
+    val actions = remember(context) {
         MediaActions(
             context = context,
             launch = { launcher.launch(IntentSenderRequest.Builder(it).build()) },
@@ -469,4 +487,14 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             asking = asking,
         ).also { holder[0] = it }
     }
+    // The shell's (the one with the snackbar host): it outlives every screen, so an Undo shown after a screen closed
+    // writes through it; and at start it puts right a replace the app died in (OriginalWrites.recoverOnce).
+    if (messages != null) {
+        DisposableEffect(actions) {
+            ShellActions.current = actions
+            onDispose { if (ShellActions.current === actions) ShellActions.current = null }
+        }
+        LaunchedEffect(actions) { actions.originals.recoverOnce() }
+    }
+    return actions
 }

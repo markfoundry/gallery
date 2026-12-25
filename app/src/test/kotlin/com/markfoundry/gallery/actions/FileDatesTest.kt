@@ -36,7 +36,7 @@ class FileDatesTest {
         val refusedIds = HashSet<Long>()
         val failIds = HashSet<Long>()
         var libraryRefuses = false
-        val inserted = ArrayList<Pair<MediaItem, ByteArray>>()
+        val inserted = ArrayList<Pair<NewCopy, ByteArray>>()
         var rewrites = 0
         private var n = 0
 
@@ -89,8 +89,8 @@ class FileDatesTest {
             return true
         }
 
-        override fun insertCopy(item: MediaItem, file: File, name: String, ms: Long): MediaItem {
-            val copy = testItem(10_000L + inserted.size, takenMs = ms, name = name)
+        override fun insertCopy(item: MediaItem, file: File, name: String, ms: Long): NewCopy {
+            val copy = NewCopy(10_000L + inserted.size, item.isVideo, name, item.relativePath, file.length())
             inserted += copy to file.readBytes()
             return copy
         }

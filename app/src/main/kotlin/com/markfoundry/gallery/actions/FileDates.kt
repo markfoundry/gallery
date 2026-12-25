@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.data.DateKey
 import com.markfoundry.gallery.data.MediaItem
 import java.io.File
 import java.time.ZoneId
@@ -27,6 +28,11 @@ object DateFileRules {
     private val EXIF = setOf("image/jpeg", "image/jpg", "image/png", "image/webp")
 
     fun way(item: MediaItem): DateWriteWay = if (!item.isVideo && item.mime.lowercase(Locale.ROOT) in EXIF) DateWriteWay.EXIF else DateWriteWay.LIBRARY_ONLY
+}
+
+/** A new item a write added next to an original: enough to give it a date in Photos and to move it to Trash. */
+data class NewCopy(val id: Long, val isVideo: Boolean, val name: String, val relativePath: String, val sizeBytes: Long) {
+    val key: DateKey get() = DateKey(id, relativePath, name, sizeBytes)
 }
 
 /** What writing dates needs from the phone (MediaStore, ExifInterface, the replace protocol), or a fake in tests. */
@@ -63,7 +69,7 @@ interface DatePort {
     fun setDateTaken(item: MediaItem, ms: Long?): Boolean
 
     /** [file] as a new item next to [item] named [name], with DATE_TAKEN [ms]; null when it could not be added. */
-    fun insertCopy(item: MediaItem, file: File, name: String, ms: Long): MediaItem?
+    fun insertCopy(item: MediaItem, file: File, name: String, ms: Long): NewCopy?
 }
 
 /** How to put one change back. */
@@ -75,7 +81,7 @@ sealed interface DateUndo {
     data class Library(val item: MediaItem, val before: Long?) : DateUndo
 
     /** A copy that was made: Undo moves it to Trash. */
-    data class Copy(val copy: MediaItem) : DateUndo
+    data class Copy(val copy: NewCopy) : DateUndo
 }
 
 /**
@@ -90,8 +96,8 @@ data class DateWriteOutcome(
     val total: Int,
     val written: List<MediaItem> = emptyList(),
     val libraryOnly: Int = 0,
-    val copies: List<MediaItem> = emptyList(),
-    val copyDates: List<Pair<MediaItem, Long>> = emptyList(),
+    val copies: List<NewCopy> = emptyList(),
+    val copyDates: List<Pair<NewCopy, Long>> = emptyList(),
     val kept: List<Pair<MediaItem, Long>> = emptyList(),
     val failed: Int = 0,
     val declined: Int = 0,
@@ -101,7 +107,7 @@ data class DateWriteOutcome(
 )
 
 /** How an Undo of a date write went: [restored] items put back, [failed] not. */
-data class DateUndoOutcome(val restored: Int, val failed: Int, val copies: List<MediaItem>)
+data class DateUndoOutcome(val restored: Int, val failed: Int, val copies: List<NewCopy>)
 
 /**
  * "Write to the file" and "Save a copy with this date" for one photo or a selection (owner request 12-25), off the main
@@ -129,8 +135,8 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
     ): DateWriteOutcome {
         require(mode != DateSaveMode.PHOTOS_ONLY) { "FileDates.write: Photos only is the date store's, not a file write" }
         val written = ArrayList<MediaItem>()
-        val copies = ArrayList<MediaItem>()
-        val copyDates = ArrayList<Pair<MediaItem, Long>>()
+        val copies = ArrayList<NewCopy>()
+        val copyDates = ArrayList<Pair<NewCopy, Long>>()
         val kept = ArrayList<Pair<MediaItem, Long>>()
         val undo = ArrayList<DateUndo>()
         var libraryOnly = 0

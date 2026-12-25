@@ -27,11 +27,17 @@ data class DateOverride(val key: DateKey, val ms: Long, val estimated: Boolean =
 class DateChange internal constructor(internal val before: List<Pair<DateKey, DateOverride?>>) {
     /** Items whose date changed. */
     val count: Int get() = before.size
+
+    companion object {
+        /** A change that changed nothing (its Undo does nothing). */
+        val NONE = DateChange(emptyList())
+    }
 }
 
 /**
- * The dates the user set in Photos (design 5.10, owner decision 7): kept in the app's own file, never written to the
- * photo or its EXIF. [DateResolver] ranks them above every date the file has.
+ * The dates the user set in Photos (design 5.10), "In Photos only": kept in the app's own file, not in the photo or
+ * its EXIF. [DateResolver] ranks them above every date the file has. "Write to the file" (owner request 12-25) puts
+ * the date into the file instead and clears the entry here ([DateOverrideStore.reset]).
  *
  * An item finds its date by the rule albums use too ([SameFile]): by its MediaStore id when the size is unchanged (a
  * move, a rename) or the name and folder are (an edit in place), so an id MediaStore gave to another file after a
@@ -161,14 +167,17 @@ class DateOverrideStore internal constructor(private val state: JsonFileState<Da
     val flow: StateFlow<DateOverrides> get() = state.flow
 
     /**
-     * Sets each item's date to its epoch ms (owner decision 7: the file is never changed); [estimated]: ids whose new
-     * date was shifted from an estimate.
+     * Sets each item's date to its epoch ms, in Photos only (the file is not changed); [estimated]: ids whose new date
+     * was shifted from an estimate.
      */
     fun set(dates: List<Pair<MediaItem, Long>>, estimated: Set<Long> = emptySet()): DateChange =
         change(dates.map { (item, ms) -> DateKey.of(item) to ms }, estimated)
 
-    /** Back to the dates the files have. */
+    /** Back to the dates the files have (also after a date was written into the file: it carries the date now). */
     fun reset(items: List<MediaItem>): DateChange = change(items.map { DateKey.of(it) to null })
+
+    /** Dates for files known by their key only (a copy just added, not yet in the library list). */
+    fun setKeys(dates: List<Pair<DateKey, Long>>): DateChange = change(dates)
 
     fun undo(change: DateChange) = state.update { it.undo(change) }
 
