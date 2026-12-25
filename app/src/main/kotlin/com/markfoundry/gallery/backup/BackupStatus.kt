@@ -1,0 +1,111 @@
+package com.markfoundry.gallery.backup
+
+import android.content.Context
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.BackupConfig
+import com.markfoundry.gallery.domain.BackupPlanner
+import com.markfoundry.gallery.domain.BackupRecord
+import com.markfoundry.gallery.domain.BackupRun
+import com.markfoundry.gallery.domain.BackupSelection
+import com.markfoundry.gallery.domain.BackupText
+import java.time.ZoneId
+import java.util.Locale
+
+/** Where a backup stands, for the Library card and the backup page: nothing here touches the drive. */
+data class BackupOverview(
+    val configured: Boolean,
+    val destName: String = "",
+    /** Files in the chosen folders that are not in the ledger yet. */
+    val pending: Int = 0,
+    val pendingBytes: Long = 0,
+    val lastRun: BackupRun? = null,
+)
+
+object BackupStatus {
+    /** Works out the overview from the pieces; the Android side below reads them. */
+    fun overview(config: BackupConfig, items: List<MediaItem>, records: Map<String, BackupRecord>, lastRun: BackupRun?): BackupOverview {
+        if (!config.hasDestination) return BackupOverview(configured = false)
+        val plan = BackupPlanner.plan(BackupSelection.sources(items, config.albums), records)
+        return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun)
+    }
+
+    /** Blocking (a ledger query): call it off the main thread. */
+    fun read(context: Context, config: BackupConfig, items: List<MediaItem>): BackupOverview {
+        val tree = config.treeUri ?: return BackupOverview(configured = false)
+        val ledger = BackupStores.ledger(context)
+        val id = BackupTargetIds.saf(tree)
+        return overview(config, items, ledger.records(id), ledger.lastRun(id))
+    }
+
+    /** The last backup alone, for Settings, where reading every record would be too much. Blocking. */
+    fun readLastRun(context: Context, config: BackupConfig): BackupRun? {
+        val tree = config.treeUri ?: return null
+        return BackupStores.ledger(context).lastRun(BackupTargetIds.saf(tree))
+    }
+
+    /** The two lines under the Library card's "Back up photos" row. */
+    fun cardLine(o: BackupOverview, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+        if (!o.configured) NOT_SET_UP else BackupText.notBackedUp(o.pending, locale) + "\n" + BackupText.lastBackup(o.lastRun, zone, locale)
+
+    /** The one line under Settings' "Back up photos" row. */
+    fun settingsLine(configured: Boolean, run: BackupRun?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+        if (!configured) NOT_SET_UP else BackupText.lastBackup(run, zone, locale)
+
+    const val NOT_SET_UP = "Copy new photos to a drive or folder"
+}
+
+/** How a run's end reads on the backup page. */
+data class BackupMessage(val tone: Tone, val title: String, val body: String) {
+    enum class Tone { INFO, WARNING, ERROR }
+}
+
+object BackupMessages {
+    /** What to tell the user about how [r] ended, or null when it went as hoped. [dest] is the drive's name. */
+    fun finish(r: BackupResult, dest: String, locale: Locale = Locale.getDefault()): BackupMessage? {
+        val name = dest.ifBlank { "the drive" }
+        fun files(n: Int) = BackupText.files(n, locale)
+        fun were(n: Int) = if (n == 1) "was" else "were"
+        return when (val end = r.end) {
+            BackupEnd.Complete -> when {
+                r.failed == 0 -> null
+                r.failed == 1 -> BackupMessage(
+                    BackupMessage.Tone.WARNING, "1 file could not be copied",
+                    "It is still in the not-backed-up count. Back up again to try it once more.",
+                )
+                else -> BackupMessage(
+                    BackupMessage.Tone.WARNING, "${files(r.failed)} could not be copied",
+                    "They are still in the not-backed-up count. Back up again to try them once more.",
+                )
+            }
+            is BackupEnd.Refused -> BackupMessage(
+                BackupMessage.Tone.ERROR, "Not enough room on $name",
+                "This backup needs ${com.markfoundry.gallery.domain.SizeFormat.bytes(end.needed, locale)} and the drive has " +
+                    "${com.markfoundry.gallery.domain.SizeFormat.bytes(end.free, locale)} free. Choose fewer folders or free up space on the drive.",
+            )
+            BackupEnd.DriveFull -> BackupMessage(
+                BackupMessage.Tone.ERROR, if (dest.isBlank()) "The drive is full" else "$name is full",
+                if (r.copied > 0) {
+                    "${files(r.copied)} ${were(r.copied)} copied before it filled up. Free up space on the drive and back up again to go on."
+                } else {
+                    "Free up space on the drive and back up again."
+                },
+            )
+            BackupEnd.Unavailable -> BackupMessage(
+                BackupMessage.Tone.ERROR, if (dest.isBlank()) "The drive was disconnected" else "$name was disconnected",
+                if (r.copied > 0) {
+                    "${files(r.copied)} ${were(r.copied)} copied before it stopped. Plug it back in and back up again to go on. Nothing was lost."
+                } else {
+                    "Plug it back in and try again."
+                },
+            )
+            BackupEnd.NoAccess -> BackupMessage(
+                BackupMessage.Tone.ERROR, "Photos can no longer write to ${if (dest.isBlank()) "the drive" else name}",
+                "Android took the permission back. Choose the folder or drive again.",
+            )
+            BackupEnd.Stopped -> BackupMessage(
+                BackupMessage.Tone.INFO, "Stopped",
+                if (r.copied > 0) "${files(r.copied)} ${were(r.copied)} copied. Back up again to go on from there." else "Back up again whenever you like.",
+            )
+        }
+    }
+}
