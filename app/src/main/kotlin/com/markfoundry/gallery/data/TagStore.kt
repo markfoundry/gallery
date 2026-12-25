@@ -79,8 +79,12 @@ class TagStore internal constructor(
     private val state = MutableStateFlow(TagLibrary.EMPTY)
     private val unreadableState = MutableStateFlow(false)
 
-    /** True after a write and the full rewrite that follows it both failed: what is on screen is not all on disk. */
-    @Volatile private var writeFailed = false
+    /**
+     * True after a write and the full rewrite that follows it both failed: what is on screen is not all on disk. It stays
+     * true until a full rewrite of the library as it is succeeds, so a later small write that works can never hide the change
+     * that was lost.
+     */
+    @Volatile private var notOnDisk = false
 
     init {
         var loaded: TagLibrary? = null
@@ -161,7 +165,7 @@ class TagStore internal constructor(
         if (unreadableState.value) return RemapResult.Refused
         val moved = update { it.remap(changes) }?.ops?.count { it is TagOp.PutFile } ?: 0
         if (moved == 0) return RemapResult.Moved(0)
-        return if (flush() && !writeFailed) RemapResult.Moved(moved) else RemapResult.NotSaved(moved)
+        return if (flush() && !notOnDisk) RemapResult.Moved(moved) else RemapResult.NotSaved(moved)
     }
 
     /**
@@ -185,19 +189,27 @@ class TagStore internal constructor(
         return done.await(seconds, TimeUnit.SECONDS)
     }
 
+    /** On the writer thread. While [notOnDisk], every write is a full rewrite of the library as it is now (it holds these ops too). */
     private fun write(ops: List<TagOp>) {
+        if (notOnDisk) {
+            rewriteAll()
+            return
+        }
         try {
             persistence.apply(ops)
-            writeFailed = false
         } catch (e: Exception) {
             Log.w(TAG, "write: ${ops.size} changes could not be written; writing everything again", e)
-            try {
-                persistence.rewrite(state.value)
-                writeFailed = false
-            } catch (e2: Exception) {
-                writeFailed = true
-                Log.e(TAG, "write: the tags database cannot be written; tags stay in memory until it can", e2)
-            }
+            rewriteAll()
+        }
+    }
+
+    private fun rewriteAll() {
+        try {
+            persistence.rewrite(state.value)
+            notOnDisk = false
+        } catch (e: Exception) {
+            notOnDisk = true
+            Log.e(TAG, "write: the tags database cannot be written; tags stay in memory until it can", e)
         }
     }
 

@@ -274,6 +274,52 @@ class TagStoreTest {
     }
 
     @Test
+    fun aChangeThatCouldNotBeWrittenIsWrittenWithTheNextWriteThatWorksAndUntilThenRemapIsNotSaved() {
+        val fake = Fake()
+        val store = TagStore(fake, direct)
+        val beach = store.create("beach")!!
+        store.update { it.addTags(listOf(a), listOf(beach.id)) }
+        // The disk is full for this change: the write and the full rewrite both fail.
+        fake.failApply = true
+        fake.failRewrite = true
+        store.update { it.setStars(listOf(a), 5) }
+        // It comes back, and a small, unrelated write succeeds: the lost change must go out with it, not be forgotten.
+        fake.failApply = false
+        fake.failRewrite = false
+        val rewritesBefore = fake.rewrites
+        store.update { it.create("sea") }
+        assertTrue("a full rewrite carries the change that was lost", fake.rewrites > rewritesBefore)
+        assertEquals(5, fake.stored!!.starsOf(a))
+        assertEquals(listOf("beach", "sea"), fake.stored!!.tags.map { it.name })
+        // Clean again: the next write is an ordinary small one.
+        val appliedBefore = fake.applied.size
+        store.update { it.create("zoo") }
+        assertEquals(appliedBefore + 1, fake.applied.size)
+    }
+
+    @Test
+    fun remapIsNeverMovedWhileAnEarlierChangeIsStillOnlyInMemory() {
+        val fake = Fake()
+        val store = TagStore(fake, direct)
+        val beach = store.create("beach")!!
+        store.update { it.addTags(listOf(a), listOf(beach.id)) }
+        fake.failApply = true
+        fake.failRewrite = true
+        store.update { it.setStars(listOf(a), 2) }
+        // The disk comes back for a moment, but only for plain writes: the remap's own write succeeds as a rewrite or not at all.
+        fake.failApply = false
+        val heic = item(40, name = "a.heic", size = 5)
+        val change = TagIdChange(a.id, heic.id, FilePrint(a.name, a.relativePath, a.sizeBytes), FilePrint(heic.name, heic.relativePath, heic.sizeBytes))
+        assertEquals(RemapResult.NotSaved(1), store.remap(listOf(change)))
+        // Once the rewrite can succeed, the tags (with the stars lost earlier) are all on disk and the result says so.
+        fake.failRewrite = false
+        val again = item(41, name = "a2.heic", size = 6)
+        val second = store.remap(listOf(TagIdChange(heic.id, again.id, FilePrint(heic.name, heic.relativePath, heic.sizeBytes), FilePrint(again.name, again.relativePath, again.sizeBytes))))
+        assertEquals(RemapResult.Moved(1), second)
+        assertEquals(2, fake.stored!!.starsOf(again))
+    }
+
+    @Test
     fun undoingADeleteWritesTheReverseOperationsToDisk() {
         val fake = Fake()
         val store = TagStore(fake, direct)
