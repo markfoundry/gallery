@@ -23,7 +23,6 @@ import com.markfoundry.gallery.ml.ScanScheduler
 import com.markfoundry.gallery.ml.ScanWorkState
 import com.markfoundry.gallery.ml.Suggestion
 import com.markfoundry.gallery.ml.UndoToken
-import com.markfoundry.gallery.ml.attachedVolumes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +36,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The library as the app shell has it: [items] newest first, the Trash, and the access level. */
-data class LibraryInput(val items: List<MediaItem>, val trashed: List<MediaItem>, val access: Access)
+/** [volumes]: the volumes mounted when [items] was read (`ConfirmedLibrary`), null when unknown. */
+data class LibraryInput(val items: List<MediaItem>, val trashed: List<MediaItem>, val access: Access, val volumes: Set<String>? = null)
 
 /** A snackbar after an action: [message] and, when it can be undone, the token ([more] for actions on several people). */
 data class PeopleNotice(val message: String, val undo: UndoToken? = null, val id: Long = System.nanoTime(), val more: List<UndoToken> = emptyList()) {
@@ -116,7 +116,8 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
         val models = rt.models.status()
         // Trashed, hidden or vaulted photos leave People now, not at the next charging pass.
         val view = i.library?.takeIf { it.access != Access.NONE }?.let {
-            ScanRules.view(it.items, it.trashed, i.hiddenAlbums, emptySet(), full = it.access == Access.FULL, volumes = attachedVolumes(getApplication<Application>()))
+            // The volumes of the read that made the list, not read now: a card ejected since must not look mounted-and-empty.
+            ScanRules.view(it.items, it.trashed, i.hiddenAlbums, emptySet(), full = it.access == Access.FULL, volumes = it.volumes)
         }
         lastView = view
         // The shell's list is empty after a failed read too: the engine's guard keeps those faces (P0 3, review 25 Dec).

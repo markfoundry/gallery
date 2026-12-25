@@ -34,6 +34,13 @@ import kotlinx.coroutines.withContext
 /** The list the viewer is paging through and where it starts. */
 data class ViewerSession(val items: List<MediaItem>, val index: Int)
 
+/**
+ * [LibraryViewModel.confirmedItems] with the external volumes MediaStore had mounted when the sync that made it read
+ * the store (null when it would not say): one value, so whatever compares the two (People, review 1225b P1 1) never
+ * sees a list from one read with the volumes of another.
+ */
+data class ConfirmedLibrary(val items: List<MediaItem>, val volumes: Set<String>?)
+
 /** Rows read so far of [total] (0 until MediaStore said how many). */
 data class IndexProgress(val read: Int, val total: Int)
 
@@ -76,6 +83,15 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
      * what is not in the library reads this.
      */
     val confirmedItems: StateFlow<List<MediaItem>?> = _confirmed.asStateFlow()
+
+    private val _confirmedLibrary = MutableStateFlow<ConfirmedLibrary?>(null)
+
+    /** [confirmedItems] with the volumes of the sync that confirmed it ([ConfirmedLibrary]). */
+    val confirmedLibrary: StateFlow<ConfirmedLibrary?> = _confirmedLibrary.asStateFlow()
+
+    /** The volume names of the latest load's sync, confirmed with its list. */
+    @Volatile
+    private var syncedVolumes: Set<String>? = null
 
     private val _trashed = MutableStateFlow<List<MediaItem>>(emptyList())
 
@@ -211,6 +227,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
             synchronized(publishLock) {
                 _items.value = null
                 _confirmed.value = null
+                _confirmedLibrary.value = null
                 _trashed.value = emptyList()
                 _byId.value = emptyMap()
                 byIdOf = null
@@ -246,6 +263,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                 if (trash != null) _trashed.value = trash
                 // Without the trash read, the live list shows but is not confirmed (nor is any later publish until a
                 // load reads the Trash): People would take trashed photos for gone.
+                syncedVolumes = synced.volumes?.mapTo(HashSet()) { it.name }
                 trashGate.trashRead(trash != null)
                 // The newest state: the EXIF step may have published past this sync's meanwhile.
                 publish(index.snapshot() ?: synced.snapshot)
@@ -290,7 +308,10 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                 }
                 byIdOf = list
             }
-            if (trashGate.allows(snap)) _confirmed.value = list
+            if (trashGate.allows(snap)) {
+                _confirmed.value = list
+                _confirmedLibrary.value = ConfirmedLibrary(list, syncedVolumes)
+            }
         }
     }
 
