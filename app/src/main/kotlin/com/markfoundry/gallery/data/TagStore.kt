@@ -126,6 +126,12 @@ class TagStore internal constructor(
     /** True while the saved tags could not be read: nothing is shown, changed or written (see the class comment). */
     val unreadable: StateFlow<Boolean> = unreadableState.asStateFlow()
 
+    /**
+     * True when the saved tags are on screen and everything on screen is on disk: a conversion that needs to move tags can go on.
+     * False while [unreadable] or after a write failed that no later rewrite has healed ([remap] would say no for every photo).
+     */
+    val healthy: Boolean get() = !unreadableState.value && !notOnDisk
+
     /** Reads the file again after a failed start; true when the tags are on screen (also when they already were). Not on the main thread. */
     fun retryLoad(): Boolean = synchronized(this) {
         if (!unreadableState.value) return true

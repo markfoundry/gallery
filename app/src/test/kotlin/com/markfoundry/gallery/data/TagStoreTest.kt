@@ -360,6 +360,20 @@ class TagStoreTest {
     }
 
     @Test
+    fun theStoreIsHealthyOnlyWhileTheTagsAreReadableAndEverythingIsOnDisk() {
+        assertFalse(TagStore(Fake(stored = null), direct, loadAttempts = 1, retryPauseMs = 0).healthy)
+        val fake = Fake(failApply = true, failRewrite = true)
+        val store = TagStore(fake, direct, loadAttempts = 1)
+        assertTrue(store.healthy)
+        store.create("beach")
+        assertFalse("a change that is only on screen", store.healthy)
+        fake.failApply = false
+        fake.failRewrite = false
+        store.create("sea")
+        assertTrue("a rewrite that worked heals it", store.healthy)
+    }
+
+    @Test
     fun remapIsOnDiskWhenItReturns() {
         val fake = Fake()
         val worker = Executors.newSingleThreadExecutor()
