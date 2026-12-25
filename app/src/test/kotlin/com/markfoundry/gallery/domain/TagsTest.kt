@@ -764,6 +764,66 @@ class TagsTest {
         assertTrue(TagLibrary.printsOf(emptySet(), before).isEmpty())
     }
 
+    // --- Two files with one print (an SD card copy and an internal copy) ---
+
+    /** The same name, folder and size on two volumes (RELATIVE_PATH has no volume): tag A on the card's, tag B on the internal one. */
+    private val twinOnCard = item(10, name = "x.jpg", size = 500)
+    private val twinInside = item(20, name = "x.jpg", size = 500)
+
+    /**
+     * One entry per copy, as clean-up leaves them once both are live (made directly: an edit cannot tell a twin from a photo that
+     * was renumbered, see docs/TAGS.md). [cardFirst]: which entry has the lower fileId, the one iterated first.
+     */
+    private fun twins(cardFirst: Boolean): Triple<TagLibrary, Tag, Tag> {
+        val tagA = Tag(1, "card", 0)
+        val tagB = Tag(2, "inside", 0)
+        val onCard = TaggedFile(if (cardFirst) 1 else 2, TagKey.of(twinOnCard), setOf(tagA.id))
+        val inside = TaggedFile(if (cardFirst) 2 else 1, TagKey.of(twinInside), setOf(tagB.id))
+        return Triple(TagLibrary.of(listOf(tagA, tagB), listOf(onCard, inside)), tagA, tagB)
+    }
+
+    @Test
+    fun whenTheCardIsPulledTheInternalCopyKeepsItsOwnTagsWhicheverEntryWasMadeFirst() {
+        for (cardFirst in listOf(true, false)) {
+            val (lib, tagA, tagB) = twins(cardFirst)
+            val read = lib.reconcile(listOf(twinInside, c), emptyList(), nowMs = 1_000, mounted = setOf("external_primary", "1234-5678"))
+            val after = read?.library ?: lib
+            assertEquals("cardFirst=$cardFirst", listOf("inside"), after.tagsOf(twinInside).map { it.name })
+            // The card's entry is not borrowed by the other copy: it is simply missing for now.
+            val cardEntry = after.entries.first { tagA.id in it.tagIds }
+            assertEquals(10L, cardEntry.key.id)
+            assertEquals(1_000L, cardEntry.missingSinceMs)
+            assertEquals(setOf(tagB.id), after.entryOf(twinInside)!!.tagIds)
+        }
+    }
+
+    @Test
+    fun aCopyDeletedForGoodDoesNotLetItsEntryTakeTheOtherCopy() {
+        // The internal copy's entry is the first one, the order that used to let it take the card copy.
+        val (lib, tagA, _) = twins(cardFirst = false)
+        val gone = mapOf(20L to FilePrint("x.jpg", twinInside.relativePath, 500))
+        val read = lib.reconcile(listOf(twinOnCard, c), emptyList(), nowMs = 1_000, deleted = gone, mounted = setOf("external_primary", "1234-5678"))!!
+        // The deleted copy's entry goes at once; the card copy keeps its own, unmissing.
+        assertEquals(1, read.library.entries.size)
+        val kept = read.library.entries.single()
+        assertEquals(setOf(tagA.id), kept.tagIds)
+        assertEquals(10L, kept.key.id)
+        assertEquals(0L, kept.missingSinceMs)
+        // And a month later it is still there.
+        assertNull(read.library.reconcile(listOf(twinOnCard, c), emptyList(), nowMs = 1_000 + grace, mounted = setOf("external_primary", "1234-5678")))
+    }
+
+    @Test
+    fun undoingTheRemovalOfOneCopysTagNeverTouchesTheOtherCopysEntry() {
+        val (lib, tagA, tagB) = twins(cardFirst = true)
+        val removed = lib.removeTags(listOf(twinOnCard), listOf(tagA.id))
+        assertEquals(1, removed.library.entries.size)
+        val back = removed.library.undo(removed.undo!!)!!.library
+        assertEquals(2, back.entries.size)
+        assertEquals(setOf(tagA.id), back.entries.first { it.key.id == 10L }.tagIds)
+        assertEquals(setOf(tagB.id), back.entries.first { it.key.id == 20L }.tagIds)
+    }
+
     @Test
     fun aReadWithTrashButNoLibraryIsAFailedReadAndStartsNoTimers() {
         val (l, beach) = made(TagLibrary.EMPTY, "beach")
