@@ -13,10 +13,17 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -166,6 +173,24 @@ class CameraDetailsWorker(context: Context, params: WorkerParameters) : Coroutin
         return if (CameraDetails.run(applicationContext, items, scope).finished()) Result.success() else Result.retry()
     }
 }
+
+/** What one camera pass runs on: the [items] it reads and the [scope] that says how much its prune may trust them. */
+internal class CameraPassWork(val items: List<MediaItem>, val scope: PruneScope)
+
+/**
+ * The work the Stats screen's camera pass runs, as it changes (collect it with `collectLatest`, so each new value cancels
+ * the pass before it). A new value only when the files the pass reads change (`CameraDetailsPass.workKey`: not for a heart
+ * or a rename, which would cancel a pass every library sync), or the access or volumes it prunes by. [started] false
+ * (the screen was left for another app) is null: the pass stops, and comes back with the screen. The key is made off the
+ * main thread: it walks the whole library.
+ */
+internal fun cameraPassWork(confirmed: Flow<ConfirmedLibrary?>, access: Flow<Access>, started: Flow<Boolean>): Flow<CameraPassWork?> =
+    confirmed
+        .map { lib -> lib to lib?.let { CameraDetailsPass.workKey(it.items) } }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChangedBy { (lib, key) -> key to lib?.volumes }
+        .combine(access) { (lib, _), a -> lib?.let { CameraPassWork(it.items, PruneScope(a, it.volumes)) } }
+        .combine(started.distinctUntilChanged()) { work, on -> work.takeIf { on } }
 
 /** The external volumes Android has mounted now; null when it will not say. */
 internal fun mountedVolumes(context: Context): Set<String>? = runCatching { MediaStore.getExternalVolumeNames(context).toSet() }.getOrNull()

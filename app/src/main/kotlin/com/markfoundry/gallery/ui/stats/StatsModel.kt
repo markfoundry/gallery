@@ -8,11 +8,16 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.markfoundry.gallery.data.CameraDetails
 import com.markfoundry.gallery.data.CameraDetailsPass
 import com.markfoundry.gallery.data.CameraDetailsScheduler
@@ -20,9 +25,9 @@ import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.LiveCameraDetails
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.OrganizeStores
-import com.markfoundry.gallery.data.PruneScope
 import com.markfoundry.gallery.data.StatsCacheFile
 import com.markfoundry.gallery.data.StatsMaker
+import com.markfoundry.gallery.data.cameraPassWork
 import com.markfoundry.gallery.data.readCameraDetailsWhileOpen
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.LibraryStats
@@ -32,6 +37,8 @@ import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 
 /** Everything the Stats screen draws, and what it is waiting for. */
@@ -76,7 +83,6 @@ internal fun rememberStatsUi(vm: LibraryViewModel, retry: Int): StatsUi {
     val context = LocalContext.current.applicationContext
     val maker = remember(context) { StatsHub.maker(context) }
     val items by vm.items.collectAsStateWithLifecycle()
-    val confirmed by vm.confirmedItems.collectAsStateWithLifecycle()
     val albumStore = remember(context) { OrganizeStores.albumPrefs(context) }
     val prefs by albumStore.flow.collectAsStateWithLifecycle()
     val running by CameraDetails.running.collectAsStateWithLifecycle()
@@ -87,8 +93,17 @@ internal fun rememberStatsUi(vm: LibraryViewModel, retry: Int): StatsUi {
         val stop = CameraDetails.watch(live::add)
         onDispose { stop() }
     }
-    val zone = remember { ZoneId.systemDefault() }
-    val today = remember(zone) { StatsCompute.epochDayOf(System.currentTimeMillis(), zone) }
+    // The day and the zone as they are now: read again each time the screen comes back (it may stay open past midnight
+    // in the background, or the phone may have changed zone).
+    var zone by remember { mutableStateOf(ZoneId.systemDefault()) }
+    var today by remember { mutableLongStateOf(StatsCompute.epochDayOf(System.currentTimeMillis(), zone)) }
+    LifecycleResumeEffect(Unit) {
+        val now = ZoneId.systemDefault()
+        if (now != zone) zone = now
+        val day = StatsCompute.epochDayOf(System.currentTimeMillis(), now)
+        if (day != today) today = day
+        onPauseOrDispose {}
+    }
 
     var stats by remember(maker) { mutableStateOf(maker.peek()) }
     var failed by remember { mutableStateOf(false) }
@@ -99,18 +114,33 @@ internal fun rememberStatsUi(vm: LibraryViewModel, retry: Int): StatsUi {
         if (stats == null) stats = withContext(Dispatchers.IO) { maker.saved()?.stats }
     }
 
-    // Camera and lens: read while the screen is open, and left to the charging worker when it is not finished. It starts
-    // again only when the photos it reads change (not for a heart or a rename): a start reads the whole camera table.
-    val passKey = remember(confirmed) { confirmed?.let(CameraDetailsPass::workKey) }
-    LaunchedEffect(passKey) {
-        val library = confirmed ?: return@LaunchedEffect
-        readCameraDetailsWhileOpen(
-            progress = { withContext(Dispatchers.Default) { CameraDetailsPass.progressOf(library, live.rows()) } },
-            queueWorker = { CameraDetailsScheduler.ensure(context) },
-            // Waits for a pass that still holds the lock (the charging worker, or this screen's own that was just cancelled).
-            run = { CameraDetails.runWhenFree(context, library, PruneScope(vm.access.value, vm.confirmedLibrary.value?.volumes)) },
-            onError = { Log.w(TAG, "rememberStatsUi: the camera details pass failed", it) },
-        )
+    // Camera and lens: read while the screen is on screen, and left to the charging worker when it is not finished. It
+    // starts again only when the photos it reads change (not for a heart or a rename: a start reads the whole camera
+    // table), stops when the screen is left for another app and goes on when it is back (`cameraPassWork`).
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val started = remember(lifecycle) { MutableStateFlow(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> started.value = true
+                Lifecycle.Event.ON_STOP -> started.value = false
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(vm, started) {
+        cameraPassWork(vm.confirmedLibrary, vm.access, started).collectLatest { work ->
+            if (work == null) return@collectLatest
+            readCameraDetailsWhileOpen(
+                progress = { withContext(Dispatchers.Default) { CameraDetailsPass.progressOf(work.items, live.rows()) } },
+                queueWorker = { CameraDetailsScheduler.ensure(context) },
+                // Waits for a pass that still holds the lock (the charging worker, or this screen's own that was just cancelled).
+                run = { CameraDetails.runWhenFree(context, work.items, work.scope) },
+                onError = { Log.w(TAG, "rememberStatsUi: the camera details pass failed", it) },
+            )
+        }
     }
 
     // While it reads, look again every 1.5 s if more was read; once more when it stops.
@@ -131,7 +161,7 @@ internal fun rememberStatsUi(vm: LibraryViewModel, retry: Int): StatsUi {
     }
 
     val visible = remember(items, prefs.hidden) { items?.let { Albums.visibleItems(it, prefs.hidden) } }
-    LaunchedEffect(visible, tick, retry) {
+    LaunchedEffect(visible, tick, retry, today, zone) {
         val library = visible ?: return@LaunchedEffect
         failed = false
         try {
