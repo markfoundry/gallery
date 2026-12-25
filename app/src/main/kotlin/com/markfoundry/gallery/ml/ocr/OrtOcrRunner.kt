@@ -8,13 +8,14 @@ import ai.onnxruntime.TensorInfo
 import com.markfoundry.gallery.ml.ModelLoadException
 import com.markfoundry.gallery.ml.Tensor
 import com.markfoundry.gallery.ml.TensorRunner
+import com.markfoundry.gallery.perf.OrtTuning
 import java.nio.FloatBuffer
 
 /**
- * One OCR model on ONNX Runtime (CPU), as a [TensorRunner]. The only OCR class that touches ONNX Runtime. Both models take
- * inputs of any size, so ORT's memory-pattern planning (which helps only for one fixed shape) and its CPU arena (which would
- * keep the largest run's memory for as long as the session lives) are off: the memory of a big photo goes back after each run.
- * Any runtime error becomes a [ModelLoadException].
+ * One OCR model on ONNX Runtime (CPU), as a [TensorRunner]. The only OCR class that touches ONNX Runtime. Set up by
+ * [OrtTuning] like every session of the app (two threads that do not spin, no memory-pattern planning, no CPU arena: both
+ * models take inputs of any size, so the arena would keep the largest run's memory for as long as the session lives, and the
+ * memory of a big photo goes back after each run). Any runtime error becomes a [ModelLoadException].
  */
 class OrtOcrRunner private constructor(private val env: OrtEnvironment, private val session: OrtSession) : TensorRunner {
     override val inputShapes: Map<String, LongArray> = shapes(session.inputInfo.mapValues { it.value.info })
@@ -58,14 +59,12 @@ class OrtOcrRunner private constructor(private val env: OrtEnvironment, private 
     }
 
     companion object {
-        fun create(model: ByteArray, threads: Int = OcrTuning.THREADS): OrtOcrRunner {
+        /** [threads]: the scan's two; the pool is made on the thread that opens the session (the scan thread, for a pass). */
+        fun create(model: ByteArray, threads: Int = OrtTuning.BACKGROUND_THREADS): OrtOcrRunner {
             try {
                 val env = OrtEnvironment.getEnvironment()
                 val session = OrtSession.SessionOptions().use { opts ->
-                    opts.setIntraOpNumThreads(threads)
-                    opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                    opts.setMemoryPatternOptimization(false)
-                    opts.setCPUArenaAllocator(false)
+                    OrtTuning.configure(opts, threads)
                     env.createSession(model, opts)
                 }
                 return OrtOcrRunner(env, session)

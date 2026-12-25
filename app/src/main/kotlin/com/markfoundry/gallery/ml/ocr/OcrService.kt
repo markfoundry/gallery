@@ -1,12 +1,17 @@
 package com.markfoundry.gallery.ml.ocr
 
 import android.content.Context
+import android.os.SystemClock
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.ml.ArgbImage
 import com.markfoundry.gallery.ml.BundledOrDownloaded
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelLoadException
 import com.markfoundry.gallery.ml.ModelRuntime
+import com.markfoundry.gallery.perf.LazySession
+import com.markfoundry.gallery.perf.OrtTuning
+import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.SizedPool
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,7 +24,8 @@ import kotlin.concurrent.withLock
 
 /**
  * The OCR models for this process: opened on the first use, shared by the viewer and the indexing pass, closed
- * [OcrTuning.SESSION_KEEP_MS] after the last use. Each photo is one lock, so the viewer waits at most for the photo the pass
+ * [OcrTuning.SESSION_KEEP_MS] after the last use, and let go of early when memory is short or the pass that holds them has
+ * been paused a long time ([releaseIfIdle]; a [LazySession], docs/EFFICIENCY.md). Each photo is one lock, so the viewer waits at most for the photo the pass
  * is reading. The files are the ones the user downloaded (`ModelCatalog.OCR`), read through the model store's seam
  * ([OcrModelSource], nothing bundled) and checked against their pinned checksums before they are loaded. Without them every
  * call is a [ModelLoadException].
@@ -30,8 +36,16 @@ import kotlin.concurrent.withLock
 class OcrService(private val app: Context) : AutoCloseable {
     private val lock = ReentrantLock()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var engine: OcrEngine? = null
+
+    /** The two models, opened by whoever needs them first (a pass does it on the scan thread, so ONNX's pool is at background priority). */
+    private val session = LazySession(OcrTuning.SESSION_KEEP_MS, SystemClock::elapsedRealtime, OcrTuning.SESSION_MIN_OPEN_MS) { open() }
     private var release: Job? = null
+
+    init {
+        // One service per process, so one registration. Closes the models when memory is short (never within a minute of opening).
+        Perf.onShortage { session.closeIfIdle(0) }
+        Perf.onShortage(detInputs::clear)
+    }
 
     /** Counts uses, so an idle timer that fires after a later use knows it is stale. */
     private var uses = 0L
@@ -50,11 +64,15 @@ class OcrService(private val app: Context) : AutoCloseable {
      */
     fun <T> useBlocking(block: (TextRecognizer) -> T): T = lock.withLock {
         try {
-            val e = engine ?: open().also { engine = it }
-            block(e)
+            session.use(block)
         } finally {
             scheduleClose(++uses)
         }
+    }
+
+    /** A pass that has been paused for a long time, or a phone short of memory: close the models if nothing is reading (they open again on the next photo). */
+    fun releaseIfIdle() {
+        session.closeIfIdle(0)
     }
 
     /** [useBlocking] on a background thread, for the viewer. A swipe cancels the wait, not the read in progress (the read checks its own flag). */
@@ -84,20 +102,19 @@ class OcrService(private val app: Context) : AutoCloseable {
         val recognizerBytes = files.bytes(OcrFiles.RECOGNIZER)
         val character = OnnxMetadata.read(recognizerBytes)["character"] ?: throw ModelLoadException("OCR: the recognizer carries no dictionary")
         val alphabet = CtcAlphabet.fromCharacters(character)
-        val det = OrtOcrRunner.create(detector)
+        val det = OrtOcrRunner.create(detector, OrtTuning.BACKGROUND_THREADS)
         val rec = try {
-            OrtOcrRunner.create(recognizerBytes)
+            OrtOcrRunner.create(recognizerBytes, OrtTuning.BACKGROUND_THREADS)
         } catch (e: Exception) {
             det.close()
             throw e
         }
         Log.i(TAG, "open: models loaded (${alphabet.size} classes)")
-        return OcrEngine(det, rec, alphabet)
+        return OcrEngine(det, rec, alphabet, detInputs = detInputs)
     }
 
     private fun closeEngine() {
-        engine?.close()
-        engine = null
+        session.closeNow()
         release = null
     }
 
@@ -107,5 +124,11 @@ class OcrService(private val app: Context) : AutoCloseable {
 
     private companion object {
         const val TAG = "LiveText"
+
+        /**
+         * The detector's input floats (about 11 MB for a photo shrunk to 960 px; a camera roll has only a few sizes), reused
+         * instead of becoming garbage after every photo. One pool for the process, emptied on a memory trim.
+         */
+        val detInputs = SizedPool<FloatArray>(maxKept = 2, maxBytes = 16L shl 20, bytesPer = 4, create = { FloatArray(it) }, size = { it.size })
     }
 }
