@@ -162,6 +162,13 @@ class CompressPlanTest {
     }
 
     @Test
+    fun aTypeNotOfferedCompressStaysInASelectionInsteadOfFailing() {
+        // A selection that holds a HEIC (or a GIF) still offers Compress for the rest: those two stay as they were.
+        for (mime in listOf("image/jpeg", "image/jpg", "IMAGE/PNG", "image/webp")) assertTrue(mime, CompressPlan.offered(mime))
+        for (mime in listOf("image/heic", "image/avif", "image/gif", "video/mp4")) assertFalse(mime, CompressPlan.offered(mime))
+    }
+
+    @Test
     fun theQualityOnlyAppliesToFormatsThatHaveOne() {
         assertEquals(80, CompressPlan.quality(CompressKind.JPEG, CompressPreset.MEDIUM))
         assertEquals(50, CompressPlan.quality(CompressKind.WEBP_LOSSY, CompressPreset.TINY))

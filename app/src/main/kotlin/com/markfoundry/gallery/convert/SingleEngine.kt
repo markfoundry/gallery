@@ -512,7 +512,8 @@ class SingleEngine private constructor(private val app: Context) {
             progress(SingleText.Kind.COMPRESS, i, request.items.size)
             val facts = compressor.facts(item)
             if (facts == null) {
-                failed++
+                // A HEIC or a GIF in the selection is not a failure: Compress does not work on it and it stays as it was.
+                if (CompressPlan.offered(item.mime)) failed++ else stayed++
                 continue
             }
             // What the sheet's tick covers: HDR brightness and a moving part dropped from a copy. An animated picture is never made a still.

@@ -52,6 +52,9 @@ object CompressPlan {
         else -> null
     }
 
+    /** Whether [mime] is a type Compress works on at all (a photo of another type in a selection stays as it is). */
+    fun offered(mime: String): Boolean = kind(mime, lossless = false) != null
+
     fun hasQuality(kind: CompressKind): Boolean = kind != CompressKind.RESIZE_ONLY
 
     fun quality(kind: CompressKind, preset: CompressPreset): Int? = if (hasQuality(kind)) preset.quality else null
