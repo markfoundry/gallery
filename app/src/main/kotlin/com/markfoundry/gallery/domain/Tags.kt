@@ -67,6 +67,9 @@ sealed interface TagOp {
 
     /** The external volumes that held tagged photos when last looked at (what clean-up checks before it forgets anything). */
     data class SetVolumes(val names: Set<String>) : TagOp
+
+    /** Whether the notice "the saved tags were unreadable and a copy was kept" is still to be shown (kept until it is dismissed). */
+    data class SetKeptCopy(val on: Boolean) : TagOp
 }
 
 /** One entry before and after a change ([before] null: it was made by the change, [after] null: the change forgot it). */
@@ -134,6 +137,8 @@ class TagLibrary private constructor(
     val nextFileId: Long,
     /** The external volumes known to hold tagged photos (see [reconcile]). */
     val volumes: Set<String>,
+    /** The saved tags were damaged and a copy of that file was kept; the screens say so once, until the user dismisses it. */
+    val keptCopy: Boolean = false,
 ) {
     private val byId: Map<Long, Tag> = tags.associateBy { it.id }
     private val byName: Map<String, Tag> = tags.associateBy { TagNames.key(it.name) }
@@ -180,19 +185,52 @@ class TagLibrary private constructor(
      * The entry for the file with this id and print: first the entry whose folder, name and size are the file's (the one that
      * also has its id when several do), then the entry that was last seen under this id and is still that file by the id rule.
      */
-    private fun find(id: Long, path: String, name: String, size: Long): TaggedFile? {
+    private fun find(id: Long, path: String, name: String, size: Long): TaggedFile? =
+        byPrint(id, path, name, size, exactId = false, skip = null) ?: byIdRule(id, path, name, size, skip = null)
+
+    /** The entry with this folder, name and size, not one of [skip]; with [exactId] only one that also has this id. */
+    private fun byPrint(id: Long, path: String, name: String, size: Long, exactId: Boolean, skip: Set<Long>?): TaggedFile? {
         if (files.isEmpty()) return null
-        val ix = index
         var first: TaggedFile? = null
-        ix.byNameSize[NameSize(name, size)]?.let { same ->
+        index.byNameSize[NameSize(name, size)]?.let { same ->
             for (f in same) {
-                if (!SameFile.byPrint(f.key.name, f.key.path, f.key.size, name, path, size)) continue
+                if ((skip != null && f.fileId in skip) || !SameFile.byPrint(f.key.name, f.key.path, f.key.size, name, path, size)) continue
                 if (f.key.id == id) return f
-                if (first == null) first = f
+                if (!exactId && first == null) first = f
             }
         }
-        if (first != null) return first
-        return ix.byMedia[id]?.firstOrNull { SameFile.byId(it.key.name, it.key.path, it.key.size, name, path, size) }
+        return first
+    }
+
+    /** The entry last seen under this id that is still that file by [SameFile.byId], not one of [skip]. */
+    private fun byIdRule(id: Long, path: String, name: String, size: Long, skip: Set<Long>?): TaggedFile? {
+        if (files.isEmpty()) return null
+        return index.byMedia[id]?.firstOrNull { (skip == null || it.fileId !in skip) && SameFile.byId(it.key.name, it.key.path, it.key.size, name, path, size) }
+    }
+
+    /**
+     * The entries of [items] for an edit, each entry for at most one of them: every photo's own entry (print and id) first, then
+     * entries that only match by print, then by the id rule. A photo that only matches an entry already taken by another gets
+     * none (the edit makes it a new one), so one bulk edit can never write two photos into one entry.
+     */
+    private fun resolveForEdit(items: List<MediaItem>): Array<TaggedFile?> {
+        val found = arrayOfNulls<TaggedFile>(items.size)
+        if (files.isEmpty()) return found
+        val claimed = HashSet<Long>()
+        for (pass in 0..2) {
+            for (i in items.indices) {
+                if (found[i] != null) continue
+                val item = items[i]
+                val e = when (pass) {
+                    0 -> byPrint(item.id, item.relativePath, item.name, item.sizeBytes, exactId = true, skip = claimed)
+                    1 -> byPrint(item.id, item.relativePath, item.name, item.sizeBytes, exactId = false, skip = claimed)
+                    else -> byIdRule(item.id, item.relativePath, item.name, item.sizeBytes, skip = claimed)
+                } ?: continue
+                found[i] = e
+                claimed += e.fileId
+            }
+        }
+        return found
     }
 
     /** Each item's entry, or null; one pass. */
@@ -263,6 +301,10 @@ class TagLibrary private constructor(
     }
 
     // --- Tags ---
+
+    /** Shows or dismisses the notice that a damaged tags file was set aside; null when it already is as asked. */
+    fun setKeptCopy(on: Boolean): TagChange? =
+        if (on == keptCopy) null else TagChange(derive(keptCopy = on), listOf(TagOp.SetKeptCopy(on)))
 
     /** A new tag, or the one that has this name already (nothing changes then). Null when [raw] cannot name a tag. */
     fun create(raw: String, colour: Int = 0): TagChange? {
@@ -378,11 +420,11 @@ class TagLibrary private constructor(
         val ops = ArrayList<TagOp>()
         val forgotten = ArrayList<Long>()
         val deltas = ArrayList<FileDelta>()
-        val seen = HashSet<Long>()
         var nextFile = nextFileId
-        for (item in items) {
-            if (!seen.add(item.id)) continue
-            val old = entryOf(item)
+        val distinct = items.distinctBy { it.id }
+        val resolved = resolveForEdit(distinct)
+        for ((i, item) in distinct.withIndex()) {
+            val old = resolved[i]
             if (old == null && onlyKnown) continue
             val key = TagKey.of(item)
             val edited = change((old ?: TaggedFile(nextFile, key)).copy(key = key, missingSinceMs = 0))
@@ -436,11 +478,23 @@ class TagLibrary private constructor(
 
         val next = HashMap(files)
         val forgotten = ArrayList<Long>()
+        // Entries the change touched that still exist keep their own deltas; no other delta may take them over.
+        val claimed = HashSet<Long>()
+        for (d in u.deltas) (d.before ?: d.after)?.fileId?.takeIf { it in files }?.let { claimed += it }
         for (d in u.deltas) {
             val before = d.before
             val after = d.after
-            val id = (before ?: after)?.fileId ?: continue
-            val cur = files[id]
+            val ownId = (before ?: after)?.fileId ?: continue
+            // An entry that is gone may have been made again for the same photo since (its tags were all taken off, then
+            // others put on): the reverse goes to THAT entry, so the photo never ends with two. Only when the photo has none
+            // is the old entry made again, under its own fileId.
+            val replacement = if (ownId !in files && before != null) {
+                find(before.key.id, before.key.path, before.key.name, before.key.size)?.takeIf { it.fileId !in claimed }?.also { claimed += it.fileId }
+            } else {
+                null
+            }
+            val id = replacement?.fileId ?: ownId
+            val cur = replacement ?: files[id]
             val base = cur ?: before?.copy(tagIds = emptySet(), stars = 0, label = 0) ?: continue
             val added = mapped((after?.tagIds ?: emptySet()) - (before?.tagIds ?: emptySet()))
             val removed = mapped((before?.tagIds ?: emptySet()) - (after?.tagIds ?: emptySet()))
@@ -515,13 +569,20 @@ class TagLibrary private constructor(
      *   missing mark cleared;
      * - in Trash (by id): kept as it is, mark cleared (the photo comes back with its tags when restored);
      * - in neither: marked missing at [nowMs]; dropped after [PRUNE_GRACE_MS] (a removed SD card must not cost the
-     *   tags), or at once when this app deleted it for good ([deleted]).
+     *   tags), or at once when this app deleted it for good: [deleted] has the id AND the print of each file just deleted,
+     *   and the entry must be that file (a MediaStore id given to another photo since is no proof).
      * Nothing is dropped, however long it has been missing, while a volume that held tagged photos is not mounted (an SD
-     * card taken out), when more than [PRUNE_FLOOR] photos would go, or when more than half of all would: an absence is
-     * not proof.
+     * card taken out) or when more than half of all would go: an absence is not proof. Otherwise at most [PRUNE_PER_PASS]
+     * go in one pass, the ones missing longest first, so a backlog drains over a few passes instead of waiting for ever.
      */
-    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, nowMs: Long, deleted: Set<Long> = emptySet(), mounted: Set<String>? = null): TagChange? {
-        if (files.isEmpty() || live.isEmpty()) return null
+    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, nowMs: Long, deleted: Map<Long, FilePrint> = emptyMap(), mounted: Set<String>? = null): TagChange? {
+        if (live.isEmpty()) return null
+        // With nothing tagged yet there is nothing to match, but the volumes are still noted: photos tagged on a card after this
+        // read, and the card pulled before the next one, must still find the card known.
+        if (files.isEmpty()) {
+            if (mounted == null || mounted == volumes) return null
+            return TagChange(derive(volumes = mounted), listOf(TagOp.SetVolumes(mounted)))
+        }
         val entries = files.values
         val wantedNames = HashSet<NameSize>(entries.size * 2)
         val wantedIds = HashSet<Long>(entries.size * 2)
@@ -574,21 +635,23 @@ class TagLibrary private constructor(
         class Plan(val before: TaggedFile, val after: TaggedFile?, val graceDrop: Boolean = false)
 
         var unseen = 0
-        var dropping = 0
         val plans = entries.map { f ->
             val item = liveHit[f.fileId]
             if (item == null && f.fileId !in inTrash) unseen++
             when {
                 item != null -> Plan(f, f.copy(key = TagKey.of(item), missingSinceMs = 0))
                 f.fileId in inTrash -> Plan(f, f.copy(missingSinceMs = 0))
-                f.key.id in deleted -> Plan(f, null)
+                deleted[f.key.id]?.let { SameFile.byPrint(f.key.name, f.key.path, f.key.size, it.name, it.path, it.size) } == true -> Plan(f, null)
                 f.missingSinceMs == 0L -> Plan(f, f.copy(missingSinceMs = nowMs))
-                nowMs - f.missingSinceMs >= PRUNE_GRACE_MS -> Plan(f, null, graceDrop = true).also { dropping++ }
+                nowMs - f.missingSinceMs >= PRUNE_GRACE_MS -> Plan(f, null, graceDrop = true)
                 else -> Plan(f, f)
             }
         }
         val volumeMissing = mounted != null && volumes.any { it !in mounted }
-        val hold = dropping > 0 && (volumeMissing || dropping > PRUNE_FLOOR || dropping > files.size * PRUNE_MAX_FRACTION)
+        val due = plans.filter { it.graceDrop }
+        val hold = volumeMissing || due.size > files.size * PRUNE_MAX_FRACTION
+        // The ones that go this pass: the longest missing first, at most PRUNE_PER_PASS.
+        val dropNow = if (hold) emptySet() else due.sortedWith(compareBy({ it.before.missingSinceMs }, { it.before.fileId })).take(PRUNE_PER_PASS).mapTo(HashSet()) { it.before.fileId }
         // Volumes: when nothing is missing the mounted ones are the known ones; with something missing, a volume once known stays known.
         val knownVolumes = when {
             mounted == null -> volumes
@@ -599,7 +662,7 @@ class TagLibrary private constructor(
         val ops = ArrayList<TagOp>()
         val dropped = ArrayList<Long>()
         for (p in plans) {
-            val after = if (p.graceDrop && hold) p.before else p.after
+            val after = if (p.graceDrop && p.before.fileId !in dropNow) p.before else p.after
             if (after == null) {
                 dropped += p.before.fileId
                 continue
@@ -618,17 +681,26 @@ class TagLibrary private constructor(
         nextTagId: Long = this.nextTagId,
         nextFileId: Long = this.nextFileId,
         volumes: Set<String> = this.volumes,
-    ) = TagLibrary(if (tags === this.tags) tags else tags.sortedBy { TagNames.key(it.name) }, files, nextTagId, nextFileId, volumes)
+        keptCopy: Boolean = this.keptCopy,
+    ) = TagLibrary(if (tags === this.tags) tags else tags.sortedBy { TagNames.key(it.name) }, files, nextTagId, nextFileId, volumes, keptCopy)
 
     companion object {
         const val MAX_STARS = 5
 
         /** A photo missing from every read this long is forgotten (30 days: Trash's own time, and a long SD-card trip). */
         const val PRUNE_GRACE_MS = 30L * 24 * 60 * 60 * 1000
-        const val PRUNE_FLOOR = 50
+        const val PRUNE_PER_PASS = 50
         const val PRUNE_MAX_FRACTION = 0.5
 
         val EMPTY = TagLibrary(emptyList(), emptyMap(), 1, 1, emptySet())
+
+        /** The print of each of [ids] that [items] (a read from before they were deleted) has: what [reconcile] needs as `deleted`. */
+        fun printsOf(ids: Set<Long>, items: List<MediaItem>): Map<Long, FilePrint> {
+            if (ids.isEmpty()) return emptyMap()
+            val out = HashMap<Long, FilePrint>()
+            for (item in items) if (item.id in ids) out[item.id] = FilePrint(item.name, item.relativePath, item.sizeBytes)
+            return out
+        }
 
         /**
          * From what was saved: tags by name, entries by fileId (the last of two with one fileId wins). The counters are
@@ -640,6 +712,7 @@ class TagLibrary private constructor(
             nextTagId: Long = 1,
             nextFileId: Long = 1,
             volumes: Set<String> = emptySet(),
+            keptCopy: Boolean = false,
         ): TagLibrary {
             val sorted = tags.distinctBy { it.id }.sortedBy { TagNames.key(it.name) }
             val ids = sorted.mapTo(HashSet()) { it.id }
@@ -650,7 +723,7 @@ class TagLibrary private constructor(
             }
             val nt = maxOf(nextTagId, (sorted.maxOfOrNull { it.id } ?: 0L) + 1, 1L)
             val nf = maxOf(nextFileId, (files.maxOfOrNull { it.fileId } ?: 0L) + 1, 1L)
-            return TagLibrary(sorted, kept, nt, nf, volumes)
+            return TagLibrary(sorted, kept, nt, nf, volumes, keptCopy)
         }
     }
 }

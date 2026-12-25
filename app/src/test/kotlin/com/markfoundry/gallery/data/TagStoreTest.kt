@@ -18,7 +18,7 @@ import org.junit.Test
 
 class TagStoreTest {
     /** Keeps what is written as a library (the way the database would), and can be told to fail. */
-    private class Fake(var stored: TagLibrary? = TagLibrary.EMPTY, var failApply: Boolean = false, var loadFailures: Int = 0) : TagPersistence {
+    private class Fake(var stored: TagLibrary? = TagLibrary.EMPTY, var failApply: Boolean = false, var loadFailures: Int = 0, var failRewrite: Boolean = false) : TagPersistence {
         val applied = ArrayList<List<TagOp>>()
         var rewrites = 0
         var loads = 0
@@ -39,6 +39,7 @@ class TagStoreTest {
 
         override fun rewrite(library: TagLibrary) {
             rewrites++
+            if (failRewrite) throw IllegalStateException("disk full")
             stored = library
         }
     }
@@ -63,7 +64,10 @@ class TagStoreTest {
         // Nothing the app does in this state may reach the file: the screens say the tags cannot be read.
         assertNull(store.create("beach"))
         assertNull(store.update { it.addTags(listOf(a), listOf(1L)) })
-        assertEquals(0, store.remap(listOf(TagIdChange(1, 2, FilePrint("a.jpg", "DCIM/Camera/", 11), FilePrint("a.heic", "DCIM/Camera/", 5)))))
+        // A refusal, not "nothing to move": the caller must keep the original, whose tags would be stranded.
+        val refused = store.remap(listOf(TagIdChange(1, 2, FilePrint("a.jpg", "DCIM/Camera/", 11), FilePrint("a.heic", "DCIM/Camera/", 5))))
+        assertEquals(RemapResult.Refused, refused)
+        assertFalse(refused.canTrashOriginal)
         assertFalse(store.reconcile(listOf(a), emptyList()))
         assertTrue(fake.applied.isEmpty())
         assertEquals(0, fake.rewrites)
@@ -99,6 +103,60 @@ class TagStoreTest {
             val later = TagStore(disk, direct, loadAttempts = 1)
             assertEquals(listOf("beach"), later.library.tagsOf(a).map { it.name })
             assertEquals(4, later.library.starsOf(a))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aDamagedFileIsKeptANewOneStartsAndTheUserIsToldUntilTheyDismissIt() {
+        // The real path on a real file: the bytes are not a database, the open fails, the file is moved aside
+        // (TagFiles.keepAside, the app's own code), the retry opens a new file, and the store says so.
+        val dir = kotlin.io.path.createTempDirectory("tags-damaged").toFile()
+        try {
+            val file = java.io.File(dir, "tags.db")
+            val damaged = ByteArray(300) { (it * 7 + 3).toByte() }
+            file.writeBytes(damaged)
+            val store = TagStore(Sqlite3FilePersistence(file), direct, retryPauseMs = 0)
+            assertFalse(store.unreadable.value)
+            assertTrue("the user must be told", store.library.keptCopy)
+            assertTrue(store.library.isEmpty)
+            assertTrue("the damaged file is kept byte for byte", damaged.contentEquals(java.io.File(dir, "tags.db.bak").readBytes()))
+            // The notice is saved with the new file: a restart before it was seen still shows it, and the new file takes writes.
+            val restarted = TagStore(Sqlite3FilePersistence(file), direct)
+            assertTrue(restarted.library.keptCopy)
+            restarted.create("beach")
+            restarted.dismissKeptCopy()
+            assertFalse(restarted.library.keptCopy)
+            val later = TagStore(Sqlite3FilePersistence(file), direct)
+            assertFalse("dismissed for good", later.library.keptCopy)
+            assertEquals(listOf("beach"), later.library.tags.map { it.name })
+            // A second damage is kept beside the first, not over it.
+            file.writeBytes(ByteArray(40) { 5 })
+            val third = TagStore(Sqlite3FilePersistence(file), direct, retryPauseMs = 0)
+            assertTrue(third.library.keptCopy)
+            assertTrue(damaged.contentEquals(java.io.File(dir, "tags.db.bak").readBytes()))
+            assertEquals(40, java.io.File(dir, "tags.db.bak2").length())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aDamagedFileThatCannotBeKeptIsLeftAloneAndTheTagsAreUnreadableNotEmpty() {
+        val dir = kotlin.io.path.createTempDirectory("tags-damaged-full").toFile()
+        try {
+            val file = java.io.File(dir, "tags.db")
+            val damaged = ByteArray(100) { (it + 1).toByte() }
+            file.writeBytes(damaged)
+            for (suffix in TagsSql.BACKUP_SUFFIXES) java.io.File(dir, "tags.db$suffix").writeBytes(byteArrayOf(2))
+            val disk = Sqlite3FilePersistence(file)
+            val store = TagStore(disk, direct, retryPauseMs = 0)
+            assertTrue(store.unreadable.value)
+            assertFalse(store.library.keptCopy)
+            assertNull(store.create("beach"))
+            assertEquals(0, disk.applied)
+            assertTrue(damaged.contentEquals(file.readBytes()))
         } finally {
             dir.deleteRecursively()
         }
@@ -181,15 +239,38 @@ class TagStoreTest {
             val heic = item(40, name = "a.heic", size = 5)
             val change = TagIdChange(a.id, heic.id, FilePrint(a.name, a.relativePath, a.sizeBytes), FilePrint(heic.name, heic.relativePath, heic.sizeBytes))
             val moved = store.remap(listOf(change))
-            assertEquals(1, moved)
+            assertEquals(RemapResult.Moved(1), moved)
+            assertTrue(moved.canTrashOriginal)
             // Written already: no waiting for the background thread.
             val last = fake.applied.last().single() as TagOp.PutFile
             assertEquals(heic.id, last.file.key.id)
-            assertEquals(0, store.remap(listOf(change)))
+            // Nothing left to move the second time: still fine to go on with the original.
+            assertEquals(RemapResult.Moved(0), store.remap(listOf(change)))
         } finally {
             worker.shutdown()
             assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS))
         }
+    }
+
+    @Test
+    fun aRemapThatCouldNotBeWrittenSaysSoAndTheOriginalIsKept() {
+        val fake = Fake()
+        val store = TagStore(fake, direct)
+        val beach = store.create("beach")!!
+        store.update { it.addTags(listOf(a), listOf(beach.id)) }
+        fake.failApply = true
+        fake.failRewrite = true
+        val heic = item(40, name = "a.heic", size = 5)
+        val result = store.remap(listOf(TagIdChange(a.id, heic.id, FilePrint(a.name, a.relativePath, a.sizeBytes), FilePrint(heic.name, heic.relativePath, heic.sizeBytes))))
+        // The tags moved on screen, but they are not on disk: the caller must not trash the original on this.
+        assertEquals(RemapResult.NotSaved(1), result)
+        assertFalse(result.canTrashOriginal)
+        assertEquals(listOf("beach"), store.library.tagsOf(heic).map { it.name })
+        // A write that fails and is healed by the full rewrite is saved.
+        fake.failRewrite = false
+        val again = item(41, name = "a2.heic", size = 6)
+        val healed = store.remap(listOf(TagIdChange(heic.id, again.id, FilePrint(heic.name, heic.relativePath, heic.sizeBytes), FilePrint(again.name, again.relativePath, again.sizeBytes))))
+        assertEquals(RemapResult.Moved(1), healed)
     }
 
     @Test

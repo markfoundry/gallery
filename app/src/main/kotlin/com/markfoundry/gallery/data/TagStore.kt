@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Log
+import com.markfoundry.gallery.domain.FilePrint
 import com.markfoundry.gallery.domain.Tag
 import com.markfoundry.gallery.domain.TagChange
 import com.markfoundry.gallery.domain.TagIdChange
@@ -24,6 +25,21 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
+/** What [TagStore.remap] did, for the caller that is about to replace a file (a conversion, an edit that replaces the original). */
+sealed interface RemapResult {
+    /** [count] files' tags moved to the new file and are on disk (0: the old file had none). The original may go. */
+    data class Moved(val count: Int) : RemapResult
+
+    /** [count] moved on screen, but they could not be written to disk. Keep the original: its tags would be lost on a restart. */
+    data class NotSaved(val count: Int) : RemapResult
+
+    /** The saved tags could not be read, so nothing was moved and nothing can be. Keep the original. */
+    data object Refused : RemapResult
+
+    /** True only when the tags are safe on the new file, or there were none to move. */
+    val canTrashOriginal: Boolean get() = this is Moved
+}
+
 /** Where tags are kept: read once at start, then each change's [TagOp]s written in order. */
 interface TagPersistence {
     /** What was saved, or null when the file cannot be read (the store then writes NOTHING until a read works: [TagStore.unreadable]). */
@@ -34,6 +50,12 @@ interface TagPersistence {
 
     /** Replaces everything stored with [library] (heals the file after a failed write). */
     fun rewrite(library: TagLibrary)
+
+    /**
+     * True once after a damaged file was moved aside and a new one started: the store then keeps the notice "a copy was kept"
+     * (it is written with the tags, so it survives a restart) until the user dismisses it.
+     */
+    fun takeKeptCopy(): Boolean = false
 }
 
 /**
@@ -56,6 +78,9 @@ class TagStore internal constructor(
     private val state = MutableStateFlow(TagLibrary.EMPTY)
     private val unreadableState = MutableStateFlow(false)
 
+    /** True after a write and the full rewrite that follows it both failed: what is on screen is not all on disk. */
+    @Volatile private var writeFailed = false
+
     init {
         var loaded: TagLibrary? = null
         for (attempt in 1..loadAttempts.coerceAtLeast(1)) {
@@ -63,7 +88,15 @@ class TagStore internal constructor(
             if (loaded != null) break
             if (attempt < loadAttempts && retryPauseMs > 0) Thread.sleep(retryPauseMs)
         }
-        if (loaded != null) state.value = loaded.warm() else unreadableState.value = true
+        if (loaded != null) state.value = withKeptCopyNotice(loaded).warm() else unreadableState.value = true
+    }
+
+    /** [loaded], with the notice on when the file just read is a new one started in place of a damaged one (it is written like any change). */
+    private fun withKeptCopyNotice(loaded: TagLibrary): TagLibrary {
+        if (!persistence.takeKeptCopy()) return loaded
+        val change = loaded.setKeptCopy(true) ?: return loaded
+        writer.execute { write(change.ops) }
+        return change.library
     }
 
     /** Everything, as of the last change. */
@@ -78,7 +111,7 @@ class TagStore internal constructor(
     fun retryLoad(): Boolean = synchronized(this) {
         if (!unreadableState.value) return true
         val loaded = persistence.load() ?: return false
-        state.value = loaded.warm()
+        state.value = withKeptCopyNotice(loaded).warm()
         unreadableState.value = false
         true
     }
@@ -110,25 +143,31 @@ class TagStore internal constructor(
      */
     fun undo(u: TagUndo): TagChange? = update { it.undo(u) }
 
+    /** The user has seen that a damaged tags file was set aside: the notice goes, for good. */
+    fun dismissKeptCopy() {
+        update { it.setKeptCopy(false) }
+    }
+
     /** A tag with this name (the one that has it, when there is one); null when [name] cannot name a tag. */
     fun create(name: String, colour: Int = 0): Tag? = update { it.create(name, colour) }?.tag
 
     /**
-     * Moves what is kept for each [changes] old file to its new one (a converted copy, and Undo), and returns how many
-     * photos moved. The change is on disk when this returns, so the old file may go to Trash right after. Call it off
-     * the main thread.
+     * Moves what is kept for each [changes] old file to its new one (a converted copy, and Undo). The answer says whether the
+     * caller may go on to send the original to Trash ([RemapResult.canTrashOriginal]): only when the tags are on disk (or
+     * there was nothing to move). Call it off the main thread.
      */
-    fun remap(changes: List<TagIdChange>): Int {
+    fun remap(changes: List<TagIdChange>): RemapResult {
+        if (unreadableState.value) return RemapResult.Refused
         val moved = update { it.remap(changes) }?.ops?.count { it is TagOp.PutFile } ?: 0
-        if (moved > 0) flush()
-        return moved
+        if (moved == 0) return RemapResult.Moved(0)
+        return if (flush() && !writeFailed) RemapResult.Moved(moved) else RemapResult.NotSaved(moved)
     }
 
     /**
      * Brings the tags in line with one full read of the library and Trash ([TagLibrary.reconcile]); true when something
      * changed. [mounted]: the external volumes that read saw (null when unknown).
      */
-    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, deleted: Set<Long> = emptySet(), mounted: Set<String>? = null): Boolean {
+    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, deleted: Map<Long, FilePrint> = emptyMap(), mounted: Set<String>? = null): Boolean {
         if (unreadableState.value) return false
         val now = clock()
         val base = state.value
@@ -148,11 +187,14 @@ class TagStore internal constructor(
     private fun write(ops: List<TagOp>) {
         try {
             persistence.apply(ops)
+            writeFailed = false
         } catch (e: Exception) {
             Log.w(TAG, "write: ${ops.size} changes could not be written; writing everything again", e)
             try {
                 persistence.rewrite(state.value)
+                writeFailed = false
             } catch (e2: Exception) {
+                writeFailed = true
                 Log.e(TAG, "write: the tags database cannot be written; tags stay in memory until it can", e2)
             }
         }
@@ -196,8 +238,24 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
 
         override fun onCreate(db: SQLiteDatabase) = TagsSql.statementsFor(0, TagsSql.VERSION).forEach(db::execSQL)
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
+        // The steps run in the helper's transaction with foreign keys on (TagsSql.STEPS). Then, for a file older than
+        // TagsSql.NAMES_COLLAPSE_VERSION, tags whose names are the same by the app's rule are merged: one that cannot be
+        // merged is logged and left as it is, never a reason to fail the whole upgrade (a failed upgrade is a store that is
+        // unreadable for good).
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
             TagsSql.statementsFor(oldVersion, newVersion).forEach(db::execSQL)
+            if (oldVersion >= TagsSql.NAMES_COLLAPSE_VERSION || newVersion < TagsSql.NAMES_COLLAPSE_VERSION) return
+            val names = db.rawQuery(TagsSql.LOAD[0], null).use { c ->
+                buildList { while (c.moveToNext()) add(TagsSql.TagNameRow(c.getLong(0), c.getString(1), c.getInt(2))) }
+            }
+            for (s in TagsSql.collapseNames(names)) {
+                try {
+                    db.execSQL(s.sql, s.args.toTypedArray())
+                } catch (e: SQLiteException) {
+                    Log.w(TAG, "onUpgrade: a tag name could not be merged; it is left as it is", e)
+                }
+            }
+        }
 
         // A file from a newer app is not opened: letting the helper lower its version would make a later upgrade run steps
         // that already ran (and fail), and this app does not know what the newer one stored. The open fails, load() says
@@ -208,23 +266,25 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
     }
 
     /**
-     * Moves a damaged file aside, with its own journal files, under the first free backup name ([TagsSql.backupSuffix]). A
-     * backup is never overwritten and the database is never deleted: when no name is free or the move fails, the file stays
-     * where it is, the open fails again, and the tags show as unreadable with nothing written.
+     * Moves a damaged file aside ([TagFiles.keepAside]): never deleted, a backup never overwritten; when no name is free or the
+     * move fails, the file stays where it is, the open fails again, and the tags show as unreadable with nothing written.
+     * When it is moved, the next open starts a new file and the store tells the user ([takeKeptCopy]).
      */
     private fun keepAside(db: SQLiteDatabase) {
         val path = db.path
         runCatching { db.close() }
-        val file = File(path)
-        val suffix = TagsSql.backupSuffix { File(path + it).exists() }
-        if (suffix == null || !file.renameTo(File(path + suffix))) {
+        val suffix = TagFiles.keepAside(File(path))
+        if (suffix == null) {
             Log.e(TAG, "keepAside: the tags database is damaged and could not be moved aside; it is left as it is")
             return
         }
-        // Its journal files describe the damaged file: they go with it, and must not meet the new one.
-        for (extra in TagsSql.SIDECARS) File(path + extra).takeIf { it.exists() }?.renameTo(File(path + suffix + extra))
+        movedAside = true
         Log.w(TAG, "keepAside: the tags database was damaged; kept as tags.db$suffix and started again")
     }
+
+    @Volatile private var movedAside = false
+
+    override fun takeKeptCopy(): Boolean = movedAside.also { movedAside = false }
 
     @Synchronized
     override fun load(): TagLibrary? = try {

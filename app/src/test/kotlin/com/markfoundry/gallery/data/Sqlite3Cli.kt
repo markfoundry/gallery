@@ -81,24 +81,42 @@ object Sqlite3Cli {
 
 /**
  * A [TagPersistence] on a real database file made by the `sqlite3` tool, with the app's own statements. [failLoads] makes
- * [load] fail as a damaged or busy database would; [applied] and [rewritten] count what the store asked it to write.
+ * [load] fail as a busy database would; [applied] and [rewritten] count what the store asked it to write.
+ *
+ * A file that is not a database at all is handled the way Android's helper does it: the open fails, its error handler moves
+ * the file aside with [TagFiles.keepAside] (the app's own code, on the real file), and the NEXT open starts a new file.
  */
 class Sqlite3FilePersistence(val file: File) : TagPersistence {
     var failLoads = false
     var applied = 0
     var rewritten = 0
+    private var movedAside = false
 
     init {
-        if (!file.exists()) check(Sqlite3Cli.run(Sqlite3Cli.schema(), file.path).first == 0) { "could not create ${file.path}" }
+        if (!file.exists()) create()
     }
+
+    private fun create() {
+        check(Sqlite3Cli.run(Sqlite3Cli.schema(), file.path).first == 0) { "could not create ${file.path}" }
+    }
+
+    /** The 16 bytes every SQLite file starts with. */
+    private fun isDatabase(): Boolean = file.length() == 0L || file.inputStream().use { it.readNBytes(16) }.contentEquals("SQLite format 3\u0000".toByteArray(Charsets.ISO_8859_1))
 
     override fun load(): TagLibrary? {
         if (failLoads) return null
+        if (file.exists() && !isDatabase()) {
+            if (TagFiles.keepAside(file) != null) movedAside = true
+            return null
+        }
+        if (!file.exists()) create()
         val read = TagsSql.LOAD.joinToString("\n") { "$it;\n.print @@" }
         val (code, arrays) = Sqlite3Cli.run(".mode json\n$read\n", file.path)
         if (code != 0) return null
         return TagsSql.assemble(Sqlite3Cli.rowsOf(arrays))
     }
+
+    override fun takeKeptCopy(): Boolean = movedAside.also { movedAside = false }
 
     override fun apply(ops: List<TagOp>) {
         applied++

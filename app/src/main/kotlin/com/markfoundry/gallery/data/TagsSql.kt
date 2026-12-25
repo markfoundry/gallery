@@ -3,6 +3,7 @@ package com.markfoundry.gallery.data
 import com.markfoundry.gallery.domain.Tag
 import com.markfoundry.gallery.domain.TagKey
 import com.markfoundry.gallery.domain.TagLibrary
+import com.markfoundry.gallery.domain.TagNames
 import com.markfoundry.gallery.domain.TagOp
 import com.markfoundry.gallery.domain.TaggedFile
 
@@ -37,29 +38,95 @@ class TagRows(val tags: List<Tag>, val prints: List<PrintRow>, val links: List<L
  * twice, and the volumes that held tagged photos).
  */
 object TagsSql {
-    const val VERSION = 1
+    const val VERSION = 2
 
     val TABLES = listOf("tags", "media_prints", "media_tags", "ratings", "meta")
 
     /**
-     * `STEPS[v - 1]` brings a file from version v - 1 to v; the first creates version 1. A step only ever adds (a table, a
-     * column, an index), so an upgrade keeps what is stored. A file from a NEWER app is never opened for writing: see
-     * [openVerdict].
+     * Version 1, exactly as the first builds of this feature wrote it (`84d960e` to `1bf9d1d`): a photo is its MediaStore id,
+     * `media_id`. Files in this layout exist on the phones that ran those builds, so the step stays and [STEP_2] reads it.
      */
-    val STEPS: List<List<String>> = listOf(
-        listOf(
-            "CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, colour INTEGER NOT NULL DEFAULT 0)",
-            "CREATE TABLE media_prints (file_id INTEGER PRIMARY KEY, media_id INTEGER NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, " +
-                "size INTEGER NOT NULL, missing_ms INTEGER NOT NULL DEFAULT 0)",
-            "CREATE INDEX media_prints_media ON media_prints (media_id)",
-            "CREATE TABLE media_tags (file_id INTEGER NOT NULL REFERENCES media_prints (file_id) ON DELETE CASCADE, " +
-                "tag_id INTEGER NOT NULL REFERENCES tags (id) ON DELETE CASCADE, PRIMARY KEY (file_id, tag_id))",
-            "CREATE INDEX media_tags_tag ON media_tags (tag_id)",
-            "CREATE TABLE ratings (file_id INTEGER PRIMARY KEY REFERENCES media_prints (file_id) ON DELETE CASCADE, " +
-                "stars INTEGER NOT NULL DEFAULT 0, colour_label INTEGER NOT NULL DEFAULT 0)",
-            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-        ),
+    private val STEP_1 = listOf(
+        "CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, colour INTEGER NOT NULL DEFAULT 0)",
+        "CREATE TABLE media_prints (media_id INTEGER PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, " +
+            "missing_ms INTEGER NOT NULL DEFAULT 0)",
+        "CREATE TABLE media_tags (media_id INTEGER NOT NULL REFERENCES media_prints (media_id) ON DELETE CASCADE, " +
+            "tag_id INTEGER NOT NULL REFERENCES tags (id) ON DELETE CASCADE, PRIMARY KEY (media_id, tag_id))",
+        "CREATE INDEX media_tags_tag ON media_tags (tag_id)",
+        "CREATE TABLE ratings (media_id INTEGER PRIMARY KEY REFERENCES media_prints (media_id) ON DELETE CASCADE, " +
+            "stars INTEGER NOT NULL DEFAULT 0, colour_label INTEGER NOT NULL DEFAULT 0)",
     )
+
+    /**
+     * Version 2: every photo has its own `file_id` (the old `media_id` becomes both its `file_id` and its last-seen
+     * `media_id`, so nothing is lost and nothing needs re-matching), and `meta` holds the counters that keep ids from being
+     * used twice. The helper runs this with foreign keys ON, so the children are copied out first and dropped BEFORE
+     * `media_prints`: dropping a parent would otherwise cascade-delete every link and rating. Links and ratings that point
+     * at nothing (a file written with foreign keys off) are left behind instead of aborting the whole upgrade. Tag names that
+     * become the same under Unicode NFC are merged by [collapseNames], which needs Kotlin and runs right after.
+     */
+    private val STEP_2 = listOf(
+        "CREATE TABLE up_prints AS SELECT media_id AS file_id, media_id, path, name, size, missing_ms FROM media_prints",
+        "CREATE TABLE up_links AS SELECT media_id AS file_id, tag_id FROM media_tags",
+        "CREATE TABLE up_ratings AS SELECT media_id AS file_id, stars, colour_label FROM ratings",
+        "DROP TABLE ratings",
+        "DROP TABLE media_tags",
+        "DROP TABLE media_prints",
+        "CREATE TABLE media_prints (file_id INTEGER PRIMARY KEY, media_id INTEGER NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL, " +
+            "size INTEGER NOT NULL, missing_ms INTEGER NOT NULL DEFAULT 0)",
+        "CREATE INDEX media_prints_media ON media_prints (media_id)",
+        "CREATE TABLE media_tags (file_id INTEGER NOT NULL REFERENCES media_prints (file_id) ON DELETE CASCADE, " +
+            "tag_id INTEGER NOT NULL REFERENCES tags (id) ON DELETE CASCADE, PRIMARY KEY (file_id, tag_id))",
+        "CREATE INDEX media_tags_tag ON media_tags (tag_id)",
+        "CREATE TABLE ratings (file_id INTEGER PRIMARY KEY REFERENCES media_prints (file_id) ON DELETE CASCADE, " +
+            "stars INTEGER NOT NULL DEFAULT 0, colour_label INTEGER NOT NULL DEFAULT 0)",
+        "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "INSERT INTO media_prints (file_id, media_id, path, name, size, missing_ms) SELECT file_id, media_id, path, name, size, missing_ms FROM up_prints",
+        "INSERT INTO media_tags (file_id, tag_id) SELECT file_id, tag_id FROM up_links " +
+            "WHERE file_id IN (SELECT file_id FROM media_prints) AND tag_id IN (SELECT id FROM tags)",
+        "INSERT INTO ratings (file_id, stars, colour_label) SELECT file_id, stars, colour_label FROM up_ratings " +
+            "WHERE file_id IN (SELECT file_id FROM media_prints)",
+        "INSERT INTO meta (key, value) SELECT 'next_tag_id', CAST(COALESCE(MAX(id), 0) + 1 AS TEXT) FROM tags",
+        "INSERT INTO meta (key, value) SELECT 'next_file_id', CAST(COALESCE(MAX(file_id), 0) + 1 AS TEXT) FROM media_prints",
+        "DROP TABLE up_ratings",
+        "DROP TABLE up_links",
+        "DROP TABLE up_prints",
+    )
+
+    /**
+     * `STEPS[v - 1]` brings a file from version v - 1 to v; the first creates version 1. A step never loses what is stored
+     * (a table, a column or an index added, or, as in version 2, a table rebuilt with every row copied across). A file from a
+     * NEWER app is never opened for writing: see [openVerdict].
+     */
+    val STEPS: List<List<String>> = listOf(STEP_1, STEP_2)
+
+    /** A tag as the `tags` table holds it, for [collapseNames]. */
+    class TagNameRow(val id: Long, val name: String, val colour: Int)
+
+    /**
+     * The statements that make tag names unique the way the app compares them (NFC, then Unicode lower case) in a file made
+     * before it did: tags whose names are the same by that rule become one (the lowest id stays, its first spelling
+     * is kept as NFC, it takes the dropped tags' photos and a colour if it had none). The database's own rule (unique without
+     * regard to ASCII case) is checked only when the survivor's name is rewritten, after the others are gone, so the merge
+     * can never abort the upgrade. Runs after [STEP_2], on the current layout; the helper skips a statement that fails
+     * rather than fail the whole upgrade.
+     */
+    fun collapseNames(rows: List<TagNameRow>): List<Stmt> = buildList {
+        for (group in rows.sortedBy { it.id }.groupBy { TagNames.key(it.name) }.values) {
+            val keep = group.first()
+            for (dup in group.drop(1)) {
+                add(Stmt("INSERT OR IGNORE INTO media_tags (file_id, tag_id) SELECT file_id, ? FROM media_tags WHERE tag_id = ?", listOf(keep.id, dup.id)))
+                add(Stmt(DELETE_TAG, listOf(dup.id)))
+            }
+            val colour = group.firstOrNull { it.colour != 0 }?.colour ?: 0
+            if (colour != keep.colour) add(Stmt("UPDATE tags SET colour = ? WHERE id = ?", listOf(colour, keep.id)))
+            val name = TagNames.clean(keep.name).ifEmpty { keep.name }
+            if (name != keep.name) add(Stmt("UPDATE tags SET name = ? WHERE id = ?", listOf(name, keep.id)))
+        }
+    }
+
+    /** The version from which [collapseNames] has to run when a file is upgraded past it. */
+    const val NAMES_COLLAPSE_VERSION = 2
 
     /** The statements that take a file from [oldVersion] (0 for none) to [newVersion]. */
     fun statementsFor(oldVersion: Int, newVersion: Int, steps: List<List<String>> = STEPS): List<String> {
@@ -123,15 +190,17 @@ object TagsSql {
     const val RAISE_COUNTER = "INSERT INTO meta (key, value) VALUES (?, ?) " +
         "ON CONFLICT (key) DO UPDATE SET value = CASE WHEN CAST(excluded.value AS INTEGER) > CAST(meta.value AS INTEGER) THEN excluded.value ELSE meta.value END"
     const val PUT_META = "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value"
+    const val DELETE_META = "DELETE FROM meta WHERE key = ?"
 
     const val NEXT_TAG_ID = "next_tag_id"
     const val NEXT_FILE_ID = "next_file_id"
     const val VOLUMES = "volumes"
+    const val KEPT_COPY = "kept_copy"
 
     /** Every fixed statement, for the schema check. */
     val ALL_STATEMENTS = listOf(
         UPSERT_TAG, DELETE_TAG, DELETE_PRINT, UPSERT_PRINT, INSERT_LINK, DELETE_LINKS, UPSERT_RATING, DELETE_RATING,
-        DELETE_ALL_PRINTS, DELETE_ALL_TAGS, RAISE_COUNTER, PUT_META,
+        DELETE_ALL_PRINTS, DELETE_ALL_TAGS, RAISE_COUNTER, PUT_META, DELETE_META,
     )
 
     /**
@@ -148,6 +217,7 @@ object TagsSql {
             Stmt(RAISE_COUNTER, listOf(NEXT_FILE_ID, op.nextFileId.toString())),
         )
         is TagOp.SetVolumes -> listOf(Stmt(PUT_META, listOf(VOLUMES, encodeVolumes(op.names))))
+        is TagOp.SetKeptCopy -> listOf(if (op.on) Stmt(PUT_META, listOf(KEPT_COPY, "1")) else Stmt(DELETE_META, listOf(KEPT_COPY)))
         is TagOp.PutFile -> buildList {
             val f = op.file
             add(Stmt(UPSERT_PRINT, listOf(f.fileId, f.key.id, f.key.path, f.key.name, f.key.size, f.missingSinceMs)))
@@ -170,6 +240,7 @@ object TagsSql {
         for (f in library.entries) addAll(render(TagOp.PutFile(f)))
         addAll(render(TagOp.SetCounters(library.nextTagId, library.nextFileId)))
         addAll(render(TagOp.SetVolumes(library.volumes)))
+        addAll(render(TagOp.SetKeptCopy(library.keptCopy)))
     }
 
     private fun encodeVolumes(names: Set<String>): String = names.sorted().joinToString("\n")
@@ -197,6 +268,7 @@ object TagsSql {
             nextTagId = meta[NEXT_TAG_ID]?.toLongOrNull() ?: 1,
             nextFileId = meta[NEXT_FILE_ID]?.toLongOrNull() ?: 1,
             volumes = decodeVolumes(meta[VOLUMES]),
+            keptCopy = meta[KEPT_COPY] == "1",
         )
     }
 }

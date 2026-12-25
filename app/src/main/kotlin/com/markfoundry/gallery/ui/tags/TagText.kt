@@ -15,6 +15,9 @@ object TagText {
     const val UNREADABLE_TITLE = "Your tags could not be read"
     const val UNREADABLE_BODY = "Nothing was changed and nothing will be saved until they can be. They are still on this phone."
     const val TRY_AGAIN = "Try again"
+    const val KEPT_COPY_TITLE = "Tags could not be read"
+    const val KEPT_COPY_BODY = "The damaged file was not deleted: a copy was kept on this phone. Your tags start again from none."
+    const val KEPT_COPY_OK = "OK"
 
     fun photos(count: Int, locale: Locale = Locale.getDefault()): String = when (count) {
         0 -> "No photos"
