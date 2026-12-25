@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.domain.BackupArrangement
+import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.perf.DeviceState
 import com.markfoundry.gallery.perf.JobPriority
@@ -25,9 +26,9 @@ import org.junit.rules.TemporaryFolder
 
 /**
  * A backup behind the pacer and not the gate (docs/EFFICIENCY.md), through a real [ScanRunner], [ScanPacer] and
- * [BackupEngine]: what an automatic start does on a phone that is to be left alone, what "Back up now" does, that a stop for
- * the phone's sake ends the run at a file boundary with every file so far in the ledger and none counted as failed, and
- * that the worker asks before it reads, lists or shows anything.
+ * [BackupEngine]: what a run does on a phone that is to be left alone ("Back up now" too: it ends, it never waits), that a stop
+ * for the phone's sake ends the run at a file boundary with every file so far in the ledger and none counted as failed, that the
+ * Vault-import hold still wins while the pacer sleeps, and that the worker asks before it reads, lists or shows anything.
  */
 class BackupPassTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -37,11 +38,15 @@ class BackupPassTest {
     private var clock = 1_800_000_000_000L
     private val hub = ScanStatusHub(null as SavedPause?, { }, { 0L })
     private var device = DeviceState()
+    private var cpu = 0L
     private var sleeps = 0
     private var onSleep: (Int) -> Unit = {}
     private var stopped = false
+
+    /** An unfinished import into the Vault (its journal file exists). */
+    private var vault = false
     private val runner = ScanRunner(ScanGate(), hub) { job, owner, stop ->
-        ScanPacer(job, { device }, { 0L }, { 0L }, { sleeps++; onSleep(sleeps) }, stop, { c, b -> hub.report(job.name, c, b, owner) }).also { it.begin() }
+        ScanPacer(job, { device }, { 0L }, { cpu }, { sleeps++; onSleep(sleeps) }, stop, { c, b -> hub.report(job.name, c, b, owner) }).also { it.begin() }
     }
 
     private val auto = BackupPass.job(auto = true)
@@ -58,23 +63,23 @@ class BackupPassTest {
 
     private fun engine(target: BackupTarget) = BackupEngine(target, ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }
 
-    /** What the worker does: ask first, then run with the pacer. Null: it was deferred. */
+    /** What the worker does: ask first, then run with the pacer, whose stop test includes the Vault hold. Null: it was deferred. */
     private fun worker(job: ScanJob, target: BackupTarget, sources: List<BackupSource>, between: (() -> Boolean) -> () -> Boolean = { it }, progress: (BackupProgress) -> Unit = {}): BackupResult? {
         if (BackupPass.deferred(runner, job, stop)) return null
-        return BackupPass.run(runner, job, stop) { pacing ->
-            engine(target).run(sources, BackupControl(stop = stop, progress = progress, between = between { pacing.between() }))
+        return BackupPass.run(runner, job, { stop() || vault }) { pacing ->
+            engine(target).run(sources, BackupControl(stop = stop, progress = progress, hold = { vault }, between = between { pacing.between() }))
         }
     }
 
     // --- The job ---
 
     @Test
-    fun theJobHasItsOwnNameAnAutomaticStartIsAutomaticAndBackUpNowIsManual() {
+    fun theJobHasItsOwnNameAnAutomaticStartIsAutomaticAndBackUpNowIsManualAndBothAreUnattended() {
         assertEquals("Backup", BackupPass.JOB)
         assertEquals(JobPriority.AUTOMATIC, auto.priority)
-        assertTrue(auto.unattended)
         assertEquals(JobPriority.MANUAL, now.priority)
-        assertFalse("Back up now never waits for the charger", now.unattended)
+        assertTrue(auto.unattended)
+        assertTrue("Back up now ends at a file boundary on a paused phone instead of waiting in the process", now.unattended)
     }
 
     // --- An automatic start on a phone that is to be left alone ---
@@ -112,9 +117,15 @@ class BackupPassTest {
     }
 
     @Test
-    fun backUpNowRunsOnBatterySaverBecauseTheUserAsked() {
+    fun backUpNowOnBatterySaverIsDeferredLikeAnAutomaticStartAndRetriedWhenTheBatteryIsFine() {
         device = DeviceState(batterySaver = true)
-        val result = worker(now, FileBackupTarget(root()), files(2))!!
+        val target = FileBackupTarget(root())
+        assertNull(worker(now, target, files(2)))
+        assertTrue(phone.opens.isEmpty())
+        assertEquals(ScanCondition.Paused(Reason.BATTERY_SAVER), line())
+        assertEquals("nothing waited in the process", 0, sleeps)
+        device = DeviceState()
+        val result = worker(now, target, files(2))!!
         assertEquals(BackupEnd.Complete, result.end)
         assertEquals(2, result.copied)
         assertNull(line())
@@ -147,29 +158,62 @@ class BackupPassTest {
     }
 
     @Test
-    fun aRunTheUserStartedWaitsOutAPauseInTheProcessAndGoesOnWhenThePhoneRecovers() {
-        val sources = files(3)
+    fun aBackUpNowOnAPhoneThatGetsHotEndsAtAFileBoundaryAndNeverWaitsInTheProcess() {
+        val sources = files(4)
         val target = FileBackupTarget(root())
-        // Hot after the first file; cool again after a few waits. Nothing in the engine sleeps: the pacer does.
-        onSleep = { if (it == 4) device = DeviceState() }
-        val result = worker(now, target, sources, progress = { if (it.done == 1) device = DeviceState(thermalStatus = Thermal.SEVERE) })!!
-        assertEquals(BackupEnd.Complete, result.end)
-        assertEquals(3, result.copied)
-        assertTrue("it waited", sleeps >= 4)
-        assertNull(line())
+        val result = worker(now, target, sources, progress = { if (it.done == 2) device = DeviceState(thermalStatus = Thermal.SEVERE) })!!
+        assertEquals(BackupEnd.Stopped, result.end)
+        assertEquals(2, result.copied)
+        assertEquals(0, result.failed)
+        assertEquals("it did not sleep to wait the pause out", 0, sleeps)
+        assertEquals(ScanCondition.Paused(Reason.THERMAL), line())
+        device = DeviceState()
+        assertEquals(BackupEnd.Complete, worker(now, target, sources)!!.end)
+        assertEquals(4, ledger.records(target.id).size)
     }
 
     @Test
-    fun stopEndsAWaitForAPauseAtOnceAndKeepsWhatWasCopied() {
-        val sources = files(3)
+    fun theSystemEndingARunMidWayIsAStoppedRunNotAFailureAndNothingIsShown() {
+        val sources = files(5)
         val target = FileBackupTarget(root())
-        onSleep = { if (it == 3) stopped = true }
-        val result = worker(now, target, sources, progress = { if (it.done == 1) device = DeviceState(thermalStatus = Thermal.SEVERE) })!!
+        // A background run is cut after about ten minutes (no foreground service when it was retried from the background).
+        val result = worker(auto, target, sources, progress = { if (it.done == 2) stopped = true })!!
         assertEquals(BackupEnd.Stopped, result.end)
+        assertEquals(0, result.failed)
+        assertEquals(2, ledger.records(target.id).size)
+        assertNull("a stop the user did not ask for is not shown: WorkManager runs it again", BackupEndings.toShow(result, cancelledByUser = false))
+        assertEquals("the line is not a pause", null, line())
+        stopped = false
+        assertEquals("and the next slice goes on", BackupEnd.Complete, worker(auto, target, sources)!!.end)
+        assertEquals(5, ledger.records(target.id).size)
+    }
+
+    // --- The Vault hold wins while the pacer sleeps ---
+
+    @Test
+    fun anImportIntoTheVaultThatBeginsWhileThePacerSleepsEndsTheRunAsVaultImportOpenAndCopiesNoMore() {
+        val sources = files(4)
+        val target = FileBackupTarget(root())
+        // CPU per file makes the duty cycle sleep (in slices of 100 ms); the journal appears during the first sleep.
+        onSleep = { if (it == 1) vault = true }
+        val result = worker(now, target, sources, progress = { cpu += 1_000 })!!
+        assertEquals(BackupEnd.VaultImportOpen, result.end)
         assertEquals(1, result.copied)
         assertEquals(0, result.failed)
-        assertEquals(1, ledger.records(target.id).size)
-        assertNull("a stop that is not a deferral leaves no 'Paused' line", line())
+        assertEquals("the photos moved into the Vault are not copied from the stale list", listOf("2026/12/IMG_1.jpg"), filesAt(root()))
+        assertTrue("it stopped sleeping at once: the pacer's stop test looks at the hold", sleeps <= 2)
+    }
+
+    // --- Nothing is left to wait for after the last file ---
+
+    @Test
+    fun aPhoneThatGetsHotAfterTheLastFileDoesNotTurnACompleteRunIntoAStoppedOne() {
+        val sources = files(3)
+        val target = FileBackupTarget(root())
+        val result = worker(auto, target, sources, progress = { if (it.done == 3) device = DeviceState(thermalStatus = Thermal.SEVERE) })!!
+        assertEquals(BackupEnd.Complete, result.end)
+        assertEquals(3, result.copied)
+        assertNull("no stale Paused line", line())
     }
 
     // --- The pacer is asked after every file ---
@@ -180,13 +224,13 @@ class BackupPassTest {
         val target = FileBackupTarget(root())
         var asked = 0
         worker(auto, target, sources, between = { next -> { asked++; next() } })!!
-        assertEquals("three copies", 3, asked)
+        assertEquals("after each of the three copies but the last", 2, asked)
         // The ledger is lost; the drive still has the files: each is compared (read twice), found there, and still paced.
         ledger.clear(target.id)
         asked = 0
         val result = worker(auto, target, sources, between = { next -> { asked++; next() } })!!
         assertEquals(3, result.alreadyThere)
-        assertEquals("three files found already there", 3, asked)
+        assertEquals("after each of the three files found already there but the last", 2, asked)
     }
 
     @Test
@@ -207,6 +251,14 @@ class BackupPassTest {
     private val workerSource = File("src/main/kotlin/com/markfoundry/gallery/backup/BackupWorker.kt").readText()
     private fun code(text: String) = text.lines().filterNot { it.trim().startsWith("//") || it.trim().startsWith("*") || it.trim().startsWith("/*") }.joinToString("\n")
 
+    /** The text of the function whose declaration starts with [signature]: from its `{` to the matching `}`. */
+    private fun body(src: String, signature: String): String {
+        val at = src.indexOf(signature)
+        assertTrue("$signature not found", at >= 0)
+        val open = src.indexOf('{', at)
+        return src.substring(open, SourceScan.close(src, open) + 1)
+    }
+
     @Test
     fun theWorkerAsksTheBudgetBeforeItReadsTheLibraryListsTheDriveOrShowsANotificationThenRunsPaced() {
         val src = code(workerSource)
@@ -219,7 +271,30 @@ class BackupPassTest {
         assertTrue("before the notification", asks < foreground)
         assertTrue("and the paced run comes after the foreground", foreground < run)
         assertTrue("the engine's pacer is the one the run was given", src.contains("between = { pacing.between() }"))
-        assertTrue("the run's stop test is the pacer's", src.contains("BackupPass.run(Perf.runner, job, stop)") && src.contains("stop = stop"))
+        assertTrue("the pacer's stop test is the run's own and the Vault hold", src.contains("BackupPass.run(Perf.runner, job, { stop() || vaultOpen() })"))
+        assertTrue("and the engine's own hold is the same watcher", src.contains("hold = vaultOpen,") && src.contains("stop = stop,"))
+    }
+
+    @Test
+    fun aDeferredRunIsRetriedNotSucceededAndAnAutomaticStartChecksItsSettingFirst() {
+        val src = code(workerSource)
+        assertTrue("a deferred run asks WorkManager to run it again", src.contains("if (BackupPass.deferred(Perf.runner, job, stop)) return if (stop()) Result.success() else Result.retry()"))
+        assertTrue("the job is built from the run's own auto flag", src.contains("val job = BackupPass.job(auto)"))
+        val check = src.indexOf("if (auto && !config.autoOnOpen)")
+        assertTrue("an automatic start whose setting was turned off ends at once", check > 0 && check < src.indexOf("BackupPass.deferred("))
+        assertTrue("a run the system stopped is retried, never reported", src.contains("if (byUser) Result.success() else Result.retry()"))
+    }
+
+    @Test
+    fun theLineIsClearedWhereNothingWillRunAndTurningAutomaticOffCancelsAWaitingStart() {
+        val src = code(workerSource)
+        assertTrue(body(src, "fun stop(context: Context)").contains("Perf.status.clear(BackupPass.JOB)"))
+        assertTrue(body(src, "fun stopAndWait(context: Context)").contains("Perf.status.clear(BackupPass.JOB)"))
+        val cancel = body(src, "fun cancelWaitingAutomatic(context: Context)")
+        assertTrue(cancel.contains("cancelUniqueWork(UNIQUE_AUTO)") && cancel.contains("Perf.status.clear(BackupPass.JOB)"))
+        val page = code(File("src/main/kotlin/com/markfoundry/gallery/ui/backup/BackupEntry.kt").readText())
+        assertTrue("the switch cancels the waiting start when it goes off", page.contains("if (!turnOn) BackupScheduler.cancelWaitingAutomatic(context)"))
+        assertTrue("the page words a pause as one that goes on by itself", page.contains("BackupPageText.pausedLine(line)"))
     }
 
     @Test

@@ -344,7 +344,12 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
             item(key = "auto") {
                 RowSurface(
                     segmentShape(0, 1),
-                    onClick = { configState?.update { it.copy(autoOnOpen = !it.autoOnOpen) } },
+                    onClick = {
+                        val turnOn = !config.autoOnOpen
+                        configState?.update { it.copy(autoOnOpen = turnOn) }
+                        // A start that is only waiting for its retry must not run after the user turned this off.
+                        if (!turnOn) BackupScheduler.cancelWaitingAutomatic(context)
+                    },
                     role = Role.Switch,
                     semantics = { toggleableState = ToggleableState(config.autoOnOpen) },
                 ) {
@@ -458,7 +463,7 @@ private fun StatusCard(
                     // "Paused: phone is warm", "Slowed: low memory" (perf/ScanBudget): why a run that has begun or is queued is not moving.
                     rememberScanStatusLine(BackupPass.JOB)?.let { line ->
                         Text(
-                            line,
+                            BackupPageText.pausedLine(line),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },

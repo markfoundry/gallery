@@ -50,10 +50,12 @@ import kotlinx.coroutines.withContext
  * Every way a run can end is written down ([BackupOutcomes]) so the page shows it after the app was closed and the
  * automatic start does not repeat a run that can only end the same way.
  *
- * The run is paced, never gated ([BackupPass], docs/EFFICIENCY.md): the battery, heat and memory rules apply, and a stop for
- * them ends the run at a file boundary as Stopped (not as a failed file) and is run again soon, from the ledger. An automatic
- * start ends at once on a phone that is to be left alone, before it reads anything or shows its notification; "Back up now"
- * waits out the pause in the process (its Stop button ends the wait).
+ * The run is paced, never gated ([BackupPass], docs/EFFICIENCY.md): the battery, heat and memory rules apply, to "Back up now" too,
+ * and a stop for them ends the run at a file boundary as Stopped (not as a failed file) and is run again soon, from the ledger.
+ * A run that must pause ends at once, before it reads anything or shows its notification; nothing waits in the process. A retry
+ * starts from the background, where Android refuses a foreground service: it then runs as plain background work, which the
+ * system ends after about ten minutes. That end is a Stopped run too (retried, never shown, never a failure): the ledger is per
+ * file, so a long backup goes on in slices.
  */
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -74,10 +76,16 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val app = applicationContext
         val config = BackupStores.config(app).flow.value
         val tree = config.treeUri ?: return Result.success()
+        val auto = inputData.getBoolean(KEY_AUTO, false)
+        // An automatic start that waited for a retry (or for the battery) after the user turned "When I open the app" off.
+        if (auto && !config.autoOnOpen) {
+            Log.i(TAG, "doWork: automatic backup is off now, nothing to do")
+            return Result.success()
+        }
         // Stopped by the user or the system, or the destination was changed or forgotten under the run.
         val stop = { isStopped || BackupStores.config(app).flow.value.treeUri != tree }
-        val job = BackupPass.job(auto = inputData.getBoolean(KEY_AUTO, false))
-        // A phone that is to be left alone (hot, short of memory, battery saver, a low battery) defers an automatic start before
+        val job = BackupPass.job(auto)
+        // A phone that is to be left alone (hot, short of memory, battery saver, a low battery) defers a run, "Back up now" too, before
         // the library is read, the drive listed or a notification shown: WorkManager runs it again after its linear back-off.
         // Nothing sleeps in this job to wait it out.
         if (BackupPass.deferred(Perf.runner, job, stop)) return if (stop()) Result.success() else Result.retry()
@@ -124,7 +132,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val engine = BackupEngine(target, BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)
         val vaultOpen = VaultImportHold.watcher(vaultDir)
         val updates = BackupThrottle(UPDATE_EVERY_MS)
-        val result = BackupPass.run(Perf.runner, job, stop) { pacing ->
+        // The pacer's stop test is the run's own and the Vault hold: photos moved into the Vault while it sleeps are not copied.
+        val result = BackupPass.run(Perf.runner, job, { stop() || vaultOpen() }) { pacing ->
             engine.run(
                 sources,
                 BackupControl(
@@ -328,6 +337,22 @@ object BackupScheduler {
         BackupOutcomes.consumed(app)
         // Off the main thread: WorkManager's own database.
         scope.launch { WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request) }
+    }
+
+    /**
+     * "When I open the app" was turned off: an automatic start that is only waiting (its retry, or the battery) is cancelled. One
+     * that is running is left to finish its work; its own retry ends at the worker's check of the setting. Off the main thread.
+     */
+    fun cancelWaitingAutomatic(context: Context) {
+        val app = context.applicationContext
+        scope.launch {
+            val wm = WorkManager.getInstance(app)
+            val waiting = wm.getWorkInfosForUniqueWork(UNIQUE_AUTO).get().any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+            if (waiting) {
+                wm.cancelUniqueWork(UNIQUE_AUTO)
+                Perf.status.clear(BackupPass.JOB)
+            }
+        }
     }
 
     /** "Stop": what was copied stays, and the next run goes on from there. */
