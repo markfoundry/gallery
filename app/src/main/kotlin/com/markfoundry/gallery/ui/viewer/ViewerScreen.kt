@@ -326,13 +326,15 @@ private fun ViewerContent(
     ViewerSystemBars(visible = chromeShown || sheet.isOpen || exiting, lightIcons = colors.lightIcons && !exiting)
     KeepScreenOnEffect(settings.keepScreenOnInViewer)
 
-    // One player for the whole viewer, playing the settled page only (and Motion Photo clips).
-    val video = rememberViewerVideo(settings.videoMute, settings.videoLoop)
+    // One player for the whole viewer, playing the settled page only (and Motion Photo clips). Autoplay, mute, pausing
+    // on leave and on the full sheet: VideoAutoplay.kt.
+    val video = rememberViewerVideo(muted = false, settings.videoLoop)
+    val autoplay = rememberVideoAutoplay(video, settings.videoAutoplayMode, touchExploration, sheetFull = sheet.detent == SheetMath.Detent.FULL)
     val motionPhotos = rememberMotionPhotos(video)
     val settled = items.getOrNull(pager.settledPage)
     LaunchedEffect(settled?.id) {
         motionPhotos.stop()
-        video.bind(settled?.takeIf { it.isVideo }, settings.videoAutoplay)
+        autoplay.bind(settled)
         if (settled != null && !settled.isVideo) {
             motionPhotos.probe(settled)
             // Plays once per visit, never loops (5.9).
@@ -342,7 +344,6 @@ private fun ViewerContent(
     LaunchedEffect(current.id) { if (!current.isVideo) motionPhotos.probe(current) }
     // Swiping to the next item stops the sound at once (5.8).
     LaunchedEffect(pager.currentPage) { if (pager.currentPage != pager.settledPage) video.pause() }
-    LifecycleResumeEffect(video) { onPauseOrDispose { video.pause() } }
 
     // Trash / restore / delete forever finish when the item leaves its list (after any system dialog).
     var pending by remember { mutableStateOf<Pending?>(null) }

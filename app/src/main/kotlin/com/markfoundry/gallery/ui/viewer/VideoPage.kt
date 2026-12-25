@@ -84,7 +84,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem as PlayerItem
 import androidx.media3.common.PlaybackException
@@ -187,10 +186,7 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
     }
 
     private fun ensurePlayer(): ExoPlayer = player ?: ExoPlayer.Builder(context)
-        .setAudioAttributes(
-            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
-            true,
-        )
+        .setAudioAttributes(VIDEO_AUDIO, AutoplayPolicy.takesAudioFocus(muted))
         .setHandleAudioBecomingNoisy(true)
         .build()
         .also {
@@ -198,10 +194,13 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
             player = it
         }
 
-    /** Loads [item] (or unloads when null). Called when the settled page changes; the old one stops at once. */
-    fun bind(item: MediaItem?, autoplay: Boolean) {
+    /**
+     * Loads [item] (or unloads when null), at [startMs]. Called when the settled page changes (through VideoAutoplay.kt);
+     * the old one stops at once.
+     */
+    fun bind(item: MediaItem?, autoplay: Boolean, startMs: Long = 0L) {
         if (item?.id == loadedId) return
-        load(item?.id, item?.uri, item?.let { if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else 0f } ?: 0f, item?.durationMs ?: 0, autoplay, repeat = loop)
+        load(item?.id, item?.uri, item?.let { if (it.width > 0 && it.height > 0) it.width.toFloat() / it.height else 0f } ?: 0f, item?.durationMs ?: 0, autoplay, repeat = loop, startMs)
     }
 
     /** Plays a Motion Photo's clip [file] once (never loops, design 5.9) under the still's [id]. */
@@ -209,10 +208,10 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
         load(id, file, 0f, 0, autoplay = true, repeat = false)
     }
 
-    private fun load(id: Long?, uri: Uri?, aspectHint: Float, durationHint: Long, autoplay: Boolean, repeat: Boolean) {
+    private fun load(id: Long?, uri: Uri?, aspectHint: Float, durationHint: Long, autoplay: Boolean, repeat: Boolean, startMs: Long = 0L) {
         renderedId = null
         aspect = aspectHint
-        positionMs = 0
+        positionMs = startMs
         durationMs = durationHint
         ended = false
         failed = false
@@ -231,6 +230,7 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
         p.repeatMode = if (repeat) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         p.volume = if (muted) 0f else 1f
         p.playbackParameters = PlaybackParameters(speed)
+        if (startMs > 0) p.seekTo(startMs)
         p.playWhenReady = autoplay
         p.prepare()
     }
@@ -301,9 +301,21 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
         if (scrubResume) p.play()
     }
 
+    /** Told when the user taps mute (not when autoplay sets it): the viewer session keeps that choice (VideoAutoplay.kt). */
+    var onUserMute: ((Boolean) -> Unit)? = null
+
     fun toggleMute() {
-        muted = !muted
-        player?.volume = if (muted) 0f else 1f
+        applyMute(!muted)
+        onUserMute?.invoke(muted)
+    }
+
+    /** Sound off also gives up audio focus, so another app's music keeps playing; sound on asks for it. */
+    fun applyMute(value: Boolean) {
+        muted = value
+        player?.run {
+            volume = if (value) 0f else 1f
+            setAudioAttributes(VIDEO_AUDIO, AutoplayPolicy.takesAudioFocus(value))
+        }
     }
 
     fun toggleLoop() {
@@ -692,7 +704,8 @@ internal fun VideoControls(video: ViewerVideo, colors: ViewerColors, modifier: M
             Text(formatDuration(video.durationMs), style = tnum, color = colors.content, modifier = Modifier.widthIn(min = Spacing.xl + Spacing.s))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = video::toggleMute) {
+            // TalkBack hears the state as well as the action ("Unmute, sound off").
+            IconButton(onClick = video::toggleMute, modifier = Modifier.semantics { stateDescription = if (video.muted) "Sound off" else "Sound on" }) {
                 // Icon cross-fades on the fast effects tween (design 7.8).
                 Crossfade(video.muted, animationSpec = motion.effectsFast(), label = "mute") { muted ->
                     Icon(
