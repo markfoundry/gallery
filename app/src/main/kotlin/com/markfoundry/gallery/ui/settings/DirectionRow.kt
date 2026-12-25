@@ -25,6 +25,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -59,10 +60,14 @@ import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.settings.Option
 import com.markfoundry.gallery.settings.SettingsIndex
 import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotOutlined
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 /**
  * Settings > Grid, "Scroll direction": two cards side by side, each a small drawing of the grid that way, its name and
@@ -122,11 +127,18 @@ private fun DirectionCard(
 ) {
     val c = MaterialTheme.colorScheme
     val motion = LocalMotion.current
-    val container by animateColorAsState(if (selected) c.secondaryContainer else c.surfaceContainerHigh, motion.effects(), label = "dirCard")
+    // Dot: an outlined card, picked by inversion (secondaryContainer is white on black), so the drawing, the arrow and
+    // the tick take the content colour of that container: `primary` is the same white and would vanish on it.
+    val dot = LocalUiStyle.current.isDot
+    val container by animateColorAsState(
+        if (selected) c.secondaryContainer else if (dot) Color.Transparent else c.surfaceContainerHigh,
+        motion.effects(),
+        label = "dirCard",
+    )
     val title by animateColorAsState(if (selected) c.onSecondaryContainer else c.onSurface, motion.effects(), label = "dirTitle")
     val body by animateColorAsState(if (selected) c.onSecondaryContainer else c.onSurfaceVariant, motion.effects(), label = "dirBody")
-    val tint by animateColorAsState(if (selected) c.primary else c.outline, motion.effects(), label = "dirTint")
-    val frame = c.outlineVariant
+    val tint by animateColorAsState(if (selected) (if (dot) c.onSecondaryContainer else c.primary) else c.outline, motion.effects(), label = "dirTint")
+    val frame = if (dot && selected) c.onSecondaryContainer.copy(alpha = DOT_FRAME_ALPHA) else c.outlineVariant
     // The drawing settles half a row into place when its card is picked (a snap under reduced motion).
     val settle = remember { Animatable(0f) }
     LaunchedEffect(selected) {
@@ -136,11 +148,13 @@ private fun DirectionCard(
         }
     }
     val interaction = remember { MutableInteractionSource() }
+    val shape = containerShape(GalleryShape.m)
     Column(
         modifier
-            .pressScale(interaction)
-            .clip(GalleryShape.m)
+            .then(if (dot) Modifier else Modifier.pressScale(interaction))
+            .clip(shape)
             .background(container)
+            .dotOutlined(shape)
             .selectable(selected = selected, enabled = enabled, interactionSource = interaction, indication = ripple(), role = Role.RadioButton, onClick = onClick)
             .padding(Spacing.sm),
     ) {
@@ -155,7 +169,7 @@ private fun DirectionCard(
                 enter = scaleIn(motion.spatialFast(), initialScale = 0.5f) + fadeIn(motion.effects()),
                 exit = scaleOut(motion.spatialFast(), targetScale = 0.5f) + fadeOut(motion.effects()),
             ) {
-                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = c.primary, modifier = Modifier.size(TICK))
+                Icon(if (dot) Icons.Outlined.CheckCircle else Icons.Filled.CheckCircle, contentDescription = null, tint = if (dot) title else c.primary, modifier = Modifier.size(TICK))
             }
         }
         Text(line, style = MaterialTheme.typography.bodySmall, color = body, modifier = Modifier.padding(top = Spacing.xs / 2))
@@ -163,6 +177,9 @@ private fun DirectionCard(
 }
 
 private val PREVIEW_HEIGHT = Spacing.xxl + Spacing.m
+
+/** Dot: the phone frame on a selected (inverted) card, in its content colour at half strength. */
+private const val DOT_FRAME_ALPHA = 0.5f
 private val TICK = Spacing.m + Spacing.xs
 
 /**

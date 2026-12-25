@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Remove
@@ -105,6 +106,7 @@ import com.markfoundry.gallery.ui.components.dot.Slider
 import com.markfoundry.gallery.ui.components.dot.Switch
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.dotOutline
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.components.dotSegmentOutline
 import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.pressScale
@@ -430,7 +432,7 @@ fun ChoiceRow(
                 setting.options.forEachIndexed { i, o ->
                     DropdownMenuItem(
                         text = { Text(o.label) },
-                        trailingIcon = if (i == selected) ({ Icon(Icons.Filled.Check, contentDescription = "Selected") }) else null,
+                        trailingIcon = if (i == selected) ({ Icon(if (LocalUiStyle.current.isDot) Icons.Outlined.Check else Icons.Filled.Check, contentDescription = "Selected") }) else null,
                         onClick = {
                             picker = false
                             pick(i)
@@ -559,7 +561,7 @@ fun StepperRow(setting: IntSetting, s: com.markfoundry.gallery.settings.AppSetti
                 StepButton(Icons.Outlined.Remove, "Fewer", env.enabled && value > setting.min) { set(value - setting.step) }
                 RollingText(
                     "$value",
-                    MaterialTheme.typography.titleMedium.tabular,
+                    MaterialTheme.typography.titleMedium.tabular.monoIfDot(),
                     MaterialTheme.colorScheme.onSurface,
                     Modifier.widthIn(min = Spacing.l),
                 )
