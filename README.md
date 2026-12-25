@@ -308,7 +308,7 @@ You may not:
 - change it, or make new works based on it;
 - use it for commercial purposes.
 
-Only the copyright holder, Priyanshu Garg, can do those things or give permission. The app comes as is, without warranty. The text in [LICENSE](LICENSE) is what counts; this summary is not a substitute.
+Only the copyright holder, markfoundry, can do those things or give permission. The app comes as is, without warranty. The text in [LICENSE](LICENSE) is what counts; this summary is not a substitute.
 
 ### Third-party credits
 
@@ -320,7 +320,7 @@ Not accepting contributions for now. The licence does not allow changes or new w
 
 ### Contact
 
-Questions or feedback: find me on GitHub at [github.com/Priyans-hu](https://github.com/Priyans-hu).
+Questions or feedback: find markfoundry on GitHub at [github.com/markfoundry](https://github.com/markfoundry).
 
 ---
 

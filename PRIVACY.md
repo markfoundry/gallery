@@ -198,4 +198,4 @@ No third party receives any of your data. The code that opens a connection is on
 
 ## Questions
 
-Find me on GitHub at [github.com/Priyans-hu](https://github.com/Priyans-hu). Changes to this page show in the repository's history.
+Find markfoundry on GitHub at [github.com/markfoundry](https://github.com/markfoundry). Changes to this page show in the repository's history.
