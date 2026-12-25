@@ -43,6 +43,9 @@ internal object MediaFolders {
     fun takes(folder: String, move: Boolean): Boolean = folder.trim('/').isNotEmpty() && !(move && anyType(folder)) // albums3
 }
 
+/** A copy made in the library: its [uri] and the folder it really landed in ([path], MediaStore's RELATIVE_PATH; null when it could not be read). */
+internal class LandedCopy(val uri: Uri, val path: String?)
+
 /** New items in the library, written hidden (IS_PENDING) and shown only once complete. */
 internal object LibraryCopies {
     /**
@@ -51,7 +54,11 @@ internal object LibraryCopies {
      * or the camera recorded (`MediaItem.fileDateMs`). On any failure the half-made row is removed. Null when it could
      * not; never throws.
      */
-    fun insert(context: Context, collection: Uri, name: String, mime: String, folders: List<String>, takenMs: Long, from: File): Uri? {
+    fun insert(context: Context, collection: Uri, name: String, mime: String, folders: List<String>, takenMs: Long, from: File): Uri? =
+        insertAt(context, collection, name, mime, folders, takenMs, from)?.uri
+
+    /** [insert] that also says which folder the copy landed in: the system may have taken another than the first asked for. */
+    fun insertAt(context: Context, collection: Uri, name: String, mime: String, folders: List<String>, takenMs: Long, from: File): LandedCopy? {
         val resolver = context.contentResolver
         for (folder in folders.filter { it.isNotEmpty() }.distinct()) {
             val values = ContentValues().apply {
@@ -74,10 +81,14 @@ internal object LibraryCopies {
                 runCatching { resolver.delete(uri, null, null) }
                 return null
             }
-            return uri
+            return LandedCopy(uri, runCatching { landedPath(resolver, uri) }.getOrNull() ?: folder)
         }
         return null
     }
+
+    /** The RELATIVE_PATH MediaStore stored for [uri]: where the file really is, whatever was asked for. */
+    private fun landedPath(resolver: android.content.ContentResolver, uri: Uri): String? =
+        resolver.query(uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
 
     /**
      * The last step of every write into the library: [clearPending] is the MediaStore update that sets IS_PENDING = 0
