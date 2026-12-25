@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.privacy
 
 import android.content.Context
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.PrivateFoldersStore
@@ -15,7 +16,15 @@ import com.markfoundry.gallery.domain.PrivateFolders
 class PrivateBlur internal constructor(private val store: JsonFileState<PrivateFolders>? = null) {
     private val state = mutableStateOf(store?.flow?.value ?: PrivateFolders())
 
+    private val away = mutableIntStateOf(0)
+
     val current: PrivateFolders get() = state.value
+
+    /**
+     * How many times the app has left the screen in this process. Compose state: whatever was shown "until the app is
+     * left" (a photo tapped open in the viewer) remembers the number it was shown at, and is covered once it changes.
+     */
+    val backgrounds: Int get() = away.intValue
 
     fun setBlurred(folderKey: String, on: Boolean) {
         val keys = if (store != null) {
@@ -33,7 +42,10 @@ class PrivateBlur internal constructor(private val store: JsonFileState<PrivateF
     }
 
     /** The app left the screen: whatever was revealed is blurred again. */
-    fun onBackground() = reveal(false)
+    fun onBackground() {
+        away.intValue++
+        reveal(false)
+    }
 
     companion object {
         /** Nothing is blurred until [init] reads the file (previews, tests, a start before the app is up). */

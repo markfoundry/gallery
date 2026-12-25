@@ -40,4 +40,24 @@ class ViewerVeilTest {
         val veil = ViewerVeil(enabled = true)
         assertFalse(veil.covers(diary, folders.reveal(true)))
     }
+
+    @Test
+    fun aPhotoTappedOpenIsCoveredAgainOnceTheAppHasBeenLeft() {
+        val blur = PrivateBlur()
+        val veil = ViewerVeil(enabled = true, blur = blur)
+        veil.reveal(diary.id)
+        assertFalse(veil.covers(diary, folders))
+        blur.onBackground()
+        assertTrue("the viewer was still open when the app went away", veil.covers(diary, folders))
+        veil.reveal(diary.id)
+        assertFalse("a tap after coming back shows it again", veil.covers(diary, folders))
+    }
+
+    @Test
+    fun leavingTheAppIsRememberedEvenWhenNothingWasShown() {
+        val blur = PrivateBlur()
+        val before = blur.backgrounds
+        blur.onBackground()
+        assertTrue(blur.backgrounds != before)
+    }
 }

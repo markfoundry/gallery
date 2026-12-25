@@ -9,17 +9,19 @@ import com.markfoundry.gallery.domain.PrivateFolders
 /**
  * "Blur also in the viewer until tapped" (Settings > Privacy, docs/PRIVATE-BLUR.md). While [enabled], the viewer shows a
  * photo of a blurred folder as its blurred tile until the user taps it. A tap shows that one photo, for as long as this
- * viewer stays open. With the setting off the viewer opens everything as before: the user chose that photo.
+ * viewer stays open and the app stays on screen: leaving the app covers it again ([PrivateBlur.backgrounds]). With the
+ * setting off the viewer opens everything as before: the user chose that photo.
  */
-class ViewerVeil(val enabled: Boolean) {
-    private val shown = mutableStateMapOf<Long, Boolean>()
+class ViewerVeil(val enabled: Boolean, private val blur: PrivateBlur = PrivateBlur.global) {
+    /** Photo id to the [PrivateBlur.backgrounds] it was tapped open at. */
+    private val shown = mutableStateMapOf<Long, Int>()
 
     /** The viewer must not load or play [item] yet. Reads Compose state (the shown set, and the folders when defaulted). */
     fun covers(item: MediaItem, folders: PrivateFolders = PrivateBlur.current): Boolean =
-        enabled && folders.isBlurred(item) && shown[item.id] != true
+        enabled && folders.isBlurred(item) && shown[item.id] != blur.backgrounds
 
     fun reveal(id: Long) {
-        shown[id] = true
+        shown[id] = blur.backgrounds
     }
 }
 
