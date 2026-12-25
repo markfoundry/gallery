@@ -10,7 +10,8 @@ import org.json.JSONObject
 
 /**
  * What the user allowed, and the only thing the gateway asks before it opens a connection. Everything is off until the
- * user says yes: accepting a consent sheet allows that one model ([models]); [allowAll] ("Allow model downloads" in
+ * user says yes: accepting a consent sheet allows that one model ([models], by [CatalogModel.consentKey], so a model whose
+ * files or addresses changed asks again); [allowAll] ("Allow model downloads" in
  * Settings > Privacy) allows every model in the catalogue without asking; [mobileData] lets downloads use mobile data
  * (otherwise they wait for Wi-Fi). Switching [allowAll] off also withdraws the single-model permissions, so "off" always
  * means "ask first". Kept in its own file ([ModelConsentStore]), not in the settings file, so restoring a settings backup
@@ -18,14 +19,15 @@ import org.json.JSONObject
  */
 data class ModelConsent(
     val allowAll: Boolean = false,
+    /** [CatalogModel.consentKey]s. */
     val models: Set<String> = emptySet(),
     val mobileData: Boolean = false,
 ) {
-    fun allows(modelId: String): Boolean = allowAll || modelId in models
+    fun allows(key: String): Boolean = allowAll || key in models
 
-    fun accept(modelId: String): ModelConsent = copy(models = models + modelId)
+    fun accept(key: String): ModelConsent = copy(models = models + key)
 
-    fun revoke(modelId: String): ModelConsent = copy(models = models - modelId)
+    fun revoke(key: String): ModelConsent = copy(models = models - key)
 
     fun withAllowAll(on: Boolean): ModelConsent = if (on) copy(allowAll = true) else copy(allowAll = false, models = emptySet())
 
@@ -58,13 +60,16 @@ data class ModelConsent(
 }
 
 /**
- * The consent file (`no_backup/model-consent.json`): written through a fsynced temporary file, a damaged file is kept as
- * `.bak` and means no consent, and a file from a newer version of the app is read but never written over.
+ * The consent file (`no_backup/model-consent.json`): written through a fsynced temporary file; a damaged file, and a file
+ * from a newer version of the app, are kept as `.bak` and mean no consent (this version cannot tell what a newer one
+ * granted, so it asks again; reading it would have made "off" only last until the next start). A file that can neither
+ * be read nor moved aside is left alone: consent then lasts for this run only.
  */
 class ModelConsentStore(private val file: File) {
     private val loaded = DurableJson.loadObject(file, "version", ModelConsent.VERSION)
-    private val readOnly = loaded.readOnly
-    private val state = MutableStateFlow(loaded.obj?.let { ModelConsent.fromJson(it.toString()) } ?: ModelConsent())
+    private val newer = loaded.obj != null && loaded.readOnly
+    private val readOnly = if (newer) !file.renameTo(DurableJson.backupOf(file)) else loaded.readOnly
+    private val state = MutableStateFlow(loaded.obj?.takeIf { !newer }?.let { ModelConsent.fromJson(it.toString()) } ?: ModelConsent())
 
     val flow: StateFlow<ModelConsent> = state.asStateFlow()
 

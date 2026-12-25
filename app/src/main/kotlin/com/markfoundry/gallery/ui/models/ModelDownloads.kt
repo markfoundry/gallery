@@ -35,7 +35,7 @@ class ModelDownloads internal constructor(private val runtime: ModelRuntime, pri
 
     /** A feature or a button needs [model]. [mobileOnce]: this one time on mobile data too. */
     fun request(model: CatalogModel, mobileOnce: Boolean = false) {
-        if (runtime.consent.flow.value.allows(model.id)) {
+        if (runtime.consent.flow.value.allows(model.consentKey)) {
             scope.launch(Dispatchers.IO) { runtime.download(model, mobileOnce) }
         } else {
             asking = Ask(model, mobileOnce)

@@ -56,7 +56,7 @@ fun AllowDownloadsRow(shape: Shape, flash: Boolean) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     SwitchRow(
         title = "Allow model downloads",
-        supporting = ModelsText.allowLine(consent.allowAll, consent.models.size),
+        supporting = ModelsText.allowLine(consent.allowAll, ModelCatalog.all.count { it.consentKey in consent.models }),
         checked = consent.allowAll,
         icon = Icons.Outlined.CloudDownload,
         shape = shape,
@@ -142,7 +142,7 @@ fun DownloadedModelsRows(flash: Boolean) {
                 RowContent(m.title, ModelsText.stateLine(row.ui, m, row.sizes.onDisk, locale, row.sizes.partial), icon = Icons.Outlined.DataObject)
                 ModelProgress(row.ui, m)
                 ModelActions(m, row.ui, downloads, row.sizes.partial, onDelete = if (row.sizes.total > 0) ({ deleting = m.id }) else null) {
-                    if (m.id in consent.models && !consent.allowAll) TextButton(onClick = { downloads.askFirstAgain(m) }) { Text(dotCase(ModelsText.ASK_AGAIN)) }
+                    if (m.consentKey in consent.models && !consent.allowAll) TextButton(onClick = { downloads.askFirstAgain(m) }) { Text(dotCase(ModelsText.ASK_AGAIN)) }
                 }
             }
         }

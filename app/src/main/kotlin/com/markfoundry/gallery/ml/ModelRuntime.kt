@@ -45,13 +45,13 @@ class ModelRuntime private constructor(private val app: Context) {
         // Turning downloads off (or withdrawing one model) stops what is running for it: no connection outlives its consent.
         scope.launch {
             consent.flow.collect { c ->
-                for (m in ModelCatalog.all) if (!c.allows(m.id) && ModelDownloadScheduler.isActive(app, m)) cancel(m)
+                for (m in ModelCatalog.all) if (!c.allows(m.consentKey) && ModelDownloadScheduler.isActive(app, m)) cancel(m)
             }
         }
     }
 
     /** The gateway for one download: production host list, HTTPS only, and the user's consent asked before every request. */
-    fun gateway(): ModelGateway = ModelGateway(HostPolicy.production(), JdkTransport(), ConsentCheck { id -> consent.flow.value.allows(id) })
+    fun gateway(): ModelGateway = ModelGateway(HostPolicy.production(), JdkTransport(), ConsentCheck { key -> consent.flow.value.allows(key) })
 
     /** What [model] looks like now: on disk, queued, downloading, retrying or failed. */
     fun ui(model: CatalogModel): Flow<ModelUi> = combine(ModelDownloadScheduler.work(app, model), disk) { work, _ ->
@@ -61,7 +61,7 @@ class ModelRuntime private constructor(private val app: Context) {
     /** Queues [model]'s download when the user allowed it; false (and nothing queued) when not. [mobileOnce]: this time on mobile data too. */
     fun download(model: CatalogModel, mobileOnce: Boolean = false, replaceRunning: Boolean = false): Boolean {
         val c = consent.flow.value
-        if (!c.allows(model.id)) return false
+        if (!c.allows(model.consentKey)) return false
         cancelling.remove(model.id)
         ModelDownloadScheduler.enqueue(app, model, ModelNetwork.needed(c.mobileData, mobileOnce), replaceRunning)
         return true
@@ -69,7 +69,7 @@ class ModelRuntime private constructor(private val app: Context) {
 
     /** The user said yes on the consent sheet: allow this model, then download it. */
     fun acceptAndDownload(model: CatalogModel, mobileOnce: Boolean = false) {
-        consent.update { it.accept(model.id) }
+        consent.update { it.accept(model.consentKey) }
         download(model, mobileOnce)
     }
 
@@ -96,7 +96,7 @@ class ModelRuntime private constructor(private val app: Context) {
     }
 
     /** Withdraws the permission for one model (it asks again next time) and stops its download. */
-    fun revoke(model: CatalogModel) = consent.update { it.revoke(model.id) }
+    fun revoke(model: CatalogModel) = consent.update { it.revoke(model.consentKey) }
 
     /** Deletes [model]'s files (and anything unfinished). Smart search's own state follows. */
     suspend fun delete(model: CatalogModel) = withContext(Dispatchers.IO) {

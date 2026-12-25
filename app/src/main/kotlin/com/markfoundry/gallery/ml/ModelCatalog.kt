@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ml
 import com.markfoundry.gallery.ml.smart.SmartModelFiles
 import com.markfoundry.gallery.net.HostPolicy
 import com.markfoundry.gallery.net.RemoteFile
+import java.security.MessageDigest
 
 /** One file of a model: its name on disk, exact size and SHA-256, and the https address it is fetched from. */
 typealias ModelFile = RemoteFile
@@ -36,7 +37,23 @@ data class CatalogModel(
     /** The hosts the files are fetched from, as the consent sheet names them (the CDN hosts they redirect to are not listed). */
     val hosts: List<String> get() = files.mapNotNull { HostPolicy.hostOf(it.url) }.distinct()
 
+    /**
+     * What consent is recorded under: the id plus a digest of every file's name, size, SHA-256 and address. A catalogue change
+     * (another address, another pin, a file added) is another key, so an old "yes" does not carry over to files the user was
+     * never told about; the sheet asks again. Fields are length-prefixed, so none can run into the next.
+     */
+    val consentKey: String
+        get() {
+            val digest = MessageDigest.getInstance("SHA-256")
+            for (f in files) for (field in listOf(f.name, f.bytes.toString(), f.sha256, f.url)) digest.update("${field.length}:$field;".toByteArray(Charsets.UTF_8))
+            return "$id@" + digest.digest().joinToString("") { "%02x".format(it) }.take(KEY_DIGEST_CHARS)
+        }
+
     fun file(name: String): ModelFile? = files.firstOrNull { it.name == name }
+
+    private companion object {
+        const val KEY_DIGEST_CHARS = 16
+    }
 }
 
 /**

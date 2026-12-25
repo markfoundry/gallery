@@ -43,13 +43,13 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
     override suspend fun doWork(): Result {
         val model = ModelCatalog.byId(inputData.getString(KEY_MODEL).orEmpty()) ?: return Result.failure()
         val runtime = ModelRuntime.get(applicationContext)
-        if (!runtime.consent.flow.value.allows(model.id)) return Result.failure(WorkFailure(FailureKind.NO_CONSENT).toData())
+        if (!runtime.consent.flow.value.allows(model.consentKey)) return Result.failure(WorkFailure(FailureKind.NO_CONSENT).toData())
         val foreground = goForeground(model, 0, model.totalBytes)
         var lastPublished = 0L
         val downloader = ModelDownloader(runtime.gateway())
         val result = withContext(Dispatchers.IO) {
             downloader.downloadAll(
-                model.id, model.files, runtime.store.dir(model),
+                model.consentKey, model.files, runtime.store.dir(model),
                 stop = {
                     when {
                         runtime.cancelRequested(model.id) -> ModelDownloader.Stop.CANCEL

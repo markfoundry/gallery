@@ -3,11 +3,13 @@ package com.markfoundry.gallery.ml
 import com.markfoundry.gallery.ml.smart.SmartModelFiles
 import com.markfoundry.gallery.ml.smart.SmartRuntime
 import com.markfoundry.gallery.net.HostPolicy
+import com.markfoundry.gallery.net.ModelDownloader
+import com.markfoundry.gallery.net.RemoteFile
 import java.io.File
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -130,7 +132,50 @@ class ModelCatalogTest {
         }
     }
 
-    /** With `MODEL_FILES_DIR` pointing at a folder holding the real files (the CLIP ones and tmp/models/dl), the pins are checked against them. */
+    @Test
+    fun theConsentKeyIsTheIdPlusADigestOfWhatWouldBeFetched() {
+        // Review 25 Dec, P3: consent was keyed by the id alone, so a catalogue change (another address, another hash) kept
+        // an old "yes". The key now changes with every address and pin, so a changed catalogue asks again.
+        for (m in all) assertTrue(m.consentKey, Regex("${m.id}@[0-9a-f]{16}").matches(m.consentKey))
+        assertEquals(all.size, all.map { it.consentKey }.toSet().size)
+        val m = ModelCatalog.OCR
+        assertEquals(m.consentKey, m.copy(title = "Other", purpose = "Other words, same files here", dir = "elsewhere").consentKey)
+        val first = m.files.first()
+        val changes = mapOf<String, (RemoteFile) -> RemoteFile>(
+            "address" to { it.copy(url = it.url.replace("huggingface.co", "hf.co")) },
+            "hash" to { it.copy(sha256 = "0".repeat(64)) },
+            "size" to { it.copy(bytes = it.bytes + 1) },
+            "name" to { it.copy(name = "other.onnx") },
+        )
+        for ((what, change) in changes) {
+            val changed = m.copy(files = listOf(change(first)) + m.files.drop(1))
+            assertNotEquals(what, m.consentKey, changed.consentKey)
+        }
+        assertNotEquals("a file added", m.consentKey, m.copy(files = m.files + first.copy(name = "more.onnx")).consentKey)
+        assertNotEquals("a file removed", m.consentKey, m.copy(files = m.files.drop(1)).consentKey)
+        // Names and fields cannot run into each other: moving a character between two fields is another key.
+        val a = m.copy(files = listOf(RemoteFile("ab", 1, "c", "https://x"), RemoteFile("d", 2, "e", "https://y")))
+        val b = m.copy(files = listOf(RemoteFile("a", 1, "bc", "https://x"), RemoteFile("d", 2, "e", "https://y")))
+        assertNotEquals(a.consentKey, b.consentKey)
+    }
+
+    @Test
+    fun theCheckedInPreprocessorFileMatchesItsPinInCi() {
+        // A real catalogue entry checked against a real (520 byte) file that is checked in, so the size + SHA-256 check is run
+        // against a real pin on every build, not only when the big files happen to be on the machine.
+        val pin = ModelCatalog.CLIP.files.single { it.name == "preprocessor_config.json" }
+        val file = File("src/test/resources/model-pins/preprocessor_config.json")
+        assertTrue("${file.path} is missing", file.isFile)
+        assertEquals(pin.bytes, file.length())
+        assertEquals(pin.sha256, ModelDownloader.sha256(file))
+        assertEquals(SmartModelFiles.PREPROCESSOR.sha256, pin.sha256)
+    }
+
+    /**
+     * MANUAL: with `MODEL_FILES_DIR` pointing at folders holding the real files (the CLIP ones and tmp/models/dl), every pin is
+     * checked against them. Not part of CI (the files are 155 MB and not in the repository): without the variable it is skipped
+     * and says so. The checked-in preprocessor file above is the part that runs everywhere.
+     */
     @Test
     fun thePinsMatchTheRealFilesWhenTheyAreAround() {
         val dir = System.getenv("MODEL_FILES_DIR")
@@ -143,7 +188,6 @@ class ModelCatalogTest {
             assertEquals("${f.name} sha256", f.sha256, sha(file))
             checked++
         }
-        assertNotNull(checked)
         assertTrue("no file of the catalogue was found in $dir", checked > 0)
     }
 
