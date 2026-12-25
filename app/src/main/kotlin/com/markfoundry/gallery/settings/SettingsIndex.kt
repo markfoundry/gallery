@@ -73,6 +73,7 @@ object SettingsIndex {
         ),
         Page.LIVE_TEXT to listOf(
             g(null, c.liveTextAbout),
+            g(null, c.liveTextModel),
             g(null, r.liveTextEnabled),
             g("Search", r.liveTextIndex, r.liveTextCharging),
             g(null, c.liveTextIndexCard),

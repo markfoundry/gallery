@@ -65,6 +65,28 @@ class LiveTextTextTest {
     }
 
     @Test
+    fun withoutTheModelFilesThereIsNothingToScanWithAndTheLineSaysWhere() {
+        assertEquals(TextAction.NONE, LiveTextText.action(true, half, idle, false, modelReady = false))
+        assertEquals(TextAction.NONE, LiveTextText.action(true, half, running, false, modelReady = false))
+        assertEquals(TextAction.SCAN_NOW, LiveTextText.action(true, half, idle, false, modelReady = true))
+        val waitingForModel = LiveTextText.indexLine(true, true, 0, counts, half, idle, false, true, Locale.US, modelReady = false)
+        assertEquals("Waiting for the model files. Download them under Model files above", waitingForModel)
+        // The kept index is still mentioned, and Live Text or Search off still win.
+        assertTrue(LiveTextText.indexLine(true, true, 700_000, counts, half, idle, false, true, Locale.US, modelReady = false).endsWith("The text index is kept (700 KB)"))
+        assertEquals("Live Text is off.", LiveTextText.indexLine(false, true, 0, counts, half, idle, false, true, Locale.US, modelReady = false))
+        assertEquals("Search is off.", LiveTextText.indexLine(true, false, 0, counts, half, idle, false, true, Locale.US, modelReady = false))
+    }
+
+    @Test
+    fun theWordsSayTheModelFilesAreDownloadedNotBundled() {
+        assertTrue(LiveTextText.PRIVACY.contains("downloaded once, after you say yes"))
+        assertTrue(LiveTextText.PRIVACY.contains("about 15 MB"))
+        assertFalse(LiveTextText.PRIVACY.contains("inside the app"))
+        assertFalse(LiveTextText.about(100).contains("inside the app"))
+        assertEquals("Get Live Text", LiveTextText.OFFER_CHIP)
+    }
+
+    @Test
     fun theSpokenProgressChangesEveryTenPercentOnly() {
         assertEquals("Indexed 50 percent", LiveTextText.spokenProgress(half))
         assertEquals("Indexed 50 percent", LiveTextText.spokenProgress(half.copy(done = 679)))

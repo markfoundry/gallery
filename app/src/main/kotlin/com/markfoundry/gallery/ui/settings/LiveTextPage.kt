@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material3.Button
@@ -40,6 +41,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelUi
 import com.markfoundry.gallery.ml.ocr.LiveTextRuntime
 import com.markfoundry.gallery.ml.ocr.LiveTextScheduler
 import com.markfoundry.gallery.ml.ocr.TextIndexState
@@ -52,6 +55,12 @@ import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.models.ModelActions
+import com.markfoundry.gallery.ui.models.ModelProgress
+import com.markfoundry.gallery.ui.models.ModelsText
+import com.markfoundry.gallery.ui.models.rememberModelDownloads
+import com.markfoundry.gallery.ui.models.rememberModelSizes
+import com.markfoundry.gallery.ui.models.rememberModelUi
 import com.markfoundry.gallery.ui.people.rememberScanNow
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -82,14 +91,16 @@ fun rememberLiveTextUi(library: SmartLibrary?): LiveTextUi {
 
 /**
  * Keeps WorkManager in step with the settings and the library: Live Text or its index off stops everything; on, it schedules
- * the daily pass, and a catch-up pass when photos are not read yet. [ui] comes from [rememberLiveTextUi] with the library
- * only while the index is on (off, nothing is planned at all).
+ * the daily pass, and a catch-up pass when photos are not read yet, once the model files are on the phone. [ui] comes from
+ * [rememberLiveTextUi] with the library only while the index is on (off, nothing is planned at all).
  */
 @Composable
 fun LiveTextSync(settings: AppSettings, ui: LiveTextUi) {
     val context = LocalContext.current
     val behind = ui.progress.total > 0 && !ui.progress.complete
-    LaunchedEffect(settings.liveTextEnabled, settings.liveTextIndex, settings.liveTextCharging, behind) {
+    // The model files are downloaded on request: passes are scheduled once they are here, and dropped when they go.
+    val modelReady = rememberModelUi(ModelCatalog.OCR).value is ModelUi.Ready
+    LaunchedEffect(settings.liveTextEnabled, settings.liveTextIndex, settings.liveTextCharging, behind, modelReady) {
         withContext(Dispatchers.IO) {
             LiveTextScheduler.sync(context, settings, newPhotos = behind)
             // A "Scan now" waiting for the charger follows a changed charging choice.
@@ -115,6 +126,24 @@ fun LiveTextAboutCard(ctx: PageContext, shape: Shape, flash: Boolean) {
     }
 }
 
+/**
+ * "Model files": the two PP-OCRv4 files Live Text reads with (about 15 MB). Downloaded once, after the sheet that names them,
+ * then used offline. Its state, progress, Download / Cancel / Try again; Delete is under Settings > Privacy > Downloaded models.
+ */
+@Composable
+fun LiveTextModelRow(ctx: PageContext, shape: Shape, flash: Boolean) {
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val downloads = rememberModelDownloads()
+    val model = ModelCatalog.OCR
+    val ui by rememberModelUi(model)
+    val sizes by rememberModelSizes(model, ui)
+    RowSurface(shape, highlight = flash) {
+        RowContent("Model files", ModelsText.stateLine(ui, model, sizes.onDisk, locale, sizes.partial), icon = Icons.Outlined.DataObject)
+        ModelProgress(ui, model)
+        ModelActions(model, ui, downloads, sizes.partial)
+    }
+}
+
 /** "Text index": progress with time left, Scan now / Pause / Resume, and Delete the text index. */
 @Composable
 fun LiveTextIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
@@ -128,14 +157,15 @@ fun LiveTextIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val scanNow = rememberScanNow { scope.launch(Dispatchers.IO) { LiveTextScheduler.scanNow(context, s.liveTextCharging) } }
     val index = s.liveTextEnabled && s.liveTextIndex
-    val action = LiveTextText.action(index, ui.progress, ui.work, ui.paused)
+    val modelReady = rememberModelUi(ModelCatalog.OCR).value is ModelUi.Ready
+    val action = LiveTextText.action(index, ui.progress, ui.work, ui.paused, modelReady)
     RowSurface(shape, highlight = flash) {
         RowContent(
             "Text index",
-            LiveTextText.indexLine(s.liveTextEnabled, s.liveTextIndex, ui.index.bytes, runtimeCounts(ui), ui.progress, ui.work, ui.paused, s.liveTextCharging, locale),
+            LiveTextText.indexLine(s.liveTextEnabled, s.liveTextIndex, ui.index.bytes, runtimeCounts(ui), ui.progress, ui.work, ui.paused, s.liveTextCharging, locale, modelReady),
             icon = Icons.Outlined.Storage,
         )
-        val showBar = index && ui.progress.total > 0 && !ui.progress.complete
+        val showBar = index && modelReady && ui.progress.total > 0 && !ui.progress.complete
         AnimatedVisibility(
             showBar,
             enter = expandVertically(motion.spatial()) + fadeIn(motion.effects()),

@@ -47,6 +47,8 @@ class LiveTextSettingsTest {
         assertTrue("liveTextIndex" in keys("search text"))
         assertTrue("liveTextIndexCard" in keys("scan now"))
         assertTrue("liveTextAbout" in keys("handwriting"))
+        assertTrue("liveTextModel" in keys("model files"))
+        assertEquals(Page.LIVE_TEXT, SettingsIndex.pageOf("liveTextModel"))
         assertEquals(Page.LIVE_TEXT, Page.of("livetext"))
         assertTrue(Page.LIVE_TEXT in SettingsIndex.layout)
         assertEquals("On, copy text and search it", SettingsIndex.summary(Page.LIVE_TEXT, defaults, phone))

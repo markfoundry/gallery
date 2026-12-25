@@ -798,12 +798,16 @@ object SettingsRegistry {
             "liveTextIndexCard", "Text index", "Progress, Scan now, Pause and Delete the text index", Page.LIVE_TEXT,
             listOf("index", "scan", "scan now", "progress", "pause", "delete", "rebuild", "live text", "text"),
         )
+        val liveTextModel = CardEntry(
+            "liveTextModel", "Model files", "Download the 15 MB of model files Live Text reads with", Page.LIVE_TEXT,
+            listOf("model", "files", "download", "ocr", "onnx", "live text", "15 mb", "install"),
+        )
         val all = listOf(
             lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, internetUse, allowDownloads, downloadOnMobile, downloadedModels, permissions, onDevice,
             clearRecentSearches, backup, resetAll, about, licences, licenceTexts, rebuildIndex,
             smartAbout, smartModels, smartIndex,
             privateFolders,
-            liveTextAbout, liveTextIndexCard,
+            liveTextAbout, liveTextIndexCard, liveTextModel,
         )
     }
 
