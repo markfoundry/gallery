@@ -274,6 +274,8 @@ private fun ViewerContent(
     var folderPick by remember { mutableStateOf<Pair<FolderAction, MediaItem>?>(null) }
     // dates4: the item whose date is being changed (by id, so the dialog outlives a rotation and follows the library).
     var dateEditId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // The item whose location is being removed (owner request 12-25).
+    var locationEditId by rememberSaveable { mutableStateOf<Long?>(null) }
     val autoHide = settings.tapToHideUi && !touchExploration
     val toggleChrome = { if (autoHide) chrome = !chrome }
 
@@ -662,6 +664,7 @@ private fun ViewerContent(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 // dates4: not for an item in the trash.
                 onEditDate = if (current.expiresSec > 0) null else ({ dateEditId = current.id }),
+                onRemoveLocation = if (current.expiresSec > 0) null else ({ locationEditId = current.id }),
             )
         }
 
@@ -759,6 +762,8 @@ private fun ViewerContent(
     dateEditId?.let { id -> liveById[id] }?.let { item ->
         DateEditDialog(
             listOf(item),
+            preferred = settings.saveEditMode,
+            writes = actions.originals,
             onDismiss = { dateEditId = null },
             onDone = { result ->
                 dateEditId = null
@@ -772,6 +777,17 @@ private fun ViewerContent(
                     )
                     if (r == SnackbarResult.ActionPerformed) undo?.invoke()
                 }
+            },
+        )
+    }
+
+    locationEditId?.let { id -> liveById[id] }?.let { item ->
+        RemoveLocationDialog(
+            preferred = settings.saveEditMode,
+            onDismiss = { locationEditId = null },
+            onPick = { mode ->
+                locationEditId = null
+                scope.launch { removeLocationAndSay(item, mode, actions.originals, snackbars) }
             },
         )
     }
