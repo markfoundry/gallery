@@ -148,8 +148,11 @@ class TagsSqlTest {
 
     @Test
     fun theSchemaIsWhatTheMigrationStepsBuild() {
-        val created = TagsSql.statementsFor(0, TagsSql.VERSION).mapNotNull { Regex("""^CREATE TABLE (\w+) """).find(it)?.groupValues?.get(1) }
-        assertEquals(TagsSql.TABLES, created)
+        // Every step run from nothing leaves exactly the tables of TABLES (the helper tables of the version 2 step are gone again).
+        val (code, out) = run(schema + ".mode json\nSELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name;\n.print @@\n")
+        assertEquals(0, code)
+        val names = (0 until out[0].length()).map { out[0].getJSONObject(it).getString("name") }
+        assertEquals(TagsSql.TABLES.sorted(), names)
         assertTrue(TagsSql.statementsFor(TagsSql.VERSION, TagsSql.VERSION).isEmpty())
     }
 
@@ -197,6 +200,8 @@ class TagsSqlTest {
             assertTrue(backup, backup in all)
             for (extra in TagsSql.SIDECARS) assertTrue(backup + extra, backup + extra in all)
         }
+        // The marker that tells the user a damaged file was kept is counted too.
+        assertTrue(TagFiles.KEPT_MARKER in all)
         assertEquals(all.size, all.toSet().size)
     }
 
@@ -285,6 +290,16 @@ class TagsSqlTest {
         val read = load(render(TagOp.SetVolumes(setOf("external_primary", "1234-5678"))))
         assertEquals(setOf("external_primary", "1234-5678"), read.volumes)
         assertEquals(emptySet<String>(), load(render(TagOp.SetVolumes(setOf("a"))) + "\n" + render(TagOp.SetVolumes(emptySet()))).volumes)
+    }
+
+    @Test
+    fun theKeptCopyNoticeRoundTripsAndGoesWhenDismissed() {
+        assertTrue(load(render(TagOp.SetKeptCopy(true))).keptCopy)
+        assertFalse(load(render(TagOp.SetKeptCopy(true)) + "\n" + render(TagOp.SetKeptCopy(false))).keptCopy)
+        assertFalse(load("").keptCopy)
+        // A full rewrite keeps it as it is.
+        val on = TagLibrary.EMPTY.setKeptCopy(true)!!.library
+        assertTrue(load(Sqlite3Cli.render(emptyList()) + TagsSql.rewrite(on).joinToString("\n") { Sqlite3Cli.bind(it) }).keptCopy)
     }
 
     @Test

@@ -164,6 +164,10 @@ object PrivacyReport {
         // Tags (12-25): your own work, kept in the app only and never written into the photos.
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "tag-labels.bin", "Numbers for about 60 everyday words (beach, food, receipt...), made on this phone from the Smart search model, to suggest tags"),
         Stored(StoreGroup.CHOICES, Folder.DATABASES, "tags.db", "Tags, star ratings and colour labels you set on photos (the photo files are not changed)"),
+        // Stats and Private blur (statsblur): additive, at the end.
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-index.db", "Camera make, model and lens read from each photo, for Stats"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-cache.json", "The last Stats numbers: counts by year and day, folders, formats and cameras"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "private_folders.json", "Folders whose thumbnails are blurred"),
     )
 
     /**

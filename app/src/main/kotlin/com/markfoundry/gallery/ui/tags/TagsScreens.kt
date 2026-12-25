@@ -186,14 +186,17 @@ private fun TagList(
         if (unreadable) {
             TagsUnreadable(store, Modifier.padding(padding).padding(horizontal = Spacing.screenMargin))
         } else if (library.tags.isEmpty()) {
-            EmptyState(
-                Icons.Outlined.Sell,
-                TagText.EMPTY_TITLE,
-                Modifier.padding(padding).appear(),
-                body = TagText.EMPTY_BODY,
-                actionLabel = "New tag",
-                onAction = { creating = true },
-            )
+            Column(Modifier.padding(padding)) {
+                TagsKeptCopyNotice(store, Modifier.padding(horizontal = Spacing.screenMargin))
+                EmptyState(
+                    Icons.Outlined.Sell,
+                    TagText.EMPTY_TITLE,
+                    Modifier.weight(1f).appear(),
+                    body = TagText.EMPTY_BODY,
+                    actionLabel = "New tag",
+                    onAction = { creating = true },
+                )
+            }
         } else {
             LazyColumn(
                 state = list,
@@ -206,6 +209,7 @@ private fun TagList(
                 ),
                 verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
             ) {
+                if (library.keptCopy) item(key = "kept-copy") { TagsKeptCopyNotice(store) }
                 itemsIndexed(summaries, key = { _, s -> s.tag.id }) { i, s ->
                     ThumbRow(
                         headline = s.tag.name,

@@ -14,6 +14,7 @@ import com.markfoundry.gallery.MainActivity
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.settings.SettingsStore
+import com.markfoundry.gallery.ui.privacy.SecureAppWindow
 import com.markfoundry.gallery.ui.theme.GalleryTheme
 
 /**
@@ -33,6 +34,7 @@ class OpenWithActivity : ComponentActivity() {
         val store = SettingsStore(applicationContext)
         setContent {
             val settings by store.flow.collectAsStateWithLifecycle()
+            SecureAppWindow(settings.hideRecentsPreview) // statsblur: "Hide app preview in recent apps" covers every screen of the app
             GalleryTheme(settings) { OpenWithScreen(incoming, onClose = ::finish) }
         }
     }

@@ -9,6 +9,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.data.AppLibraryIndex
 import com.markfoundry.gallery.settings.SettingsStore
 import com.markfoundry.gallery.ui.AppRoot
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.SecureAppWindow
 import com.markfoundry.gallery.ui.theme.GalleryTheme
 
 class MainActivity : ComponentActivity() {
@@ -20,7 +22,16 @@ class MainActivity : ComponentActivity() {
         val store = SettingsStore(applicationContext)
         setContent {
             val settings by store.flow.collectAsStateWithLifecycle()
+            // statsblur: Settings > Privacy, "Hide app preview in recent apps", and while blurred folders are shown. The
+            // Vault's reference-counted flag, so a vault screen closing never clears it.
+            SecureAppWindow(settings.hideRecentsPreview)
             GalleryTheme(settings) { AppRoot(settings, onSettings = store::update) }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // statsblur: blurred folders that were shown for this session are blurred again once the app leaves the screen.
+        PrivateBlur.global.onBackground()
     }
 }

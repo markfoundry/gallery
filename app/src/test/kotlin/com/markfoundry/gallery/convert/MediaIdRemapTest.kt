@@ -4,7 +4,9 @@ import com.markfoundry.gallery.data.DateKey
 import com.markfoundry.gallery.data.DateOverride
 import com.markfoundry.gallery.data.DateOverrides
 import com.markfoundry.gallery.domain.AlbumMember
+import com.markfoundry.gallery.domain.FilePrint
 import com.markfoundry.gallery.domain.MemoryPrefs
+import com.markfoundry.gallery.domain.TagIdChange
 import com.markfoundry.gallery.domain.VirtualAlbum
 import com.markfoundry.gallery.domain.VirtualAlbums
 import org.junit.Assert.assertEquals
@@ -16,6 +18,14 @@ class MediaIdRemapTest {
     private val jpg = FileId("IMG_1.jpg", "DCIM/Camera/", 4_000_000)
     private val heic = FileId("IMG_1.heic", "DCIM/Camera/", 1_800_000)
     private val change = IdChange(oldId = 1, newId = 101, old = jpg, new = heic)
+
+    @Test
+    fun theTagsStoreIsAskedForTheOldAndTheNewFileByNameFolderAndSize() {
+        assertEquals(
+            listOf(TagIdChange(1, 101, FilePrint("IMG_1.jpg", "DCIM/Camera/", 4_000_000), FilePrint("IMG_1.heic", "DCIM/Camera/", 1_800_000))),
+            tagChangesOf(listOf(change)),
+        )
+    }
 
     @Test
     fun aChangeReversesForUndo() {
@@ -94,20 +104,25 @@ class MediaIdRemapTest {
         val registry = MediaIdRemap.Registry()
         registry.register(object : MediaIdStore {
             override val name = "ok"
-            override fun remap(changes: List<IdChange>) { seen += "ok:${changes.size}" }
+            override fun remap(changes: List<IdChange>): Boolean { seen += "ok:${changes.size}"; return true }
         })
         registry.register(object : MediaIdStore {
             override val name = "broken"
-            override fun remap(changes: List<IdChange>) = error("boom")
+            override fun remap(changes: List<IdChange>): Boolean = error("boom")
+        })
+        registry.register(object : MediaIdStore {
+            override val name = "refuses"
+            override fun remap(changes: List<IdChange>): Boolean = false
         })
         registry.register(object : MediaIdStore {
             override val name = "ok" // registering the same name again replaces it
-            override fun remap(changes: List<IdChange>) { seen += "ok2:${changes.size}" }
+            override fun remap(changes: List<IdChange>): Boolean { seen += "ok2:${changes.size}"; return true }
         })
         val failed = registry.apply(listOf(change))
-        assertEquals(listOf("broken"), failed)
+        // A store that threw and one that said it could not save are both reported: the converter keeps the JPG for either.
+        assertEquals(listOf("broken", "refuses"), failed)
         assertEquals(listOf("ok2:1"), seen)
-        assertEquals(listOf("ok", "broken"), registry.names())
+        assertEquals(listOf("ok", "broken", "refuses"), registry.names())
         assertTrue(registry.apply(emptyList()).isEmpty())
     }
 }

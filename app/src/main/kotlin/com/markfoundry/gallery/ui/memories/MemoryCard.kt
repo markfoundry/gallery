@@ -120,7 +120,7 @@ internal fun Modifier.memoryBounds(shared: SharedMemory?): Modifier {
 }
 
 /** A thumbnail request about [widthPx] wide (see [thumbSize]). */
-internal fun thumbFor(item: MediaItem, widthPx: Int): MediaThumb = MediaThumb(item.uri, thumbSize(widthPx))
+internal fun thumbFor(item: MediaItem, widthPx: Int): MediaThumb = MediaThumb.of(item, thumbSize(widthPx))
 
 /** Rounded up to a 256 px step (256 to 1280), so the strip and the Memories screen share cached thumbnails. */
 internal fun thumbSize(widthPx: Int): Int = ((widthPx + 255) / 256 * 256).coerceIn(256, 1280)

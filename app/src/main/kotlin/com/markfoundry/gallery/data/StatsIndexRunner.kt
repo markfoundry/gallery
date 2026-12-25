@@ -1,0 +1,166 @@
+package com.markfoundry.gallery.data
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.markfoundry.gallery.domain.CameraDetail
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+
+/**
+ * Runs the camera details pass ([CameraDetailsPass]) for the process: one pass at a time, on one low-priority thread
+ * (reading EXIF never competes with the grid's thumbnail loads), slowed a little between batches. The Stats screen
+ * runs it while it is open; [CameraDetailsWorker] runs it while the phone charges.
+ */
+object CameraDetails {
+    private const val PAUSE_MS = 40L
+
+    private val gate = Mutex()
+    private val thread = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "stats-details").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }.asCoroutineDispatcher()
+
+    @Volatile
+    private var store: CameraDetailStore? = null
+
+    private val _progress = MutableStateFlow(CameraDetailsPass.Progress(0, 0))
+
+    /** Where the running (or last) pass is. */
+    val progress: StateFlow<CameraDetailsPass.Progress> = _progress.asStateFlow()
+
+    private val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+
+    fun store(context: Context): CameraDetailStore = store ?: synchronized(this) {
+        store ?: SqliteCameraStore(context).also { store = it }
+    }
+
+    /**
+     * One pass over [items] (the confirmed library). Returns null when a pass is running already: the caller watches
+     * [progress] instead. Cancelling the caller stops the pass at the next batch; what was read is kept. Every saved
+     * batch goes to the [watch]ers.
+     */
+    suspend fun run(context: Context, items: List<MediaItem>): CameraDetailsPass.Outcome? {
+        if (!gate.tryLock()) return null
+        _running.value = true
+        try {
+            val pass = CameraDetailsPass(store(context), ExifCameraReader(context.applicationContext))
+            return withContext(thread) {
+                val job = currentCoroutineContext()[Job]
+                pass.run(
+                    items,
+                    onProgress = { _progress.value = it },
+                    active = { job?.isActive != false },
+                    pause = { delay(PAUSE_MS) },
+                    onRows = { rows -> for (w in watchers) w(rows) },
+                )
+            }
+        } finally {
+            _running.value = false
+            gate.unlock()
+        }
+    }
+
+    private val watchers = CopyOnWriteArrayList<(Map<Long, CameraDetail>) -> Unit>()
+
+    /** [listener] gets every batch any pass saves from now on, the worker's too. Call the result to stop. */
+    fun watch(listener: (Map<Long, CameraDetail>) -> Unit): () -> Unit {
+        watchers += listener
+        return { watchers -= listener }
+    }
+}
+
+/**
+ * The camera details the Stats screen counts with: read from the store the first time they are asked for, then grown by
+ * every batch a pass saves ([add], fed by [CameraDetails.watch]), so a count while the pass runs never reads the table
+ * again. A row from a batch is newer than any the store held when it was read, so a late first read never overwrites one.
+ */
+class LiveCameraDetails(private val load: () -> Map<Long, CameraDetail>) {
+    private val rows = ConcurrentHashMap<Long, CameraDetail>()
+    private var loaded = false
+
+    /** Everything known now. The first call reads the store: call it off the main thread. */
+    @Synchronized
+    fun rows(): Map<Long, CameraDetail> {
+        if (!loaded) {
+            for ((id, d) in load()) rows.putIfAbsent(id, d)
+            loaded = true
+        }
+        return rows
+    }
+
+    fun add(batch: Map<Long, CameraDetail>) {
+        rows.putAll(batch)
+    }
+
+    /** The [CameraFingerprint] of [rows]: the part of a Stats key that says which camera details were counted. */
+    fun key(): Long = CameraFingerprint.of(rows())
+}
+
+/** The pass in the background, while the phone charges ([CameraDetailsScheduler]). It goes on where the last one stopped. */
+class CameraDetailsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        // Read from MediaStore directly: the app may not be open, so there is no view model to ask.
+        val items = (MediaSource.read(applicationContext) as? MediaRead.Items)?.items ?: return Result.retry()
+        // null: the Stats screen runs the pass right now. Not done: come back (the work is still wanted).
+        return if (CameraDetails.run(applicationContext, items).finished()) Result.success() else Result.retry()
+    }
+}
+
+/** The pass read everything it could. A stopped pass, or none because another one holds the lock ([CameraDetails.run] null), is not. */
+internal fun CameraDetailsPass.Outcome?.finished(): Boolean = this == CameraDetailsPass.Outcome.DONE
+
+/**
+ * The camera details pass while the Stats screen is open. When something is left to read, the charging worker is queued
+ * FIRST: the screen may be left at any moment, which cancels this and would otherwise leave the rest to nobody (the
+ * queue keeps one request, so asking again is harmless). Nothing a store throws (a full disk) leaves here, only a
+ * cancel: Stats keeps what it has.
+ */
+internal suspend fun readCameraDetailsWhileOpen(
+    progress: suspend () -> CameraDetailsPass.Progress,
+    queueWorker: () -> Unit,
+    run: suspend () -> CameraDetailsPass.Outcome?,
+    onError: (Exception) -> Unit,
+) {
+    try {
+        val left = progress()
+        if (left.done >= left.total) return
+        queueWorker()
+        run()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        onError(e)
+    }
+}
+
+object CameraDetailsScheduler {
+    const val WORK = "camera-details"
+
+    /** Queues one pass for when the phone is charging and its battery is not low; one already queued or running stays. */
+    fun ensure(context: Context) {
+        val request = OneTimeWorkRequestBuilder<CameraDetailsWorker>()
+            .setConstraints(Constraints.Builder().setRequiresCharging(true).setRequiresBatteryNotLow(true).build())
+            .addTag(WORK)
+            .build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(WORK, ExistingWorkPolicy.KEEP, request)
+    }
+}

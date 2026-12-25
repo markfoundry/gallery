@@ -113,7 +113,7 @@ private fun ThumbStrip(items: List<MediaItem>?, total: Int, onOpen: (Int) -> Uni
                         .semantics { contentDescription = if (item.isVideo) "Video ${index + 1} of $total" else "Photo ${index + 1} of $total" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    AsyncImage(model = MediaThumb(item.uri, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                    AsyncImage(model = MediaThumb.of(item, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
                 }
             }
         }

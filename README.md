@@ -50,6 +50,7 @@ Everything that is not the timeline lives in the Library tab.
 - **Trash:** deleted items wait here for 30 days, then Android removes them. Restore them or delete them for good.
 - **Tools:** People, Vault and Cleanup.
 - **Tags:** put tags, stars and a colour label on photos, then open them from Library > Tags or type `#beach` in Search. They stay in Photos only: the files are not changed.
+- **Stats and blur:** Library > Stats shows your library in numbers (years, a calendar of dots, busiest day, streaks, folders, formats, cameras). Blur the thumbnails of any folder so a glance sees nothing; it hides, it does not lock, the Vault does that.
 
 You can also move or copy photos to another folder.
 

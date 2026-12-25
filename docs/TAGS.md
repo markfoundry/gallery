@@ -48,13 +48,45 @@ rebuilt, so they got a durable file of their own, `databases/tags.db` (`data/Tag
   never given to another one. That is what makes Undo safe: it can never land on something made later.
 - **Writes never delete another row.** A photo is written as an upsert of its own print row, its own links and its
   own rating (`PutFile`). Nothing in the database is replaced as a whole except by the explicit "rewrite" below.
-- **Migration:** `TagsSql.VERSION = 1` (the schema was redefined before it shipped). `STEPS[v - 1]` takes a file from
-  v - 1 to v and may only add. `TagsSql.openVerdict` decides: create, upgrade, open as is, or refuse a file from a
-  newer app. `onDowngrade` throws, so a newer file is not opened, the helper never lowers its version (a later upgrade
-  would run `CREATE TABLE` again and fail) and the store says "could not read" and writes nothing.
+- **Migration:** `TagsSql.VERSION = 2`. **Two layouts were stamped version 1**, so the way is chosen from the columns
+  a file really has (`PRAGMA table_info(media_tags)`, `TagsSql.upgradeStatements`), never from its version number:
+  - the first builds (`84d960e` to `efd1d1a`): a photo is its MediaStore id, `media_id`, and there is no `meta`. Step 2
+    copies every row to the new tables (the old `media_id` becomes both `file_id` and `media_id`) and seeds the counters;
+  - the builds from `bb96b37` to `d16dfb2`: already `file_id` and `meta`. They only get the counters raised past every id
+    in use (never lowered) and `meta` created if it is missing; nothing is rebuilt.
+
+  The rebuild runs with foreign keys ON, so the children are copied out and dropped before `media_prints` (dropping a
+  parent would cascade-delete every link and rating); links to a missing photo or tag are left behind instead of
+  aborting. Tag names that are the same under Unicode NFC (or differ only in non-ASCII case, which SQLite's NOCASE does
+  not fold) are then merged by `TagsSql.collapseNames` (the lowest id stays, takes the others' photos and a colour if it
+  had none). The whole upgrade is `TagsUpgrade.run`, called by the helper's `onUpgrade` through a small `UpgradeDb`
+  interface: **anything that fails, except one refused rename (a name that is taken; the tag keeps its spelling), throws,
+  so the helper's transaction rolls back, the file stays exactly as it was and the next start tries again.** Nothing is
+  swallowed (a full disk in the middle must never leave a half-upgraded file stamped version 2).
+
+  `TagsUpgradeTest` runs `TagsUpgrade` on real files built from the DDL of each layout, with the desktop `sqlite3` tool
+  behind an `UpgradeDb` that behaves like the helper's transaction (one transaction, foreign keys on, a constraint
+  failure undone alone, a commit or a rollback at the end), and injects failures (a full disk at the duplicate's delete,
+  at the link copy, a refused rename). What that fake cannot cover: Android's `SQLiteOpenHelper` itself (it opens the
+  transaction, calls `onUpgrade`, stamps the version), the translation of `SQLiteConstraintException` in the adapter
+  (`AndroidUpgradeDb`), a phone's SQLite version, real I/O errors. A fresh file runs both steps.
+  `TagsSql.openVerdict` decides: create, upgrade, open as is, or refuse a file from a newer app. `onDowngrade` throws, so
+  a newer file is not opened, the helper never lowers its version (a later upgrade would run `CREATE TABLE` again and
+  fail) and the store says "could not read" and writes nothing.
 - **Damaged file:** moved aside under the first free name `tags.db.bak`, `.bak2`, `.bak3` (with its `-journal`, `-wal`,
-  `-shm`), never deleted and never overwritten; if all three names are taken, or the rename fails, the file is left in
-  place and nothing is written. Then the app starts with no tags.
+  `-shm`; `data/TagFiles.kt`, run on real files in `TagFilesTest`), never deleted and never overwritten; if all three
+  names are taken, or the rename fails, the file is left in place, the tags are unreadable and nothing is written. Only an
+  open database is closed first (the handler can be called for one that never opened). When a file is moved, the helper
+  leaves an empty marker file `tags.db.kept` next to it, and the store tells the user ONCE: "Tags could not be read" with
+  OK (Tags list and Info sheet), saved in the new file (`meta.kept_copy`) until OK removes it for good. It is told
+  - at the start, when the retry opens a new empty file;
+  - **while the app runs**, when a write finds the file damaged: the file is moved aside, the whole library (it is still
+    in memory) is written to the new file, then the notice is set;
+  - at the **next start** when the app died after the move and before telling (the marker is still there).
+
+  `TagStoreTest` runs all three on real garbage files, and the damage is what the `sqlite3` tool itself reports ("file is
+  not a database"), not a check of ours. Not run on the JVM: Android's `SQLiteDatabaseCorruptException` and the helper's own
+  call of the error handler. `.kept` is counted in the Privacy page's size of `tags.db` and listed in `PRIVACY.md`.
 - **A database that cannot be read is never written to.** `load()` is tried 3 times (300 ms apart). If it still
   fails, `TagStore.unreadable` is true, every change is refused, nothing at all reaches the file (`TagStoreTest`
   compares the file byte for byte before and after), and the Info row, the Tag sheet and the Tags list show "Tags
@@ -63,6 +95,10 @@ rebuilt, so they got a durable file of their own, `databases/tags.db` (`data/Tag
   the SQL on one single-thread writer, so order is kept. A failed write triggers a full rewrite from memory. Screens
   call `suspend TagStore.edit(change)`, which runs in `NonCancellable` on a background dispatcher, so a closing screen
   cannot cancel half an edit and the main thread never copies the library. `remap` waits for its write.
+- **A write that could not be saved is not forgotten.** When a write and the full rewrite that follows it both fail (a
+  full disk), the store is "not on disk": from then on EVERY write is a full rewrite of the library as it is, until one
+  succeeds. A later small write that happens to work therefore can never hide the change that was lost. `remap` answers
+  `Moved` only when the write was clean.
 
 ## 3. Which file a tag belongs to
 
@@ -71,18 +107,39 @@ MediaStore is rebuilt (after which one photo can carry the id another tagged pho
 own `fileId` and a key (last id, folder, name, size). A lookup finds the entry whose folder, name and size are the
 photo's first (the one that also has its id when several do), and only then the entry last seen under that id by the
 `data/SameFile` rule. An edit on a photo therefore never lands on another photo's entry, and two photos that swapped
-ids each keep their own tags.
+ids each keep their own tags. Clean-up and a bulk edit match in the same three passes over ALL entries (print and id
+first, then print alone, then the id rule), each photo for at most one entry, so no entry takes a photo before another
+entry has claimed its own.
+
+**Known limit, not fixable here: two files with the same folder, name and size on two volumes (an SD card copy and an
+internal copy) have one print**, because `RELATIVE_PATH` has no volume and `MediaItem` carries none. With both entries in
+place and the ids intact the passes keep them apart (a card pulled does not make the internal copy take the card's
+entry). But when one of the two has no entry yet, tagging it takes the other's entry (an edit cannot tell a twin from a
+photo that MediaStore renumbered), and after a MediaStore rebuild the two cannot be told apart at all. Telling them apart
+needs the volume on `MediaItem` and in `media_prints`, which is a change to the library index and the media source (other
+builders' files) and a schema step; it is left as it is.
 
 `TagStore.reconcile` runs when the library loads (`rememberTagReconcile`): it refreshes keys, marks photos that are
 gone as missing and drops them only after 30 days. A read with no library at all (Trash only) is treated as a failed
 read and changes nothing. Nothing is dropped, however long it was missing, when any of these holds:
 
 - a storage volume that held tagged photos is not mounted (an SD card taken out; the volumes are kept in `meta`);
-- more than 50 photos would be dropped (`PRUNE_FLOOR`) **or** more than half of all entries would be (either holds
-  the whole pass);
+- the mounted volumes are not known (the read of `getExternalVolumeNames` failed: a card may be out, so that is a hold,
+  never a prune);
+- more than half of all entries would be dropped, however few that is (the whole pass is held: a `.nomedia` added to a big
+  folder, or many photos moved into the Vault, must not drain away 50 a pass);
 - the read was empty or had no library.
 
-Photos in Trash keep their tags. Photos this app deleted for good are dropped at once.
+When none of those holds, at most 50 entries (`PRUNE_PER_PASS`) are dropped in one pass, the ones missing longest
+first, so a backlog of more than 50 drains over a few passes. The volumes seen mounted are also noted by reads made
+while nothing is tagged yet, so photos tagged on a card after such a read are still protected if the card is pulled
+before the next one. A photo this app deleted for good is dropped at once only when its entry's name, folder and size
+are those of the deleted file (the prints come from the read before the deletion); a MediaStore id alone is no proof.
+**That is best effort:** it needs the app's list of just-deleted ids (`OrganizeStores.recentlyDeleted`, which the albums
+hub also empties at its own pass) to still hold the id when the tags pass reads it, so it often does not fire. Then the
+entry is simply dropped after the 30-day grace like any other, with every guard above. Nothing depends on it.
+
+Photos in Trash keep their tags.
 
 ## 4. Keeping tags when a file is replaced: `remap`
 
@@ -93,20 +150,23 @@ Undo of either), call once, after the new file exists:
 TagStore.get(context).remap(listOf(TagIdChange(oldId, newId, FilePrint(oldName, oldPath, oldSize), FilePrint(newName, newPath, newSize))))
 ```
 
-The entry keeps its own `fileId` and takes the new id and print (one row updated in place). It returns how many
-photos moved. It is safe to call twice, `TagIdChange.reversed()` is the Undo, and a new file that already has an
+The entry keeps its own `fileId` and takes the new id and print (one row updated in place). It returns a
+`RemapResult`:
+
+- `Moved(count)`: the tags are on the new file and on disk (`count` 0: the old file had none). The original may go to Trash.
+- `NotSaved(count)`: they moved on screen but could not be written (disk full). **Do not trash the original.**
+- `Refused`: the saved tags could not be read, so nothing moved. **Do not trash the original**: its tags would be stranded.
+
+`result.canTrashOriginal` is true only for `Moved`. A converter that gets anything else keeps the original and tells the
+user. It is safe to call twice, `TagIdChange.reversed()` is the Undo, and a new file that already has an
 entry gets both sets of tags and the two entries become one (its own rating and label win). `TagsTest`,
 `TagsSqlTest` and `TagStoreTest` cover it.
 
-The `heicconv` branch has a registry (`convert/MediaIdRemap.kt`, `IdChange(oldId, newId, old: FileId, new: FileId)`).
-One line connects tags to it after both branches merge:
-
-```kotlin
-MediaIdRemap.register(store("tags") { ch -> TagStore.get(app).remap(ch.map {
-    TagIdChange(it.oldId, it.newId, FilePrint(it.old.name, it.old.path, it.old.size), FilePrint(it.new.name, it.new.path, it.new.size)) }) })
-```
-
-This line is not in this branch because `MediaIdRemap` is not on main.
+The converter's registry (`convert/MediaIdRemap.kt`) has tags registered in `convert/ConvertStores.kt` (`TagsRemap`): a
+`MediaIdStore.remap` now answers a Boolean, which for tags is `result.canTrashOriginal`. `MediaIdRemap.apply` reports a
+store that threw or answered false, and `ConvertRun` then keeps that photo's JPG: it is not sent to Trash, the rest of its
+remap is undone and its HEIC is taken back (the photo is noted as "not saved" and can be converted again). `ConvertRunTest`
+and `MediaIdRemapTest` cover it. Another area that registers a store must answer true only when its data is safe.
 
 ## 5. Search
 
@@ -146,21 +206,22 @@ uses `MaterialTheme.colorScheme`. Every label also has a name read by TalkBack, 
 | `SuggestTuning.FLOOR` | 0.25 (Smart search's own floor) | Open 20 photos with Smart search ready. Chips that are plainly wrong mean raise it (try 0.27 to 0.30); photos with no chip that clearly show a label mean lower it |
 | Label phrases in `TagVocabulary` | "a photo of x" style | Same check. A label that never fires or always fires gets a better phrase, and `TagVocabulary.VERSION` goes up so the cache is rebuilt |
 | `SuggestTuning.MAX` | 3 | Taste |
-| `PRUNE_GRACE_MS` (30 days), `PRUNE_FLOOR` (50) | as Virtual albums | Pull an SD card with tagged photos on it, put it back within a month: tags must be there |
+| `PRUNE_GRACE_MS` (30 days), `PRUNE_PER_PASS` (50) | as Virtual albums | Pull an SD card with tagged photos on it, put it back within a month: tags must be there |
 | Dot and other Looks on a real display | screenshots on the emulator only | Look at the Tag sheet, Info row and Tags list in Dot at font scale 1.5 |
 
 ## 9. For the owner
 
 - Decide whether tags and ratings should also be written into the photo files (XMP) so other apps and a new phone
   keep them. This build does not, on purpose: it would change files and need write access per photo.
-- Add the `MediaIdRemap` line in section 4 when `heicconv` and `tags` are merged.
 - No "Export tags" file exists yet. It would be the only way to carry tags to another phone.
 
 ## 10. Tests
 
 `TagsTest` (model: CRUD, case-insensitive and NFC uniqueness, bulk edits with mixed state, merge, ids never reused,
-Undo of delete / merge / tag edits / bulk stars after another change, swapped ids, volumes, drops of 50 or fewer, of 51
-and of more than half, Trash without library, remap, 50k timing with stated limits), `TagsSqlTest` (every statement
+Undo of delete / merge / tag edits / bulk stars after another change and after the photo got a new entry, swapped ids,
+two photos never sharing an entry in one bulk edit, volumes (also before anything is tagged), 50 per pass and the
+backlog draining, more than half held, the deleted-photo print check, Trash without library, remap, the kept-copy
+flag, 50k timing with stated limits), `TagsUpgradeTest` (both version 1 layouts upgraded through `onUpgrade`'s own code, counters, rollback when a statement fails, the refused rename), `TagFilesTest` (keeping a damaged file aside and its marker), `TagsSqlTest` (every statement
 against the real `sqlite3`: schema, cascade, upgrade, one photo's write never deleting another's rows, counters only
 going up, backup names). It needs `/usr/bin/sqlite3` and **fails** if it is missing; set `TAGS_SKIP_SQLITE=1` to skip
 those tests on purpose (they then show as skipped, never as passed). `TagStoreTest` (ordering, healing, restore, a
@@ -179,6 +240,11 @@ the screen that asked), `TagSearchTest` (parser, filters, suggestions, the `#1` 
 - **Seen in Classic, light, font scale 1.0 only.** Dot, other Looks, dark and font scale 1.5 were NOT seen: the
   emulator's System UI stopped responding while the Smart search scan ran next to it, and the session was ended. They
   are code-checked (kit wrappers, 48 dp targets, no raw dp, the lint tests) and listed as "Code" in `DOT-COVERAGE.md`.
+- **Upgrade of files from the earlier builds (both layouts stamped version 1):** run on the JVM by `TagsUpgradeTest` through
+  `TagsUpgrade` with the desktop `sqlite3` tool (see section 2 for what that fake cannot cover); NOT run through Android's
+  `SQLiteOpenHelper.onUpgrade` on a device (nothing was run on the emulator in these rounds). The emulator's old `tags.db`
+  (made by the first builds, `media_id` layout) is the file to try it on: install this build over it and open Library > Tags;
+  the two tags made then should still be there. A phone that ran `bb96b37` to `d16dfb2` (`file_id` layout) is the other.
 - **Not exercised on a device:** the selection "Tag..." sheet with a mixed state, `#tag` and the filter groups in
   Search (all unit-tested), merge and delete with Undo.
 - **After the review of 25 Dec (data safety fixes): nothing was run on the emulator.** Covered by unit tests only. Not

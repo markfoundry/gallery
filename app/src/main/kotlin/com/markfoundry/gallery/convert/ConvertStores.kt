@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The app's own id-keyed stores, registered with [MediaIdRemap] once per process: dates set in Photos, albums of the
- * user's own, memory covers and People. The JSON stores write in the background on one thread; [flush] waits for it,
+ * user's own, memory covers, People and tags (tags, ratings and colour labels). The JSON stores write in the background on one thread; [flush] waits for it,
  * so a remap is on disk before the JPG goes to Trash.
  */
 internal object BuiltInRemaps {
@@ -34,8 +34,7 @@ internal object BuiltInRemaps {
             MediaIdRemap.register(store("albums") { ch -> OrganizeStores.virtualAlbums(app).onChange { AlbumRemap.apply(it, ch) } })
             MediaIdRemap.register(store("memory covers") { ch -> MemoriesHub.prefs(app).onChange { MemoryCoverRemap.apply(it, ch) } })
             MediaIdRemap.register(PeopleRemap(app, HeicLibrary(app)::versionOf))
-            // Tags, ratings and colour labels follow the new file (docs/TAGS.md, section 4).
-            MediaIdRemap.register(store("tags") { ch -> TagStore.get(app).remap(ch.map { TagIdChange(it.oldId, it.newId, FilePrint(it.old.name, it.old.path, it.old.size), FilePrint(it.new.name, it.new.path, it.new.size)) }) })
+            MediaIdRemap.register(TagsRemap(app))
             registered = true
         }
     }
@@ -50,7 +49,10 @@ internal object BuiltInRemaps {
     private fun store(name: String, block: (List<IdChange>) -> Unit) = object : MediaIdStore {
         override val name = name
 
-        override fun remap(changes: List<IdChange>) = block(changes)
+        override fun remap(changes: List<IdChange>): Boolean {
+            block(changes)
+            return true
+        }
     }
 
     /** Writes only when [change] changed something (the remaps hand back the same value otherwise). */
@@ -66,8 +68,25 @@ internal object BuiltInRemaps {
 private class PeopleRemap(private val app: Context, private val versionOf: (Long) -> Long) : MediaIdStore {
     override val name = "people"
 
-    override fun remap(changes: List<IdChange>) {
+    override fun remap(changes: List<IdChange>): Boolean {
         val engine = PeopleRuntime.get(app).engine
         engine.movePhotos(engine.epoch, changes.map { PhotoMove(it.oldId, it.newId, versionOf(it.newId)) })
+        return true
     }
+}
+
+/** What the tags store is asked for a [IdChange]: the entry of the old file moves to the new one, by name, folder and size. */
+internal fun tagChangesOf(changes: List<IdChange>): List<TagIdChange> = changes.map {
+    TagIdChange(it.oldId, it.newId, FilePrint(it.old.name, it.old.path, it.old.size), FilePrint(it.new.name, it.new.path, it.new.size))
+}
+
+/**
+ * Tags, star ratings and colour labels follow the photo ([TagStore.remap]). False when the tags could not be read or the move
+ * could not be saved ([com.markfoundry.gallery.data.RemapResult.canTrashOriginal]): the converter then keeps the JPG, because
+ * its tags would be left on a file in Trash and the HEIC would show none.
+ */
+private class TagsRemap(private val app: Context) : MediaIdStore {
+    override val name = "tags"
+
+    override fun remap(changes: List<IdChange>): Boolean = TagStore.get(app).remap(tagChangesOf(changes)).canTrashOriginal
 }

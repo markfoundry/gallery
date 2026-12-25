@@ -70,6 +70,7 @@ import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.settings.HeaderStyle
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.LocalWidthClass
@@ -159,6 +160,8 @@ fun MediaGrid(
     val tokens = LocalLookTokens.current
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
+    // statsblur: read here, so marking a folder (or lifting the blur) draws the tiles again; null when nothing is blurred.
+    val privateFolders = PrivateBlur.current.takeIf { it.any && tileSource == null }
     val width = LocalWidthClass.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val ladder = remember(landscape, width) { pinchLadder(landscape, width) }
@@ -528,6 +531,7 @@ fun MediaGrid(
                             lead = leadText,
                             shared = tileShared,
                             modifier = animated,
+                            blurred = privateFolders?.isBlurred(item) == true,
                         )
                     }
                 }

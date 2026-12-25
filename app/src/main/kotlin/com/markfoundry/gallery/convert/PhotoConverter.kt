@@ -46,18 +46,18 @@ class PhotoConverter(context: Context, private val codec: HeicCodec) {
     private fun open(id: Long): OpenSource? = runCatching { resolver.openFileDescriptor(readUri(id), "r")?.let(::PfdSource) }.getOrNull()
 
     /** The file rules alone (the screen's check before a run): head and tail reads, no decode. */
-    fun inspect(id: Long, includePortraits: Boolean): SkipRules.Verdict {
+    fun inspect(id: Long, allow: Allow): SkipRules.Verdict {
         val src = open(id) ?: return SkipRules.Verdict.Skip(SkipReason.UNREADABLE)
-        return src.use { verdict(it, includePortraits) }
+        return src.use { verdict(it, allow) }
     }
 
-    private fun verdict(src: OpenSource, includePortraits: Boolean): SkipRules.Verdict {
+    private fun verdict(src: OpenSource, allow: Allow): SkipRules.Verdict {
         val info = JpegStructure.read(src)
         val block = info?.let { ExifBlock.extract(src, it) }
         val head = src.read(0, FeatureDetector.HEAD_BYTES)
         val tail = src.read((src.size - FeatureDetector.TAIL_BYTES).coerceAtLeast(0), FeatureDetector.TAIL_BYTES)
         val facts = SkipRules.FileFacts(info, FeatureDetector.detect(head, tail), SamsungTrailer.read(src), block?.let(ExifBlock::facts), block != null)
-        return SkipRules.fromFile(facts, includePortraits, canReadLocation)
+        return SkipRules.fromFile(facts, allow, canReadLocation)
     }
 
     /** The upright sRGB frame of a JPG that passed every rule, with its EXIF patched for it. */
@@ -71,31 +71,37 @@ class PhotoConverter(context: Context, private val codec: HeicCodec) {
     }
 
     /** Reads, checks and decodes one JPG (plan g, step 1). */
-    fun prepare(id: Long, includePortraits: Boolean): Prepared {
+    fun prepare(id: Long, allow: Allow): Prepared {
         val src = open(id) ?: return Prepared.Kept(SkipReason.UNREADABLE)
         val exif: ByteArray?
         val portrait: Boolean
         src.use {
-            val v = verdict(it, includePortraits)
+            val v = verdict(it, allow)
             if (v is SkipRules.Verdict.Skip) return Prepared.Kept(v.reason)
-            portrait = (v as SkipRules.Verdict.Convert).portrait
+            val convert = v as SkipRules.Verdict.Convert
+            portrait = convert.portrait
             val info = JpegStructure.read(it) ?: return Prepared.Kept(SkipReason.UNREADABLE)
-            SkipRules.trailing(it.size, JpegStructure.imageEnd(it, info), SamsungTrailer.read(it))?.let { r -> return Prepared.Kept(r) }
+            // Pictures the multi-picture index lists explain the bytes after the primary image: the gain map of an Ultra HDR
+            // photo and extra images only when the user chose to drop them, small previews always.
+            val explained = SkipRules.mpfBytes(info, includeExtra = convert.ultraHdr || convert.extraImages)
+            SkipRules.trailing(it.size, JpegStructure.imageEnd(it, info), SamsungTrailer.read(it), explained)?.let { r -> return Prepared.Kept(r) }
             exif = ExifBlock.extract(it, info)
         }
         val gamut = runCatching { HeicDecode.outOfGamut { ImageDecoder.createSource(resolver, readUri(id)) } }.getOrElse { return Prepared.Kept(SkipReason.UNREADABLE) }
         if (gamut > HeicDecode.GAMUT_LIMIT) return Prepared.Kept(SkipReason.VIVID_COLOURS)
         return try {
             val bitmap = HeicDecode.srgb(ImageDecoder.createSource(resolver, readUri(id)))
-            val w = bitmap.width
-            val h = bitmap.height
-            if (w % 2 != 0 || h % 2 != 0) {
-                bitmap.recycle()
-                return Prepared.Kept(SkipReason.ODD_SIZE)
-            }
-            val pixels = HeicDecode.i420(bitmap)
+            // The encoder needs even sides: an odd photo is encoded without its last column and/or row (at most one pixel),
+            // when the user allows it. Everything after this (the frame, the check against it, the EXIF) is of that region.
+            val odd = OddSize.isOdd(bitmap.width, bitmap.height)
+            val (w, h) = (if (odd && !allow.trimOdd) null else OddSize.frame(bitmap.width, bitmap.height))
+                ?: run {
+                    bitmap.recycle()
+                    return Prepared.Kept(SkipReason.ODD_SIZE)
+                }
+            val pixels = HeicDecode.i420(bitmap, w, h)
             bitmap.recycle()
-            val upright = exif?.let { ExifBlock.forUpright(it, w, h) ?: return Prepared.Kept(SkipReason.DAMAGED_DETAILS) }
+            val upright = exif?.let { ExifBlock.forUpright(it, w, h, resized = odd) ?: return Prepared.Kept(SkipReason.DAMAGED_DETAILS) }
             Prepared.Ready(Frame(pixels, w, h, upright, portrait))
         } catch (e: OutOfMemoryError) {
             Prepared.Kept(SkipReason.TOO_LARGE)
@@ -112,8 +118,8 @@ class PhotoConverter(context: Context, private val codec: HeicCodec) {
     }
 
     /** One sample of the estimate: the HEIC's SSIM and size at [quality], or null when the photo stays a JPG. */
-    fun trial(id: Long, quality: Int, includePortraits: Boolean, out: File): Pair<Double, Long>? {
-        val f = (prepare(id, includePortraits) as? Prepared.Ready)?.frame ?: return null
+    fun trial(id: Long, quality: Int, allow: Allow, out: File): Pair<Double, Long>? {
+        val f = (prepare(id, allow) as? Prepared.Ready)?.frame ?: return null
         return try {
             encodeChecked(f, quality, out)?.let { it to out.length() }
         } catch (e: OutOfMemoryError) {
@@ -126,9 +132,9 @@ class PhotoConverter(context: Context, private val codec: HeicCodec) {
         }
     }
 
-    fun convert(id: Long, jpgBytes: Long, preset: QualityPreset, quality: Int, includePortraits: Boolean, out: File): Outcome {
+    fun convert(id: Long, jpgBytes: Long, preset: QualityPreset, quality: Int, allow: Allow, out: File): Outcome {
         val t0 = SystemClock.elapsedRealtime()
-        val frame = when (val p = prepare(id, includePortraits)) {
+        val frame = when (val p = prepare(id, allow)) {
             is Prepared.Kept -> return Outcome.Kept(p.reason)
             is Prepared.Ready -> p.frame
         }
