@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.components
 
 import android.content.Context
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityManager
 import androidx.collection.IntList
 import androidx.compose.animation.AnimatedVisibility
@@ -105,6 +106,11 @@ internal class ScrollerMonths(val starts: () -> IntList, val spoken: (itemIndex:
  * the content): a bubble names the month ([label]), a year rail fades in along the edge, and each new month ticks.
  * On release the grid lands where [landing] says (the first row of the shown month at the top). A BOTTOM_UP
  * [direction] starts at the bottom: the bubble names the row at the bottom edge, next to where the thumb starts.
+ *
+ * While the thumb moves, [loads] is paused (design 5.5: the grid may show placeholders during a drag): every frame
+ * shows a new page of tiles, and loading each page's thumbnails only to drop them a frame later kept the main thread
+ * waiting on garbage collection (docs/PERFORMANCE.md, round 4). Once the thumb rests for [REST_MS] or lets go, the
+ * tiles on screen load a few a frame ([ThumbLoads.resume]), and so does the page a landing jumps to.
  */
 @Composable
 internal fun FastScroller(
@@ -119,6 +125,7 @@ internal fun FastScroller(
     months: ScrollerMonths,
     modifier: Modifier = Modifier,
     direction: GridDirection = GridDirection.TOP_DOWN,
+    loads: ThumbLoads? = null,
 ) {
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
@@ -261,6 +268,15 @@ internal fun FastScroller(
                                 dragging = true
                                 // Grabbing the thumb stops a fling, or the two would fight over the position.
                                 scope.launch { state.stopScroll() }
+                                var lastMove = 0L
+                                val rest = loads?.let { l ->
+                                    scope.launch {
+                                        while (true) {
+                                            delay(REST_POLL_MS)
+                                            if (l.paused && SystemClock.uptimeMillis() - lastMove >= REST_MS) l.resume { visibleRows(state) }
+                                        }
+                                    }
+                                }
                                 var released = false
                                 try {
                                     while (true) {
@@ -273,6 +289,8 @@ internal fun FastScroller(
                                         val dy = change.position.y - change.previousPosition.y
                                         change.consume()
                                         if (dy != 0f) {
+                                            lastMove = SystemClock.uptimeMillis()
+                                            if (loads != null && !loads.paused) loads.pause()
                                             val r = if (dy > 0f) 1 else -1
                                             if (r != roll) roll = r
                                             dragFraction = (dragFraction + dy / travel).coerceIn(0f, 1f)
@@ -281,11 +299,17 @@ internal fun FastScroller(
                                         }
                                     }
                                 } finally {
+                                    rest?.cancel()
                                     // Land on the first row of the month the bubble showed (design 5.5).
                                     if (released) {
                                         val item = itemAt(dragFraction)
-                                        if (item >= 0) latestLanding(item).let { state.requestScrollToItem(it.row, it.offset) }
+                                        if (item >= 0) latestLanding(item).let {
+                                            // A landing that moves the grid shows a new page, which loads in steps too.
+                                            if (it.row != state.firstVisibleItemIndex || it.offset != state.firstVisibleItemScrollOffset) loads?.pause()
+                                            state.requestScrollToItem(it.row, it.offset)
+                                        }
                                     }
+                                    loads?.resume { visibleRows(state) }
                                     dragging = false
                                 }
                             }
@@ -318,6 +342,14 @@ internal fun FastScroller(
 }
 
 private const val HINT = "Drag to jump through time"
+
+/** The lazy-grid rows on screen now, or null when none are. */
+private fun visibleRows(state: LazyGridState): IntRange? =
+    state.layoutInfo.visibleItemsInfo.let { if (it.isEmpty()) null else it.first().index..it.last().index }
+
+/** The thumb counts as resting (its page loads) after this long without moving. */
+internal const val REST_MS = 150L
+private const val REST_POLL_MS = 50L
 
 /** Index in [starts] of the month that holds [item]. */
 internal fun monthOf(starts: IntList, item: Int): Int {
