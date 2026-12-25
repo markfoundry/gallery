@@ -18,7 +18,13 @@ import org.junit.Test
 
 class TagStoreTest {
     /** Keeps what is written as a library (the way the database would), and can be told to fail. */
-    private class Fake(var stored: TagLibrary? = TagLibrary.EMPTY, var failApply: Boolean = false, var loadFailures: Int = 0, var failRewrite: Boolean = false) : TagPersistence {
+    private class Fake(
+        var stored: TagLibrary? = TagLibrary.EMPTY,
+        var failApply: Boolean = false,
+        var loadFailures: Int = 0,
+        var failRewrite: Boolean = false,
+        var marker: Boolean = false,
+    ) : TagPersistence {
         val applied = ArrayList<List<TagOp>>()
         var rewrites = 0
         var loads = 0
@@ -41,6 +47,24 @@ class TagStoreTest {
             rewrites++
             if (failRewrite) throw IllegalStateException("disk full")
             stored = library
+        }
+
+        override fun keptCopy(): Boolean = marker
+
+        override fun clearKeptCopy() {
+            marker = false
+        }
+    }
+
+    /** Runs nothing until [runAll]: writes queue up the way they do behind a busy writer thread. */
+    private class Manual : Executor {
+        private val queue = ArrayDeque<Runnable>()
+        override fun execute(command: Runnable) {
+            queue.addLast(command)
+        }
+
+        fun runAll() {
+            while (queue.isNotEmpty()) queue.removeFirst().run()
         }
     }
 
@@ -166,6 +190,71 @@ class TagStoreTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun theMarkerStaysUntilTheWriteThatCarriesTheNoticeWorks() {
+        val fake = Fake(marker = true, failApply = true, failRewrite = true)
+        val store = TagStore(fake, direct, loadAttempts = 1)
+        assertTrue("shown at once", store.library.keptCopy)
+        assertTrue("but nothing is on disk, so a restart must still be told", fake.marker)
+        // The disk comes back: the next change writes everything, the notice with it, and only then the marker goes.
+        fake.failApply = false
+        fake.failRewrite = false
+        store.create("beach")
+        assertTrue(fake.stored!!.keptCopy)
+        assertFalse(fake.marker)
+    }
+
+    @Test
+    fun aMarkerIsDroppedWhenTheNoticeWriteWorks() {
+        val fake = Fake(marker = true)
+        val store = TagStore(fake, direct, loadAttempts = 1)
+        assertTrue(store.library.keptCopy)
+        assertEquals(listOf<List<TagOp>>(listOf(TagOp.SetKeptCopy(true))), fake.applied)
+        assertFalse(fake.marker)
+    }
+
+    @Test
+    fun aMarkerNextToANoticeThatIsAlreadySavedJustGoes() {
+        val fake = Fake(stored = TagLibrary.EMPTY.setKeptCopy(true)!!.library, marker = true)
+        TagStore(fake, direct, loadAttempts = 1)
+        assertTrue(fake.applied.isEmpty())
+        assertFalse(fake.marker)
+    }
+
+    @Test
+    fun whileSomethingIsNotOnDiskASmallWriteIsStillTriedWhenTheRewriteFails() {
+        val fake = Fake(failApply = true, failRewrite = true)
+        val store = TagStore(fake, direct, loadAttempts = 1)
+        store.create("beach")
+        assertTrue(fake.applied.isEmpty())
+        // The big write still fails, the small one can work: it is tried, not skipped.
+        fake.failApply = false
+        store.create("sea")
+        assertEquals(1, fake.applied.size)
+        // The first write that can be a full rewrite heals it: the lost change is on disk too.
+        fake.failRewrite = false
+        store.create("trip")
+        assertEquals(listOf("beach", "sea", "trip"), fake.stored!!.tags.map { it.name })
+    }
+
+    @Test
+    fun manyQuickChangesWhileSomethingIsNotOnDiskAreOneRewrite() {
+        val fake = Fake(failApply = true, failRewrite = true)
+        val queue = Manual()
+        val store = TagStore(fake, queue, loadAttempts = 1)
+        store.create("first")
+        queue.runAll()
+        // The store is now behind the disk. The disk comes back, five taps arrive before the writer thread runs.
+        fake.failApply = false
+        fake.failRewrite = false
+        val before = fake.rewrites
+        listOf("a", "b", "c", "d", "e").forEach { store.create(it) }
+        queue.runAll()
+        assertEquals("one rewrite, not one per tap", before + 1, fake.rewrites)
+        assertTrue("and no small writes behind it", fake.applied.isEmpty())
+        assertEquals(listOf("a", "b", "c", "d", "e", "first"), fake.stored!!.tags.map { it.name })
     }
 
     @Test

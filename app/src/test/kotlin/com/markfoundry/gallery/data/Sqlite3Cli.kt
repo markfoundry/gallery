@@ -132,7 +132,9 @@ class Sqlite3FilePersistence(val file: File) : TagPersistence {
         return TagsSql.assemble(Sqlite3Cli.rowsOf(text.split("@@\n").dropLast(1).map { org.json.JSONArray(it.trim().ifEmpty { "[]" }) }))
     }
 
-    override fun takeKeptCopy(): Boolean = TagFiles.takeMarker(file)
+    override fun keptCopy(): Boolean = TagFiles.hasMarker(file)
+
+    override fun clearKeptCopy() = TagFiles.clearMarker(file)
 
     override fun apply(ops: List<TagOp>) {
         applied++
