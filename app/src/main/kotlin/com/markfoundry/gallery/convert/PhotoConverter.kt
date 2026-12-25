@@ -81,28 +81,26 @@ class PhotoConverter(context: Context, private val codec: HeicCodec) {
             val convert = v as SkipRules.Verdict.Convert
             portrait = convert.portrait
             val info = JpegStructure.read(it) ?: return Prepared.Kept(SkipReason.UNREADABLE)
-            // Pictures the multi-picture index lists explain the bytes after the primary image where they really are: the
-            // gain map of an Ultra HDR photo and extra images only when the user chose to drop them, large thumbnails always.
-            val covered = MpfImages.ranges(MpfImages.classify(info, convert.ultraHdr), allowGainMap = allow.ultraHdr, allowExtra = allow.extraImages)
-            SkipRules.trailing(it.size, JpegStructure.imageEnd(it, info), SamsungTrailer.read(it), covered)?.let { r -> return Prepared.Kept(r) }
+            PreparePlan.afterFile(it.size, JpegStructure.imageEnd(it, info), SamsungTrailer.read(it), info, convert.ultraHdr, allow)?.let { r -> return Prepared.Kept(r) }
             exif = ExifBlock.extract(it, info)
         }
         val gamut = runCatching { HeicDecode.outOfGamut { ImageDecoder.createSource(resolver, readUri(id)) } }.getOrElse { return Prepared.Kept(SkipReason.UNREADABLE) }
         if (gamut > HeicDecode.GAMUT_LIMIT) return Prepared.Kept(SkipReason.VIVID_COLOURS)
         return try {
             val bitmap = HeicDecode.srgb(ImageDecoder.createSource(resolver, readUri(id)))
-            // The encoder needs even sides: an odd photo is encoded without its last column and/or row (at most one pixel),
-            // when the user allows it. Everything after this (the frame, the check against it, the EXIF) is of that region.
-            val odd = OddSize.isOdd(bitmap.width, bitmap.height)
-            val (w, h) = (if (odd && !allow.trimOdd) null else OddSize.frame(bitmap.width, bitmap.height))
-                ?: run {
+            // The decoder is the ground truth for a gain map (an XMP-less or ISO one too); the encoder needs even sides.
+            when (val plan = PreparePlan.frame(bitmap.width, bitmap.height, HeicDecode.hasGainmap(bitmap), allow, exif)) {
+                is PreparePlan.Frame.Kept -> {
                     bitmap.recycle()
-                    return Prepared.Kept(SkipReason.ODD_SIZE)
+                    Prepared.Kept(plan.reason)
                 }
-            val pixels = HeicDecode.i420(bitmap, w, h)
-            bitmap.recycle()
-            val upright = exif?.let { ExifBlock.forUpright(it, w, h, resized = odd) ?: return Prepared.Kept(SkipReason.DAMAGED_DETAILS) }
-            Prepared.Ready(Frame(pixels, w, h, upright, portrait))
+                is PreparePlan.Frame.Go -> {
+                    if (plan.dropGainmap) HeicDecode.dropGainmap(bitmap)
+                    val pixels = HeicDecode.i420(bitmap, plan.width, plan.height)
+                    bitmap.recycle()
+                    Prepared.Ready(Frame(pixels, plan.width, plan.height, plan.exif, portrait))
+                }
+            }
         } catch (e: OutOfMemoryError) {
             Prepared.Kept(SkipReason.TOO_LARGE)
         } catch (e: Exception) {

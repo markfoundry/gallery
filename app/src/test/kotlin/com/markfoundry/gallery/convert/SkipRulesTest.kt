@@ -180,6 +180,9 @@ class SkipRulesTest {
         // Bytes nobody lists still keep the JPG.
         assertEquals(SkipReason.EXTRA_DATA, SkipRules.trailing(size + 10_000, end, null, MpfImages.ranges(c, allowGainMap = true, allowExtra = false)))
         assertNull(SkipRules.trailing(size + 500, end, null, MpfImages.ranges(c, allowGainMap = true, allowExtra = false)))
+        // A picture the index puts somewhere else (past the end of the file) explains nothing, whatever its size.
+        assertEquals(SkipReason.EXTRA_DATA, SkipRules.trailing(fileSize = 301_500, imageEnd = 1_000, trailer = null, covered = listOf(ByteRange(900_000, 1_200_000))))
+        assertNull(SkipRules.trailing(fileSize = 301_500, imageEnd = 1_000, trailer = null, covered = listOf(ByteRange(1_000, 301_000))))
         // Plain bytes after the picture, no index: as before.
         assertNull(SkipRules.trailing(fileSize = 1000, imageEnd = 1000, trailer = null))
         assertEquals(SkipReason.EXTRA_DATA, SkipRules.trailing(fileSize = 9000, imageEnd = 1000, trailer = null))
