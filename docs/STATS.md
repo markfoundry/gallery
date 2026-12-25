@@ -34,6 +34,10 @@ Back returns to the numbers at the same scroll and calendar year.
   the zone's own). Tests: IST against Los Angeles, the DST spring-forward day, midnight edges.
 - The current streak is read against today, not stored: a result saved yesterday still says the right thing
   (`LibraryStats.currentStreakAt`). A run ending yesterday is still alive.
+- A date after today is a camera with a wrong clock: the photo is in the totals and in `undated`, and on no day, year,
+  hour, streak or calendar (`StatsCompute.datedDay`); what a tap opens leaves it out too (`StatsSlice.pick(..., today)`).
+  One such photo cannot zero the current streak or open the calendar on a future year. The day the numbers are made on is
+  in the key, so what was "after today" yesterday is counted again tomorrow.
 - Heat levels are quartiles of this library's busy days (`HeatLevels`), so a library of two a day and one of ten a day
   both use all five shades.
 - Formats are named the way the info sheet names them (`FormatSupport.label` from the MIME type and the file name); a
@@ -46,11 +50,15 @@ Back returns to the numbers at the same scroll and calendar year.
    off the main thread), before the library is even read.
 2. When the library list arrives, `StatsMaker.make` builds a `StatsKey`: a fingerprint of everything the numbers depend
    on (item count, order-independent mix of id, date, date source, size, modified time, kind, MIME, folder; the time
-   zone; the version of the numbers; how many camera details were read). Same key: nothing is made. Different key: the
-   stats are made on `Dispatchers.Default` and saved.
+   zone; the day; the version of the numbers; a fingerprint of the camera details read: the sum of a mix of id,
+   modified time and size over the stored rows, so a photo edited and read again changes it although the number of rows
+   does not). Same key: nothing is made. Different key: the stats are made on `Dispatchers.Default` and saved.
 3. Favourites and renames are not in the key, so a heart does not recount.
-4. While camera details are being read the numbers are made again at most every 1.5 s, and saved to disk at most
-   every 5 s, then once more when the pass ends.
+4. While camera details are being read, every 1.5 s only the cameras part is made again (`StatsCompute.cameras`), from
+   the details held in memory (`LiveCameraDetails`: read from the store once, grown by each batch the pass saves), so a
+   tick reads no table and writes no file. The other numbers cannot move while only details do, so they are not counted
+   again; the whole result is made (identical to a count from scratch) and saved once when the pass ends. A library that
+   changes meanwhile is counted in full, saved at most every 5 s.
 5. A missing, damaged or other-version cache file is "no cache", never an error. If counting fails with nothing to show
    there is a designed error state with "Try again".
 
@@ -68,9 +76,12 @@ EXIF make, model and lens need a file read per photo, so they are read in a back
   resumable: a stopped pass goes on where it was, and a photo whose size or modified time changed is read again).
 - It runs on one low-priority thread (`stats-details`) with a 40 ms breather between batches, so the grid's thumbnail
   loads win.
-- It runs while the Stats screen is open (stops when it closes; what was read is kept). If it is not finished,
-  `CameraDetailsScheduler.ensure` queues one `WorkManager` pass that runs only while charging and the battery is not
-  low (`camera-details`, unique, KEEP).
+- It runs while the Stats screen is open (stops when it closes; what was read is kept). When something is left to read,
+  `CameraDetailsScheduler.ensure` first queues one `WorkManager` pass that runs only while charging and the battery is
+  not low (`camera-details`, unique, KEEP), then the screen's own pass starts: leaving mid-pass cannot lose the worker.
+  A worker that finds the screen's pass running comes back later (retry). The screen's pass starts again only when the
+  photos it reads change (`CameraDetailsPass.workKey`), not for a heart or a rename. A storage error (a full disk) in the
+  pass is logged and leaves the numbers on screen as they were.
 - The screen says "Reading camera details 4,200 of 15,306" with a bar (a count, not a spinner). When the pass is not
   running and not finished it says "4,200 of 15,306 read. The rest is read while the phone charges."
 - A photo that cannot be opened right now is skipped for this pass and tried at the next; a photo with no readable

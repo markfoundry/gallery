@@ -15,9 +15,21 @@ secure place; the screens say so in the same words ("Hides pictures from a glanc
   the registry, so in Simple mode the same switch also sits in the "Blurred folders" card once a folder is blurred.
 - Settings > Privacy > "Hide app preview in recent apps" (default off): the app switcher shows a blank card
   (FLAG_SECURE through the Vault's own reference-counted `VaultSecureWindow`). Side effect, said in the copy:
-  screenshots and screen recording are blocked in the app while it is on.
+  screenshots and screen recording are blocked in the app while it is on. It covers every screen of the app
+  (the main window, the picker and Open with).
 - "Show blurred folders" (reveal): per session. It ends when the app goes to the background (`MainActivity.onStop`),
-  and when the last blurred folder is unblurred. It is never saved.
+  and when the last blurred folder is unblurred. It is never saved. A photo tapped open under "Blur also in the viewer"
+  is covered again at the same moment (`PrivateBlur.backgrounds`).
+- Unblurring a folder that is blurred now asks the same lock as showing it (`RevealGate.unblur`); a folder already shown
+  this session has passed the lock, so it unblurs without asking again.
+
+## Recent apps (always, whatever the setting)
+
+The Recents card is taken as the app leaves, before the screen draws once more, so blur coming back on at `onStop` is
+too late for it. The window therefore holds the Vault's secure window (`SecureScreen`, `ui/privacy/SecureScreen.kt`)
+while blurred folders are shown, and while a photo of a blurred folder is open sharp in the viewer (the setting
+"Blur also in the viewer" off, or the photo tapped open). While it is held, screenshots and screen recording are
+blocked, as with "Hide app preview". The hold is released by the next draw after the app returns.
 
 ## Reveal gate (reused, nothing invented)
 
@@ -66,8 +78,10 @@ Viewer: the preview strip and the scrub preview follow the folder rule (blurred 
 follows "Blur also in the viewer until tapped" (`ViewerVeil`); with it off, opening a photo is the deliberate act and
 shows it (`MediaThumb.revealed`).
 
-Faces: People face crops (`FaceCrop`) of photos in blurred folders are drawn blurred too (their folder is looked up
-once per photo and kept in a small LRU).
+Faces: People face crops (`FaceCrop`) of photos in blurred folders are drawn blurred too. A crop is blurred by where its
+photo is now, not where it was when the crop was made: People hands the crops the library's current folder for each
+photo (`LocalFacePhotos`), so a photo moved into a blurred folder is re-blurred at once and one moved out gets its
+sharp crop back. Where the library is not known the folder is read from MediaStore for each crop that is made.
 
 Not covered, by design or by limit:
 
@@ -75,6 +89,8 @@ Not covered, by design or by limit:
 - Anything outside the app: the share sheet, other apps, the system photo picker's own grid, Android's recents card
   (use the FLAG_SECURE setting for that).
 - Names and counts: Stats and the Library still list a blurred folder's name and size.
+- A blurred tile is decoded at no more than 96 px (`ThumbBlur.DECODE_PX`): it ends as 24 px, so a full-size thumbnail
+  would be wasted work.
 
 ## Known limits (documented, not hidden)
 
@@ -91,7 +107,9 @@ Not covered, by design or by limit:
 - Blur strength (24 px long side, radius 2, two passes) on real photographs: is a face or a document still readable in
   a 3-column grid? Compare on the owner's phone; the knobs are `ThumbBlur.LONG_SIDE` and the radius.
 - FLAG_SECURE on the owner's phone and launcher: whether the recents card is blank on his OEM (some launchers
-  screenshot the task before the flag applies), and that a screen recorder is blocked as the copy says.
+  screenshot the task before the flag applies), and that a screen recorder is blocked as the copy says. Also the new
+  automatic hold: reveal blurred folders (or open a photo of one in the viewer), press Home, open Recent apps: the card
+  must be blank. And that the hold is gone again after coming back (screenshots work, the grid is blurred).
 - The biometric reveal path on a real fingerprint sensor (the emulator has none; the policy is unit tested, the prompt
   is the Vault's own).
 - Memory-cache leak above: how long a sharp thumbnail survives after marking a folder in a long session.
