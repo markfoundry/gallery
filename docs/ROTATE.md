@@ -219,7 +219,7 @@ the viewer from a full decode):
 So with an embedded thumbnail the grid follows the Exif Orientation when the file has one, and `irot` when it has none. The first version of this work left Exif at 1 and the rotated
 copy of such a file was right in the viewer and wrong in the grid; the rule in "The Exif item" above is the fix.
 
-**Rotations run from the viewer (before the Exif change above):**
+**Rotations run from the viewer (before the Exif change above; the rows that say "re-encode" predate the HEIC copy dialog: a refusal now asks first):**
 
 | Source | Result |
 |---|---|
@@ -292,7 +292,7 @@ Each line: what is assumed, then the check to run on the phone (use a copy of a 
    owner's camera files are untested: grid layout, a gain map or `tmap` item, shared properties, Exif orientation values.
    Check: rotate a camera HEIC; the snackbar must say "Rotated, still HEIC, same size" (or "Saved a rotated copy as HEIC"
    for a file that needs the rebuilt `meta`), the size must be the same or a few bytes more, the photo must show turned.
-   If it says "Saved a rotated copy as HEIC" at about the old size, the re-encode ran: the file's layout was not understood.
+   If it asks "Rotate as a new HEIC copy?" instead, the file's layout was not understood (or hit a refusal rule).
 2. **Which of case A or case B a camera file hits** is not known. Both are tested on fixtures. The same goes for the Exif
    Orientation: a camera file is assumed to carry an Exif item with an Orientation tag next to its thumbnail (Samsung and
    Apple files do, as far as is known). A file with a thumbnail and no tag is turned by `irot` alone (measured on the
@@ -313,8 +313,8 @@ Each line: what is assumed, then the check to run on the phone (use a copy of a 
    1.3x of the old size, mostly 0.9x to 1.1x. If it often falls back to the dialog, the start quality or the slope needs a
    change in `RotateEngine` (`HEIC_QUALITY`).
 7. **10-bit and wide-gamut HEIC** (HDR video stills, Display P3) is converted to 8-bit sRGB by the re-encode only. The lossless
-   turn keeps everything. Check: rotate a 10-bit HEIC; if the lossless path is refused it is re-encoded, and the colours must
-   look the same in the viewer.
+   turn keeps everything. Check: rotate a 10-bit HEIC; if the lossless path is refused the dialog asks first, and after a yes
+   the colours must look the same in the viewer.
 8. **The zoomed (tiled) viewer on a rotated HEIC**: `DetailLayer` uses `BitmapRegionDecoder` and the Exif orientation to place
    tiles. Whether `BitmapRegionDecoder` applies `irot` was not measured. A rotated HEIC has `irot` and Exif in step, as every
    phone file has, so it should behave like an untouched phone HEIC; if that is wrong the detail layer is wrong for those too.
@@ -333,13 +333,13 @@ Each line: what is assumed, then the check to run on the phone (use a copy of a 
     still saved as a JPEG copy with the existing note "The copy is saved as JPEG." (`SaveRules.OUTPUT_MIME`).
     Routing a pure rotate in the editor to this engine is a follow-up for the owner to decide.
 12. **Samsung and other camera files with an HDR tone-map (`tmap`) or a group (`grpl`)** are now refused by the lossless turn
-    (rotating only the base image would leave the derived HDR image half turned, and the checks would still pass) and go to the
-    HEIC re-encode, which drops the gain information. Not measured on a real file: the fixtures are hand-built. Check: rotate
-    an HDR camera HEIC; if the snackbar says "Saved a rotated copy as HEIC" at about the old size, this refusal is what ran.
+    (rotating only the base image would leave the derived HDR image half turned, and the checks would still pass) and ask for
+    the HEIC copy, which drops the gain information. Not measured on a real file: the fixtures are hand-built. Check: rotate
+    an HDR camera HEIC; if the dialog "Rotate as a new HEIC copy?" comes, this refusal is what ran.
     Whether the refusal is too wide (a `tmap` that does not depend on the family) needs a real file to decide.
 13. **An auxiliary image without its own `irot`**, next to a primary that has one (or the other way round), is refused now
     instead of being given an angle. Real writers are assumed to give every family item the same `irot`; the unit tests only
-    cover the refusal. Check: rotate a HEIC with a gain map; if it is re-encoded at the old size, this is why.
+    cover the refusal. Check: rotate a HEIC with a gain map; if the HEIC copy dialog comes, this is why.
 14. **The JPEG copy of a photo above the HeifWriter budget** (50 MP and more) is decoded with a sample size, so the copy has
     fewer pixels than the original (long edge at most 8192, heap budget). This is deliberate (a JPEG copy of something is better
     than "could not rotate") and measured on a 35 MP fixture on the emulator only. The real budget (`DecodeBudget`) depends on
