@@ -22,7 +22,7 @@ import java.io.File
 /**
  * The PNG files of "Cut out subject". They are made in the cache's `share` folder (the one folder the app's file
  * provider exposes), named `<id>-<stamp>/<photo>_cutout.png`: the photo's id first so the Vault's clean-up finds them,
- * and each new one removes any over a day old ([SharePreparer.cleanOld]). The original is only read.
+ * and each new one removes any over a day old ([cleanOldShares], the rule of `SharePreparer.cleanOld`). The original is only read.
  */
 internal object CutoutExport {
     private const val TAG = "CutoutExport"
@@ -40,10 +40,9 @@ internal object CutoutExport {
     fun write(context: Context, item: MediaItem, result: CutoutResult, softness: Float, sticker: Boolean, cancelled: () -> Boolean): File {
         val bitmap = if (sticker) CutoutDecoder.decode(context, item, longSide = CutoutSizing.STICKER_MAX_SIDE) else CutoutDecoder.decode(context, item)
         try {
-            val render = CutoutRender(BitmapPixelSource(bitmap), result, softness, sticker)
+            val render = CutoutRender(BitmapPixelSource(bitmap), result, softness, sticker, cancelled)
             val shareDir = File(context.cacheDir, SHARE_DIR)
-            // The share folder's own rule: anything over a day old goes (the receiving app has read it by then).
-            SharePreparer.cleanOld(shareDir, System.currentTimeMillis())
+            cleanOldShares(shareDir, System.currentTimeMillis())
             val folder = File(shareDir, "${item.id}-${System.nanoTime()}").apply { mkdirs() }
             val file = File(folder, CutoutSupport.savedName(item.name, sticker))
             try {
@@ -56,6 +55,21 @@ internal object CutoutExport {
             return file
         } finally {
             bitmap.recycle()
+        }
+    }
+
+    /**
+     * The share folder's own rule (the same as `SharePreparer.cleanOld`, kept here so that shared file stays as it was):
+     * a file over a day old goes (the receiving app has read it by then), and so does a folder left empty.
+     */
+    fun cleanOldShares(dir: File, nowMs: Long) {
+        for (f in dir.listFiles().orEmpty()) {
+            if (f.isDirectory) {
+                f.listFiles()?.filter { nowMs - it.lastModified() > SharePreparer.DAY_MS }?.forEach { it.delete() }
+                if (f.list().isNullOrEmpty()) f.delete()
+            } else if (nowMs - f.lastModified() > SharePreparer.DAY_MS) {
+                f.delete()
+            }
         }
     }
 

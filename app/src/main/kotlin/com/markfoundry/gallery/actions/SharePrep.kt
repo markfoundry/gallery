@@ -118,22 +118,19 @@ class SharePreparer(private val port: SharePort, private val dir: File) {
     }
 
     /** Deletes share copies older than a day (the receiving app has read them by then), and the folders left empty. */
-    fun cleanOld(nowMs: Long) = cleanOld(dir, nowMs)
+    fun cleanOld(nowMs: Long) {
+        for (f in dir.listFiles().orEmpty()) {
+            if (f.isDirectory) {
+                f.listFiles()?.filter { nowMs - it.lastModified() > DAY_MS }?.forEach { it.delete() }
+                if (f.list().isNullOrEmpty()) f.delete()
+            } else if (nowMs - f.lastModified() > DAY_MS) {
+                f.delete()
+            }
+        }
+    }
 
     companion object {
         const val DAY_MS = 86_400_000L
-
-        /** [cleanOld] for any share folder: "Cut out subject" makes its PNGs in the same one. */
-        fun cleanOld(dir: File, nowMs: Long) {
-            for (f in dir.listFiles().orEmpty()) {
-                if (f.isDirectory) {
-                    f.listFiles()?.filter { nowMs - it.lastModified() > DAY_MS }?.forEach { it.delete() }
-                    if (f.list().isNullOrEmpty()) f.delete()
-                } else if (nowMs - f.lastModified() > DAY_MS) {
-                    f.delete()
-                }
-            }
-        }
         private val RUNS = AtomicLong()
 
         /** Room left on the disk after a copy. */
