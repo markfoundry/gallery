@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelConsent
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -98,7 +100,7 @@ class PrivacyReportTest {
         assertEquals(PrivacyReport.Kind.INTERNET, internet.kind)
         assertEquals("Internet", internet.title)
         assertEquals(setOf(PrivacyReport.INTERNET, "android.permission.ACCESS_NETWORK_STATE"), internet.permissions.toSet())
-        assertEquals("Only to download model files you choose, and to wait for Wi-Fi first. Never your photos or data", internet.why)
+        assertEquals("Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data", internet.why)
         assertFalse(internet.other)
         assertEquals(1, rows.count { it.kind == PrivacyReport.Kind.INTERNET })
         assertFalse(PrivacyReport.offline(merged))
@@ -121,10 +123,29 @@ class PrivacyReportTest {
     fun theHomeSummaryFollowsTheConsent() {
         val none = com.markfoundry.gallery.ml.ModelConsent()
         assertEquals("Model downloads off", PrivacyReport.summary(merged, none))
-        assertEquals("Model downloads allowed for 1 model", PrivacyReport.summary(merged, none.accept("a")))
-        assertEquals("Model downloads allowed for 2 models", PrivacyReport.summary(merged, none.accept("a").accept("b")))
+        val clip = ModelCatalog.CLIP.consentKey
+        val ocr = ModelCatalog.OCR.consentKey
+        assertEquals("Model downloads allowed for 1 model", PrivacyReport.summary(merged, none.accept(clip)))
+        assertEquals("Model downloads allowed for 2 models", PrivacyReport.summary(merged, none.accept(clip).accept(ocr)))
+        // A grant for files that are no longer in the catalogue counts for nothing (and downloads nothing).
+        assertEquals("Model downloads off", PrivacyReport.summary(merged, none.accept("clip-vit-b32@0000000000000000")))
         assertEquals("Model downloads on", PrivacyReport.summary(merged, none.withAllowAll(true)))
         assertEquals("No internet permission", PrivacyReport.summary(merged - PrivacyReport.INTERNET, none.withAllowAll(true)))
+    }
+
+    @Test
+    fun theInternetRowShowsTheRealConsentNotAlwaysAllowed() {
+        // Review 25 Dec, P3: the row read "Allowed" whenever the permission was granted, which it always is.
+        val internet = PrivacyReport.rows(merged).single { it.kind == PrivacyReport.Kind.INTERNET }
+        val granted = setOf(PrivacyReport.INTERNET, "android.permission.ACCESS_NETWORK_STATE")
+        fun state(consent: ModelConsent, perms: Set<String> = granted) = PrivacyReport.state(internet, PrivacyReport.Facts("FULL", perms, canManageMedia = true, downloads = consent))
+        assertEquals("Downloads off", state(ModelConsent()))
+        assertEquals("1 model allowed", state(ModelConsent().accept(ModelCatalog.CUTOUT.consentKey)))
+        assertEquals("2 models allowed", state(ModelConsent().accept(ModelCatalog.CUTOUT.consentKey).accept(ModelCatalog.OCR.consentKey)))
+        assertEquals("Downloads on", state(ModelConsent().withAllowAll(true)))
+        assertEquals("Off", state(ModelConsent().withAllowAll(true), perms = emptySet()))
+        assertTrue(internet.why, internet.why.startsWith("Only for model downloads you allow"))
+        assertTrue(internet.why, "mobile data" in internet.why)
     }
 
     @Test

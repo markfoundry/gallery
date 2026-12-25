@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelConsent
 
 /**
@@ -44,7 +45,7 @@ object PrivacyReport {
         put(P + "RECEIVE_BOOT_COMPLETED", Known(Kind.LIBRARY, "Run at start-up", "Added by a library to restart scheduled work after a reboot"))
     }
 
-    private const val INTERNET_WHY = "Only to download model files you choose, and to wait for Wi-Fi first. Never your photos or data"
+    private const val INTERNET_WHY = "Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data"
 
     private const val INTERNAL_SUFFIX = ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 
@@ -67,10 +68,13 @@ object PrivacyReport {
     fun summary(requested: List<String>, consent: ModelConsent): String = when {
         offline(requested) -> "No internet permission"
         consent.allowAll -> "Model downloads on"
-        consent.models.isEmpty() -> "Model downloads off"
-        consent.models.size == 1 -> "Model downloads allowed for 1 model"
-        else -> "Model downloads allowed for ${consent.models.size} models"
+        allowedModels(consent) == 0 -> "Model downloads off"
+        allowedModels(consent) == 1 -> "Model downloads allowed for 1 model"
+        else -> "Model downloads allowed for ${allowedModels(consent)} models"
     }
+
+    /** How many models of the catalogue the user allowed one by one (grants for files the catalogue no longer has count for nothing). */
+    fun allowedModels(consent: ModelConsent): Int = ModelCatalog.all.count { it.consentKey in consent.models }
 
     /**
      * The permission rows in page order: Internet first, then the app's own permissions, then Other. Permissions that mean the same thing to a person (images, videos, selected photos) share one row.
@@ -100,6 +104,8 @@ object PrivacyReport {
         val granted: Set<String>,
         /** Null where Android has no media management (before 12). */
         val canManageMedia: Boolean?,
+        /** What the user allowed for model downloads, for the Internet row. */
+        val downloads: ModelConsent = ModelConsent(),
     )
 
     /** "Allowed", "Selected photos", "On", "Off", or null for rows without a state of their own. */
@@ -116,8 +122,17 @@ object PrivacyReport {
         }
         // Before Android 13 the storage permission is what lets the app list audio.
         Kind.AUDIO -> if (row.permissions.any { it in facts.granted } || P + "READ_EXTERNAL_STORAGE" in facts.granted) "Allowed" else "Off"
-        Kind.INTERNET, Kind.LOCATION, Kind.BIOMETRIC, Kind.NOTIFICATIONS -> if (row.permissions.any { it in facts.granted }) "Allowed" else "Off"
+        // The permission is always granted when it is requested; what the user can change is the consent for downloads.
+        Kind.INTERNET -> if (row.permissions.any { it in facts.granted }) downloadsState(facts.downloads) else "Off"
+        Kind.LOCATION, Kind.BIOMETRIC, Kind.NOTIFICATIONS -> if (row.permissions.any { it in facts.granted }) "Allowed" else "Off"
         Kind.BACKGROUND, Kind.LIBRARY, Kind.OTHER -> null
+    }
+
+    private fun downloadsState(consent: ModelConsent): String = when {
+        consent.allowAll -> "Downloads on"
+        allowedModels(consent) == 0 -> "Downloads off"
+        allowedModels(consent) == 1 -> "1 model allowed"
+        else -> "${allowedModels(consent)} models allowed"
     }
 
     /** The app's own storage folders: `filesDir`, `noBackupFilesDir`, the SQLite `databases` folder and `cacheDir`. */

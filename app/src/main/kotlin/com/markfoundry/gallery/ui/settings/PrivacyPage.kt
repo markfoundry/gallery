@@ -43,9 +43,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelRuntime
 import com.markfoundry.gallery.ml.ModelStore
 import com.markfoundry.gallery.ml.PeoplePrefs
 import com.markfoundry.gallery.settings.PrivacyReport
@@ -122,6 +124,7 @@ fun PermissionRows(ctx: PageContext, flash: Boolean) {
         onPauseOrDispose {}
     }
     val requested = ctx.facts.requested
+    val consent by remember(context) { ModelRuntime.get(context).consent.flow }.collectAsStateWithLifecycle()
     val rows = remember(requested) { PrivacyReport.rows(requested) }
     val granted = remember(requested, resumes, ctx.access, ctx.manage) {
         requested.filter { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }.toSet()
@@ -134,6 +137,7 @@ fun PermissionRows(ctx: PageContext, flash: Boolean) {
             ManageStatus.ALLOWED -> true
             ManageStatus.NOT_ALLOWED -> false
         },
+        downloads = consent,
     )
     val own = rows.filterNot { it.other }
     val other = rows.filter { it.other }
