@@ -24,6 +24,9 @@ class ScanPacerTest {
     private val auto = ScanJob("Smart search", JobPriority.AUTOMATIC)
     private val manual = ScanJob("Smart search", JobPriority.MANUAL)
 
+    /** A screen the user opened: it waits for the phone in the process rather than giving up. */
+    private val screen = ScanJob("Cleanup", JobPriority.USER)
+
     private fun pacer(w: World, job: ScanJob = auto, backoff: Backoff = Backoff(), onSleep: (World) -> Unit = {}) = ScanPacer(
         job = job,
         state = { w.state },
@@ -86,12 +89,12 @@ class ScanPacerTest {
     fun aWarmPhonePausesUntilItCoolsAndEachWaitIsLongerThanTheLast() {
         val w = World()
         w.state = DeviceState(thermalStatus = Thermal.MODERATE)
-        val p = pacer(w) { if (it.t >= 12_000) it.state = DeviceState() }
+        val p = pacer(w, screen) { if (it.t >= 12_000) it.state = DeviceState() }
         p.begin()
-        w.work(25)
+        w.work(60)
         assertTrue(p.betweenRecording(w))
-        // 5 s (still warm at 5 s), then 10 s (cool by 15 s), then the unit's own 37 ms of duty sleep.
-        assertEquals(15_000L + 37L, w.sleeps.sum())
+        // 5 s (still warm at 5 s), then 10 s (cool by 15 s), then the unit's own duty sleep (0.6 core for a screen: 40 ms).
+        assertTrue("slept ${w.sleeps.sum()} ms", w.sleeps.sum() in 15_039L..15_040L)
         assertEquals(listOf(ScanCondition.Paused(Reason.THERMAL), ScanCondition.Running), w.reports)
         // The callback runs at the start of each round with how long the pause has lasted so far.
         assertEquals(listOf(Reason.THERMAL to 0L, Reason.THERMAL to 5_000L), w.paused)
@@ -100,28 +103,28 @@ class ScanPacerTest {
     @Test
     fun theTimeSpentPausedIsNotCountedAsWorkOfTheNextPhoto() {
         val w = World()
-        w.state = DeviceState(batterySaver = true)
-        val p = pacer(w) { if (it.t >= 5_000) it.state = DeviceState() }
+        w.state = DeviceState(thermalStatus = Thermal.MODERATE)
+        val p = pacer(w, screen) { if (it.t >= 5_000) it.state = DeviceState() }
         p.begin()
-        w.work(25)
+        w.work(60)
         p.between()
         w.sleeps.clear()
-        w.work(25)
+        w.work(60)
         p.between()
-        // 37 or 38 (a half millisecond is carried from the first photo): never the seconds spent paused.
-        assertTrue("slept ${w.sleeps.sum()} ms", w.sleeps.sum() in 37L..38L)
+        // 40 or 41 (a fraction of a millisecond is carried from the first photo): never the seconds spent paused.
+        assertTrue("slept ${w.sleeps.sum()} ms", w.sleeps.sum() in 39L..41L)
     }
 
     @Test
     fun aStopDuringAPauseReturnsWithinOneSliceAndNeverHangs() {
         val w = World()
         w.state = DeviceState(thermalStatus = Thermal.CRITICAL)
-        val p = pacer(w) { if (it.t >= 1_000) it.stop = true }
+        val p = pacer(w, screen) { if (it.t >= 1_000) it.stop = true }
         p.begin()
         w.work(10)
         assertFalse(p.between())
-        assertTrue("slept ${w.sleeps.sum()} ms", w.sleeps.sum() <= 1_000 + ScanPacer.SLICE_MS)
-        assertTrue(w.sleeps.all { it <= ScanPacer.SLICE_MS })
+        assertTrue("slept ${w.sleeps.sum()} ms", w.sleeps.sum() <= 1_000 + ScanPacer.PAUSED_SLICE_MS)
+        assertTrue(w.sleeps.all { it <= ScanPacer.PAUSED_SLICE_MS })
     }
 
     @Test
@@ -163,7 +166,7 @@ class ScanPacerTest {
         val w = World()
         var coolAt = 12_000L
         w.state = DeviceState(thermalStatus = Thermal.SEVERE)
-        val p = pacer(w) { if (it.t >= coolAt) it.state = DeviceState() }
+        val p = pacer(w, screen) { if (it.t >= coolAt) it.state = DeviceState() }
         p.begin()
         w.work(10)
         p.between()
@@ -180,7 +183,7 @@ class ScanPacerTest {
     fun aSavedBackoffContinuesWhereAnEarlierRunLeftOff() {
         val w = World()
         w.state = DeviceState(thermalStatus = Thermal.MODERATE)
-        val p = pacer(w, backoff = Backoff(5_000, 60_000, startMs = 40_000)) { if (it.t >= 1_000) it.state = DeviceState() }
+        val p = pacer(w, screen, backoff = Backoff(5_000, 60_000, startMs = 40_000)) { if (it.t >= 1_000) it.state = DeviceState() }
         p.begin()
         w.work(10)
         p.between()
@@ -193,7 +196,7 @@ class ScanPacerTest {
         w.state = DeviceState(thermalStatus = Thermal.MODERATE)
         val steps = ArrayList<Long>()
         val p = ScanPacer(
-            job = auto, state = { w.state }, now = { w.t }, cpuMs = { w.cpu },
+            job = screen, state = { w.state }, now = { w.t }, cpuMs = { w.cpu },
             sleep = { ms ->
                 w.t += ms
                 if (w.t >= 12_000) w.state = DeviceState()
@@ -205,5 +208,104 @@ class ScanPacerTest {
         p.between()
         // Paused with 5 s next, then 10 s, then running (0).
         assertEquals(listOf(5_000L, 10_000L, 0L), steps)
+    }
+
+    // --- An automatic pass never sleeps through a pause (docs/EFFICIENCY.md, "Pausing") ---
+
+    @Test
+    fun anAutomaticPassThatIsToldToPauseStopsAtOnceInsteadOfSleepingInsideTheJob() {
+        val w = World()
+        w.state = DeviceState(thermalStatus = Thermal.MODERATE)
+        val p = pacer(w)
+        p.begin()
+        w.work(25)
+        assertFalse(p.between())
+        assertTrue("slept ${w.sleeps}", w.sleeps.isEmpty())
+        assertEquals(Reason.THERMAL, p.deferredFor)
+        assertEquals(listOf<ScanCondition>(ScanCondition.Paused(Reason.THERMAL)), w.reports)
+    }
+
+    @Test
+    fun anAutomaticPassOnALowBatteryAlsoStopsAtOnce() {
+        val w = World()
+        w.state = DeviceState(charging = false, batteryPercent = 17)
+        val p = pacer(w)
+        p.begin()
+        assertFalse(p.between())
+        assertEquals(Reason.LOW_BATTERY, p.deferredFor)
+        assertTrue(w.sleeps.isEmpty())
+    }
+
+    @Test
+    fun aStopAskedForByTheCallerIsNotADeferral() {
+        val w = World()
+        w.stop = true
+        val p = pacer(w)
+        p.begin()
+        assertFalse(p.between())
+        assertEquals(null, p.deferredFor)
+    }
+
+    @Test
+    fun anAutomaticPassThatWasDeferredRunsOnWhenThePhoneIsFineAgain() {
+        val w = World()
+        w.state = DeviceState(thermalStatus = Thermal.SEVERE)
+        val p = pacer(w)
+        p.begin()
+        assertFalse(p.between())
+        w.state = DeviceState()
+        w.work(25)
+        assertTrue(p.between())
+        assertEquals(null, p.deferredFor)
+    }
+
+    @Test
+    fun aScreenWaitsInOneSecondSlicesNotTenTimesASecond() {
+        val w = World()
+        w.state = DeviceState(thermalStatus = Thermal.MODERATE)
+        val p = pacer(w, screen) { if (it.t >= 5_000) it.state = DeviceState() }
+        p.begin()
+        w.work(10)
+        assertTrue(p.between())
+        val paused = w.sleeps.filter { it > ScanPacer.SLICE_MS }
+        assertEquals(5, paused.size)
+        assertTrue(paused.all { it == ScanPacer.PAUSED_SLICE_MS })
+    }
+
+    @Test
+    fun theTimeSpentPausedInTheProcessIsReportedSoTheRateCanLeaveItOut() {
+        val w = World()
+        w.state = DeviceState(thermalStatus = Thermal.MODERATE)
+        val p = pacer(w, screen) { if (it.t >= 12_000) it.state = DeviceState() }
+        p.begin()
+        assertEquals(0L, p.pausedMs)
+        w.work(10)
+        p.between()
+        assertEquals(15_000L, p.pausedMs)
+    }
+
+    @Test
+    fun anAutomaticPassOnAHotPhoneDoesNotEvenStartSoNoModelIsOpenedToThenBePaused() {
+        val w = World()
+        w.state = DeviceState(thermalStatus = Thermal.SEVERE)
+        val p = pacer(w)
+        p.begin()
+        assertFalse(p.mayStart())
+        assertEquals(Reason.THERMAL, p.deferredFor)
+        assertEquals(listOf<ScanCondition>(ScanCondition.Paused(Reason.THERMAL)), w.reports)
+        assertTrue(w.sleeps.isEmpty())
+        w.state = DeviceState()
+        assertTrue(p.mayStart())
+        assertEquals(null, p.deferredFor)
+    }
+
+    @Test
+    fun aScreenScanAlwaysStartsAndWaitsInTheProcessInstead() {
+        val w = World()
+        w.state = DeviceState(thermalStatus = Thermal.SEVERE)
+        val p = pacer(w, screen)
+        assertTrue(p.mayStart())
+        assertEquals(null, p.deferredFor)
+        assertTrue(w.reports.isEmpty())
     }
 }

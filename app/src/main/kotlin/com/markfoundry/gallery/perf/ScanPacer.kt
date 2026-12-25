@@ -6,11 +6,32 @@ package com.markfoundry.gallery.perf
  */
 interface Pacing {
     /**
-     * Blocks as long as the phone says (a duty-cycle sleep, or a pause until it recovers), then returns true; false
-     * means stop the pass (it was asked to stop). [whenPaused] is told the [Reason] and how long the pause has lasted
-     * at the start of every waiting round, so the scan can let go of its sessions.
+     * Blocks for a duty-cycle sleep (or, for a scan that waits in the process, a pause until the phone recovers), then
+     * returns true; false means stop the pass: it was asked to stop, or (see [deferredFor]) the phone said pause.
+     * [whenPaused] is told the [Reason] and how long the pause has lasted at the start of every waiting round, so the scan
+     * can let go of its sessions. It is never called for an automatic pass, which does not wait.
+     *
+     * Never call it on the main thread: it sleeps.
      */
     fun between(whenPaused: (Reason, Long) -> Unit = { _, _ -> }): Boolean
+
+    /**
+     * Why the last [between] said stop when it was not asked to: the phone said pause and this is an unattended (automatic)
+     * pass, which saves its checkpoint and ends at once instead of sleeping inside a running WorkManager job (a sleeping job
+     * keeps the process "running", so Android would kill the user's cached apps before it, and holds a wake lock). The
+     * worker then asks to be run again later. Null when the stop was a request, or after a [between] that returned true.
+     */
+    val deferredFor: Reason? get() = null
+
+    /** Milliseconds this pass has spent paused in the process (zero for an automatic pass), so a rate can leave them out. */
+    val pausedMs: Long get() = 0L
+
+    /**
+     * Ask before the pass opens anything (a 100 MB model, the library): false when it would only be paused at its first
+     * photo, so an unattended pass that is to be deferred ([deferredFor] is set) costs nothing. A pass someone is waiting
+     * for always starts: it waits in the process.
+     */
+    fun mayStart(): Boolean = true
 
     companion object {
         val NONE: Pacing = object : Pacing {
@@ -31,9 +52,12 @@ class ScanYielded : RuntimeException("The scan made way for another")
  * clock. Call [begin] when the first unit starts, then [between] after each unit.
  *
  * - After a unit it sleeps [DutyCycle]'s share, so the scan averages the budget's cores ([ScanBudget.decide]).
- * - While the budget says pause it waits in rounds, 5 s, then 10, 20, up to 60 ([Backoff]), looking at the phone after
- *   each; time spent paused is never counted as work.
- * - Every wait is cut into [SLICE_MS] pieces that look at [shouldStop], so a stopped scan never lingers.
+ * - While the budget says pause, an unattended (automatic) pass stops at once with [deferredFor] set: its worker returns
+ *   and is run again later, so nothing sleeps inside a running job. A pass the user started or opened waits in the
+ *   process in rounds, 5 s, then 10, 20, up to 60 ([Backoff]), looking at the phone after each, and the time spent paused
+ *   is never counted as work.
+ * - Every wait is cut into pieces ([SLICE_MS], and [PAUSED_SLICE_MS] while paused) that look at [shouldStop], so a stopped
+ *   scan never lingers.
  */
 class ScanPacer(
     private val job: ScanJob,
@@ -49,6 +73,11 @@ class ScanPacer(
 ) : Pacing {
     private var markWall = 0L
     private var markCpu = 0L
+    private var deferred: Reason? = null
+    private var pausedTotal = 0L
+
+    override val deferredFor: Reason? get() = deferred
+    override val pausedMs: Long get() = pausedTotal
 
     /** Starts the clock for the first unit. */
     fun begin() {
@@ -56,35 +85,57 @@ class ScanPacer(
         markCpu = cpuMs()
     }
 
+    override fun mayStart(): Boolean {
+        deferred = null
+        if (shouldStop()) return false
+        val decision = ScanBudget.decide(state(), job)
+        if (decision.verdict != Verdict.PAUSE || !job.unattended) return true
+        val reason = decision.reason ?: Reason.THERMAL
+        deferred = reason
+        report(ScanCondition.Paused(reason), backoff.peek())
+        return false
+    }
+
     override fun between(whenPaused: (Reason, Long) -> Unit): Boolean {
+        deferred = null
         val workWall = now() - markWall
         val workCpu = cpuMs() - markCpu
         if (shouldStop()) return false
         var decision = ScanBudget.decide(state(), job)
-        var pausedMs = 0L
+        var pausedHere = 0L
         while (decision.verdict == Verdict.PAUSE) {
             val reason = decision.reason ?: Reason.THERMAL
-            whenPaused(reason, pausedMs)
+            if (job.unattended) {
+                // The checkpoint is the scan's own business (it saves on every stop); here only the line and the state file.
+                deferred = reason
+                report(ScanCondition.Paused(reason), backoff.peek())
+                return false
+            }
+            whenPaused(reason, pausedHere)
             val round = backoff.next()
             report(ScanCondition.Paused(reason), round)
-            if (!wait(round)) return false
-            pausedMs += round
+            val before = now()
+            val ok = wait(round, PAUSED_SLICE_MS)
+            val spent = now() - before
+            pausedHere += spent
+            pausedTotal += spent
+            if (!ok) return false
             decision = ScanBudget.decide(state(), job)
         }
         backoff.reset()
         report(ScanCondition.of(decision), 0L)
-        if (!wait(duty.sleepAfter(workCpu, workWall, decision.cores))) return false
+        if (!wait(duty.sleepAfter(workCpu, workWall, decision.cores), SLICE_MS)) return false
         markWall = now()
         markCpu = cpuMs()
         return true
     }
 
-    /** Sleeps [ms] in slices; false when a stop was asked for meanwhile. */
-    private fun wait(ms: Long): Boolean {
+    /** Sleeps [ms] in slices of at most [sliceMs]; false when a stop was asked for meanwhile. */
+    private fun wait(ms: Long, sliceMs: Long): Boolean {
         var left = ms
         while (left > 0) {
             if (shouldStop()) return false
-            val slice = minOf(left, SLICE_MS)
+            val slice = minOf(left, sliceMs)
             sleep(slice)
             left -= slice
         }
@@ -92,7 +143,10 @@ class ScanPacer(
     }
 
     companion object {
-        /** Longest single sleep, so a stop request is noticed within this many milliseconds. */
+        /** Longest single sleep between photos, so a stop request is noticed within this many milliseconds. */
         const val SLICE_MS = 100L
+
+        /** Longest single sleep while paused: nobody is waiting on the answer, so wake once a second, not ten times. */
+        const val PAUSED_SLICE_MS = 1_000L
     }
 }
