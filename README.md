@@ -109,9 +109,9 @@ Type "bike", "juice" or "christmas tree" in Search and find photos that look lik
 
 A few features need a model file that is too big to ship inside the app. Photos downloads it once, only after you say yes, and then runs it offline.
 
-- **You decide.** Settings > Privacy > Allow model downloads is off. The first time a feature needs a file, a sheet names the files, their exact sizes, the host they come from (huggingface.co or github.com), what is sent and what is checked. Download allows that one model. Not now allows nothing.
-- **What is sent.** One plain request for each file, with the fixed name Photos-model-download. No account, no cookies, no identifier, nothing about your photos. The server sees your phone's IP address, as any website does.
-- **Wi-Fi first.** Downloads wait for Wi-Fi and for the battery not to be low. Mobile data is a setting, or one tap for one download. They carry on after the app is closed, resume where they stopped and can be cancelled.
+- **You decide.** Settings > Privacy > Allow model downloads is off. The first time a feature needs a file, a sheet names the files, their exact sizes, the host they come from (huggingface.co or github.com, and the download servers they hand the file to), what is sent and what is checked. Download allows that one model. Not now allows nothing.
+- **What is sent.** Plain GET requests with the fixed name Photos-model-download: at least one for each file, and more when the source passes the download on to another server or when a download resumes (it then sends back the ETag or date the server gave for that file). No account, no cookies, no identifier, nothing about your photos. The server sees your phone's IP address, as any website does.
+- **Wi-Fi first.** Downloads wait for Wi-Fi and for the battery not to be low. Mobile data is a setting, or one tap for one download, and never while roaming. They carry on after the app is closed, resume where they stopped and can be cancelled.
 - **Checked and kept private.** Each file is kept only if its size and SHA-256 are exactly the listed ones. Models are stored in the app's own storage. Settings > Privacy > Downloaded models shows each one with its size and Delete.
 
 ### People
@@ -223,9 +223,9 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 | Music and audio | Only for Library > Audio | The first time you open Audio |
 | Media management (optional) | To move, delete and edit without a prompt each time | Offered once. You allow it in Android's settings |
 | Fingerprint or face | To open the Vault | No prompt |
-| Notifications | Only for a scan you start | When you tap Scan now |
-| Work in the background | To finish a scan you start, with a notification | No prompt |
-| Internet | Only to download model files you choose, and to wait for Wi-Fi first. Never your photos or data | Nothing connects until you tap Download on a sheet, or turn on Allow model downloads |
+| Notifications | Only for a scan or a model download you start | When you tap Scan now |
+| Work in the background | To finish a scan or a model download you start, with a notification | No prompt |
+| Internet | Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data | Nothing connects until you tap Download on a sheet, or turn on Allow model downloads |
 
 **What Photos keeps on the phone**
 
@@ -257,7 +257,7 @@ Inside the app, **Settings > Privacy** lists every permission (read from Android
 ## FAQ
 
 **Does it upload my photos?**
-No. Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier. There is no account and no server of ours. The only requests are for model files you chose, to huggingface.co or github.com. Check App info > Permissions on your phone, and Settings > Privacy in the app.
+No. Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier. There is no account and no server of ours. The only requests are for model files you chose, to huggingface.co or github.com and the download servers they hand the files to. Check App info > Permissions on your phone, and Settings > Privacy in the app.
 
 **Does it back up my photos?**
 No. It is a gallery, not a backup. Keep your own backup of anything that matters.

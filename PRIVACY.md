@@ -20,10 +20,10 @@ This page matches what the app shows under **Settings > Privacy**. That page rea
 | `READ_MEDIA_AUDIO` | Music and audio | Only for Library > Audio | The first time you open Audio (Android 13 and newer; before that the storage permission covers it) |
 | `MANAGE_MEDIA` (optional, Android 12 and newer) | Media management | To move, delete and edit without a prompt each time. Deletes still go to Trash first | Offered once. You allow it in Android's settings, or not |
 | `USE_BIOMETRIC` | Fingerprint or face | To open the Vault | No prompt |
-| `POST_NOTIFICATIONS` | Notifications | Only for a scan you start | When you tap Scan now (Android 13 and newer) |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK` | Work in the background | To finish a scan you start, with a notification | No prompt |
+| `POST_NOTIFICATIONS` | Notifications | Only for a scan or a model download you start | When you tap Scan now (Android 13 and newer). A model download does not ask for it; its notification shows only if notifications are allowed |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK` | Work in the background | To finish a scan or a model download you start, with a notification | No prompt |
 | `...DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Internal messages | Added by an Android library so the app can talk to itself. Other apps cannot use it | No prompt |
-| `INTERNET`, `ACCESS_NETWORK_STATE` | Internet | Only to download model files you choose, and to wait for Wi-Fi first. Never your photos or data | Nothing connects until you tap Download on a sheet or turn on Allow model downloads |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | Internet | Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data | Nothing connects until you tap Download on a sheet or turn on Allow model downloads |
 
 `RECEIVE_BOOT_COMPLETED`, which a library adds, is removed. Nothing else is added: a build check lists the permissions of the finished app and fails on any other, on a setting that would allow plain http, and on any trust of certificates you installed yourself.
 
@@ -38,7 +38,7 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `library-index.db` | no_backup | A copy of Android's photo list for a quick start: names, folders, sizes, dates |
 | `cleanup_index.db` | databases | Fingerprints (hashes) of photos, to find duplicates, similar shots and blur |
 | `places/locations.bin` | files | Where photos were taken, read from the photos, for Trips |
-| `androidx.work.workdb` | no_backup | Android's list of background work, for a scan you start |
+| `androidx.work.workdb` | no_backup | Android's list of background work, for a scan or a model download you start |
 
 **Your choices**
 
@@ -73,7 +73,7 @@ Each face vector and each name is encrypted with a key that is itself locked by 
 
 | File | Folder | What it holds |
 |---|---|---|
-| `smartsearch/models` | no_backup | The model files you downloaded or added (about 150 MB), checked against their fingerprints. A download that is not finished is kept here as `.part` and `.part.json` files until it is |
+| `smartsearch/models` | no_backup | The model files you downloaded or added (about 150 MB), checked against their fingerprints. A download that is not finished is kept here as `.dl` and `.dl.json` files until it is (files you pick from a folder are copied through a `.part` file, which is removed when the copy ends) |
 | `smartsearch/index.bin` | no_backup | 512 numbers for each photo that describe what is in it, made on this phone. It may have a `.tmp` copy while it is rewritten |
 | `smartsearch/state.json` | no_backup | Whether Smart search indexing is paused |
 
@@ -83,8 +83,8 @@ While Smart search is off and was never set up, none of these files exist.
 
 | File | Folder | What it holds |
 |---|---|---|
-| `models` | no_backup | The other model files you downloaded (Live Text and Cutout), checked against their fingerprints. A download that is not finished is kept as `.part` and `.part.json` files until it is |
-| `model-consent.json` | no_backup | Which model downloads you allowed, and whether they may use mobile data. Kept apart from the settings file, so restoring a settings backup can never turn a download on |
+| `models` | no_backup | The other model files you downloaded (Live Text and Cutout), checked against their fingerprints. A download that is not finished is kept as `.dl` and `.dl.json` files until it is |
+| `model-consent.json` | no_backup | Which model downloads you allowed (by model and by the list of its files and addresses, so a model whose files change asks again), and whether they may use mobile data. Kept apart from the settings file, so restoring a settings backup can never turn a download on |
 
 Settings > Privacy > Downloaded models lists each model with its size.
 
@@ -108,18 +108,21 @@ Photos has the `INTERNET` permission for one reason: to fetch model files that a
 
 Any other host is refused. A redirect is checked again, hop by hop, and at most five are followed.
 
-**What is sent.** One plain `GET` for each file, over `https` only (the code refuses plain http, and Android's own cleartext block is switched on for the whole app too). Besides the standard connection headers (`Host`, `Connection`) the headers are fixed: the user agent `Photos-model-download`, `Accept: application/octet-stream`, `Accept-Encoding: identity`, and, to resume, `Range` and `If-Range`. No cookies, no referrer, no account, no identifier of you or your phone, and nothing about your photos or the library. The server can see your phone's IP address and the file asked for, as any website can. Hugging Face and GitHub have their own privacy policies; Photos has no say in them.
+**What is sent.** Plain `GET` requests, over `https` only (the code refuses plain http, and Android's own cleartext block is switched on for the whole app too). There is at least one for each file, and more than one when the source passes the download on to another server (each hop is another request, at most five) or when a download is resumed or tried again (each attempt asks for the rest of the file). Besides the standard connection headers (`Host`, `Connection`, and the `Cache-Control: no-cache` and `Pragma: no-cache` the platform adds because Photos turns caching off) the headers are fixed: the user agent `Photos-model-download`, `Accept: application/octet-stream`, `Accept-Encoding: identity`, and, to resume, `Range` and `If-Range`. `If-Range` carries the ETag or modification date that the server itself gave for that file in its earlier answer, saved next to the unfinished download so the server can tell the file has not changed; Photos adds nothing of its own to it, and a value that cannot be sent as a header (anything but plain ASCII) is dropped and the download starts again instead. No cookies, no referrer, no account, no identifier of you or your phone, and nothing about your photos or the library. The server can see your phone's IP address and the file asked for, as any website can. Hugging Face and GitHub have their own privacy policies; Photos has no say in them.
 
 **What is checked.** Each file is first saved as a temporary file next to its place. It is kept only if its size and SHA-256 are exactly the ones listed in the app, then moved into place in one step. Any other file is deleted and nothing is installed. A changed file on the server can make a download fail; it cannot install something else.
 
 **When it runs.**
 
-- Wi-Fi (an unmetered network) and a battery that is not low are needed. Settings > Privacy > Download on mobile data is off; one tap on "Download now on mobile data" does one download.
+- Wi-Fi (an unmetered network) and a battery that is not low are needed. Settings > Privacy > Download on mobile data is off; with it on, or with one tap on "Download now on mobile data" for one download, any network that is not roaming will do. Turning it off again stops a download that is running on mobile data; what was fetched is kept and carries on when Wi-Fi is back.
+- **Allow model downloads is one switch for every model.** On, no sheet is shown and every model may be fetched. Turning it off withdraws it and also every permission you gave on a sheet, so each model asks again.
 - It checks there is room first and says so if there is not.
-- It runs as background work with a notification, and does not need the notification permission. It continues after the app is closed, resumes where it stopped when the server allows, tries again with growing waits if the connection drops, and you can stop it. Cancel in the app deletes what was fetched so far; Pause in the notification keeps it for later.
+- It runs as background work with a notification, and does not need the notification permission. It continues after the app is closed, resumes where it stopped when the server allows, tries again with growing waits if the connection drops, and you can stop it. Cancel in the app deletes the unfinished file and its record; a file of the model that was already finished and checked stays (Settings > Privacy > Downloaded models deletes it). Pause in the notification keeps the unfinished file for later.
 - After a restart of the phone, a waiting download continues the next time you open Photos.
 
-**What never happens.** No connection at all while Allow model downloads is off and no sheet was accepted. No analytics, crash reports, update checks or links to the web. Searching, People, editing and every other feature use no connection.
+**What never happens.** No connection at all while Allow model downloads is off and no sheet was accepted. No analytics, crash reports, update checks or links to the web. Searching, People, editing and every other feature use no connection. The video and audio players, and the readers that look at a photo's or clip's details, are only ever handed files on the phone (`file` and `content` addresses); anything else is refused before it is opened.
+
+**The emoji font (not Photos' code).** Android's emoji library (`androidx.emoji2`, started by the app's startup component) may ask the phone's font provider app (on most phones with Google services, Google Play services) for a current emoji font. That request is made to the font provider through Android, not by Photos: the library's code (emoji2 1.7.0 and the font-provider code of androidx.core) contains no network classes, and it hands over nothing of yours. What the font provider app itself downloads, and from where, is its own business and was not observed here.
 
 **Temporary files**
 

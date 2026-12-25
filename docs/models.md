@@ -225,8 +225,10 @@ now declares (and `ReleaseHygieneTest` pins):
   batch of 200, a "Pause" action (`WorkManager.createCancelPendingIntent`), tap opens the app. Counts only:
   it never names a person or shows a face. It goes when the scan ends.
 - All four permissions are on the Privacy page (`settings/PrivacyReport`): "Notifications: Only for a scan
-  you start" and "Work in the background: To finish a scan you start, with a notification" (the foreground
-  service, its type and the wake lock share that row). None of them touches the network.
+  or a model download you start" and "Work in the background: To finish a scan or a model download you start, with a
+  notification" (the foreground service, its type and the wake lock share that row; since the model downloads, section 10,
+  the same service, notification and wake lock serve them too). The scan itself uses no network; a download does,
+  through `net/ModelGateway` only.
 
 ## 7. Engine API and the screens
 
@@ -368,7 +370,7 @@ photos, data or any identifier." The face models above stay inside the app and a
 | `net/HostPolicy`, `net/NetError` | The host allow-list and the typed errors. Pure Kotlin, no Android imports |
 | `net/HttpTransport`, `net/JdkTransport` | One HTTP GET. `JdkTransport` is the only file that opens a connection (JDK `HttpURLConnection` over https). No library was added |
 | `net/ModelGateway` | The gateway: asks the consent first, checks the host policy on every hop, follows at most 5 redirects, sends only the fixed headers |
-| `net/ModelDownloader` | Download to a `.part` file, resume, size and SHA-256 check, atomic rename, free-space check |
+| `net/ModelDownloader` | Download to a `.dl` file, resume, size and SHA-256 check, atomic rename, free-space check |
 | `ml/ModelCatalog`, `ml/ModelStore`, `ml/ModelConsent`, `ml/ModelUiState` | Pure: the pinned catalogue, what is on disk (READY, MISSING, CORRUPT), the consent, the screen states |
 | `ml/ModelRuntime`, `ml/ModelDownloadWorker` | The Android side: the one place a gateway is built, and the WorkManager worker (listed as adapters in `MlPurityTest`) |
 | `ui/models/*` | The consent sheet (`ModelConsentSheet`), the download buttons and bar (`ModelControls`), the Settings rows (`ModelSettingsRows`), all the words (`ModelsText`) |
@@ -396,9 +398,11 @@ installed. The addresses are `main` URLs, so the server may change a file; that 
 | | | `ocr_rec.onnx` | 10,857,958 | `48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b` | `https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx` |
 | Cutout, u2netp (`u2netp`), Apache 2.0 | `models/u2netp` | `u2netp.onnx` | 4,574,861 | `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8` | `https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx` |
 
-CLIP totals 155,008,975 bytes. `ModelCatalogTest` checks the sizes and pins (and, when `MODEL_FILES_DIR` names the
-folders that hold the approved files, their real SHA-256), that every address is https on an allowed host, and that
-the CLIP pins are the ones `SmartModelFiles` already checks.
+CLIP totals 155,008,975 bytes. `ModelCatalogTest` checks the sizes and pins, that every address is https on an allowed host, and that
+the CLIP pins are the ones `SmartModelFiles` already checks. It runs a real pin against a real file on every build:
+`preprocessor_config.json` (520 bytes, the owner-approved file) is checked in under `src/test/resources/model-pins/` and must match
+its pinned size and SHA-256. The big files are not in the repository; the check of every pin against them is MANUAL (set
+`MODEL_FILES_DIR` to the folders that hold the approved files; without it that one test is skipped and says so).
 
 ### 10.3 What the gateway allows
 
@@ -412,26 +416,36 @@ the CLIP pins are the ones `SmartModelFiles` already checks.
 - **Redirects:** at most 5, each target checked again, relative `Location` values resolved against the current address
   (Hugging Face answers small files with one).
 - **No cookies, no cache, no referrer.** Headers: `User-Agent: Photos-model-download`, `Accept: application/octet-stream`,
-  `Accept-Encoding: identity`, and `Range` and `If-Range` when resuming. The platform adds `Host` and `Connection`.
+  `Accept-Encoding: identity`, and `Range` and `If-Range` when resuming. The platform adds `Host` and `Connection`, and,
+  because `useCaches` is off, `Cache-Control: no-cache` and `Pragma: no-cache` (see 10.9 for what Android really sent).
+  `If-Range` is the ETag or Last-Modified the server itself gave for that file, sent back unchanged so the server can tell the
+  file has not changed; a value that is not printable ASCII (or longer than 256 characters) is never stored for resuming.
+- **More than one request per file.** Each redirect hop and each resume or retry is another GET (at most 5 hops per attempt).
 - **Failures are typed** (`NetError`: ConsentRequired, BadUrl, InsecureUrl, HostNotAllowed, TooManyRedirects, HttpStatus,
-  Unreachable), and each is worded on screen (`ModelsText.failureLine`). 408, 429 and 5xx and a dropped connection
+  Unreachable, BadRequestHeader, BadAnswer), and each is worded on screen (`ModelsText.failureLine`). 408, 429 and 5xx and a dropped connection
   are retried; the others are final.
 
 ### 10.4 What the downloader does
 
-- Each file goes to `<name>.part` next to its place, with `<name>.part.json` (address, ETag, Last-Modified).
+- Each file goes to `<name>.dl` next to its place, with `<name>.dl.json` (address, ETag, Last-Modified). Not `.part`: "Choose
+  folder" and "Choose files" copy through `<name>.part`, so the two can never count or delete each other's file, and
+  Settings > Privacy shows no Download for Smart search's model while a folder copy runs (`ModelDownloadGuard`).
 - **Resume** asks `Range: bytes=N-` with `If-Range` (a strong ETag, else Last-Modified; a weak ETag is not used). A `200`
-  answer starts again from 0, a `206` is accepted only if its `Content-Range` starts at N, a `416` starts again once. A
+  answer starts again from 0, a `206` is accepted only if its `Content-Range` is well formed (numbers that fit a Long, the end not before the start, the total
+  equal to the pinned size when given) and starts at N; one that cannot be read is a final failure (`NetError.BadAnswer`, the part is
+  deleted, no automatic retry), a readable one that starts elsewhere starts again once; a `416` starts again once. A
   changed validator or address discards the part.
 - The file is kept only when its size and SHA-256 match; it is then renamed into place (atomic move). A mismatch deletes it
   and fails with a designed error. A file already at its final name is hashed first: one with the pinned SHA-256 is not fetched again, any other is deleted and fetched. `ModelStore.file` and `diskState` hand a file out only after the same hash check (once per process for each path, size and modification time, then remembered), and `ModelStore.verify` always hashes and deletes what does not match.
 - Free space is checked first (the remaining bytes plus a margin of 5% or 8 MiB, whichever is bigger), with a clear message.
-- Cancel in the app (`ModelRuntime.cancel`) deletes the parts. Pause in the notification (WorkManager's cancel intent) keeps them.
+- Cancel in the app (`ModelRuntime.cancel`) deletes the unfinished `.dl` files and their records; files of the model that were
+  already finished and checked stay (Delete removes those). Pause in the notification (WorkManager's cancel intent) keeps the parts.
 
 ### 10.5 Background work
 
 - Unique work `model-dl-<id>`, one at a time per model. Constraints: unmetered network (Wi-Fi) unless the user switched on
-  Download on mobile data or tapped Download now on mobile data for this one (`NetworkType.CONNECTED`), and battery not low.
+  Download on mobile data or tapped Download now on mobile data for this one (`NetworkType.NOT_ROAMING`: mobile data, never roaming), and battery not low.
+  Turning Download on mobile data off replaces the running work (`ModelEnqueue`), so a download on mobile data stops and resumes on Wi-Fi.
   Backoff is exponential from 30 s; after 5 runs a transient failure becomes final.
 - It starts as a `dataSync` foreground service (already in the manifest) with the channel `model_downloads`, id 4121, a
   progress bar and a Pause action. If Android refuses (notifications off, background start) it runs as plain work.
@@ -440,11 +454,16 @@ the CLIP pins are the ones `SmartModelFiles` already checks.
 
 ### 10.6 Consent
 
-`no_backup/model-consent.json`, its own file (a settings backup restore cannot turn a download on): `allowAll`, `models`
-(the ids allowed on a sheet) and `mobileData`. The gateway allows a model when `allowAll` or its id is in `models`. Settings >
+`no_backup/model-consent.json`, its own file (a settings backup restore cannot turn a download on; `ModelConsentTest` feeds
+`SettingsBackup.parse` a file with the consent keys and shows they are ignored): `allowAll`, `models` (the consent keys allowed on a
+sheet) and `mobileData`. A consent key is `CatalogModel.consentKey`: the id plus 16 hex characters of a SHA-256 over every file's name, size,
+fingerprint and address, so a catalogue change (another address, another pin, a file added) asks again. The gateway allows a model
+when `allowAll` or its key is in `models`. Settings >
 Privacy > Allow model downloads is `allowAll` (default off); turning it off also clears `models`, which the screen says. Tapping
-Download on a sheet adds that one id. A damaged file is moved to `.bak` and means no consent; a file from a newer app version is
-read and never overwritten.
+Download on a sheet adds that one id. A damaged file, and a file from a newer app version (this version cannot tell what that one granted),
+is moved to `.bak` and means no consent; writes then work as usual, so turning a switch off sticks after a restart. Only a file that
+can neither be read nor moved aside leaves consent in memory for that run. "Allow model downloads" is one master switch, said so on
+screen: on, every model may be fetched without a sheet; off withdraws it and every sheet permission.
 
 ### 10.7 Screens
 
@@ -497,3 +516,27 @@ UNVERIFIED (nothing was downloaded from a real host by the app):
 - That WorkManager's unmetered constraint behaves on a real phone with Wi-Fi, Wi-Fi with a metered setting and mobile data.
 - A download continuing after the phone restarts (it waits for the next app start, by design).
 - That 155 MB over a poor connection ends well: the part is kept and resumed, but this was not tried at that size.
+
+### 10.10 Review fixes of 25 Dec 2026
+
+An independent security review found no blocker. What it asked for, and where it is:
+
+- **Mobile data off stops a running download:** the running work is replaced (the part is kept), see 10.5.
+- **A file is trusted only after its SHA-256:** `ModelStore.file` and `diskState` hash a file once per process for each path, size and
+  modification time before handing it out; the downloader hashes a file at its final name before skipping it (10.4, 10.8).
+- **The debug harness cannot be aimed or started by another app:** it needs the `DUMP` permission (which only adb's shell has), takes no
+  input from the intent, and its test policy (`HostPolicy.forTests`, marked `@TestOnlyNetworkHook`) allows `10.0.2.2` on port 18765
+  only. Its production-gateway probe uses a fixed address, and every response is closed.
+- **The release privacy check cannot be skipped or fooled:** it parses the merged manifest and merged resources as XML and runs before
+  `assembleRelease`, `bundleRelease` and the package tasks (DEVELOPING.md).
+- **Consent:** a file from a newer app means no consent and does not stick; grants are keyed by id plus a digest of the files and
+  addresses; the Privacy page's Internet row shows the real state (10.6).
+- **Downloader:** `.dl` instead of `.part` (10.4), `NOT_ROAMING` (10.5), an unreadable `Content-Range` or an unsendable validator is
+  a clean final failure, no HTTP cache (`useCaches = false`).
+- **Players and readers take local files only:** `LocalOnlyPlayback` (a media source that knows `file` and `content` and nothing else)
+  for the video and audio players, and `LocalUris.isLocal` before every platform reader that is handed an outside address.
+- **Guards:** `NetworkOnlyInNetTest` strips comments (not strings), forbids the whole `java.net` package, `openStream`, `URL(`, `URI(`,
+  `MediaPlayer`, ExoPlayer's default sources, finds test-only hooks by their `@TestOnlyNetworkHook` marker, and compares the release
+  classpath, library by library (`:app:shippedArtifacts` against `src/test/resources/shipped-artifacts.txt`), failing on any difference and
+  on any network library. `PrivacyClaimsTest` scans pages and sources for the wording the review found false.
+- **Wording:** every claim the review found too strong is fixed in the app, the manifest comments, README, PRIVACY, the landing page and these docs.

@@ -152,7 +152,7 @@ Decided by the owner on 25 Dec 2026, model downloads
    - One gateway. All HTTP is in `net/` (JDK `HttpsURLConnection`, no new library); a test fails if any other code uses a network class or a networking library is added.
    - Off until allowed. Settings > Privacy > Allow model downloads is off; a sheet asks before the first download of each model (files, exact sizes, host, SHA-256 prefix, what is sent); allowing one model allows only that model.
    - https only, a fixed list of hosts (huggingface.co and its download servers, github.com and its release servers), redirects checked and capped, no cookies, a fixed user agent, no other identifying headers. Cleartext is switched off for the whole app.
-   - Every file has a pinned size and SHA-256; a mismatch deletes it. Downloads resume, can be cancelled, wait for Wi-Fi and a battery that is not low, and survive process death.
+   - Every file has a pinned size and SHA-256; a mismatch deletes it. Downloads resume, can be cancelled, wait for Wi-Fi (or any non-roaming network when the user allowed mobile data) and a battery that is not low, and survive process death.
    - No analytics, crash reporting, update check or phone-home. The face models of People stay in the app.
    - The manifest declares INTERNET and ACCESS_NETWORK_STATE and nothing else new; the release-manifest check enforces it. Details: docs/models.md.
 
