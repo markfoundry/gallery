@@ -74,7 +74,7 @@ Best case about six weeks from the day the account is created and verified, and 
 | 2 | **Licence: option A.** Reword About, keep PolyForm Strict for the code | Exact replacement sentences for the About rows | `LEGAL.md` section 5.3 |
 | 3 | **Account type: personal** | The 12 testers for 14 days gate applies. Recruit, run, top-up and week-by-week plan | `ACCOUNT-AND-RELEASE.md` section 3b |
 | 4 | **Store name: not yet.** A names agent is choosing (`docs/brand/NAMES.md` will land on main) | Placeholder `<app name>` stays. The exact files to change are listed below | "When the name is decided", below |
-| 5 | **Cutout and Live Text models are downloaded on request** through the catalogue, same consent flow as Smart search. Only the two People face models are inside the APK | Docs updated: `DATA-SAFETY.md`, `PERMISSIONS.md`, `PRIVACY-POLICY.md`, `site/privacy.html`, `LEGAL.md`, `LISTING.md`. The app code follows: Cutout on `feat/cutoutdl` (finding F1 fixed), Live Text is already downloaded on main (F2 fixed) | Findings |
+| 5 | **Cutout and Live Text models are downloaded on request** through the catalogue, same consent flow as Smart search. Only the two People face models are inside the APK | Docs updated: `DATA-SAFETY.md`, `PERMISSIONS.md`, `PRIVACY-POLICY.md`, `site/privacy.html`, `LEGAL.md`, `LISTING.md`. The app code follows: Cutout on `feat/cutoutdl` (finding F1 fixed); the other findings below are not part of that branch | Findings |
 
 ### Still open (owner)
 
@@ -82,7 +82,7 @@ Best case about six weeks from the day the account is created and verified, and 
 2. **Where the privacy policy lives:** a public URL, not a PDF, not editable (CONFIRMED, answer/10144311). The repository is private and nothing has been published.
 3. **Public support email.**
 4. **When to book the lawyer check for People** (condition 6): before the production release at the latest.
-5. Done by the builders: the Cutout file is out of the APK (`feat/cutoutdl`, finding F1) and Live Text reads the downloaded files (F2). Still open: name the OCR dictionary file (`LEGAL.md` section 2, gap 8).
+5. For the builders: make Live Text read the downloaded files, and name the OCR dictionary file (finding F2; `LEGAL.md` section 2, gap 8). The Cutout file is already out of the APK (`feat/cutoutdl`, finding F1).
 
 ## When the name is decided: exactly what changes
 
