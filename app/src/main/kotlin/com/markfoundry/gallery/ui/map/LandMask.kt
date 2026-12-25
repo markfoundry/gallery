@@ -12,6 +12,14 @@ class LandGrid internal constructor(val cols: Int, val rows: Int, val cellDeg: D
     /** Whether the cell holding [lat], [lon] is land. Longitude wraps; latitude beyond the poles stays in the first or last row. */
     fun isLand(lat: Double, lon: Double): Boolean = land[rowOf(lat) * cols + colOf(lon)]
 
+    /** Latitude of the middle of row [row]'s cell (the last row stops at the pole, so its middle is nearer the equator). */
+    fun centerLat(row: Int): Double {
+        val top = 90.0 - row * cellDeg
+        return (top + maxOf(-90.0, top - cellDeg)) / 2
+    }
+
+    fun centerLon(col: Int): Double = -180.0 + (col + 0.5) * cellDeg
+
     fun rowOf(lat: Double): Int = floor((90.0 - lat) / cellDeg).toInt().coerceIn(0, rows - 1)
 
     fun colOf(lon: Double): Int {
