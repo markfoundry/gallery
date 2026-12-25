@@ -126,9 +126,9 @@ internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit) {
  * edit: these files are not the library's.
  */
 @Composable
-private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit) {
+internal fun ExternalViewer(items: List<Opened>, onClose: () -> Unit, startIndex: Int = 0) {
     val context = LocalContext.current
-    val pager = rememberPagerState { items.size }
+    val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0))) { items.size }
     val video = rememberViewerVideo(muted = false, loop = false)
     val colors = viewerColors(ViewerBackground.BLACK)
     var chrome by remember { mutableStateOf(true) }
