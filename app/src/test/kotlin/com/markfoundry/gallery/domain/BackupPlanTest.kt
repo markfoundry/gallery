@@ -20,6 +20,26 @@ class BackupPlanTest {
     }
 
     @Test
+    fun theSameNameInTheSameFolderOnTwoVolumesGetsAKeyOfItsOwn() {
+        // The library merges the phone and a card: "DCIM/Camera/IMG_1.jpg" can be two files. One ledger row per key would
+        // flip between them, and every run would copy the one the row does not describe.
+        val library = listOf(item(1, name = "IMG_1.jpg"), item(2, name = "IMG_1.jpg"), item(3))
+        val keys = BackupSelection.sources(library, BackupSelection.DEFAULT_ALBUMS).associate { it.mediaId to it.key }
+        assertEquals(3, keys.values.toSet().size)
+        assertEquals("a file with a key of its own keeps it", "DCIM/Camera/IMG_3.jpg", keys.getValue(3))
+        assertTrue(keys.getValue(1).startsWith("DCIM/Camera/IMG_1.jpg"))
+        assertTrue(keys.getValue(2).startsWith("DCIM/Camera/IMG_1.jpg"))
+    }
+
+    @Test
+    fun aSharedKeyIsTheSameForTheSameFileOnEveryRun() {
+        val library = listOf(item(1, name = "IMG_1.jpg"), item(2, name = "IMG_1.jpg"))
+        val first = BackupSelection.sources(library, BackupSelection.DEFAULT_ALBUMS).associate { it.mediaId to it.key }
+        val again = BackupSelection.sources(library.reversed(), BackupSelection.DEFAULT_ALBUMS).associate { it.mediaId to it.key }
+        assertEquals(first, again)
+    }
+
+    @Test
     fun albumsAreMatchedWithoutCaseOrTrailingSlash() {
         val library = listOf(item(1, "DCIM/Camera/"), item(2, "Pictures/Trips/"))
         assertEquals(listOf(1L), BackupSelection.sources(library, setOf("dcim/camera")).map { it.mediaId })

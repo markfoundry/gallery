@@ -193,6 +193,26 @@ class SafBackupTargetTest {
         assertThrows(TargetUnavailable::class.java) { file.commit("a.jpg", 0) }
     }
 
+    @Test
+    fun aCopyAlreadyThereCanBeReadAndANameThatIsNotThereCannot() {
+        val t = target()
+        engine(t).run(listOf(phone.add(1)))
+        assertArrayEquals(phone.content(1), t.open(listOf("2026", "12"), "IMG_1.jpg")!!.use { it.readBytes() })
+        assertNull(t.open(listOf("2026", "12"), "IMG_9.jpg"))
+        assertNull(t.open(listOf("2027"), "IMG_1.jpg"))
+    }
+
+    @Test
+    fun theLedgerLostOnACardTheSameFileIsComparedAndNotCopiedAgain() {
+        val t = target()
+        engine(t).run(listOf(phone.add(1)))
+        ledger.clear(t.id)
+        val r = engine(target()).run(listOf(phone.add(1)))
+        assertEquals(1, r.alreadyThere)
+        assertEquals(0, r.copied)
+        assertEquals(2, provider.files().size)
+    }
+
     // ---- failures told apart
 
     @Test

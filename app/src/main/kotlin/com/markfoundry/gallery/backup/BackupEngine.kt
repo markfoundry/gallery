@@ -109,8 +109,14 @@ class BackupEngine(
         fun taken(name: String) = key(name) in entries
     }
 
-    /** One file of the run: where it goes, and whether it is already there. */
-    private class Job(val source: BackupSource, val dir: Dir, val name: String, val alreadyThere: Boolean)
+    /**
+     * One file of the run: where it goes. [name] is the free name it will be copied under; a [check] job instead finds a
+     * file of the same name and size at the destination with no ledger row, which is it only if the bytes agree.
+     */
+    private class Job(val source: BackupSource, val dir: Dir, var name: String, var check: Boolean)
+
+    /** What reading a file and the drive's file of the same name showed. */
+    private enum class Compared { Same, Different, Interrupted }
 
     private sealed interface Attempt {
         data class Copied(val bytes: Long) : Attempt
@@ -148,7 +154,7 @@ class BackupEngine(
             val records = ledger.records(target.id)
             val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), presence())
             jobs = resolve(plan.pending, records)
-            val toCopy = jobs.filterNot { it.alreadyThere }
+            val toCopy = jobs.filterNot { it.check }
             val needed = toCopy.sumOf { it.source.sizeBytes }
             val space = BackupSpace.check(needed, if (toCopy.isEmpty()) null else target.freeBytes())
             if (space is BackupSpace.Refused) return BackupResult(BackupEnd.Refused(space.needed, space.free), 0, 0, 0, 0, jobs.size)
@@ -166,10 +172,20 @@ class BackupEngine(
                 if (control.hold()) return result(BackupEnd.VaultImportOpen)
                 if (control.stop()) return result(BackupEnd.Stopped)
                 val s = job.source
-                if (job.alreadyThere) {
-                    ledger.record(target.id, record(job, job.name))
-                    already++
-                } else if (s.sizeBytes >= tooBigFrom) {
+                if (job.check) {
+                    when (compare(job, control)) {
+                        Compared.Same -> {
+                            ledger.record(target.id, record(job, job.name))
+                            already++
+                            done++
+                            report(s.name)
+                            continue
+                        }
+                        Compared.Interrupted -> return result(if (control.hold()) BackupEnd.VaultImportOpen else BackupEnd.Stopped)
+                        Compared.Different -> giveFreeName(job)
+                    }
+                }
+                if (s.sizeBytes >= tooBigFrom) {
                     leaveAlone(s)
                 } else {
                     when (val a = copyFile(job, control) { partial -> report(s.name, partial) }) {
@@ -232,29 +248,88 @@ class BackupEngine(
     /** Where every pending file goes, reading each destination folder once. Names are claimed so two files never get one. */
     private fun resolve(pending: List<BackupSource>, records: Map<String, BackupRecord>): List<Job> {
         val dirs = HashMap<String, Dir>()
-        val owners = HashMap<String, String>()
-        for (r in records.values) owners[r.destPath.lowercase(Locale.ROOT)] = r.key
         val jobs = ArrayList<Job>(pending.size)
         for (s in pending) {
             val folders = BackupLayout.folders(arrangement, s, zone)
             val dir = dirs.getOrPut(folders.joinToString("/").lowercase(Locale.ROOT)) { load(folders) }
             val wanted = BackupLayout.fileName(s.name)
-            val path = BackupLayout.path(folders, wanted).lowercase(Locale.ROOT)
             val existing = dir.entries[dir.key(wanted)]
-            val owner = owners[path]
-            // Only a file the ledger knows nothing about is taken as already copied. One it has a record for was edited
-            // since (a rotation or a date fix can keep the size, and the drive keeps no modified time): it is copied again.
-            if (existing != null && !existing.isDir && records[s.key] == null && sameFile(existing, s) && (owner == null || owner == s.key)) {
-                owners[path] = s.key
-                jobs += Job(s, dir, existing.name, alreadyThere = true)
+            // Only a file the ledger knows nothing about can be one already copied, and only if the bytes agree (see
+            // [compare]). One it has a record for was edited since (a rotation or a date fix can keep the size, and the
+            // drive keeps no modified time): it is copied again.
+            if (existing != null && !existing.isDir && records[s.key] == null && sameFile(existing, s)) {
+                jobs += Job(s, dir, existing.name, check = true)
             } else {
-                val name = BackupLayout.freeName(wanted) { dir.taken(it) }
-                dir.entries[dir.key(name)] = TargetEntry(name, s.sizeBytes, s.modifiedMs, false)
-                owners[BackupLayout.path(folders, name).lowercase(Locale.ROOT)] = s.key
-                jobs += Job(s, dir, name, alreadyThere = false)
+                jobs += Job(s, dir, claim(dir, wanted, s), check = false)
             }
         }
         return jobs
+    }
+
+    /** The first free name for [wanted] in [dir], taken for [s] so no other file of the run gets it. */
+    private fun claim(dir: Dir, wanted: String, s: BackupSource): String {
+        val name = BackupLayout.freeName(wanted) { dir.taken(it) }
+        dir.entries[dir.key(name)] = TargetEntry(name, s.sizeBytes, s.modifiedMs, false)
+        return name
+    }
+
+    private fun giveFreeName(job: Job) {
+        job.name = claim(job.dir, BackupLayout.fileName(job.source.name), job.source)
+        job.check = false
+    }
+
+    /**
+     * Reads the phone's file and the drive's file of the same name and size and compares their checksums. Anything short
+     * of a certain match ends as [Compared.Different], and the phone's file is copied under a free name: a copy is never
+     * skipped on a doubt, and the file that is there is never touched.
+     */
+    private fun compare(job: Job, control: BackupControl): Compared {
+        val mine = openOrNull(job.source) ?: return Compared.Different
+        val there = try {
+            target.open(job.dir.folders, job.name)
+        } catch (e: TargetUnavailable) {
+            mine.close()
+            throw e
+        } catch (e: IOException) {
+            null
+        }
+        if (there == null) {
+            mine.close()
+            return Compared.Different
+        }
+        val buffer = ByteArray(CHUNK)
+        val first = try {
+            mine.use { checksum(it, buffer, control) }
+        } catch (e: IOException) {
+            there.close()
+            return Compared.Different
+        }
+        if (first == null) {
+            there.close()
+            return Compared.Interrupted
+        }
+        val second = try {
+            there.use { checksum(it, buffer, control) }
+        } catch (e: TargetUnavailable) {
+            throw e
+        } catch (e: IOException) {
+            return Compared.Different
+        } ?: return Compared.Interrupted
+        return if (first == second) Compared.Same else Compared.Different
+    }
+
+    /** Bytes and CRC32 of [input]; null when the run was asked to stop or hold part way. */
+    private fun checksum(input: java.io.InputStream, buffer: ByteArray, control: BackupControl): Pair<Long, Long>? {
+        val crc = CRC32()
+        var total = 0L
+        while (true) {
+            if (control.hold() || control.stop()) return null
+            val n = input.read(buffer)
+            if (n < 0) break
+            crc.update(buffer, 0, n)
+            total += n
+        }
+        return total to crc.value
     }
 
     /** Lists [folders] and removes the partial files an earlier run left in it. */

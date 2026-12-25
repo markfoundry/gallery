@@ -47,6 +47,9 @@ interface BackupTarget {
     /** What is in [dir]; empty when the folder does not exist yet. */
     fun list(dir: List<String>): List<TargetEntry>
 
+    /** A file already at the destination, to read; null when it is not there (or cannot be read). Never changes anything. */
+    fun open(dir: List<String>, name: String): InputStream?
+
     /** Starts a new file called [tempName] in [dir] (making the folders). It is not a backup until [TargetFile.commit]. */
     fun startFile(dir: List<String>, tempName: String): TargetFile
 

@@ -32,6 +32,9 @@ class FileBackupTarget(
     override fun list(dir: List<String>): List<TargetEntry> =
         dirOf(dir).listFiles().orEmpty().map { TargetEntry(it.name, it.length(), it.lastModified(), it.isDirectory) }
 
+    override fun open(dir: List<String>, name: String): InputStream? =
+        File(dirOf(dir), name).takeIf { it.isFile }?.inputStream()
+
     override fun startFile(dir: List<String>, tempName: String): TargetFile {
         val d = dirOf(dir)
         d.mkdirs()
@@ -237,6 +240,11 @@ class Phone : SourceReader {
     }
 
     fun content(id: Long): ByteArray = bytes.getValue(id)
+
+    /** Another file with exactly the bytes of [id] (the same photo on a memory card). */
+    fun put(id: Long, data: ByteArray) {
+        bytes[id] = data
+    }
 
     /** The file changed after the library was read: its bytes are not the size the source says. */
     fun grow(id: Long, by: Int) {

@@ -61,7 +61,21 @@ object BackupSelection {
                 untyped = item.untyped,
             )
         }
-        return out
+        return withOwnKeys(out)
+    }
+
+    /**
+     * The library merges the phone and its memory cards, and a folder and a name can exist on both: one key would give
+     * both files one ledger row, which then describes whichever was copied last, so every run copies the other again.
+     * A key two files share becomes "key#id" for both (the library id is the same on every run); a key that is alone
+     * stays as it is, so rows written before keep their meaning.
+     */
+    private fun withOwnKeys(sources: List<BackupSource>): List<BackupSource> {
+        val seen = HashSet<String>()
+        val shared = HashSet<String>()
+        for (s in sources) if (!seen.add(s.key)) shared += s.key
+        if (shared.isEmpty()) return sources
+        return sources.map { if (it.key in shared) it.copy(key = "${it.key}#${it.mediaId}") else it }
     }
 
     /**

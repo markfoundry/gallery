@@ -135,6 +135,12 @@ class SafBackupTarget internal constructor(
         return children(id).map { TargetEntry(it.name, it.size, it.modified, it.isDir) }
     }
 
+    override fun open(dir: List<String>, name: String): InputStream? {
+        val id = resolveDir(BASE + dir, create = false) ?: return null
+        val child = children(id).firstOrNull { it.name == name && !it.isDir } ?: return null
+        return guarded("open copy") { ops.openRead(child.docId) }
+    }
+
     override fun startFile(dir: List<String>, tempName: String): TargetFile {
         backupFolder()
         val parent = resolveDir(BASE + dir, create = true) ?: throw failed("no folder")
