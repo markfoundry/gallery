@@ -8,8 +8,9 @@ import java.security.MessageDigest
 
 /**
  * The five files Smart search needs: OpenAI CLIP ViT-B/32, int8 ONNX exports by Xenova on Hugging Face
- * (`Xenova/clip-vit-base-patch32`), MIT licence. About 150 MB, so they are not in the app: the user adds them in
- * Settings > Smart search, and only files with exactly these sizes and SHA-256 are kept (docs/SMART-SEARCH.md).
+ * (`Xenova/clip-vit-base-patch32`), MIT licence. About 150 MB, so they are not in the app: it downloads them after
+ * the user agrees (`ml/ModelCatalog`, docs/models.md section 10), or the user adds them in Settings > Smart search.
+ * Only files with exactly these sizes and SHA-256 are kept (docs/SMART-SEARCH.md).
  */
 object SmartModelFiles {
     data class Pin(val name: String, val bytes: Long, val sha256: String)

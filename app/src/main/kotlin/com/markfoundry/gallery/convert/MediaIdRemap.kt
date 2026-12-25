@@ -21,13 +21,15 @@ data class IdChange(val oldId: Long, val newId: Long, val old: FileId, val new: 
  * A store of the app's own that keys something by MediaStore id (plan g, MediaIdRemap). [remap] moves every entry of
  * `oldId` to `newId`; it must be idempotent (a restart may apply a change twice) and may be called with reversed
  * changes (Undo). It runs off the main thread, after the HEIC is published and checked and before the JPG goes to
- * Trash. A throw is logged and reported; the run still goes on (the store's own reconcile then decides).
+ * Trash. It answers true when the data is on the new id and safe, false when it could not be moved or saved (the tags store
+ * while it cannot read its file, or when its write failed). A false or a throw is logged and reported, and the converter then
+ * keeps the JPG: it is not sent to Trash and the HEIC is taken back, so nothing keyed to the JPG is stranded.
  */
 interface MediaIdStore {
     /** Unique; registering another store with the same name replaces it. */
     val name: String
 
-    fun remap(changes: List<IdChange>)
+    fun remap(changes: List<IdChange>): Boolean
 }
 
 /**
@@ -50,13 +52,17 @@ object MediaIdRemap {
         @Synchronized
         fun names(): List<String> = stores.keys.toList()
 
-        /** Runs every store; returns the names of those that threw. */
+        /** Runs every store; returns the names of those that threw or answered false. */
         fun apply(changes: List<IdChange>): List<String> {
             if (changes.isEmpty()) return emptyList()
             val all = synchronized(this) { stores.values.toList() }
             return all.mapNotNull { store ->
-                runCatching { store.remap(changes) }.exceptionOrNull()?.let { e ->
-                    runCatching { Log.w(TAG, "apply: ${store.name} failed for ${changes.size} photos", e) }
+                val result = runCatching { store.remap(changes) }
+                val ok = result.getOrNull() == true
+                if (ok) {
+                    null
+                } else {
+                    runCatching { Log.w(TAG, "apply: ${store.name} did not take ${changes.size} photos", result.exceptionOrNull()) }
                     store.name
                 }
             }

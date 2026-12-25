@@ -125,6 +125,13 @@ class SmartRuntime private constructor(private val app: Context) {
         installJob?.cancel()
     }
 
+    /** Files arrived (or went) without [install]: a download finished, or the folder was changed. Looks at the disk again. */
+    fun modelsChanged() {
+        verified.clear()
+        if (_models.value.phase != ModelPhase.INSTALLING) _models.value = onDisk(null)
+        _version.update { it + 1 }
+    }
+
     /** "Remove model files": closes the text model, deletes the folder. The index stays (the same files make it valid again). */
     suspend fun removeModels() = withContext(Dispatchers.IO) {
         closeText()

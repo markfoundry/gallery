@@ -22,6 +22,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.markfoundry.gallery.ui.components.LocalOnlyPlayback
 import kotlinx.coroutines.delay
 
 /** The speeds the audio player offers. */
@@ -72,6 +73,7 @@ internal class AudioPlayback(private val context: Context) {
     /** Loads [uri] ([durationHint] until the player knows), playing at once when [autoplay]. */
     fun load(uri: Uri, durationHint: Long, autoplay: Boolean) {
         val p = player ?: ExoPlayer.Builder(context)
+            .setMediaSourceFactory(LocalOnlyPlayback.mediaSourceFactory(context))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .build()

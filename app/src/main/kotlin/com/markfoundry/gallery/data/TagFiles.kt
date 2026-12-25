@@ -10,13 +10,22 @@ object TagFiles {
     /**
      * Moves [db] and its journal files aside under the first backup name ([TagsSql.BACKUP_SUFFIXES]) that nothing uses, and
      * returns the name; null when every name is used or the move failed, and then the file is left exactly where it is.
-     * Never deletes anything and never writes over a backup: the file holds the user's work.
+     * Never deletes anything and never writes over a backup: the file holds the user's work. After the move it leaves a marker
+     * file ([KEPT_MARKER]) beside the database, so that "a copy was kept" is still told to the user at the next start if the
+     * app dies before it has told them ([takeMarker]).
      */
     fun keepAside(db: File): String? {
         val suffix = TagsSql.backupSuffix { name -> File(db.path + name).exists() || TagsSql.SIDECARS.any { File(db.path + name + it).exists() } } ?: return null
         if (!db.renameTo(File(db.path + suffix))) return null
         // Its journal files describe the damaged file: they go with it, and must not meet the new one.
         for (extra in TagsSql.SIDECARS) File(db.path + extra).takeIf { it.exists() }?.renameTo(File(db.path + suffix + extra))
+        runCatching { File(db.path + KEPT_MARKER).createNewFile() }
         return suffix
     }
+
+    /** True once if a damaged [db] was kept aside since the last time this was asked: the marker is taken. */
+    fun takeMarker(db: File): Boolean = File(db.path + KEPT_MARKER).let { it.exists() && it.delete() }
+
+    /** An empty file next to the database; its presence is the whole message. */
+    const val KEPT_MARKER = ".kept"
 }

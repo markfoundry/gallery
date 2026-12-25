@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelConsent
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +29,9 @@ class PrivacyReportTest {
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.WAKE_LOCK",
         "android.permission.READ_MEDIA_AUDIO",
+        // Model downloads (owner decision 12-25).
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
     )
 
     /** The permissions the app's own manifest declares (not the ones it removes from libraries). */
@@ -45,8 +50,8 @@ class PrivacyReportTest {
         val rows = PrivacyReport.rows(declared)
         assertEquals(declared.toSet(), rows.flatMap { it.permissions }.toSet())
         assertTrue(rows.toString(), rows.none { it.other })
-        assertFalse(rows.any { it.kind == PrivacyReport.Kind.INTERNET })
-        assertTrue(PrivacyReport.offline(declared))
+        assertEquals(PrivacyReport.Kind.INTERNET, rows.first().kind)
+        assertFalse(PrivacyReport.offline(declared))
     }
 
     @Test
@@ -60,21 +65,23 @@ class PrivacyReportTest {
         assertEquals(requested.toSet(), rows.flatMap { it.permissions }.toSet())
         assertTrue(rows.toString(), rows.none { it.kind == PrivacyReport.Kind.OTHER })
         assertTrue(rows.filter { it.other }.all { it.title == "Internal messages" })
-        assertTrue(PrivacyReport.offline(requested))
+        assertFalse(PrivacyReport.offline(requested))
+        // Nothing is on the merged manifest that the screens do not explain: the network permissions are the two of model downloads.
+        assertEquals(setOf(PrivacyReport.INTERNET, "android.permission.ACCESS_NETWORK_STATE"), rows.first().permissions.toSet())
     }
 
     @Test
     fun photoPermissionsShareOneRowAndLibraryOnesGoUnderOther() {
         val rows = PrivacyReport.rows(merged)
         assertEquals(
-            listOf("Photos and videos", "Music and audio", "Photo locations", "Media management", "Fingerprint or face", "Notifications", "Work in the background", "Internal messages"),
+            listOf("Internet", "Photos and videos", "Music and audio", "Photo locations", "Media management", "Fingerprint or face", "Notifications", "Work in the background", "Internal messages"),
             rows.map { it.title },
         )
-        assertEquals(4, rows.first().permissions.size)
-        assertEquals("To show your library", rows.first().why)
-        assertEquals("Only for Library > Audio, asked for when you open it", rows[1].why)
-        assertEquals("To show where a photo was taken and to group trips; places stay in a local index on this phone", rows[2].why)
-        assertEquals("To move and delete without a prompt each time", rows[3].why)
+        assertEquals(4, rows[1].permissions.size)
+        assertEquals("To show your library", rows[1].why)
+        assertEquals("Only for Library > Audio, asked for when you open it", rows[2].why)
+        assertEquals("To show where a photo was taken and to group trips; places stay in a local index on this phone", rows[3].why)
+        assertEquals("To move and delete without a prompt each time", rows[4].why)
         assertTrue(rows.last().other)
         assertEquals(merged.toSet(), rows.flatMap { it.permissions }.toSet())
     }
@@ -87,12 +94,68 @@ class PrivacyReportTest {
     }
 
     @Test
-    fun internetIsReportedFirstIfItEverAppears() {
-        val rows = PrivacyReport.rows(merged + PrivacyReport.INTERNET)
-        assertEquals(PrivacyReport.Kind.INTERNET, rows.first().kind)
-        assertTrue(rows.first().why.startsWith("Requested"))
-        assertFalse(PrivacyReport.offline(merged + PrivacyReport.INTERNET))
+    fun internetIsTheFirstRowAndSaysItIsOnlyForModelDownloads() {
+        val rows = PrivacyReport.rows(merged)
+        val internet = rows.first()
+        assertEquals(PrivacyReport.Kind.INTERNET, internet.kind)
+        assertEquals("Internet", internet.title)
+        assertEquals(setOf(PrivacyReport.INTERNET, "android.permission.ACCESS_NETWORK_STATE"), internet.permissions.toSet())
+        assertEquals("Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data", internet.why)
+        assertFalse(internet.other)
         assertEquals(1, rows.count { it.kind == PrivacyReport.Kind.INTERNET })
+        assertFalse(PrivacyReport.offline(merged))
+        assertTrue(PrivacyReport.offline(merged - PrivacyReport.INTERNET))
+    }
+
+    @Test
+    fun theStatementIsReadFromTheRealPermissionList() {
+        val on = PrivacyReport.statement(merged)
+        assertEquals("Internet only for model downloads", on.title)
+        assertEquals("Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier.", on.body)
+        assertTrue(on.connects)
+        val off = PrivacyReport.statement(merged - PrivacyReport.INTERNET)
+        assertEquals("No internet permission", off.title)
+        assertEquals("This build cannot connect to anything. Model files can only be added from a folder.", off.body)
+        assertFalse(off.connects)
+    }
+
+    @Test
+    fun theHomeSummaryFollowsTheConsent() {
+        val none = com.markfoundry.gallery.ml.ModelConsent()
+        assertEquals("Model downloads off", PrivacyReport.summary(merged, none))
+        val clip = ModelCatalog.CLIP.consentKey
+        val ocr = ModelCatalog.OCR.consentKey
+        assertEquals("Model downloads allowed for 1 model", PrivacyReport.summary(merged, none.accept(clip)))
+        assertEquals("Model downloads allowed for 2 models", PrivacyReport.summary(merged, none.accept(clip).accept(ocr)))
+        // A grant for files that are no longer in the catalogue counts for nothing (and downloads nothing).
+        assertEquals("Model downloads off", PrivacyReport.summary(merged, none.accept("clip-vit-b32@0000000000000000")))
+        assertEquals("Model downloads on", PrivacyReport.summary(merged, none.withAllowAll(true)))
+        assertEquals("No internet permission", PrivacyReport.summary(merged - PrivacyReport.INTERNET, none.withAllowAll(true)))
+    }
+
+    @Test
+    fun theInternetRowShowsTheRealConsentNotAlwaysAllowed() {
+        // Review 25 Dec, P3: the row read "Allowed" whenever the permission was granted, which it always is.
+        val internet = PrivacyReport.rows(merged).single { it.kind == PrivacyReport.Kind.INTERNET }
+        val granted = setOf(PrivacyReport.INTERNET, "android.permission.ACCESS_NETWORK_STATE")
+        fun state(consent: ModelConsent, perms: Set<String> = granted) = PrivacyReport.state(internet, PrivacyReport.Facts("FULL", perms, canManageMedia = true, downloads = consent))
+        assertEquals("Downloads off", state(ModelConsent()))
+        assertEquals("1 model allowed", state(ModelConsent().accept(ModelCatalog.CUTOUT.consentKey)))
+        assertEquals("2 models allowed", state(ModelConsent().accept(ModelCatalog.CUTOUT.consentKey).accept(ModelCatalog.OCR.consentKey)))
+        assertEquals("Downloads on", state(ModelConsent().withAllowAll(true)))
+        assertEquals("Off", state(ModelConsent().withAllowAll(true), perms = emptySet()))
+        assertTrue(internet.why, internet.why.startsWith("Only for model downloads you allow"))
+        assertTrue(internet.why, "mobile data" in internet.why)
+    }
+
+    @Test
+    fun theStoredListNamesTheDownloadedModelsAndTheConsentFile() {
+        val paths = PrivacyReport.stored.associate { (it.folder to it.path) to it }
+        assertTrue(paths.containsKey(PrivacyReport.Folder.NO_BACKUP to "models"))
+        assertTrue(paths.containsKey(PrivacyReport.Folder.NO_BACKUP to "model-consent.json"))
+        assertEquals(PrivacyReport.StoreGroup.MODELS, paths.getValue(PrivacyReport.Folder.NO_BACKUP to "models").group)
+        assertEquals(listOf(".tmp", ".bak"), PrivacyReport.companions("model-consent.json"))
+        assertTrue(PrivacyReport.stored.single { it.path == "smartsearch/models" }.what.contains("download"))
     }
 
     @Test
@@ -125,7 +188,9 @@ class PrivacyReportTest {
     fun scanNowAndTheVaultAreRealRows() {
         val rows = PrivacyReport.rows(merged)
         assertEquals("To open the Vault", rows.single { it.kind == PrivacyReport.Kind.BIOMETRIC }.why)
-        assertEquals("Only for a scan you start", rows.single { it.kind == PrivacyReport.Kind.NOTIFICATIONS }.why)
+        // Review 25 Dec, P3: the foreground service and its notification also serve model downloads now.
+        assertEquals("Only for a scan or a model download you start", rows.single { it.kind == PrivacyReport.Kind.NOTIFICATIONS }.why)
+        assertEquals("To finish a scan or a model download you start, with a notification", rows.single { it.kind == PrivacyReport.Kind.BACKGROUND }.why)
         // The foreground service, its type and the wake lock WorkManager holds are one row with one reason.
         val background = rows.single { it.kind == PrivacyReport.Kind.BACKGROUND }
         assertEquals(

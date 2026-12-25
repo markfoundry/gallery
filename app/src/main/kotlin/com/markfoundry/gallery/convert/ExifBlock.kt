@@ -73,14 +73,21 @@ object ExifBlock {
         return Facts(orientation, gps, thumbnail, w, h)
     }
 
-    fun forUpright(block: ByteArray, width: Int, height: Int): ByteArray? {
+    /**
+     * The block for a photo encoded upright at [width] x [height]. Turned (orientation other than 1): Orientation 1,
+     * the pixel size, no thumbnail. [resized] (the photo lost an odd row or column, see `OddSize`): the pixel size too,
+     * while its thumbnail stays (one pixel does not turn it). Otherwise the block comes back byte for byte.
+     */
+    fun forUpright(block: ByteArray, width: Int, height: Int, resized: Boolean = false): ByteArray? {
         val p = parse(block) ?: return null
         val t = p.tiff
         val orientationEntry = p.ifd0Entries.firstOrNull { it.tag == ORIENTATION }
         val turned = orientationEntry?.let { t.small(it) }?.let { it != 1 } == true
-        if (!turned) return block.copyOf()
-        val e = orientationEntry!!
-        if (e.type == 3) t.put16(e.at + 8, 1) else t.put32(e.at + 8, 1)
+        if (!turned && !resized) return block.copyOf()
+        if (turned) {
+            val e = orientationEntry!!
+            if (e.type == 3) t.put16(e.at + 8, 1) else t.put32(e.at + 8, 1)
+        }
         for ((tag, value) in listOf(PIXEL_X to width, PIXEL_Y to height)) {
             val px = p.exif?.firstOrNull { it.tag == tag && it.count == 1L } ?: continue
             when {
@@ -89,7 +96,7 @@ object ExifBlock {
             }
         }
         // The thumbnail is stored as the sensor saw it: without the orientation it would show sideways.
-        t.put32(p.nextAt, 0)
+        if (turned) t.put32(p.nextAt, 0)
         return block.copyOfRange(0, PREFIX) + t.bytes
     }
 }

@@ -17,6 +17,8 @@ class MlPurityTest {
     private val adapters = setOf(
         "AndroidPhotos.kt", "AssetModelProvider.kt", "KeystoreKeyWrapper.kt", "OrtTensorRunner.kt",
         "PeopleRuntime.kt", "ScanWorker.kt", "SqliteFaceTables.kt",
+        // Model downloads: WorkManager, notifications and the process-wide objects. The catalogue, store, consent and state are pure.
+        "ModelDownloadWorker.kt", "ModelRuntime.kt",
     )
 
     @Test

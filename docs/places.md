@@ -1,6 +1,6 @@
 # Offline places (Memories and Trips)
 
-The app has no INTERNET permission, so it cannot ask a geocoder where a photo was taken. This is how Memories works
+The app never asks a geocoder where a photo was taken: its only network use is downloading model files the user chose (docs/models.md, section 10), and no photo data is ever sent. This is how Memories works
 without one (code: `data/Places.kt`, `domain/Trips.kt`).
 
 ## Where a photo's location comes from
