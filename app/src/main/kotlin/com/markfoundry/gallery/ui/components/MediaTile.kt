@@ -1,17 +1,17 @@
 package com.markfoundry.gallery.ui.components
 
 import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.lerp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.memory.MemoryCache
@@ -55,8 +56,6 @@ import com.markfoundry.gallery.ui.components.dot.dotPickSpec
 import com.markfoundry.gallery.ui.components.dot.dotTileLayer
 import com.markfoundry.gallery.ui.components.dot.drawDotSelection
 import com.markfoundry.gallery.ui.theme.Corners
-import com.markfoundry.gallery.ui.theme.LocalUiStyle
-import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
@@ -65,6 +64,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
 
 /** A selected tile shrinks to this, inside its ring (design 2.9). */
 internal const val SELECTED_SCALE = 0.84f
@@ -90,125 +90,178 @@ private const val THUMB_FADE_MS = 120
 internal class LeadText(val layout: TextLayoutResult)
 
 /**
+ * What every tile of one grid shares, built once per grid (docs/PERFORMANCE.md, round 4): composing a tile then
+ * allocates almost nothing besides its own state. [corner] and [checks] are read while drawing; [press] is the grid's
+ * one press animation; [loads] pauses thumbnail loads while the fast scroller is dragged; [scope] runs the tile
+ * animations that do start (selection, favourite).
+ */
+@Stable
+internal class TileShared(
+    val corner: State<Dp>,
+    val checks: State<Float>,
+    val press: PressFeedback,
+    val a11y: TileA11y,
+    val loads: ThumbLoads,
+    val scope: CoroutineScope,
+    val fit: Boolean,
+    val source: TileSource?,
+    val dot: Boolean,
+    motion: MotionTokens,
+) {
+    val pickSpec: AnimationSpec<Float> = if (dot) dotPickSpec(motion.reduced) else motion.spatialFast()
+    val heartSpec: AnimationSpec<Float> = motion.tweenOrFade(HEART_POP_MS, easing = LinearEasing)
+    val reduced: Boolean = motion.reduced
+}
+
+/**
+ * What TalkBack gets from the tiles of one grid (design 8): descriptions, what a tap does, the custom actions. Built
+ * only when accessibility asks; [selecting] is read inside the semantics block, so starting a selection does not
+ * recompose the tiles.
+ */
+@Stable
+internal class TileA11y(
+    private val selection: SelectionState,
+    private val selecting: State<Boolean>,
+    private val tap: (row: Int) -> Unit,
+) {
+    var items: List<MediaItem> = emptyList()
+    var actions: TileActions? = null
+    var source: TileSource? = null
+
+    fun describe(item: MediaItem): String = source?.describe?.invoke(item) ?: tileDescription(item)
+
+    fun clickLabel(selected: Boolean): String = when {
+        !selecting.value -> "Open"
+        selected -> "Deselect"
+        else -> "Select"
+    }
+
+    fun onClick(row: Int) = tap(row)
+
+    fun onLongClick(id: Long) = selection.toggle(id)
+
+    fun customActions(item: MediaItem, itemIndex: Int): List<CustomAccessibilityAction> =
+        tileAccessibilityActions(item, itemIndex, items, selection, actions)
+}
+
+/**
  * One photo or video in a grid (design 2.9 and 7.5). Tiles have no pointer input of their own: the grid's single
- * gesture handler drives [pressed], taps and long presses, so a long press never also counts as a tap. Everything
- * that changes often is read while drawing: the [corner] token, the shared [checks] fade, the selection spring.
+ * gesture handler drives the press, taps and long presses, so a long press never also counts as a tap. Everything
+ * that changes often is read while drawing: the corner token, the shared checks fade, the press, the selection.
  *
  * Selected: the photo scales to 0.84 with 16 dp corners inside a 3 dp `primary` ring and gets a filled check;
  * the other tiles in selection mode show an open white ring. The tile whose id is the shared target (the one being
  * opened, or the one the viewer is returning to) registers the shared bounds with the viewer page (design 7.1).
  * Dot draws its own selection instead (`drawDotSelection`, DESIGN-DOT 7.D4): no scale, the photo steps inward.
+ *
+ * One layout node (the image) carries the whole tile; [row] is its lazy-grid row and [itemIndex] its index in the
+ * grid's items.
  */
 @Composable
 internal fun MediaTile(
     item: MediaItem,
+    row: Int,
+    itemIndex: Int,
     height: Dp,
     thumbPx: Int,
-    corner: State<Dp>,
-    fit: Boolean,
     selected: Boolean,
-    checks: State<Float>,
-    pressed: Boolean,
     badges: TileBadges,
     duration: TextLayoutResult?,
     lead: LeadText?,
-    semantics: TileSemantics,
+    shared: TileShared,
     modifier: Modifier = Modifier,
-    source: TileSource? = null,
 ) {
-    val motion = LocalMotion.current
     val scheme = MaterialTheme.colorScheme
-    val dot = LocalUiStyle.current.isDot
-    val picked by animateFloatAsState(if (selected) 1f else 0f, if (dot) dotPickSpec(motion.reduced) else motion.spatialFast(), label = "picked")
-    val press by animateFloatAsState(if (pressed) PRESS_SCALE_CARD else 1f, motion.spatialFast(), label = "press")
+    val dot = shared.dot
+    val picked = rememberTileFloat(if (selected) 1f else 0f, shared.pickSpec, shared.scope)
+    val heart = rememberTileFloat(if (item.favorite) 1f else 0f, shared.heartSpec, shared.scope)
+    val id = item.id
+    val corner = shared.corner
+    val checks = shared.checks
+    val press = shared.press
+    val a11y = shared.a11y
     // Read while drawing: the photo shrinks and its corner rounds to Corners.m as it is selected.
-    fun tileScale() = lerp(1f, SELECTED_SCALE, picked) * press
-    fun tileCorner() = lerp(corner.value, Corners.m, picked)
-    val heart = animateFloatAsState(if (item.favorite) 1f else 0f, motion.tweenOrFade(HEART_POP_MS, easing = LinearEasing), label = "heart")
+    fun tileScale() = lerp(1f, SELECTED_SCALE, picked.value) * press.scaleOf(id)
+    fun tileCorner() = lerp(corner.value, Corners.m, picked.value)
     val primary = scheme.primary
     val onPrimary = scheme.onPrimary
     val onSurface = scheme.onSurface
     val surface = scheme.surface
+    val reduced = shared.reduced
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .semantics(mergeDescendants = true) {
-                contentDescription = semantics.description()
-                role = Role.Image
-                this.selected = selected
-                onClick(label = semantics.clickLabel) { semantics.onClick(); true }
-                onLongClick(label = "Select") { semantics.onLongClick(); true }
-                customActions = semantics.actions()
-            }
-            .drawWithContent {
-                drawContent()
-                if (dot) {
-                    drawDotSelection(picked, checks.value, onSurface, surface, badges.check)
-                    return@drawWithContent
-                }
-                val box = scaledBox(tileScale())
-                val c = tileCorner().toPx()
-                if (picked > 0f) {
-                    val o = (RingOffset + RingWidth / 2).toPx()
-                    drawRoundRect(
-                        color = primary,
-                        topLeft = Offset(box.left - o, box.top - o),
-                        size = Size(box.width + o * 2, box.height + o * 2),
-                        cornerRadius = CornerRadius(c + o),
-                        style = Stroke(RingWidth.toPx()),
-                        alpha = picked,
-                    )
-                }
-                val shown = checks.value
-                if (shown > 0f) {
-                    val inset = CheckInset.toPx()
-                    val start = if (layoutDirection == LayoutDirection.Rtl) box.right - inset else box.left + inset
-                    val open = OpenRingSize.toPx()
-                    val cy = box.top + inset + CheckSize.toPx() / 2
-                    val cx = if (layoutDirection == LayoutDirection.Rtl) start - CheckSize.toPx() / 2 else start + CheckSize.toPx() / 2
-                    val openAlpha = shown * (1f - picked)
-                    if (openAlpha > 0f) {
-                        drawCircle(OpenRingShade, open / 2 + OpenRingOutline.toPx() / 2 + OpenRingStroke.toPx() / 2, Offset(cx, cy), alpha = openAlpha, style = Stroke(OpenRingOutline.toPx()))
-                        drawCircle(Color.White, open / 2, Offset(cx, cy), alpha = openAlpha, style = Stroke(OpenRingStroke.toPx()))
-                    }
-                    if (picked > 0f) {
-                        // The check pops in from half size (design 7.5).
-                        val r = CheckSize.toPx() / 2 * (0.5f + 0.5f * picked)
-                        drawCircle(primary, r, Offset(cx, cy), alpha = picked)
-                        val g = CheckGlyph.toPx() * (0.5f + 0.5f * picked)
-                        drawGlyph(badges.check, cx - g / 2, cy - g / 2, g, onPrimary, alpha = picked)
-                    }
-                }
-            },
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .sharedTile(item.id, corner)
-                .graphicsLayer {
-                    if (dot) {
-                        dotTileLayer(picked, press, corner.value)
-                        return@graphicsLayer
-                    }
-                    val s = tileScale()
-                    scaleX = s
-                    scaleY = s
-                    shape = RoundedCornerShape(tileCorner())
-                    clip = true
-                }
-                .background(scheme.surfaceContainer)
-                .drawWithContent {
-                    drawContent()
-                    val full = Rect(Offset.Zero, size)
-                    if (lead != null) drawLead(lead)
-                    drawTileBadges(full, badges, item.isVideo, heart.value, heartPop(heart.value, motion.reduced), duration)
-                },
-        ) {
-            Thumb(item, thumbPx, fit, source)
+    val tile = modifier
+        .fillMaxWidth()
+        .height(height)
+        .semantics(mergeDescendants = true) {
+            contentDescription = a11y.describe(item)
+            role = Role.Image
+            this.selected = selected
+            onClick(label = a11y.clickLabel(selected)) { a11y.onClick(row); true }
+            onLongClick(label = "Select") { a11y.onLongClick(id); true }
+            customActions = a11y.customActions(item, itemIndex)
         }
-    }
+        .drawWithContent {
+            drawContent()
+            val p = picked.value
+            if (dot) {
+                drawDotSelection(p, checks.value, onSurface, surface, badges.check)
+                return@drawWithContent
+            }
+            val box = scaledBox(tileScale())
+            val c = tileCorner().toPx()
+            if (p > 0f) {
+                val o = (RingOffset + RingWidth / 2).toPx()
+                drawRoundRect(
+                    color = primary,
+                    topLeft = Offset(box.left - o, box.top - o),
+                    size = Size(box.width + o * 2, box.height + o * 2),
+                    cornerRadius = CornerRadius(c + o),
+                    style = Stroke(RingWidth.toPx()),
+                    alpha = p,
+                )
+            }
+            val shown = checks.value
+            if (shown > 0f) {
+                val inset = CheckInset.toPx()
+                val start = if (layoutDirection == LayoutDirection.Rtl) box.right - inset else box.left + inset
+                val open = OpenRingSize.toPx()
+                val cy = box.top + inset + CheckSize.toPx() / 2
+                val cx = if (layoutDirection == LayoutDirection.Rtl) start - CheckSize.toPx() / 2 else start + CheckSize.toPx() / 2
+                val openAlpha = shown * (1f - p)
+                if (openAlpha > 0f) {
+                    drawCircle(OpenRingShade, open / 2 + OpenRingOutline.toPx() / 2 + OpenRingStroke.toPx() / 2, Offset(cx, cy), alpha = openAlpha, style = Stroke(OpenRingOutline.toPx()))
+                    drawCircle(Color.White, open / 2, Offset(cx, cy), alpha = openAlpha, style = Stroke(OpenRingStroke.toPx()))
+                }
+                if (p > 0f) {
+                    // The check pops in from half size (design 7.5).
+                    val r = CheckSize.toPx() / 2 * (0.5f + 0.5f * p)
+                    drawCircle(primary, r, Offset(cx, cy), alpha = p)
+                    val g = CheckGlyph.toPx() * (0.5f + 0.5f * p)
+                    drawGlyph(badges.check, cx - g / 2, cy - g / 2, g, onPrimary, alpha = p)
+                }
+            }
+        }
+        .sharedTile(id, corner)
+        .graphicsLayer {
+            if (dot) {
+                dotTileLayer(picked.value, press.scaleOf(id), corner.value)
+                return@graphicsLayer
+            }
+            val s = tileScale()
+            scaleX = s
+            scaleY = s
+            shape = RoundedCornerShape(tileCorner())
+            clip = true
+        }
+        .background(scheme.surfaceContainer)
+        .drawWithContent {
+            drawContent()
+            val full = Rect(Offset.Zero, size)
+            if (lead != null) drawLead(lead)
+            val h = heart.value
+            drawTileBadges(full, badges, item.isVideo, h, heartPop(h, reduced), duration)
+        }
+    Thumb(item, row, thumbPx, shared, tile)
 }
 
 /** The photo's rectangle after scaling about its centre. */
@@ -249,41 +302,51 @@ private fun Modifier.sharedTile(id: Long, corner: State<Dp>): Modifier {
     }
 }
 
-
 /**
- * The thumbnail. While a new size loads (after a column change) the previous bitmap stays as the placeholder,
- * so zooming never flashes empty tiles. [fit] (ORIGINAL tiles) shows the whole photo inside the cell. A [source]
- * (the Vault) supplies the picture instead of the system thumbnail.
+ * The thumbnail, drawn by the tile's own node ([tile] is the tile's whole modifier chain). The request has its size,
+ * so a thumbnail already in memory shows in the tile's first frame. While a new size loads (after a column change)
+ * the previous bitmap stays as the placeholder, so zooming never flashes empty tiles. ORIGINAL tiles ([TileShared.fit])
+ * show the whole photo inside the cell. A [TileShared.source] (the Vault) supplies the picture instead of the system
+ * thumbnail. While loads are paused a picture that is not in memory leaves the placeholder.
  */
 @Composable
-private fun Thumb(item: MediaItem, sizePx: Int, fit: Boolean, source: TileSource?) {
+private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, tile: Modifier) {
     val context = LocalPlatformContext.current
+    val source = shared.source
     val last = remember { arrayOfNulls<MemoryCache.Key>(1) }
     val request = remember(item.id, item.isVideo, sizePx, source) {
         ImageRequest.Builder(context)
-            .let { b -> if (source != null) source.image(b, item, sizePx) else b.data(MediaThumb(item.uri, sizePx)) }
+            .let { b ->
+                if (source != null) {
+                    source.image(b, item, sizePx)
+                } else {
+                    val thumb = MediaThumb(item.uri, sizePx)
+                    b.data(thumb).memoryCacheKey(thumb.cacheKey).size(sizePx)
+                }
+            }
             .placeholderMemoryCacheKey(last[0])
             .crossfade(THUMB_FADE_MS)
             .build()
     }
+    val loads = shared.loads
+    val waits by remember(loads, row) { derivedStateOf { loads.waits(row) } }
+    if (source == null && waits && !inMemory(context, request)) {
+        Spacer(tile)
+        return
+    }
     AsyncImage(
         model = request,
         contentDescription = null,
-        contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
-        modifier = Modifier.fillMaxSize(),
+        contentScale = if (shared.fit) ContentScale.Fit else ContentScale.Crop,
+        modifier = tile,
         onSuccess = { last[0] = it.result.memoryCacheKey },
     )
 }
 
-/** What TalkBack gets from a tile (design 8): its description, what a tap does, and the custom actions. */
-internal class TileSemantics(
-    /** Built only when accessibility asks for it. */
-    val description: () -> String,
-    val clickLabel: String,
-    val onClick: () -> Unit,
-    val onLongClick: () -> Unit,
-    val actions: () -> List<CustomAccessibilityAction>,
-)
+private fun inMemory(context: coil3.PlatformContext, request: ImageRequest): Boolean {
+    val key = request.memoryCacheKey ?: return false
+    return SingletonImageLoader.get(context).memoryCache?.get(MemoryCache.Key(key)) != null
+}
 
 private val describeDate: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
 
