@@ -182,4 +182,6 @@ private fun OpenSourceLicences.Licence.raw(): Int = when (this) {
     OpenSourceLicences.Licence.BOUNCY_CASTLE -> R.raw.licence_bouncy_castle
     OpenSourceLicences.Licence.MIT_CLIP -> R.raw.licence_mit_clip
     OpenSourceLicences.Licence.MIT_YUNET -> R.raw.licence_mit_yunet
+    OpenSourceLicences.Licence.APACHE_2_PADDLEOCR -> R.raw.licence_apache_2_paddleocr
+    OpenSourceLicences.Licence.APACHE_2_RAPIDOCR -> R.raw.licence_apache_2_rapidocr
 }

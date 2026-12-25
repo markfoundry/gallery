@@ -17,6 +17,10 @@ object OpenSourceLicences {
         MIT_CLIP("MIT License (OpenAI CLIP)", "licence_mit_clip", "Copyright (c) 2021 OpenAI"),
         /** YuNet's own MIT licence (its copyright line): the face detector People ships in the APK. */
         MIT_YUNET("MIT License (YuNet)", "licence_mit_yunet", "Copyright (c) 2020 Shiqi Yu"),
+        /** PaddleOCR's own Apache-2.0 file (its copyright line), from upstream: the PP-OCRv4 models Live Text ships. */
+        APACHE_2_PADDLEOCR("Apache License 2.0 (PaddleOCR)", "licence_apache_2_paddleocr", "Copyright (c) 2016 PaddlePaddle Authors"),
+        /** RapidOCR's own Apache-2.0 file (its copyright line), from upstream: the ONNX conversion of those models. */
+        APACHE_2_RAPIDOCR("Apache License 2.0 (RapidOCR)", "licence_apache_2_rapidocr", "Copyright (c) 2021 RapidAI"),
     }
 
     data class Library(val name: String, val by: String, val licence: Licence, val groups: List<String>)
@@ -56,13 +60,15 @@ object OpenSourceLicences {
 
     /**
      * Model files, not libraries. Smart search's is not in the APK (the user adds it, docs/SMART-SEARCH.md); People's two
-     * face models are in the APK (`assets/models/`, docs/models.md). Their licences are listed with the app's notices too,
+     * face models and Live Text's two OCR models are in the APK (`assets/models/`, docs/models.md, docs/LIVE-TEXT.md). Their licences are listed with the app's notices too,
      * in a group of their own.
      */
     val models = listOf(
         Library("CLIP ViT-B/32, image and text models (Smart search)", "OpenAI; int8 ONNX export by Xenova on Hugging Face", Licence.MIT_CLIP, emptyList()),
         Library("YuNet face detector (People)", "Shiqi Yu, via the OpenCV Zoo", Licence.MIT_YUNET, emptyList()),
         Library("SFace face recognizer (People)", "OpenCV Zoo", Licence.APACHE_2, emptyList()),
+        Library("PP-OCRv4 text detector and recognizer (Live Text)", "PaddlePaddle authors (PaddleOCR)", Licence.APACHE_2_PADDLEOCR, emptyList()),
+        Library("PP-OCRv4 ONNX conversion (Live Text)", "RapidOCR (RapidAI)", Licence.APACHE_2_RAPIDOCR, emptyList()),
     )
 
     fun covers(group: String): Boolean = all.any { lib -> lib.groups.any { group == it || group.startsWith("$it.") } }

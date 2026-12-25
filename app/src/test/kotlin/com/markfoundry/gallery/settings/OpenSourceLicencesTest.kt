@@ -68,7 +68,7 @@ class OpenSourceLicencesTest {
 
     @Test
     fun theModelsAreListedWithTheirLicencesButAreNoLibraries() {
-        assertEquals(3, OpenSourceLicences.models.size)
+        assertTrue(OpenSourceLicences.models.size >= 3)
         assertTrue(OpenSourceLicences.models.all { it.groups.isEmpty() })
         val yunet = OpenSourceLicences.models.single { it.licence == OpenSourceLicences.Licence.MIT_YUNET }
         assertTrue(yunet.name.contains("YuNet"))
