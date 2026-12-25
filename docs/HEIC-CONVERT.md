@@ -57,11 +57,22 @@ Every step is written to `no_backup/heic-convert/journal.jsonl` (one fsynced JSO
 5. `pub`, then the id remap (below), flushed to disk, then `map`.
 6. The JPG goes to Trash through the system's request on the screen (below), then `trash`.
 
-Crash rules (`ConvertRun.recover`, run at every start, resume, Cancel and screen open): `ins` without `pub` deletes
-the row; `pub` without `map` reverses the remap and deletes the HEIC (the JPG never moved); `map` waits for Trash and
-becomes `trash` once MediaStore says the JPG is there (or gone for good). A failure that is not a crash rolls the
-photo back the same way at once and keeps the JPG ("couldn't be saved"). A row inserted before its id reached the
-journal is the one leftover possible: it stays hidden and MediaStore removes pending rows after a week.
+Crash rules (`ConvertRun.recover`, run at every start, resume, Cancel, screen open and before "Convert more" begins a new
+journal): `ins` without `pub` deletes the row; `pub` without `map` reverses the remap and deletes the HEIC (the JPG never
+moved), but only when every store gave the photo back: a store that cannot (the tags while their file is unreadable)
+leaves the HEIC and the `pub` entry as they are and the next recovery tries again, and "Convert more" does not start while
+one is left; `map` waits for Trash and becomes `trash` once MediaStore says the JPG is there (or gone for good). A failure
+that is not a crash rolls the photo back the same way at once and keeps the JPG: "couldn't be saved" when Android refused
+the HEIC, "its tags couldn't be moved" (`DATA_NOT_MOVED`) when a store refused the remap (only the stores that took the
+photo have to give it back; the one that refused never did). The journal's `pub` line records the JPG as it was when moved
+(`sname`, `spath`, `ssize`: it can differ from the plan when the photo was edited since), and every reversal uses it. A row
+inserted before its id reached the journal is the one leftover possible: it stays hidden and MediaStore removes pending rows
+after a week.
+
+Before every photo's encode the run asks the stores whether they are ready (`MediaIdStore.ready`, default true; tags: the
+file is readable and nothing waits to be written). If one is not, the run ends with `End.NOT_READY` ("your tags could not be
+read or saved ... Open Tags and choose Try again"), without having encoded anything, and the same run goes on from there when
+it is fixed.
 
 ## Trash and Undo all
 
@@ -181,10 +192,18 @@ MediaIdRemap.register(object : MediaIdStore {
 `IdChange(oldId, newId, old: FileId, new: FileId)` carries the new file's name, folder and size, which stores that
 check an entry against its file (`SameFile`) need. `remap` must be idempotent and must accept reversed changes
 (Undo all and crash recovery call it with `IdChange.reversed()`); it runs off the main thread after the HEIC is
-published and checked, before the JPG goes to Trash. A throw is logged and the run goes on. Built in
-(`BuiltInRemaps`): dates set in Photos (`date_overrides.json`), albums of the user's own (members and cover),
-memory covers (`memories.json`), and People (`PeopleEngine.movePhotos`: faces, names and cannot-links move, the
-scan marker takes the HEIC's version so it is not scanned again). The JSON stores are flushed before Trash.
+published and checked, before the JPG goes to Trash. **A throw or a `false` is logged and reported, and the photo
+stays a JPG** (its HEIC is taken back, the JPG does not go to Trash): answer `false` when the data could not be moved or
+saved, and `true` for anything that is only a rebuildable cache (a `false` stops the photo). Built in (`BuiltInRemaps`):
+dates set in Photos (`date_overrides.json`), albums of the user's own (members and cover), memory covers
+(`memories.json`), People (`PeopleEngine.movePhotos`: faces, names and cannot-links move, the scan marker takes the HEIC's
+version so it is not scanned again), and tags (`TagStore.remap`, ratings and colour labels with them: false while the tags
+file cannot be read or the move could not be saved; docs/TAGS.md section 4). The JSON stores answer only after their write
+is on disk (`BuiltInRemaps.flush()` is true), so a stuck writer keeps the JPG too.
+
+Undo all and the "HEIC is gone" path (`ConvertRun.undo`) are all or nothing for a batch: if any store cannot give the photos
+back to their JPGs, no HEIC is deleted and no photo is noted as undone, the stores that did move are put right again, the
+screen says so (`State.undoBlocked`) and Undo all can be asked again.
 
 Not remapped, on purpose: the library index, Cleanup's fingerprints and the places index rebuild from MediaStore
 (the HEIC is fingerprinted and placed like any new photo); favourites are MediaStore's own (copied).

@@ -567,7 +567,8 @@ class TagLibrary private constructor(
      * that shows no library at all is a failed read even when Trash answered: nothing changes. Per entry:
      * - in the library: found by its folder, name and size first, then by its id (an edit or a rename), each library
      *   photo for at most one entry (two photos that swapped ids each follow their own print); its key is refreshed and any
-     *   missing mark cleared;
+     *   missing mark cleared. While a volume is out or the mounted volumes are not known, the print alone is not enough for an
+     *   entry whose id is not in the read (the photo may be a twin on another volume): it waits, marked missing;
      * - in Trash (by id): kept as it is, mark cleared (the photo comes back with its tags when restored);
      * - in neither: marked missing at [nowMs]; dropped after [PRUNE_GRACE_MS] (a removed SD card must not cost the
      *   tags), or at once when this app deleted it for good: [deleted] has the id AND the print of each file just deleted,
@@ -615,12 +616,18 @@ class TagLibrary private constructor(
             taken += item.id
             liveHit[f.fileId] = item
         }
-        for (f in ordered) {
-            if (f.fileId in liveHit) continue
-            val candidates = liveByName[NameSize(f.key.name, f.key.size)] ?: continue
-            val pick = candidates.firstOrNull { it.id !in taken && SameFile.byPrint(f.key.name, f.key.path, f.key.size, it.name, it.relativePath, it.sizeBytes) } ?: continue
-            taken += pick.id
-            liveHit[f.fileId] = pick
+        // A volume that held tagged photos is not mounted, or the read could not say which are (then perhaps one is out): hold.
+        val volumeMissing = mounted == null || volumes.any { it !in mounted }
+        // The print alone is no proof while a volume is out: the copy of a photo on the missing card may be the entry's, and a twin
+        // on another volume (same folder, name and size) must not take it over. Such an entry waits, marked missing, and nothing drops it.
+        if (!volumeMissing) {
+            for (f in ordered) {
+                if (f.fileId in liveHit) continue
+                val candidates = liveByName[NameSize(f.key.name, f.key.size)] ?: continue
+                val pick = candidates.firstOrNull { it.id !in taken && SameFile.byPrint(f.key.name, f.key.path, f.key.size, it.name, it.relativePath, it.sizeBytes) } ?: continue
+                taken += pick.id
+                liveHit[f.fileId] = pick
+            }
         }
         for (f in ordered) {
             if (f.fileId in liveHit) continue
@@ -651,8 +658,6 @@ class TagLibrary private constructor(
                 else -> Plan(f, f)
             }
         }
-        // A volume that held tagged photos is not mounted, or the read could not say which are (then perhaps one is out): hold.
-        val volumeMissing = mounted == null || volumes.any { it !in mounted }
         val due = plans.filter { it.graceDrop }
         val hold = volumeMissing || due.size > files.size * PRUNE_MAX_FRACTION
         // The ones that go this pass: the longest missing first, at most PRUNE_PER_PASS.

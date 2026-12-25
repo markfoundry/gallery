@@ -629,6 +629,12 @@ private fun RunBody(
                 }
             }
         }
+        if (s.lastEnd == ConvertRun.End.NOT_READY && !running) {
+            item(key = "not-ready") { Banner(ConvertText.NOT_READY, icon = Icons.Outlined.WarningAmber, tone = BannerTone.WARNING) }
+        }
+        if (s.undoBlocked.isNotEmpty()) {
+            item(key = "undo-blocked") { Banner(ConvertText.undoBlocked(s.undoBlocked), icon = Icons.Outlined.WarningAmber, tone = BannerTone.WARNING) }
+        }
         if (waiting > 0) {
             item(key = "trash") {
                 val manage = MediaManage.isGranted(context)

@@ -3,6 +3,7 @@ package com.markfoundry.gallery.convert
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -32,6 +33,14 @@ class ConvertRunTest {
         /** The stores that fail to take a photo over, by the photo's JPG id (the names [RunPort.remap] answers with). */
         val failingStores = HashMap<Long, List<String>>()
 
+        /** Stores that took a photo over and then cannot give it back, by the photo's JPG id (only a reversal fails). */
+        val reverseFailures = HashMap<Long, List<String>>()
+
+        /** What [storesNotReady] answers; [notReadyFrom] sets it while that photo is converted (the store breaks mid-run). */
+        var notReady: List<String> = emptyList()
+        var notReadyFrom = -1L
+        var converts = 0
+
         /** The album: id to the file it was added as ([AlbumRemap] semantics: only a matching file moves). */
         val album = LinkedHashMap<Long, FileId>()
         var remapCalls = 0
@@ -54,6 +63,8 @@ class ConvertRunTest {
 
         override fun convert(p: Planned, preset: QualityPreset, quality: Int, allow: Allow, out: File): PhotoConverter.Outcome {
             if (p.sourceId == throwOn) throw IllegalStateException("codec died")
+            converts++
+            if (p.sourceId == notReadyFrom) notReady = listOf("tags")
             kept[p.sourceId]?.let { return PhotoConverter.Outcome.Kept(it) }
             out.writeBytes(ByteArray((p.file.size / 2000).toInt()))
             point("converted", p.sourceId)
@@ -105,8 +116,12 @@ class ConvertRunTest {
                 }
                 point("remapped-before-journal", c.oldId)
             }
-            return changes.flatMap { failingStores[it.oldId] ?: failingStores[it.newId] ?: emptyList() }.distinct()
+            return changes.flatMap { c ->
+                (failingStores[c.oldId] ?: failingStores[c.newId] ?: emptyList()) + (if (c.oldId >= 1000) reverseFailures[c.newId].orEmpty() else emptyList())
+            }.distinct()
         }
+
+        override fun storesNotReady(): List<String> = notReady
 
         fun heicOf(jpgId: Long): Long? = rows.entries.firstOrNull { (_, r) -> r.file.name == "IMG_$jpgId.heic" }?.key
     }
@@ -158,7 +173,8 @@ class ConvertRunTest {
         assertEquals(ConvertRun.End.DONE, runOf(j, port).run({ false }))
         val state = j.load()!!
         assertEquals(Step.KEPT, state.entries.getValue(1).step)
-        assertEquals(SkipReason.NOT_SAVED, state.entries.getValue(1).reason)
+        assertEquals("its own reason, not \"Android didn't take the HEIC\"", SkipReason.DATA_NOT_MOVED, state.entries.getValue(1).reason)
+        assertTrue(SkipReason.DATA_NOT_MOVED.failure)
         assertFalse("the JPG with the tags stays", port.rows.getValue(1).trashed)
         assertNull("no HEIC is left beside it", port.heicOf(1))
         // Everything else that follows the photo is back on the JPG.
@@ -265,5 +281,131 @@ class ConvertRunTest {
     @Test
     fun noJournalNoRun() {
         assertEquals(ConvertRun.End.NO_RUN, runOf(journal(), FakePort()).run({ false }))
+    }
+
+    @Test
+    fun aStoreThatTookThePhotoAndCannotGiveItBackKeepsTheHeicForTheNextRecovery() {
+        val port = FakePort()
+        val j = start(port, 1, 2)
+        port.failingStores[1] = listOf("tags") // never took photo 1
+        port.reverseFailures[1] = listOf("albums") // took it, and now cannot give it back
+        assertEquals(ConvertRun.End.DONE, runOf(j, port).run({ false }))
+        val state = j.load()!!
+        assertEquals("not rolled back: the data would be left on a HEIC that is deleted", Step.PUBLISHED, state.entries.getValue(1).step)
+        assertNotNull(port.heicOf(1))
+        assertFalse(port.rows.getValue(1).trashed)
+        assertEquals(Step.TRASHED, state.entries.getValue(2).step)
+        // Once the stores work again, the next recovery (which cannot know which took the photo, so asks all) takes the HEIC back.
+        port.failingStores.clear()
+        port.reverseFailures.clear()
+        runOf(j, port).recover(j.load()!!)
+        assertNull(port.heicOf(1))
+        assertEquals(Step.TODO, j.load()!!.entries.getValue(1).step)
+        assertEquals("IMG_1.jpg", port.album.getValue(1).name)
+    }
+
+    @Test
+    fun aCrashedPhotoWhoseStoresCannotGiveItBackKeepsItsHeicUntilTheyCan() {
+        val port = FakePort()
+        val j = start(port, 1)
+        port.crashAt = "remapped-before-journal"
+        port.crashPhoto = 1
+        runCatching { runOf(j, port).run({ false }) }
+        assertEquals(Step.PUBLISHED, j.load()!!.entries.getValue(1).step)
+        port.reverseFailures[1] = listOf("tags")
+        assertEquals(ConvertRun.End.DONE, runOf(j, port).run({ false }))
+        assertEquals("the HEIC and its entry stay: deleting it would strand the tags", Step.PUBLISHED, j.load()!!.entries.getValue(1).step)
+        assertNotNull(port.heicOf(1))
+        port.reverseFailures.clear()
+        runOf(j, port).recover(j.load()!!)
+        assertNull(port.heicOf(1))
+        assertEquals(Step.TODO, j.load()!!.entries.getValue(1).step)
+    }
+
+    @Test
+    fun aRollBackHandsTheStoresTheJpgThatWasReallyMovedNotTheOneThatWasPlanned() {
+        val port = FakePort()
+        val j = start(port, 1)
+        // The JPG was edited after the run was planned: the stores are told the file as it is now, so is every reversal.
+        val edited = FileId("IMG_1.jpg", "DCIM/Camera/", 3_100_000)
+        port.rows.getValue(1).file = edited
+        port.album[1] = edited
+        port.failingStores[1] = listOf("tags")
+        assertEquals(ConvertRun.End.DONE, runOf(j, port).run({ false }))
+        assertEquals(Step.KEPT, j.load()!!.entries.getValue(1).step)
+        assertEquals(edited, port.album.getValue(1))
+    }
+
+    @Test
+    fun aStoreThatIsNotReadyStopsTheRunBeforeAnythingIsEncoded() {
+        val port = FakePort()
+        val j = start(port, 1, 2)
+        port.notReady = listOf("tags")
+        assertEquals(ConvertRun.End.NOT_READY, runOf(j, port).run({ false }))
+        assertEquals("no encode, no row in the library", 0, port.converts)
+        assertTrue(port.rows.values.none { it.file.name.endsWith(".heic") })
+        assertEquals(2, j.load()!!.todo().size)
+        assertFalse(j.load()!!.ended)
+        // Fixed: the same run goes on where it was.
+        port.notReady = emptyList()
+        assertEquals(ConvertRun.End.DONE, runOf(j, port).run({ false }))
+        assertEquals(2, j.load()!!.converted().size)
+    }
+
+    @Test
+    fun aStoreThatBreaksMidRunStopsItBeforeTheNextPhotoIsEncoded() {
+        val port = FakePort()
+        val j = start(port, 1, 2, 3)
+        port.notReadyFrom = 1 // the tags file goes bad while photo 1 is being converted
+        assertEquals(ConvertRun.End.NOT_READY, runOf(j, port).run({ false }) )
+        assertEquals("photo 1 was already under way and finishes; 2 and 3 are never encoded", 1, port.converts)
+        assertEquals(Step.TRASHED, j.load()!!.entries.getValue(1).step)
+        assertEquals(listOf(2L, 3L), j.load()!!.todo().map { it.sourceId })
+    }
+
+    private fun waitingRun(port: FakePort, vararg ids: Long): ConvertJournal {
+        val j = start(port, *ids)
+        assertEquals(ConvertRun.End.DONE, runOf(j, port).run({ false }))
+        return j
+    }
+
+    @Test
+    fun undoAllPutsEveryStoreBackThenDeletesTheHeicsAndNotesThePhotos() {
+        val port = FakePort(canManage = false)
+        val j = waitingRun(port, 1, 2)
+        val heics = listOf(port.heicOf(1)!!, port.heicOf(2)!!)
+        assertEquals(emptyList<String>(), runOf(j, port).undo(j.load()!!.waitingForTrash()))
+        assertTrue(heics.none { it in port.rows })
+        assertEquals(listOf(Step.UNDONE, Step.UNDONE), j.load()!!.entries.values.map { it.step })
+        assertEquals(setOf(1L, 2L), port.album.keys)
+    }
+
+    @Test
+    fun undoAllThatAStoreCannotDoDeletesNothingNotesNothingAndLeavesEverythingAsItWas() {
+        val port = FakePort(canManage = false)
+        val j = waitingRun(port, 1, 2)
+        val heics = listOf(port.heicOf(1)!!, port.heicOf(2)!!)
+        port.reverseFailures[1] = listOf("tags")
+        assertEquals(listOf("tags"), runOf(j, port).undo(j.load()!!.waitingForTrash()))
+        assertTrue("both HEICs stay, the good photo's too: the batch is all or nothing", heics.all { it in port.rows })
+        assertEquals(listOf(Step.REMAPPED, Step.REMAPPED), j.load()!!.entries.values.map { it.step })
+        assertEquals("what did move back was put right again", heics.toSet(), port.album.keys)
+        // A retry that works finishes it.
+        port.reverseFailures.clear()
+        assertEquals(emptyList<String>(), runOf(j, port).undo(j.load()!!.waitingForTrash()))
+        assertTrue(heics.none { it in port.rows })
+        assertEquals(listOf(Step.UNDONE, Step.UNDONE), j.load()!!.entries.values.map { it.step })
+    }
+
+    @Test
+    fun aJpgWhoseHeicIsAlreadyGoneKeepsItsEntryWhenItsStoresCannotMoveBack() {
+        val port = FakePort(canManage = false)
+        val j = waitingRun(port, 1)
+        val heic = port.heicOf(1)!!
+        port.rows.remove(heic) // trashed or deleted by the user meanwhile
+        port.reverseFailures[1] = listOf("tags")
+        assertEquals(listOf("tags"), runOf(j, port).undo(j.load()!!.waitingForTrash(), deleteHeic = false))
+        assertEquals(Step.REMAPPED, j.load()!!.entries.getValue(1).step)
+        assertEquals("nothing points at the HEIC that is gone again", setOf(1L), port.album.keys)
     }
 }

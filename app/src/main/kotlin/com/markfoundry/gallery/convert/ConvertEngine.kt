@@ -67,6 +67,8 @@ class ConvertEngine private constructor(private val app: Context) {
         /** JPGs Undo all must get back from Trash through the system dialog (no media management). */
         val toRestore: List<Long> = emptyList(),
         val undoing: Boolean = false,
+        /** The stores that could not give the photos back at the last Undo all: nothing was deleted, and a retry is safe. */
+        val undoBlocked: List<String> = emptyList(),
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.e(TAG, "scope: failed", e) })
@@ -276,9 +278,19 @@ class ConvertEngine private constructor(private val app: Context) {
         val el = eligible(options.allow, options.onlyOlderThanWeek) ?: return false
         if (el.items.isEmpty() || s.running || s.run?.let { !it.ended || it.waitingForTrash().isNotEmpty() } == true) return false
         scope.launch {
-            runLock.withLock {
+            val began = runLock.withLock {
+                // What the last run left half done is put right first: a new journal would forget its HEIC, a permanent duplicate.
+                journal.load()?.let { newRun().recover(it) }
+                if (journal.load()?.let { ConvertJournal.recovery(it).isNotEmpty() } == true) return@withLock false
                 journal.begin(UUID.randomUUID().toString(), System.currentTimeMillis(), options, el.items.map(ConvertPlan::planned))
                 journal.quality(estimate.quality)
+                true
+            }
+            if (!began) {
+                Log.w(TAG, "start: the last run still has a HEIC to put right (a store cannot give its photo back); no new run")
+                _state.update { it.copy(lastEnd = ConvertRun.End.NOT_READY) }
+                reloadNow()
+                return@launch
             }
             cancelRequested = false
             _state.update { it.copy(lastEnd = null, progress = null) }
@@ -384,7 +396,7 @@ class ConvertEngine private constructor(private val app: Context) {
         if (s.running || s.run == null) return
         scope.launch {
             runLock.withLock {
-                _state.update { it.copy(undoing = true) }
+                _state.update { it.copy(undoing = true, undoBlocked = emptyList()) }
                 val run = journal.load() ?: return@withLock
                 finishUndo(run.waitingForTrash())
             }
@@ -414,15 +426,8 @@ class ConvertEngine private constructor(private val app: Context) {
 
     private fun finishUndo(entries: List<Entry>, deleteHeic: Boolean = true) {
         if (entries.isEmpty()) return
-        BuiltInRemaps.register(app)
-        val changes = entries.mapNotNull { e -> e.newId?.let { id -> e.target?.let { t -> IdChange(e.sourceId, id, e.planned.file, t).reversed() } } }
-        MediaIdRemap.apply(changes)
-        BuiltInRemaps.flush()
-        for (e in entries) {
-            val id = e.newId
-            if (deleteHeic && id != null && !library.delete(id)) Log.w(TAG, "finishUndo: HEIC $id of ${e.sourceId} could not be deleted")
-            journal.undone(e.sourceId)
-        }
+        val failed = newRun().undo(entries, deleteHeic)
+        if (failed.isNotEmpty()) _state.update { it.copy(undoBlocked = failed) }
     }
 
     companion object {
@@ -466,11 +471,10 @@ internal class AndroidRunPort(private val converter: PhotoConverter?, private va
 
     override fun trash(ids: Collection<Long>): Set<Long> = emptySet()
 
-    override fun remap(changes: List<IdChange>): List<String> {
-        val failed = MediaIdRemap.apply(changes)
-        BuiltInRemaps.flush()
-        return failed
-    }
+    // Each JSON store answers only once its write is on disk (BuiltInRemaps).
+    override fun remap(changes: List<IdChange>): List<String> = MediaIdRemap.apply(changes)
+
+    override fun storesNotReady(): List<String> = MediaIdRemap.notReady()
 
     private companion object {
         const val TAG = "HeicConvert"
