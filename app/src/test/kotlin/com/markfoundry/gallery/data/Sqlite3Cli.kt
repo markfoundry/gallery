@@ -180,6 +180,10 @@ class Sqlite3UpgradeDb(private val file: String, private val inject: (Stmt) -> T
         (0 until a.length()).map { a.getJSONObject(it).let { r -> TagsSql.TagNameRow(r.getLong("id"), r.getString("name"), r.getInt("colour")) } }
     }
 
+    override fun check(sql: String) {
+        query(sql)
+    }
+
     override fun exec(stmt: Stmt) {
         inject(stmt)?.let { throw it }
         val bound = Sqlite3Cli.bind(stmt)

@@ -393,6 +393,10 @@ private class AndroidUpgradeDb(private val db: SQLiteDatabase) : UpgradeDb {
         buildList { while (c.moveToNext()) add(TagsSql.TagNameRow(c.getLong(0), c.getString(1), c.getInt(2))) }
     }
 
+    override fun check(sql: String) {
+        db.rawQuery(sql, null).use { it.moveToFirst() }
+    }
+
     override fun exec(stmt: Stmt) {
         try {
             if (stmt.args.isEmpty()) db.execSQL(stmt.sql) else db.execSQL(stmt.sql, stmt.args.toTypedArray())
