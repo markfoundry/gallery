@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.QueryStats
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
@@ -286,6 +287,7 @@ fun AlbumsTab(
                     onVault = { onOpenRoute(if (vaultSetUp == false) Route.VAULT_SETUP else Route.VAULT) },
                     onCleanup = { onOpenRoute(Route.CLEANUP) },
                     onTrash = { onOpenCollection(CollectionKind.TRASH) },
+                    onStats = { onOpenRoute(Route.STATS) }, // statsblur
                 )
             }
             // statsblur: only while some folder is blurred.
@@ -487,6 +489,7 @@ private fun Tools(
     onVault: () -> Unit,
     onCleanup: () -> Unit,
     onTrash: () -> Unit,
+    onStats: () -> Unit, // statsblur
 ) {
     // Dot style: one outlined group of four rows instead of the 2 x 2 grid (DESIGN-DOT 5).
     if (LocalUiStyle.current.isDot) {
@@ -495,6 +498,7 @@ private fun Tools(
             Tool(Icons.Outlined.Lock, "Vault", vault, onVault),
             Tool(Icons.Outlined.CleaningServices, "Cleanup", cleanup, onCleanup),
             Tool(Icons.Outlined.Delete, "Trash", trash, onTrash),
+            Tool(Icons.Outlined.QueryStats, "Stats", null, onStats), // statsblur
         )
         ToolGroup(tools, Modifier.hiddenHeading("Tools"))
         return
@@ -507,6 +511,11 @@ private fun Tools(
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
             ToolCard(Icons.Outlined.CleaningServices, "Cleanup", onCleanup, Modifier.weight(1f).fillMaxHeight(), status = cleanup)
             ToolCard(Icons.Outlined.Delete, "Trash", onTrash, Modifier.weight(1f).fillMaxHeight(), status = trash)
+        }
+        // statsblur: a third row, one card wide.
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            ToolCard(Icons.Outlined.QueryStats, "Stats", onStats, Modifier.weight(1f).fillMaxHeight())
+            Spacer(Modifier.weight(1f))
         }
     }
 }
