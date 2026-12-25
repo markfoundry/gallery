@@ -250,3 +250,31 @@ All blooms are warm and in one hue family, so none of the eight carries a distan
 By eye: for white, 7 light (Day / Ember); for black, 7 dark (Night / Amber glow). The pair reads as one icon in two modes because the hill is the same shape and the same colour in both. Android has no separate light and dark launcher icon, so a pair can only ship as one of the two, or as a user-selectable alternate icon, which the app does not have.
 
 Pairs in the picker after this trial: 3,913, of which 360 are flagged too close. The earlier counts in section 5 are from before the trial tiles were added.
+
+## 7. Trial: the two pinned full-wheel pairs and a safer sibling of each
+
+The owner pinned icon 6 / Ink / Spectrum and icon 6 / Day / Spectrum in the picker and asked to try them. Both carry the "too close" flag. This is a trial. Nothing is applied; the app's icon is still icon 1.
+
+Sheet: `docs/brand/round5-spectrum-pair.png` (A and B as pinned, then A2 and B2). The four are also a group on the picker's Picks view. To try one: `tools/icon3d/apply.sh 6 round5 "<tile>" "<glyph>"`.
+
+| # | Pair | Contrast | Score | Flag | Weakest point |
+| --- | --- | ---: | ---: | --- | --- |
+| A, as pinned | Ink / Spectrum | 6.2 | 75.9 | too close | Flagged: red, yellow, green, blue, violet in wheel order round a centre is the colour logic of the big photo apps. |
+| B, as pinned | Day / Spectrum | 2.5 | 67.4 | too close | Flagged, and the nearest of the four: full wheel on a white tile is exactly where the two biggest photo icons sit. |
+| A2, safer | Ink / Afterglow | 7.6 | 83.3 | note | The tile has little edge on a black wallpaper; the hill and bloom carry it. |
+| B2, safer | Day / Daybreak | 3.2 | 77.1 | note | The amber leaf is the palest part on white, and a white tile has no edge on a white wallpaper. |
+
+**What the flag means.** Spectrum puts red, amber, green, blue and violet on the five leaves in wheel order. Known icons that do the same: Google Photos (four-colour pinwheel on white), Apple Photos (eight overlapping petals over the whole wheel on white) and the rainbow variant of Samsung Gallery (a many-coloured flower). Against them, on four axes:
+
+- Shape: differs (five separate turning leaves, not half discs or overlapping ovals).
+- Motif: the same (petals round an open centre). The hill adds something, but the bloom is what is read at 48 px.
+- Colour logic: the same (one hue per petal, the full wheel in order, with the red, yellow, green and blue of the best known one).
+- Composition: differs (bloom off centre above a hill, not centred alone). On Day the white ground is the same as theirs; on Ink it is not.
+
+So A (Ink) differs on 2 of 4 with a different ground, and B (Day) on 2 of 4 with the same ground: B is the nearest thing in the picker to those icons. The risk is not that it is a copy, since no shape is taken. The risk is a first glance on a store listing or a home screen: a many-coloured flower on white says "the photos app from the phone maker", which can read as imitation in a store review, bring user confusion, and makes the icon hard to own. This is a design judgement, not legal advice.
+
+**The safer siblings.** Same tile, same geometry, five hues over about 205 degrees of the wheel (amber round through red and violet to blue), uneven steps, no green and no pure yellow, and no leaf in the hill's persimmon. Afterglow is tuned light for black tiles, Daybreak deep for white tiles. Both are icon 6 only. They differ on 3 of 4 axes (shape, colour logic, composition) and carry a note, not a flag.
+
+By eye: A2 (Ink / Afterglow). It keeps the many-coloured look the owner pinned, has the highest contrast and score of the four, and the dark ground is one more step away from the white-tile photo icons. B2 is the pick if the tile must be white.
+
+Scoring change made here: a pair flagged too close now gets 0.25 on the distance criterion (before, the flag only kept it out of the ranking), so flagged scores in the picker are lower than in section 5. Pairs after this trial: 3,999, of which 360 are flagged.
