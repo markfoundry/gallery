@@ -89,5 +89,7 @@ class DriveCopyTest {
         assertEquals("Copied 2 files to Pictures/Trips, 1 could not be copied", DriveCopy.summary(2, 0, 1, "Pictures/Trips/"))
         assertEquals("Nothing to copy: all 2 were already on this phone", DriveCopy.summary(0, 2, 0, "Pictures/Trips/"))
         assertEquals("Could not copy 1 file", DriveCopy.summary(0, 0, 1, "Pictures/Trips/"))
+        assertEquals("Stopped. Copied 2 files to Pictures/Trips", DriveCopy.summary(2, 0, 0, "Pictures/Trips/", stopped = true))
+        assertEquals("Stopped.", DriveCopy.summary(0, 0, 0, "Pictures/Trips/", stopped = true))
     }
 }

@@ -44,12 +44,12 @@ object DriveCopy {
 
     private fun norm(path: String) = path.trim().trimEnd('/').lowercase(Locale.ROOT)
 
-    /** One line for the snackbar after a copy. */
-    fun summary(copied: Int, skipped: Int, failed: Int, folder: String): String {
+    /** One line for the snackbar after a copy; [stopped]: the user pressed Cancel. */
+    fun summary(copied: Int, skipped: Int, failed: Int, folder: String, stopped: Boolean = false): String {
         val where = folder.trimEnd('/')
         fun files(n: Int) = if (n == 1) "1 file" else "${SizeFormat.count(n)} files"
-        return when {
-            copied == 0 && failed == 0 && skipped == 0 -> "Nothing to copy"
+        val base = when {
+            copied == 0 && failed == 0 && skipped == 0 -> if (stopped) "" else "Nothing to copy"
             copied == 0 && failed == 0 -> if (skipped == 1) "Nothing to copy: it was already on this phone" else "Nothing to copy: all $skipped were already on this phone"
             copied == 0 && skipped == 0 -> "Could not copy ${files(failed)}"
             else -> buildString {
@@ -58,5 +58,6 @@ object DriveCopy {
                 if (failed > 0) append(if (failed == 1) ", 1 could not be copied" else ", $failed could not be copied")
             }
         }
+        return if (stopped) "Stopped. $base".trim() else base
     }
 }
