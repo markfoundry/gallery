@@ -1,7 +1,7 @@
 # Performance
 
-How the release build is measured, what was found and fixed (perf3, 25 Dec 2026), and what is still open. Budgets are
-in design section 8.
+How the release build is measured, what was found and fixed (perf3 and round 4, 25 Dec 2026), and what is still open.
+Budgets are in design section 8.
 
 ## Method
 
@@ -27,14 +27,18 @@ Tools, all in `tools/perf/`, emulator only (they refuse any serial that is not `
 - `trace_frames.py <trace> --pid <pid>` reads that trace: frames, main-thread WORK per frame, main-thread time outside
   frames, the worst frames with what ran inside them, CPU per app thread, thumbnail loads and the landing time after
   the last touch, and the slowest named sections.
-- `ab.sh <flow> <rounds> name=apk|name=pkg:<package> ...` interleaves rounds of several builds.
+- `ab.sh <flow> <rounds> name=apk|name=pkg:<package> ...` interleaves rounds of several builds and keeps each run's
+  breakdown (`tmp/perf/ab-<flow>-<name>-<round>.txt`). `AB_FRESH_THUMBS=1` empties the media provider's thumbnail
+  cache before every run (round 4: with the full library it fills the emulator's disk).
+- `measure.py look Dot` (or `Classic`, ...) applies a Look through the Settings home card, to measure the other looks.
 
 Flows (`measure.py`, 1080 x 2400 at 420 dpi, Classic look): `startup`, `fling` (8 fast flings down, 8 up), `slow`
-(drags), `scroller` (thumb drag down and up), `pinch` (two-finger raw touch events: out, out, in, in), `viewer_open`
-(tap a tile, back, four times), `viewer` (open, six swipes, info sheet up and down, swipe down to close), `tabs`
-(Library, Search, Photos, three times), `library` (open Library and fling it), `settings` (gear, scroll, back, three
-times), `select` (long press and drag down, three taps, back), `observer` (scrolling while another app favourites and
-unfavourites a photo, so two real content-observer reloads land mid-scroll).
+(drags), `scroller` (thumb drag down and up), `scroller_stops` (thumb dragged down in four legs, resting 400 ms after
+each), `pinch` (two-finger raw touch events: out, out, in, in), `viewer_open` (tap a tile, back, four times), `viewer`
+(open, six swipes, info sheet up and down, swipe down to close), `tabs` (Library, Search, Photos, three times),
+`library` (open Library and fling it), `settings` (gear, scroll, back, three times), `select` (long press and drag down,
+three taps, back), `observer` (scrolling while another app favourites and unfavourites a photo, so two real
+content-observer reloads land mid-scroll).
 
 **What the numbers mean on this emulator.** The AVD renders with SwiftShader (ANGLE on the host CPU), so almost every
 frame waits for the render thread: gfxinfo jank and frame percentiles measure SwiftShader, not the app (a fast fling
@@ -196,33 +200,323 @@ already).
 Not measured: the phone (S24) itself, a Macrobenchmark run (no `androidx.benchmark` in the cache), memory as live
 objects, a real SQLite corruption (the corrupt-file path is tested against the store interface only).
 
+## Round 4: grid tiles, fast scroller, album stores (perf4, 25 Dec 2026)
+
+Library: 15,000 photos, 1,800 videos and the sample items (`make_library.py`). Base = main `6556eb1`; every build is a
+release build installed side by side (a local `applicationIdSuffix`, not committed) and speed-compiled, and every A/B
+interleaves its rounds. Each run is one cold start, one warm-up play and one traced play (`ab.sh`); every round's
+breakdown is in the tables below. `trace_frames.py` now also prints the GCs in the trace and how long the main thread
+waited on GC suspends (`FullSuspendCheck`, thread list lock contention, `WaitForGcToComplete`).
+
+Summary (medians of interleaved rounds, emulator; per-round values in the sections below; the Classic scroller row is
+b5, which this flow cannot tell from the branch):
+
+| Flow | Metric | Base | Branch |
+|---|---|---|---|
+| Fast-scroller drag, Classic (5 rounds, b5) | WORK per frame; p99; worst frame | 20.6; 162; 250 ms | 10.8; 54; 61 ms |
+| | main thread waiting on GC; thumbnail loads | 177 ms; 1,929 | 64 ms; 85 |
+| Fast-scroller drag, Dot (5 rounds) | WORK per frame; p99; worst frame | 14.7; 85; 113 ms | 9.0; 52; 59 ms |
+| Stop-and-go drag, Classic (3 rounds) | worst frame; frames over 16.7 ms | 115 ms; 27 | 22.5 ms; 1 |
+| Fast fling, Classic (5 rounds) | WORK total; main-thread CPU; p99 | 2,026; 1,763; 28.3 ms | 1,785; 1,553; 24.0 ms |
+| Fast fling, Dot (5 rounds) | WORK total; main-thread CPU; p99 | 1,643; 1,566; 19 ms | 1,717; 1,584; 28 ms (no gain) |
+| Cold start (5 rounds) | Fully drawn | 219 ms | 220 ms |
+| Viewer open and back x4; select; pinch (3 rounds) | WORK total | 417; 127; 193 ms | 412; 132; 191 ms |
+| Album edit, search index (host JVM) | rebuild | 5 ms | 1 ms |
+| Album stores at start (host JVM, 349 KB file) | load | 12 ms (3 parses) | 4 ms (1 parse) |
+
+What changed:
+
+1. **A tile is one layout node with almost no per-tile setup** (`MediaTile.kt`, `TileMotion.kt`). Before, each tile
+   was two nested Boxes plus the image, ran three `animateFloatAsState` (selection, favourite, press: each one an
+   `Animatable`, a coroutine and a channel, even when nothing ever animates), read `selecting` in composition and
+   built a fresh `TileSemantics` with four lambdas per tile. Now the whole chain (semantics, selection ring,
+   shared bounds, scale and clip, background, badges) sits on the image's own node. `TileFloat` starts a coroutine
+   only when its target changes, the grid has one `PressFeedback` that animates only the pressed and the released
+   tile, and one `TileShared` and `TileA11y` per grid carry what every tile shares. `selecting` (for the click label)
+   is read inside the semantics block instead of in each tile's composition.
+2. **The thumbnail request has its size and key** (`MediaThumb.kt`). `.size(thumbPx)` replaces Coil's
+   `ConstraintsSizeResolver` (7.5% of main-thread time in the perf3 profile): Coil now starts the request when the
+   node is first applied and reads the memory cache there, so a cached thumbnail shows in the tile's first frame. That
+   work moved rather than shrank (final set below). The explicit memory cache key lets a paused tile check the cache
+   (3). The fetcher now reports `isSampled = false`: its result depends only on the key's size bucket, and a "sampled"
+   400 x 300 result was treated as too small for a 320 request and fetched again.
+3. **Thumbnail loads pause while the fast-scroller thumb moves** (`ThumbLoads`, `FastScroller.kt`; design 5.5: the
+   grid may show placeholders; thumbnails for the landing position load first). Each drag frame shows a new page;
+   loading every page only to drop it a frame later meant about 1,900 decodes per drag and 180 ms of main-thread GC
+   waits. While paused, a tile shows a thumbnail already in memory or its placeholder. After 150 ms without moving,
+   or on release, the tiles on screen start loading, six a frame from the top: switching every waiting tile to an
+   image in one frame (b4 below) cost that frame 110 to 240 ms here. A release that jumps the grid to its landing row
+   pauses the loads first, so the landing page comes in the same way (b6). Behaviour change: during a drag, pages that
+   were never loaded stay as placeholders until the thumb rests.
+4. **The search index keeps its library part across album edits** (`domain/Search.kt`, target 4). The sorted items,
+   names, folder strings, date keys and screenshot flags depend only on the visible items and the zone; an album edit
+   now only rebuilds the album overlay. `Albums.visibleItems` returns the same list for the same items and hidden set,
+   so the reuse holds across recompositions. Host JVM, 16,800 items and 20 albums of 500: full build 5 ms, overlay
+   1 ms.
+5. **Album stores parse each file once at start** (`data/OrganizeStores.kt`, `settings/DurableJson.kt`). The damage
+   check, the version read and the decode each parsed `virtual_albums.json` and `album_prefs.json`; now one parsed
+   object serves all three (`JsonFileState.ofObject`). Host JVM, a 349 KB `virtual_albums.json`: 12 ms before, 4 ms
+   after. The test installs have no virtual albums, so the start-up runs below cannot show this one. Behaviour change:
+   an `album_prefs.json` that is valid JSON but not an object (an array) now counts as damaged and is moved to
+   `.bak`, as `virtual_albums.json` already was.
+
+Builds: base; b1 = changes 1 and 2; b2 = b1 with hardware thumbnails (rejected below); b4 = b1 with change 3, resuming
+every tile at once; b5 = b4 with the ramped resume; b6 = b5 with the landing paused too (the branch); box = b4 with
+`SharedTransitionLayout` replaced by a `Box` (an experiment, not kept).
+
+The emulator's data partition is 6 GB. With the full synthetic library, the media provider's thumbnail cache
+(`Pictures/.thumbnails`, about 130 KB a thumbnail) outgrew it during these runs: at 100% the app crashed at start
+(WorkManager could not create its database) and the provider stopped caching. The cache was emptied once before the
+scroller set below, and from then on `ab.sh` empties it before every run (`AB_FRESH_THUMBS=1`); each run's warm-up
+play fills it again for that flow. Results from before and after are not compared with each other.
+
+**Tiles and the sized request, first set** (`fling`: 8 fast flings down and 8 up; base, b1 and b2 interleaved over 5
+rounds; b1's first round was lost to an adb disconnect, so its rounds are 2 to 5).
+
+| Fling, first set | base | b1 | b2 |
+|---|---|---|---|
+| WORK total, ms | 1703, 1766, 1612, 1713, 2923 (**1713**) | 1487, 1521, 1127, 1339 (**1413**) | 3066, 1580, 2633, 2108, 2721 (**2633**) |
+| frames | 505, 446, 289, 426, 244 (**426**) | 459, 421, 403, 351 (**412**) | 330, 452, 441, 444, 443 (**443**) |
+| WORK p50, ms | 2.5, 3, 3.4, 2.8, 6.2 (**3**) | 2.2, 2.6, 2, 2.9 (**2.4**) | 2.5, 1.8, 2.6, 2.4, 2.8 (**2.5**) |
+| WORK p90, ms | 6.9, 7.9, 11.4, 8.5, 22.9 (**8.5**) | 6.8, 7.9, 6.2, 8 (**7.35**) | 22.8, 8.1, 16.5, 11.9, 16.3 (**16.3**) |
+| WORK p99, ms | 14, 17.1, 49.4, 19.1, 116.9 (**19.1**) | 10.7, 17, 13.8, 17.1 (**15.4**) | 81.5, 28.6, 41.2, 30.3, 41.8 (**41.2**) |
+| WORK max, ms | 23.2, 28.4, 58.9, 23.9, 248.8 (**28.4**) | 62.6, 21.2, 23.7, 28.6 (**26.15**) | 265.1, 45.4, 62.4, 48.2, 63.2 (**62.4**) |
+| frames over 8.3 ms | 30, 38, 48, 46, 96 (**46**) | 27, 35, 23, 32 (**29.5**) | 98, 45, 85, 73, 92 (**85**) |
+| frames over 16.7 ms | 2, 6, 17, 6, 38 (**6**) | 3, 6, 3, 4 (**3.5**) | 49, 11, 44, 28, 43 (**43**) |
+
+b1 won all four paired rounds on WORK total (median 1,413 against 1,713 ms), with p90 7.3 against 8.5 ms and half as
+many frames over 16.7 ms. b2 decoded the system thumbnail itself (`openTypedAssetFile` and `ImageDecoder` with the
+hardware allocator, software for rotated ones) instead of `loadThumbnail`: its main-thread WORK was above b1's in all
+four paired rounds (median 2,633 ms, p90 16.3 ms, 43 frames over 16.7 ms), so it was dropped. This set ran before the
+thumbnail cache was emptied; the final comparison is below.
+
+**Fast-scroller drag** (`scroller`: thumb down 2.5 s, rest, up 2.5 s; 5 interleaved rounds, values per round and the
+median in bold). Every round drew at least as many frames in b4 and b5 as in base, so every drag grabbed the thumb.
+
+| Scroller drag | base | b4 | b5 |
+|---|---|---|---|
+| WORK total, ms | 3574, 4163, 4058, 3728, 3853 (**3853**) | 3126, 3204, 3042, 2888, 3029 (**3042**) | 3218, 2953, 2924, 2808, 2938 (**2938**) |
+| frames | 201, 145, 182, 181, 187 (**182**) | 268, 175, 277, 278, 275 (**275**) | 223, 273, 269, 280, 275 (**273**) |
+| WORK per frame, mean ms | 17.8, 28.7, 22.3, 20.6, 20.6 (**20.6**) | 11.7, 18.3, 11, 10.4, 11 (**11**) | 14.4, 10.8, 10.9, 10, 10.7 (**10.8**) |
+| WORK p90, ms | 54.8, 75.9, 59.8, 50.3, 56 (**56**) | 29.5, 39.2, 24.4, 25.7, 27.5 (**27.5**) | 30.2, 27.9, 29.2, 27.1, 28.1 (**28.1**) |
+| WORK p99, ms | 76.6, 232.7, 121.2, 215.2, 162 (**162**) | 70.9, 105.4, 56.9, 58.4, 61.9 (**61.9**) | 70.5, 48.7, 53.8, 48.2, 53.7 (**53.7**) |
+| WORK max, ms | 187.6, 345.6, 124.3, 249.7, 293.9 (**249.7**) | 236.4, 121.1, 163.8, 130.7, 108.2 (**130.7**) | 113.6, 60.1, 61.1, 54.4, 77.4 (**61.1**) |
+| frames over 16.7 ms | 66, 65, 81, 57, 73 (**66**) | 70, 75, 73, 67, 74 (**73**) | 87, 76, 73, 64, 70 (**73**) |
+| GCs | 12, 7, 13, 11, 11 (**11**) | 18, 14, 19, 20, 20 (**19**) | 17, 18, 17, 19, 18 (**18**) |
+| main thread waiting on GC, ms | 86, 287, 177, 109, 287 (**177**) | 56, 54, 86, 111, 62 (**62**) | 80, 94, 58, 45, 64 (**64**) |
+| thumbnail loads | 1620, 1105, 1929, 2095, 2261 (**1929**) | 315, 281, 332, 377, 378 (**332**) | 85, 85, 85, 85, 85 (**85**) |
+
+b5 against base: WORK per frame halves (20.6 to 10.8 ms) and the drag draws half as many frames again (182 to 273
+over the same gesture), p99 falls from 162 to 54 ms, the worst frame from 250 to 61 ms, GC waits from 177 to 64 ms,
+and loads from about 1,900 to the 85 tiles of the two landing pages. The count of frames over 16.7 ms did not move,
+because the drag now draws more frames and each still composes a whole new page of tiles: what remains is
+`measureAndLayout` composing that page (about three quarters of the main-thread work), the date headers' text
+measure (about 6%) and GC suspends. b4 against b5: the same per-frame cost, but b4's worst frame in every round
+(108 to 236 ms) was a resume frame, where every waiting tile switched to an image at once (`AsyncImagePainter`
+remembers inside it); b5's worst frames (54 to 114 ms) hold no such switch. b6 differs from b5 only when the thumb
+rested before the release, which this flow never does. b1 alone did not move the scroller (an earlier 5-round set:
+WORK median 3,511 ms against 3,580 ms for base).
+
+**Stop-and-go drag** (`scroller_stops`: the thumb dragged down in four legs with a 400 ms rest after each, as someone
+hunting for a month does, through `Touch.java`; 3 interleaved rounds).
+
+| Stop-and-go drag | base | b5 | b6 |
+|---|---|---|---|
+| WORK total, ms | 1319, 1185, 1272 (**1272**) | 705, 630, 747 (**705**) | 762, 591, 497 (**591**) |
+| frames | 221, 194, 211 (**211**) | 203, 204, 201 (**203**) | 175, 207, 214 (**207**) |
+| WORK per frame, mean ms | 6, 6.1, 6 (**6**) | 3.5, 3.1, 3.7 (**3.5**) | 4.4, 2.9, 2.3 (**2.9**) |
+| WORK p90, ms | 15.6, 23.6, 19.6 (**19.6**) | 8.3, 6.4, 8.4 (**8.3**) | 12.6, 7.9, 5.9 (**7.9**) |
+| WORK p99, ms | 106.1, 66.9, 50.2 (**66.9**) | 17.1, 14.5, 21.6 (**17.1**) | 23.8, 13.3, 13.2 (**13.3**) |
+| WORK max, ms | 129.8, 85.7, 115.3 (**115.3**) | 128.2, 137.1, 158.2 (**137.1**) | 30.6, 22.5, 16.3 (**22.5**) |
+| frames over 16.7 ms | 20, 29, 27 (**27**) | 3, 1, 4 (**3**) | 8, 1, 0 (**1**) |
+| main thread waiting on GC, ms | 55, 50, 22 (**50**) | 5, 6, 4 (**5**) | 7, 6, 1 (**6**) |
+| thumbnail loads | 568, 685, 649 (**649**) | 206, 196, 185 (**196**) | 161, 144, 125 (**144**) |
+
+Here each of the four rests loads the page under the thumb, so most of these loads are real work, not waste. b5 still
+had one bad frame per drag, 128 to 158 ms: on release the grid jumps to the first row of the month (design 5.5), and the
+loads were already open after the last rest, so the whole landing page switched to images in one frame. b6 pauses the
+loads for a landing that moves the grid and ramps that page in too: its worst frame is 16 to 31 ms, and frames over 16.7
+ms drop from 27 (base) to 1. b6 is the branch.
+
+**SharedTransitionLayout** (target 3, design 10.4). Every shared element in the app flies between two `NavHost`
+destinations: grid tile and viewer page (`MediaTile`, `ViewerTransition`), memory card and memory viewer
+(`MemoryCard`), face and person page (`PeopleUi`). Both ends of a shared element must sit inside one
+`SharedTransitionLayout`, so it cannot be scoped narrower than the `NavHost` without taking the viewer (and the
+memory and person pages) out of navigation into an overlay, a rewrite of the `Routes` shell. Before deciding that,
+the cost was measured again on the round 4 tiles: b4 against the same build with a `Box` in its place (no hero, no
+lookahead), 5 interleaved fling rounds and 3 viewer-open rounds.
+
+| Fling, SharedTransitionLayout vs Box | b4 | box |
+|---|---|---|
+| WORK total, ms | 1534, 1733, 1750, 1666, 1846 (**1733**) | 1606, 1672, 1432, 1761, 1773 (**1672**) |
+| frames | 413, 356, 377, 389, 418 (**389**) | 334, 412, 400, 382, 402 (**400**) |
+| WORK per frame, mean ms | 3.7, 4.9, 4.6, 4.3, 4.4 (**4.4**) | 4.8, 4.1, 3.6, 4.6, 4.4 (**4.4**) |
+| WORK p90, ms | 8, 11.1, 10.9, 9, 10.5 (**10.5**) | 10.9, 9.4, 7.6, 10.8, 9.8 (**9.8**) |
+| WORK p99, ms | 19.6, 33.4, 22, 28.1, 24.5 (**24.5**) | 27, 19.7, 25.4, 27.4, 21.8 (**25.4**) |
+| WORK max, ms | 33.2, 36.6, 37.5, 48.1, 30.6 (**36.6**) | 50.8, 43.1, 30.8, 59.3, 52.4 (**50.8**) |
+| frames over 16.7 ms | 6, 16, 12, 11, 14 (**12**) | 17, 6, 6, 16, 12 (**12**) |
+
+| Viewer open and back, 4 times | b4 | box |
+|---|---|---|
+| WORK total, ms | 431, 466, 401 (**431**) | 241, 282, 302 (**282**) |
+| WORK p90, ms | 4.9, 6.1, 4 (**4.9**) | 1.7, 3.1, 3.1 (**3.1**) |
+| WORK p99, ms | 17.6, 16, 15.7 (**16**) | 16.1, 14.4, 15.5 (**15.5**) |
+| WORK max, ms | 24.5, 20, 17.2 (**20**) | 16.3, 16, 19.6 (**16.3**) |
+| frames over 16.7 ms | 3, 2, 1 (**2**) | 0, 0, 2 (**0**) |
+
+In the fling the two cannot be told apart: WORK per frame 4.4 ms in both, box ahead in 3 rounds of 5, p99 and the
+worst frame no better. So the lookahead pass costs nothing measurable while scrolling on the round 4 tiles (perf3's
+3-of-5 result on the old tiles was the same kind of tie). What the layout does cost is the hero itself: about 150 ms of
+main-thread work over four opens and closes (about 37 ms per round trip, spread over the frames of each flight) and
+one to three frames over 16.7 ms, which the `Box` build saves only by not flying the photo (it falls back to the
+route's own transition). Decision: keep `SharedTransitionLayout` around the `NavHost` (design 7.1 asks for the
+flight); the integrator need not change `Routes`.
+
+**Final against base, Classic** (base against b6 = fin; cache emptied before every run; 5 fling rounds, 3 rounds of the
+others).
+
+| Fling, final | base | fin |
+|---|---|---|
+| WORK total, ms | 2089, 2026, 1607, 2476, 1649 (**2026**) | 1785, 1399, 1725, 2041, 1810 (**1785**) |
+| frames | 442, 433, 401, 445, 364 (**433**) | 410, 385, 404, 416, 369 (**404**) |
+| WORK per frame, mean ms | 4.7, 4.7, 4, 5.6, 4.5 (**4.7**) | 4.4, 3.6, 4.3, 4.9, 4.9 (**4.4**) |
+| WORK p90, ms | 10.6, 10.5, 7.8, 12.5, 10.4 (**10.5**) | 9.7, 8.6, 9.5, 10.1, 11.1 (**9.7**) |
+| WORK p99, ms | 28.3, 29, 17.1, 34.6, 22.5 (**28.3**) | 24, 17.1, 22.2, 30.1, 37.1 (**24**) |
+| WORK max, ms | 44, 39.9, 28.5, 47.5, 29.2 (**39.9**) | 32.3, 22.3, 46, 53.6, 82.3 (**46**) |
+| frames over 8.3 ms | 65, 68, 37, 91, 60 (**65**) | 47, 41, 54, 59, 57 (**54**) |
+| frames over 16.7 ms | 19, 11, 5, 23, 9 (**11**) | 10, 4, 10, 14, 18 (**10**) |
+| main thread waiting on GC, ms | 40, 42, 37, 83, 35 (**40**) | 56, 50, 57, 63, 50 (**56**) |
+
+The fling gain is smaller here than in the first set: fin won 3 rounds of 5 (median WORK 2,026 to 1,785 ms, per frame
+4.7 to 4.4 ms, p90 10.5 to 9.7 ms, p99 28.3 to 24.0 ms); with the first set, 7 of 9 paired rounds. The worst frame did
+not improve (46 against 40 ms), nor did GC waits (56 against 40 ms). Inside the slow frames, `Compose:recompose` and
+`measureAndLayout` went down in 4 rounds of 5 (`Record View#draw()` in 3), and `Compose:applyChanges` doubled (about 230
+to 430 ms per run): with a known size, Coil starts each request inside `AsyncImagePainter.onRemembered` (92 to 145 ms
+per run) to answer from the memory cache in the same frame. Base did that work inside measure instead, when
+`ConstraintsSizeResolver.setConstraints` resumed the request (7.5% of main-thread time in the perf3 profile), so this
+part moved rather than shrank. Main-thread CPU over the whole trace, which counts both: base 1,763, 1,833, 1,593, 2,086,
+1,569 ms, fin 1,553, 1,324, 1,614, 1,850, 1,512 ms (lower in 4 rounds of 5, median 12% lower).
+
+| Viewer open and back, 4 times | base | fin |
+|---|---|---|
+| WORK total, ms | 511, 393, 417 (**417**) | 429, 412, 398 (**412**) |
+| WORK p90, ms | 6.4, 4.5, 4.5 (**4.5**) | 5.2, 5.2, 4.6 (**5.2**) |
+| WORK p99, ms | 26.6, 12.9, 14.5 (**14.5**) | 18.3, 13.1, 14.6 (**14.6**) |
+| WORK max, ms | 46.2, 16.8, 25 (**25**) | 22.6, 16.4, 19 (**19**) |
+| frames over 16.7 ms | 6, 1, 2 (**2**) | 3, 0, 1 (**1**) |
+
+| Long press, drag, 3 taps | base | fin |
+|---|---|---|
+| WORK total, ms | 127, 134, 122 (**127**) | 132, 132, 133 (**132**) |
+| WORK p99, ms | 8.2, 8.5, 9.8 (**8.5**) | 10.9, 9.7, 8.8 (**9.7**) |
+| WORK max, ms | 10, 11.9, 10.1 (**10.1**) | 11.5, 13.1, 12.7 (**12.7**) |
+| frames over 8.3 ms | 1, 2, 2 (**2**) | 3, 3, 3 (**3**) |
+
+Viewer open and close and selection did not change. Cold start did not change either: Fully drawn, median of 5
+interleaved, 219 ms (196 to 559) for base and 220 ms (182 to 239) for fin; Displayed 174 ms for both.
+
+| Pinch out, out, in, in (from 4 columns) | base | fin |
+|---|---|---|
+| WORK total, ms | 229, 193, 192 (**193**) | 264, 191, 161 (**191**) |
+| WORK p99, ms | 21.1, 26.2, 11.6 (**21.1**) | 27.4, 25.4, 11.8 (**25.4**) |
+| WORK max, ms | 30, 27.7, 33.5 (**30**) | 30, 28.3, 35.9 (**30**) |
+| frames over 16.7 ms | 2, 2, 1 (**2**) | 4, 2, 1 (**2**) |
+
+Pinch did not change either.
+
+**Dot look** (both builds switched with `measure.py look Dot`; every run starts at 4 columns; 5 interleaved rounds).
+
+| Fling, Dot | base | fin |
+|---|---|---|
+| WORK total, ms | 1643, 1991, 1311, 1700, 1635 (**1643**) | 1717, 1714, 2060, 2080, 1443 (**1717**) |
+| frames | 495, 418, 343, 417, 431 (**418**) | 485, 432, 298, 456, 436 (**436**) |
+| WORK per frame, mean ms | 3.3, 4.8, 3.8, 4.1, 3.8 (**3.8**) | 3.5, 4, 6.9, 4.6, 3.3 (**4**) |
+| WORK p90, ms | 7, 11.2, 7.9, 9, 7.9 (**7.9**) | 7.1, 9.2, 15, 10.3, 7.2 (**9.2**) |
+| WORK p99, ms | 18.8, 31.9, 24.9, 19, 18.8 (**19**) | 22, 30.4, 80.4, 28.4, 13.5 (**28.4**) |
+| WORK max, ms | 35.8, 49.8, 31.5, 27.6, 28.3 (**31.5**) | 51.4, 45.2, 90.3, 53.1, 22.5 (**51.4**) |
+| frames over 16.7 ms | 7, 17, 9, 7, 8 (**8**) | 8, 13, 24, 25, 2 (**13**) |
+
+In Dot the tiles bring no fling gain: base ahead in 3 rounds of 5 on WORK (median 1,643 against 1,717 ms) and on the
+tail (p99 19 against 28 ms, 8 against 13 frames over 16.7 ms), main-thread CPU over the trace 1,566 against 1,584 ms
+(fin lower in 2 rounds). The same shift as in Classic shows in every round (`Compose:applyChanges` 305 to 594 ms against
+168 to 281 ms, `AsyncImagePainter.onRemembered` 65 to 248 ms), while `Compose:recompose` went down in 3 rounds and
+`measureAndLayout` in 2. Why Dot gains nothing while Classic gains about 12% is not clear from these traces: before,
+both looks ran the same three animations per tile, the Dot tile draws its selection and layer (`drawDotSelection`,
+`dotTileLayer`) in the same places as before, and the spread between rounds (base 1,311 to 1,991 ms) is as large as the
+difference. Fin's third round drew 298 frames against 430 to 490 in the others and holds its 86 and 90 ms frames. Read
+together: the tile work is a small gain in Classic and none in Dot; it is not a fling fix.
+
+| Scroller drag, Dot | base | fin |
+|---|---|---|
+| WORK total, ms | 3528, 3364, 3357, 3413, 3466 (**3413**) | 2572, 2703, 2574, 2589, 2659 (**2589**) |
+| frames | 229, 273, 220, 234, 236 (**234**) | 289, 288, 287, 290, 286 (**288**) |
+| WORK per frame, mean ms | 15.4, 12.3, 15.3, 14.6, 14.7 (**14.7**) | 8.9, 9.4, 9, 8.9, 9.3 (**9**) |
+| WORK p90, ms | 45.9, 40.9, 42.2, 42.6, 49.3 (**42.6**) | 24.9, 25.4, 23.4, 26.6, 27.6 (**25.4**) |
+| WORK p99, ms | 84.5, 90.8, 121.3, 76.7, 73.2 (**84.5**) | 41.8, 53.9, 56.5, 51.4, 51.9 (**51.9**) |
+| WORK max, ms | 112.9, 121.6, 233.9, 101.8, 102.6 (**112.9**) | 50.4, 61.3, 59.3, 57.7, 82.9 (**59.3**) |
+| frames over 16.7 ms | 69, 59, 57, 71, 71 (**69**) | 63, 68, 64, 63, 64 (**64**) |
+| main thread waiting on GC, ms | 136, 60, 80, 25, 93 (**80**) | 41, 41, 45, 60, 45 (**45**) |
+| thumbnail loads | 1203, 1096, 1150, 1194, 978 (**1150**) | 81, 81, 81, 81, 81 (**81**) |
+
+The scroller pause holds in Dot, every round: WORK per frame 14.7 to 9.0 ms over 23% more frames, p99 85 to 52 ms, the
+worst frame 113 to 59 ms, GC waits 80 to 45 ms, loads 1,150 to the 81 tiles of the two landing pages.
+
+**Main thread over 16.7 ms elsewhere** (target 5; fin only, 2 traced runs each, Classic):
+
+- Tab switches (`tabs`): at most one frame over 16.7 ms per run (15 to 19 ms, `Compose:recompose` 5 to 10 ms as a tab
+  first composes).
+- Settings (`settings`): one frame per run of 50 and 72 ms, almost all `measureAndLayout`, when the Settings home first
+  composes. That screen's App look card draws five live previews of 36 thumbnails each (`HomeLookCard`,
+  `LookPreviewTiles(count = PREVIEW_ITEMS * 3)`), 180 image nodes in that one frame; see the experiment below.
+- Viewer (`viewer`: swipes, info sheet, swipe down): one or two frames over 16.7 ms per run (18 and 31 ms):
+  `Compose:recompose` up to 13 ms on a page change and `Compose:onForgotten` up to 9 ms as a page leaves.
+- Cold start and viewer open: above.
+- Dot (fin, 2 runs each): the Settings open frame is 43 and 51 ms, the same `measureAndLayout` frame; the shutter
+  (`dotShutter`) reads its blades only while drawing and shows no cost of its own. Viewer open and back four times: 392
+  and 694 ms of WORK; the second run had two frames of 52 and 57 ms on its first open (`Compose:recompose` 15 to 24 ms,
+  `Compose:onForgotten` 10 ms), the other run none over 18.4 ms. The Dot header reveal plays once per grid as it first
+  shows, inside the start of each trace that `ab.sh` skips, so these runs say nothing about it (not measured).
+
+**Settings open experiment** (a local build of fin whose App look card previews draw no tiles, `count = 0`, never
+committed; 3 interleaved rounds in Dot):
+
+| Settings and back x3, Dot | fin | exp |
+|---|---|---|
+| WORK total, ms | 350, 252, 240 (**252**) | 242, 231, 224 (**231**) |
+| WORK max, ms | 58.3, 49.3, 40.3 (**49.3**) | 17.1, 19.1, 18.1 (**18.1**) |
+| frames over 16.7 ms | 3, 2, 3 (**3**) | 1, 1, 1 (**1**) |
+
+The five previews (36 thumbnails each) are the Settings open frame: without them its worst frame is 17 to 19 ms instead
+of 40 to 58 ms. That screen is not perf4's; the request to its owner is in the round 4 report (fewer preview tiles, or
+previews that compose a few at a time after the first frame).
+
+Not measured in round 4: the phone (S24) itself; TalkBack with a real screen reader (the tile semantics were read from
+UI dumps only: every tile still carries its "Photo, <date>" description); the Dot header reveal; a real finger on the
+scroller (all drags are injected). The shared-element flight was checked by eye on a screen recording (tile to viewer
+and back, Classic and Dot), not measured.
+
 ## Remaining suspects
 
-1. **Fast-scroller drag.** Each drag event jumps the grid with `requestScrollToItem`, so every frame composes a
-   whole new page of tiles. Frames of 80 to 110 ms of `measureAndLayout` appear here, with GC "thread list lock"
-   waits inside them (about 12 background GCs per drag). Ideas: compose tiles without a request while the thumb is
-   dragged quickly and request when it slows (a behaviour change, so it needs a design call), or cut the per-tile
-   cost (next item).
-2. **Per-tile composition during flings.** A simpleperf profile of a fling (profileable build) puts Text measure at
-   about 13% of main-thread time, Coil's `ConstraintsSizeResolver.setConstraints` at 7.5% (the request has no
-   explicit size, so every measure feeds Coil the constraints) and `invalidateSemantics` at 5.3%. Main-thread WORK
-   during a fast fling is about 4 to 5 ms per frame at p50 and 13 to 17 ms at p90 on this 30 fps emulator. Next
-   steps: `.size(sizePx)` on the MediaThumb request, a cached `TextMeasurer` layout for date headers, and cheaper tile
-   semantics.
-3. **SharedTransitionLayout lookahead** (design 10.4). The profile put lookahead remeasure at up to 49% of
-   main-thread time, but that includes the subcomposition every frame needs anyway. In 5 interleaved fling rounds,
-   a build with the layout replaced by a `Box` (no hero transition) had median WORK 1,976 ms against 2,435 ms
-   (p90 12.5 against 14.4 ms). It won 3 rounds out of 5, which is not a consistent result. If S24 traces show
-   lookahead in the fling frames, apply the 10.4 fallback: scope `SharedTransitionLayout` to the viewer open and close
-   (or an overlay hero), not the whole `Routes` host.
+1. **Fast-scroller drag.** Round 4 pauses thumbnail loads during the drag and ramps them in when the thumb rests:
+   per-frame WORK halved and the worst frames went from 250 to 61 ms. Each drag frame still composes a whole new
+   page of tiles (`requestScrollToItem`), about 10 ms of WORK per frame here, with date-header text measure and GC
+   suspends inside. Next: cache the header text layouts (below), or compose fewer tiles per frame while the thumb
+   moves fast.
+2. **Per-tile composition during flings.** Round 4 sized the request (no `ConstraintsSizeResolver`), made the tile
+   one node with no per-tile animation coroutines and read `selecting` inside the semantics block. Still open: the
+   date headers' `Text` measure (`TextStringSimpleNode::measure`: about 6% of a scroller drag, about 50 ms over a
+   16-fling run); a `TextMeasurer` cache keyed by label and style would remove most of it.
+3. **SharedTransitionLayout lookahead** (design 10.4). Measured again in round 4: no fling cost against a `Box` (5
+   rounds, WORK per frame 4.4 ms in both); the hero flight costs about 37 ms of main-thread work per open and close.
+   Kept around the `NavHost`; the 10.4 fallback (an overlay hero) is only worth it if S24 traces disagree.
 4. **Thumbnail decode volume.** A fast fling decodes 1,400 to 1,900 400 px thumbnails and causes 10 to 15
    NativeAlloc GCs. A bounded lane was tried and dropped: at most 4 loads at once, with a cancelled load signalled
    to the provider. Over 3 interleaved fling rounds and 2 fast-scroller rounds it did not lower main-thread WORK
    (fling median 2,370 ms with the lane, 2,157 ms without). It did not shorten the time until the last tile fills
    after the gesture either: 0.4 to 1.0 s either way, plus one 2.6 s outlier without the lane. Each load was faster
-   with the lane (scroller p50 23 ms against 432 ms), only because loads no longer queue in the media provider. Next
-   ideas: hardware bitmaps (less heap churn, no upload on the render thread), a smaller decode while flinging fast,
-   prefetch.
+   with the lane (scroller p50 23 ms against 432 ms), only because loads no longer queue in the media provider. Round 4
+   tried hardware bitmaps (rejected: more main-thread WORK than without them in every paired fling round) and paused loads during scroller drags
+   (kept). Still open: a smaller decode while flinging fast, prefetch.
 5. **Viewer open composition.** The open frame itself is still 14 to 18 ms of `Compose:recompose`.
 6. **Other grids** (album, search, trash) rebuild their lists when opened; the row memo only helps a list instance
    that survives the destination change.
