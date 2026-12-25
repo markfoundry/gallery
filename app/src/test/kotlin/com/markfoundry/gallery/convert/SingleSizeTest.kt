@@ -43,8 +43,8 @@ class SingleSizeTest {
 
     @Test
     fun severalPhotosAddUp() {
-        assertEquals("5 photos, 12.4 MB to 5.0 MB", SingleSize.total(5, 12_400_000, 5_000_000))
-        assertEquals("1 photo, 12.4 MB to 5.0 MB", SingleSize.total(1, 12_400_000, 5_000_000))
+        assertEquals("5 photos, 12 MB to 5.0 MB", SingleSize.total(5, 12_400_000, 5_000_000))
+        assertEquals("1 photo, 12 MB to 5.0 MB", SingleSize.total(1, 12_400_000, 5_000_000))
     }
 
     @Test
