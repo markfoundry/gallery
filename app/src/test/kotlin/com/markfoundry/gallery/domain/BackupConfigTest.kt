@@ -92,11 +92,26 @@ class BackupConfigTest {
     }
 
     @Test
-    fun aDestinationOnThePhoneNamesItsFolderSoTheBackupSkipsIt() {
+    fun aDestinationOnThePhoneNamesTheBackupsOwnFolderSoTheBackupSkipsIt() {
         val phone = "content://com.android.externalstorage.documents/tree/primary%3ABackupTest%2FTrips"
-        assertEquals("BackupTest/Trips", BackupConfig(treeUri = phone).folderOnThisPhone)
+        assertEquals("BackupTest/Trips/Photos backup", BackupConfig(treeUri = phone).folderOnThisPhone)
         assertEquals(null, BackupConfig(treeUri = "content://com.android.externalstorage.documents/tree/1234-ABCD%3ABackupTest").folderOnThisPhone)
-        assertEquals(null, BackupConfig(treeUri = "content://com.android.externalstorage.documents/tree/primary%3A").folderOnThisPhone)
+        assertEquals("Photos backup", BackupConfig(treeUri = "content://com.android.externalstorage.documents/tree/primary%3A").folderOnThisPhone)
         assertEquals(null, BackupConfig().folderOnThisPhone)
+    }
+
+    @Test
+    fun aPhoneFolderLikeDcimAsTheDestinationDoesNotHideTheCameraFolder() {
+        val dcim = BackupConfig(treeUri = "content://com.android.externalstorage.documents/tree/primary%3ADCIM")
+        val camera = com.markfoundry.gallery.testItem(1).copy(relativePath = "DCIM/Camera/", bucket = "Camera")
+        val own = com.markfoundry.gallery.testItem(2, name = "IMG_2.jpg").copy(relativePath = "DCIM/Photos backup/2026/12/", bucket = "12")
+        val picked = BackupSelection.sources(listOf(camera, own), setOf("DCIM/Camera/", "DCIM/Photos backup/2026/12/"), insideFolder = dcim.folderOnThisPhone)
+        assertEquals(listOf(1L), picked.map { it.mediaId })
+        // The whole phone as the destination: the backup's folder alone is left out, DCIM and Pictures are not.
+        val root = BackupConfig(treeUri = "content://com.android.externalstorage.documents/tree/primary%3A")
+        val pictures = com.markfoundry.gallery.testItem(3, name = "IMG_3.jpg").copy(relativePath = "Pictures/Trips/", bucket = "Trips")
+        val ownRoot = com.markfoundry.gallery.testItem(4, name = "IMG_4.jpg").copy(relativePath = "Photos backup/DCIM/Camera/", bucket = "Camera")
+        val all = BackupSelection.sources(listOf(camera, pictures, ownRoot), setOf("DCIM/Camera/", "Pictures/Trips/", "Photos backup/DCIM/Camera/"), insideFolder = root.folderOnThisPhone)
+        assertEquals(listOf(1L, 3L), all.map { it.mediaId })
     }
 }

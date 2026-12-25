@@ -20,12 +20,18 @@ data class BackupConfig(
 ) {
     val hasDestination: Boolean get() = treeUri != null
 
-    /** The destination's folder when it is on this phone's own storage ("BackupTest/Trips"), else null: such copies show up in the library too. */
+    /**
+     * The folder the backup writes into when it is on this phone's own storage ("BackupTest/Trips/Photos backup"), else
+     * null. It is the backup's own folder under the picked one, never the picked one itself: choosing DCIM or the whole
+     * phone must not hide the Camera folder. Its copies carry a `.nomedia` file and are not in the library; anything
+     * of that folder that is (an older copy, a scanner that ran first) is left out of what is backed up.
+     */
     val folderOnThisPhone: String?
         get() {
             val tree = treeUri ?: return null
             if (!TreeIds.isPhoneStorage(tree)) return null
-            return TreeIds.treeDocumentId(tree)?.let(TreeIds::pathOf)?.trim('/')?.ifEmpty { null }
+            val picked = TreeIds.treeDocumentId(tree)?.let(TreeIds::pathOf)?.trim('/') ?: return null
+            return if (picked.isEmpty()) BackupLayout.FOLDER else "$picked/${BackupLayout.FOLDER}"
         }
 
     /** A new destination; the other choices stay. */
