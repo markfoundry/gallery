@@ -53,6 +53,9 @@ import com.markfoundry.gallery.ui.audio.AudioTrack
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
+import com.markfoundry.gallery.ui.privacy.SecureViewerPage
+import com.markfoundry.gallery.ui.privacy.ViewerVeil
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.viewer.ImageProblem
 import com.markfoundry.gallery.ui.viewer.ImageProblemState
@@ -78,11 +81,13 @@ internal data class Opened(
     val index: Int,
     /** What the file's header said (null: not known), for "GIF (animated)". */
     val animated: Boolean? = null,
+    /** The library's folder key of the file ("DCIM/Camera/") when it is known (a drive's photo), for the private-folder rule. */
+    val folder: String = "",
 ) {
     /** As a library-shaped item for the viewer's pages: negative id, its own Uri, no date. */
     fun item(): MediaItem = MediaItem(
         id = -(index + 1L), isVideo = kind == FormatKind.VIDEO, mime = mime, name = name, takenMs = 0, dateSource = DateSource.UNKNOWN,
-        sizeBytes = sizeBytes, width = 0, height = 0, durationMs = 0, bucket = "", relativePath = "", favorite = false, source = uri,
+        sizeBytes = sizeBytes, width = 0, height = 0, durationMs = 0, bucket = "", relativePath = folder, favorite = false, source = uri,
     )
 
     fun track(): AudioTrack = AudioTrack(-(index + 1L), FormatSupport.extension(name).let { name.removeSuffix(".$it") }.ifEmpty { name }, name, 0, sizeBytes, mime, 0, source = uri)
@@ -121,14 +126,20 @@ internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit) {
 }
 
 /**
+ * A drive's private folders in the standalone viewer (docs/PRIVATE-BLUR.md): [veil] covers the pages of blurred folders
+ * until tapped (`Opened.folder` is the key it asks about), and [picture] draws the blurred tile of one.
+ */
+internal class ExternalVeil(val veil: ViewerVeil, val picture: @Composable (Opened, Modifier) -> Unit)
+
+/**
  * The standalone viewer: swipes only through the handed-over items, zooms photos, plays videos (the library
  * viewer's own pages), shows each file's name, and offers Share and Open with another app. No trash, favourite or
  * edit: these files are not the library's.
  */
 @Composable
-private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit) {
+internal fun ExternalViewer(items: List<Opened>, onClose: () -> Unit, startIndex: Int = 0, veil: ExternalVeil? = null) {
     val context = LocalContext.current
-    val pager = rememberPagerState { items.size }
+    val pager = rememberPagerState(initialPage = startIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0))) { items.size }
     val video = rememberViewerVideo(muted = false, loop = false)
     val colors = viewerColors(ViewerBackground.BLACK)
     var chrome by remember { mutableStateOf(true) }
@@ -143,8 +154,12 @@ private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit) {
         )
     }
     val current = items[pager.settledPage.coerceIn(0, items.lastIndex)]
-    LaunchedEffect(pager.settledPage) {
-        video.bind(current.item().takeIf { current.kind == FormatKind.VIDEO && !current.gone }, autoplay = true)
+    // A page the veil still covers plays and loads nothing; one shown sharp from a blurred folder is kept out of the Recents card.
+    val currentItem = remember(current) { current.item() }
+    val currentCovered = veil != null && veil.veil.covers(currentItem)
+    if (veil != null) SecureViewerPage(items[pager.currentPage.coerceIn(0, items.lastIndex)].item(), covered = currentCovered)
+    LaunchedEffect(pager.settledPage, currentCovered) {
+        video.bind(currentItem.takeIf { current.kind == FormatKind.VIDEO && !current.gone && !currentCovered }, autoplay = true)
     }
     Box(Modifier.fillMaxSize().background(colors.background).onSizeChanged { height.floatValue = it.height.toFloat() }) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { items[it].index }) { page ->
@@ -153,6 +168,7 @@ private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit) {
             val openWith = { HandOff.openWith(context, o.uri, o.mime) }
             val share = { HandOff.share(context, listOf(o.uri), o.mime) }
             when {
+                veil != null && veil.veil.covers(item) -> BlurredViewerPage(item, onReveal = { veil.veil.reveal(item.id) }, picture = { veil.picture(o, it) })
                 o.gone -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     ImageProblemState(ImageProblem.MISSING, FormatSupport.label(o.mime, o.name), null, null, null)
                 }
@@ -214,7 +230,7 @@ private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit) {
                 ToolbarIconButton(ToolbarAction("Open with another app", Icons.AutoMirrored.Outlined.OpenInNew, { HandOff.openWith(context, current.uri, current.mime) }), tint = colors.content)
             }
         }
-        if (current.kind == FormatKind.VIDEO && !current.gone && video.loadedId == current.item().id && !video.failed) {
+        if (current.kind == FormatKind.VIDEO && !current.gone && !currentCovered && video.loadedId == currentItem.id && !video.failed) {
             AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
                 VideoControls(video, colors, Modifier.background(colors.scrim).navigationBarsPadding().padding(bottom = Spacing.s))
             }
