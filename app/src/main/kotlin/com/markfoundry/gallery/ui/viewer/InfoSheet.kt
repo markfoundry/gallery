@@ -274,7 +274,7 @@ internal fun InfoSheet(
             InfoRow(
                 Icons.AutoMirrored.Outlined.InsertDriveFile,
                 item.name,
-                ViewerText.fileLine(item.width, item.height, item.sizeBytes, item.mime, item.isVideo),
+                FileFormatLine.of(item.width, item.height, item.sizeBytes, item.mime, item.name, item.isVideo, rememberSniffed(item)), // formats
                 onCopy = { copy("File name", item.name) },
             )
             if (item.isVideo) {

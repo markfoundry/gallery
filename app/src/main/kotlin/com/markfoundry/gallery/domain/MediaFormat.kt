@@ -155,18 +155,9 @@ object MediaFormat {
         DateSource.SET_ESTIMATE -> "Estimated, then shifted in Photos"
     }
 
-    /** "JPEG image", "MP4 video", from a MIME type. */
+    /** "JPEG image", "MP4 video", from a MIME type (format names from [FormatSupport.label]). */
     fun type(mime: String, isVideo: Boolean): String {
-        val sub = mime.substringAfter('/', "").substringBefore(';').lowercase(Locale.US)
-        val name = when (sub) {
-            "jpeg", "jpg" -> "JPEG"
-            "heic", "heif" -> "HEIC"
-            "quicktime" -> "MOV"
-            "x-matroska" -> "MKV"
-            "3gpp" -> "3GP"
-            "" -> ""
-            else -> sub.removePrefix("x-").uppercase(Locale.US)
-        }
+        val name = FormatSupport.label(mime, null)
         val kind = if (isVideo) "video" else "image"
         return if (name.isEmpty()) kind.replaceFirstChar { it.titlecase(Locale.US) } else "$name $kind"
     }

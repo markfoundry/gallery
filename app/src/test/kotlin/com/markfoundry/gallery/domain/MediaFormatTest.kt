@@ -146,7 +146,11 @@ class MediaFormatTest {
     @Test
     fun typeFromMime() {
         assertEquals("JPEG image", MediaFormat.type("image/jpeg", isVideo = false))
-        assertEquals("HEIC image", MediaFormat.type("image/heif", isVideo = false))
+        // formats: HEIF is named as such (it was "HEIC" before), and RAW types by their camera format.
+        assertEquals("HEIF image", MediaFormat.type("image/heif", isVideo = false))
+        assertEquals("HEIC image", MediaFormat.type("image/heic", isVideo = false))
+        assertEquals("DNG image", MediaFormat.type("image/x-adobe-dng", isVideo = false))
+        assertEquals("MKV video", MediaFormat.type("video/x-matroska", isVideo = true))
         assertEquals("PNG image", MediaFormat.type("image/png", isVideo = false))
         assertEquals("MP4 video", MediaFormat.type("video/mp4", isVideo = true))
         assertEquals("MOV video", MediaFormat.type("video/quicktime", isVideo = true))

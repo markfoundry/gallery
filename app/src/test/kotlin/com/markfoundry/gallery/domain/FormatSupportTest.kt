@@ -115,6 +115,7 @@ class FormatSupportTest {
         // Unknown: the MIME subtype, then the extension, never a blank for a file that has either.
         assertEquals("FOO", FormatSupport.label("image/x-foo", null))
         assertEquals("XYZ", FormatSupport.label(null, "a.xyz"))
+        assertEquals("XYZ", FormatSupport.label("application/octet-stream", "a.xyz"))
         assertEquals("", FormatSupport.label(null, null))
     }
 

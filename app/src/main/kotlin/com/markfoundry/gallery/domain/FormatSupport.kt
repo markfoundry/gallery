@@ -195,7 +195,8 @@ object FormatSupport {
      */
     fun label(mime: String?, name: String?, animated: Boolean? = null): String {
         val f = of(mime, name)
-        val base = f?.name ?: normalize(mime).substringAfter('/', "").removePrefix("x-").uppercase(Locale.ROOT).ifEmpty { extension(name).uppercase(Locale.ROOT) }
+        val subtype = if (isVague(mime)) "" else normalize(mime).substringAfter('/', "").removePrefix("x-").uppercase(Locale.ROOT)
+        val base = f?.name ?: subtype.ifEmpty { extension(name).uppercase(Locale.ROOT) }
         return if (animated == true && base.isNotEmpty()) "$base (animated)" else base
     }
 
