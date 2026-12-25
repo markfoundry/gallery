@@ -73,7 +73,7 @@ start with a dot are left out. It takes any
   on the phone. A file with the same name and size already in that folder is skipped (`DriveCopy.plan`); a clash with a
   different file gets MediaStore's own " (1)". One file at a time with progress and Cancel (the stream itself stops, so a
   big video does not run on). The copy is **foreground work** (`DriveCopyWorker`, unique work `drive-copy`, on the same
-  `dataSync` foreground service the backup uses) with its own notification (channel `drive_copy`, id 4121, counts only, a
+  `dataSync` foreground service the backup uses) with its own notification (channel `drive_copy`, id 4122, counts only, a
   Stop action), because Android 14 and later freeze an app a little after it is left, which would pause a long copy of
   videos. The list to copy is kept in a small file in the no-backup folder (`DriveCopyRequest`, names and ids only) so the
   system can start it again if the app was closed under it. `DriveCopyJob` is what the screens watch: leaving the folder
@@ -212,8 +212,8 @@ as waiting. "Stopped" is only for a run the user stopped (the work's state is CA
 low importance, silent, counts only, "Stop" action, tap opens the app) is a convenience: "Back up now" asks for
 `POST_NOTIFICATIONS` once on Android 13 and newer and starts the run whatever the answer is. The channel and both
 intents are made once per run, and the notification and the page's progress are updated once a second (`BackupThrottle`),
-not at every chunk. `NotificationIdsTest` fails if two notices share an id or a channel (Smart search is 4108, People 4107, "Copy to phone"
-4121). Backup moved from 4109 because the HEIC run's end notice already uses 4109 (and its progress notice uses 4108, like
+not at every chunk. `NotificationIdsTest` fails if two notices share an id or a channel (Smart search is 4108, People 4107, model downloads 4121, "Copy to phone"
+4122). Backup moved from 4109 because the HEIC run's end notice already uses 4109 (and its progress notice uses 4108, like
 Smart search: a collision on main that the test cannot see, since it only scans `NOTIFICATION_ID`; not touched here).
 If Android refuses the foreground start the run goes on as plain background work.
 
@@ -437,7 +437,7 @@ with where it is now:
 |---|---|---|
 | One name on the phone and a card copied again every run | `BackupSelection.withOwnKeys`, `BackupEngine.compare` | Section 3 |
 | Write-protected card ended "N could not be copied" | `SafBackupTarget.classify`, `preflight`, fake provider with the real shapes | |
-| Copy to phone frozen by Android 14 after the app is left | `DriveCopyWorker`, `DriveCopyNotices` (4121), `NotificationIdsTest` | Section 2 |
+| Copy to phone frozen by Android 14 after the app is left | `DriveCopyWorker`, `DriveCopyNotices` (4122), `NotificationIdsTest` | Section 2 |
 | Same-size edit with no ledger row taken for the old copy | `BackupEngine.compare` (CRC of both) | |
 | `.nomedia` and folders: case, and the name the provider gave | `SafBackupTarget.makeNoMedia`, `makeDir` | |
 | NoAccess and NoLibraryAccess waited for | `BackupAutoRule` | |

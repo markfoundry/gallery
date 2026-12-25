@@ -22,6 +22,7 @@ import coil3.fetch.ImageFetchResult
 import coil3.key.Keyer
 import coil3.memory.MemoryCache
 import coil3.request.Options
+import com.markfoundry.gallery.domain.LocalUris
 import com.markfoundry.gallery.ui.thumbs.ThumbBlur
 import com.markfoundry.gallery.ui.thumbs.blurred
 import kotlin.math.max
@@ -125,7 +126,9 @@ class DriveThumbFetcher(private val data: DriveThumb, private val options: Optio
     }
 
     private fun frame(): Bitmap? = MediaMetadataRetriever().use { r ->
-        r.setDataSource(options.context, Uri.parse(data.uri))
+        val uri = Uri.parse(data.uri)
+        if (!LocalUris.isLocal(uri.scheme)) return@use null
+        r.setDataSource(options.context, uri)
         val w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: px
         val h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: px
         val scale = DriveThumbs.scale(max(w, h), px)
