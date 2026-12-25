@@ -16,6 +16,8 @@ source licences).
   warning), Only photos older than 7 days (off), Only while charging (on by default above 200 photos, and it says
   so), "Convert N photos", and "Staying as JPG" with every reason and its count. Photo location access can be
   allowed from the "hidden location" row; the check then runs again.
+- No run is offered when too few of the six samples made a good HEIC (an encoder that fails at full size is caught
+  there, not 1,508 photos later).
 - **Confirm dialog**: the HEIC is made next to the JPG and checked, only then the JPG goes to Trash for 30 days,
   nothing is deleted for good; portraits lose Samsung's blur data; some apps can't open HEIC; and either "Android
   will ask you ... once for every 200 photos" or, with media management, "the JPGs move to Trash while this screen
@@ -59,7 +61,10 @@ which needs an activity. On the emulator a direct `IS_TRASHED` update was refuse
 (`map`) and the screen sends them through `MediaActions.trash` in batches of 200. Without media management the
 system asks once per batch (the "Move 200 JPGs to Trash" button); with it, nothing is asked and batches go as soon as
 the screen is open (200 at a time during a run, the rest when it stops). After each answer the screen checks
-`IS_TRASHED` for every waiting JPG.
+`IS_TRASHED` for every waiting JPG. This differs from the plan: a run overnight frees nothing until the screen is
+opened, and until then the JPG and its HEIC both show in Photos (and Cleanup's Similar review may pair them). So each
+batch is checked as it is asked for: a JPG whose HEIC was trashed or deleted meanwhile stays, and its stores go back
+to it.
 
 Undo all: JPGs still waiting get their stores back and lose their HEIC at once; JPGs in Trash are restored through
 `MediaActions.restore` (same batching), and each one that is back gets its stores back and loses its HEIC. A JPG
