@@ -100,7 +100,9 @@ fun rememberTagReconcile(vm: LibraryViewModel) {
     LaunchedEffect(store, vm) {
         // The list and the volumes it was read with come as one value (like People): the guard below compares the two.
         // The read before the current one: a photo this app just deleted for good is in it, with its name, folder and size,
-        // which is how clean-up knows an entry really is that photo and not another one that got its MediaStore id.
+        // which is how clean-up knows an entry really is that photo and not another one that got its MediaStore id. Best effort:
+        // the recently-deleted ids may already be gone (the albums hub clears them at its own pass); then the entry goes after
+        // the usual grace instead.
         var current: List<MediaItem>? = null
         var before: List<MediaItem> = emptyList()
         combine(vm.confirmedLibrary, vm.trashed, vm.access) { confirmed, bin, access -> Triple(confirmed, bin, access) }.collectLatest { (confirmed, bin, access) ->

@@ -54,7 +54,7 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `memories.json` | files | Memories you hid and their covers |
 | `onboarding.json` | files | Whether photo access was refused before |
 
-Each of these may also have a `.tmp` copy while it is saved, and, for the tags database, a `.bak`, `.bak2` or `.bak3` copy (with its journal files) if it was ever found damaged. The databases may have their usual `-journal`, `-wal` and `-shm` files next to them.
+Each of these may also have a `.tmp` copy while it is saved, and, for the tags database, a `.bak`, `.bak2` or `.bak3` copy (with its journal files) and a `.kept` marker if it was ever found damaged. The databases may have their usual `-journal`, `-wal` and `-shm` files next to them.
 
 **People** (only after you turn it on)
 
