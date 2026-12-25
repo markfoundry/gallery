@@ -42,6 +42,7 @@ class SingleUndoTest {
         val restoreWorks: Boolean = true,
         val deleteWorks: Boolean = true,
         val putBackWorks: Boolean = true,
+        val remapWorks: Boolean = true,
     ) : SingleUndo.Port {
         val calls = ArrayList<String>()
 
@@ -50,8 +51,9 @@ class SingleUndoTest {
             return restoreWorks
         }
 
-        override fun reverseRemap(change: IdChange) {
+        override fun reverseRemap(change: IdChange): Boolean {
             calls += "reverse ${change.oldId}->${change.newId}"
+            return remapWorks
         }
 
         override fun delete(id: Long): Boolean {
@@ -81,6 +83,16 @@ class SingleUndoTest {
         // Nothing after the failed step ran: the HEIC is the only picture that is out of Trash.
         assertEquals(listOf("restore 1"), port.calls)
         assertEquals(SingleUndo.NOT_BACK, r.text)
+    }
+
+    @Test
+    fun theHeicStaysWhenAStoreDoesNotTakeItsDataBackToTheJpg() = runBlocking {
+        val port = Port(remapWorks = false)
+        val r = SingleUndo.run(SingleUndo.plan(converted(JpgFate.TRASH, true)), port)
+        assertFalse(r.done)
+        // The HEIC is not deleted: a store still keyed to it would lose its tags with it.
+        assertEquals(listOf("restore 1", "reverse 9->1"), port.calls)
+        assertEquals(SingleUndo.NOT_MOVED_BACK, r.text)
     }
 
     @Test

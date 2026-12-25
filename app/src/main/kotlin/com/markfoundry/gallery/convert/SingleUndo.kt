@@ -19,6 +19,7 @@ object SingleUndo {
     const val UNDONE_TRASHED = "Undone. The JPG is back and the HEIC is deleted."
     const val UNDONE_REPLACE = "Undone. The original is back."
     const val NOT_BACK = "Could not bring the JPG back from Trash. The HEIC stays."
+    const val NOT_MOVED_BACK = "The JPG is back, but its tags or albums could not move back to it, so the HEIC stays."
     const val NOT_DELETED = "Could not delete the new file."
     const val NOT_PUT_BACK = "Could not put the original back."
 
@@ -39,8 +40,8 @@ object SingleUndo {
         /** The JPG is out of Trash and the library says so. */
         suspend fun restoreJpg(id: Long): Boolean
 
-        /** Moves the stores back to the JPG's id (and flushes them to disk). */
-        fun reverseRemap(change: IdChange)
+        /** Moves the stores back to the JPG's id (and flushes them to disk); false when a store did not take it back. */
+        fun reverseRemap(change: IdChange): Boolean
 
         /** Deletes a file the app made; true when it is gone. */
         fun delete(id: Long): Boolean
@@ -68,7 +69,8 @@ object SingleUndo {
         for (step in steps) {
             when (step) {
                 is Step.RestoreJpg -> if (!port.restoreJpg(step.id)) return Report(false, NOT_BACK)
-                is Step.ReverseRemap -> port.reverseRemap(step.change)
+                // A store that kept the HEIC's id would lose its data with the HEIC: the HEIC stays until it is put right.
+                is Step.ReverseRemap -> if (!port.reverseRemap(step.change)) return Report(false, NOT_MOVED_BACK)
                 is Step.DeleteNew -> if (!port.delete(step.id)) return Report(false, NOT_DELETED)
                 is Step.PutOriginalBack -> if (!port.putOriginalBack(step.id)) return Report(false, NOT_PUT_BACK)
             }

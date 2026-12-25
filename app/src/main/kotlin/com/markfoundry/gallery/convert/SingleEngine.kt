@@ -510,10 +510,12 @@ class SingleEngine private constructor(private val app: Context) {
             return awaitTrashState(listOf(id), wanted = false, seen).contains(id)
         }
 
-        override fun reverseRemap(change: IdChange) {
+        override fun reverseRemap(change: IdChange): Boolean {
             BuiltInRemaps.register(app)
-            MediaIdRemap.apply(listOf(change))
+            val failed = MediaIdRemap.apply(listOf(change))
             BuiltInRemaps.flush()
+            if (failed.isNotEmpty()) Log.w(TAG, "reverseRemap: ${change.newId} not moved back in $failed")
+            return failed.isEmpty()
         }
 
         override fun delete(id: Long): Boolean {
