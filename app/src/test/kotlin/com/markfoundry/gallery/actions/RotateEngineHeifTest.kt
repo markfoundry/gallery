@@ -137,6 +137,24 @@ class RotateEngineHeifTest {
             return result
         }
 
+        val journal = RotateJournal(File(dir, "journal"))
+
+        /** The note cannot be kept (a full disk): the engine must write nothing. */
+        var journalFails = false
+        var journalEnds = 0
+
+        override fun journalBegin(item: MediaItem, snapshotSize: Long, patches: List<HeifRotate.Patch>) {
+            if (journalFails) throw java.io.IOException("no space left for the note")
+            journal.begin(RotateJournal.Entry("item:${item.id}", snapshotSize, patches))
+        }
+
+        override fun journalEnd(item: MediaItem) {
+            journalEnds++
+            journal.end("item:${item.id}")
+        }
+
+        override fun journalPending(item: MediaItem): RotateJournal.Entry? = journal.pending("item:${item.id}")
+
         override fun addOrientation(file: File, orientation: Int): Boolean = false
 
         override fun saveCopy(item: MediaItem, file: File): Boolean = false
@@ -413,6 +431,78 @@ class RotateEngineHeifTest {
         assertEquals(WriteResult.FAILED, out.result)
         assertEquals(RotateText.failed(), out.message)
         assertTrue(p.original.readBytes().contentEquals(before))
+    }
+
+    /** A phone file whose thumbnail and picture have their own irot, so the turn is three separate writes (thumbnail, picture, Exif). */
+    private fun separateIrots() = HeifBuilder.phone(angle = 3, exifOrientation = 6, share = false)
+
+    @Test
+    fun aRotateTheAppWasKilledInIsPutRightAtTheNextRotateOfThatPhoto() {
+        val (p, before) = fresh(separateIrots())
+        // The first write lands (the thumbnail's irot), then the process dies: nothing more is written, not even the put-back.
+        p.failWrites = 2..1000
+        val first = run(p)
+        assertEquals(RotateText.notRestored(), first.message)
+        val half = p.original.readBytes()
+        assertEquals("the thumbnail turned", (angle(before, 2) + 3) % 4, angle(half, 2))
+        assertEquals("the picture did not", angle(before, 1), angle(half, 1))
+        assertNotNull("the note is kept", p.journal.pending("item:1"))
+        // The phone is back: the next rotate puts the file right first, then turns it, thumbnail and picture alike.
+        p.failWrites = IntRange.EMPTY
+        val out = run(p)
+        assertEquals(out.message, WriteResult.DONE, out.result)
+        val after = p.original.readBytes()
+        assertEquals((angle(before, 1) + 3) % 4, angle(after, 1))
+        assertEquals(angle(after, 1), angle(after, 2))
+        assertEquals(0, p.encoderCalls.size)
+        assertNull("the note is gone", p.journal.pending("item:1"))
+    }
+
+    @Test
+    fun aFinishedWriteWhoseNoteWasLeftBehindIsNeverUndone() {
+        val b = separateIrots().build().bytes
+        val (p, _) = fresh(separateIrots())
+        assertEquals(WriteResult.DONE, run(p).result)
+        // The note of that finished write is still there (the delete failed): the next rotate must not turn it back first.
+        val plan = HeifRotate.plan(ArraySource(b), 90) as HeifRotate.Plan.InPlace
+        p.journal.begin(RotateJournal.Entry("item:1", b.size.toLong(), plan.patches))
+        assertEquals(WriteResult.DONE, run(p).result)
+        assertEquals("turned twice, not once", (angle(b, 1) + 6) % 4, angle(p.original.readBytes(), 1))
+        assertNull(p.journal.pending("item:1"))
+    }
+
+    @Test
+    fun aNoteForAFileSomeoneElseChangedIsDroppedAndTheRotateGoesOn() {
+        val b = separateIrots().build().bytes
+        val (p, _) = fresh(separateIrots())
+        val plan = HeifRotate.plan(ArraySource(b), 90) as HeifRotate.Plan.InPlace
+        // The note says another size: this is not the file it was made for.
+        p.journal.begin(RotateJournal.Entry("item:1", b.size.toLong() + 5, plan.patches))
+        assertEquals(WriteResult.DONE, run(p).result)
+        assertNull(p.journal.pending("item:1"))
+    }
+
+    @Test
+    fun aWriteThatCannotKeepItsNoteWritesNothing() {
+        val (p, before) = fresh()
+        p.journalFails = true
+        val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        assertEquals(RotateText.failed(), out.message)
+        assertNull(out.offer)
+        assertEquals(0, p.patchCalls)
+        assertTrue(p.original.readBytes().contentEquals(before))
+    }
+
+    @Test
+    fun aRotateThatFinishesOrIsPutBackLeavesNoNote() {
+        val (p, _) = fresh()
+        assertEquals(WriteResult.DONE, run(p).result)
+        assertNull(p.journal.pending("item:1"))
+        val (q, _) = fresh()
+        q.damageOnWrite = true
+        assertEquals(WriteResult.FAILED, run(q).result)
+        assertNull(q.journal.pending("item:1"))
     }
 
     @Test

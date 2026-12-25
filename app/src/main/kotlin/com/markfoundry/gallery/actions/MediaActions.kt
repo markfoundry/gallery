@@ -414,6 +414,15 @@ class MediaActions internal constructor(
             } ?: WriteResult.FAILED
         }
 
+        private val journal by lazy { RotateJournal(File(app.noBackupFilesDir, "rotate-journal")) }
+
+        override fun journalBegin(item: MediaItem, snapshotSize: Long, patches: List<HeifRotate.Patch>) =
+            journal.begin(RotateJournal.Entry(item.uri.toString(), snapshotSize, patches))
+
+        override fun journalEnd(item: MediaItem) = journal.end(item.uri.toString())
+
+        override fun journalPending(item: MediaItem): RotateJournal.Entry? = journal.pending(item.uri.toString())
+
         override fun addOrientation(file: File, orientation: Int): Boolean = runCatching {
             ExifInterface(file).apply {
                 setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())

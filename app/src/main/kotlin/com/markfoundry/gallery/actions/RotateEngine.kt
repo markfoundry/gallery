@@ -60,6 +60,18 @@ interface RotatePort {
      */
     suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult
 
+    /**
+     * Keeps a note of the write about to be made ([RotateJournal]) before its first byte, so a write the app dies in can be
+     * put right at the next rotate of [item]. Throws when the note cannot be kept: nothing is written then.
+     */
+    fun journalBegin(item: MediaItem, snapshotSize: Long, patches: List<HeifRotate.Patch>)
+
+    /** The write of [item] is finished or was put back: the note goes. */
+    fun journalEnd(item: MediaItem)
+
+    /** The note of a write on [item] that never ended, or null. */
+    fun journalPending(item: MediaItem): RotateJournal.Entry?
+
     /** Sets Orientation [orientation] on [file] (ExifInterface), for a JPEG that has no Orientation entry yet. */
     fun addOrientation(file: File, orientation: Int): Boolean
 
@@ -113,6 +125,7 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
     }
 
     private suspend fun rotateChecked(item: MediaItem, degrees: Int): RotateOutcome {
+        repairInterrupted(item)?.let { return it }
         val head = port.open(item)?.use { it.read(0, FormatSniffer.HEAD_BYTES) } ?: return failed()
         return when (val strategy = RotateRules.strategy(head, item.mime)) {
             RotateStrategy.Jpeg -> jpeg(item, degrees)
@@ -228,10 +241,17 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
      * they are put back before it lets go. The put-back is never cut short.
      */
     private suspend fun commit(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long, format: String, readsBack: () -> Boolean): RotateOutcome {
+        // A note of what is about to change, kept before the first byte: no note, no write.
+        try {
+            port.journalBegin(item, snapshotSize, patches)
+        } catch (e: Exception) {
+            log("journal", e)
+            return failed()
+        }
         val written = try {
             port.writePatches(item, patches, snapshotSize)
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { putBack(item, patches, snapshotSize) }
+            if (withContext(NonCancellable) { putBack(item, patches, snapshotSize) }) endJournal(item)
             throw e
         } catch (e: Throwable) {
             log("write", e)
@@ -244,10 +264,15 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
                 log("read back", e)
                 false
             }
-            if (same) return RotateOutcome(WriteResult.DONE, RotateText.rotatedInPlace(format))
+            if (same) {
+                endJournal(item)
+                return RotateOutcome(WriteResult.DONE, RotateText.rotatedInPlace(format))
+            }
         }
         val restored = withContext(NonCancellable) { putBack(item, patches, snapshotSize) }
+        // Not put back: the note stays, and the next rotate of this photo tries again.
         if (!restored) return RotateOutcome(WriteResult.FAILED, RotateText.notRestored(), fileMayHaveChanged = true)
+        endJournal(item)
         return if (written == WriteResult.CANCELLED) RotateOutcome(written, "") else failed()
     }
 
@@ -266,9 +291,13 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
                 restore += HeifRotate.Patch(p.offset, cur, p.old)
             }
         }
-        if (restore.isEmpty()) return true
+        return restore.isEmpty() || writeBack(item, restore.asReversed(), snapshotSize)
+    }
+
+    /** Writes [restore] (each patch's `bytes` over what is there) and reads it back. */
+    private suspend fun writeBack(item: MediaItem, restore: List<HeifRotate.Patch>, snapshotSize: Long): Boolean {
         val written = try {
-            port.writePatches(item, restore.asReversed(), snapshotSize)
+            port.writePatches(item, restore, snapshotSize)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -278,6 +307,42 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
         if (written != WriteResult.DONE) return false
         val after = readRanges(item, restore) ?: return false
         return restore.indices.all { after[it].contentEquals(restore[it].bytes) }
+    }
+
+    private fun endJournal(item: MediaItem) {
+        try {
+            port.journalEnd(item)
+        } catch (e: Exception) {
+            log("journal end", e)
+        }
+    }
+
+    /**
+     * A write on [item] that the app was killed in leaves a note ([RotateJournal]). Looked at before any rotate of the
+     * photo: ranges that hold a mix of old and new bytes go back to the old ones, so the file is whole again (its
+     * thumbnail and picture turn alike) before the new rotate plans on it. A write that did finish (every range new) is
+     * never undone; a range that holds anything else is somebody else's change and is left alone. Null: go on with the
+     * rotate; an outcome: the photo could not be put right, say so.
+     */
+    private suspend fun repairInterrupted(item: MediaItem): RotateOutcome? {
+        val entry = try {
+            port.journalPending(item)
+        } catch (e: Exception) {
+            log("journal", e)
+            null
+        } ?: return null
+        val size = port.open(item)?.use { it.size } ?: return null
+        if (size != entry.snapshotSize) {
+            endJournal(item)
+            return null
+        }
+        val now = readRanges(item, entry.patches) ?: return null
+        val half = RotateJournal.verdict(entry, now) as? RotateJournal.Verdict.Half
+        if (half != null && !withContext(NonCancellable) { writeBack(item, half.restore, entry.snapshotSize) }) {
+            return RotateOutcome(WriteResult.FAILED, RotateText.notRestored(), fileMayHaveChanged = true)
+        }
+        endJournal(item)
+        return null
     }
 
     private fun readRanges(item: MediaItem, patches: List<HeifRotate.Patch>): List<ByteArray>? = try {

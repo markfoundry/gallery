@@ -100,6 +100,24 @@ class RotateEngineTest {
             return result
         }
 
+        val journal = RotateJournal(File(dir, "journal"))
+
+        /** The note cannot be kept (a full disk): the engine must write nothing. */
+        var journalFails = false
+        var journalEnds = 0
+
+        override fun journalBegin(item: MediaItem, snapshotSize: Long, patches: List<HeifRotate.Patch>) {
+            if (journalFails) throw java.io.IOException("no space left for the note")
+            journal.begin(RotateJournal.Entry("item:${item.id}", snapshotSize, patches))
+        }
+
+        override fun journalEnd(item: MediaItem) {
+            journalEnds++
+            journal.end("item:${item.id}")
+        }
+
+        override fun journalPending(item: MediaItem): RotateJournal.Entry? = journal.pending("item:${item.id}")
+
         override fun addOrientation(file: File, orientation: Int): Boolean {
             added[file.path] = orientation
             return true
