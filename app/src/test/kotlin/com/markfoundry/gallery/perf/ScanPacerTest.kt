@@ -308,4 +308,49 @@ class ScanPacerTest {
         assertEquals(null, p.deferredFor)
         assertTrue(w.reports.isEmpty())
     }
+
+    // --- GuardedPacing: the decorator Perf puts around every pacer (it once hid deferredFor) ---
+
+    @Test
+    fun theGuardedPacerAnswersEverythingTheRealOneDoes() {
+        val w = World()
+        w.state = DeviceState(thermalStatus = Thermal.SEVERE)
+        val inner = pacer(w)
+        inner.begin()
+        var guarded = 0
+        val p = GuardedPacing(inner) { guarded++ }
+        assertFalse(p.mayStart())
+        assertEquals("a deferral must be visible through the decorator", Reason.THERMAL, p.deferredFor)
+        w.state = DeviceState()
+        assertTrue(p.mayStart())
+        assertEquals(null, p.deferredFor)
+        w.work(30)
+        assertTrue(p.between())
+        assertEquals("the guard runs before every wait", 1, guarded)
+        // The paused time of a screen scan is visible through it too.
+        val w2 = World()
+        w2.state = DeviceState(thermalStatus = Thermal.MODERATE)
+        val screenPacer = pacer(w2, screen) { if (it.t >= 5_000) it.state = DeviceState() }
+        screenPacer.begin()
+        val q = GuardedPacing(screenPacer) { }
+        w2.work(30)
+        assertTrue(q.between())
+        assertEquals(5_000L, q.pausedMs)
+        w2.state = DeviceState(thermalStatus = Thermal.SEVERE)
+        val auto2 = pacer(w2)
+        assertFalse(GuardedPacing(auto2) { }.also { auto2.begin() }.between())
+        assertEquals(Reason.THERMAL, GuardedPacing(auto2) { }.deferredFor)
+    }
+
+    @Test
+    fun aGuardThatThrowsStopsTheWaitBeforeAnythingSleeps() {
+        val w = World()
+        val p = GuardedPacing(pacer(w)) { error("main thread") }
+        try {
+            p.between()
+            org.junit.Assert.fail("the guard must run first")
+        } catch (_: IllegalStateException) {
+        }
+        assertTrue(w.sleeps.isEmpty())
+    }
 }

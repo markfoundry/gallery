@@ -150,3 +150,20 @@ class ScanPacer(
         const val PAUSED_SLICE_MS = 1_000L
     }
 }
+
+/**
+ * A [Pacing] that runs [guard] before it waits (or before it decides to start) and otherwise is [inner]. Written out member by
+ * member, not with `by inner`: Kotlin's class delegation does not forward interface members that have a default body
+ * (`deferredFor`, `pausedMs`, `mayStart`), and a decorator that silently answered "not deferred" made the first release build
+ * wipe the paused status line it had just reported.
+ */
+class GuardedPacing(private val inner: Pacing, private val guard: () -> Unit) : Pacing {
+    override fun between(whenPaused: (Reason, Long) -> Unit): Boolean {
+        guard()
+        return inner.between(whenPaused)
+    }
+
+    override fun mayStart(): Boolean = inner.mayStart()
+    override val deferredFor: Reason? get() = inner.deferredFor
+    override val pausedMs: Long get() = inner.pausedMs
+}

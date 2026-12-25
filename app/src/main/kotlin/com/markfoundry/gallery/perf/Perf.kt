@@ -12,6 +12,8 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
 import android.view.MotionEvent
 import android.view.Window
 import com.markfoundry.gallery.settings.DurableJson
@@ -182,7 +184,10 @@ object Perf {
 
     private fun makePacing(job: ScanJob, owner: Any, shouldStop: () -> Boolean): Pacing {
         if (!ready) return Pacing.NONE
-        return OffMainThread(paceOf(job, owner, shouldStop))
+        return GuardedPacing(paceOf(job, owner, shouldStop)) {
+            // [Pacing.between] sleeps: on the main thread it would freeze the screen, so that is a bug to fail on at once.
+            check(Looper.myLooper() != Looper.getMainLooper()) { "Pacing.between: called on the main thread, where it would sleep" }
+        }
     }
 
     private fun paceOf(job: ScanJob, owner: Any, shouldStop: () -> Boolean): Pacing {
@@ -218,14 +223,6 @@ object Perf {
     }
 }
 
-/** [Pacing.between] sleeps: on the main thread it would freeze the screen, so that is a bug to fail on at once. */
-internal class OffMainThread(private val inner: Pacing) : Pacing by inner {
-    override fun between(whenPaused: (Reason, Long) -> Unit): Boolean {
-        check(Looper.myLooper() != Looper.getMainLooper()) { "Pacing.between: called on the main thread, where it would sleep" }
-        return inner.between(whenPaused)
-    }
-}
-
 /**
  * Hears every touch on an activity's window, wrapping the window's callback, so the app needs no override in its
  * activities. A window of its own (Dialog, ModalBottomSheet, Popup) is not covered.
@@ -240,6 +237,12 @@ internal class TouchListener private constructor(private val base: Window.Callba
         Perf.noteInput()
         return base.dispatchKeyEvent(event)
     }
+
+    // Class delegation does not forward interface members that have a default body, so these two are written out.
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>?, menu: Menu?, deviceId: Int) =
+        base.onProvideKeyboardShortcuts(data, menu, deviceId)
+
+    override fun onPointerCaptureChanged(hasCapture: Boolean) = base.onPointerCaptureChanged(hasCapture)
 
     companion object {
         fun install(window: Window) {
