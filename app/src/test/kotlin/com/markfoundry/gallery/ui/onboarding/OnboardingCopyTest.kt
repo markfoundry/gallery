@@ -32,7 +32,8 @@ class OnboardingCopyTest {
 
     @Test
     fun theWelcomeHasThreeFacts() {
-        assertEquals(listOf("No internet permission", "Trash first", "Yours to shape"), OnboardingCopy.FACTS.map { it.title })
+        assertEquals(listOf("Nothing is sent", "Trash first", "Yours to shape"), OnboardingCopy.FACTS.map { it.title })
+        assertEquals("Photos goes online only to download model files you choose. Never your photos or data.", OnboardingCopy.FACTS.first().body)
         assertEquals("Your photos stay on this phone", OnboardingCopy.HEADLINE.replace('\n', ' '))
     }
 

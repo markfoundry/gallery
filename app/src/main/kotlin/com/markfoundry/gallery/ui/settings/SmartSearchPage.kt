@@ -46,6 +46,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelUi
 import com.markfoundry.gallery.ml.smart.ModelPhase
 import com.markfoundry.gallery.ml.smart.SmartLibrary
 import com.markfoundry.gallery.ml.smart.SmartProgress
@@ -60,6 +62,13 @@ import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.models.ModelActions
+import com.markfoundry.gallery.ui.models.ModelProgress
+import com.markfoundry.gallery.ui.models.ModelsText
+import com.markfoundry.gallery.ui.models.isBusy
+import com.markfoundry.gallery.ui.models.rememberModelDownloads
+import com.markfoundry.gallery.ui.models.rememberModelSizes
+import com.markfoundry.gallery.ui.models.rememberModelUi
 import com.markfoundry.gallery.ui.people.rememberScanNow
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -142,7 +151,11 @@ fun SmartAboutCard(ctx: PageContext, shape: Shape, flash: Boolean) {
     }
 }
 
-/** "Model files": the state, Choose folder / Choose files, copy progress with Cancel, and Remove model files. */
+/**
+ * "Model files": the state, a primary Download (about 150 MB) with its progress and Cancel, Choose folder / Choose files for
+ * files you already have, copy progress with Cancel, and Remove model files. The download asks first on a sheet that names
+ * the files, the host and what is sent (docs/models.md); nothing connects before "Download" is tapped there.
+ */
 @Composable
 fun SmartModelsRow(ctx: PageContext, shape: Shape, flash: Boolean) {
     val context = LocalContext.current
@@ -152,6 +165,11 @@ fun SmartModelsRow(ctx: PageContext, shape: Shape, flash: Boolean) {
     val runtime = remember(context) { SmartRuntime.get(context) }
     val m by runtime.models.collectAsStateWithLifecycle()
     val installed by produceState(0L, m.phase) { value = withContext(Dispatchers.IO) { runtime.modelBytes() } }
+    val downloads = rememberModelDownloads()
+    val download by rememberModelUi(ModelCatalog.CLIP)
+    val sizes by rememberModelSizes(ModelCatalog.CLIP, download)
+    // While a download is queued, running or failed, the line says how it stands instead of "not installed".
+    val fetching = m.phase != ModelPhase.READY && m.phase != ModelPhase.INSTALLING && (download.isBusy() || download is ModelUi.Failed)
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) runtime.install { treeSources(context, uri) }
@@ -160,7 +178,11 @@ fun SmartModelsRow(ctx: PageContext, shape: Shape, flash: Boolean) {
         if (uris.isNotEmpty()) runtime.install { documentSources(context, uris) }
     }
     RowSurface(shape, highlight = flash) {
-        RowContent("Model files", SmartSearchText.modelsLine(m, installed, locale), icon = Icons.Outlined.DataObject) {
+        RowContent(
+            "Model files",
+            if (fetching) ModelsText.stateLine(download, ModelCatalog.CLIP, installed, locale, sizes.partial) else SmartSearchText.modelsLine(m, installed, locale),
+            icon = Icons.Outlined.DataObject,
+        ) {
             RollingText(SmartSearchText.modelState(m), MaterialTheme.typography.labelLarge, MaterialTheme.colorScheme.onSurfaceVariant)
         }
         AnimatedVisibility(
@@ -174,16 +196,23 @@ fun SmartModelsRow(ctx: PageContext, shape: Shape, flash: Boolean) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.listItemHorizontal).semantics { contentDescription = "Copying model files" },
             )
         }
-        FlowRow(
-            Modifier.padding(start = Spacing.listItemHorizontal, end = Spacing.listItemHorizontal, top = Spacing.s, bottom = Spacing.sm),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
-            verticalArrangement = Arrangement.spacedBy(Spacing.s),
-        ) {
-            when (m.phase) {
-                ModelPhase.INSTALLING -> OutlinedButton(onClick = runtime::cancelInstall) { Text(dotCase("Cancel")) }
-                ModelPhase.READY -> TextButton(onClick = { confirmRemove = true }) { Text(dotCase("Remove model files")) }
-                ModelPhase.NOT_INSTALLED, ModelPhase.WRONG_FILE -> {
-                    FilledTonalButton(onClick = { folder.launch(null) }) { Text(dotCase("Choose folder")) }
+        ModelProgress(download, ModelCatalog.CLIP)
+        when (m.phase) {
+            ModelPhase.INSTALLING, ModelPhase.READY -> FlowRow(
+                Modifier.padding(start = Spacing.listItemHorizontal, end = Spacing.listItemHorizontal, top = Spacing.s, bottom = Spacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+                verticalArrangement = Arrangement.spacedBy(Spacing.s),
+            ) {
+                if (m.phase == ModelPhase.INSTALLING) {
+                    OutlinedButton(onClick = runtime::cancelInstall) { Text(dotCase("Cancel")) }
+                } else {
+                    TextButton(onClick = { confirmRemove = true }) { Text(dotCase("Remove model files")) }
+                }
+            }
+            // Not installed: Download, then the two ways to add files you already have (not while a download is running).
+            ModelPhase.NOT_INSTALLED, ModelPhase.WRONG_FILE -> ModelActions(ModelCatalog.CLIP, download, downloads, sizes.partial) {
+                if (!download.isBusy()) {
+                    OutlinedButton(onClick = { folder.launch(null) }) { Text(dotCase("Choose folder")) }
                     OutlinedButton(onClick = { files.launch(arrayOf("*/*")) }) { Text(dotCase("Choose files")) }
                 }
             }

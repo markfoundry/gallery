@@ -1,0 +1,152 @@
+package com.markfoundry.gallery.ui.models
+
+import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.ml.CatalogModel
+import com.markfoundry.gallery.ml.FailureKind
+import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelUi
+import com.markfoundry.gallery.ml.WorkFailure
+import com.markfoundry.gallery.settings.PrivacyReport
+import java.text.NumberFormat
+import java.util.Locale
+
+/**
+ * Every word of the model download screens, as plain functions of the state, so the copy is unit tested and cannot say more
+ * (or less) than the code does: the consent sheet (what is fetched, from where, what is sent, what is checked), the state
+ * of a model, the failures, and the Settings rows. Sizes are decimal ("155 MB", as Android's own storage screens).
+ */
+object ModelsText {
+    const val DOWNLOAD = "Download"
+    const val NOT_NOW = "Not now"
+    const val CANCEL = "Cancel"
+    const val RETRY = "Try again"
+    const val DOWNLOAD_NOW_ON_MOBILE = "Download now on mobile data"
+
+    const val SENT = "What is sent: one plain GET request for each file. No account, no cookies, no identifier of you or your phone, " +
+        "and nothing about your photos. The server can see your phone's IP address, as any website can."
+
+    const val CHECKED = "What is checked: Photos keeps a file only if its size and SHA-256 fingerprint are exactly the ones listed here. " +
+        "Any other file is deleted and nothing is installed."
+
+    const val OFF_WITHDRAWS = "Turning this off also withdraws the permissions you gave on earlier prompts."
+
+    const val DELETE_ALL_TITLE = "Delete all downloaded models?"
+
+    const val ALLOW_TITLE = "Allow all model downloads?"
+    const val ALLOW_CONFIRM = "Allow"
+    const val ASK_AGAIN = "Ask first again"
+    const val DELETE = "Delete"
+    const val DELETE_ALL = "Delete all models"
+
+    fun sheetTitle(model: CatalogModel) = "Download the ${model.title}?"
+
+    /** "vision_model_quantized.onnx: 89,117,001 bytes, SHA-256 583fd1110a51", one per file. */
+    fun fileLines(model: CatalogModel, locale: Locale): List<String> {
+        val nf = NumberFormat.getIntegerInstance(locale)
+        return model.files.map { "${it.name}: ${nf.format(it.bytes)} bytes, SHA-256 ${it.sha256Prefix}" }
+    }
+
+    /** "155 MB in 5 files (155,008,975 bytes)". */
+    fun totalLine(model: CatalogModel, locale: Locale): String {
+        val n = model.files.size
+        return "${SizeFormat.bytes(model.totalBytes, locale)} in $n ${if (n == 1) "file" else "files"} (${NumberFormat.getIntegerInstance(locale).format(model.totalBytes)} bytes)"
+    }
+
+    /** "Source: huggingface.co. It may pass the download to a server of *.hf.co or *.huggingface.co." */
+    fun sourceLine(model: CatalogModel): String {
+        val from = "Source: ${model.hosts.joinToString(", ")}."
+        return if (model.cdnHosts.isEmpty()) from else "$from It may pass the download to a server of ${model.cdnHosts.joinToString(" or ")}."
+    }
+
+    fun licenceLine(model: CatalogModel) = "Licence: ${model.licenceName}."
+
+    fun networkLine(mobileData: Boolean): String =
+        if (mobileData) {
+            "It uses Wi-Fi or mobile data, and waits while the battery is low."
+        } else {
+            "It waits for Wi-Fi and for the battery not to be low. You can use mobile data for this file from its row afterwards."
+        }
+
+    /** The words on the model's primary button: "Resume" when part of it is already here, else its size as a person says it. */
+    fun downloadLabel(model: CatalogModel, partialBytes: Long): String =
+        if (partialBytes > 0) "Resume" else downloadLabelRounded(model)
+
+    /** "Download (about 150 MB)". */
+    fun downloadLabelRounded(model: CatalogModel): String = "Download (about ${roundedMb(model.totalBytes)} MB)"
+
+    private fun roundedMb(bytes: Long): Long {
+        val mb = bytes / 1_000_000.0
+        return if (mb >= 100) (mb / 10).toLong() * 10 else Math.round(mb)
+    }
+
+    fun percent(done: Long, total: Long): Int = if (total <= 0) 0 else (done * 100 / total).toInt().coerceIn(0, 100)
+
+    /** A spoken progress line that changes every 10 percent, so TalkBack is not flooded. */
+    fun spoken(ui: ModelUi.Downloading): String = "Downloading ${percent(ui.done, ui.total) / 10 * 10} percent"
+
+    /** The line under a model: where it stands. [bytesOnDisk]: what it holds on disk (for Ready), [partialBytes]: an unfinished download. */
+    fun stateLine(ui: ModelUi, model: CatalogModel, bytesOnDisk: Long, locale: Locale, partialBytes: Long = 0): String = when (ui) {
+        ModelUi.Ready -> "Downloaded. ${SizeFormat.bytes(if (bytesOnDisk > 0) bytesOnDisk else model.totalBytes, locale)} on this phone"
+        is ModelUi.Missing -> when {
+            ui.have > 0 -> "${ui.have} of ${ui.of} files are here. Download gets the rest"
+            partialBytes > 0 -> "Not downloaded. ${SizeFormat.bytes(model.totalBytes, locale)}. ${SizeFormat.bytes(partialBytes, locale)} of it is already here"
+            else -> "Not downloaded. ${SizeFormat.bytes(model.totalBytes, locale)}"
+        }
+        is ModelUi.Corrupt -> "A file is damaged (${ui.names.joinToString(", ")}). Delete the model and download it again"
+        is ModelUi.Waiting -> if (ui.onMobile) "Waiting for a connection" else "Waiting for Wi-Fi"
+        is ModelUi.Retrying -> "The connection dropped. Trying again soon"
+        is ModelUi.Downloading -> "Downloading ${percent(ui.done, ui.total)}%: ${SizeFormat.bytes(ui.done, locale)} of ${SizeFormat.bytes(ui.total, locale)}"
+        is ModelUi.Failed -> failureLine(ui.failure, model, locale)
+    }
+
+    fun failureLine(f: WorkFailure, model: CatalogModel, locale: Locale): String = when (f.kind) {
+        FailureKind.NO_SPACE -> "Not enough free space. It needs about ${SizeFormat.bytes(f.needed, locale)} and ${SizeFormat.bytes(f.free, locale)} is free. Free some space and try again."
+        FailureKind.HASH -> "${f.name.ifEmpty { "A file" }} did not match its fingerprint, so it was deleted. Nothing was installed. The file on the server may have changed."
+        FailureKind.SIZE -> "${f.name.ifEmpty { "A file" }} on the server is not the size Photos expects, so nothing was kept."
+        FailureKind.HTTP -> when {
+            f.code == 404 -> "The server no longer has the file (404)."
+            f.code == 408 || f.code == 429 || f.code in 500..599 -> "The server is busy (${f.code}). Try again later."
+            else -> "The server answered ${f.code}, not the file."
+        }
+        FailureKind.NETWORK -> "The connection failed. Check it and try again."
+        FailureKind.HOST -> "Photos refused the address, because it is not one of the download sources it lists."
+        FailureKind.STORAGE -> "The file could not be saved on this phone."
+        FailureKind.NO_CONSENT -> "Downloads are off. Say yes on the next prompt, or turn on Allow model downloads in Settings > Privacy."
+    }
+
+    /** Whether the failure is one a second attempt can fix; the others only say what happened. */
+    fun canRetry(f: WorkFailure): Boolean = when (f.kind) {
+        FailureKind.HTTP -> f.code == 408 || f.code == 429 || f.code in 500..599
+        FailureKind.HOST, FailureKind.NO_CONSENT -> false
+        FailureKind.NETWORK, FailureKind.NO_SPACE, FailureKind.STORAGE, FailureKind.HASH, FailureKind.SIZE -> true
+    }
+
+    fun allowLine(allowAll: Boolean, allowed: Int): String =
+        if (allowAll) {
+            "On. Photos downloads the model files its features need, from the sources named in Privacy, without asking. $OFF_WITHDRAWS"
+        } else {
+            "Off. Photos asks before it downloads each model file." + if (allowed > 0) " Allowed so far: $allowed." else ""
+        }
+
+    /** What turning "Allow model downloads" on means, before it is on: which sources, and that nothing about the user is sent. */
+    fun allowBody(): String =
+        "Photos will download the model files its features need without asking each time, from " +
+            "${ModelCatalog.all.flatMap { it.hosts }.distinct().joinToString(", ")}. ${PrivacyReport.HONEST_SENTENCE} " +
+            "Turning it off again withdraws the permissions you gave on earlier prompts."
+
+    fun mobileLine(on: Boolean): String = if (on) "On. Downloads may use mobile data." else "Off. Downloads wait for Wi-Fi."
+
+    fun deleteTitle(model: CatalogModel) = "Delete the ${model.title}?"
+
+    fun deleteBody(model: CatalogModel, bytes: Long, locale: Locale): String {
+        val size = SizeFormat.bytes(bytes, locale)
+        return if (model.id == ModelCatalog.CLIP.id) {
+            "The $size of this model are deleted. Smart search stops until you download or add the files again. The index is kept."
+        } else {
+            "The $size of this model are deleted. ${model.requiredFor.joinToString(" and ") { it.title }} stops until you download it again."
+        }
+    }
+
+    fun deleteAllBody(bytes: Long, locale: Locale) =
+        "Deletes ${SizeFormat.bytes(bytes, locale)} of model files. Features that need them stop until you download them again. Your photos are not touched."
+}

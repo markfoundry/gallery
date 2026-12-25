@@ -204,7 +204,14 @@ class SettingsRegistryTest {
         // Option names count: "magazine" finds the look picker.
         assertTrue("look" in keys("magazine"))
         // Cards are searchable too.
-        assertTrue("noInternet" in keys("internet"))
+        assertTrue("internetUse" in keys("internet"))
+        assertTrue("internetUse" in keys("offline"))
+        // Owner decision 12-25: model downloads (consent, mobile data, what is downloaded) are on the Privacy page.
+        assertEquals("allowDownloads", keys("allow model downloads").first())
+        assertTrue("allowDownloads" in keys("consent"))
+        assertEquals("downloadOnMobile", keys("mobile data").first())
+        assertTrue("downloadOnMobile" in keys("cellular"))
+        assertTrue("downloadedModels" in keys("delete models"))
         assertTrue("backup" in keys("export"))
         // Owner request 12-25: the save choice is found by what people call it.
         assertEquals("saveEditMode", keys("replace original").first())

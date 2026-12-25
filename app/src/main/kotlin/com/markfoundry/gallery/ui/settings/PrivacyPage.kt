@@ -16,13 +16,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +45,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.ManageStatus
+import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelStore
 import com.markfoundry.gallery.ml.PeoplePrefs
 import com.markfoundry.gallery.settings.PrivacyReport
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
@@ -79,34 +81,28 @@ fun readPackageFacts(context: Context): PackageFacts {
 }
 
 /**
- * The statement card (design 5.44): no internet permission, read from the installed app, with the button that opens
- * the system App info page so it can be checked. If a build ever requests the internet, the card says so instead.
+ * The statement card (design 5.44): what the installed app can do on the network, read from its own permissions. With the
+ * internet permission (every build that downloads models) it says the honest sentence: connects only to download model files
+ * you choose, never sends photos, data or an identifier. A build without it says it cannot connect at all. Either way the
+ * button opens the system App info page so it can be checked.
  */
 @Composable
-fun NoInternetCard(requested: List<String>, onAppInfo: () -> Unit) {
+fun InternetCard(requested: List<String>, onAppInfo: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    val offline = PrivacyReport.offline(requested)
-    // Dot: the statement is an outlined card with no fill; the warning (an internet build) keeps its container.
-    val outlined = LocalUiStyle.current.isDot && offline
+    val statement = PrivacyReport.statement(requested)
+    // Dot: the statement is an outlined card with no fill.
+    val dot = LocalUiStyle.current.isDot
     Surface(
         shape = containerShape(GalleryShape.l),
-        color = if (outlined) Color.Transparent else if (offline) c.tertiaryContainer else c.errorContainer,
-        contentColor = if (outlined) c.onSurface else if (offline) c.onTertiaryContainer else c.onErrorContainer,
-        modifier = Modifier.fillMaxWidth().then(if (outlined) Modifier.dotOutlined() else Modifier),
+        color = if (dot) Color.Transparent else c.tertiaryContainer,
+        contentColor = if (dot) c.onSurface else c.onTertiaryContainer,
+        modifier = Modifier.fillMaxWidth().then(if (dot) Modifier.dotOutlined() else Modifier),
     ) {
         Row(Modifier.padding(Spacing.cardPadding), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            Icon(if (offline) Icons.Outlined.WifiOff else Icons.Outlined.Wifi, contentDescription = null, modifier = Modifier.size(Spacing.icon))
+            Icon(if (statement.connects) Icons.Outlined.CloudDownload else Icons.Outlined.WifiOff, contentDescription = null, modifier = Modifier.size(Spacing.icon))
             Column(Modifier.weight(1f)) {
-                Text(
-                    if (offline) "No internet permission" else "This build has the internet permission",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.semantics { heading() },
-                )
-                Text(
-                    if (offline) "Photos cannot open a network connection. You can check:" else "It could connect to the internet. Check where this build came from.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(top = Spacing.xs),
-                )
+                Text(statement.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                Text(statement.body, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Spacing.xs))
                 OutlinedButton(onClick = onAppInfo, modifier = Modifier.padding(top = Spacing.s)) { Text(dotCase("App info > Permissions")) }
             }
         }
@@ -190,6 +186,8 @@ data class OnDevice(
     /** Smart search: the model files the user added, and the index made from them. */
     val smartModels: Long = 0,
     val smartIndex: Long = 0,
+    /** Downloaded or added model files, by model title and size (every model of the catalogue that holds any bytes). */
+    val models: List<Pair<String, Long>> = emptyList(),
 )
 
 /**
@@ -225,6 +223,7 @@ fun readOnDevice(context: Context): OnDevice {
         vaultSetUp = File(context.noBackupFilesDir, "vault/keys.json").isFile,
         smartModels = path(SmartRuntime.MODELS_DIR),
         smartIndex = path(SmartRuntime.INDEX_FILE),
+        models = ModelStore(context.noBackupFilesDir).let { store -> ModelCatalog.all.map { it.title to store.bytesOnDisk(it) }.filter { it.second > 0 } },
     )
 }
 
@@ -243,7 +242,7 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
     val d = data
     fun size(group: PrivacyReport.StoreGroup): String = d?.let { Formatter.formatShortFileSize(context, it.bytes[group] ?: 0L) } ?: "..."
     val open = ctx.actions.openRoute
-    val rows = 6
+    val rows = 7
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
         val faceBytes = d?.bytes?.get(PrivacyReport.StoreGroup.PEOPLE) ?: 0L
         val face = when {
@@ -280,13 +279,23 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
             "Smart search", smartWhy, segmentShape(3, rows), onClick = { ctx.actions.openPage(Page.SMART_SEARCH, null) },
             icon = Icons.Outlined.ImageSearch, trailingText = size(PrivacyReport.StoreGroup.SMART_SEARCH),
         )
+        // Model downloads (owner decision 12-25): every model on this phone and its size; they can be deleted above.
+        val modelsWhy = when {
+            d == null -> "..."
+            d.models.isEmpty() -> "None downloaded. Photos asks before it downloads one"
+            else -> d.models.joinToString(", ") { (title, bytes) -> "$title ${Formatter.formatShortFileSize(context, bytes)}" }
+        }
+        InfoRow(
+            "Downloaded models", modelsWhy,
+            d?.let { Formatter.formatShortFileSize(context, it.models.sumOf { m -> m.second }) } ?: "...", Icons.Outlined.CloudDownload, segmentShape(4, rows), false,
+        )
         InfoRow(
             "Settings and your choices", storedSummary(PrivacyReport.StoreGroup.CHOICES),
-            size(PrivacyReport.StoreGroup.CHOICES), Icons.Outlined.Tune, segmentShape(4, rows), false,
+            size(PrivacyReport.StoreGroup.CHOICES), Icons.Outlined.Tune, segmentShape(5, rows), false,
         )
         InfoRow(
             "Temporary copies", storedSummary(PrivacyReport.StoreGroup.TEMPORARY),
-            size(PrivacyReport.StoreGroup.TEMPORARY), Icons.Outlined.ContentCopy, segmentShape(5, rows), false,
+            size(PrivacyReport.StoreGroup.TEMPORARY), Icons.Outlined.ContentCopy, segmentShape(6, rows), false,
         )
         Text(
             "Not backed up by Android. Uninstalling Photos removes all of it.",

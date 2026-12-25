@@ -1,0 +1,162 @@
+package com.markfoundry.gallery.ui.models
+
+import com.markfoundry.gallery.ml.CatalogModel
+import com.markfoundry.gallery.ml.FailureKind
+import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelUi
+import com.markfoundry.gallery.ml.WorkFailure
+import com.markfoundry.gallery.ui.settings.SmartSearchText
+import java.util.Locale
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ModelsTextTest {
+    private val us = Locale.US
+    private val clip = ModelCatalog.CLIP
+
+    @Test
+    fun theSheetNamesEveryFileWithItsExactSizeAndFingerprintPrefix() {
+        val lines = ModelsText.fileLines(clip, us)
+        assertEquals(5, lines.size)
+        assertEquals("vision_model_quantized.onnx: 89,117,001 bytes, SHA-256 583fd1110a51", lines.first())
+        assertEquals("preprocessor_config.json: 520 bytes, SHA-256 6f638fb9401a", lines.last())
+        assertEquals("155 MB in 5 files (155,008,975 bytes)", ModelsText.totalLine(clip, us))
+        assertEquals("4.6 MB in 1 file (4,574,861 bytes)", ModelsText.totalLine(ModelCatalog.CUTOUT, us))
+    }
+
+    @Test
+    fun theSheetNamesTheSourceHostAndWhereItMayHandTheDownloadOn() {
+        assertEquals("Source: huggingface.co. It may pass the download to a server of *.hf.co or *.huggingface.co.", ModelsText.sourceLine(clip))
+        assertEquals(
+            "Source: github.com. It may pass the download to a server of objects.githubusercontent.com or release-assets.githubusercontent.com.",
+            ModelsText.sourceLine(ModelCatalog.CUTOUT),
+        )
+    }
+
+    @Test
+    fun theSheetNamesTheLicence() {
+        assertEquals("Licence: MIT License (OpenAI CLIP).", ModelsText.licenceLine(clip))
+    }
+
+    @Test
+    fun theSheetSaysWhatIsSentAndWhatIsChecked() {
+        assertTrue(ModelsText.SENT.startsWith("What is sent: one plain GET request for each file."))
+        assertTrue(ModelsText.SENT.contains("nothing about your photos"))
+        assertTrue(ModelsText.SENT.contains("IP address"))
+        assertTrue(ModelsText.CHECKED.contains("size and SHA-256"))
+        assertEquals("Download the Smart search model?", ModelsText.sheetTitle(clip))
+        assertEquals("Download", ModelsText.DOWNLOAD)
+        assertEquals("Not now", ModelsText.NOT_NOW)
+    }
+
+    @Test
+    fun theNetworkLineFollowsTheMobileDataChoice() {
+        assertTrue(ModelsText.networkLine(mobileData = false).contains("Wi-Fi"))
+        assertTrue(ModelsText.networkLine(mobileData = false).contains("battery"))
+        assertTrue(ModelsText.networkLine(mobileData = true).contains("mobile data"))
+    }
+
+    @Test
+    fun everyStateHasWordsAndNoneSaysThereIsNoInternet() {
+        val states = listOf(
+            ModelUi.Ready, ModelUi.Missing(0, 5), ModelUi.Missing(2, 5), ModelUi.Corrupt(listOf("vocab.json")),
+            ModelUi.Waiting(false), ModelUi.Waiting(true), ModelUi.Retrying(2), ModelUi.Downloading(52_700_000, 155_008_975),
+            ModelUi.Failed(WorkFailure(FailureKind.NETWORK)),
+        )
+        for (s in states) {
+            val line = ModelsText.stateLine(s, clip, 0, us)
+            assertTrue("$s: $line", line.length in 8..200)
+            assertFalse(line, line.contains("no internet", ignoreCase = true))
+        }
+        assertEquals("Not downloaded. 155 MB", ModelsText.stateLine(ModelUi.Missing(0, 5), clip, 0, us))
+        assertEquals("2 of 5 files are here. Download gets the rest", ModelsText.stateLine(ModelUi.Missing(2, 5), clip, 0, us))
+        assertEquals("Downloaded. 155 MB on this phone", ModelsText.stateLine(ModelUi.Ready, clip, 155_008_975, us))
+        assertEquals("Waiting for Wi-Fi", ModelsText.stateLine(ModelUi.Waiting(false), clip, 0, us))
+        assertEquals("Waiting for a connection", ModelsText.stateLine(ModelUi.Waiting(true), clip, 0, us))
+        assertEquals("Downloading 33%: 52.7 MB of 155 MB", ModelsText.stateLine(ModelUi.Downloading(52_700_000, 155_008_975), clip, 0, us))
+        assertEquals("The connection dropped. Trying again soon", ModelsText.stateLine(ModelUi.Retrying(2), clip, 0, us))
+    }
+
+    @Test
+    fun anUnfinishedPartIsOfferedAsResume() {
+        assertEquals("Not downloaded. 155 MB. 52.7 MB of it is already here", ModelsText.stateLine(ModelUi.Missing(0, 5), clip, 0, us, partialBytes = 52_700_000))
+        assertEquals("Resume", ModelsText.downloadLabel(clip, partialBytes = 1))
+        assertEquals("Download (about 150 MB)", ModelsText.downloadLabel(clip, partialBytes = 0))
+        assertEquals(SmartSearchText.DOWNLOAD, ModelsText.downloadLabel(clip, partialBytes = 0))
+    }
+
+    @Test
+    fun theDownloadButtonOnSmartSearchSaysAboutOneHundredFiftyMb() {
+        assertEquals("Download (about 150 MB)", ModelsText.downloadLabelRounded(clip))
+        assertEquals("Download (about 5 MB)", ModelsText.downloadLabelRounded(ModelCatalog.CUTOUT))
+        assertEquals("Download (about 16 MB)", ModelsText.downloadLabelRounded(ModelCatalog.OCR))
+    }
+
+    @Test
+    fun eachFailureSaysWhatHappenedAndWhatToDo() {
+        fun line(f: WorkFailure) = ModelsText.failureLine(f, clip, us)
+        assertEquals("Not enough free space. It needs about 160 MB and 80.0 MB is free. Free some space and try again.", line(WorkFailure(FailureKind.NO_SPACE, needed = 160_000_000, free = 80_000_000)))
+        assertTrue(line(WorkFailure(FailureKind.HASH, name = "vocab.json")).startsWith("vocab.json did not match its fingerprint, so it was deleted."))
+        assertTrue(line(WorkFailure(FailureKind.HASH, name = "vocab.json")).contains("Nothing was installed"))
+        assertTrue(line(WorkFailure(FailureKind.SIZE, name = "vocab.json")).contains("not the size"))
+        assertEquals("The server no longer has the file (404).", line(WorkFailure(FailureKind.HTTP, code = 404)))
+        assertEquals("The server is busy (503). Try again later.", line(WorkFailure(FailureKind.HTTP, code = 503)))
+        assertEquals("The connection failed. Check it and try again.", line(WorkFailure(FailureKind.NETWORK)))
+        assertTrue(line(WorkFailure(FailureKind.HOST)).contains("not one of the download sources"))
+        assertTrue(line(WorkFailure(FailureKind.STORAGE)).contains("could not be saved"))
+        assertTrue(line(WorkFailure(FailureKind.NO_CONSENT)).contains("Allow model downloads"))
+    }
+
+    @Test
+    fun theRetryButtonOnlyAppearsWhereTryingAgainCanHelp() {
+        for (k in listOf(FailureKind.NETWORK, FailureKind.NO_SPACE, FailureKind.STORAGE, FailureKind.HASH, FailureKind.SIZE)) {
+            assertTrue(k.name, ModelsText.canRetry(WorkFailure(k)))
+        }
+        assertTrue(ModelsText.canRetry(WorkFailure(FailureKind.HTTP, code = 503)))
+        assertFalse(ModelsText.canRetry(WorkFailure(FailureKind.HTTP, code = 404)))
+        assertFalse(ModelsText.canRetry(WorkFailure(FailureKind.HOST)))
+        assertFalse(ModelsText.canRetry(WorkFailure(FailureKind.NO_CONSENT)))
+    }
+
+    @Test
+    fun percentIsClampedAndSpokenInTenPercentSteps() {
+        assertEquals(0, ModelsText.percent(0, 0))
+        assertEquals(100, ModelsText.percent(200, 100))
+        assertEquals(33, ModelsText.percent(52_700_000, 155_008_975))
+        assertEquals("Downloading 30 percent", ModelsText.spoken(ModelUi.Downloading(52_700_000, 155_008_975)))
+    }
+
+    @Test
+    fun theSettingsRowsExplainTheSwitches() {
+        assertEquals("Off. Photos asks before it downloads each model file.", ModelsText.allowLine(allowAll = false, allowed = 0))
+        assertEquals("Off. Photos asks before it downloads each model file. Allowed so far: 2.", ModelsText.allowLine(allowAll = false, allowed = 2))
+        assertTrue(ModelsText.allowLine(allowAll = true, allowed = 0).startsWith("On. Photos downloads the model files its features need, from the sources named in Privacy"))
+        assertEquals("Off. Downloads wait for Wi-Fi.", ModelsText.mobileLine(false))
+        assertEquals("On. Downloads may use mobile data.", ModelsText.mobileLine(true))
+        assertEquals(
+            "Turning this off also withdraws the permissions you gave on earlier prompts.",
+            ModelsText.OFF_WITHDRAWS,
+        )
+    }
+
+    @Test
+    fun theDeleteDialogsNameWhatGoes() {
+        assertEquals("Delete the Smart search model?", ModelsText.deleteTitle(clip))
+        assertEquals("The 155 MB of this model are deleted. Smart search stops until you download or add the files again. The index is kept.", ModelsText.deleteBody(clip, 155_008_975, us))
+        assertEquals("Delete all downloaded models?", ModelsText.DELETE_ALL_TITLE)
+        assertEquals("Deletes 160 MB of model files. Features that need them stop until you download them again. Your photos are not touched.", ModelsText.deleteAllBody(160_000_000, us))
+    }
+
+    @Test
+    fun allowingEveryDownloadIsConfirmedWithTheSourcesAndTheHonestSentence() {
+        val body = ModelsText.allowBody()
+        assertTrue(body.contains("huggingface.co, github.com"))
+        assertTrue(body.contains("It never sends your photos, data or any identifier."))
+        assertTrue(body.endsWith("withdraws the permissions you gave on earlier prompts."))
+        assertEquals("Allow all model downloads?", ModelsText.ALLOW_TITLE)
+    }
+
+    private fun CatalogModel.unused() = Unit
+}
