@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiOff
@@ -243,7 +244,7 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
     val d = data
     fun size(group: PrivacyReport.StoreGroup): String = d?.let { Formatter.formatShortFileSize(context, it.bytes[group] ?: 0L) } ?: "..."
     val open = ctx.actions.openRoute
-    val rows = 6
+    val rows = 7
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
         val faceBytes = d?.bytes?.get(PrivacyReport.StoreGroup.PEOPLE) ?: 0L
         val face = when {
@@ -280,13 +281,23 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
             "Smart search", smartWhy, segmentShape(3, rows), onClick = { ctx.actions.openPage(Page.SMART_SEARCH, null) },
             icon = Icons.Outlined.ImageSearch, trailingText = size(PrivacyReport.StoreGroup.SMART_SEARCH),
         )
+        // Live Text (12-25): the words found in photos, kept as plain text in the app's own storage.
+        val textWhy = when {
+            d == null -> "..."
+            (d.bytes[PrivacyReport.StoreGroup.LIVE_TEXT] ?: 0L) == 0L -> "Nothing read yet. Nothing is stored"
+            else -> "The words found in your photos, as plain text only Photos can open. Made on this phone; nothing is sent anywhere"
+        }
+        NavRow(
+            "Live Text", textWhy, segmentShape(4, rows), onClick = { ctx.actions.openPage(Page.LIVE_TEXT, null) },
+            icon = Icons.Outlined.TextFields, trailingText = size(PrivacyReport.StoreGroup.LIVE_TEXT),
+        )
         InfoRow(
             "Settings and your choices", storedSummary(PrivacyReport.StoreGroup.CHOICES),
-            size(PrivacyReport.StoreGroup.CHOICES), Icons.Outlined.Tune, segmentShape(4, rows), false,
+            size(PrivacyReport.StoreGroup.CHOICES), Icons.Outlined.Tune, segmentShape(5, rows), false,
         )
         InfoRow(
             "Temporary copies", storedSummary(PrivacyReport.StoreGroup.TEMPORARY),
-            size(PrivacyReport.StoreGroup.TEMPORARY), Icons.Outlined.ContentCopy, segmentShape(5, rows), false,
+            size(PrivacyReport.StoreGroup.TEMPORARY), Icons.Outlined.ContentCopy, segmentShape(6, rows), false,
         )
         Text(
             "Not backed up by Android. Uninstalling Photos removes all of it.",

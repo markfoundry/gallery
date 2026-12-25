@@ -17,6 +17,8 @@ enum class Page(val key: String, val title: String) {
     PEOPLE("people", "People"),
     /** Smart search (owner request 12-25): its own page, reached as `settings/smartsearch` too. */
     SMART_SEARCH("smartsearch", "Smart search"),
+    /** Live Text (12-25): copy text from a photo, and search the text in photos. Reached as `settings/livetext`. */
+    LIVE_TEXT("livetext", "Live Text"),
     VAULT("vault", "Vault"),
     BACKUP("backup", "Back up settings"),
     ABOUT("about", "About"),
@@ -603,6 +605,42 @@ object SettingsRegistry {
         { it.smartSearchAuto }, { s, v -> s.copy(smartSearchAuto = v) }, unlessSmartOn,
     )
 
+    // Live Text (12-25): on by default, like the rest of the viewer. The index waits for the charger; the viewer reads the one
+    // photo you look at. Search and indexing only mean something while Live Text itself is on.
+    private val unlessLiveTextOn: (AppSettings, Env) -> Availability = { s, _ ->
+        if (s.liveTextEnabled) Availability.Enabled else Availability.Disabled(LIVE_TEXT_OFF)
+    }
+    private val unlessLiveTextIndexOn: (AppSettings, Env) -> Availability = { s, _ ->
+        when {
+            !s.liveTextEnabled -> Availability.Disabled(LIVE_TEXT_OFF)
+            !s.liveTextIndex -> Availability.Disabled(LIVE_TEXT_INDEX_OFF)
+            else -> Availability.Enabled
+        }
+    }
+
+    /** Why the Live Text switches are greyed out. */
+    const val LIVE_TEXT_OFF = "Turn on Live Text first."
+    const val LIVE_TEXT_INDEX_OFF = "Turn on Search text in photos first."
+
+    val liveTextEnabled = ToggleSetting(
+        "liveTextEnabled", "Live Text", "Copy and share the text you see in a photo. Printed Chinese and English, read on this phone only",
+        Page.LIVE_TEXT, true,
+        listOf("live text", "text in photos", "copy text", "ocr", "read text", "recognise", "recognize", "scan text", "words"),
+        { it.liveTextEnabled }, { s, v -> s.copy(liveTextEnabled = v) },
+    )
+    val liveTextIndex = ToggleSetting(
+        "liveTextIndex", "Search text in photos", "Find a photo by the words in it. Photos are read on this phone while it charges",
+        Page.LIVE_TEXT, true,
+        listOf("search", "text", "index", "find", "words", "live text", "screenshots", "documents"),
+        { it.liveTextIndex }, { s, v -> s.copy(liveTextIndex = v) }, unlessLiveTextOn,
+    )
+    val liveTextCharging = ToggleSetting(
+        "liveTextCharging", "Only while charging",
+        "On by default: reading every photo takes a while and uses the battery, so it waits for the charger",
+        Page.LIVE_TEXT, true, listOf("charging", "charger", "battery", "power", "index", "scan", "live text"),
+        { it.liveTextCharging }, { s, v -> s.copy(liveTextCharging = v) }, unlessLiveTextIndexOn,
+    )
+
     // People and Vault keep their own state (People's consent file, the Vault's config and keys), and turning them
     // on or off has its own screens (consent, delete face data, PIN). These copies are not read: no row.
     val peopleEnabled = ToggleSetting(
@@ -635,6 +673,7 @@ object SettingsRegistry {
         saveRecentSearches,
         peopleEnabled, vaultLockAfter, vaultBiometric,
         smartSearchEnabled, smartSearchCharging, smartSearchAuto,
+        liveTextEnabled, liveTextIndex, liveTextCharging,
     )
 
     object Cards {
@@ -712,10 +751,20 @@ object SettingsRegistry {
             "smartIndex", "Index", "Progress, Scan now, Pause and Delete the index", Page.SMART_SEARCH,
             listOf("index", "scan", "scan now", "progress", "pause", "delete", "rebuild", "smart search"),
         )
+        // Live Text (12-25): what it does and does not read, and the text index.
+        val liveTextAbout = CardEntry(
+            "liveTextAbout", "What Live Text does", "Copy text from a photo and search the text in photos, on this phone, in Chinese and English", Page.LIVE_TEXT,
+            listOf("live text", "ocr", "chinese", "english", "handwriting", "hindi", "how it works", "privacy", "on device"),
+        )
+        val liveTextIndexCard = CardEntry(
+            "liveTextIndexCard", "Text index", "Progress, Scan now, Pause and Delete the text index", Page.LIVE_TEXT,
+            listOf("index", "scan", "scan now", "progress", "pause", "delete", "rebuild", "live text", "text"),
+        )
         val all = listOf(
             lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, noInternet, permissions, onDevice,
             clearRecentSearches, backup, resetAll, about, licences, licenceTexts, rebuildIndex,
             smartAbout, smartModels, smartIndex,
+            liveTextAbout, liveTextIndexCard,
         )
     }
 

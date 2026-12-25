@@ -100,7 +100,7 @@ object PrivacyReport {
     enum class Folder { FILES, NO_BACKUP, DATABASES, CACHE }
 
     /** The rows of "On this phone only" (design 5.44). */
-    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY, SMART_SEARCH }
+    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY, SMART_SEARCH, LIVE_TEXT }
 
     /** One file or folder the app keeps: [path] under [folder] (a trailing `*` is a name made at run time). */
     data class Stored(val group: StoreGroup, val folder: Folder, val path: String, val what: String)
@@ -142,6 +142,11 @@ object PrivacyReport {
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/models", "The Smart search model files you added (about 150 MB), checked against their fingerprints"),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/index.bin", "512 numbers for each photo that describe what is in it, made on this phone"),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/state.json", "Whether Smart search indexing is paused"),
+        // Live Text (12-25): the words found in photos, made on this phone from the two models inside the app.
+        Stored(
+            StoreGroup.LIVE_TEXT, Folder.NO_BACKUP, "livetext",
+            "The words Live Text found in your photos, as plain text, for each photo's id and when it last changed, and whether indexing is paused",
+        ),
     )
 
     /**

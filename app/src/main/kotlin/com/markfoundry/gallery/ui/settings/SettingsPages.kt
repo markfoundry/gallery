@@ -250,6 +250,8 @@ private fun CardRow(card: CardEntry, shape: Shape, ctx: PageContext) {
         c.smartAbout -> SmartAboutCard(ctx, shape, flash)
         c.smartModels -> SmartModelsRow(ctx, shape, flash)
         c.smartIndex -> SmartIndexRow(ctx, shape, flash)
+        c.liveTextAbout -> LiveTextAboutCard(ctx, shape, flash)
+        c.liveTextIndexCard -> LiveTextIndexRow(ctx, shape, flash)
     }
 }
 
