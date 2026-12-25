@@ -541,7 +541,7 @@ What was tried, in order (medians of the 18 reloads unless marked):
 
 | Read | Index.ids.query | Index.fetch.query | Index.sync |
 |---|---|---|---|
-| main: `media_type IN (1, 3)` | 26.4 to 26.6 ms | 3.3 to 3.9 ms | 48.9 to 49.8 ms |
+| main: `media_type IN (1, 3)` | 26.4 to 27.0 ms | 3.3 to 4.3 ms | 48.9 to 54.9 ms |
 | One selection, `IN (1, 3) OR (media_type = 0 AND ...)` (traced starts only) | 258 and 74 ms (main 33 and 11) | | |
 | One selection, `IN (0, 1, 3) AND (media_type != 0 OR ...)` (traced starts only) | 50 and 507 ms (main 15 and 13) | | |
 | Two queries, one after the other | 35.6 ms | 4.9 ms | 65.4 ms |
@@ -564,10 +564,12 @@ first build of the schema-2 index happened in a warm-up start):
 | Total PSS 8 s after start, median | 100 MB | 87 MB | 130 MB |
 
 An earlier run of 5 rounds (with the first, slower single-query read) gave fully drawn 372 / 281 / 245 ms and
-displayed 198 / 224 / 187 ms. Fully drawn (the grid on screen) did not move. Displayed with a saved index is about
-25 ms later in both runs, within main's own spread; a likely reason, not checked: the first frame composes the whole
-grid when the saved index is already loaded, and shows the light loading view when it is not, so a faster index load
-can move work into that first frame. Not measured: the phone itself, and a library that really has untyped rows (the
+displayed 198 / 224 / 187 ms. Fully drawn (the grid on screen) did not move. Displayed with a saved index was about
+25 ms later in both runs, so a third run of 10 rounds followed (same builds, the library made again, no junk files).
+Paired by round, the branch with a saved index was faster than main in 7 of 10 rounds for Displayed (177 to 372 ms
+against 247 to 329 in the first six) and in 7 of 10 for Fully drawn; its medians (337 and 468 ms against 304 and
+438) come from the last rounds, where the emulator was swapping (185 MB free, 740 MB of swap) and both builds took 1
+to 3 s. The 25 ms did not repeat; no regression is shown, and none is ruled out below that noise. Not measured: the phone itself, and a library that really has untyped rows (the
 emulator's MediaStore shows the app none).
 
 ## Remaining suspects

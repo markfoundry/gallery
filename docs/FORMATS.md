@@ -84,7 +84,7 @@ soon as they are known). Grid thumbnails are Android's own; where it makes none 
 | MP4, M4V (H.264 + AAC) | plays | plays to the end |
 | MOV (H.264) | plays | plays (MediaStore types it `video/mp4`) |
 | 3GP (H.264 baseline) | plays | plays (typed `video/mp4`) |
-| MKV, WebM (VP9 + Opus) | plays where the phone decodes VP9 (most do) | sound and progress run, the picture stays black: the emulator's own VP9 decoder (`c2.goldfish.vp9.decoder`) |
+| MKV, WebM (VP9 + Opus) | plays where the phone decodes VP9 (most do) | sound and progress run, the picture stays black (it used the emulator's `c2.goldfish.vp9.decoder`; cause not established, no other player tried) |
 | MPEG-TS (H.264) | plays | plays; no grid thumbnail |
 | AVI (MPEG-4 Part 2 + MP3) | plays where the phone has an MPEG-4 decoder | plays; no grid thumbnail |
 | HEVC 8-bit (MP4) | plays where the phone decodes HEVC | plays |
