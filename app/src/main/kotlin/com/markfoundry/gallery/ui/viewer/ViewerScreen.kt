@@ -451,8 +451,18 @@ private fun ViewerContent(
 
     // rotatefix: the outcome says what happened in plain words; a JPEG copy is made only after the user says yes.
     suspend fun reportRotate(out: RotateOutcome, item: MediaItem) {
+        // A write that could not be put back: whatever is on screen is stale, show the file as it is now.
+        if (out.fileMayHaveChanged) {
+            forgetCachedImages(context, item)
+            vm.refresh()
+        }
         if (out.result == WriteResult.FAILED) {
             haptics.perform(HapticFeedbackType.Reject)
+            say(out.message)
+            return
+        }
+        // A tap while another rotate is working says so; a refused dialog says nothing.
+        if (out.result == WriteResult.CANCELLED && out.message.isNotEmpty()) {
             say(out.message)
             return
         }

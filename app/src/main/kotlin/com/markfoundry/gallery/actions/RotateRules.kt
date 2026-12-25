@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.FormatSniffer
 import com.markfoundry.gallery.domain.FormatSupport
 import com.markfoundry.gallery.edit.ReplaceRules
@@ -78,14 +79,22 @@ object RotateRules {
     }
 
     /**
-     * The extension and type of a rotated copy of the HEIF file [name] listed as [mime]: a .heif or .hif original gives a
-     * .heif / .hif copy (image/heif), a .heic one a .heic copy; a HEIF named anything else is saved as .heic.
+     * The extension and type of a rotated copy of the HEIF file [name]: a .heif or .hif original gives a .heif / .hif copy
+     * (image/heif), a .heic one a .heic copy (image/heic); a HEIF named anything else is saved as .heic. The type follows
+     * the extension that was chosen, whatever the library listed: a pair that disagrees makes
+     * MediaStore append the type's own extension (`x_rotated.heif.heic`).
      */
-    fun heifCopyKind(name: String, mime: String): Pair<String, String> {
+    fun heifCopyKind(name: String): Pair<String, String> {
         val ext = name.substringAfterLast('.', "").lowercase().takeIf { it in HEIF_EXTENSIONS } ?: "heic"
-        val type = mime.lowercase().takeIf { it == "image/heic" || it == "image/heif" } ?: if (ext == "heic") "image/heic" else "image/heif"
-        return ext to type
+        return ext to if (ext == "heic") "image/heic" else "image/heif"
     }
+
+    /**
+     * The date Photos must keep for [item] after a rotate that ended [result]: a turn in place changes the file's last
+     * change, which dates a photo that has no other date, and it would jump to "today" ([ReplaceRules.keepDate], as the
+     * editor's Replace does). Null for a copy (a new photo with its own date) and for anything that wrote nothing.
+     */
+    fun dateToKeep(result: WriteResult, item: MediaItem): Long? = if (result == WriteResult.DONE) ReplaceRules.keepDate(item) else null
 
     private val HEIF_EXTENSIONS = setOf("heic", "heif", "hif")
 

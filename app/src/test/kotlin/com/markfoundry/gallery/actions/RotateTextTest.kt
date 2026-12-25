@@ -61,6 +61,11 @@ class RotateTextTest {
     }
 
     @Test
+    fun aTapWhileAnotherRotateRunsIsToldWhy() {
+        assertEquals("Still rotating the last photo", RotateText.stillRotating())
+    }
+
+    @Test
     fun theFailureLineIsTheOldOne() {
         assertEquals("Could not rotate. The file could not be changed.", RotateText.failed())
     }

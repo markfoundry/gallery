@@ -14,6 +14,9 @@ object RotateText {
 
     fun failed(): String = "Could not rotate. The file could not be changed."
 
+    /** A tap on Rotate while another rotate (of any photo) is still working. */
+    fun stillRotating(): String = "Still rotating the last photo"
+
     /** A write broke half way and the old bytes could not be put back: the owner must look at the photo. */
     fun notRestored(): String = "Could not rotate, and the photo may be half turned. Open it and check it."
 

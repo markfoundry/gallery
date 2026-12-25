@@ -1,8 +1,11 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.edit.ReplaceRules
+import com.markfoundry.gallery.testItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -147,14 +150,30 @@ class RotateRulesTest {
 
     @Test
     fun aHeifCopyKeepsTheOriginalExtensionAndMime() {
-        assertEquals("heic" to "image/heic", RotateRules.heifCopyKind("IMG_1.heic", "image/heic"))
-        assertEquals("heif" to "image/heif", RotateRules.heifCopyKind("IMG_1.heif", "image/heif"))
-        assertEquals("hif" to "image/heif", RotateRules.heifCopyKind("DSC0001.HIF", "image/heif"))
-        // The library's type wins when it is one of the two; the extension when it is not.
-        assertEquals("heif" to "image/heic", RotateRules.heifCopyKind("x.heif", "image/heic"))
-        assertEquals("heif" to "image/heif", RotateRules.heifCopyKind("x.heif", "application/octet-stream"))
+        assertEquals("heic" to "image/heic", RotateRules.heifCopyKind("IMG_1.heic"))
+        assertEquals("heif" to "image/heif", RotateRules.heifCopyKind("IMG_1.heif"))
+        assertEquals("hif" to "image/heif", RotateRules.heifCopyKind("DSC0001.HIF"))
+        // The type follows the extension that was chosen, whatever the library listed: a pair that disagrees
+        // makes MediaStore append the type's own extension (x_rotated.heif.heic).
+        assertEquals("heif" to "image/heif", RotateRules.heifCopyKind("x.heif"))
+        assertEquals("heif" to "image/heif", RotateRules.heifCopyKind("x.heif"))
+        assertEquals("heic" to "image/heic", RotateRules.heifCopyKind("x.heic"))
+        assertEquals("hif" to "image/heif", RotateRules.heifCopyKind("x.hif"))
         // A HEIC named .jpg is saved as .heic.
-        assertEquals("heic" to "image/heic", RotateRules.heifCopyKind("photo.jpg", "image/jpeg"))
-        assertEquals("heic" to "image/heic", RotateRules.heifCopyKind("noextension", ""))
+        assertEquals("heic" to "image/heic", RotateRules.heifCopyKind("photo.jpg"))
+        assertEquals("heic" to "image/heic", RotateRules.heifCopyKind("noextension"))
+    }
+
+    @Test
+    fun anInPlaceTurnOfAPhotoDatedOnlyByItsFileChangeKeepsThatDate() {
+        val modified = testItem(1, takenMs = 1_650_000_000_000L).copy(dateSource = DateSource.MODIFIED)
+        assertEquals(1_650_000_000_000L, RotateRules.dateToKeep(WriteResult.DONE, modified))
+        // A copy is a new photo with its own date; a failed turn changes nothing; every other source of a date is untouched by a write.
+        assertNull(RotateRules.dateToKeep(WriteResult.COPIED, modified))
+        assertNull(RotateRules.dateToKeep(WriteResult.FAILED, modified))
+        assertNull(RotateRules.dateToKeep(WriteResult.CANCELLED, modified))
+        for (source in listOf(DateSource.TAKEN, DateSource.FILENAME, DateSource.ADDED, DateSource.SET, DateSource.UNKNOWN)) {
+            assertNull(source.name, RotateRules.dateToKeep(WriteResult.DONE, modified.copy(dateSource = source)))
+        }
     }
 }
