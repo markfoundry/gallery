@@ -133,6 +133,27 @@ class ConvertJournalTest {
     }
 
     @Test
+    fun theJpgThatWasReallyMovedIsRecordedAndSurvivesCompaction() {
+        val edited = FileId("IMG_1.jpg", "DCIM/Camera/", 3_500_000)
+        val j = ConvertJournal(File(dir(), "journal.jsonl"))
+        j.begin("r1", 1_000, options(), (1L..2L).map(::planned))
+        j.inserted(1, 101); j.published(1, 101, heic(1), 5, from = edited)
+        j.inserted(2, 102); j.published(2, 102, heic(2), 5)
+        val run = j.load()!!
+        // Edited since the run was planned: the stores were told the edited file, and so is every reversal.
+        assertEquals(edited, run.entries.getValue(1).jpg)
+        assertEquals(IdChange(1, 101, edited, heic(1)), run.entries.getValue(1).remapChange())
+        // A journal without the record (an older one) reads as the planned file.
+        assertEquals(planned(2).file, run.entries.getValue(2).jpg)
+        assertEquals(IdChange(2, 102, planned(2).file, heic(2)), run.entries.getValue(2).remapChange())
+        j.remapped(1); j.remapped(2)
+        j.ended(2_000, cancelled = false)
+        j.compact()
+        assertEquals(run.entries.getValue(1).copy(step = Step.REMAPPED), j.load()!!.entries.getValue(1))
+        assertEquals(edited, j.load()!!.entries.getValue(1).jpg)
+    }
+
+    @Test
     fun theSavedBytesCountOnlyTrashedJpgs() {
         val j = ConvertJournal(File(dir(), "journal.jsonl"))
         j.begin("r1", 1_000, options(), (1L..3L).map(::planned))

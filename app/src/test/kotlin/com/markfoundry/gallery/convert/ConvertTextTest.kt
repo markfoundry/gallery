@@ -64,8 +64,25 @@ class ConvertTextTest {
         val waiting = runOf(entry(1, Step.TRASHED), entry(2, Step.REMAPPED), entry(3, Step.REMAPPED))
         assertEquals("2 HEICs are ready. Open Cleanup to move their JPGs to Trash.", ConvertText.ended(ConvertRun.End.DONE, waiting, en))
         assertEquals("Stopped: this phone is nearly full. Free some space, then resume in Cleanup.", ConvertText.ended(ConvertRun.End.NO_SPACE, done, en))
+        assertEquals(
+            "Stopped: your tags could not be read or saved, so nothing more was converted. Open Tags and choose Try again, then come back to Cleanup.",
+            ConvertText.ended(ConvertRun.End.NOT_READY, done, en),
+        )
         assertEquals(null, ConvertText.ended(ConvertRun.End.STOPPED, done, en))
         assertEquals(null, ConvertText.ended(ConvertRun.End.DONE, null, en))
         assertEquals(mapOf(SkipReason.MOTION_PHOTO to 1) to 1, ConvertText.keptCounts(done))
+    }
+
+    @Test
+    fun undoAllThatCouldNotPutThingsBackSaysNothingWasDeletedAndWhatToDo() {
+        assertEquals(
+            "Undo all stopped: your tags could not be put back on the JPGs, so nothing was deleted. Open Tags and choose Try again, then Undo all again.",
+            ConvertText.undoBlocked(listOf("albums", "tags")),
+        )
+        assertEquals(
+            "Undo all stopped: albums, dates could not be put back on the JPGs, so nothing was deleted. Try Undo all again.",
+            ConvertText.undoBlocked(listOf("albums", "dates")),
+        )
+        assertEquals("Its tags couldn't be moved to the HEIC, so the JPG stayed.", SkipReason.DATA_NOT_MOVED.why)
     }
 }

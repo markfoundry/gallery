@@ -34,6 +34,7 @@ enum class SkipReason(val one: String, val many: String, val why: String) {
     FAILED_CHECK("photo that didn't pass the check", "photos that didn't pass the check", "The HEIC wasn't close enough to the JPG, so the JPG stayed."),
     TOO_LITTLE_GAIN("would barely shrink", "would barely shrink", "The HEIC would be less than 10 % smaller, so the JPG stayed."),
     NOT_SAVED("photo that couldn't be saved", "photos that couldn't be saved", "Android didn't take the HEIC (storage or folder), so the JPG stayed."),
+    DATA_NOT_MOVED("photo whose tags couldn't be moved", "photos whose tags couldn't be moved", "Its tags couldn't be moved to the HEIC, so the JPG stayed."),
     GONE("photo no longer there", "photos no longer there", "They were moved or deleted before their turn.");
 
     /** The heading in the reasons list: "Motion Photos", "Already small". */
@@ -42,7 +43,7 @@ enum class SkipReason(val one: String, val many: String, val why: String) {
     fun count(n: Int): String = CleanupFormat.count(n, one, many)
 
     /** Failures at run time (the photo was tried) rather than rules checked before. */
-    val failure: Boolean get() = this == FAILED_CHECK || this == NOT_SAVED || this == UNREADABLE
+    val failure: Boolean get() = this == FAILED_CHECK || this == NOT_SAVED || this == DATA_NOT_MOVED || this == UNREADABLE
 }
 
 /** What the quick rules need besides the row: options, the pixel budget and what the library already holds. */
