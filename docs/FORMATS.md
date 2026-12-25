@@ -66,7 +66,8 @@ Rotation and mirroring: JPEG EXIF orientation is applied by the decoder and the 
 `imir` are applied by Android's HEIF decoder (per docs; not tried). "Copy only" means the editor cannot write that
 format back: it offers a copy as JPEG, PNG or WebP (`FormatSupport.canSaveBack`, `copyTargets`; the Save flow itself
 belongs to the editor's save work). EXIF can be written to JPEG, PNG and WebP only (androidx.exifinterface 1.4.2
-supports no other format for saving, read from the jar).
+supports no other format for saving, read from the jar). The viewer's Rotate button keeps each format (HEIC by its `irot`
+property, PNG and WebP as a same-format copy) and makes a JPEG only when asked: see `docs/ROTATE.md`.
 
 The info sheet's format line is the real format, not the MIME type: `HEIC`, `GIF (animated)`, `MP4 3:42`. When the
 header and the listed type disagree it says so, for example `PNG (listed as JPEG)` for a PNG named `.jpg` (seen on

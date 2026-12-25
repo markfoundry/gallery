@@ -2,6 +2,8 @@
 
 Read-only review of code and UX against `docs/PLAN.md`, `tmp/design/DESIGN.md` and the non-negotiables.
 
+*Note, 25 Dec 2026, after this review: the owner allowed INTERNET and ACCESS_NETWORK_STATE for model downloads only (docs/models.md, section 10). The manifest line below describes main at 147ff7b.*
+
 **What was checked and how**
 - Every finding below was read in the code at 147ff7b. Items marked UNVERIFIED rest on a trigger that was not reproduced.
 - Unit tests: 988 pass, 0 fail, 0 skipped (run in a throwaway worktree, now removed).

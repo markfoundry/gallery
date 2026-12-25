@@ -23,7 +23,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /*
- * Offline places for Memories (design 5.37, BUILDERS4: no network, so no geocoder).
+ * Places for Memories (design 5.37): worked out on the phone from the photos' own GPS tags, never by asking a geocoder over
+ * the network (so there is none).
  *
  * Where a location comes from: Android stopped indexing photo locations in MediaStore in API 29 (its LATITUDE and
  * LONGITUDE columns are always null), so [PlaceIndex] reads the GPS tags of each photo's EXIF once, with

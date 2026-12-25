@@ -10,6 +10,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
+import com.markfoundry.gallery.domain.LocalUris
 import com.markfoundry.gallery.domain.MediaFormat
 import com.markfoundry.gallery.domain.PhotoDetails
 
@@ -50,6 +51,8 @@ object Exif {
     }.getOrNull()
 
     private fun location(context: Context, uri: Uri): Pair<Double, Double>? {
+        // The platform readers below fetch an http address by themselves: only a local one is ever handed to them.
+        if (!LocalUris.isLocal(uri.scheme)) return null
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(context, uri)
@@ -62,6 +65,7 @@ object Exif {
     }
 
     private fun videoTrack(context: Context, uri: Uri): Pair<Float?, String?> {
+        if (!LocalUris.isLocal(uri.scheme)) return null to null
         val extractor = MediaExtractor()
         return try {
             extractor.setDataSource(context, uri, null)
