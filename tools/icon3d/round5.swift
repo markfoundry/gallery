@@ -209,7 +209,11 @@ struct Icon {
     let bg: (CGContext) -> Void
     let fg: (CGContext) -> Void
     let mono: [CGPath]            // each filled even-odd, in one colour
+    var parts: [Part] = []        // the glyph as recolourable pieces (colour options)
 }
+
+/// One piece of a glyph: its path, the axis its gradient runs along, and a role the painter may use.
+struct Part { let path: CGPath; let a: P; let b: P; let role: Int }
 
 // MARK: - The marks
 
@@ -227,7 +231,7 @@ func leafBloom() -> Icon {
     return Icon(key: "leafbloom", name: "Leaf bloom",
         bg: { c in ground(c, [(0, 0xF58B45, 1), (0.5, 0xD9531F, 1), (1, 0xAE3610, 1)]) },
         fg: { c in for (p, a, b) in ls { paint(c, p, [(0, 0xFFE2CC, 1), (0.55, 0xFFFFFF, 1), (1, 0xFFFFFF, 1)], from: a, to: b) } },
-        mono: ls.map { $0.0 })
+        mono: ls.map { $0.0 }, parts: ls.map { Part(path: $0.0, a: $0.1, b: $0.2, role: 0) })
 }
 
 // 2. Aperture bloom: seven overlapping blades that leave a seven-sided opening. Warm colours only, on cream.
@@ -248,7 +252,7 @@ func apertureBloom() -> Icon {
                 paint(c, p, [(0, mix(hues[i], 0xFFFFFF, 0.25), 1), (1, hues[i], 1)], from: a, to: b, blend: .multiply)
             }
         },
-        mono: apertureBlades(14.6, 10.6, 4.9, 52).map { $0.0 })
+        mono: apertureBlades(14.6, 10.6, 4.9, 52).map { $0.0 }, parts: blades.map { Part(path: $0.0, a: $0.1, b: $0.2, role: 0) })
 }
 
 // 3. Three lobes: three fat petals of light on a dark tile; where they overlap the colour adds up.
@@ -298,7 +302,7 @@ func peakHill() -> Icon {
             paint(c, peak, [(0, 0xFFFFFF, 1), (1, 0xFFEEDF, 1)], from: P(x: 54, y: 34), to: P(x: 54, y: 72))
             flat(c, sun, 0xFFFFFF)
         },
-        mono: [peak, hill, sun])
+        mono: [peak, hill, sun], parts: [Part(path: hill, a: P(x: 54, y: 54), b: P(x: 54, y: 72), role: 0), Part(path: peak, a: P(x: 54, y: 34), b: P(x: 54, y: 72), role: 1), Part(path: sun, a: P(x: 54, y: 34), b: P(x: 54, y: 46), role: 2)])
 }
 
 // 5. Split sunrise: a big persimmon sun held off two dunes by a cut, on a pale peach sky.
@@ -336,7 +340,7 @@ func bloomSunrise() -> Icon {
             paint(c, hill, [(0, 0xF0702C, 1), (1, 0xB63A12, 1)], from: P(x: 30, y: 62), to: P(x: 70, y: 96))
         },
         fg: { c in for (p, a, b2) in cut { paint(c, p, [(0, 0xFFB04A, 1), (0.6, 0xFFD58A, 1), (1, 0xFFE7B8, 1)], from: a, to: b2) } },
-        mono: cut.map { $0.0 } + [hill])
+        mono: cut.map { $0.0 } + [hill], parts: cut.map { Part(path: $0.0, a: $0.1, b: $0.2, role: 0) })
 }
 
 // The four ideas that were killed (drawn only for the ideas sheet).
@@ -567,12 +571,188 @@ func reach(_ fg: CGImage) -> CGFloat {
     return far * 108 / CGFloat(w)
 }
 
+// MARK: - Colour options (icons 1, 2, 4 and 6): any tile with any glyph
+
+/// A tile: three gradient stops (top left, middle, bottom right), the top-left lift, and the hill colours icon 6 puts on it.
+struct Tile { let name: String; let stops: [UInt32]; let lift: CGFloat; let hill: (UInt32, UInt32) }
+
+let tileList: [Tile] = [
+    Tile(name: "Persimmon", stops: [0xF58B45, 0xD9531F, 0xAE3610], lift: 0.10, hill: (0x7E2610, 0x581709)),
+    Tile(name: "Amber", stops: [0xFFC860, 0xF59C26, 0xD87210], lift: 0.10, hill: (0xC6521A, 0x99360F)),
+    Tile(name: "Coral", stops: [0xFF9C7C, 0xEE6248, 0xC53D2C], lift: 0.10, hill: (0x8C2530, 0x661621)),
+    Tile(name: "Wine", stops: [0x7A2E44, 0x4C1B2C, 0x2A1019], lift: 0.07, hill: (0xF0702C, 0xB63A12)),
+    Tile(name: "Cocoa", stops: [0x8C5C46, 0x643C2B, 0x402319], lift: 0.07, hill: (0xF4B67E, 0xD98C50)),
+    Tile(name: "Forest", stops: [0x417C58, 0x25593E, 0x123524], lift: 0.07, hill: (0xECA640, 0xC47A1E)),
+    Tile(name: "Teal", stops: [0x2FA39A, 0x127A76, 0x07524F], lift: 0.08, hill: (0xD6F1E7, 0x9FD6C6)),
+    Tile(name: "Ink", stops: [0x3C3533, 0x201C1B, 0x0F0D0C], lift: 0.06, hill: (0xF0702C, 0xB63A12)),
+    Tile(name: "Cream", stops: [0xFFFEFB, 0xFBF1E6, 0xF4E1CF], lift: 0, hill: (0xF0702C, 0xC8481A)),
+]
+
+func drawTile(_ c: CGContext, _ t: Tile, hill: Bool) {
+    ground(c, [(0, t.stops[0], 1), (0.5, t.stops[1], 1), (1, t.stops[2], 1)], lift: t.lift)
+    if hill { paint(c, circle(P(x: 38, y: 131), 68), [(0, t.hill.0, 1), (1, t.hill.1, 1)], from: P(x: 30, y: 62), to: P(x: 70, y: 96)) }
+}
+
+/// One-colour glyphs: (deep end, light end). The deep end sits at a leaf's root or a peak's foot.
+let solids: [String: (UInt32, UInt32)] = [
+    "White": (0xF4ECE6, 0xFFFFFF), "Cream": (0xFFDDAA, 0xFFF3DA), "Amber": (0xFF9A28, 0xFFD071),
+    "Persimmon": (0xB63A12, 0xF2742E), "Ink": (0x1C110E, 0x3B221B),
+]
+let comboIcons = [1, 2, 4, 6]
+func glyphNames(_ n: Int) -> [String] { n == 2 ? ["Warm", "Glow", "White", "Amber", "Persimmon", "Ink"] : ["White", "Cream", "Amber", "Persimmon", "Ink", "Sunset"] }
+
+func drawGlyph(_ c: CGContext, _ n: Int, _ parts: [Part], _ g: String) {
+    func two(_ p: Part, _ a: UInt32, _ b: UInt32, alpha: CGFloat = 1, blend: CGBlendMode = .normal) { paint(c, p.path, [(0, a, 1), (1, b, 1)], from: p.a, to: p.b, alpha: alpha, blend: blend) }
+    if n == 2 {                 // seven blades; the overlaps are baked into the layer
+        let warm: [UInt32] = [0xFFBD3A, 0xFF9C3A, 0xF87F38, 0xEC6230, 0xEA5552, 0xF27896, 0xFFA277]
+        let glow: [UInt32] = [0xFFB02E, 0xF98A2A, 0xEE6A24, 0xD9501F, 0xD4405A, 0xE85C86, 0xF58A5E]
+        c.beginTransparencyLayer(auxiliaryInfo: nil)
+        for (i, p) in parts.enumerated() {
+            switch g {
+            case "Warm": two(p, mix(warm[i], 0xFFFFFF, 0.25), warm[i], blend: .multiply)
+            case "Glow": two(p, glow[i], mix(glow[i], 0xFFFFFF, 0.12), blend: i == 0 ? .normal : .screen)
+            case "White": two(p, 0xFFFFFF, 0xFFFFFF, alpha: 0.5)
+            case "Amber": two(p, 0xFFE3A0, 0xFFC24A, blend: .multiply)
+            case "Persimmon": two(p, 0xF9AE8C, 0xF4875A, blend: .multiply)
+            default: two(p, 0x2A1712, 0x2A1712, alpha: 0.5)
+            }
+        }
+        c.endTransparencyLayer()
+        return
+    }
+    if n == 4 {                 // roles: 0 hill, 1 peak, 2 sun
+        for p in parts {
+            if g == "Sunset" {
+                switch p.role { case 0: two(p, 0xFFC062, 0xFF9A28, alpha: 0.95); case 1: two(p, 0xFFF6E4, 0xFFE2B4); default: two(p, 0xFFD071, 0xFFD071) }
+            } else {
+                let (deep, light) = solids[g]!
+                switch p.role { case 0: two(p, light, mix(light, deep, 0.6), alpha: 0.8); case 1: two(p, light, mix(light, deep, 0.45)); default: two(p, light, light) }
+            }
+        }
+        return
+    }
+    for p in parts {            // icons 1 and 6: leaves, root to tip
+        if g == "Sunset" { paint(c, p.path, [(0, 0xD9501F, 1), (0.55, 0xFF9A3C, 1), (1, 0xFFD88A, 1)], from: p.a, to: p.b) } else {
+            let (deep, light) = solids[g]!
+            paint(c, p.path, [(0, deep, 1), (0.6, light, 1), (1, light, 1)], from: p.a, to: p.b)
+        }
+    }
+}
+
+func rgba(_ img: CGImage) -> [UInt8] {
+    let c = makeCtx(img.width, img.height)
+    c.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+    return Array(UnsafeBufferPointer(start: c.data!.bindMemory(to: UInt8.self, capacity: img.width * img.height * 4), count: img.width * img.height * 4))
+}
+
+func luminance(_ r: Double, _ g: Double, _ b: Double) -> Double {
+    func f(_ u: Double) -> Double { u <= 0.03928 ? u / 12.92 : pow((u + 0.055) / 1.055, 2.4) }
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+}
+
+/// WCAG-style ratio between the mean colour of the glyph as seen (over the tile) and the mean colour of the tile under it,
+/// inside the 72 dp the launcher shows. Both images are 432 px layers.
+func contrast(_ tile: [UInt8], _ glyph: [UInt8], _ w: Int = 432) -> Double {
+    var g = [0.0, 0.0, 0.0], t = [0.0, 0.0, 0.0], n = 0.0
+    for y in (w / 6)..<(w * 5 / 6) { for x in (w / 6)..<(w * 5 / 6) {
+        let i = (y * w + x) * 4, a = Double(glyph[i + 3]) / 255
+        if a < 0.25 { continue }
+        for k in 0..<3 { let tv = Double(tile[i + k]) / 255; g[k] += Double(glyph[i + k]) / 255 + tv * (1 - a); t[k] += tv }
+        n += 1
+    } }
+    let lg = luminance(g[0] / n, g[1] / n, g[2] / n), lt = luminance(t[0] / n, t[1] / n, t[2] / n)
+    return (max(lg, lt) + 0.05) / (min(lg, lt) + 0.05)
+}
+
+func meanHex(_ px: [UInt8], _ w: Int = 432) -> String {
+    var s = [0, 0, 0], n = 0
+    for y in (w / 6)..<(w * 5 / 6) { for x in (w / 6)..<(w * 5 / 6) { let i = (y * w + x) * 4; for k in 0..<3 { s[k] += Int(px[i + k]) }; n += 1 } }
+    return String(format: "#%02X%02X%02X", s[0] / n, s[1] / n, s[2] / n)
+}
+
+/// The centre two thirds of a background layer with a foreground layer on it.
+func compose(_ bg: CGImage, _ fg: CGImage, _ px: Int) -> CGImage {
+    let c = makeCtx(px, px), r = CGRect(x: -CGFloat(px) / 4, y: -CGFloat(px) / 4, width: CGFloat(px) * 1.5, height: CGFloat(px) * 1.5)
+    c.draw(bg, in: r); c.draw(fg, in: r)
+    return c.makeImage()!
+}
+
+/// Writes every tile and glyph layer, the contrast of every pair (combos.json) and one look sheet per icon.
+func combos(_ out: String, _ six: [Icon], px: Int = 432) {
+    var json = "{\n"
+    for (k, n) in comboIcons.enumerated() {
+        let icon = six[n - 1], names = glyphNames(n), hill = n == 6
+        let bgs = tileList.map { t in canvas(px) { drawTile($0, t, hill: hill) } }
+        let fgs = names.map { g in canvas(px) { drawGlyph($0, n, icon.parts, g) } }
+        for (t, img) in zip(tileList, bgs) { savePNG(img, "\(out)/tile-\(hill ? "hill" : "plain")-\(t.name).png") }
+        for (g, img) in zip(names, fgs) { savePNG(img, "\(out)/glyph-\(n)-\(g).png") }
+        savePNG(monoImage(icon, px), "\(out)/mono-\(n).png")
+        let tp = bgs.map(rgba), gp = fgs.map(rgba)
+        let cell: CGFloat = 170, W = Int(cell * CGFloat(names.count) + 150), H = Int(190 * CGFloat(tileList.count) + 50)
+        let c = makeCtx(W, H)
+        c.setFillColor(rgb(0xEDEDEC)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        for (j, g) in names.enumerated() { label(c, g, cx: 150 + cell * CGFloat(j) + 75, y: CGFloat(H) - 32, size: 18, ink: 0x1D1B1A, weight: .semibold) }
+        var rows: [String] = []
+        for (i, t) in tileList.enumerated() {
+            let y = CGFloat(H) - 50 - 190 * CGFloat(i + 1)
+            label(c, t.name, cx: 75, y: y + 95, size: 18, ink: 0x1D1B1A, weight: .semibold)
+            var cells: [String] = []
+            for (j, g) in names.enumerated() {
+                let ratio = contrast(tp[i], gp[j], px)
+                drawMasked(c, compose(bgs[i], fgs[j], 300), "squircle", CGRect(x: 150 + cell * CGFloat(j), y: y + 34, width: 150, height: 150))
+                label(c, String(format: "%.1f", ratio), cx: 150 + cell * CGFloat(j) + 75, y: y + 10, size: 16, ink: ratio < 3 ? 0xC0261C : 0x5E5651, weight: ratio < 3 ? .bold : .regular)
+                cells.append(String(format: "\"%@\": %.2f", g, ratio))
+            }
+            rows.append("      \"\(t.name)\": { \(cells.joined(separator: ", ")) }")
+        }
+        savePNG(c.makeImage()!, "\(out)/sheet-\(n).png")
+        json += "  \"\(n)\": {\n    \"name\": \"\(icon.name)\",\n    \"tileSet\": \"\(hill ? "hill" : "plain")\",\n"
+        json += "    \"tiles\": [\(zip(tileList, tp).map { "{\"name\": \"\($0.0.name)\", \"hex\": \"\(meanHex($0.1, px))\"}" }.joined(separator: ", "))],\n"
+        json += "    \"glyphs\": [\(zip(names, gp).enumerated().map { j, e in "{\"name\": \"\(e.0)\", \"hex\": \"\(glyphHex(e.1))\"}" }.joined(separator: ", "))],\n"
+        json += "    \"contrast\": {\n\(rows.joined(separator: ",\n"))\n    }\n  }\(k == comboIcons.count - 1 ? "" : ",")\n"
+    }
+    json += "}\n"
+    try! json.write(toFile: "\(out)/combos.json", atomically: true, encoding: .utf8)
+}
+
+/// Mean colour of the opaque part of a glyph layer (for its swatch).
+func glyphHex(_ px: [UInt8]) -> String {
+    var s = [0.0, 0.0, 0.0], n = 0.0
+    for i in stride(from: 0, to: px.count, by: 4) where px[i + 3] > 40 { let a = Double(px[i + 3]) / 255; for k in 0..<3 { s[k] += Double(px[i + k]) / a }; n += 1 }
+    return String(format: "#%02X%02X%02X", Int(min(255, s[0] / n)), Int(min(255, s[1] / n)), Int(min(255, s[2] / n)))
+}
+
+/// One tile with one glyph, as the files apply.sh needs.
+func pair(_ n: Int, _ tile: String, _ glyph: String, _ out: String, _ six: [Icon]) {
+    guard comboIcons.contains(n), let t = tileList.first(where: { $0.name.lowercased() == tile.lowercased() }),
+          let g = glyphNames(n).first(where: { $0.lowercased() == glyph.lowercased() }) else {
+        print("unknown pair. icons: 1 2 4 6. tiles: \(tileList.map { $0.name }.joined(separator: " ")). glyphs: \(comboIcons.contains(n) ? glyphNames(n).joined(separator: " ") : "-")")
+        exit(2)
+    }
+    let icon = six[n - 1]
+    let tileImg = canvas(1024, crop: true) { drawTile($0, t, hill: n == 6); drawGlyph($0, n, icon.parts, g) }
+    let store = makeCtx(512, 512)
+    store.draw(resized(tileImg, 512), in: CGRect(x: 0, y: 0, width: 512, height: 512))
+    savePNG(canvas(432) { drawTile($0, t, hill: n == 6) }, "\(out)/bg.png")
+    savePNG(canvas(432) { drawGlyph($0, n, icon.parts, g) }, "\(out)/fg.png")
+    savePNG(store.makeImage()!, "\(out)/512.png")
+    savePNG(maskSheet(tileImg, monoImage(icon)), "\(out)/masks.png")
+    print("icon \(n) / tile \(t.name) / glyph \(g)")
+}
+
 // MARK: - Main
 
-guard CommandLine.arguments.count >= 2 else { print("usage: round5 <outDir>"); exit(2) }
-let out = CommandLine.arguments[1]
-try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
+let argv = CommandLine.arguments
+guard argv.count >= 2 else { print("usage: round5 <outDir> | round5 combos [px] <outDir> | round5 pair <1|2|4|6> <tile> <glyph> <outDir>"); exit(2) }
 let six = [leafBloom(), apertureBloom(), threeLobes(), peakHill(), splitSunrise(), bloomSunrise()]
+if argv[1] == "combos" || argv[1] == "pair" {
+    let dir = argv[argv.count - 1]
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    if argv[1] == "combos" { combos(dir, six, px: argv.count > 3 ? Int(argv[2]) ?? 432 : 432) } else { guard argv.count == 6, let n = Int(argv[2]) else { print("usage: round5 pair <1|2|4|6> <tile> <glyph> <outDir>"); exit(2) }; pair(n, argv[3], argv[4], dir, six) }
+    exit(0)
+}
+let out = argv[1]
+try? FileManager.default.createDirectory(atPath: out, withIntermediateDirectories: true)
 var tiles: [CGImage] = []
 for i in six {
     let bg = canvas(432) { i.bg($0) }, fg = canvas(432) { i.fg($0) }
