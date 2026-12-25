@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
@@ -82,6 +83,7 @@ import com.markfoundry.gallery.ui.theme.LookTokens
 import com.markfoundry.gallery.ui.theme.StripSizes
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -124,6 +126,22 @@ internal class PreviewStripState(
 
     internal var pitchPx = 1
 
+    /** The strip's list is in the layout (it shows); only then can its items be moved without a new measure. */
+    internal var attached = false
+
+    /**
+     * Puts the pager's [position] (page plus offset fraction) under the ring. A frame of a swipe moves the laid-out
+     * items, as a finger scroll does (`dispatchRawDelta`: no measure, no scroll in progress, so no scrub); a jump, a list
+     * not in the layout or the end of the list asks for the new scroll position instead.
+     */
+    internal fun follow(position: Float, count: Int) {
+        val target = StripMath.scrollFor(position, pitchPx, count)
+        val step = StripMath.followStep(target, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, pitchPx)
+        if (step == 0) return
+        if (step != null && attached && abs(list.dispatchRawDelta(step.toFloat()) - step) < 0.5f) return
+        list.requestScrollToItem(target.index, target.offset)
+    }
+
     internal fun centredNow(count: Int): Int =
         StripMath.centred(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, pitchPx, count)
 
@@ -158,13 +176,7 @@ internal fun rememberPreviewStrip(pager: PagerState, count: () -> Int): PreviewS
     LaunchedEffect(state, pitchPx) {
         snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction }
             .distinctUntilChanged()
-            .collect { position ->
-                if (state.scrub.driving) return@collect
-                val s = StripMath.scrollFor(position, pitchPx, size())
-                if (s.index != state.list.firstVisibleItemIndex || s.offset != state.list.firstVisibleItemScrollOffset) {
-                    state.list.requestScrollToItem(s.index, s.offset)
-                }
-            }
+            .collect { position -> if (!state.scrub.driving) state.follow(position, size()) }
     }
     // The strip leads from a drag until its fling and snap stop; the pager lands where it stopped.
     LaunchedEffect(state, pitchPx) {
@@ -203,10 +215,11 @@ internal fun rememberPreviewStrip(pager: PagerState, count: () -> Int): PreviewS
  * around it is not laid out again on each frame of the fade.
  */
 @Composable
-internal fun PreviewStripSlot(state: PreviewStripState, shown: Boolean, items: List<MediaItem>, colors: ViewerColors) {
+internal fun PreviewStripSlot(state: PreviewStripState, shown: () -> Boolean, items: List<MediaItem>, colors: ViewerColors) {
     val motion = LocalMotion.current
     Box(Modifier.fillMaxWidth().height(StripSizes.strip)) {
-        AnimatedVisibility(visible = shown, enter = fadeIn(motion.effects()), exit = fadeOut(motion.effectsFast())) {
+        // Read here, so the strip showing (the end of the open, a zoom) recomposes this slot and not the viewer.
+        AnimatedVisibility(visible = shown(), enter = fadeIn(motion.effects()), exit = fadeOut(motion.effectsFast())) {
             PreviewStrip(state, items, colors)
         }
     }
@@ -231,6 +244,10 @@ private fun PreviewStrip(state: PreviewStripState, items: List<MediaItem>, color
     val placeholder = colors.content.copy(alpha = PLACEHOLDER_ALPHA)
     val play = rememberVectorPainter(Icons.Filled.PlayArrow)
     val count by rememberUpdatedState(items.size)
+    DisposableEffect(state) {
+        state.attached = true
+        onDispose { state.attached = false }
+    }
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val widthPx = constraints.maxWidth
         val itemPx = with(density) { itemW.roundToPx() }

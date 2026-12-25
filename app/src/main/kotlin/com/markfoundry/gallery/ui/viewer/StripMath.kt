@@ -44,6 +44,15 @@ internal object StripMath {
         return Scroll(index, ((p - index) * pitchPx).roundToInt())
     }
 
+    /**
+     * The pixels from the list's scroll ([firstIndex], [firstOffset]) to [target] when that is less than one [pitchPx]
+     * (a frame of a swipe), else null (a jump). A step only moves the laid-out items; a jump measures the list again.
+     */
+    fun followStep(target: Scroll, firstIndex: Int, firstOffset: Int, pitchPx: Int): Int? {
+        val step = (target.index - firstIndex).toLong() * pitchPx + target.offset - firstOffset
+        return step.toInt().takeIf { abs(step) < pitchPx }
+    }
+
     /** The item under a tap at [x] (strip pixels), or null for the empty sides past the first and last item. */
     fun tapped(x: Float, widthPx: Int, itemPx: Int, firstIndex: Int, firstOffset: Int, pitchPx: Int, count: Int): Int? {
         val middle = sidePadding(widthPx, itemPx) + itemPx / 2f

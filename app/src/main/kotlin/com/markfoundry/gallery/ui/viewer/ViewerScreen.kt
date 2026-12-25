@@ -330,8 +330,9 @@ private fun ViewerContent(
     val chromeAlpha = { DismissMath.chromeAlpha(pose.drag.value.y, chromeFadePx) }
 
     val chromeShown = (chrome || !autoHide) && !exiting
-    // Inside the bottom chrome (so it fades and hides with it), and also away while zoomed or dragged down.
-    val stripShown = strip != null && items.size > 1 && entered && !zoomed && !dismissing && !closing && !previewing
+    // Inside the bottom chrome (so it fades and hides with it), and also away while zoomed, dragged down or under the
+    // info sheet. A lambda: the strip's slot reads it, so these changes do not recompose the viewer.
+    val stripShown = { entered && !zoomed && !dismissing && !closing && !previewing && !sheet.isOpen }
     // The status bar comes back as the viewer leaves, so the screen underneath never jumps when it reappears.
     ViewerSystemBars(visible = chromeShown || sheet.isOpen || exiting, lightIcons = colors.lightIcons && !exiting)
     KeepScreenOnEffect(settings.keepScreenOnInViewer)
@@ -692,7 +693,7 @@ private fun ViewerContent(
                     .padding(horizontal = Spacing.s)
                     // The bar's clearance is 0 until the shell has measured it (first frame, after a theme change): never negative.
                     .padding(bottom = if (toolbarUp) (barHost.clearance + Spacing.sm - Spacing.m).coerceAtLeast(0.dp) else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + Spacing.sm)
-                    // Above the preview strip while it shows.
+                    // Above the preview strip's room.
                     .padding(bottom = if (toolbarUp && strip != null && items.size > 1) StripSizes.strip else 0.dp),
             )
         }

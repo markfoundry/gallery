@@ -52,6 +52,18 @@ class PreviewStripTest {
     }
 
     @Test
+    fun aSwipeMovesTheStripByLessThanAnItemAndAJumpAsksForANewScroll() {
+        // One frame of a swipe: from 12 + 52 px to 12 + 70 px, then across into item 13.
+        assertEquals(18, StripMath.followStep(StripMath.Scroll(12, 70), 12, 52, pitch))
+        assertEquals(30, StripMath.followStep(StripMath.Scroll(13, 10), 12, 137, pitch))
+        assertEquals(-30, StripMath.followStep(StripMath.Scroll(12, 137), 13, 10, pitch))
+        assertEquals(0, StripMath.followStep(StripMath.Scroll(12, 0), 12, 0, pitch))
+        // A pitch or more (a tap far away, a list just shown): no step, the list is told where to be.
+        assertNull(StripMath.followStep(StripMath.Scroll(13, 0), 12, 0, pitch))
+        assertNull(StripMath.followStep(StripMath.Scroll(300, 0), 12, 0, pitch))
+    }
+
+    @Test
     fun aTapPicksTheItemUnderTheFinger() {
         // Scrolled to item 12: the middle is 12, one pitch right is 13, two left is 10.
         assertEquals(12, StripMath.tapped(540f, width, item, 12, 0, pitch, 340))
