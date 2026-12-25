@@ -1,0 +1,194 @@
+package com.markfoundry.gallery.actions
+
+import com.markfoundry.gallery.data.DateSource
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.settings.DurableJson
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.security.MessageDigest
+import org.json.JSONObject
+
+/** The size and SHA-256 of some bytes: how a replace tells the original, its backup and the new file apart. */
+data class Fingerprint(val size: Long, val sha256: String) {
+    companion object {
+        fun of(file: File): Fingerprint = file.inputStream().use(::of)
+
+        fun of(input: InputStream): Fingerprint {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(256 * 1024)
+            var size = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                digest.update(buf, 0, n)
+                size += n
+            }
+            return Fingerprint(size, digest.digest().joinToString("") { "%02x".format(it) })
+        }
+    }
+}
+
+/** [WRITING]: the original is being overwritten (a note left in this state means the app died mid-write). [KEPT]: done, kept for Undo. */
+enum class BackupState { WRITING, KEPT }
+
+/**
+ * What a backup is of: the item (enough of it to find its row again after a restart), the bytes the original had
+ * ([original], what the backup holds) and the bytes being written over it ([target]), and since when ([atMs]).
+ */
+data class BackupNote(
+    val id: Long,
+    val isVideo: Boolean,
+    val mime: String,
+    val name: String,
+    val relativePath: String,
+    val original: Fingerprint,
+    val target: Fingerprint,
+    val state: BackupState,
+    val atMs: Long,
+) {
+    /** The item as far as a replace needs it (its uri, name and folder). */
+    val item: MediaItem
+        get() = MediaItem(
+            id = id, isVideo = isVideo, mime = mime, name = name, takenMs = 0, dateSource = DateSource.UNKNOWN, sizeBytes = original.size,
+            width = 0, height = 0, durationMs = 0, bucket = "", relativePath = relativePath, favorite = false,
+        )
+
+    fun toJson(): String = JSONObject()
+        .put("version", VERSION).put("id", id).put("video", isVideo).put("mime", mime).put("name", name).put("path", relativePath)
+        .put("originalSize", original.size).put("originalSha", original.sha256)
+        .put("targetSize", target.size).put("targetSha", target.sha256)
+        .put("state", state.name).put("at", atMs)
+        .toString()
+
+    companion object {
+        const val VERSION = 1
+
+        /** Null for a damaged note: its files are then swept. */
+        fun fromJson(text: String): BackupNote? = try {
+            val o = JSONObject(text)
+            BackupNote(
+                id = o.getLong("id"), isVideo = o.optBoolean("video"), mime = o.getString("mime"), name = o.getString("name"),
+                relativePath = o.optString("path"),
+                original = Fingerprint(o.getLong("originalSize"), o.getString("originalSha")),
+                target = Fingerprint(o.getLong("targetSize"), o.getString("targetSha")),
+                state = BackupState.valueOf(o.getString("state")), atMs = o.getLong("at"),
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+
+/**
+ * The copies of originals that "Replace original" and "Write to the file" make before they overwrite a photo, in
+ * `no_backup/originals/` (app-private, never backed up, never cleared by the system like the cache). Per item id:
+ * `{id}.pending` while a write runs, `{id}.orig` once it is done (what Undo puts back), and `{id}.json`, the note
+ * that says which is which. A kept backup lasts [KEEP_MS]; [sweep] (at start, before each replace) deletes older
+ * ones and hands back the notes of writes the app died in the middle of, so they can be checked and put right.
+ */
+class OriginalBackups(val dir: File, private val now: () -> Long = System::currentTimeMillis) {
+    fun pendingFile(id: Long) = File(dir, "$id.pending")
+
+    fun keptFile(id: Long) = File(dir, "$id.orig")
+
+    private fun noteFile(id: Long) = File(dir, "$id.json")
+
+    @Synchronized
+    fun note(id: Long): BackupNote? = noteFile(id).takeIf { it.isFile }?.let { runCatching { BackupNote.fromJson(it.readText()) }.getOrNull() }
+
+    /** Where [pendingFile] is about to be filled; null when the folder cannot be made. */
+    @Synchronized
+    fun prepare(id: Long): File? {
+        if (!dir.isDirectory && !dir.mkdirs()) return null
+        return pendingFile(id).also { it.delete() }
+    }
+
+    /** Records that [note]'s original (already copied into [pendingFile] and checked) is about to be overwritten. */
+    @Synchronized
+    fun begin(note: BackupNote): Boolean = DurableJson.write(noteFile(note.id), note.copy(state = BackupState.WRITING, atMs = now()).toJson())
+
+    /** The write is done and checked: the pending copy becomes the kept one (an older kept copy goes). */
+    @Synchronized
+    fun keep(id: Long): Boolean {
+        val note = note(id) ?: return false
+        val kept = keptFile(id)
+        kept.delete()
+        if (!pendingFile(id).renameTo(kept)) return false
+        return DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT, atMs = now()).toJson())
+    }
+
+    /**
+     * The write did not happen, or the original is back as it was: the pending copy goes. [previous] is the note of
+     * a kept backup from an earlier replace, written back so its Undo still works.
+     */
+    @Synchronized
+    fun drop(id: Long, previous: BackupNote?) {
+        pendingFile(id).delete()
+        if (previous != null && previous.state == BackupState.KEPT && keptFile(id).isFile) {
+            DurableJson.write(noteFile(id), previous.toJson())
+        } else {
+            forget(id)
+        }
+    }
+
+    /** Everything about [id] goes. */
+    @Synchronized
+    fun forget(id: Long) {
+        pendingFile(id).delete()
+        keptFile(id).delete()
+        noteFile(id).delete()
+        File(dir, "$id.json.tmp").delete()
+    }
+
+    /** The kept backup of [id] while it is younger than [KEEP_MS] (an older one is deleted here). */
+    @Synchronized
+    fun kept(id: Long): BackupNote? {
+        val note = note(id)?.takeIf { it.state == BackupState.KEPT && keptFile(id).isFile } ?: return null
+        if (now() - note.atMs >= KEEP_MS || now() < note.atMs) {
+            forget(id)
+            return null
+        }
+        return note
+    }
+
+    /**
+     * Deletes kept backups older than [KEEP_MS], damaged notes and files no note explains. Returns the notes still in
+     * [BackupState.WRITING] whose pending copy is there: writes the app did not finish.
+     */
+    @Synchronized
+    fun sweep(): List<BackupNote> {
+        val files = dir.listFiles() ?: return emptyList()
+        val interrupted = ArrayList<BackupNote>()
+        val ids = files.mapNotNull { it.name.substringBefore('.').toLongOrNull() }.toSortedSet()
+        for (id in ids) {
+            val note = note(id)
+            when {
+                note == null -> forget(id)
+                note.state == BackupState.WRITING && pendingFile(id).isFile -> interrupted += note
+                note.state == BackupState.WRITING -> forget(id)
+                kept(id) == null -> forget(id)
+                else -> pendingFile(id).delete()
+            }
+        }
+        // Names that are no item's (a temp file left by a crash).
+        files.filter { it.name.substringBefore('.').toLongOrNull() == null }.forEach { it.delete() }
+        return interrupted
+    }
+
+    /** Bytes the folder holds now. */
+    fun sizeBytes(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0L
+
+    companion object {
+        /** The folder under `noBackupFilesDir`. */
+        const val DIR = "originals"
+
+        /** How long Undo can put an original back. */
+        const val KEEP_MS = 60 * 60 * 1000L
+
+        /** Forces [file]'s bytes to disk. */
+        fun sync(file: File) {
+            FileOutputStream(file, true).use { it.fd.sync() }
+        }
+    }
+}
