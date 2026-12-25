@@ -11,7 +11,8 @@ secure place; the screens say so in the same words ("Hides pictures from a glanc
 - Library: while any folder is blurred a row "Show blurred folders" appears under the tools; Settings > Privacy has a
   "Blurred folders" card with the same switch and a per-folder "Unblur".
 - Settings > Privacy > "Blur also in the viewer until tapped" (default off): a photo of a blurred folder opens as a
-  blurred picture with "Blurred. Tap to show"; one tap shows that photo for this viewing.
+  blurred picture with "Blurred. Tap to show"; one tap shows that photo for this viewing. It is an Advanced setting in
+  the registry, so in Simple mode the same switch also sits in the "Blurred folders" card once a folder is blurred.
 - Settings > Privacy > "Hide app preview in recent apps" (default off): the app switcher shows a blank card
   (FLAG_SECURE through the Vault's own reference-counted `VaultSecureWindow`). Side effect, said in the copy:
   screenshots and screen recording are blocked in the app while it is on.
