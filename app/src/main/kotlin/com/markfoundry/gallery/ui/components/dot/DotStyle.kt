@@ -48,12 +48,18 @@ fun TextStyle.monoIfDot(): TextStyle = if (LocalUiStyle.current.isDot) mono() el
 /**
  * A section or sheet heading (DESIGN-DOT 5): under Dot drawn in dot type at dot.header when it is 16 characters or
  * fewer and every character is on the sheet, else mono capitals in labelLarge; in Standard plain [style] text. Always a
- * heading for TalkBack, which hears [text] as written.
+ * heading for TalkBack, which hears [text] as written. [maxLines] applies to the text forms (a long sheet title wraps).
  */
 @Composable
-fun DotHeading(text: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.titleMedium, color: Color = Color.Unspecified) {
+fun DotHeading(
+    text: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.titleMedium,
+    color: Color = Color.Unspecified,
+    maxLines: Int = 1,
+) {
     when {
-        !LocalUiStyle.current.isDot -> Text(text, modifier.semantics { heading() }, color = color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        !LocalUiStyle.current.isDot -> Text(text, modifier.semantics { heading() }, color = color, style = style, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
         text.length <= DotType.MAX_CHARS && DotFont.supports(text) ->
             DotText(text, DotType.header, modifier, color = color, spoken = text, heading = true, fallback = MaterialTheme.typography.labelLarge)
         else -> Text(
@@ -61,7 +67,7 @@ fun DotHeading(text: String, modifier: Modifier = Modifier, style: TextStyle = M
             modifier.semantics { heading() },
             color = color,
             style = MaterialTheme.typography.labelLarge.mono(),
-            maxLines = 1,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -70,12 +76,14 @@ fun DotHeading(text: String, modifier: Modifier = Modifier, style: TextStyle = M
 /**
  * Content drawn on an always-black surface (the viewer, compare pages, full-screen video): under Dot it gets the Dot
  * dark scheme even in the light theme, where `primary` and `secondaryContainer` are black and would vanish on black.
- * Standard: unchanged.
+ * [active] false keeps the current scheme with the same call shape, for content that moves on and off black without
+ * being rebuilt (a snackbar host shared with the vault viewer). Standard: unchanged.
  */
 @Composable
-fun OnBlack(content: @Composable () -> Unit) {
+fun OnBlack(active: Boolean = true, content: @Composable () -> Unit) {
     if (!LocalUiStyle.current.isDot) return content()
-    MaterialTheme(colorScheme = DotDarkScheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes, content = content)
+    val scheme = if (active) DotDarkScheme else MaterialTheme.colorScheme
+    MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes, content = content)
 }
 
 private val DotDarkScheme = dotScheme(dark = true).toColorScheme(dark = true)
