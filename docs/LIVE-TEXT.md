@@ -70,10 +70,14 @@ What the files really contain (read from the real bytes with a protobuf parser, 
 - **Order** (`LineOrder`): rows by the centre of the box (boxes whose centres are within half the smaller box height share a
   row), then left to right inside a row. The box of each line is kept, normalised to the photo, for the overlay.
 - **Cancel**: `recognize(image, cancelled)` checks between the detector and every recogniser batch, so a swipe stops it.
-- **Memory**: ORT's CPU arena and memory-pattern planning are off (`OrtOcrRunner`): the models take inputs of any size, so a
-  big photo's memory goes back after each run. Two threads (`OcrTuning.THREADS`) so the viewer stays responsive.
-  `OcrService` opens the models on first use, shares them between the viewer and the index pass (one photo per lock) and
-  closes them a minute after the last use.
+- **Memory**: ORT's CPU arena and memory-pattern planning are off (`OrtOcrRunner` takes its options from `OrtTuning`, like
+  every session of the app: two threads that do not spin, so the viewer stays responsive). `OcrService` holds the models in a
+  `LazySession`: opened on first use (a pass opens them on the scan thread, so ONNX's pool runs at background priority),
+  shared between the viewer and the index pass (one photo per lock) and closed a minute after the last use, when memory is
+  short (never within a minute of opening them), and when a pass that waits in the process has been paused 45 s or more (they
+  open again on the next photo). The detector's input floats (about 11 MB for a photo shrunk to 960 px) come from a `SizedPool`
+  and go back after each run, and the decoded pixels go back to the decoder's pool, so a pass does not make about 20 MB of
+  garbage per photo (UNVERIFIED on the phone: no GC measurement was taken).
 
 ## 3. The viewer (`ui/viewer/LiveText*.kt`)
 
@@ -116,6 +120,18 @@ from its still. Results are kept in memory, by photo and modified time, 24 at a 
   while charging" (default on) and "battery not low" are constraints on all of them, "Scan now" included. "Scan now" runs in
   the foreground (the manifest's existing dataSync service) with a progress notice on its own quiet channel; automatic
   passes never show one. Opening Search keeps the index up with new photos, like Smart search.
+- **Pausing for the phone** (`TextPass`, `TextScanner`, docs/EFFICIENCY.md): the index pass is CPU and model-memory bound, so it
+  takes the app's one-heavy-scan-at-a-time gate (job "Live text": automatic for the scheduled and catch-up passes, manual for
+  "Scan now"), runs on the scan thread and averages at most 0.4 of a core (0.8 for "Scan now"; a trickle while a finger is on
+  the app). It does not start, or stops after the photo in hand with the group saved, on a hot phone, low memory, battery
+  saver or (unplugged) under 20%; "Only while charging" is the pass's own switch and still holds. A scheduled pass that has to
+  pause ends at once, before it opens the models, and is run again after 2 minutes (linear: 2, 4, 6 ...; the daily pass needs an
+  idle phone, which WorkManager refuses a back-off on, so it starts a one-time catch-up pass instead). "Scan now" waits
+  in the process and lets go of the models after a long pause. What the user sees, under "Text index" on the Live Text page:
+  "Paused: phone is warm" (or "low memory", "battery saver is on", "battery is low", "waiting for the charger"), "Slowed: ..."
+  while it runs at half speed, or "Waiting: Smart search is scanning" while it queues behind another scan. A photo is never
+  marked failed because the phone paused. Search and the viewer are not paused. The models are 16 MB, in this process: the
+  CPU budget sees all of it (unlike ML Kit through Play Services). UNVERIFIED: a real battery-saver or thermal pause on the S24.
 - **No FTS (decision)**: a search reads every `norm` once into an in-memory `TextSnapshot` and scans it with
   `String.indexOf`. Reasons: an FTS module is not guaranteed on every SQLite build, FTS tokenisers fold accents but not
   Chinese substrings (the common use), and 50,000 photos with 30% holding 150 characters is about 2 MB of text. Measured:
@@ -174,8 +190,8 @@ Nothing here was tuned on real photos. Each line says what to check on the phone
 | Channel order and mean/std | BGR, by channel index | `DetPrep` | The one place a silent mistake would still produce output: the real-model run in section 9 is the check; compare with a photo whose text is known. |
 | Recogniser width cap | 2,400 | `RecPrep.MAX_WIDTH` | A very long line (a URL) may need more. |
 | Line score floor | 0.5 | `MIN_LINE_SCORE` | Text found in photos that have none (patterns, foliage): raise it. Missed real text: lower it. |
-| ORT arena and memory pattern | off | `OrtOcrRunner` | Speed against peak memory on a 48 MP photo. |
-| Threads | 2 | `OcrTuning.THREADS` | Viewer smoothness while the index pass runs. |
+| ORT arena and memory pattern | off | `OrtTuning` | Speed against peak memory on a 48 MP photo. |
+| Threads | 2 | `OrtTuning.BACKGROUND_THREADS` | Viewer smoothness while the index pass runs. |
 | Reading-order row tolerance | half the smaller box height | `LineOrder` | Columns and tables: lines of two columns can interleave. |
 | Excerpt size | 90 characters | `TextSearch.SNIPPET_CHARS` | Look of the rows at font scale 1.5. |
 | Text per photo kept | 4,000 characters | `TextIndexTuning.MAX_CHARS` | A page of small print is about 3,000. |

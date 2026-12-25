@@ -249,6 +249,25 @@ KEEP, so neither ever cancels the other and there is no check-then-replace step 
 inside its work (`BackupRunning.tryEnter`) and a second piece of work that finds one going ends at once. Stop, the page
 and the look follow the one tag.
 
+**Pausing for the phone (`BackupPass`, `BackupControl.between`, docs/EFFICIENCY.md):** a backup is input and output bound and
+can last for hours, so it is paced and **not** behind the app's one-heavy-scan-at-a-time gate (it would block, or be blocked
+by, a Smart search pass for that long). The job is called "Backup": automatic for a start from opening the app, manual for
+"Back up now". After every file (a copy, and a file found already on the drive) the engine asks the pacer, which sleeps to
+keep the CPU under budget, and says stop when the phone is to be left alone: a hot phone, low memory, battery saver or an
+unplugged battery under 20% (for an automatic start; "Back up now" ignores the battery rules, not heat or memory). A stop ends
+the run at that file boundary as Stopped, never as a failed file: every file so far is in the ledger, nothing half-written is
+left, and nothing is shown as an ending (a stop the system asked for is not the user's). An automatic start asks before it
+reads the library, lists the drive or shows its notification, so on a phone that is to be left alone it ends at once and
+costs nothing; WorkManager runs it again after 2 minutes (linear: 2, 4, 6 ...; this request needs no idle phone, so the
+back-off is allowed) and it goes on from the ledger. "Back up now" does not end: it waits in the process, in 1 s slices that
+look for Stop, until the phone recovers. Nothing in the worker sleeps to wait out a pause. What the user sees: while a run
+is going or queued, the card under "Back up photos" shows one more line, "Paused: phone is warm" (or "low memory", "battery
+saver is on", "battery is low") or "Slowed: ...", and the progress text reads "Getting ready" while a deferred start waits for its
+retry. The notification, its channel and id 4120 are as they were. A retry also counts toward the three tries the worker gives
+an unreadable library (`runAttemptCount`), so after three deferrals one unreadable library read gives up at once and is
+reported. UNVERIFIED: a real battery-saver or thermal pause and a real drive backup on the phone (the unit tests run the real
+engine and pacer against a plain folder and fake device states).
+
 **Photo locations:** with the Photo locations permission the reader asks MediaStore for the original bytes
 (`setRequireOriginal`), so copies keep the GPS tag. Without it Android blanks the place inside every photo it hands
 over, so the page says so and names the permission.
