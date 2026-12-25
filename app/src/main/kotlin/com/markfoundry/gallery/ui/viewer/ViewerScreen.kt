@@ -287,9 +287,14 @@ private fun ViewerContent(
     // Each page's zoom, so back can reset it and the chrome can hide while zoomed (design 4.4, 5.7).
     val zooms = remember { mutableStateMapOf<Long, ZoomState>() }
     val zoomed by remember { derivedStateOf { zooms[currentItems.getOrNull(pager.currentPage)?.id]?.zoomed == true } }
-    LaunchedEffect(zoomed) { if (zoomed && autoHide) chrome = false }
+    // Live Text: the photo's text, read once it settles. While its overlay is open the chrome stays (it holds Copy and Share).
+    val live = rememberLiveText(items.getOrNull(pager.settledPage), settings.liveTextEnabled)
+    LaunchedEffect(zoomed) { if (zoomed && autoHide && !live.open) chrome = false }
     // The sheet sits under the top bar (5.10): opening it brings the bar back.
     LaunchedEffect(sheet.isOpen) { if (sheet.isOpen) chrome = true }
+    LaunchedEffect(live.open) { if (live.open) chrome = true }
+    // Paging or opening the info sheet ends the text selection.
+    LaunchedEffect(current.id, sheet.isOpen) { if (sheet.isOpen || live.shownId != current.id) live.close() }
 
     // The viewer route is leaving (back, or the pop after a swipe down).
     val exiting = LocalNavAnimatedVisibilityScope.current?.transition?.targetState == EnterExitState.PostExit
@@ -441,6 +446,7 @@ private fun ViewerContent(
     // which shows the screen underneath during a predictive back swipe.
     BackHandler(enabled = sheet.isOpen) { sheet.close() }
     BackHandler(enabled = !sheet.isOpen && zoomed) { zooms[current.id]?.reset() }
+    BackHandler(enabled = live.open) { live.close() }
 
     val doubleTap = ZoomLimits.doubleTapScale(settings.doubleTapZoomPercent)
     val swipeDown by rememberUpdatedState(settings.swipeDownToClose)
@@ -548,7 +554,8 @@ private fun ViewerContent(
                     dismissing = index == page,
                     tileCorner = tileCorner,
                     shared = index == pager.settledPage,
-                    onTap = toggleChrome,
+                    // Live Text open: a tap picks a line (the overlay's), it does not hide the chrome.
+                    onTap = { if (!live.open) toggleChrome() },
                     onPrevious = { scope.launch { pager.animateScrollToPage((page - 1).coerceAtLeast(0)) } },
                     onNext = { scope.launch { pager.animateScrollToPage((page + 1).coerceAtMost(items.lastIndex)) } },
                     onClose = onClose,
@@ -566,7 +573,10 @@ private fun ViewerContent(
                     modifier = pageModifier,
                     onOpenWith = { if (!ViewerIntents.openWith(context, item)) say("No app on this phone can open this") }, // formats
                     onShare = { actions.share(listOf(item), settings.stripLocationOnShare) }, // formats
-                    overlay = { MotionOverlay(item, motionPhotos, video) },
+                    overlay = {
+                        MotionOverlay(item, motionPhotos, video)
+                        LiveTextOverlay(item, live, zoom)
+                    },
                 )
             }
         }
@@ -631,6 +641,13 @@ private fun ViewerContent(
                             MotionChip(playing, progress, onPlay = {
                                 if (playing) motionPhotos.stop() else scope.launch { motionPhotos.play(current, hold = false) }
                             })
+                        }
+                        AnimatedVisibility(
+                            visible = live.found(current.id),
+                            enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = CHIP_POP_SCALE),
+                            exit = fadeOut(motion.effectsFast()),
+                        ) {
+                            LiveTextChip(live.open, live.selected.size, onClick = { live.toggleOpen() })
                         }
                         if (trashItem) DaysLeftPill(current.expiresSec)
                     }
@@ -744,7 +761,10 @@ private fun ViewerContent(
                 ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, { trash(item) }),
             )
         }
-        ViewerToolbar(toolbarActions, onBlack = colors.toolbarOnBlack)
+        ViewerToolbar(
+            if (live.open && live.found(item.id)) liveTextActions(live, context, ::say) else toolbarActions,
+            onBlack = colors.toolbarOnBlack,
+        )
     }
 
     confirmDelete?.let { item ->
