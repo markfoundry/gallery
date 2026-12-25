@@ -34,7 +34,7 @@ class SettingsIndexTest {
         assertEquals(visible, all)
         // 16 in design 5.38, plus the owner's scroll direction (12-24), the Dot style (DESIGN-DOT 2.3), the save
         // choice (12-25) and Smart search's three switches (12-25).
-        assertEquals(22, shownSettings(advanced = false).size)
+        assertEquals(23, shownSettings(advanced = false).size)
     }
 
     @Test

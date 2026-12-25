@@ -119,6 +119,8 @@ import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.ViewerPaging
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
+import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
+import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.dates.DateEditDialog
 import com.markfoundry.gallery.ui.dates.DateEditText
@@ -340,7 +342,9 @@ private fun ViewerContent(
     val video = rememberViewerVideo(muted = false, settings.videoLoop)
     val autoplay = rememberVideoAutoplay(video, settings.videoAutoplayMode, touchExploration, sheetFull = sheet.detent == SheetMath.Detent.FULL)
     val motionPhotos = rememberMotionPhotos(video)
-    val settled = items.getOrNull(pager.settledPage)
+    // statsblur: a page still covered by "Blur also in the viewer until tapped" plays and probes nothing.
+    val veil = rememberViewerVeil(settings.blurInViewer)
+    val settled = items.getOrNull(pager.settledPage)?.takeUnless { veil.covers(it) }
     LaunchedEffect(settled?.id) {
         motionPhotos.stop()
         autoplay.bind(settled)
@@ -517,7 +521,9 @@ private fun ViewerContent(
                 }
             }
             val description = ViewerText.imageDescription(item.isVideo, item.takenMs, item.dateSource, zone, locale, is24h)
-            if (item.isVideo) {
+            if (veil.covers(item)) {
+                BlurredViewerPage(item, onReveal = { veil.reveal(item.id) }, modifier = pageModifier) // statsblur
+            } else if (item.isVideo) {
                 VideoPage(
                     item = item,
                     video = video,

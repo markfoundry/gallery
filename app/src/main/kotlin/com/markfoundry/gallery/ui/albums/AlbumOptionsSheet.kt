@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.BlurOn
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.Trash
 import com.markfoundry.gallery.settings.Look
@@ -64,6 +66,8 @@ import com.markfoundry.gallery.ui.components.dot.RadioButton
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.PrivateText
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
@@ -159,6 +163,14 @@ internal fun AlbumOptionsSheet(
                     close { onHidden(before) }
                 })
                 add(SheetEntry(Icons.Outlined.DriveFileRenameOutline, "Rename") { dialog = OptionsDialog.RENAME })
+                // statsblur: per folder, saved; an album of the user's own has no folder of its own to blur.
+                if (PrivateFolders.canBlur(album.key)) {
+                    val blurred = PrivateBlur.current.isMarked(album.key)
+                    add(SheetEntry(Icons.Outlined.BlurOn, if (blurred) PrivateText.ALBUM_ACTION_OFF else PrivateText.ALBUM_ACTION, supporting = PrivateText.ALBUM_SUPPORT) {
+                        PrivateBlur.global.setBlurred(album.key, !blurred)
+                        close()
+                    })
+                }
                 if (advanced) add(SheetEntry(Icons.Outlined.Palette, "App look for this album") { dialog = OptionsDialog.LOOK })
                 own?.autoCover?.let { auto ->
                     add(SheetEntry(Icons.Outlined.Image, "Use the newest photo as cover") {

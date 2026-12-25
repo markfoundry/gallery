@@ -131,6 +131,9 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.PrivateRevealRow
+import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -208,6 +211,10 @@ fun AlbumsTab(
         }
     }
 
+    // statsblur: showing the blurred folders for this session leans on the Vault's lock when there is one.
+    val revealGate = rememberRevealGate(onOpenVault = { onOpenRoute(Route.VAULT) }, say = { notify(it, null) })
+    val privateFolders = PrivateBlur.current
+
     // Hiding an album from its own screen comes back here with Undo.
     val notice by OrganizeNotices.flow.collectAsStateWithLifecycle()
     LaunchedEffect(notice) {
@@ -279,6 +286,15 @@ fun AlbumsTab(
                     onVault = { onOpenRoute(if (vaultSetUp == false) Route.VAULT_SETUP else Route.VAULT) },
                     onCleanup = { onOpenRoute(Route.CLEANUP) },
                     onTrash = { onOpenCollection(CollectionKind.TRASH) },
+                )
+            }
+            // statsblur: only while some folder is blurred.
+            if (privateFolders.any) fullSpan("private") {
+                PrivateRevealRow(
+                    privateFolders,
+                    onShow = { revealGate.request { PrivateBlur.global.reveal(true) } },
+                    onHide = { PrivateBlur.global.reveal(false) },
+                    modifier = Modifier.padding(top = Spacing.s),
                 )
             }
             fullSpan("albums-header") {
@@ -379,7 +395,7 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
                 val dot = LocalUiStyle.current.isDot
                 val size = itemMotion().then(if (dot) Modifier.width(OrganizeSizes.collectionCard) else Modifier.size(OrganizeSizes.collectionCard))
                 when (card) {
-                    is RowCard.Memories -> CoverCard("Memories", MediaThumb(card.cover.uri, px), onClick = { onOpen(card) }, modifier = size)
+                    is RowCard.Memories -> CoverCard("Memories", MediaThumb.of(card.cover, px), onClick = { onOpen(card) }, modifier = size)
                     is RowCard.Collection -> {
                         val s = card.summary
                         val cover = s.cover
@@ -390,7 +406,7 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
                         } else if (cover == null) {
                             EmptyCollectionCard(s.kind.title, Icons.Outlined.FavoriteBorder, onClick = { onOpen(card) }, modifier = size)
                         } else {
-                            CoverCard(s.kind.title, MediaThumb(cover.uri, px), onClick = { onOpen(card) }, subtitle = SizeFormat.count(s.count), modifier = size)
+                            CoverCard(s.kind.title, MediaThumb.of(cover, px), onClick = { onOpen(card) }, subtitle = SizeFormat.count(s.count), modifier = size)
                         }
                     }
                     is RowCard.PinnedAlbum -> {
@@ -400,7 +416,7 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
                             if (cover != null) {
                                 CoverCard(
                                     names.nameOf(card.album),
-                                    MediaThumb(cover.uri, px),
+                                    MediaThumb.of(cover, px),
                                     onClick = { onOpen(card) },
                                     subtitle = SizeFormat.count(card.album.count),
                                     onLongClick = { menu = true },
@@ -551,7 +567,7 @@ private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () 
             if (cover != null) {
                 // A new cover cross-fades in (a chosen cover, or the newest photo after a change).
                 AnimatedContent(cover, transitionSpec = { motion.fadeThrough() }, contentKey = { it.id }, label = "albumCover") { shown ->
-                    AsyncImage(model = MediaThumb(shown.uri, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    AsyncImage(model = MediaThumb.of(shown, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
             } else {
                 Icon(Icons.Outlined.PhotoAlbum, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))

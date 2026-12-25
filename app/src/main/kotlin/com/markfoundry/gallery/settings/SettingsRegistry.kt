@@ -576,6 +576,22 @@ object SettingsRegistry {
         { it.saveRecentSearches }, { s, v -> s.copy(saveRecentSearches = v) },
     )
 
+    // Private blur (statsblur, 12-25): folders are marked in the album options sheet; these two switches go with them.
+    val hideRecentsPreview = ToggleSetting(
+        "hideRecentsPreview", "Hide app preview in recent apps",
+        "Recent apps shows a blank card for Photos. Screenshots and screen recording stop working in the app too",
+        Page.PRIVACY, true,
+        listOf("recent apps", "recents", "app switcher", "overview", "preview", "screenshot", "secure", "blank", "hide", "private"),
+        { it.hideRecentsPreview }, { s, v -> s.copy(hideRecentsPreview = v) },
+    )
+    val blurInViewer = ToggleSetting(
+        "blurInViewer", "Blur also in the viewer until tapped",
+        "A photo from a blurred folder opens blurred. Tap it to show it",
+        Page.PRIVACY, false,
+        listOf("blur", "blurred", "private", "viewer", "tap", "hide", "folder", "reveal"),
+        { it.blurInViewer }, { s, v -> s.copy(blurInViewer = v) },
+    )
+
     // Smart search (owner request 12-25). The switch is the consent: nothing is indexed and no model is loaded while it
     // is off. The two indexing switches only mean something once it is on.
     private val unlessSmartOn: (AppSettings, Env) -> Availability = { s, _ ->
@@ -632,7 +648,7 @@ object SettingsRegistry {
         viewerBackground, tapToHideUi, swipeDownToClose, viewerInfoOnSwipeUp, previewStrip, doubleTapZoom, keepScreenOn,
         videoAutoplayMode, videoAutoplay, videoMute, videoLoop, motionPhotoAutoplay, saveEditMode,
         trashRetention, confirmPermanentDelete, stripLocation,
-        saveRecentSearches,
+        saveRecentSearches, hideRecentsPreview, blurInViewer,
         peopleEnabled, vaultLockAfter, vaultBiometric,
         smartSearchEnabled, smartSearchCharging, smartSearchAuto,
     )
@@ -712,10 +728,16 @@ object SettingsRegistry {
             "smartIndex", "Index", "Progress, Scan now, Pause and Delete the index", Page.SMART_SEARCH,
             listOf("index", "scan", "scan now", "progress", "pause", "delete", "rebuild", "smart search"),
         )
+        // Private blur (statsblur): the marked folders, and showing them for this session.
+        val privateFolders = CardEntry(
+            "privateFolders", "Blurred folders", "Folders whose thumbnails are blurred: show them for now, or unblur one", Page.PRIVACY,
+            listOf("blur", "blurred", "private", "folders", "hide", "reveal", "thumbnails", "unblur"),
+        )
         val all = listOf(
             lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, noInternet, permissions, onDevice,
             clearRecentSearches, backup, resetAll, about, licences, licenceTexts, rebuildIndex,
             smartAbout, smartModels, smartIndex,
+            privateFolders,
         )
     }
 
