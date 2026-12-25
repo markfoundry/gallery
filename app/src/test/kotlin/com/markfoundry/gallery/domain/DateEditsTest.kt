@@ -151,10 +151,10 @@ class DateEditsTest {
     }
 
     @Test
-    fun onlyPhotosWhoseExifTheLibraryHasNotUsedYetAreReadFirst() {
+    fun onlyPhotosWithAnEstimatedDateOrNoneAreReadFirst() {
         val base = testItem(1, takenMs = now - 86_400_000L)
-        for (s in listOf(DateSource.MODIFIED, DateSource.ADDED, DateSource.UNKNOWN)) assertTrue(s.name, DateEdits.needsRealDate(base.copy(dateSource = s)))
-        for (s in listOf(DateSource.TAKEN, DateSource.FILENAME, DateSource.SET, DateSource.SET_ESTIMATE)) assertFalse(s.name, DateEdits.needsRealDate(base.copy(dateSource = s)))
+        for (s in listOf(DateSource.FILENAME, DateSource.MODIFIED, DateSource.ADDED, DateSource.UNKNOWN)) assertTrue(s.name, DateEdits.needsRealDate(base.copy(dateSource = s)))
+        for (s in listOf(DateSource.TAKEN, DateSource.SET, DateSource.SET_ESTIMATE)) assertFalse(s.name, DateEdits.needsRealDate(base.copy(dateSource = s)))
         assertFalse("video", DateEdits.needsRealDate(base.copy(dateSource = DateSource.MODIFIED, isVideo = true, mime = "video/mp4")))
         assertFalse("GIF has no capture date", DateEdits.needsRealDate(base.copy(dateSource = DateSource.MODIFIED, mime = "image/gif")))
     }

@@ -30,13 +30,12 @@ object DateEdits {
     /** Dates shown that are only estimates: from the file name or the file's own times, or such a date shifted before. */
     private val ESTIMATES = setOf(DateSource.FILENAME, DateSource.MODIFIED, DateSource.ADDED, DateSource.SET_ESTIMATE)
 
-    /** Dates the library shows until it has read the photo's EXIF ([com.markfoundry.gallery.data.LibraryIndex]). */
-    private val UNREAD = setOf(DateSource.MODIFIED, DateSource.ADDED, DateSource.UNKNOWN)
+    /** Dates shown that are only a guess or none, whose photo's EXIF may hold the camera's own date. */
+    private val UNREAD = setOf(DateSource.FILENAME, DateSource.MODIFIED, DateSource.ADDED, DateSource.UNKNOWN)
 
     /**
-     * A photo whose capture date may be in its EXIF although the library has not read it yet (its date is the file's
-     * last change or when it was added, or none): read it before a change starts from a guess (review 1225b, P2 5). A
-     * date from the file name is kept, as the library itself ranks it above EXIF.
+     * A photo whose date is only an estimate (the file name, the file's last change or when it was added) or none,
+     * whose EXIF may hold the camera's own date: read it before a change starts from a guess (review 1225b, P2 5).
      */
     fun needsRealDate(item: MediaItem): Boolean = !item.isVideo && item.dateSource in UNREAD && ExifDates.canHold(item.mime)
 

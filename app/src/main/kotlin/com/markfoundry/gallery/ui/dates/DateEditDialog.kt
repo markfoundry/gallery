@@ -79,9 +79,10 @@ private enum class Step { CHOOSE, DATE, TIME }
  * the files are never written. "Reset to original" shows when an item has a date set in Photos. [onDone] gets the
  * message for an Undo snackbar; the library regroups by itself.
  *
- * Photos whose date is only the file's last change or when it was added get their EXIF date read first, off the main
- * thread and with progress, so a change never starts from a guess when the camera recorded the time (review 1225b,
- * P2 5). One still without a real date is shifted from the date shown and stays shown as an estimate.
+ * Photos whose date is only an estimate (the file name, its last change or when it was added) get their EXIF date
+ * read first, off the main thread and with progress, so a change never starts from a guess when the camera recorded
+ * the time (review 1225b, P2 5). One still without a real date is shifted from the date shown and stays shown as an
+ * estimate.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
