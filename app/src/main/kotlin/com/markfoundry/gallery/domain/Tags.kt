@@ -563,8 +563,8 @@ class TagLibrary private constructor(
      *   tags), or at once when this app deleted it for good: [deleted] has the id AND the print of each file just deleted,
      *   and the entry must be that file (a MediaStore id given to another photo since is no proof).
      * Nothing is dropped, however long it has been missing, while a volume that held tagged photos is not mounted (an SD
-     * card taken out), when more than [PRUNE_FLOOR] photos would go, or when more than half of all would: an absence is
-     * not proof.
+     * card taken out) or when more than half of all would go: an absence is not proof. Otherwise at most [PRUNE_PER_PASS]
+     * go in one pass, the ones missing longest first, so a backlog drains over a few passes instead of waiting for ever.
      */
     fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, nowMs: Long, deleted: Map<Long, FilePrint> = emptyMap(), mounted: Set<String>? = null): TagChange? {
         if (live.isEmpty()) return null
@@ -626,7 +626,6 @@ class TagLibrary private constructor(
         class Plan(val before: TaggedFile, val after: TaggedFile?, val graceDrop: Boolean = false)
 
         var unseen = 0
-        var dropping = 0
         val plans = entries.map { f ->
             val item = liveHit[f.fileId]
             if (item == null && f.fileId !in inTrash) unseen++
@@ -635,12 +634,15 @@ class TagLibrary private constructor(
                 f.fileId in inTrash -> Plan(f, f.copy(missingSinceMs = 0))
                 deleted[f.key.id]?.let { SameFile.byPrint(f.key.name, f.key.path, f.key.size, it.name, it.path, it.size) } == true -> Plan(f, null)
                 f.missingSinceMs == 0L -> Plan(f, f.copy(missingSinceMs = nowMs))
-                nowMs - f.missingSinceMs >= PRUNE_GRACE_MS -> Plan(f, null, graceDrop = true).also { dropping++ }
+                nowMs - f.missingSinceMs >= PRUNE_GRACE_MS -> Plan(f, null, graceDrop = true)
                 else -> Plan(f, f)
             }
         }
         val volumeMissing = mounted != null && volumes.any { it !in mounted }
-        val hold = dropping > 0 && (volumeMissing || dropping > PRUNE_FLOOR || dropping > files.size * PRUNE_MAX_FRACTION)
+        val due = plans.filter { it.graceDrop }
+        val hold = volumeMissing || due.size > files.size * PRUNE_MAX_FRACTION
+        // The ones that go this pass: the longest missing first, at most PRUNE_PER_PASS.
+        val dropNow = if (hold) emptySet() else due.sortedWith(compareBy({ it.before.missingSinceMs }, { it.before.fileId })).take(PRUNE_PER_PASS).mapTo(HashSet()) { it.before.fileId }
         // Volumes: when nothing is missing the mounted ones are the known ones; with something missing, a volume once known stays known.
         val knownVolumes = when {
             mounted == null -> volumes
@@ -651,7 +653,7 @@ class TagLibrary private constructor(
         val ops = ArrayList<TagOp>()
         val dropped = ArrayList<Long>()
         for (p in plans) {
-            val after = if (p.graceDrop && hold) p.before else p.after
+            val after = if (p.graceDrop && p.before.fileId !in dropNow) p.before else p.after
             if (after == null) {
                 dropped += p.before.fileId
                 continue
@@ -677,7 +679,7 @@ class TagLibrary private constructor(
 
         /** A photo missing from every read this long is forgotten (30 days: Trash's own time, and a long SD-card trip). */
         const val PRUNE_GRACE_MS = 30L * 24 * 60 * 60 * 1000
-        const val PRUNE_FLOOR = 50
+        const val PRUNE_PER_PASS = 50
         const val PRUNE_MAX_FRACTION = 0.5
 
         val EMPTY = TagLibrary(emptyList(), emptyMap(), 1, 1, emptySet())

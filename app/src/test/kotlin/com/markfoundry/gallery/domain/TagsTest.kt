@@ -626,14 +626,35 @@ class TagsTest {
     }
 
     @Test
-    fun moreThanFiftyGoneAreHeldEvenWhenFarUnderHalf() {
-        // 200 of 1,000 (an SD card that stayed out for a month): over the floor, under half.
+    fun moreThanFiftyGoneAreDroppedFiftyAtATimeSoTheBacklogDrains() {
+        // 200 of 1,000 gone for a month and over (far under half): 50 per pass, the rest on the next passes, never all at once.
         val (lib, photos) = manyTagged(1_000)
-        assertEquals(0, dropped(monthLater(lib, photos, 200)))
-        assertEquals(0, dropped(monthLater(lib, photos, 51)))
-        // And the tags are all still there.
-        val kept = monthLater(lib, photos, 200)?.library ?: lib
-        assertEquals(1_000, kept.entries.size)
+        assertEquals(50, dropped(monthLater(lib, photos, 51)))
+        val seen = photos.drop(200) + item(9_999, name = "other.jpg", size = 1)
+        var cur = lib.reconcile(seen, emptyList(), nowMs = 1_000)!!.library
+        val perPass = ArrayList<Int>()
+        while (true) {
+            val pass = cur.reconcile(seen, emptyList(), nowMs = 1_000 + grace) ?: break
+            perPass += dropped(pass)
+            cur = pass.library
+        }
+        assertEquals(listOf(50, 50, 50, 50), perPass)
+        assertEquals(800, cur.entries.size)
+    }
+
+    @Test
+    fun theOldestMissingAreDroppedFirstWhenThereAreMoreThanAPassTakes() {
+        val (lib, photos) = manyTagged(1_000)
+        val keep = photos.drop(60) + item(9_999, name = "other.jpg", size = 1)
+        // The first 30 went missing at t = 1,000, the next 30 at t = 2,000.
+        val first = lib.reconcile(photos.drop(30) + item(9_999, name = "other.jpg", size = 1), emptyList(), nowMs = 1_000)!!.library
+        val both = first.reconcile(keep, emptyList(), nowMs = 2_000)!!.library
+        val pass = both.reconcile(keep, emptyList(), nowMs = 2_000 + grace)!!
+        assertEquals(50, dropped(pass))
+        val left = pass.library.entries.map { it.key.id }.toSet()
+        // All 30 of the older ones are gone, and 20 of the newer; 10 of the newer wait for the next pass.
+        assertTrue((1L..30L).none { it in left })
+        assertEquals(10, (31L..60L).count { it in left })
     }
 
     @Test
