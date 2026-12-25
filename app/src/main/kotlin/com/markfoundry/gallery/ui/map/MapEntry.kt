@@ -315,7 +315,7 @@ private fun MapScreen(
         ClusterSheet(
             info = sheet.info,
             items = sheet.items,
-            canZoomIn = zoomInOk,
+            canZoomIn = zoomInOk && MapController.canSplit(sheet.bounds, metrics.maxScale),
             onOpenAll = { selected?.let(onOpenCluster) },
             onOpenItem = { index -> onOpen(sheet.items, index) },
             onZoomIn = {

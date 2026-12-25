@@ -65,10 +65,11 @@ internal class MapController(
 
     fun canZoomOut(): Boolean = (state.view?.scale ?: 0.0) > MapView.minScale(state.width) * 1.01
 
-    /** The map shows [box] in the part of the screen above a sheet that covers [coveredBottom] of its height. */
+    /** The map shows [box] in the part of the screen above a sheet that covers [coveredBottom] of its height, zoomed in and never out. */
     fun show(box: GeoBounds, coveredBottom: Float = 0f) {
         if (!state.ready) return
-        state.animateTo(scope, framing(box, state.width, state.height, coveredBottom, metrics, state.maxScale), spec, byHand = true)
+        val goal = framing(box, state.width, state.height, coveredBottom, metrics, state.maxScale, currentScale = state.view?.scale ?: 0.0)
+        state.animateTo(scope, goal, spec, byHand = true)
     }
 
     /** Brings the point at [lat], [lon] to [yFraction] of the screen height without changing the zoom. */
@@ -84,13 +85,23 @@ internal class MapController(
 
         /**
          * The view that shows [box] in the top part of a canvas whose bottom [coveredBottom] (a share of its height) is
-         * under a sheet: fitted to the free part, then slid down so that part is the top of the screen.
+         * under a sheet: fitted to the free part, then slid down so that part is the top of the screen. A fit stops at
+         * [MapMetrics.fitMaxScale] (a box with no size would fit at any zoom), which can be less than the zoom the map is
+         * at already: the scale is then a step in from [currentScale] instead, so this never zooms out. At most [maxScale].
          */
-        fun framing(box: GeoBounds, width: Float, height: Float, coveredBottom: Float, m: MapMetrics, maxScale: Double): MapView {
+        fun framing(
+            box: GeoBounds, width: Float, height: Float, coveredBottom: Float, m: MapMetrics, maxScale: Double,
+            currentScale: Double = 0.0,
+        ): MapView {
             val usable = height * (1f - coveredBottom)
             val fitted = MapView.fit(box, width, usable, m.fitPadding, maxScale, m.fitMaxScale)
-            return fitted.copy(lat = fitted.lat - (height - usable) / 2.0 / fitted.scale)
+            val scale = maxOf(fitted.scale, currentScale * ZOOM_STEP).coerceAtMost(maxScale)
+            val framed = MapView((box.south + box.north) / 2, (box.west + box.east) / 2, scale).clamped(width, usable, maxScale)
+            return framed.copy(lat = framed.lat - (height - usable) / 2.0 / framed.scale)
         }
+
+        /** Whether two photos of [box] can ever be told apart: apart by at least a pixel at the deepest zoom, [maxScale] px per degree. */
+        fun canSplit(box: GeoBounds, maxScale: Double): Boolean = maxOf(box.east - box.west, box.north - box.south) * maxScale >= 1.0
 
         const val STEPS = 5
         const val MOVE_MS = 320

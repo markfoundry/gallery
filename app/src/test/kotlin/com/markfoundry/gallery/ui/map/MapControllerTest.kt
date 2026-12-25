@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.map
 import androidx.compose.ui.unit.Density
 import com.markfoundry.gallery.domain.GeoBounds
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -43,5 +44,42 @@ class MapControllerTest {
         assertEquals(24f * 2.5f, metrics.dotMax, 1e-4f)
         assertEquals(2048.0 * 2.5, metrics.maxScale, 1e-9)
         assertTrue(metrics.dotReach > metrics.dotMax)
+    }
+
+    @Test
+    fun zoomingInNeverZoomsOut() {
+        // A cluster of two photos 300 m apart, seen at 500 px per degree (far past the 120 px the plain fit stops at).
+        val tight = GeoBounds(west = 77.0, south = 28.0, east = 77.003, north = 28.003)
+        val atFive = MapController.framing(tight, w, h, 0f, metrics, 6000.0, currentScale = 500.0)
+        assertEquals(1000.0, atFive.scale, 1e-9)
+        // Seen from far out it goes straight to the fitted view, as before.
+        val far = MapController.framing(tight, w, h, 0f, metrics, 6000.0, currentScale = 3.0)
+        assertEquals(metrics.fitMaxScale, far.scale, 1e-9)
+        // And never past the deepest zoom.
+        assertEquals(5120.0, MapController.framing(tight, w, h, 0f, metrics, 5120.0, currentScale = 4000.0).scale, 1e-9)
+        // A wide box is fitted, whatever the current zoom.
+        val wide = GeoBounds(west = 68.0, south = 8.0, east = 97.0, north = 35.0)
+        assertEquals(MapView.fit(wide, w, h, metrics.fitPadding, 6000.0, metrics.fitMaxScale).scale, MapController.framing(wide, w, h, 0f, metrics, 6000.0, currentScale = 3.0).scale, 1e-9)
+    }
+
+    @Test
+    fun aBoxWithNoSizeIsFramedAtItsPointAndNeverNaN() {
+        val point = GeoBounds(west = 77.21, south = 28.61, east = 77.21, north = 28.61)
+        for (current in listOf(0.0, 3.0, 500.0)) {
+            val v = MapController.framing(point, w, h, 0.45f, metrics, 6000.0, currentScale = current)
+            assertTrue("scale ${v.scale}", v.scale.isFinite() && v.scale >= maxOf(metrics.fitMaxScale, current * 2) - 1e-9)
+            assertEquals(h * 0.55 / 2, v.y(28.61, h), 1e-3)
+            assertEquals(w / 2.0, v.x(77.21, w), 1e-3)
+        }
+    }
+
+    @Test
+    fun onlyAClusterThatCanSeparateOffersToZoomIn() {
+        val deepest = metrics.maxScale
+        // Every photo at one point (or within a pixel of it at the deepest zoom): no zoom will ever split them.
+        assertFalse(MapController.canSplit(GeoBounds(77.21, 28.61, 77.21, 28.61), deepest))
+        assertFalse(MapController.canSplit(GeoBounds(77.21, 28.61, 77.21 + 0.5 / deepest, 28.61), deepest))
+        assertTrue(MapController.canSplit(GeoBounds(77.21, 28.61, 77.21 + 3.0 / deepest, 28.61), deepest))
+        assertTrue(MapController.canSplit(GeoBounds(77.0, 28.0, 77.0, 29.0), deepest))
     }
 }
