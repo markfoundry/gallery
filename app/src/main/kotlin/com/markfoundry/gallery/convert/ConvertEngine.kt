@@ -40,11 +40,13 @@ class ConvertEngine private constructor(private val app: Context) {
     /** The file check's result before options: [skipped] holds what no option changes. */
     class Scan(val candidates: List<Candidate>, val skipped: Map<SkipReason, Int>, val nowMs: Long, val key: Long, val jpgCount: Int)
 
-    /** [quality] is HeifWriter's for this phone; [ratio] null when too few samples passed to say. */
-    data class Estimate(val preset: QualityPreset, val key: Long, val quality: Int, val ratio: Double?) {
-        fun savingFor(bytes: Long): Long = ratio?.let { SpaceEstimate.saving(bytes, it) } ?: 0L
+    /** The estimate's answer for one preset: [Decision.quality] is HeifWriter's for this phone, [Decision.canRun] says whether a run is offered. */
+    data class Estimate(val preset: QualityPreset, val key: Long, val decision: Decision) {
+        val quality: Int get() = decision.quality
 
-        fun neededFor(bytes: Long): Long = SpaceEstimate.neededFree(bytes, ratio ?: 1.0)
+        fun savingFor(bytes: Long): Long = decision.savingFor(bytes)
+
+        fun neededFor(bytes: Long): Long = decision.neededFor(bytes)
     }
 
     data class State(
@@ -212,23 +214,21 @@ class ConvertEngine private constructor(private val app: Context) {
             _state.update { it.copy(estimating = true) }
             try {
                 val picks = SpaceEstimate.samplePicks(pool.map { it.sizeBytes }).map { pool[it] }
-                val trials = HashMap<Int, List<SpaceEstimate.Sample>>()
                 val out = File(ConvertFiles.temp(app), "sample.heic")
-                val quality = HeicCodec().use { codec ->
+                val decision = HeicCodec().use { codec ->
                     val converter = PhotoConverter(app, codec)
-                    QualityLadder.choose(preset) { q ->
+                    QualityLadder.decide(preset) { q ->
                         job.ensureActive()
-                        val results = picks.map { item -> item to converter.trial(item.id, q, includePortraits = true, out = out) }
-                        trials[q] = results.map { (item, r) ->
-                            val ok = r != null && r.first >= preset.floor && r.second <= item.sizeBytes * QualityLadder.MAX_RATIO
-                            SpaceEstimate.Sample(item.sizeBytes, if (ok) r!!.second else null)
+                        val results = picks.map { item ->
+                            val r = converter.trial(item.id, q, includePortraits = true, out = out)
+                            SampleResult(item.sizeBytes, r?.first, r?.second)
                         }
-                        Log.i(TAG, "estimate: q=$q ssim=${results.map { it.second?.first?.let { v -> "%.4f".format(v) } }} bytes=${results.map { "${it.second?.second}/${it.first.sizeBytes}" }}")
-                        results.mapNotNull { it.second?.first }
-                    } ?: QualityLadder.MAX
+                        Log.i(TAG, "estimate: q=$q ssim=${results.map { it.ssim?.let { v -> "%.4f".format(v) } }} bytes=${results.map { "${it.heicBytes}/${it.jpgBytes}" }}")
+                        results
+                    }
                 }
-                val ratio = SpaceEstimate.ratio(trials[quality].orEmpty())
-                _state.update { it.copy(estimate = Estimate(preset, key, quality, ratio)) }
+                Log.i(TAG, decision.logLine())
+                _state.update { it.copy(estimate = Estimate(preset, key, decision)) }
             } finally {
                 if (estimateKey == key) _state.update { it.copy(estimating = false) }
             }
@@ -242,8 +242,8 @@ class ConvertEngine private constructor(private val app: Context) {
     /** Starts a run of what is eligible now with [options] at the estimate's quality. False when it cannot start. */
     fun start(options: RunOptions): Boolean {
         val s = _state.value
-        // No ratio: too few samples made a good HEIC, so this phone is not shown to manage it.
-        val estimate = s.estimate?.takeIf { it.preset == options.preset && it.ratio != null } ?: return false
+        // The gate said no: too few samples made a good HEIC, so this phone is not shown to manage it.
+        val estimate = s.estimate?.takeIf { it.preset == options.preset && it.decision.canRun } ?: return false
         val el = eligible(options.includePortraits, options.onlyOlderThanWeek) ?: return false
         if (el.items.isEmpty() || s.running || s.run?.let { !it.ended || it.waitingForTrash().isNotEmpty() } == true) return false
         scope.launch {

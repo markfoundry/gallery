@@ -379,7 +379,7 @@ private fun OptionsBody(
                 Text(ConvertText.eligible(eligible.items.size, eligible.bytes), style = MaterialTheme.typography.titleMedium)
                 val line = when {
                     s.estimating || estimate == null -> "Working out the saving on a few photos"
-                    estimate.ratio == null -> "Too few sample photos made a good enough HEIC on this phone, so nothing can be converted"
+                    !estimate.decision.canRun -> "Too few sample photos made a good enough HEIC on this phone, so nothing can be converted"
                     else -> "${ConvertText.estimate(estimate.savingFor(eligible.bytes))} smaller (estimate), once the JPGs leave Trash"
                 }
                 Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -422,7 +422,7 @@ private fun OptionsBody(
         item(key = "convert") {
             Button(
                 onClick = onConvert,
-                enabled = estimate?.ratio != null && !s.estimating && !tooFull,
+                enabled = estimate?.decision?.canRun == true && !s.estimating && !tooFull,
                 modifier = Modifier.fillMaxWidth().padding(top = Spacing.s),
             ) { Text(dotCase("Convert ${CleanupFormat.count(eligible.items.size, "photo", "photos")}")) }
         }
