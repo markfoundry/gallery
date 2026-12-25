@@ -260,6 +260,16 @@ class VirtualAlbumsTest {
     }
 
     @Test
+    fun withoutTakesMovedPhotosOutOfEveryAlbumAndTheirCover() {
+        val albums = trip(a, b, c).setCover(key, 2).create("t2", "Family", listOf(b, d), t0).first
+        val next = albums.without(setOf(2L))
+        assertEquals(listOf(1L, 3L), next.byKey(key)!!.members.map { it.id })
+        assertNull(next.byKey(key)!!.coverId)
+        assertEquals(listOf(4L), next.byKey(VirtualAlbums.keyOf("t2"))!!.members.map { it.id })
+        assertTrue("nothing to drop: the same value", albums.without(setOf(77L)) === albums)
+    }
+
+    @Test
     fun reconcileRefreshesTheNameAfterARename() {
         val renamed = a.copy(name = "Sunset.jpg")
         val next = trip(a).reconcile(library(renamed), emptyList(), t0)!!

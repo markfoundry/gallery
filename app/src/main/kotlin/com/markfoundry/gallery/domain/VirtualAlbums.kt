@@ -108,6 +108,19 @@ data class VirtualAlbums(val albums: List<VirtualAlbum> = emptyList()) {
         return replace(album.copy(members = (album.members + back).sortedBy { it.addedMs }))
     }
 
+    /**
+     * Every album without the photos [ids] (moved to the Vault: they leave the user's albums), and a cover that was one
+     * of them back to the newest photo. The same value when none of them is in an album.
+     */
+    fun without(ids: Set<Long>): VirtualAlbums {
+        if (ids.isEmpty() || albums.none { a -> a.members.any { it.id in ids } }) return this
+        return VirtualAlbums(
+            albums.map { a ->
+                if (a.members.none { it.id in ids }) a else a.copy(members = a.members.filterNot { it.id in ids }, coverId = a.coverId?.takeUnless { it in ids })
+            },
+        )
+    }
+
     fun rename(key: String, name: String): VirtualAlbums {
         val album = byKey(key) ?: return this
         val clean = cleanName(name)

@@ -119,6 +119,17 @@ class DateOverridesTest {
     }
 
     @Test
+    fun movingToTheVaultDropsTheDatesOfTheMovedPhotosOnly() {
+        val s = store()
+        s.set(listOf(a to 1_500_000_000_000L, b to 1_400_000_000_000L))
+        s.forget(setOf(a.id, 99L))
+        assertNull(store().flow.value.of(a))
+        assertEquals(1_400_000_000_000L, store().flow.value.of(b))
+        val d = s.flow.value
+        assertTrue("nothing to drop: the same value", d.without(setOf(42L)) === d)
+    }
+
+    @Test
     fun aMoveThatMediaStoreRenamedOnACollisionKeepsItsDate() {
         val d = DateOverrides.EMPTY.set(listOf(DateKey.of(a) to 1_500_000_000_000L)).first
         assertEquals(1_500_000_000_000L, d.millisFor(a.id, "Pictures/Trip/", "IMG_1 (1).jpg", a.sizeBytes))

@@ -87,6 +87,12 @@ class DateOverrides private constructor(val entries: List<DateOverride>) {
         return DateOverrides(entries.filterNot { it in removed } + added) to DateChange(before)
     }
 
+    /** Without the dates of [ids] (photos moved to the Vault: the Vault keeps their date itself). */
+    fun without(ids: Set<Long>): DateOverrides {
+        if (ids.isEmpty() || entries.none { it.id in ids }) return this
+        return of(entries.filterNot { it.id in ids })
+    }
+
     /** Puts back what [change] replaced: each item's earlier entry, or none. */
     fun undo(change: DateChange): DateOverrides {
         if (change.before.isEmpty()) return this
@@ -165,6 +171,9 @@ class DateOverrideStore internal constructor(private val state: JsonFileState<Da
     fun reset(items: List<MediaItem>): DateChange = change(items.map { DateKey.of(it) to null })
 
     fun undo(change: DateChange) = state.update { it.undo(change) }
+
+    /** Drops the dates of [ids] (after Move to Vault, review 1225b, P2 9): nothing about them stays in plain text here. */
+    fun forget(ids: Set<Long>) = state.update { it.without(ids) }
 
     private fun change(changes: List<Pair<DateKey, Long?>>, estimated: Set<Long> = emptySet()): DateChange {
         var out = DateChange(emptyList())
