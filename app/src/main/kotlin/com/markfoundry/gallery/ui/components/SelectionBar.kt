@@ -245,11 +245,6 @@ fun SelectionChrome(
             // The menu opens from the More button at the toolbar's end.
             Box(Modifier.align(Alignment.TopEnd).padding(end = Spacing.s).size(Spacing.touchTarget)) {
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    // Tags (12-25): add or remove tags for every selected photo, and set a rating or a colour label.
-                    MenuAction("Tag...", Icons.Outlined.Sell) {
-                        menu = false
-                        tagging = selection.selected(items)
-                    }
                     // vault3: Move to Vault hands the selection to the vault, which opens to finish it.
                     MenuAction("Move to Vault", Icons.Outlined.Lock) {
                         menu = false
@@ -292,6 +287,11 @@ fun SelectionChrome(
                     MenuAction("Details", Icons.Outlined.Info) {
                         menu = false
                         details = selection.selected(items)
+                    }
+                    // Tags (12-25), last in the menu: add or remove tags for every selected photo, and set a rating or a colour label.
+                    MenuAction("Tag...", Icons.Outlined.Sell) {
+                        menu = false
+                        tagging = selection.selected(items)
                     }
                 }
             }
