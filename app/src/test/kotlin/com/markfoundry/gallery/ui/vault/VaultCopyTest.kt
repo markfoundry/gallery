@@ -130,4 +130,10 @@ class VaultCopyTest {
         assertEquals("Saved 0 copies to your library. Stopped before the rest.", VaultCopy.copiedOut(MoveOutResult(0, emptyList(), stopped = true)))
         assertEquals("Moved 2 items back to your library. 1 stayed in the Vault.", VaultCopy.moveOutMessage(MoveOutResult(2, listOf("x"))))
     }
+
+    @Test
+    fun aMoveOutThatMovedNothingSaysThePhotosAreStillInTheVault() {
+        assertEquals("Could not move 1 item back to your library. It is still in the Vault.", VaultCopy.moveOutMessage(MoveOutResult(0, listOf("x"))))
+        assertEquals("Could not move 2 items back to your library. They are still in the Vault.", VaultCopy.moveOutMessage(MoveOutResult(0, listOf("x", "y"))))
+    }
 }
