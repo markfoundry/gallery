@@ -195,6 +195,14 @@ class ClipTokenizerTest {
     }
 
     @Test
+    fun realVocabularyKnowsEverydayWordsButNotTypedGibberish() {
+        val t = real()
+        for (q in listOf("bike", "juice", "Christmas tree", "car", "a dog on the beach", "bikes", "dachshund", "qwzx bike")) assertTrue(q, t.knowsAWord(q))
+        // The emulator's gibberish, and rare real words ("samosa") that only get the stricter floor, not nothing.
+        for (q in listOf("qwzx vbnm", "blorp zint", "asdfgh", "samosa", "bycicle", "", "2024", "x y")) assertFalse(q, t.knowsAWord(q))
+    }
+
+    @Test
     fun realTruncationAndPadding() {
         val enc = real().encode(List(90) { "cat" }.joinToString(" "))
         assertEquals(77, enc.length)

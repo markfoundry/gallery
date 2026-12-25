@@ -75,6 +75,9 @@ class SmartVectorsTest {
         // "christmas tree": the tree only; the plain green square (0.239) is not a Christmas tree.
         val tree = listOf(SmartHit(1, 0.3012f), SmartHit(2, 0.2390f), SmartHit(3, 0.2168f))
         assertEquals(listOf(1L), SmartVectors.select(tree).map { it.id })
+        // "qwzx vbnm", no word the model knows: over the photos it reached 0.2585, over synthetic noise 0.2601.
+        val gibberish = listOf(SmartHit(1, 0.2601f), SmartHit(2, 0.2592f), SmartHit(3, 0.2425f))
+        assertTrue(SmartVectors.select(gibberish, floor = SmartTuning.FLOOR_UNKNOWN_WORDS).isEmpty())
     }
 
     @Test
@@ -82,6 +85,7 @@ class SmartVectorsTest {
         // Changing a tuning constant is a decision: update docs/SMART-SEARCH.md ("Tuning") with it.
         assertEquals(0.25f, SmartTuning.FLOOR)
         assertEquals(0.06f, SmartTuning.DELTA)
+        assertEquals(0.27f, SmartTuning.FLOOR_UNKNOWN_WORDS)
         assertEquals(300, SmartTuning.MAX_RESULTS)
         assertEquals("a photo of %s", SmartTuning.PROMPT)
     }

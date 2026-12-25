@@ -19,6 +19,12 @@ object SmartTuning {
     const val FLOOR = 0.25f
     const val DELTA = 0.06f
 
+    /**
+     * The floor instead of [FLOOR] for a query with no word CLIP's vocabulary holds whole ([ClipTokenizer.knowsAWord]):
+     * typed gibberish reached 0.26 on the emulator ("qwzx vbnm" over synthetic noise and over an app icon).
+     */
+    const val FLOOR_UNKNOWN_WORDS = 0.27f
+
     /** At most this many results. */
     const val MAX_RESULTS = 300
 

@@ -276,8 +276,11 @@ class SmartRuntime private constructor(private val app: Context) {
     private val textLock = Mutex()
     private var text: TextEncoder? = null
     private var textRelease: Job? = null
-    private val recent = object : LinkedHashMap<String, FloatArray>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FloatArray>?): Boolean = size > 8
+    /** A query's vector, and whether it had a word the model knows whole (else the stricter floor applies). */
+    private class QueryVector(val vector: FloatArray, val knownWord: Boolean)
+
+    private val recent = object : LinkedHashMap<String, QueryVector>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, QueryVector>?): Boolean = size > 8
     }
 
     /**
@@ -296,10 +299,11 @@ class SmartRuntime private constructor(private val app: Context) {
             Log.w(TAG, "query: the text model could not run", e)
             return@withContext null
         } ?: return@withContext emptyList()
-        SmartVectors.select(s.search(q, SmartTuning.MAX_RESULTS, allowed, SmartTuning.THREADS))
+        val floor = if (q.knownWord) SmartTuning.FLOOR else SmartTuning.FLOOR_UNKNOWN_WORDS
+        SmartVectors.select(s.search(q.vector, SmartTuning.MAX_RESULTS, allowed, SmartTuning.THREADS), floor = floor)
     }
 
-    private suspend fun encode(query: String): FloatArray? = textLock.withLock {
+    private suspend fun encode(query: String): QueryVector? = textLock.withLock {
         val key = SmartQuery.clean(query).lowercase()
         synchronized(recent) { recent[key] }?.let { return@withLock it }
         val enc = text ?: openText().also { text = it }
@@ -308,7 +312,7 @@ class SmartRuntime private constructor(private val app: Context) {
             delay(SmartTuning.TEXT_SESSION_KEEP_MS)
             closeText()
         }
-        enc.encode(query)?.also { synchronized(recent) { recent[key] = it } }
+        enc.encode(query)?.let { QueryVector(it, enc.knowsAWord(query)) }?.also { synchronized(recent) { recent[key] = it } }
     }
 
     private fun openText(): TextEncoder {

@@ -48,6 +48,9 @@ class TextEncoder(private val tokenizer: ClipTokenizer, private val model: TextM
         return SmartVectors.ensemble(*each.toTypedArray())
     }
 
+    /** Whether the query has a word the model knows whole; see [SmartTuning.FLOOR_UNKNOWN_WORDS]. */
+    fun knowsAWord(query: String): Boolean = tokenizer.knowsAWord(query)
+
     override fun close() = model.close()
 }
 

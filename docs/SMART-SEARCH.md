@@ -118,6 +118,7 @@ that saw too little). A file that could not be read is tried again after 30 days
 |---|---|---|
 | FLOOR | 0.25 | No result scores below it. On the emulator, matching queries topped out at 0.26 to 0.32; queries with nothing to find ("bike", "car", "juice", "christmas" over app-icon photos) topped out at 0.21 to 0.23. |
 | DELTA | 0.06 | Results stay within this of the best one: only the cluster near the best match. |
+| FLOOR_UNKNOWN_WORDS | 0.27 | The floor instead, when no word of the query is in CLIP's vocabulary whole (`ClipTokenizer.knowsAWord`). Typed gibberish ("qwzx vbnm") reached 0.26 over synthetic noise and over an app icon; "asdfgh" and "blorp zint" stayed under 0.24. Rare real words ("samosa", "rangoli", typos like "bycicle") get this floor too, not nothing. |
 | MAX_RESULTS | 300 | |
 | PROMPT | `a photo of %s` | The ensemble's template, with the query as typed. |
 | MODEL_BATCH | 1 | Section 2. |
@@ -166,7 +167,7 @@ the values and replays the emulator's scores on purpose).
 - The real flow: the folder picker on `Download/smartsearch` installed and checked all five files in about 2 s;
   the automatic pass indexed the emulator's 24 photos in 1.4 s (model load included); "Scan now" ran again in
   1.5 s with its notification channel; "blue icon" found the four blue app icons first; "juice" with the search key
-  showed "No photos look like "juice""; light, dark and Dot screens looked right.
+  showed "No photos look like "juice""; "qwzx vbnm" showed nothing; light, dark and Dot screens looked right.
 
 ## 10. Limits
 
@@ -180,8 +181,9 @@ the values and replays the emulator's scores on purpose).
 ## 11. Only the real phone can confirm
 
 - [ ] Speed on the S24 (thumbnail making included) and the page's 10 to 40 photos a second range.
-- [ ] FLOOR and DELTA on real photos: real photos of bikes, juice, Christmas trees and cars against unrelated
-      queries and gibberish (on synthetic noise and checkerboard scenes, gibberish still reached 0.26).
+- [ ] FLOOR, FLOOR_UNKNOWN_WORDS and DELTA on real photos: real photos of bikes, juice, Christmas trees and cars
+      against unrelated queries, gibberish, and rare real words (Indian dishes, festival names) that only exist in
+      pieces in the vocabulary.
 - [ ] Memory: about 240 MB of native heap while indexing (emulator); the text model's share was not measured.
 - [ ] Battery and heat over a long first scan on the charger, and Android 15's 6-hour `dataSync` limit.
 - [ ] Query time under 40 ms on a 60,000-photo index (6.4 ms on the Mac's JVM, 16 ms for the text model on the

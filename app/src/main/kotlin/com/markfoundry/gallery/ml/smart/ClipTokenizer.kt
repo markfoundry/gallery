@@ -35,9 +35,7 @@ class ClipTokenizer(private val vocab: Map<String, Int>, merges: List<Pair<Strin
     fun encode(text: String): ClipTokens {
         val out = ArrayList<Int>()
         for (word in words(clean(text))) {
-            val utf8 = word.toByteArray(Charsets.UTF_8)
-            val chars = CharArray(utf8.size) { BYTE_CHARS[utf8[it].toInt() and 0xFF] }
-            for (piece in bpe(String(chars))) {
+            for (piece in bpe(byteText(word))) {
                 // Every byte character and its `</w>` form is in the vocabulary, so a merge result always is too.
                 out += vocab[piece] ?: error("ClipTokenizer.encode: $piece is not in the vocabulary")
             }
@@ -50,6 +48,20 @@ class ClipTokenizer(private val vocab: Map<String, Int>, merges: List<Pair<Strin
         content.forEachIndexed { i, id -> ids[i + 1] = id.toLong() }
         ids[content.size + 1] = EOS.toLong()
         return ClipTokens(ids, content.size + 2, truncated)
+    }
+
+    /**
+     * Whether [text] has a word of two or more letters that the vocabulary holds whole ("bike", "juice"). Typed
+     * gibberish ("qwzx vbnm") only exists in pieces; [SmartTuning.FLOOR_UNKNOWN_WORDS] holds such a query to more.
+     */
+    fun knowsAWord(text: String): Boolean = words(clean(text)).any { w ->
+        w.length > 1 && w.all { it.isLetter() } && vocab.containsKey(byteText(w) + END_OF_WORD)
+    }
+
+    /** [word]'s UTF-8 bytes as GPT-2's byte characters, the alphabet BPE and the vocabulary use. */
+    private fun byteText(word: String): String {
+        val utf8 = word.toByteArray(Charsets.UTF_8)
+        return String(CharArray(utf8.size) { BYTE_CHARS[utf8[it].toInt() and 0xFF] })
     }
 
     /** The text back from [tokens] (for tests): each `</w>` becomes a space. */
