@@ -14,6 +14,7 @@ import android.util.Size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import com.markfoundry.gallery.actions.LibraryCopies
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.DateSource
@@ -22,6 +23,7 @@ import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.ImportSource
 import com.markfoundry.gallery.vault.LibraryWrite
 import com.markfoundry.gallery.vault.LibraryWriter
+import com.markfoundry.gallery.vault.NotPublishedException
 import com.markfoundry.gallery.vault.OriginalsTrasher
 import com.markfoundry.gallery.vault.SourceFingerprint
 import com.markfoundry.gallery.vault.SpaceProbe
@@ -191,12 +193,16 @@ class MediaStoreWriter(context: Context) : LibraryWriter {
 
             override fun readBack(): InputStream = resolver.openInputStream(uri) ?: throw IOException("cannot read back ${item.name}")
 
+            // A publish that changes no row or throws leaves the item out of the library: throwing keeps the vault copy.
             override fun publish() {
-                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                val shown = LibraryCopies.published {
+                    resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                }
+                if (!shown) throw NotPublishedException(item.name)
             }
 
             override fun discard() {
-                resolver.delete(uri, null, null)
+                runCatching { resolver.delete(uri, null, null) }
             }
         }
     }
