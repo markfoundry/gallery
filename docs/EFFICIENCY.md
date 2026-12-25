@@ -261,12 +261,15 @@ One sample per row, so the peaks are single instants. Between samples while the 
 find the same faces (People) and write the same report (Cleanup). On the emulator the before build (4 ONNX threads, arena
 and memory pattern on, spinning on) and the after build (2 threads, all three off) indexed the same photos: 336 records, the header and every record (key, int8 vector, scale and CRC) identical. People already used 2 threads before, so only its arena, memory pattern and spinning changed, which do not change numbers (not compared on faces on the emulator).
 
-**The pause rules on a real pass** (`pausecheck`): unplugged at 18% (above Android's own 15% "battery low", which
-stops work through WorkManager's own constraint and would hide the app's rule; a first try at 15% stopped and resumed
-without any pause state saved, so it was that constraint, and it is not counted). The pass stopped within 15 s: 0 photos and 0% CPU in the next 10 s, against 32 photos per 10 s before.
-`no_backup/perf/scan-state.json` held `LOW_BATTERY` with a 20 s back-off, Settings > Smart search read "Paused: battery
-is low", and with the charger back the pass was indexing again 6 s later. Its line then read "Slowed: low memory": the
-memory rule fires on the emulator's 2.5 GB with the app in front. Whether an S24 ever reaches it is UNVERIFIED.
+**The pause rules on a real pass** (`pausecheck --via saver`, release build, final code): an automatic Smart search pass (the
+catch-up request) was indexing 80 photos in 10 s; with battery saver turned on (unplugged at 100%: Android turns it off again
+by itself while the charger is connected) it **ended at once**: 0 photos and 0% CPU in the 10 s that began 15 s later,
+`no_backup/perf/scan-state.json` held `BATTERY_SAVER` with a 5 s back-off, and Settings > Smart search read "Paused: battery saver
+is on". WorkManager ran the pass again by itself after its 2-minute linear back-off, 124 s after the pause and 88 s after
+battery saver went off, and the line went. Nothing slept inside the job. The earlier way of pausing, unplugged at 18%, does not
+test the app's own rule on this emulator under load: it broadcasts BATTERY_LOW up to a quarter of a minute late and
+WorkManager's own constraint stops the work first (no pause state saved, resumed 52 to 55 s after the charger). Whether an
+S24 ever reaches the memory rule is UNVERIFIED.
 
 **Grid, viewer, grid** (`scan_profile.py roundtrip`, release build, 1,500 synthetic 800 x 600 photos, Smart search off, memory class 192 MB:
 the cache is 23 MB at 12% and 35 MB at 18%). Drag down two screens and back, open the first photo, page through 24 photos, go back,
