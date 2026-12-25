@@ -118,9 +118,20 @@ class HostPolicyTest {
 
     @Test
     fun aTestPolicyIsNotTheProductionOne() {
-        val local = HostPolicy.forTests(setOf("http"), exact = setOf("127.0.0.1"))
+        val local = HostPolicy.forTests(setOf("http"), exact = setOf("127.0.0.1"), ports = setOf(8080))
         assertTrue(local.allows("http://127.0.0.1:8080/x"))
         assertFalse(local.allows("https://huggingface.co/x"))
         assertFalse(policy.allows("http://127.0.0.1:8080/x"))
+    }
+
+    @Test
+    fun aTestPolicyNamesTheHostAndThePortsItMayReachAndNothingElse() {
+        // Review 25 Dec, P2 3: any port on 10.0.2.2 was a LAN host on a real phone. Now host and port are both pinned.
+        val local = HostPolicy.forTests(setOf("http"), exact = setOf("10.0.2.2"), ports = setOf(18765))
+        assertTrue(local.allows("http://10.0.2.2:18765/blob.bin"))
+        assertFalse("another port", local.allows("http://10.0.2.2:80/blob.bin"))
+        assertFalse("no port means the scheme's default", local.allows("http://10.0.2.2/blob.bin"))
+        assertFalse("another host", local.allows("http://192.168.1.5:18765/blob.bin"))
+        assertFalse("a subdomain", local.allows("http://a.10.0.2.2:18765/blob.bin"))
     }
 }

@@ -32,7 +32,8 @@ class FakeModelServer : AutoCloseable {
     private val socket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "fake-model-server").apply { isDaemon = true } }
     private val routes = HashMap<String, (Seen) -> Reply>()
-    val base: String get() = "http://127.0.0.1:${socket.localPort}"
+    val port: Int get() = socket.localPort
+    val base: String get() = "http://127.0.0.1:$port"
 
     init {
         pool.execute {

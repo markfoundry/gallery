@@ -21,7 +21,7 @@ class ModelDownloaderTest {
     val tmp = TemporaryFolder()
 
     private val server = FakeModelServer()
-    private val local = HostPolicy.forTests(setOf("http"), exact = setOf("127.0.0.1"))
+    private val local = HostPolicy.forTests(setOf("http"), exact = setOf("127.0.0.1"), ports = setOf(server.port))
 
     @After
     fun stop() = server.close()
