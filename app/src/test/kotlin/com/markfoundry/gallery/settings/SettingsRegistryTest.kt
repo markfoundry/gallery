@@ -76,6 +76,9 @@ class SettingsRegistryTest {
         assertEquals(SaveEditMode.entries.toList(), SettingsRegistry.saveEditMode.options.map { it.value })
         assertEquals("Ask every time", SettingsRegistry.saveEditMode.label(defaults))
         assertEquals("Always replace the original", SettingsRegistry.saveEditMode.label(defaults.copy(saveEditMode = SaveEditMode.REPLACE)))
+        assertEquals(VideoAutoplay.entries.toList(), SettingsRegistry.videoAutoplayMode.options.map { it.value })
+        assertEquals(listOf("Off", "Muted", "With sound"), SettingsRegistry.videoAutoplayMode.options.map { it.label })
+        assertEquals("Muted", SettingsRegistry.videoAutoplayMode.label(defaults))
         assertEquals("Bottom to top", SettingsRegistry.gridDirection.label(defaults.copy(gridDirection = GridDirection.BOTTOM_UP)))
         assertEquals(AppSettings.VAULT_LOCK_CHOICES, SettingsRegistry.vaultLockAfter.options.map { it.value })
         assertEquals("Library", SettingsRegistry.startTab.label(defaults.copy(startTab = StartTab.ALBUMS)))
@@ -88,8 +91,11 @@ class SettingsRegistryTest {
         // Design 5.38: "Simple shows about 16 settings in total across pages". The owner's scroll direction (12-24)
         // made it 17: an iPhone switcher looks for it first. The Dot style (DESIGN-DOT 2.3) made it 18, and the owner's
         // save choice (12-25, copy or replace) 19. Smart search (12-25) adds its switch and its two indexing switches,
-        // all on a page of their own: 22.
+        // all on a page of their own: 22. "Autoplay videos" replaced "Play automatically" and "Start muted" and the
+        // preview strip came in: still 22.
         assertEquals(22, simple.size)
+        assertTrue(SettingsRegistry.videoAutoplayMode in simple)
+        assertTrue(SettingsRegistry.previewStrip in simple)
         assertTrue(SettingsRegistry.gridDirection in simple)
         assertTrue(SettingsRegistry.saveEditMode in simple)
         assertTrue(SettingsRegistry.smartSearchEnabled in simple)
@@ -121,7 +127,11 @@ class SettingsRegistryTest {
         val hidden = SettingsRegistry.settings.filter { SettingsRegistry.visible(it, defaults, phone).not() }.map { it.key }.toSet()
         // settingsAdvanced is the home screen's Simple / Advanced control, not a row. Trash retention has no effect
         // (Android sets it). People and the Vault keep their own state and screens for these.
-        assertEquals(setOf("settingsAdvanced", "trashRetentionDays", "peopleEnabled", "vaultLockAfterSec", "vaultBiometric"), hidden)
+        // The two switches the autoplay choice replaced stay in the file for older versions, without a row (12-25).
+        assertEquals(
+            setOf("settingsAdvanced", "trashRetentionDays", "peopleEnabled", "vaultLockAfterSec", "vaultBiometric", "videoAutoplay", "videoMute"),
+            hidden,
+        )
         assertEquals("fastScroller", SettingsRegistry.search("fast scroller", defaults, phone).first().key)
         assertTrue(SettingsRegistry.search("retention", defaults, phone).none { it.key == "trashRetentionDays" })
     }
@@ -186,7 +196,11 @@ class SettingsRegistryTest {
         assertTrue("amoled" in keys("OLED"))
         assertTrue("stripLocationOnShare" in keys("gps"))
         // Advanced settings are found while the screen is in Simple mode.
-        assertTrue("videoMute" in keys("mute"))
+        assertTrue("videoAutoplayMode" in keys("mute"))
+        assertTrue("videoAutoplayMode" in keys("silent"))
+        assertEquals("previewStrip", keys("filmstrip").first())
+        // The legacy switches are never found.
+        assertTrue(keys("autoplay").none { it in SettingsRegistry.legacyKeys })
         // Option names count: "magazine" finds the look picker.
         assertTrue("look" in keys("magazine"))
         // Cards are searchable too.
@@ -210,7 +224,7 @@ class SettingsRegistryTest {
 
     @Test
     fun changedCountsPerSection() {
-        val s = defaults.copy(themeMode = ThemeMode.DARK, amoled = true, videoMute = true)
+        val s = defaults.copy(themeMode = ThemeMode.DARK, amoled = true, videoAutoplayMode = VideoAutoplay.OFF)
         assertEquals(2, SettingsRegistry.changedCount(Page.THEME, s))
         assertEquals(1, SettingsRegistry.changedCount(Page.VIEWER, s))
         assertEquals(0, SettingsRegistry.changedCount(Page.GRID, s))

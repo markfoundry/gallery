@@ -181,6 +181,12 @@ object SettingsRegistry {
     val internalKeys = setOf("schemaVersion", "manageMediaPrompted", "onboardingDone", "lookBase")
 
     /**
+     * Settings a newer one replaced, kept in the file and in backups so older versions still read them. Nothing reads
+     * them and they have no row, so a restore preview leaves them out.
+     */
+    val legacyKeys = setOf("videoAutoplay", "videoMute")
+
+    /**
      * Accent names by stored index (design 2.2; the theme's `AccentSeeds` has the colours, a test keeps the two in
      * step) and the order the picker shows them in: Persimmon, the default, first.
      */
@@ -487,15 +493,35 @@ object SettingsRegistry {
         listOf("awake", "sleep", "timeout", "display", "screen", "slideshow"),
         { it.keepScreenOnInViewer }, { s, v -> s.copy(keepScreenOnInViewer = v) },
     )
+    val previewStrip = ToggleSetting(
+        "previewStrip", "Preview strip", "A row of thumbnails above the buttons. Tap or drag it to jump", Page.VIEWER, true,
+        listOf("strip", "filmstrip", "film strip", "thumbnails", "scrubber", "preview", "jump", "browse"),
+        { it.previewStrip }, { s, v -> s.copy(previewStrip = v) },
+    )
+    /**
+     * The one autoplay row (12-25). Muted does not start by itself while TalkBack is on or motion is reduced (the
+     * phone's "Remove animations", or Animations set to Reduced here): a moving video is motion, and a TalkBack user
+     * presses Play and hears it. With sound and Off are always what they say.
+     */
+    val videoAutoplayMode = ChoiceSetting(
+        "videoAutoplayMode", "Autoplay videos",
+        "Muted plays without sound and leaves your music on. It waits for a tap while TalkBack is on or animations are " +
+            "reduced",
+        Page.VIEWER, true,
+        listOf("autoplay", "video", "play", "start", "sound", "audio", "mute", "muted", "silent", "volume"),
+        listOf(Option(VideoAutoplay.OFF, "Off"), Option(VideoAutoplay.MUTED, "Muted"), Option(VideoAutoplay.WITH_SOUND, "With sound")),
+        { it.videoAutoplayMode }, { s, v -> s.copy(videoAutoplayMode = v) },
+    )
+    /** Legacy switches [videoAutoplayMode] replaced: kept in the file and in backups for older versions, never shown. */
     val videoAutoplay = ToggleSetting(
-        "videoAutoplay", "Play automatically", "A video starts as soon as it opens", Page.VIEWER, true,
-        listOf("autoplay", "video", "play", "start"),
-        { it.videoAutoplay }, { s, v -> s.copy(videoAutoplay = v) },
+        "videoAutoplay", "Play automatically (old)", "Replaced by Autoplay videos", Page.VIEWER, false,
+        listOf("autoplay"),
+        { it.videoAutoplay }, { s, v -> s.copy(videoAutoplay = v) }, hidden,
     )
     val videoMute = ToggleSetting(
-        "videoMute", "Start muted", "Videos open with the sound off", Page.VIEWER, true,
-        listOf("sound", "audio", "mute", "silent", "volume", "video"),
-        { it.videoMute }, { s, v -> s.copy(videoMute = v) },
+        "videoMute", "Start muted (old)", "Replaced by Autoplay videos", Page.VIEWER, false,
+        listOf("mute"),
+        { it.videoMute }, { s, v -> s.copy(videoMute = v) }, hidden,
     )
     val videoLoop = ToggleSetting(
         "videoLoop", "Repeat", "Start a video again from the beginning at the end", Page.VIEWER, false,
@@ -603,8 +629,8 @@ object SettingsRegistry {
         density, navBarStyle, navLabels, hideBarsOnScroll, memoriesStrip,
         themeMode, amoled, dynamicColor, accent, neutralSurfaces, textScale, motion, haptics,
         grouping, sortKey, sortDescending, gridDirection, hideScreenshots, pinchToZoom, autoGroupingOnZoom, fastScroller, dragSelect, startTab,
-        viewerBackground, tapToHideUi, swipeDownToClose, viewerInfoOnSwipeUp, doubleTapZoom, keepScreenOn,
-        videoAutoplay, videoMute, videoLoop, motionPhotoAutoplay, saveEditMode,
+        viewerBackground, tapToHideUi, swipeDownToClose, viewerInfoOnSwipeUp, previewStrip, doubleTapZoom, keepScreenOn,
+        videoAutoplayMode, videoAutoplay, videoMute, videoLoop, motionPhotoAutoplay, saveEditMode,
         trashRetention, confirmPermanentDelete, stripLocation,
         saveRecentSearches,
         peopleEnabled, vaultLockAfter, vaultBiometric,

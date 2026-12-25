@@ -572,6 +572,65 @@ against 247 to 329 in the first six) and in 7 of 10 for Fully drawn; its medians
 to 3 s. The 25 ms did not repeat; no regression is shown, and none is ruled out below that noise. Not measured: the phone itself, and a library that really has untyped rows (the
 emulator's MediaStore shows the app none).
 
+## Round 5: video autoplay and the preview strip (viewer3, 25 Dec 2026)
+
+Same library, method and emulator as round 4. Base = main `447e46b`; fix = the branch; off = the branch with the
+Preview strip switch off by default (autoplay and settings changes only). `dumpsys gfxinfo` per flow (`measure.py run`,
+one run per build per round, three interleaved rounds), plus `ab.sh` traces (two rounds). New flows: `viewer_swipes`
+(open the first photo, six pager swipes, back) and `strip_drag` (open, two slow drags and two flings on the strip,
+back). On this emulator most frames miss the deadline in every build, and a round can swing a lot (base `viewer_open`
+janky frames 101, 150, 106 in one set), so compare the builds side by side, not with other rounds.
+
+The strip went through three versions; each was measured against base in its own interleaved set (medians of three
+rounds; frames / janky / p90 / p99 / slow UI thread). Version 3 is commit `7d420dd`; the cleanup commits after it
+(simplify pass) were not measured again.
+
+| Flow | Strip version | Base | fix | off |
+|---|---|---|---|---|
+| viewer_open | 1: expands the bottom chrome as it shows | 205 / 153 / 93 / 117 / 72 | 268 / 181 / 93 / 150 / 90 | 229 / 146 / 81 / 113 / 77 |
+| | 2: fades in a fixed slot | 228 / 142 / 85 / 113 / 62 | 236 / 157 / 93 / 150 / 76 | 221 / 139 / 85 / 117 / 64 |
+| | 3: 2, plus the follow and slot below | 261 / 106 / 69 / 105 / 42 | 254 / 146 / 77 / 117 / 63 | |
+| viewer_swipes | 1 | 206 / 110 / 69 / 93 / 43 | 213 / 96 / 69 / 89 / 43 | 198 / 112 / 69 / 101 / 40 |
+| | 2 | 213 / 93 / 73 / 133 / 39 | 201 / 107 / 97 / 150 / 48 | 199 / 100 / 81 / 150 / 39 |
+| | 3 | 224 / 81 / 69 / 113 / 37 | 229 / 79 / 61 / 150 / 26 | |
+| strip_drag (fix only, 3 runs, version 2) | | | 289 / 153 / 85 / 150 / 63 | |
+
+Version 3's first fix swipe round (156 / 149 / 150 / 250 / 86, the first run after the reinstall) is in its median
+and is an outlier. Traces, main-thread WORK total per run:
+
+| Flow | Version | Base | fix |
+|---|---|---|---|
+| viewer_swipes | 2 | 268, 256 ms | 390, 363 ms |
+| | 3 | 289, 335 ms | 417, 388 ms |
+| viewer_open | 2 | 436, 480 ms | 463, 543 ms |
+| | 3 | 423, 369 ms | 439, 465 ms |
+
+What changed:
+
+1. **Autoplay** (`VideoAutoplay.kt`). One `videoAutoplayMode` (Off, Muted by default, With sound). A muted video takes
+   no audio focus (`setAudioAttributes(..., handleAudioFocus = false)`; unmute asks for it). Checked with `dumpsys
+   audio`: while a video autoplayed muted, the focus stack was empty; after Unmute the app held `GAIN` with
+   `USAGE_MEDIA` / `CONTENT_TYPE_MOVIE`. off tracks base in both sets it ran in (versions 1 and 2), so autoplay costs nothing measurable.
+2. **Version 1 to 2.** The strip shows once the open transition ends. Expanding the bottom chrome for it laid the chrome
+   out again on every frame of the expand (open: 268 frames against 205). Version 2 keeps the strip's room and only
+   fades it.
+3. **Version 2 to 3.** The strip followed a pager swipe with `requestScrollToItem` on every frame, which measures the
+   whole row again. Now a step under one item moves the laid-out items (`dispatchRawDelta`: no measure, and no scroll
+   in progress, so it is never taken for a strip drag); jumps and a strip not in the layout still set the position.
+   The strip's visibility is read in its own slot, so the end of the open recomposes only the slot. Checked on screen:
+   after the first swipe, slow swipes, six fast swipes and one back, a tap two items over and a strip drag, the item
+   under the ring was the page shown each time.
+4. **Strip thumbnails** use the grid's size bucket and memory key, so around the opened photo they are memory hits:
+   thumbnail loads per swipe trace were 23 to 24 in both builds.
+
+Verdict: with the strip on, the viewer is still a little worse than main here. On open, version 3 has no long frames
+but more janky frames (146 against 106). On swipes, janky frames and p90 are level, but p99 and the trace WORK are
+higher (about 90 ms more per run), mostly one long frame per run (below). With the strip off (off) the viewer
+matches main, so the switch (Settings > Viewer > Preview strip) is the way out.
+
+Not measured in round 5: the S24; music from another app carrying on during muted autoplay (the emulator has no
+second player); TalkBack reading the strip and the mute state; the strip under a real finger.
+
 ## Remaining suspects
 
 1. **Fast-scroller drag.** Round 4 pauses thumbnail loads during the drag and ramps them in when the thumb rests:
@@ -608,3 +667,13 @@ emulator's MediaStore shows the app none).
 9. Whether a delete bumps the MediaStore generation is still unverified (`get_generation` is not callable from the
    shell). It no longer matters for the index, whose id pass finds deletions by comparing ids; favourites, trash and
    restore do move `generation_modified` (checked on API 35).
+10. **A long disposal frame with the strip on** (round 5). Three of the five fix `viewer_swipes` traces have a 40 to 50
+    ms frame that is almost all `Compose:onForgotten`, besides the close frame; none of the four base traces has one.
+    The one kept fix trace (version 3) has a single long frame instead, the close, 0.7 s after BACK: 41.9 ms
+    (`applyChanges` 28.7, `onForgotten` 12.9), of which the main thread ran 5.9 ms and slept the rest, in three waits
+    of about 12 ms: in that close frame something being disposed waits instead of working. The separate
+    `onForgotten` frames in the other traces were not split into running and waiting time. The bottom chrome's
+    `AnimatedVisibility` also drops the strip (20 or so thumbnails in a LazyRow) whenever the chrome hides (tap to
+    hide, sheet, leaving), and composes it again when the chrome shows. Next: a kept base trace of the same flow and
+    `sched_wakeup` events to name the thread the main thread waits for, and a strip kept composed (alpha only) while
+    the chrome is hidden.

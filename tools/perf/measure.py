@@ -281,6 +281,32 @@ def flow_viewer():
     time.sleep(1.5)
 
 
+def flow_viewer_swipes():
+    # Pager swipes only (round 5): open, six swipes in the middle of the photo, back. No sheet swipe, which would start
+    # on the preview strip in one build and on the photo in another.
+    sh(tap(*FIRST_TILE))
+    time.sleep(1.2)
+    seq(*([swipe(900, 1200, 150, 1200, 120)] * 6), gap=0.8)
+    time.sleep(0.8)
+    sh("input keyevent BACK")
+    time.sleep(1.5)
+
+
+def flow_strip_drag():
+    # The preview strip (round 5): open, two slow drags (rests land the pager), two flings, back. The strip is found in
+    # a UI dump ("Preview strip"); it shows once the open transition is over.
+    sh(tap(*FIRST_TILE))
+    time.sleep(1.5)
+    at = centre_of("Preview strip")
+    if not at:
+        sys.exit("measure: no preview strip on screen (setting off, or a one-item list?)")
+    y = at[1]
+    seq(swipe(900, y, 300, y, 1500), swipe(300, y, 900, y, 1500), swipe(950, y, 150, y, 120), swipe(150, y, 950, y, 120), gap=1.0)
+    time.sleep(1.0)
+    sh("input keyevent BACK")
+    time.sleep(1.5)
+
+
 def flow_viewer_open():
     for _ in range(4):
         sh(tap(*FIRST_TILE))
@@ -345,6 +371,7 @@ FLOWS = {
     "startup": flow_startup, "fling": flow_fling, "slow": flow_slow, "scroller": flow_scroller, "scroller_stops": flow_scroller_stops,
     "pinch": flow_pinch, "viewer": flow_viewer, "viewer_open": flow_viewer_open, "tabs": flow_tabs,
     "library": flow_library, "settings": flow_settings, "select": flow_select, "observer": flow_observer,
+    "viewer_swipes": flow_viewer_swipes, "strip_drag": flow_strip_drag,
 }
 
 

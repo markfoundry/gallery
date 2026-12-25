@@ -89,9 +89,29 @@ class SettingsBackupTest {
 
     @Test
     fun aBareSettingsFileIsAccepted() {
-        val r = ok(SettingsBackup.parse(defaults.copy(videoMute = true).toJson(), defaults))
-        assertEquals(true, r.settings.videoMute)
+        val r = ok(SettingsBackup.parse(defaults.copy(videoAutoplayMode = VideoAutoplay.OFF).toJson(), defaults))
+        assertEquals(VideoAutoplay.OFF, r.settings.videoAutoplayMode)
         assertEquals(1, r.changed)
+    }
+
+    @Test
+    fun anOldBackupsAutoplaySwitchSetsTheAutoplayChoice() {
+        val off = ok(SettingsBackup.parse("""{"settings":{"videoAutoplay":false,"videoMute":false}}""", defaults))
+        assertEquals(VideoAutoplay.OFF, off.settings.videoAutoplayMode)
+        assertTrue(off.notes.toString(), off.notes.isEmpty())
+        // The preview lists the choice once, not the legacy switches nothing reads.
+        assertEquals(1, off.changed)
+        assertEquals(listOf("videoAutoplayMode"), SettingsBackup.changes(defaults, off.settings).map { it.key })
+        // The old default (autoplay on, sound on) reads Muted, as on the phone, even onto a phone set to With sound.
+        val sound = defaults.copy(videoAutoplayMode = VideoAutoplay.WITH_SOUND)
+        val old = ok(SettingsBackup.parse("""{"settings":{"videoAutoplay":true,"videoMute":false}}""", sound))
+        assertEquals(VideoAutoplay.MUTED, old.settings.videoAutoplayMode)
+        // A new backup carries the choice itself, and still holds the old keys for older versions.
+        val export = SettingsBackup.export(sound.copy(videoAutoplay = false))
+        assertTrue(JSONObject(export).getJSONObject("settings").has("videoAutoplay"))
+        assertEquals(VideoAutoplay.WITH_SOUND, ok(SettingsBackup.parse(export, defaults)).settings.videoAutoplayMode)
+        // A file without either key leaves the phone's choice alone.
+        assertEquals(VideoAutoplay.WITH_SOUND, ok(SettingsBackup.parse("""{"settings":{"amoled":true}}""", sound)).settings.videoAutoplayMode)
     }
 
     @Test
