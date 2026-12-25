@@ -90,6 +90,20 @@ class TreeIdsTest {
     }
 
     @Test
+    fun aTreePartIsPercentDecodedAsUtf8WithoutTreatingAPlusAsASpace() {
+        assertEquals("primary:A+B", TreeIds.treeDocumentId("$ext/tree/primary%3AA+B"))
+        assertEquals("primary:Caf\u00e9/\u5199\u771f", TreeIds.treeDocumentId("$ext/tree/primary%3ACaf%C3%A9%2F%E5%86%99%E7%9C%9F"))
+        assertEquals("primary:100%", TreeIds.treeDocumentId("$ext/tree/primary%3A100%25"))
+        assertEquals("1234-ABCD:", TreeIds.treeDocumentId("$ext/tree/1234-ABCD%3a"))
+    }
+
+    @Test
+    fun aBrokenEscapeIsNoTree() {
+        assertNull(TreeIds.treeDocumentId("$ext/tree/primary%3"))
+        assertNull(TreeIds.treeDocumentId("$ext/tree/primary%zz"))
+    }
+
+    @Test
     fun aProviderWhoseIdsCarryNoPathHasNoFolderKey() {
         assertEquals("", TreeIds.folderKeyOf("content://com.example.docs/tree/abc", "abc:one/two.jpg"))
         assertEquals("", TreeIds.folderKeyOf("not a uri", "primary:DCIM/a.jpg"))
