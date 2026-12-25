@@ -73,7 +73,7 @@ fun ModelsMissingScreen(onBack: () -> Unit, onSettings: () -> Unit, onTurnOff: (
                 item("Face recognizer", supporting = "SFace, about 9.9 MB", icon = Icons.Outlined.Extension, trailing = { NotInstalled() })
             }
             Text(
-                "Photos has no internet permission, so it cannot download them. They can only arrive with an update of the app.",
+                "Photos downloads model files only for Smart search, Live Text and Cutout. The face models are part of the app, so they can only arrive with an update of the app.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm, start = Spacing.xs, end = Spacing.xs),

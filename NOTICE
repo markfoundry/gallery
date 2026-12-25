@@ -171,14 +171,16 @@ U-2-Net small, subject cut-out (Cut out subject), bundled in the app
             is the standard Apache 2.0 text. licenses/Apache-2.0.txt has the
             same terms without the unfilled "How to apply" appendix.
 
-CLIP ViT-B/32, image and text models (Smart search), added by the user
+CLIP ViT-B/32, image and text models (Smart search), downloaded on request
   By:       OpenAI; int8 ONNX export of openai/clip-vit-base-patch32 by
             Xenova on Hugging Face (the export adds no licence of its own)
   Licence:  MIT License (licenses/MIT-OpenAI-CLIP.txt)
   Project:  https://github.com/openai/CLIP
   Files:    vision_model_quantized.onnx, text_model_quantized.onnx,
             vocab.json, merges.txt, preprocessor_config.json. Not in the app
-            or this repository; sizes and SHA-256 are in docs/SMART-SEARCH.md.
+            or this repository. The app downloads them from huggingface.co
+            after the user agrees, or the user picks them from a folder;
+            sizes and SHA-256 are in docs/models.md.
   Note:     licenses/MIT-OpenAI-CLIP.txt is the standard MIT text with
             OpenAI's copyright line. It has not yet been compared with the
             LICENSE file in the CLIP repository.

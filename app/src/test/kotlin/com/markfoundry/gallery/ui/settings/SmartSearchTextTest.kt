@@ -8,6 +8,7 @@ import com.markfoundry.gallery.ml.smart.SmartProgress
 import com.markfoundry.gallery.ml.smart.SmartWorkState
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -70,6 +71,27 @@ class SmartSearchTextTest {
         assertTrue(about, about.contains("A first scan of your 6,252 photos and videos takes about 3 to 10 minutes"))
         assertTrue(about.contains("about 150 MB"))
         assertTrue(SmartSearchText.about(0).contains("a few minutes for every thousand photos"))
+    }
+
+    @Test
+    fun theWordsNeverSayThereIsNoInternetAndNameTheDownload() {
+        assertEquals(
+            "Your photos and searches never leave this phone. Photos goes online only to download the model files, and only after you say yes.",
+            SmartSearchText.PRIVACY,
+        )
+        val about = SmartSearchText.about(1000)
+        assertTrue(about, about.contains("Photos downloads the model files (about 150 MB) after you say yes, or you can add them from a folder"))
+        assertFalse(about.contains("add the model files yourself"))
+        for (text in listOf(SmartSearchText.PRIVACY, about, SmartSearchText.ENGLISH)) assertFalse(text, text.contains("no internet", ignoreCase = true))
+    }
+
+    @Test
+    fun theModelFilesRowOffersTheDownloadFirstAndKeepsTheFolderPath() {
+        val none = SmartModelState(ModelPhase.NOT_INSTALLED)
+        assertEquals("Download (about 150 MB)", SmartSearchText.DOWNLOAD)
+        assertEquals("Not installed", SmartSearchText.modelState(none))
+        val line = SmartSearchText.modelsLine(none, 0, Locale.US)
+        assertTrue(line, line.startsWith("Download the five CLIP files (about 150 MB), or pick a folder that has them"))
     }
 
     @Test

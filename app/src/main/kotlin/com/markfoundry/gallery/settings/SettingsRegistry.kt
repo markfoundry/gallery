@@ -41,7 +41,7 @@ sealed interface Availability {
     data object Hidden : Availability
 }
 
-/** Anything the settings search can find: a setting, or a card such as "Open Trash" or "No internet permission". */
+/** Anything the settings search can find: a setting, or a card such as "Open Trash" or "Internet use". */
 sealed interface Entry {
     val key: String
     val title: String
@@ -676,9 +676,24 @@ object SettingsRegistry {
             "mediaManagement", "Media management", "Move to Trash and edit without a prompt for every photo", Page.DELETE_SHARE,
             listOf("manage media", "special access", "prompt", "dialog", "permission"),
         )
-        val noInternet = CardEntry(
-            "noInternet", "No internet permission", "Photos cannot open a network connection", Page.PRIVACY,
-            listOf("internet", "network", "offline", "online", "analytics", "tracking", "ads", "cloud"),
+        val internetUse = CardEntry(
+            "internetUse", "Internet use", "Only to download model files you choose. Never your photos or data", Page.PRIVACY,
+            listOf("internet", "network", "offline", "online", "analytics", "tracking", "ads", "cloud", "connect", "permission"),
+        )
+        // Model downloads (owner decision 12-25). Their state is the consent file (ml/ModelConsent), not AppSettings, so a
+        // restored settings backup can never turn a download on.
+        val allowDownloads = CardEntry(
+            "allowDownloads", "Allow model downloads", "Off: Photos asks before each download. On: it downloads the models its features need without asking",
+            Page.PRIVACY,
+            listOf("download", "downloads", "model", "models", "consent", "allow", "internet", "network", "ask", "smart search", "live text", "cutout"),
+        )
+        val downloadOnMobile = CardEntry(
+            "downloadOnMobile", "Download on mobile data", "Off: downloads wait for Wi-Fi", Page.PRIVACY,
+            listOf("mobile data", "cellular", "wifi", "wi-fi", "metered", "data plan", "download", "network"),
+        )
+        val downloadedModels = CardEntry(
+            "downloadedModels", "Downloaded models", "Each model, its size, and Delete", Page.PRIVACY,
+            listOf("models", "delete models", "storage", "size", "space", "remove", "download", "clip", "ocr", "u2net"),
         )
         val permissions = CardEntry(
             "permissions", "Permissions Photos asks for", "Each one, its state and why", Page.PRIVACY,
@@ -736,7 +751,7 @@ object SettingsRegistry {
             listOf("blur", "blurred", "private", "folders", "hide", "reveal", "thumbnails", "unblur"),
         )
         val all = listOf(
-            lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, noInternet, permissions, onDevice,
+            lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, internetUse, allowDownloads, downloadOnMobile, downloadedModels, permissions, onDevice,
             clearRecentSearches, backup, resetAll, about, licences, licenceTexts, rebuildIndex,
             smartAbout, smartModels, smartIndex,
             privateFolders,

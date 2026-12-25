@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's only network use is downloading model files over https, from the hosts in net/HostPolicy. Cleartext is off for
+     every host, and only the phone's own certificate authorities are trusted (not ones a user or an app installed). The build
+     check (checkReleaseMergedManifest) and ReleaseHygieneTest fail if this file ever allows cleartext or adds an exception. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

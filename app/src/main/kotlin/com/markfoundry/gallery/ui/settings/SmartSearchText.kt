@@ -17,7 +17,8 @@ enum class SmartAction { SCAN_NOW, PAUSE, RESUME, NONE }
 /** Everything the Smart search page needs to say, from the state. Pure, so the copy and the rules are unit tested. */
 object SmartSearchText {
     const val ENGLISH = "Search in English. Smart search does not read text in photos, and it does not know people's names, places or artworks."
-    const val PRIVACY = "Nothing leaves this phone: Photos has no internet permission."
+    const val PRIVACY = "Your photos and searches never leave this phone. Photos goes online only to download the model files, and only after you say yes."
+    const val DOWNLOAD = "Download (about 150 MB)"
 
     /** The honest paragraph at the top of the page, with how long a first scan of [photos] takes. */
     fun about(photos: Int): String {
@@ -29,7 +30,7 @@ object SmartSearchText {
         }
         return "Type what you are looking for, like bike, juice or Christmas tree, and Photos finds the pictures that " +
             "show it. A model on this phone looks at a small copy of each photo once and keeps 512 numbers that describe " +
-            "it. You add the model files yourself (about 150 MB). $scan"
+            "it. Photos downloads the model files (about 150 MB) after you say yes, or you can add them from a folder. $scan"
     }
 
     fun modelState(m: SmartModelState): String = when (m.phase) {
@@ -49,7 +50,7 @@ object SmartSearchText {
             if (m.missing.isNotEmpty()) {
                 append("Still needed: ").append(m.missing.joinToString(", "))
             } else {
-                append("Pick the folder with the five CLIP files (").append(SmartModelFiles.ALL.joinToString(", ") { it.name }).append(")")
+                append("Download the five CLIP files (about 150 MB), or pick a folder that has them (").append(SmartModelFiles.ALL.joinToString(", ") { it.name }).append(")")
             }
         }
     }
