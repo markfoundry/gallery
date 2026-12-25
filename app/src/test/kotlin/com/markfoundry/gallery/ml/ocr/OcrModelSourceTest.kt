@@ -3,7 +3,6 @@ package com.markfoundry.gallery.ml.ocr
 import com.markfoundry.gallery.ml.BundledOrDownloaded
 import com.markfoundry.gallery.ml.CatalogModel
 import com.markfoundry.gallery.ml.ModelCatalog
-import com.markfoundry.gallery.ml.ModelFiles
 import com.markfoundry.gallery.ml.ModelLoadException
 import com.markfoundry.gallery.ml.ModelStore
 import com.markfoundry.gallery.net.RemoteFile
@@ -12,8 +11,6 @@ import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -21,8 +18,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * How Live Text asks for its two files (docs/LIVE-TEXT.md): through the model store's seam, a downloaded copy first and the
- * one inside the app second, always checked against the pin. The catalogue and the bundled pins must name the same bytes.
+ * How Live Text asks for its two files (docs/LIVE-TEXT.md): through the model store's seam, with nothing bundled, always
+ * checked against the pin. Without the files it is a clean failure and "not available", never a crash.
  */
 class OcrModelSourceTest {
     @get:Rule
@@ -44,46 +41,72 @@ class OcrModelSourceTest {
         requiredFor = ModelCatalog.OCR.requiredFor,
     )
 
-    private fun source(bundled: (String) -> ByteArray?) = OcrModelSource(toy, BundledOrDownloaded(ModelStore(tmp.root, listOf(toy))) { bundled(it) })
+    private fun source() = OcrModelSource(toy, BundledOrDownloaded(ModelStore(tmp.root, listOf(toy))) { null })
 
     private fun dir() = File(tmp.root, toy.dir).also { it.mkdirs() }
 
+    /** The sizes and SHA-256 the owner approved on 25 Dec 2026 (docs/models.md section 10.2): the catalogue must carry exactly these. */
     @Test
-    fun theCatalogueAndTheBundledPinsNameTheSameBytes() {
-        val pins = ModelFiles.ocrPins()
-        assertEquals(setOf(OcrFiles.DETECTOR, OcrFiles.RECOGNIZER), ModelCatalog.OCR.files.map { it.name }.toSet())
-        for (f in ModelCatalog.OCR.files) {
-            val asset = OcrFiles.assetName(f.name)
-            assertNotNull("${f.name} has no bundled name", asset)
-            assertEquals("${f.name}: the catalogue and the bundled pin differ in SHA-256", pins[asset], f.sha256)
+    fun theCatalogueNamesTheApprovedFiles() {
+        val files = ModelCatalog.OCR.files
+        assertEquals(listOf(OcrFiles.DETECTOR, OcrFiles.RECOGNIZER), files.map { it.name })
+        assertEquals(4_745_517L, files[0].bytes)
+        assertEquals("d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9", files[0].sha256)
+        assertEquals(10_857_958L, files[1].bytes)
+        assertEquals("48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b", files[1].sha256)
+        assertEquals(15_603_475L, ModelCatalog.OCR.totalBytes)
+        // The dictionary is not a third file: it is read from the recogniser's own metadata.
+        assertEquals(2, files.size)
+    }
+
+    /** The two models are downloaded, never shipped: nothing of Live Text may sit in the APK's assets (owner decision 25 Dec 2026). */
+    @Test
+    fun noOcrFileIsInTheApp() {
+        val assets = File("src/main/assets")
+        val found = assets.walkTopDown().filter { it.isFile && (it.name.startsWith("ocr_") || it.name.contains("ppocr", ignoreCase = true)) }.toList()
+        assertTrue("OCR files in the assets: $found", found.isEmpty())
+    }
+
+    @Test
+    fun nothingDownloadedIsNotAvailableAndAClearFailure() {
+        val s = source()
+        assertFalse(s.available())
+        try {
+            s.bytes(OcrFiles.DETECTOR)
+            fail("expected a load failure")
+        } catch (e: ModelLoadException) {
+            assertTrue(e.message!!, e.message!!.contains("have not been downloaded"))
         }
-        assertEquals(ModelFiles.OCR_DETECTOR_BYTES, ModelCatalog.OCR.file(OcrFiles.DETECTOR)!!.bytes)
-        assertEquals(ModelFiles.OCR_RECOGNIZER_BYTES, ModelCatalog.OCR.file(OcrFiles.RECOGNIZER)!!.bytes)
-        assertNull(OcrFiles.assetName("something.onnx"))
     }
 
     @Test
-    fun theBundledCopyIsUsedWhenNothingWasDownloaded() {
-        val s = source { if (it == OcrFiles.DETECTOR) det else if (it == OcrFiles.RECOGNIZER) rec else null }
-        assertTrue(s.available())
+    fun oneFileIsNotEnough() {
+        File(dir(), OcrFiles.DETECTOR).writeBytes(det)
+        val s = source()
+        assertFalse(s.available())
         assertArrayEquals(det, s.bytes(OcrFiles.DETECTOR))
-        assertArrayEquals(rec, s.bytes(OcrFiles.RECOGNIZER))
+        try {
+            s.bytes(OcrFiles.RECOGNIZER)
+            fail("expected a load failure")
+        } catch (_: ModelLoadException) {
+        }
     }
 
     @Test
-    fun aDownloadedCopyWinsOverTheBundledOne() {
-        // The bundled lambda would hand out wrong bytes: the downloaded file is the one that is read.
+    fun bothDownloadedFilesAreHandedOut() {
         File(dir(), OcrFiles.DETECTOR).writeBytes(det)
         File(dir(), OcrFiles.RECOGNIZER).writeBytes(rec)
-        val s = source { ByteArray(3) }
+        val s = source()
         assertTrue(s.available())
         assertArrayEquals(det, s.bytes(OcrFiles.DETECTOR))
         assertArrayEquals(rec, s.bytes(OcrFiles.RECOGNIZER))
     }
 
     @Test
-    fun aBundledFileThatIsNotThePinnedOneIsRefused() {
-        val s = source { ByteArray(it.length) }
+    fun aFileOfTheRightSizeButOtherBytesIsRefused() {
+        File(dir(), OcrFiles.DETECTOR).writeBytes(ByteArray(det.size) { 9 })
+        File(dir(), OcrFiles.RECOGNIZER).writeBytes(rec)
+        val s = source()
         assertFalse(s.available())
         try {
             s.bytes(OcrFiles.DETECTOR)
@@ -94,17 +117,9 @@ class OcrModelSourceTest {
     }
 
     @Test
-    fun aFileThatIsNowhereIsAClearFailureNotACrash() {
-        val s = source { null }
-        assertFalse(s.available())
+    fun aNameThatIsNotALiveTextFileIsRefused() {
         try {
-            s.bytes(OcrFiles.RECOGNIZER)
-            fail("expected a load failure")
-        } catch (e: ModelLoadException) {
-            assertTrue(e.message!!, e.message!!.contains("missing"))
-        }
-        try {
-            s.bytes("not-a-live-text-file.onnx")
+            source().bytes("not-a-live-text-file.onnx")
             fail("expected a load failure")
         } catch (e: ModelLoadException) {
             assertTrue(e.message!!, e.message!!.contains("not-a-live-text-file.onnx"))
@@ -112,11 +127,12 @@ class OcrModelSourceTest {
     }
 
     @Test
-    fun theAnswerIsRememberedSoTheFilesAreHashedOnce() {
-        var reads = 0
-        val s = source { reads++; if (it == OcrFiles.DETECTOR) det else rec }
+    fun deletingTheFilesTakesAvailabilityAway() {
+        File(dir(), OcrFiles.DETECTOR).writeBytes(det)
+        File(dir(), OcrFiles.RECOGNIZER).writeBytes(rec)
+        val s = source()
         assertTrue(s.available())
-        assertTrue(s.available())
-        assertEquals("the two bundled files are read once for the check", 2, reads)
+        File(tmp.root, toy.dir).deleteRecursively()
+        assertFalse("Delete under Privacy > Downloaded models must switch Live Text off at once", s.available())
     }
 }

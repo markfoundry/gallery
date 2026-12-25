@@ -5,10 +5,8 @@ import android.util.Log
 import com.markfoundry.gallery.ml.ArgbImage
 import com.markfoundry.gallery.ml.BundledOrDownloaded
 import com.markfoundry.gallery.ml.ModelCatalog
-import com.markfoundry.gallery.ml.ModelFiles
 import com.markfoundry.gallery.ml.ModelLoadException
 import com.markfoundry.gallery.ml.ModelRuntime
-import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,8 +20,9 @@ import kotlin.concurrent.withLock
 /**
  * The OCR models for this process: opened on the first use, shared by the viewer and the indexing pass, closed
  * [OcrTuning.SESSION_KEEP_MS] after the last use. Each photo is one lock, so the viewer waits at most for the photo the pass
- * is reading. The files come through the model store's seam ([OcrModelSource]): a downloaded copy first, else the one inside
- * the app; either way they are checked against their pinned checksums before they are loaded.
+ * is reading. The files are the ones the user downloaded (`ModelCatalog.OCR`), read through the model store's seam
+ * ([OcrModelSource], nothing bundled) and checked against their pinned checksums before they are loaded. Without them every
+ * call is a [ModelLoadException].
  *
  * A plain lock, not a coroutine one: both callers do blocking work (the pass is a blocking loop, the viewer's read is moved to
  * a worker thread by [use]), and a `runBlocking` inside the pass's coroutine recursed until the stack was full.
@@ -38,10 +37,10 @@ class OcrService(private val app: Context) : AutoCloseable {
     private var uses = 0L
 
     private val files by lazy {
-        OcrModelSource(ModelCatalog.OCR, BundledOrDownloaded(ModelRuntime.get(app).store) { name -> bundled(name) })
+        OcrModelSource(ModelCatalog.OCR, BundledOrDownloaded(ModelRuntime.get(app).store) { null })
     }
 
-    /** Whether the models can be read and are the pinned files (they always are in a build that passed its tests; a damaged install is not). */
+    /** Whether the downloaded models are on this phone and are the pinned files. */
     fun available(): Boolean = files.available()
 
     /**
@@ -104,16 +103,6 @@ class OcrService(private val app: Context) : AutoCloseable {
 
     override fun close() {
         scope.launch { lock.withLock { closeEngine() } }
-    }
-
-    /** The copy inside the app of catalogue file [name], or null (the store then has nothing to fall back on). */
-    private fun bundled(name: String): ByteArray? {
-        val asset = OcrFiles.assetName(name) ?: return null
-        return try {
-            app.assets.open("${ModelFiles.DIR}/$asset").use { it.readBytes() }
-        } catch (e: IOException) {
-            null
-        }
     }
 
     private companion object {

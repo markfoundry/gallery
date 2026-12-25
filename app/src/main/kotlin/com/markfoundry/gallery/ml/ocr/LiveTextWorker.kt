@@ -106,13 +106,18 @@ object LiveTextScheduler {
     }
 
     /**
-     * What should be scheduled for [s]: with Live Text and its index on and not paused, a daily pass and (when [newPhotos])
-     * a catch-up pass now; otherwise neither. Off cancels everything.
+     * What should be scheduled for [s]: with Live Text and its index on, its model files on the phone and not paused, a daily
+     * pass and (when [newPhotos]) a catch-up pass now; otherwise neither. Off, or no model files, cancels everything.
      */
     fun sync(context: Context, s: AppSettings, newPhotos: Boolean = false) {
         val runtime = LiveTextRuntime.get(context)
         val wm = WorkManager.getInstance(context)
         if (!s.liveTextEnabled || !s.liveTextIndex) {
+            stopAll(context)
+            return
+        }
+        // No model files yet (they are downloaded on request): nothing to schedule. It runs again when they arrive (LiveTextSync).
+        if (!runtime.ocr.available()) {
             stopAll(context)
             return
         }

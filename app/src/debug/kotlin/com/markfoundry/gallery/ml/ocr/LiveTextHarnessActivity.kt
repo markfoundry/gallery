@@ -20,7 +20,9 @@ import kotlin.random.Random
  * "LiveTextHarness". `files`: reads every image in the app's external files folder `lt/` (`name.png` with the lines it
  * should read in `name.txt`) and prints what was recognised, line by line, with the edit distance to the expected line and
  * the time. `store`: 50,000 synthetic rows through the real SQLite file, the snapshot and a search, timed; the file is deleted
- * afterwards. Release builds do not have this class.
+ * afterwards. Release builds do not have this class. The models are downloaded on request, so `files` needs them in place:
+ * `adb shell run-as com.markfoundry.gallery` can copy the two approved files into `no_backup/models/ppocr-v4/` (docs/LIVE-TEXT.md
+ * section 12); without them it says so and stops.
  * `adb shell am start -n com.markfoundry.gallery/.ml.ocr.LiveTextHarnessActivity --es mode files`
  */
 class LiveTextHarnessActivity : Activity() {
@@ -49,6 +51,10 @@ class LiveTextHarnessActivity : Activity() {
         val images = dir.listFiles { f -> f.extension in setOf("png", "jpg", "jpeg") }?.sortedBy { it.name }.orEmpty()
         log("folder ${dir.path}: ${images.size} images")
         val runtime = LiveTextRuntime.get(this)
+        if (!runtime.ocr.available()) {
+            log("the Live Text model files are not in no_backup/models/ppocr-v4 (or are not the approved files): nothing to read with")
+            return
+        }
         var exactLines = 0
         var expectedLines = 0
         var charsRight = 0

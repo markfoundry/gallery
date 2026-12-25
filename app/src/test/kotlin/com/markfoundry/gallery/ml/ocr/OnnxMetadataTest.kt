@@ -1,11 +1,11 @@
 package com.markfoundry.gallery.ml.ocr
 
-import com.markfoundry.gallery.ml.ModelFiles
 import java.io.ByteArrayOutputStream
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class OnnxMetadataTest {
@@ -52,10 +52,17 @@ class OnnxMetadataTest {
         assertNull(OnnxMetadata.read(ByteArray(40) { 0x7f.toByte() })["character"])
     }
 
-    /** The recognizer really carries its dictionary (the brief says to stop and report when it does not). */
+    /**
+     * MANUAL: with `MODEL_FILES_DIR` pointing at the folder that holds the approved `ocr_rec.onnx` (the model is downloaded by the
+     * app and is not in the repository), the recognizer really carries its dictionary. Without the variable it is skipped and says so.
+     */
     @Test
-    fun theBundledRecognizerHasItsDictionary() {
-        val bytes = File("src/main/assets/${ModelFiles.DIR}/${ModelFiles.OCR_RECOGNIZER}").readBytes()
+    fun theRecognizerHasItsDictionaryWhenTheFileIsAround() {
+        val dir = System.getenv("MODEL_FILES_DIR")
+        assumeTrue("MODEL_FILES_DIR is not set", !dir.isNullOrBlank())
+        val file = dir!!.split(File.pathSeparator).map { File(it, OcrFiles.RECOGNIZER) }.firstOrNull { it.isFile }
+        assumeTrue("no ${OcrFiles.RECOGNIZER} in $dir", file != null)
+        val bytes = file!!.readBytes()
         val character = OnnxMetadata.read(bytes)["character"]
         assertTrue("the recognizer has no `character` metadata", character != null)
         val entries = character!!.split('\n')

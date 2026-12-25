@@ -110,6 +110,11 @@ class LiveTextRuntime private constructor(private val app: Context) {
      * running does nothing. [isStopped]: WorkManager stopped the work (constraints, Pause, the system's time limit).
      */
     suspend fun runScan(manual: Boolean, isStopped: () -> Boolean, onProgress: (TextProgress) -> Unit = {}): TextOutcome {
+        // The models are downloaded on request: without them there is nothing to read with, and nothing is marked as failed.
+        if (!withContext(Dispatchers.IO) { ocr.available() }) {
+            Log.i(TAG, "runScan: the Live Text model files are not on this phone, nothing to do")
+            return TextOutcome.MODEL_FAILED
+        }
         if (manual) {
             preempt = true
             scanLock.lock()
@@ -157,12 +162,16 @@ class LiveTextRuntime private constructor(private val app: Context) {
     /** The viewer's last few reads, by photo and modified time. */
     val cache = OcrCache()
 
+    /** The user tapped "Get Live Text" in the viewer in this run: the chip stays away until the next start (nothing is stored). */
+    @Volatile var offerAsked: Boolean = false
+
     /**
-     * The text of one library photo for the viewer: from [cache], else decoded and read now. Null when the photo could not be
-     * decoded, the models could not load, or the caller was cancelled (a swipe) before the work was done.
+     * The text of one library photo for the viewer: from [cache], else decoded and read now. Null when the model files are not
+     * downloaded, the photo could not be decoded, the models could not load, or the caller was cancelled (a swipe) before the work was done.
      */
     suspend fun read(id: Long, modifiedSec: Long): OcrResult? = withContext(Dispatchers.Default) {
         cache.get(id, modifiedSec)?.let { return@withContext it }
+        if (!ocr.available()) return@withContext null
         val image = ImageDecoderPhotoDecoder(app, OcrTuning.DECODE_LONG_SIDE).decode(id) ?: return@withContext null
         val result = try {
             ocr.use { it.recognize(image) { !isActive } }
