@@ -4,12 +4,12 @@ A photo gallery for Android that works entirely on your phone.
 
 *Photos is a working name. The final name is not chosen yet.*
 
-Photos is for people who want to look through, sort and edit their pictures without handing them to anyone. There is no account, no ads and no analytics. The app does not even ask for internet access, so it has no way to send your photos anywhere.
+Photos is for people who want to look through, sort and edit their pictures without handing them to anyone. There is no account, no ads and no analytics. Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier.
 
 ## Why use it
 
 - **Your photos stay where they are.** Photos reads the same library as your camera and your other apps. It does not move your pictures into a cloud or a hidden store.
-- **No internet permission.** An Android app needs this permission to connect to anything. Photos never asks for it. You can check in App info, and on the app's own Privacy page.
+- **The internet is for model downloads only.** Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier. Photos asks first, shows the files and where they come from, and works fully offline once they are here. Model downloads are off until you allow one. You can check the permission in App info, and on the app's own Privacy page.
 - **No account, no ads, no analytics.** Nothing to sign up for. Nothing counts what you do.
 - **Quick to open and scroll.** It keeps a small index of your library on the phone, so it opens straight to your photos. Full images load only when you open one.
 - **Careful with originals.** Deleting moves things to Trash first. Edits save as a copy unless you choose otherwise.
@@ -75,6 +75,7 @@ Change one of a look's settings and it becomes Custom, so your tweaks are kept. 
 - Videos start muted. Choose Off, Muted or With sound.
 - GIFs and animated WebP play. Motion Photos play their moving part.
 - **Cut out subject** (More menu): lifts the person, pet or object out of the background on the phone. Preview it on see-through, white, black or colour, soften the edge, add a white sticker border, then share it as a PNG, save it as a new PNG copy or copy it. The original is never changed.
+- Rotate left or right keeps the file's format and size: a JPEG changes only its orientation, a HEIC changes only its rotation flag and stays a HEIC of the same size. PNG and WebP are saved as a rotated copy in the same format. A JPEG copy is made only if you ask for it, and animated pictures are not rotated.
 
 ### Editing
 
@@ -105,15 +106,24 @@ To take the location out of a photo, use Remove location. You choose **Remove fr
 Type "bike", "juice" or "christmas tree" in Search and find photos that look like it, even if nothing is named that way.
 
 - **Off by default.** Turn it on in Settings > Smart search.
-- **You add the model files yourself.** They are not inside the app. Smart search uses OpenAI's CLIP ViT-B/32 model, in the int8 ONNX export by Xenova on Hugging Face. That is five files, about 150 MB. Pick them with Choose folder or Choose files. Photos checks each file's size and fingerprint and refuses any other file. No new permission is needed.
-- **Nothing leaves the phone.** The index it builds lives in the app's own storage, about 0.6 MB per 1,000 photos.
+- **The model files are downloaded once, after you say yes.** They are not inside the app. Smart search uses OpenAI's CLIP ViT-B/32 model, in the int8 ONNX export by Xenova on Hugging Face (huggingface.co). That is five files, about 150 MB. Tap Download (about 150 MB), read the sheet that names every file, its size and where it comes from, and say Download. Or pick files you already have with Choose folder or Choose files. Photos checks each file's size and fingerprint (SHA-256) and refuses any other file.
+- **Your photos never leave the phone.** The index it builds lives in the app's own storage, about 0.6 MB per 1,000 photos. Searching uses no connection.
 - **The first scan takes a while.** It looks at every photo once. For a very large library (60,000 photos) the app estimates about 25 minutes to 2 hours. By default it waits until the phone is charging. After that it keeps up with new photos on its own.
 - **English only.** It finds objects, scenes and colours. It is weak at counting and small details, and it does not read text in photos or know people, places or artworks by name.
+
+### Model downloads
+
+A few features need a model file that is too big to ship inside the app. Photos downloads it once, only after you say yes, and then runs it offline.
+
+- **You decide.** Settings > Privacy > Allow model downloads is off. The first time a feature needs a file, a sheet names the files, their exact sizes, the host they come from (huggingface.co or github.com, and the download servers they hand the file to), what is sent and what is checked. Download allows that one model. Not now allows nothing.
+- **What is sent.** Plain GET requests with the fixed name Photos-model-download: at least one for each file, and more when the source passes the download on to another server or when a download resumes (it then sends back the ETag or date the server gave for that file). No account, no cookies, no identifier, nothing about your photos. The server sees your phone's IP address, as any website does.
+- **Wi-Fi first.** Downloads wait for Wi-Fi and for the battery not to be low. Mobile data is a setting, or one tap for one download, and never while roaming. They carry on after the app is closed, resume where they stopped and can be cancelled.
+- **Checked and kept private.** Each file is kept only if its size and SHA-256 are exactly the listed ones. Models are stored in the app's own storage. Settings > Privacy > Downloaded models shows each one with its size and Delete.
 
 ### People
 
 - **Off until you turn it on.** When you do, Photos finds faces in your photos on the phone and groups them. Name a group to find that person in Search.
-- The face models (YuNet and SFace) are inside the app. Nothing is downloaded.
+- The face models (YuNet and SFace) are inside the app. People downloads nothing.
 - Face data and names are encrypted on the phone. They are never backed up and never leave it.
 - Merge, split and hide people, and answer "Is this the same person?" suggestions.
 - Videos, Trash, hidden albums and the Vault are never scanned.
@@ -210,7 +220,7 @@ Not in the app yet:
 - Android 11 or newer.
 - A phone with a 64-bit ARM processor (arm64), which most recent phones have.
 - About 40 MB of space for the app.
-- Smart search: about 150 MB more for its model files, plus the small index.
+- Smart search: about 150 MB more for its model files, plus the small index. Downloading them needs an internet connection once; searching never does.
 
 Some parts need a newer Android: media management and AVIF need Android 12, choosing only some photos needs Android 14.
 
@@ -225,9 +235,9 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 | Music and audio | Only for Library > Audio | The first time you open Audio |
 | Media management (optional) | To move, delete and edit without a prompt each time | Offered once. You allow it in Android's settings |
 | Fingerprint or face | To open the Vault | No prompt |
-| Notifications | Only for a scan or backup you start | When you tap Scan now or Back up now |
-| Work in the background | To finish a scan or backup you start, with a notification | No prompt |
-| Internet | **Not asked for.** Photos cannot connect to anything | Never |
+| Notifications | Only for a scan, a backup or a model download you start | When you tap Scan now or Back up now |
+| Work in the background | To finish a scan, a backup, a copy from a drive or a model download you start, with a notification | No prompt |
+| Internet | Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data | Nothing connects until you tap Download on a sheet, or turn on Allow model downloads |
 
 **What Photos keeps on the phone**
 
@@ -235,14 +245,15 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 - Photo fingerprints (hashes) for Cleanup, and photo locations for Trips.
 - Your settings, albums you made, hidden albums, dates you set in Photos only, and recent searches.
 - The drives and folders you added, where your backup goes, and a list of what was already copied (names, sizes and dates, never the photos).
-- If you turn them on: People's face data (encrypted), the Vault (encrypted), and Smart search's model files and index.
+- If you turn them on: People's face data (encrypted), the Vault (encrypted), Smart search's model files and index, and any model files you downloaded, with a note of which downloads you allowed.
 - Short-lived working copies while something is saved or shared. Backups of originals you replaced are deleted after an hour.
 
 None of it is backed up by Android. Uninstalling Photos removes all of it. The full list is in [PRIVACY.md](PRIVACY.md).
 
 **What never happens**
 
-- No internet connection, no account, no server.
+- No connection except a model download you chose. No account, no server of ours.
+- No cookies, no identifier and no photo data in any request.
 - No ads, analytics or crash reports.
 - Your photos, faces and searches are never sent anywhere.
 
@@ -259,7 +270,7 @@ Inside the app, **Settings > Privacy** lists every permission (read from Android
 ## FAQ
 
 **Does it upload my photos?**
-No. Photos has no internet permission, so Android does not let it open a connection. There is no account and no server. Check App info > Permissions on your phone, and Settings > Privacy in the app.
+No. Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier. There is no account and no server of ours. The only requests are for model files you chose, to huggingface.co or github.com and the download servers they hand the files to. Check App info > Permissions on your phone, and Settings > Privacy in the app.
 
 **Does it back up my photos?**
 Only if you ask. Library > Back up photos copies new photos to a USB drive, memory card or folder you choose. Nothing goes to the internet, and it never deletes anything from the phone. Keep your own second copy of anything that matters.
@@ -277,7 +288,7 @@ If you forget your PIN, use the recovery code you saved when you set up the Vaul
 It looks at every photo once and works out what is in it, all on the phone's own processor. By default it only runs while charging. After the first scan, only new photos are looked at.
 
 **Does it work offline?**
-It only works offline. Nothing in it needs a connection, Smart search and People included.
+Yes. After the model files for Smart search are on the phone, nothing in the app needs a connection. People never does. You can also skip the download and add the files from a folder.
 
 **Can I use it alongside Samsung Gallery?**
 Yes. Both read Android's shared photo library, so your folders and photos show up in both. Favourites made in Samsung Gallery appear only if Samsung also saves them to that shared library. Samsung keeps some things inside its own app, such as Secure Folder, its recycle bin and its edit history, and other apps cannot read those.

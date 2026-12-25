@@ -180,7 +180,7 @@ fun ManageMediaSheet(onAllow: () -> Unit, onNotNow: () -> Unit) {
 }
 
 /** A 1 dp line along the top edge of a sheet, following its [Corners.xl] corners. */
-private fun Modifier.topEdge(color: Color): Modifier = drawBehind {
+internal fun Modifier.topEdge(color: Color): Modifier = drawBehind {
     val stroke = 1.dp.toPx()
     val inset = stroke / 2
     val r = Corners.xl.toPx()

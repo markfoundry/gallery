@@ -44,6 +44,27 @@ class ConvertJournalTest {
     }
 
     @Test
+    fun theChoicesOfARunSurviveTheJournalAndItsCompaction() {
+        val o = RunOptions(QualityPreset.SMALLER, includePortraits = false, onlyOlderThanWeek = true, onlyWhileCharging = true, includeUltraHdr = true, includeExtraImages = true, trimOddSizes = false)
+        val j = ConvertJournal(File(dir(), "journal.jsonl"))
+        j.begin("r1", 1_000, o, listOf(planned(1)))
+        assertEquals(o, ConvertJournal(j.file).load()!!.options)
+        j.ended(5, cancelled = false)
+        j.compact()
+        assertEquals(o, ConvertJournal(j.file).load()!!.options)
+    }
+
+    @Test
+    fun aJournalFromBeforeTheChoicesReadsAsTheOldBehaviour() {
+        // Written by the version that trimmed nothing and skipped every Ultra HDR photo.
+        val f = File(dir(), "journal.jsonl")
+        f.writeText("{\"e\":\"run\",\"run\":\"old\",\"at\":1,\"preset\":\"HIGH\",\"portraits\":true,\"older\":false,\"charging\":true}\n" +
+            "{\"e\":\"plan\",\"id\":1,\"name\":\"IMG_1.jpg\",\"path\":\"DCIM/Camera/\",\"size\":4000001,\"w\":4000,\"h\":3000,\"taken\":0,\"fav\":false}\n")
+        val o = ConvertJournal(f).load()!!.options
+        assertEquals(RunOptions(QualityPreset.HIGH, true, false, true, includeUltraHdr = false, includeExtraImages = false, trimOddSizes = false), o)
+    }
+
+    @Test
     fun aDamagedOrHalfWrittenLineIsIgnored() {
         val j = ConvertJournal(File(dir(), "journal.jsonl"))
         j.begin("r1", 1_000, options(), listOf(planned(1)))

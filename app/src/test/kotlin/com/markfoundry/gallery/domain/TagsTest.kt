@@ -328,9 +328,11 @@ class TagsTest {
         assertEquals(0L, back.library.entryOf(b)!!.missingSinceMs)
         // Still gone after the grace: dropped, and only then.
         assertNull(first.library.reconcile(listOf(a, c), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS - 1))
-        val dropped = first.library.reconcile(listOf(a, c), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS)!!
+        // (A read that cannot say which volumes are mounted never drops: see the volume tests.)
+        assertNull(first.library.reconcile(listOf(a, c), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS))
+        val dropped = first.library.reconcile(listOf(a, c), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS, mounted = setOf("external_primary"))!!
         assertTrue(dropped.library.entriesFor(listOf(b)).all { it == null })
-        assertEquals(listOf<TagOp>(TagOp.DeleteFiles(listOf(lib.entryOf(b)!!.fileId))), dropped.ops)
+        assertEquals(listOf<TagOp>(TagOp.DeleteFiles(listOf(lib.entryOf(b)!!.fileId)), TagOp.SetVolumes(setOf("external_primary"))), dropped.ops)
         assertTrue(day * 30 == TagLibrary.PRUNE_GRACE_MS)
     }
 
@@ -626,7 +628,7 @@ class TagsTest {
     }
 
     /** The library after the first [gone] photos went missing and a read a month later still does not have them. */
-    private fun monthLater(lib: TagLibrary, photos: List<com.markfoundry.gallery.data.MediaItem>, gone: Int, mounted: Set<String>? = null): TagChange? {
+    private fun monthLater(lib: TagLibrary, photos: List<com.markfoundry.gallery.data.MediaItem>, gone: Int, mounted: Set<String>? = setOf("external_primary")): TagChange? {
         val seen = photos.drop(gone) + item(9_999, name = "other.jpg", size = 1)
         val marked = lib.reconcile(seen, emptyList(), nowMs = 1_000, mounted = mounted)?.library ?: lib
         return marked.reconcile(seen, emptyList(), nowMs = 1_000 + grace, mounted = mounted)
@@ -650,7 +652,7 @@ class TagsTest {
         var cur = lib.reconcile(seen, emptyList(), nowMs = 1_000)!!.library
         val perPass = ArrayList<Int>()
         while (true) {
-            val pass = cur.reconcile(seen, emptyList(), nowMs = 1_000 + grace) ?: break
+            val pass = cur.reconcile(seen, emptyList(), nowMs = 1_000 + grace, mounted = setOf("external_primary")) ?: break
             perPass += dropped(pass)
             cur = pass.library
         }
@@ -665,12 +667,22 @@ class TagsTest {
         // The first 30 went missing at t = 1,000, the next 30 at t = 2,000.
         val first = lib.reconcile(photos.drop(30) + item(9_999, name = "other.jpg", size = 1), emptyList(), nowMs = 1_000)!!.library
         val both = first.reconcile(keep, emptyList(), nowMs = 2_000)!!.library
-        val pass = both.reconcile(keep, emptyList(), nowMs = 2_000 + grace)!!
+        val pass = both.reconcile(keep, emptyList(), nowMs = 2_000 + grace, mounted = setOf("external_primary"))!!
         assertEquals(50, dropped(pass))
         val left = pass.library.entries.map { it.key.id }.toSet()
         // All 30 of the older ones are gone, and 20 of the newer; 10 of the newer wait for the next pass.
         assertTrue((1L..30L).none { it in left })
         assertEquals(10, (31L..60L).count { it in left })
+    }
+
+    @Test
+    fun aMassAbsenceOverHalfIsHeldInFrontOfThePassCap() {
+        // A .nomedia in a big folder, or many photos moved into the Vault: most entries "vanish" together. Held, not drained 50 a pass.
+        val (lib, photos) = manyTagged(1_000)
+        assertEquals(0, dropped(monthLater(lib, photos, 501)))
+        assertEquals(0, dropped(monthLater(lib, photos, 900)))
+        // Up to half is an ordinary backlog.
+        assertEquals(50, dropped(monthLater(lib, photos, 500)))
     }
 
     @Test
@@ -697,8 +709,9 @@ class TagsTest {
         assertEquals("a volume once known stays known while photos are missing", both, marked.volumes)
         // The same read with the card mounted and the photos still not there: now they may go.
         assertEquals(3, dropped(monthLater(known.library, photos, 3, mounted = both)))
-        // Unknown volumes (MediaStore would not say) leave the other guards in charge.
-        assertEquals(3, dropped(monthLater(known.library, photos, 3, mounted = null)))
+        // Unknown volumes (MediaStore would not say): that is "perhaps a card is out", never a reason to forget anything.
+        assertEquals(0, dropped(monthLater(known.library, photos, 3, mounted = null)))
+        assertEquals(0, dropped(monthLater(lib, photos, 3, mounted = null)))
     }
 
     @Test
@@ -762,6 +775,66 @@ class TagsTest {
             TagLibrary.printsOf(setOf(2L, 99L), before),
         )
         assertTrue(TagLibrary.printsOf(emptySet(), before).isEmpty())
+    }
+
+    // --- Two files with one print (an SD card copy and an internal copy) ---
+
+    /** The same name, folder and size on two volumes (RELATIVE_PATH has no volume): tag A on the card's, tag B on the internal one. */
+    private val twinOnCard = item(10, name = "x.jpg", size = 500)
+    private val twinInside = item(20, name = "x.jpg", size = 500)
+
+    /**
+     * One entry per copy, as clean-up leaves them once both are live (made directly: an edit cannot tell a twin from a photo that
+     * was renumbered, see docs/TAGS.md). [cardFirst]: which entry has the lower fileId, the one iterated first.
+     */
+    private fun twins(cardFirst: Boolean): Triple<TagLibrary, Tag, Tag> {
+        val tagA = Tag(1, "card", 0)
+        val tagB = Tag(2, "inside", 0)
+        val onCard = TaggedFile(if (cardFirst) 1 else 2, TagKey.of(twinOnCard), setOf(tagA.id))
+        val inside = TaggedFile(if (cardFirst) 2 else 1, TagKey.of(twinInside), setOf(tagB.id))
+        return Triple(TagLibrary.of(listOf(tagA, tagB), listOf(onCard, inside)), tagA, tagB)
+    }
+
+    @Test
+    fun whenTheCardIsPulledTheInternalCopyKeepsItsOwnTagsWhicheverEntryWasMadeFirst() {
+        for (cardFirst in listOf(true, false)) {
+            val (lib, tagA, tagB) = twins(cardFirst)
+            val read = lib.reconcile(listOf(twinInside, c), emptyList(), nowMs = 1_000, mounted = setOf("external_primary", "1234-5678"))
+            val after = read?.library ?: lib
+            assertEquals("cardFirst=$cardFirst", listOf("inside"), after.tagsOf(twinInside).map { it.name })
+            // The card's entry is not borrowed by the other copy: it is simply missing for now.
+            val cardEntry = after.entries.first { tagA.id in it.tagIds }
+            assertEquals(10L, cardEntry.key.id)
+            assertEquals(1_000L, cardEntry.missingSinceMs)
+            assertEquals(setOf(tagB.id), after.entryOf(twinInside)!!.tagIds)
+        }
+    }
+
+    @Test
+    fun aCopyDeletedForGoodDoesNotLetItsEntryTakeTheOtherCopy() {
+        // The internal copy's entry is the first one, the order that used to let it take the card copy.
+        val (lib, tagA, _) = twins(cardFirst = false)
+        val gone = mapOf(20L to FilePrint("x.jpg", twinInside.relativePath, 500))
+        val read = lib.reconcile(listOf(twinOnCard, c), emptyList(), nowMs = 1_000, deleted = gone, mounted = setOf("external_primary", "1234-5678"))!!
+        // The deleted copy's entry goes at once; the card copy keeps its own, unmissing.
+        assertEquals(1, read.library.entries.size)
+        val kept = read.library.entries.single()
+        assertEquals(setOf(tagA.id), kept.tagIds)
+        assertEquals(10L, kept.key.id)
+        assertEquals(0L, kept.missingSinceMs)
+        // And a month later it is still there.
+        assertNull(read.library.reconcile(listOf(twinOnCard, c), emptyList(), nowMs = 1_000 + grace, mounted = setOf("external_primary", "1234-5678")))
+    }
+
+    @Test
+    fun undoingTheRemovalOfOneCopysTagNeverTouchesTheOtherCopysEntry() {
+        val (lib, tagA, tagB) = twins(cardFirst = true)
+        val removed = lib.removeTags(listOf(twinOnCard), listOf(tagA.id))
+        assertEquals(1, removed.library.entries.size)
+        val back = removed.library.undo(removed.undo!!)!!.library
+        assertEquals(2, back.entries.size)
+        assertEquals(setOf(tagA.id), back.entries.first { it.key.id == 10L }.tagIds)
+        assertEquals(setOf(tagB.id), back.entries.first { it.key.id == 20L }.tagIds)
     }
 
     @Test

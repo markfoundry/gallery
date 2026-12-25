@@ -40,11 +40,13 @@ class ConvertEngine private constructor(private val app: Context) {
     /** The file check's result before options: [skipped] holds what no option changes. */
     class Scan(val candidates: List<Candidate>, val skipped: Map<SkipReason, Int>, val nowMs: Long, val key: Long, val jpgCount: Int)
 
-    /** [quality] is HeifWriter's for this phone; [ratio] null when too few samples passed to say. */
-    data class Estimate(val preset: QualityPreset, val key: Long, val quality: Int, val ratio: Double?) {
-        fun savingFor(bytes: Long): Long = ratio?.let { SpaceEstimate.saving(bytes, it) } ?: 0L
+    /** The estimate's answer for one preset: [Decision.quality] is HeifWriter's for this phone, [Decision.canRun] says whether a run is offered. */
+    data class Estimate(val preset: QualityPreset, val key: Long, val decision: Decision) {
+        val quality: Int get() = decision.quality
 
-        fun neededFor(bytes: Long): Long = SpaceEstimate.neededFree(bytes, ratio ?: 1.0)
+        fun savingFor(bytes: Long): Long = decision.savingFor(bytes)
+
+        fun neededFor(bytes: Long): Long = decision.neededFor(bytes)
     }
 
     data class State(
@@ -54,8 +56,10 @@ class ConvertEngine private constructor(private val app: Context) {
         val scan: Scan? = null,
         /** Files checked of total while the file check runs. */
         val checking: Pair<Int, Int>? = null,
-        val estimate: Estimate? = null,
-        val estimating: Boolean = false,
+        /** The estimate of each preset for the current [scan] (cleared when the file check runs again). */
+        val estimates: Map<QualityPreset, Estimate> = emptyMap(),
+        /** The preset whose six sample photos are being converted now. */
+        val estimatingPreset: QualityPreset? = null,
         val run: RunState? = null,
         val progress: ConvertRun.Progress? = null,
         val running: Boolean = false,
@@ -167,18 +171,19 @@ class ConvertEngine private constructor(private val app: Context) {
                     pass.forEachIndexed { i, item ->
                         job.ensureActive()
                         val v = try {
-                            converter.inspect(item.id, includePortraits = true)
+                            converter.inspect(item.id, Allow.ALL)
                         } catch (e: Exception) {
                             Log.w(TAG, "scan: ${item.id} unreadable", e)
                             SkipRules.Verdict.Skip(SkipReason.UNREADABLE)
                         }
                         when (v) {
                             is SkipRules.Verdict.Skip -> skip(v.reason)
-                            is SkipRules.Verdict.Convert -> candidates += Candidate(item, v.portrait)
+                            is SkipRules.Verdict.Convert -> candidates += Candidate(item, v.portrait, v.ultraHdr, v.extraImages, OddSize.isOdd(item.width, item.height))
                         }
                         if (i % PROGRESS_EVERY == 0) _state.update { it.copy(checking = i to pass.size) }
                     }
-                    _state.update { it.copy(scan = Scan(candidates, skipped, now, key, jpgs.size)) }
+                    Log.i(TAG, "scan: jpgs=${jpgs.size} candidates=${candidates.size} stay=${skipped.values.sum()} ${choiceLine(candidates)} skipped=$skipped")
+                    _state.update { it.copy(scan = Scan(candidates, skipped, now, key, jpgs.size), estimates = emptyMap()) }
                 } finally {
                     if (scanKey == key) _state.update { it.copy(checking = null) }
                 }
@@ -188,52 +193,76 @@ class ConvertEngine private constructor(private val app: Context) {
 
     @Volatile private var scanKey = 0L
 
-    fun eligible(portraits: Boolean, olderThanWeek: Boolean): Eligible? = _state.value.scan?.let {
-        ConvertPlan.eligible(it.candidates, it.skipped, it.nowMs, portraits, olderThanWeek)
+    fun eligible(allow: Allow, olderThanWeek: Boolean): Eligible? = _state.value.scan?.let {
+        ConvertPlan.eligible(it.candidates, it.skipped, it.nowMs, allow, olderThanWeek)
     }
 
+    private fun choiceLine(candidates: List<Candidate>) = ConvertPlan.choiceCounts(candidates).let { "portraits=${it.portraits} ultraHdr=${it.ultraHdr} extraImages=${it.extraImages} oddSizes=${it.oddSizes}" }
+
+    /** The photos the estimate samples: those that need no choice of the user's, so the picks do not move when the options do. */
+    private fun samplePool(candidates: List<Candidate>): List<Candidate> =
+        candidates.filter { !it.ultraHdr && !it.extraImages }.takeIf { it.size >= SpaceEstimate.SAMPLES } ?: candidates
+
     /**
-     * The estimate (plan e, f): [SpaceEstimate.SAMPLES] photos of the file check, spread over the size range, are really
-     * converted into the cache, from the preset's start quality up until every sample reaches its floor; that quality
-     * is the run's, and the samples' size ratio gives the saving. The options only filter the photos, so the ratio is
-     * kept when they change ([Estimate.savingFor]).
+     * The estimate (plan e, f): [SpaceEstimate.SAMPLES] photos of the file check, from the middle of the sizes, are really
+     * converted into the cache, from the preset's start quality up to the lowest at which enough of them look the same
+     * ([QualityLadder.decide]); [Decision] says whether a run is offered and what to expect. The options only filter the
+     * photos, so the answer is kept when they change ([Estimate.savingFor]). When High fails, Smaller is tried at once so the
+     * screen can offer it ([ConvertText.offersSmaller]).
      */
     fun estimate(preset: QualityPreset) {
         val scan = _state.value.scan ?: return
-        val pool = scan.candidates.map { it.item }
+        val pool = samplePool(scan.candidates)
         if (pool.isEmpty()) return
-        val key = scan.key * 31 + preset.ordinal
+        val key = estimateKeyOf(scan, preset)
         val s = _state.value
-        if (s.estimate?.key == key || (s.estimating && estimateKey == key)) return
-        estimateKey = key
+        if (s.estimates[preset]?.key == key || (s.estimatingPreset == preset && estimateKey == key)) return
         estimateJob?.cancel()
         estimateJob = scope.launch {
             val job = coroutineContext.job
-            _state.update { it.copy(estimating = true) }
+            var ranKey = key
             try {
-                val picks = SpaceEstimate.samplePicks(pool.map { it.sizeBytes }).map { pool[it] }
-                val trials = HashMap<Int, List<SpaceEstimate.Sample>>()
-                val out = File(ConvertFiles.temp(app), "sample.heic")
-                val quality = HeicCodec().use { codec ->
-                    val converter = PhotoConverter(app, codec)
-                    QualityLadder.choose(preset) { q ->
-                        job.ensureActive()
-                        val results = picks.map { item -> item to converter.trial(item.id, q, includePortraits = true, out = out) }
-                        trials[q] = results.map { (item, r) ->
-                            val ok = r != null && r.first >= preset.floor && r.second <= item.sizeBytes * QualityLadder.MAX_RATIO
-                            SpaceEstimate.Sample(item.sizeBytes, if (ok) r!!.second else null)
-                        }
-                        Log.i(TAG, "estimate: q=$q ssim=${results.map { it.second?.first?.let { v -> "%.4f".format(v) } }} bytes=${results.map { "${it.second?.second}/${it.first.sizeBytes}" }}")
-                        results.mapNotNull { it.second?.first }
-                    } ?: QualityLadder.MAX
+                var next: QualityPreset? = preset
+                while (next != null) {
+                    val p: QualityPreset = next
+                    ranKey = estimateKeyOf(scan, p)
+                    estimateKey = ranKey
+                    _state.update { it.copy(estimatingPreset = p) }
+                    val decision = decide(p, pool, job)
+                    // The file check may have run again meanwhile (new scan, estimates cleared): an answer for the old one is dropped.
+                    _state.update { if (it.scan?.key == scan.key) it.copy(estimates = it.estimates + (p to Estimate(p, ranKey, decision))) else it }
+                    val smallerKnown = _state.value.estimates[QualityPreset.SMALLER]?.key == estimateKeyOf(scan, QualityPreset.SMALLER)
+                    next = if (p == QualityPreset.HIGH && !decision.canRun && !smallerKnown) QualityPreset.SMALLER else null
                 }
-                val ratio = SpaceEstimate.ratio(trials[quality].orEmpty())
-                _state.update { it.copy(estimate = Estimate(preset, key, quality, ratio)) }
             } finally {
-                if (estimateKey == key) _state.update { it.copy(estimating = false) }
+                if (estimateKey == ranKey) _state.update { it.copy(estimatingPreset = null) }
             }
         }
     }
+
+    private fun estimateKeyOf(scan: Scan, preset: QualityPreset) = scan.key * 31 + preset.ordinal
+
+    /** The six samples at each quality of the ladder until the gate has its answer; every quality and the decision go to logcat (tag HeicConvert). */
+    private fun decide(preset: QualityPreset, pool: List<Candidate>, job: Job): Decision {
+        val picks = SpaceEstimate.samplePicks(pool.map { PickCandidate(it.item.sizeBytes, it.portrait, SpaceEstimate.isNight(it.item.takenMs)) }).map { pool[it] }
+        Log.i(TAG, "estimate: $preset samples=${picks.map { "${it.item.id}:${it.item.sizeBytes}${sampleLabel(it).let { l -> if (l.isEmpty()) "" else ":$l" }}" }}")
+        val out = File(ConvertFiles.temp(app), "sample.heic")
+        return HeicCodec().use { codec ->
+            val converter = PhotoConverter(app, codec)
+            QualityLadder.decide(preset) { q ->
+                job.ensureActive()
+                val results = picks.map { c ->
+                    val r = converter.trial(c.item.id, q, Allow.ALL, out)
+                    SampleResult(c.item.sizeBytes, r?.first, r?.second, sampleLabel(c))
+                }
+                Log.i(TAG, "estimate: $preset q=$q ssim=${results.map { it.ssim?.let { v -> "%.4f".format(v) } }} bytes=${results.map { "${it.heicBytes}/${it.jpgBytes}" }}")
+                results
+            }
+        }.also { Log.i(TAG, it.logLine()) }
+    }
+
+    private fun sampleLabel(c: Candidate): String =
+        listOfNotNull("portrait".takeIf { c.portrait }, "night".takeIf { SpaceEstimate.isNight(c.item.takenMs) }).joinToString(" and ")
 
     @Volatile private var estimateKey = 0L
 
@@ -242,9 +271,9 @@ class ConvertEngine private constructor(private val app: Context) {
     /** Starts a run of what is eligible now with [options] at the estimate's quality. False when it cannot start. */
     fun start(options: RunOptions): Boolean {
         val s = _state.value
-        // No ratio: too few samples made a good HEIC, so this phone is not shown to manage it.
-        val estimate = s.estimate?.takeIf { it.preset == options.preset && it.ratio != null } ?: return false
-        val el = eligible(options.includePortraits, options.onlyOlderThanWeek) ?: return false
+        // The gate said no: too few samples made a good HEIC, so this phone is not shown to manage it.
+        val estimate = s.estimates[options.preset]?.takeIf { it.decision.canRun } ?: return false
+        val el = eligible(options.allow, options.onlyOlderThanWeek) ?: return false
         if (el.items.isEmpty() || s.running || s.run?.let { !it.ended || it.waitingForTrash().isNotEmpty() } == true) return false
         scope.launch {
             runLock.withLock {
@@ -412,9 +441,9 @@ class ConvertEngine private constructor(private val app: Context) {
 internal class AndroidRunPort(private val converter: PhotoConverter?, private val library: HeicLibrary) : RunPort {
     override fun current(id: Long): FileId? = library.current(id)
 
-    override fun convert(p: Planned, preset: QualityPreset, quality: Int, includePortraits: Boolean, out: File): PhotoConverter.Outcome {
+    override fun convert(p: Planned, preset: QualityPreset, quality: Int, allow: Allow, out: File): PhotoConverter.Outcome {
         val c = converter ?: error("convert: no converter for recovery")
-        val o = c.convert(p.sourceId, p.file.size, preset, quality, includePortraits, out)
+        val o = c.convert(p.sourceId, p.file.size, preset, quality, allow, out)
         when (o) {
             is PhotoConverter.Outcome.Ready -> Log.i(TAG, "convert: ${p.sourceId} q=${o.quality} ssim=${"%.4f".format(o.ssim)} ${o.file.length()} of ${p.file.size} bytes, ${c.lastTimings}")
             is PhotoConverter.Outcome.Kept -> Log.i(TAG, "convert: ${p.sourceId} stays (${o.reason.name})")

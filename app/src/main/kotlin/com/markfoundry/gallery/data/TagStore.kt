@@ -2,6 +2,7 @@ package com.markfoundry.gallery.data
 
 import android.content.Context
 import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
@@ -78,8 +79,12 @@ class TagStore internal constructor(
     private val state = MutableStateFlow(TagLibrary.EMPTY)
     private val unreadableState = MutableStateFlow(false)
 
-    /** True after a write and the full rewrite that follows it both failed: what is on screen is not all on disk. */
-    @Volatile private var writeFailed = false
+    /**
+     * True after a write and the full rewrite that follows it both failed: what is on screen is not all on disk. It stays
+     * true until a full rewrite of the library as it is succeeds, so a later small write that works can never hide the change
+     * that was lost.
+     */
+    @Volatile private var notOnDisk = false
 
     init {
         var loaded: TagLibrary? = null
@@ -160,7 +165,7 @@ class TagStore internal constructor(
         if (unreadableState.value) return RemapResult.Refused
         val moved = update { it.remap(changes) }?.ops?.count { it is TagOp.PutFile } ?: 0
         if (moved == 0) return RemapResult.Moved(0)
-        return if (flush() && !writeFailed) RemapResult.Moved(moved) else RemapResult.NotSaved(moved)
+        return if (flush() && !notOnDisk) RemapResult.Moved(moved) else RemapResult.NotSaved(moved)
     }
 
     /**
@@ -184,19 +189,37 @@ class TagStore internal constructor(
         return done.await(seconds, TimeUnit.SECONDS)
     }
 
+    /** On the writer thread. While [notOnDisk], every write is a full rewrite of the library as it is now (it holds these ops too). */
     private fun write(ops: List<TagOp>) {
+        if (notOnDisk) {
+            rewriteAll()
+            noteKeptCopy()
+            return
+        }
         try {
             persistence.apply(ops)
-            writeFailed = false
         } catch (e: Exception) {
             Log.w(TAG, "write: ${ops.size} changes could not be written; writing everything again", e)
-            try {
-                persistence.rewrite(state.value)
-                writeFailed = false
-            } catch (e2: Exception) {
-                writeFailed = true
-                Log.e(TAG, "write: the tags database cannot be written; tags stay in memory until it can", e2)
-            }
+            rewriteAll()
+            noteKeptCopy()
+        }
+    }
+
+    /**
+     * A write that failed may have found the file damaged and had it set aside (the new file then got the whole library
+     * from [rewriteAll]); the user is told, like at start. Only asked after a failure.
+     */
+    private fun noteKeptCopy() {
+        if (persistence.takeKeptCopy()) update { it.setKeptCopy(true) }
+    }
+
+    private fun rewriteAll() {
+        try {
+            persistence.rewrite(state.value)
+            notOnDisk = false
+        } catch (e: Exception) {
+            notOnDisk = true
+            Log.e(TAG, "write: the tags database cannot be written; tags stay in memory until it can", e)
         }
     }
 
@@ -238,24 +261,10 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
 
         override fun onCreate(db: SQLiteDatabase) = TagsSql.statementsFor(0, TagsSql.VERSION).forEach(db::execSQL)
 
-        // The steps run in the helper's transaction with foreign keys on (TagsSql.STEPS). Then, for a file older than
-        // TagsSql.NAMES_COLLAPSE_VERSION, tags whose names are the same by the app's rule are merged: one that cannot be
-        // merged is logged and left as it is, never a reason to fail the whole upgrade (a failed upgrade is a store that is
-        // unreadable for good).
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            TagsSql.statementsFor(oldVersion, newVersion).forEach(db::execSQL)
-            if (oldVersion >= TagsSql.NAMES_COLLAPSE_VERSION || newVersion < TagsSql.NAMES_COLLAPSE_VERSION) return
-            val names = db.rawQuery(TagsSql.LOAD[0], null).use { c ->
-                buildList { while (c.moveToNext()) add(TagsSql.TagNameRow(c.getLong(0), c.getString(1), c.getInt(2))) }
-            }
-            for (s in TagsSql.collapseNames(names)) {
-                try {
-                    db.execSQL(s.sql, s.args.toTypedArray())
-                } catch (e: SQLiteException) {
-                    Log.w(TAG, "onUpgrade: a tag name could not be merged; it is left as it is", e)
-                }
-            }
-        }
+        // The steps and the name merge run in the helper's transaction with foreign keys on, chosen from the columns the file
+        // really has (TagsUpgrade). Anything that fails except one refused rename propagates: the transaction rolls back, the
+        // file stays as it was and the next start tries again.
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = TagsUpgrade.run(AndroidUpgradeDb(db), oldVersion, newVersion)
 
         // A file from a newer app is not opened: letting the helper lower its version would make a later upgrade run steps
         // that already ran (and fail), and this app does not know what the newer one stored. The open fails, load() says
@@ -272,19 +281,18 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
      */
     private fun keepAside(db: SQLiteDatabase) {
         val path = db.path
-        runCatching { db.close() }
+        // The handler can be called for a database that never finished opening: only an open one is closed.
+        if (db.isOpen) runCatching { db.close() }
         val suffix = TagFiles.keepAside(File(path))
         if (suffix == null) {
             Log.e(TAG, "keepAside: the tags database is damaged and could not be moved aside; it is left as it is")
             return
         }
-        movedAside = true
         Log.w(TAG, "keepAside: the tags database was damaged; kept as tags.db$suffix and started again")
     }
 
-    @Volatile private var movedAside = false
-
-    override fun takeKeptCopy(): Boolean = movedAside.also { movedAside = false }
+    /** The marker [TagFiles.keepAside] leaves survives a restart, so the notice is told even if the app died first. */
+    override fun takeKeptCopy(): Boolean = TagFiles.takeMarker(app.getDatabasePath(NAME))
 
     @Synchronized
     override fun load(): TagLibrary? = try {
@@ -334,5 +342,25 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
     private companion object {
         const val TAG = "TagStore"
         const val NAME = "tags.db"
+    }
+}
+
+/** [UpgradeDb] on the helper's open database: a constraint failure becomes a [ConstraintViolation], nothing else is caught. */
+private class AndroidUpgradeDb(private val db: SQLiteDatabase) : UpgradeDb {
+    override fun columns(table: String): Set<String> = db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+        val name = c.getColumnIndexOrThrow("name")
+        buildSet { while (c.moveToNext()) add(c.getString(name)) }
+    }
+
+    override fun tagNames(): List<TagsSql.TagNameRow> = db.rawQuery(TagsSql.LOAD[0], null).use { c ->
+        buildList { while (c.moveToNext()) add(TagsSql.TagNameRow(c.getLong(0), c.getString(1), c.getInt(2))) }
+    }
+
+    override fun exec(stmt: Stmt) {
+        try {
+            if (stmt.args.isEmpty()) db.execSQL(stmt.sql) else db.execSQL(stmt.sql, stmt.args.toTypedArray())
+        } catch (e: SQLiteConstraintException) {
+            throw ConstraintViolation(e.message, e)
+        }
     }
 }

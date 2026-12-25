@@ -62,7 +62,7 @@ class SmartInSearchTest {
         val behind = SmartProgress(SmartPhase.IDLE, done = 1240, total = 6252)
         val done = SmartProgress(SmartPhase.DONE, done = 6252, total = 6252)
         assertEquals("Set up", SmartInSearch.hint(enabled = false, ready = false, progress = SmartProgress.IDLE, dismissed = false)?.action)
-        assertEquals("Add files", SmartInSearch.hint(enabled = true, ready = false, progress = SmartProgress.IDLE, dismissed = false)?.action)
+        assertEquals("Get files", SmartInSearch.hint(enabled = true, ready = false, progress = SmartProgress.IDLE, dismissed = false)?.action)
         assertEquals("Smart search: indexed 1,240 of 6,252", SmartInSearch.hint(enabled = true, ready = true, progress = behind, dismissed = false)?.text)
         assertNull(SmartInSearch.hint(enabled = true, ready = true, progress = done, dismissed = false))
         assertNull(SmartInSearch.hint(enabled = false, ready = false, progress = SmartProgress.IDLE, dismissed = true))

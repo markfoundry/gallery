@@ -2,7 +2,7 @@
 
 Written 25 Dec 2026 (branch `feat/usbbackup`). Owner request: browse a USB drive or card, copy from it to the phone,
 and copy new photos from the phone to a folder or drive. Everything goes through Android's folder picker (the storage
-access framework), so there is no new permission and no network.
+access framework), so it needs no new permission and uses no network.
 
 **Status:** unit tests, a release smoke on the emulator and screenshots (section 9). Nothing has run against a real USB
 drive or memory card, because no builder has one. Section 10 lists what only a phone with a drive can confirm. An Opus
@@ -243,8 +243,8 @@ over, so the page says so and names the permission.
 
 ## 4. Privacy
 
-Nothing leaves the phone except into the folder the user chose. There is no network code (and no `INTERNET`
-permission). The ledger holds names, sizes and dates, never content. Notifications show counts, never a name. The Library
+Nothing leaves the phone except into the folder the user chose. Drives and Back up have no network code. (The app
+now holds `INTERNET` for model downloads the user allows, added by the modeldl branch; nothing here uses it.) The ledger holds names, sizes and dates, never content. Notifications show counts, never a name. The Library
 card and the Settings row read only the ledger and the library index; they do not touch the drive. README, PRIVACY.md
 and Settings > Privacy name `drives.json`, `backup.json`, `backup-ledger.db`, the notification and the foreground use.
 

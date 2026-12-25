@@ -4,10 +4,10 @@ Working name: the app is called **Photos** for now (decided 24 Dec 2026, final s
 
 ## 1. What it is
 
-A fast, private, offline gallery for Android. It takes the best of Google Photos, Samsung Gallery, Apple Photos and the FOSS galleries, with no account, no ads and no network.
+A fast, private, offline gallery for Android. It takes the best of Google Photos, Samsung Gallery, Apple Photos and the FOSS galleries, with no account, no ads and no analytics. Its only network use is downloading model files the user chose (section 10, 25 Dec 2026).
 
 Principles
-1. **Private by construction.** No INTERNET permission, ever. Everything runs on the device.
+1. **Private by construction.** The only connection is a model download the user chose, through one gateway (`net/`), after consent; it never sends photos, data or an identifier (owner decision 25 Dec 2026, section 10). Everything else runs on the device.
 2. **Never lose a photo.** An original is changed only when the user picks Replace original or Write to the file, and then only after an exact backup, a verified write and with Undo for an hour; deletes go to trash first, edits save a copy unless told otherwise, the vault has an export.
 3. **Fast first.** Grid at 60 fps on 50k items; open a photo in one frame.
 4. **Yours to shape.** Every visual and behavioural choice is a setting, with presets ("looks").
@@ -29,7 +29,7 @@ Test library: the owner's S24, 15,312 items (78.5 GB), 6,306 with no date taken.
 | Vault | Tink streaming AEAD (AES-256-GCM-HKDF-1MB), Keystore-wrapped keys, app PIN (Argon2id) + biometric + recovery code | `security-crypto` is deprecated |
 | Dependencies | Only Apache/MIT/BSD libraries; no GPL/AGPL code copied (ideas only) | PolyForm Strict repo, Play distribution |
 | Deletes | Ask for `MANAGE_MEDIA` (special access, API 31+) at first run so trash, move and edit do not prompt every time. Declined or Android 11: fall back to `createTrashRequest` / `createWriteRequest` dialogs. Delete means move to trash (30-day own retention); permanent delete only from the trash screen, with a confirm | Owner decision 24 Dec. Silent power needs a safety net: trash first, never delete first |
-| Backup client | Standalone first. A backup client for the Vault app comes later as a separate build flavor, because it needs INTERNET and the standalone app promises none | Owner decision 24 Dec: works standalone and as the Vault client. See section 10 |
+| Backup client | Standalone first. A backup client for the Vault app comes later as a separate build flavor, because it needs a general network client, and the standalone app's only connection is model downloads (section 10) | Owner decision 24 Dec: works standalone and as the Vault client. See section 10 |
 
 ## 3. Features, in tiers
 
@@ -99,7 +99,7 @@ Rules
 - Not allowed: InsightFace, AdaFace, EdgeFace weights, MobileCLIP (research or non-commercial), YOLO5Face (GPL).
 - Clustering: nearest-centroid plus exemplars, strict threshold calibrated on about 500 labelled personal faces, merge pass, cannot-link table for splits, show a person at 3+ faces.
 - Background: WorkManager (charging, idle), resumable batches of about 200 photos, "Index now" foreground service only on a visible button.
-- ML Kit is proprietary: verify the merged manifest has no INTERNET and works in airplane mode before using it.
+- ML Kit is proprietary: verify it opens no connection of its own (the manifest has INTERNET for model downloads since 25 Dec 2026, so check the merged manifest for anything beyond that, and that it works in airplane mode) before using it.
 
 ## 7. Milestones
 
@@ -145,7 +145,16 @@ Decided by the owner on 24 Dec 2026
 3. Deletes: use `MANAGE_MEDIA`, asked at first run.
 4. Vault: the app works standalone and can also be the Vault backup client.
 
-Consequence to settle before the backup client exists: the standalone app's promise is "no INTERNET permission, ever", and a backup client needs the network. Recommendation: one codebase, two build flavors. `standalone` (the Play app) never has INTERNET. `vault` adds INTERNET and the backup screens, and is a separate listing or sideloaded build. Keep the data layer backup-ready now (content hash per item, an upload-state column, a `BackupTarget` interface) so adding the flavor later is cheap. This also means the Vault app's own web side needs no changes to this plan.
+Consequence to settle before the backup client exists (written 24 Dec; the promise it names was narrowed on 25 Dec, see below): the standalone app promised never to request INTERNET, and a backup client needs a general network client. Recommendation: one codebase, two build flavors. `standalone` (the Play app) connects only for model downloads, through the gateway. `vault` adds a general network client and the backup screens, and is a separate listing or sideloaded build. Keep the data layer backup-ready now (content hash per item, an upload-state column, a `BackupTarget` interface) so adding the flavor later is cheap. This also means the Vault app's own web side needs no changes to this plan.
+
+Decided by the owner on 25 Dec 2026, model downloads
+5. The rule of 24 Dec that the app may not request INTERNET is lifted for one purpose only: so the app can download the model files its features need (Smart search, Live Text, Cutout) after the user says yes, then run them offline. The sentence for every screen and document: "Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."
+   - One gateway. All HTTP is in `net/` (JDK `HttpsURLConnection`, no new library); a test fails if any other code uses a network class or a networking library is added.
+   - Off until allowed. Settings > Privacy > Allow model downloads is off; a sheet asks before the first download of each model (files, exact sizes, host, SHA-256 prefix, what is sent); allowing one model allows only that model.
+   - https only, a fixed list of hosts (huggingface.co and its download servers, github.com and its release servers), redirects checked and capped, no cookies, a fixed user agent, no other identifying headers. Cleartext is switched off for the whole app.
+   - Every file has a pinned size and SHA-256; a mismatch deletes it. Downloads resume, can be cancelled, wait for Wi-Fi (or any non-roaming network when the user allowed mobile data) and a battery that is not low, and survive process death.
+   - No analytics, crash reporting, update check or phone-home. The face models of People stay in the app.
+   - The manifest declares INTERNET and ACCESS_NETWORK_STATE and nothing else new; the release-manifest check enforces it. Details: docs/models.md.
 
 Still open
 1. Compose (chosen) or plain Views for a smaller APK? (Compose stays unless the APK size becomes a problem.)
