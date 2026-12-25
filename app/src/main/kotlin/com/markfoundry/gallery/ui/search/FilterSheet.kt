@@ -46,6 +46,9 @@ import com.markfoundry.gallery.domain.FolderRef
 import com.markfoundry.gallery.domain.SearchFilters
 import com.markfoundry.gallery.domain.SizeFilter
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.domain.TagNames
+import com.markfoundry.gallery.domain.TagRef
+import com.markfoundry.gallery.domain.Term
 import com.markfoundry.gallery.ui.albums.CheckChip
 import com.markfoundry.gallery.ui.albums.OrganizeSizes
 import com.markfoundry.gallery.ui.albums.RollingCount
@@ -67,6 +70,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val ThisYear = DateFilter.Preset(DatePreset.THIS_YEAR)
+
+/** The rating filters offered: 3 stars or more, 4 or more, and 5. */
+private val RATING_CHOICES = listOf(3, 4, 5)
+private const val MAX_TAG_CHOICES = 12
 
 /** The live count while it is still being worked out. */
 private const val NO_COUNT = -1
@@ -92,6 +99,7 @@ internal fun FilterSheet(
     count: (SearchFilters) -> Int?,
     onApply: (SearchFilters) -> Unit,
     onDismiss: () -> Unit,
+    tags: List<TagRef> = emptyList(),
 ) {
     val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
@@ -129,6 +137,22 @@ internal fun FilterSheet(
                 Choice("Custom...", false) { picking = true }
             }
             FilterGroup("Folder") { FolderChoice(draft.folder, folders) { draft = draft.copy(folder = it) } }
+            // Tags (12-25): "Rated 4+" and "Has tag" for every photo, then the most used tags (the rest are typed as #tag).
+            if (tags.isNotEmpty() || draft.minRating > 0 || draft.tagged) {
+                FilterGroup("Rating") {
+                    Choice("Any", draft.minRating == 0) { draft = draft.copy(minRating = 0) }
+                    for (n in RATING_CHOICES) Choice(Term.MinRating(n).label, draft.minRating == n) { draft = draft.copy(minRating = if (draft.minRating == n) 0 else n) }
+                }
+                FilterGroup("Tags") {
+                    Choice(Term.AnyTag.label, draft.tagged) { draft = draft.copy(tagged = !draft.tagged) }
+                    val chosen = draft.tags.map { TagNames.key(it) }.toSet()
+                    for (t in tags.take(MAX_TAG_CHOICES)) {
+                        Choice("#${t.name}", TagNames.key(t.name) in chosen) {
+                            draft = draft.copy(tags = if (TagNames.key(t.name) in chosen) draft.tags.filterNot { TagNames.key(it) == TagNames.key(t.name) } else draft.tags + t.name)
+                        }
+                    }
+                }
+            }
             FilterGroup("Size") {
                 for (size in SizeFilter.entries) Choice(size.label, draft.fileSize == size) { draft = draft.copy(fileSize = size) }
             }
