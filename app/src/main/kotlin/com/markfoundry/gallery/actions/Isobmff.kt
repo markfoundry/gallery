@@ -22,8 +22,12 @@ internal class IsoBox(val type: String, val start: Long, val headerLen: Int, val
 internal object Isobmff {
     const val MAX_BOXES = 4096
 
-    /** The boxes from [from] to [to] of [src], in order. A size of 0 means "to [to]", 1 means a 64-bit size follows. */
-    fun boxes(src: ByteSource, from: Long, to: Long): List<IsoBox> {
+    /**
+     * The boxes from [from] to [to] of [src], in order. A size of 0 means "to [to]", 1 means a 64-bit size follows.
+     * With [lenient], bytes after the first box that do not form another box are left unread (a file may end in data
+     * of its own after its last box); without it they are an error.
+     */
+    fun boxes(src: ByteSource, from: Long, to: Long, lenient: Boolean = false): List<IsoBox> {
         val out = ArrayList<IsoBox>()
         var pos = from
         while (pos < to) {
@@ -32,7 +36,7 @@ internal object Isobmff {
             val h = src.read(pos, 16)
             if (room < 8 || h.size < 8) {
                 // Zero padding after the last box is not a box.
-                if (h.all { it.toInt() == 0 }) break
+                if (h.all { it.toInt() == 0 } || (lenient && out.isNotEmpty())) break
                 unsupported("cut box header at $pos")
             }
             var size = u32(h, 0)
@@ -45,7 +49,10 @@ internal object Isobmff {
                 size = room
             }
             val type = String(h, 4, 4, Charsets.ISO_8859_1)
-            if (size < header || size > room) unsupported("box '$type' of $size bytes at $pos does not fit ($room left)")
+            if (size < header || size > room) {
+                if (lenient && out.isNotEmpty()) break
+                unsupported("box '$type' of $size bytes at $pos does not fit ($room left)")
+            }
             out += IsoBox(type, pos, header, pos + size)
             pos += size
         }

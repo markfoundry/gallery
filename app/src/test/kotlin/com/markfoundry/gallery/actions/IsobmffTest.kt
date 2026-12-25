@@ -189,22 +189,27 @@ class IsobmffTest {
 
     @Test
     fun dataInAnotherFileOrByConstructionMethodTwoIsRefused() {
-        for (setup in listOf<(HeifBuilder) -> Unit>({ it.ilocVersion = 1; it.methodOverride = 2 }, { it.dataRefOverride = 1 })) {
-            val h = HeifLayout.read(ArraySource(HeifBuilder.phone().apply(setup).build().bytes))
-            try {
-                h.dataRanges(1)
-                fail()
-            } catch (_: HeifUnsupported) {
-            }
-        }
+        assertTrue(refused(HeifBuilder.phone().apply { ilocVersion = 1; methodOverride = 2 }.build().bytes).contains("construction method 2"))
+        assertTrue(refused(HeifBuilder.phone().apply { dataRefOverride = 1 }.build().bytes).contains("another file"))
     }
 
     @Test
     fun anExtentThatLeavesTheFileIsRefused() {
         val built = HeifBuilder.phone().build()
         val short = built.bytes.copyOf(built.bytes.size - 100)
-        // The mdat box now claims more than the file holds.
-        assertNotNull(refused(short))
+        // The mdat box now claims more than the file holds, and an item's data is cut.
+        assertTrue(refused(short).contains("leaves the file"))
+    }
+
+    @Test
+    fun bytesAfterTheLastBoxAreLeftAlone() {
+        val built = HeifBuilder.phone().build().bytes
+        val withTrailer = built + ByteArray(37) { (it + 1).toByte() } + "SEFT".toByteArray()
+        val h = HeifLayout.read(ArraySource(withTrailer))
+        assertEquals(1L, h.primary)
+        // And the rotate works on it, patching bytes that are all before the trailer.
+        val plan = HeifRotate.plan(ArraySource(withTrailer), 90)
+        assertTrue(plan is HeifRotate.Plan.InPlace)
     }
 
     @Test

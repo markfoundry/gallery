@@ -21,8 +21,8 @@ class RotateEngineTest {
     }
 
     /** One original file on "the phone"; ExifInterface's reading stands in as the pure parser. */
-    private inner class FakePhone(bytes: ByteArray, override val canReadLocation: Boolean = true) : RotatePort {
-        val original = File(dir, "original.jpg").apply { writeBytes(bytes) }
+    private inner class FakePhone(bytes: ByteArray, override val canReadLocation: Boolean = true, ext: String = "jpg") : RotatePort {
+        val original = File(dir, "original.$ext").apply { writeBytes(bytes) }
         val writes = ArrayList<Pair<Long, ByteArray>>()
         val copies = ArrayList<ByteArray>()
         var reencoded = 0
@@ -31,9 +31,21 @@ class RotateEngineTest {
         var changeBeforeWrite = false
         val added = HashMap<String, Int>()
 
+        /** (name, mime) of every copy saved through [saveCopyAs]. */
+        val saved = ArrayList<Pair<String, String>>()
+        val savedFiles = ArrayList<ByteArray>()
+        var encoderCalls = ArrayList<Int>()
+        var lieAboutProbe = false
+        var probeIgnoresIrot = false
+
+        /** What the fake encoder makes at quality q: its size in bytes (null: cannot encode). */
+        var encoderSize: ((Int) -> Long)? = null
+        var noEncoder = false
+        val probes = HashMap<String, DecodeProbe>()
+
         override fun open(item: MediaItem): OpenSource = FileSource(original)
 
-        override fun copyToTemp(item: MediaItem): File = File(dir, "temp-${System.nanoTime()}.jpg").also { original.copyTo(it) }
+        override fun copyToTemp(item: MediaItem): File = File(dir, "temp-${System.nanoTime()}.${original.extension}").also { original.copyTo(it) }
 
         override fun platformOrientation(file: File): Int? = added[file.path] ?: FileSource(file).use { JpegOrientation.find(it)?.value }
 
@@ -56,6 +68,32 @@ class RotateEngineTest {
             return WriteResult.DONE
         }
 
+        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>): WriteResult {
+            if (answer != WriteResult.DONE) return answer
+            if (changeBeforeWrite) RandomAccessFile(original, "rw").use { it.seek(patches.first().offset); it.write(byteArrayOf(9)) }
+            RandomAccessFile(original, "rw").use { raf ->
+                for (p in patches) {
+                    val now = ByteArray(p.old.size)
+                    raf.seek(p.offset)
+                    raf.readFully(now)
+                    if (!now.contentEquals(p.old)) return WriteResult.FAILED
+                }
+                for (p in patches) {
+                    raf.seek(p.offset)
+                    raf.write(p.bytes)
+                    writes += p.offset to p.bytes
+                }
+                if (damageOnWrite && !damaged) {
+                    damaged = true
+                    raf.seek(raf.length() - 10)
+                    raf.write(0x42)
+                }
+            }
+            return WriteResult.DONE
+        }
+
+        private var damaged = false
+
         override fun addOrientation(file: File, orientation: Int): Boolean {
             added[file.path] = orientation
             return true
@@ -64,6 +102,50 @@ class RotateEngineTest {
         override fun saveCopy(item: MediaItem, file: File): Boolean {
             copies += file.readBytes()
             return true
+        }
+
+        override fun saveCopyAs(item: MediaItem, file: File, mime: String, extension: String): Boolean {
+            saved += "${item.name.substringBeforeLast('.')}_rotated.$extension" to mime
+            savedFiles += file.readBytes()
+            return true
+        }
+
+        /** A decoder that reads a HEIC the way a phone does: the picture of the first item, turned by its irot. */
+        override fun decodeProbe(file: File): DecodeProbe? {
+            probes[file.path]?.let { return it }
+            val bytes = file.readBytes()
+            val h = try {
+                HeifLayout.read(ArraySource(bytes))
+            } catch (_: HeifUnsupported) {
+                return basePng()
+            }
+            val ispe = h.props.first { it.type == "ispe" }
+            val w = Isobmff.u32(h.meta, ispe.box.body.toInt() + 4).toInt()
+            val hh = Isobmff.u32(h.meta, ispe.box.body.toInt() + 8).toInt()
+            val angle = if (probeIgnoresIrot) 0 else HeifRotate.angleOf(h, h.primary)
+            val stored = DecodeProbe.of(w, hh) { x, y -> pattern(x * 600 / w, y * 400 / hh) }
+            return stored.turned(-90 * angle)
+        }
+
+        private fun pattern(x: Int, y: Int) = if (x < 200 && y < 150) 240 else ((x / 4 + y / 7) % 160)
+
+        private fun basePng(): DecodeProbe = DecodeProbe.of(60, 40) { x, y -> pattern(x * 10, y * 10) }
+
+        override fun encoder(item: MediaItem, degrees: Int, format: ReencodeFormat): RotateEncoder? {
+            val size = encoderSize
+            if (noEncoder || size == null) return null
+            val base = basePng().turned(degrees)
+            return object : RotateEncoder {
+                override fun encode(quality: Int): File? {
+                    encoderCalls += quality
+                    val f = File(dir, "enc-${System.nanoTime()}.${format.extension}")
+                    f.writeBytes(ByteArray(size(quality).toInt()) { 1 })
+                    probes[f.path] = if (lieAboutProbe) base.turned(-90) else base
+                    return f
+                }
+
+                override fun close() = Unit
+            }
         }
 
         override fun reencodedCopy(item: MediaItem, degrees: Int): Boolean {
@@ -146,10 +228,14 @@ class RotateEngineTest {
     }
 
     @Test
-    fun otherFormatsAreSavedAsReencodedCopies() {
-        val phone = FakePhone(MetadataFixtures.png())
-        assertEquals(WriteResult.COPIED, rotate(phone, item = testItem(2).copy(mime = "image/heic")))
-        assertEquals(1, phone.reencoded)
+    fun aPngIsNeverSilentlyTurnedIntoAJpeg() {
+        val phone = FakePhone(MetadataFixtures.png(), ext = "png").apply { encoderSize = { 1_000L } }
+        val png = testItem(2).copy(name = "IMG_2.png", mime = "image/png", sizeBytes = 900)
+        val out = runBlocking { RotateEngine(phone).rotateOutcome(png, 90) }
+        assertEquals(WriteResult.COPIED, out.result)
+        assertEquals(0, phone.reencoded)
+        assertEquals(listOf("IMG_2_rotated.png" to "image/png"), phone.saved)
+        assertEquals("Saved a rotated copy as PNG", out.message)
         assertTrue(phone.writes.isEmpty())
     }
 }

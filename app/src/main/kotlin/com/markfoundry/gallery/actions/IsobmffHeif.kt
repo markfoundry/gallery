@@ -102,6 +102,9 @@ internal class HeifLayout(
 
     companion object {
         const val MAX_META_BYTES = 8 shl 20
+
+        /** Why a file with a movie box is refused: it holds an image sequence or a video, not one still. */
+        const val SEQUENCE = "image sequence or video"
         private const val MAX_ITEMS = 100_000
         private const val MAX_EXTENTS = 1_000_000
 
@@ -118,9 +121,10 @@ internal class HeifLayout(
         }
 
         private fun readOrThrow(src: ByteSource): HeifLayout {
-            val top = Isobmff.boxes(src, 0, src.size)
+            // Lenient: some files end in data of their own after the last box; only meta and ftyp are needed from the top level.
+            val top = Isobmff.boxes(src, 0, src.size, lenient = true)
             if (top.none { it.type == "ftyp" }) unsupported("no ftyp")
-            if (top.any { it.type == "moov" || it.type == "moof" }) unsupported("image sequence or video")
+            if (top.any { it.type == "moov" || it.type == "moof" }) unsupported(SEQUENCE)
             val metas = top.filter { it.type == "meta" }
             if (metas.size != 1) unsupported("${metas.size} meta boxes")
             val metaBox = metas[0]
@@ -155,11 +159,14 @@ internal class HeifLayout(
             if (ipcos.size != 1) unsupported("${ipcos.size} ipco boxes")
             if (ipmas.size != 1) unsupported("${ipmas.size} ipma boxes")
             val props = Isobmff.boxes(frame, ipcos[0].body, ipcos[0].end).map { HeifProp(it.type, it) }
-            return HeifLayout(
+            val layout = HeifLayout(
                 fileSize = src.size, metaStart = metaBox.start, meta = meta, childrenStart = head, children = children, primary = primary,
                 items = items, refs = refs, iprp = iprp, ipco = ipcos[0], props = props,
                 ipma = readIpma(meta, ipmas[0]), iloc = readIloc(meta, iloc), idat = idat,
             )
+            // Every item's bytes must be in the file: a cut file is refused here, not half-way through a rotate.
+            for (id in items.keys) layout.dataRanges(id)
+            return layout
         }
 
         private fun fullBox(meta: ByteArray, box: IsoBox): Pair<Int, Int> {
