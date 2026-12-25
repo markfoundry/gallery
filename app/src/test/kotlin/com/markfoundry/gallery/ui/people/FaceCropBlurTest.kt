@@ -7,31 +7,56 @@ import org.junit.Test
 
 class FaceCropBlurTest {
     private val diary = "Pictures/Diary/"
+    private val camera = "DCIM/Camera/"
+    private val blurredDiary = PrivateFolders().blur(diary)
 
     @Test
-    fun aCropMadeSharpIsKeptOnlyWhileItsFolderStaysUnblurred() {
-        val crop = FaceCrops.Mark(folderKey = diary, blurred = false)
-        assertTrue(crop.validFor(PrivateFolders()))
-        assertFalse("the folder was blurred after the crop was made", crop.validFor(PrivateFolders().blur(diary)))
+    fun aSharpCropIsKeptOnlyWhileItsPhotosFolderStaysUnblurred() {
+        val crop = FaceCrops.Mark(blurred = false)
+        assertTrue(crop.validFor(PrivateFolders(), diary))
+        assertFalse("the folder was blurred after the crop was made", crop.validFor(blurredDiary, diary))
     }
 
     @Test
     fun aBlurredCropIsKeptOnlyWhileTheFolderIsStillBlurred() {
-        val crop = FaceCrops.Mark(folderKey = diary, blurred = true)
-        assertTrue(crop.validFor(PrivateFolders().blur(diary)))
-        assertFalse(crop.validFor(PrivateFolders()))
-        assertFalse("shown for the session: the sharp one is wanted", crop.validFor(PrivateFolders().blur(diary).reveal(true)))
+        val crop = FaceCrops.Mark(blurred = true)
+        assertTrue(crop.validFor(blurredDiary, diary))
+        assertFalse(crop.validFor(PrivateFolders(), diary))
+        assertFalse("shown for the session: the sharp one is wanted", crop.validFor(blurredDiary.reveal(true), diary))
     }
 
     @Test
-    fun aCropMadeWhileNothingWasBlurredDidNotLookUpItsFolderSoAnyBlurRemakesIt() {
-        val unknown = FaceCrops.Mark(folderKey = null, blurred = false)
-        assertTrue(unknown.validFor(PrivateFolders()))
-        assertFalse(unknown.validFor(PrivateFolders().blur(diary)))
+    fun aPhotoMovedIntoABlurredFolderGetsItsCropMadeAgainBlurred() {
+        // The crop was made while the photo lived in Camera. The photo has since been moved to the blurred Diary.
+        val sharpFromCamera = FaceCrops.Mark(blurred = false)
+        assertFalse(sharpFromCamera.validFor(blurredDiary, folderNow = diary))
+        assertTrue("and the new crop is the blurred one", FaceCrops.blurredFor(blurredDiary, folderOf = diary))
     }
 
     @Test
-    fun aFolderOfTheSamePhotoThatIsNotBlurredNeverMakesABlurredCrop() {
-        assertTrue(FaceCrops.Mark(folderKey = "DCIM/Camera/", blurred = false).validFor(PrivateFolders().blur(diary)))
+    fun aPhotoMovedOutOfABlurredFolderGetsItsSharpCropBack() {
+        val blurredFromDiary = FaceCrops.Mark(blurred = true)
+        assertFalse(blurredFromDiary.validFor(blurredDiary, folderNow = camera))
+        assertFalse(FaceCrops.blurredFor(blurredDiary, folderOf = camera))
+    }
+
+    @Test
+    fun whileAnyFolderIsBlurredACropIsTrustedOnlyForAFolderKnownNow() {
+        assertFalse("the folder is not known: the crop is made (and checked) again", FaceCrops.Mark(blurred = false).validFor(blurredDiary, folderNow = null))
+        assertTrue("nothing is blurred, so where the photo lives does not matter", FaceCrops.Mark(blurred = false).validFor(PrivateFolders(), folderNow = null))
+        assertFalse("a blurred crop is wrong once nothing is blurred", FaceCrops.Mark(blurred = true).validFor(PrivateFolders(), folderNow = null))
+        assertTrue("shown for the session: every folder is sharp", FaceCrops.Mark(blurred = false).validFor(blurredDiary.reveal(true), folderNow = null))
+    }
+
+    @Test
+    fun aFolderOfAnotherPhotoBeingBlurredLeavesThisCropAlone() {
+        assertTrue(FaceCrops.Mark(blurred = false).validFor(blurredDiary, camera))
+        assertFalse(FaceCrops.blurredFor(blurredDiary, camera))
+    }
+
+    @Test
+    fun anUnknownFolderIsNeverBlurred() {
+        assertFalse(FaceCrops.blurredFor(blurredDiary, folderOf = null))
+        assertFalse(FaceCrops.blurredFor(PrivateFolders(), folderOf = diary))
     }
 }
