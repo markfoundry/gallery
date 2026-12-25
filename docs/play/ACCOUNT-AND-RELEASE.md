@@ -168,7 +168,7 @@ Sources of other 2026 policy dates I saw but did not read in full: a sensitive-p
 
 1. **Store name** (see LEGAL.md): the package name `com.markfoundry.gallery` is fixed with it.
 2. **Account type**: personal (legal name and country public) or organization.
-3. **Public hosting for the privacy policy.** It must be an active, public, non-geofenced URL, not a PDF, and not editable by users (CONFIRMED, 10144311). The repository is private. Options: a small public repository or site that holds only `site/privacy.html` (GitHub Pages is free for public repositories; the exact rule for private repositories is UNVERIFIED, so I do not rely on it), or any static host. This is a choice for the owner; nothing has been published.
+3. **Public hosting for the privacy policy.** It must be an active, public, non-geofenced URL, not a PDF, and not editable by users (CONFIRMED, 10144311). The repository is private. Options: a small public repository or site that holds only `site/privacy.html` (GitHub Pages: the two docs pages I read on 25 Dec 2026, https://docs.github.com/en/pages/getting-started-with-github-pages/about-github-pages and .../what-is-github-pages, do not say which repository types or plans can use it, so whether a private repository works is UNVERIFIED and I do not rely on it), or any static host. This is a choice for the owner; nothing has been published.
 4. **Support email** that is safe to show publicly.
 5. **People**: ship, delay or swap the model (LEGAL.md).
 6. **Bundled or downloaded** Cutout and Live Text models (integrator): this changes the APK size and the policy sentence, not the Data safety answer.
