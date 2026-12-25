@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,10 +19,13 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -41,11 +45,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
@@ -60,6 +66,8 @@ import com.markfoundry.gallery.convert.ConvertRun
 import com.markfoundry.gallery.convert.ConvertText
 import com.markfoundry.gallery.convert.ConvertWork
 import com.markfoundry.gallery.convert.ConvertWorkState
+import com.markfoundry.gallery.convert.Decision
+import com.markfoundry.gallery.convert.DetailRow
 import com.markfoundry.gallery.convert.Eligible
 import com.markfoundry.gallery.convert.QualityPreset
 import com.markfoundry.gallery.convert.RunOptions
@@ -85,6 +93,7 @@ import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.settings.RowContent
 import com.markfoundry.gallery.ui.settings.RowSurface
 import com.markfoundry.gallery.ui.settings.SettingSwitch
+import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 
 /** The Cleanup overview's card (plan h): hidden until this phone is known to make HEIC and there is something to say. */
@@ -103,10 +112,11 @@ internal fun HeicToolCard(items: List<MediaItem>?, onOpen: () -> Unit, modifier:
 internal object HeicStatus {
     const val TITLE = "Save space: JPG to HEIC"
 
-    /** The estimate over every photo the file check passed (the options only narrow it down). */
+    /** The estimate of the photos a new run takes by default (High, else Smaller when only that would work). */
     private fun saving(s: ConvertEngine.State): Long {
         val scan = s.scan ?: return 0L
-        return s.estimate?.savingFor(scan.candidates.sumOf { it.item.sizeBytes }) ?: 0L
+        val estimate = listOf(QualityPreset.HIGH, QualityPreset.SMALLER).firstNotNullOfOrNull { p -> s.estimates[p]?.takeIf { it.decision.canRun } } ?: return 0L
+        return estimate.savingFor(ConvertPlan.eligible(scan.candidates, scan.skipped, scan.nowMs, Allow(), olderThanWeek = false).bytes)
     }
 
     fun card(s: ConvertEngine.State): String? {
@@ -139,6 +149,10 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
     var presetName by rememberSaveable { mutableStateOf(QualityPreset.HIGH.name) }
     val preset = QualityPreset.valueOf(presetName)
     var portraits by rememberSaveable { mutableStateOf(true) }
+    var ultraHdr by rememberSaveable { mutableStateOf(false) }
+    var extraImages by rememberSaveable { mutableStateOf(false) }
+    var trimOdd by rememberSaveable { mutableStateOf(true) }
+    var detailsOpen by rememberSaveable { mutableStateOf(false) }
     var older by rememberSaveable { mutableStateOf(false) }
     var charging by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var confirm by rememberSaveable { mutableStateOf(false) }
@@ -147,14 +161,17 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
 
     LaunchedEffect(Unit) { engine.reload(recover = true) }
     LaunchedEffect(items) { items?.let { engine.scan(it) } }
-    val eligible = remember(s.scan, portraits, older) { engine.eligible(Allow(portraits = portraits), older) }
+    val allow = Allow(portraits, ultraHdr, extraImages, trimOdd)
+    val eligible = remember(s.scan, allow, older) { engine.eligible(allow, older) }
+    val choices = remember(s.scan) { s.scan?.let { ConvertPlan.choiceCounts(it.candidates) } }
     val run = s.run
     // A run still needing something (or its result) is shown instead of the options; "Convert more" goes back to them.
     val showRun = run != null && (!run.ended || run.waitingForTrash().isNotEmpty() || s.toRestore.isNotEmpty() || s.undoing || !more)
     LaunchedEffect(s.support, s.scan, preset, showRun) {
         if (s.support == ConvertEngine.Support.OK && !showRun && s.scan != null) engine.estimate(preset)
     }
-    val estimate = s.estimate?.takeIf { it.preset == preset }
+    val estimate = s.estimates[preset]
+    val smaller = s.estimates[QualityPreset.SMALLER]
     val allowLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) items?.let { engine.scan(it, force = true) }
     }
@@ -215,37 +232,43 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
                 s.checking?.let { (done, total) -> if (total > 0) done.toFloat() / total else 0f },
                 Modifier.padding(padding),
             )
-            eligible == null || eligible.items.isEmpty() -> NothingBody(eligible, padding, onAllowLocation)
+            // Nothing eligible and no choice that would add photos: the reasons alone. Otherwise the options stay, so a choice
+            // that turns an empty list into a full one (all Ultra HDR, say) can be reached.
+            eligible == null || choices == null || (eligible.items.isEmpty() && choices.none) -> NothingBody(eligible, padding, onAllowLocation)
             else -> OptionsBody(
                 eligible = eligible,
                 s = s,
                 estimate = estimate,
+                smaller = smaller,
+                choices = choices,
                 onAllowLocation = onAllowLocation,
                 preset = preset,
-                portraits = portraits,
+                allow = allow,
                 older = older,
                 charging = onlyCharging,
+                detailsOpen = detailsOpen,
                 padding = padding,
                 onPreset = { presetName = it.name },
-                onPortraits = { portraits = it },
+                onAllow = { portraits = it.portraits; ultraHdr = it.ultraHdr; extraImages = it.extraImages; trimOdd = it.trimOdd },
                 onOlder = { older = it },
                 onCharging = { charging = it },
+                onDetails = { detailsOpen = it },
                 freeBytes = remember(estimate) { engine.freeBytes() },
                 onConvert = { confirm = true },
             )
         }
     }
 
-    if (confirm && eligible != null) {
+    if (confirm && eligible != null && choices != null) {
         ConfirmDialog(
             count = eligible.items.size,
-            portraits = portraits,
+            caveats = ConvertText.caveats(allow, choices),
             replacesUndo = run?.undoable()?.isNotEmpty() == true,
             onConfirm = {
                 confirm = false
                 askNotifications {
                     more = false
-                    engine.start(RunOptions(preset, portraits, older, onlyCharging))
+                    engine.start(RunOptions(preset, portraits, older, onlyCharging, includeUltraHdr = ultraHdr, includeExtraImages = extraImages, trimOddSizes = trimOdd))
                 }
             },
             onDismiss = { confirm = false },
@@ -323,7 +346,7 @@ private fun NothingBody(eligible: Eligible?, padding: PaddingValues, onAllowLoca
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding(padding).withBar(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         item { Text("Nothing to convert", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }) }
-        item { Text("Every JPG here stays as it is, for these reasons:", style = MaterialTheme.typography.bodyMedium) }
+        item { Text(ConvertText.staying(eligible?.stay ?: skipped.values.sum(), skipped.values.sum()) + ", for these reasons:", style = MaterialTheme.typography.bodyMedium) }
         reasons(skipped, onAllowLocation)
     }
 }
@@ -359,42 +382,48 @@ private fun OptionsBody(
     eligible: Eligible,
     s: ConvertEngine.State,
     estimate: ConvertEngine.Estimate?,
+    smaller: ConvertEngine.Estimate?,
+    choices: ConvertPlan.ChoiceCounts,
     onAllowLocation: () -> Unit,
     preset: QualityPreset,
-    portraits: Boolean,
+    allow: Allow,
     older: Boolean,
     charging: Boolean,
+    detailsOpen: Boolean,
     padding: PaddingValues,
     onPreset: (QualityPreset) -> Unit,
-    onPortraits: (Boolean) -> Unit,
+    onAllow: (Allow) -> Unit,
     onOlder: (Boolean) -> Unit,
     onCharging: (Boolean) -> Unit,
+    onDetails: (Boolean) -> Unit,
     freeBytes: Long,
     onConvert: () -> Unit,
 ) {
-    val needed = estimate?.neededFor(eligible.bytes) ?: 0L
-    val tooFull = estimate != null && freeBytes in 0 until needed
+    val working = estimate == null || s.estimatingPreset == preset
+    val gate = ConvertText.gateLine(estimate?.decision, working, eligible.items.size, eligible.bytes, freeBytes)
+    val offerSmaller = ConvertText.offersSmaller(estimate?.decision, smaller?.decision)
+    val checkingSmaller = preset == QualityPreset.HIGH && estimate?.decision?.canRun == false && !offerSmaller && s.estimatingPreset == QualityPreset.SMALLER
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding(padding).withBar(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         item(key = "summary") {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 Text(ConvertText.eligible(eligible.items.size, eligible.bytes), style = MaterialTheme.typography.titleMedium)
-                val line = when {
-                    s.estimating || estimate == null -> "Working out the saving on a few photos"
-                    !estimate.decision.canRun -> "Too few sample photos made a good enough HEIC on this phone, so nothing can be converted"
-                    else -> "${ConvertText.estimate(estimate.savingFor(eligible.bytes))} smaller (estimate), once the JPGs leave Trash"
-                }
-                Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                if (s.estimating) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = Spacing.xs))
+                Text(gate.line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                if (working) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = Spacing.xs))
             }
         }
-        if (tooFull) {
-            item(key = "full") {
+        if (offerSmaller && smaller != null) {
+            item(key = "smaller") {
                 Banner(
-                    "Needs about ${CleanupFormat.size(needed)} free while the JPGs wait in Trash; this phone has ${CleanupFormat.size(freeBytes)}.",
-                    icon = Icons.Outlined.WarningAmber,
-                    tone = BannerTone.WARNING,
+                    ConvertText.smallerOffer(smaller.decision, eligible.bytes),
+                    icon = Icons.Outlined.Info,
+                    actions = listOf(BannerAction("Use Smaller") { onPreset(QualityPreset.SMALLER) }),
                 )
             }
+        } else if (checkingSmaller) {
+            item(key = "smaller") { Text("Checking whether Smaller would work", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        if (estimate != null && !working) {
+            item(key = "details") { DetailsGroup(estimate.decision, detailsOpen, onDetails) }
         }
         item(key = "quality") { GroupTitle("Quality") }
         item(key = "quality-rows") {
@@ -406,8 +435,17 @@ private fun OptionsBody(
         item(key = "options") { GroupTitle("Options") }
         item(key = "option-rows") {
             SegmentedList {
-                custom { shape ->
-                    ToggleItem("Include portraits", "Their HEIC can't keep the data Samsung Gallery uses to change the background blur", portraits, shape) { onPortraits(!portraits) }
+                if (choices.portraits > 0) custom { shape ->
+                    ToggleItem("Include portraits", ConvertText.choiceText(choices.portraits, ConvertText.PORTRAITS_WARNING), allow.portraits, shape) { onAllow(allow.copy(portraits = !allow.portraits)) }
+                }
+                if (choices.oddSizes > 0) custom { shape ->
+                    ToggleItem("Trim odd-size photos", ConvertText.choiceText(choices.oddSizes, ConvertText.ODD_SIZE_NOTE), allow.trimOdd, shape) { onAllow(allow.copy(trimOdd = !allow.trimOdd)) }
+                }
+                if (choices.ultraHdr > 0) custom { shape ->
+                    ToggleItem("Include Ultra HDR photos", ConvertText.choiceText(choices.ultraHdr, ConvertText.ULTRA_HDR_WARNING), allow.ultraHdr, shape) { onAllow(allow.copy(ultraHdr = !allow.ultraHdr)) }
+                }
+                if (choices.extraImages > 0) custom { shape ->
+                    ToggleItem("Include photos with extra images inside", ConvertText.choiceText(choices.extraImages, ConvertText.EXTRA_IMAGES_WARNING), allow.extraImages, shape) { onAllow(allow.copy(extraImages = !allow.extraImages)) }
                 }
                 custom { shape -> ToggleItem("Only photos older than 7 days", "Leaves recent photos as they are", older, shape) { onOlder(!older) } }
                 custom { shape ->
@@ -421,15 +459,61 @@ private fun OptionsBody(
             }
         }
         item(key = "convert") {
-            Button(
-                onClick = onConvert,
-                enabled = estimate?.decision?.canRun == true && !s.estimating && !tooFull,
-                modifier = Modifier.fillMaxWidth().padding(top = Spacing.s),
-            ) { Text(dotCase("Convert ${CleanupFormat.count(eligible.items.size, "photo", "photos")}")) }
+            Column(Modifier.padding(top = Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                Button(onClick = onConvert, enabled = gate.canConvert, modifier = Modifier.fillMaxWidth()) {
+                    Text(dotCase("Convert ${CleanupFormat.count(eligible.items.size, "photo", "photos")}"))
+                }
+                Text(
+                    ConvertText.willConvert(eligible.items.size, eligible.stay),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = Spacing.xs),
+                )
+            }
         }
-        if (eligible.skipped.values.sum() > 0) {
+        if (eligible.stay > 0) {
             item(key = "kept") { GroupTitle("Staying as JPG") }
+            item(key = "kept-total") {
+                Text(
+                    ConvertText.staying(eligible.stay, eligible.skipped.values.sum()),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = Spacing.xs),
+                )
+            }
             reasons(eligible.skipped, onAllowLocation)
+        }
+    }
+}
+
+/** "Details", collapsed by default: the sample photos at every quality tried, so the numbers behind the line under the title can be read. */
+@Composable
+private fun DetailsGroup(decision: Decision, open: Boolean, onOpen: (Boolean) -> Unit) {
+    val rows = remember(decision) { ConvertText.details(decision) }
+    SegmentedList(Modifier.animateContentSize(LocalMotion.current.spatial())) {
+        custom { shape ->
+            RowSurface(
+                shape,
+                onClick = { onOpen(!open) },
+                role = Role.Button,
+                onClickLabel = if (open) "Hide details" else "Show details",
+                semantics = { stateDescription = if (open) "Expanded" else "Collapsed" },
+            ) {
+                RowContent("Details", "How the sample photos did", trailing = { Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null) })
+            }
+        }
+        if (open) for (row in rows) custom { shape -> DetailRowItem(row, shape) }
+    }
+}
+
+@Composable
+private fun DetailRowItem(row: DetailRow, shape: Shape) {
+    RowSurface(shape) {
+        Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            Text(row.headline, style = MaterialTheme.typography.bodyLarge)
+            for (line in row.lines) {
+                Text(line, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -460,7 +544,7 @@ private fun GroupTitle(text: String) {
 }
 
 @Composable
-private fun ConfirmDialog(count: Int, portraits: Boolean, replacesUndo: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+private fun ConfirmDialog(count: Int, caveats: List<String>, replacesUndo: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -468,11 +552,7 @@ private fun ConfirmDialog(count: Int, portraits: Boolean, replacesUndo: Boolean,
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 Text("Each photo is saved as a HEIC next to its JPG and checked. Only then does the JPG move to Trash, where it stays for 30 days. Nothing is deleted for good.")
-                val caveats = buildString {
-                    if (portraits) append("Portraits lose the data Samsung Gallery uses to change their blur. ")
-                    append("Some apps and websites can't open HEIC.")
-                }
-                Text(caveats)
+                Text(caveats.joinToString(" "))
                 if (MediaManage.isGranted(context)) {
                     Text("The JPGs move to Trash while this screen is open, without asking (media management is on).")
                 } else {

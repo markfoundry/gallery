@@ -66,7 +66,10 @@ object ConvertPlan {
     }
 
     /** How many of the checked photos each choice concerns, whether or not it is on (for the options' texts). */
-    data class ChoiceCounts(val portraits: Int, val ultraHdr: Int, val extraImages: Int, val oddSizes: Int)
+    data class ChoiceCounts(val portraits: Int, val ultraHdr: Int, val extraImages: Int, val oddSizes: Int) {
+        /** No photo needs any choice. */
+        val none: Boolean get() = portraits == 0 && ultraHdr == 0 && extraImages == 0 && oddSizes == 0
+    }
 
     fun choiceCounts(candidates: List<Candidate>) = ChoiceCounts(
         portraits = candidates.count { it.portrait },

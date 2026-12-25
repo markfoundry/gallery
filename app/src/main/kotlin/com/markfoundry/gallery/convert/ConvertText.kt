@@ -46,6 +46,23 @@ object ConvertText {
     fun eligible(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String =
         "${CleanupFormat.count(count, "JPG", "JPGs", locale)}, ${CleanupFormat.size(bytes, locale)}"
 
+    const val PORTRAITS_WARNING = "Their HEIC can't keep the data Samsung Gallery uses to change the background blur"
+    const val ODD_SIZE_NOTE = "Photos with an odd size lose one pixel row or column"
+    const val ULTRA_HDR_WARNING = "They look like normal photos; the extra highlight brightness on HDR screens is lost"
+    const val EXTRA_IMAGES_WARNING = "The extra picture (a depth map or a second shot) is dropped"
+
+    /** An option's helper line: how many photos it concerns, then what is lost. */
+    fun choiceText(count: Int, note: String, locale: Locale = Locale.getDefault()): String = "${CleanupFormat.count(count, "photo", "photos", locale)}. $note"
+
+    /** What the confirm dialog says is lost: only the choices that are on and have photos, then the one thing about HEIC itself. */
+    fun caveats(allow: Allow, counts: ConvertPlan.ChoiceCounts): List<String> = buildList {
+        if (allow.portraits && counts.portraits > 0) add("Portraits lose the data Samsung Gallery uses to change their blur.")
+        if (allow.ultraHdr && counts.ultraHdr > 0) add("Ultra HDR photos lose their extra highlight brightness on HDR screens.")
+        if (allow.extraImages && counts.extraImages > 0) add("Photos with extra images inside lose those pictures.")
+        if (allow.trimOdd && counts.oddSizes > 0) add("Photos with an odd size lose one pixel row or column.")
+        add("Some apps and websites can't open HEIC.")
+    }
+
     private fun photos(n: Int, locale: Locale) = CleanupFormat.count(n, "sample photo", "sample photos", locale)
 
     /**
@@ -80,11 +97,13 @@ object ConvertText {
     }
 
     /**
-     * The line under the title and whether Convert is on. Every way Convert can be off has its own words: still working
-     * it out, the gate said no, or the phone has too little room for the HEICs while the JPGs wait in Trash.
+     * The line under the title and whether Convert is on. Every way Convert can be off has its own words: nothing left
+     * under the choices made, still working it out, the gate said no, or the phone has too little room for the HEICs
+     * while the JPGs wait in Trash.
      * [freeBytes] below 0 is unknown and blocks nothing.
      */
-    fun gateLine(d: Decision?, estimating: Boolean, eligibleBytes: Long, freeBytes: Long, locale: Locale = Locale.getDefault()): GateLine = when {
+    fun gateLine(d: Decision?, estimating: Boolean, eligibleCount: Int, eligibleBytes: Long, freeBytes: Long, locale: Locale = Locale.getDefault()): GateLine = when {
+        eligibleCount == 0 -> GateLine("No photo can be converted with the choices below. Turn one on to include more.", false)
         estimating || d == null -> GateLine("Working out the saving on a few photos. Convert turns on when that is done.", false)
         !d.canRun -> GateLine(gate(d, eligibleBytes, locale), false)
         freeBytes in 0 until d.neededFor(eligibleBytes) -> GateLine(

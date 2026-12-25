@@ -64,25 +64,29 @@ class ConvertGateTextTest {
 
     @Test
     fun theLineUnderTheTitleAlwaysSaysWhyConvertIsOff() {
-        val ok = ConvertText.gateLine(fourOfSix, estimating = false, eligibleBytes = 6_600_000_000, freeBytes = 50_000_000_000, locale = en)
+        val ok = ConvertText.gateLine(fourOfSix, estimating = false, eligibleCount = 2683, eligibleBytes = 6_600_000_000, freeBytes = 50_000_000_000, locale = en)
         assertTrue(ok.canConvert)
         assertTrue(ok.line.startsWith("4 of 6 sample photos"))
 
-        val working = ConvertText.gateLine(null, estimating = true, eligibleBytes = 1, freeBytes = -1, locale = en)
+        val working = ConvertText.gateLine(null, estimating = true, eligibleCount = 5, eligibleBytes = 1, freeBytes = -1, locale = en)
         assertFalse(working.canConvert)
         assertEquals("Working out the saving on a few photos. Convert turns on when that is done.", working.line)
-        assertFalse(ConvertText.gateLine(fourOfSix, estimating = true, eligibleBytes = 1, freeBytes = -1, locale = en).canConvert)
+        assertFalse(ConvertText.gateLine(fourOfSix, estimating = true, eligibleCount = 5, eligibleBytes = 1, freeBytes = -1, locale = en).canConvert)
 
-        val blocked = ConvertText.gateLine(decision(results = Array(6) { r(0.985, ratio = 0.94) }), estimating = false, eligibleBytes = 1, freeBytes = -1, locale = en)
+        val blocked = ConvertText.gateLine(decision(results = Array(6) { r(0.985, ratio = 0.94) }), estimating = false, eligibleCount = 5, eligibleBytes = 1, freeBytes = -1, locale = en)
         assertFalse(blocked.canConvert)
         assertTrue(blocked.line.contains("94%"))
 
         // Good samples but not enough room for the HEICs while the JPGs wait in Trash: that is the reason.
-        val full = ConvertText.gateLine(fourOfSix, estimating = false, eligibleBytes = 6_600_000_000, freeBytes = 1_100_000_000, locale = en)
+        val full = ConvertText.gateLine(fourOfSix, estimating = false, eligibleCount = 2683, eligibleBytes = 6_600_000_000, freeBytes = 1_100_000_000, locale = en)
         assertFalse(full.canConvert)
         assertEquals("Not enough free space: a run needs about 2.7 GB free while the JPGs wait in Trash, and this phone has 1.1 GB.", full.line)
+        // Every photo staying under the choices made: that is the reason, not the encoder.
+        val none = ConvertText.gateLine(fourOfSix, estimating = false, eligibleCount = 0, eligibleBytes = 0, freeBytes = 50_000_000_000, locale = en)
+        assertFalse(none.canConvert)
+        assertEquals("No photo can be converted with the choices below. Turn one on to include more.", none.line)
         // Free space unknown (-1) does not block.
-        assertTrue(ConvertText.gateLine(fourOfSix, estimating = false, eligibleBytes = 6_600_000_000, freeBytes = -1, locale = en).canConvert)
+        assertTrue(ConvertText.gateLine(fourOfSix, estimating = false, eligibleCount = 2683, eligibleBytes = 6_600_000_000, freeBytes = -1, locale = en).canConvert)
     }
 
     @Test
@@ -138,5 +142,42 @@ class ConvertGateTextTest {
         assertEquals("Sample 3, 4 MB: stays JPG", rows[3].headline)
         assertEquals(listOf("q70: no HEIC", "q75: no HEIC"), rows[3].lines)
         assertNull(ConvertText.details(Decision.of(QualityPreset.HIGH, emptyList()), en).firstOrNull { it.headline.startsWith("Sample") })
+    }
+
+    @Test
+    fun eachChoiceSaysHowManyPhotosItConcernsAndWhatIsLost() {
+        assertEquals(
+            "1,657 photos. They look like normal photos; the extra highlight brightness on HDR screens is lost",
+            ConvertText.choiceText(1657, ConvertText.ULTRA_HDR_WARNING, en),
+        )
+        assertEquals("1 photo. Photos with an odd size lose one pixel row or column", ConvertText.choiceText(1, ConvertText.ODD_SIZE_NOTE, en))
+        assertEquals("608 photos. The extra picture (a depth map or a second shot) is dropped", ConvertText.choiceText(608, ConvertText.EXTRA_IMAGES_WARNING, en))
+    }
+
+    @Test
+    fun theConfirmDialogNamesOnlyWhatThisRunWouldLose() {
+        val counts = ConvertPlan.ChoiceCounts(portraits = 3, ultraHdr = 5, extraImages = 0, oddSizes = 9)
+        assertEquals(
+            listOf(
+                "Portraits lose the data Samsung Gallery uses to change their blur.",
+                "Photos with an odd size lose one pixel row or column.",
+                "Some apps and websites can't open HEIC.",
+            ),
+            ConvertText.caveats(Allow(), counts),
+        )
+        assertEquals(
+            listOf(
+                "Ultra HDR photos lose their extra highlight brightness on HDR screens.",
+                "Some apps and websites can't open HEIC.",
+            ),
+            ConvertText.caveats(Allow(portraits = false, ultraHdr = true, trimOdd = false), counts),
+        )
+        assertEquals(
+            listOf("Photos with extra images inside lose those pictures.", "Some apps and websites can't open HEIC."),
+            ConvertText.caveats(Allow(portraits = false, trimOdd = false, extraImages = true), ConvertPlan.ChoiceCounts(0, 0, 4, 0)),
+        )
+        assertEquals(listOf("Some apps and websites can't open HEIC."), ConvertText.caveats(Allow.ALL, ConvertPlan.ChoiceCounts(0, 0, 0, 0)))
+        assertTrue(ConvertPlan.ChoiceCounts(0, 0, 0, 0).none)
+        assertFalse(counts.none)
     }
 }
