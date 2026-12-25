@@ -288,6 +288,9 @@ class SearchIndex private constructor(
 
     internal fun stars(i: Int): Int = tagging?.stars?.get(i)?.toInt() ?: 0
 
+    /** Whether any photo has stars, so the filter sheet offers "Rated 4+" even when no photo has a tag. */
+    val anyRated: Boolean by lazy(LazyThreadSafetyMode.NONE) { tagging?.stars?.any { it > 0 } == true }
+
     /** Each item's tag ids (null for one with none), its stars, and the tag ids by lower-cased name. */
     internal class Tagging(val ids: Array<LongArray?>, val stars: ByteArray, val byName: Map<String, Long>)
 
@@ -425,7 +428,11 @@ object Search {
     private fun matches(index: SearchIndex, terms: List<Term>, nowMs: Long, zone: ZoneId, locale: Locale): List<Int>? {
         if (terms.isEmpty()) return null
         val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-        val words = terms.filterIsInstance<Term.Word>().map { it.text.lowercase(Locale.ROOT) }.distinct()
+        // A `#word` with no tag of that name is only text, as it was before tags: it looks in file and folder names for "#word".
+        val tagNames = terms.filterIsInstance<Term.Tag>().map { it.name }
+        val tagIds = tagNames.map { index.tagId(it) }
+        val words = (terms.filterIsInstance<Term.Word>().map { it.text } + tagNames.filterIndexed { i, _ -> tagIds[i] == null }.map { "#$it" })
+            .map { it.lowercase(Locale.ROOT) }.distinct()
         val kinds = terms.filterIsInstance<Term.Kind>().map { it.kind }.toSet()
         // Photos and videos together means both, not neither.
         val photo = MediaKind.PHOTO in kinds && MediaKind.VIDEO !in kinds
@@ -442,9 +449,9 @@ object Search {
         val folders = terms.filterIsInstance<Term.Folder>().map { it.key }.toSet()
         val anyAlbum = folders.any(VirtualAlbums::isKey)
         val needsDate = years.isNotEmpty() || months.isNotEmpty() || days.isNotEmpty()
-        // Tags: every named tag must exist (else nothing can match) and be on the item; ratings and "has a tag" narrow further.
-        val tagNames = terms.filterIsInstance<Term.Tag>().map { it.name }
-        val wantedTags = if (tagNames.isEmpty()) null else LongArray(tagNames.size) { index.tagId(tagNames[it]) ?: return emptyList() }
+        // Tags: every tag that exists must be on the item; ratings and "has a tag" narrow further.
+        val existing = tagIds.filterNotNull()
+        val wantedTags = if (existing.isEmpty()) null else existing.toLongArray()
         val minStars = terms.filterIsInstance<Term.MinRating>().maxOfOrNull { it.stars } ?: 0
         val anyTag = terms.any { it is Term.AnyTag }
 
@@ -548,8 +555,11 @@ object Suggestions {
         val q = text.trim().lowercase(Locale.ROOT)
         if (q.isEmpty()) return emptyList()
         val out = ArrayList<Suggestion>(MAX)
-        // A leading # asks for tags only.
-        if (q.startsWith("#")) return tagRows(q.drop(1), tags, MAX)
+        // A leading # asks for tags first; a file name that has the "#word" is still offered after them.
+        if (q.startsWith("#")) {
+            val names = index.countNamesContaining(q)
+            return (tagRows(q.drop(1), tags, MAX) + listOfNotNull(Suggestion.FileName(text.trim(), names).takeIf { names > 0 })).take(MAX)
+        }
         folders.asSequence()
             .filter { it.count > 0 && it.name.lowercase(Locale.ROOT).contains(q) }
             .sortedWith(compareByDescending<FolderRef> { it.name.lowercase(Locale.ROOT).startsWith(q) }.thenByDescending { it.count })

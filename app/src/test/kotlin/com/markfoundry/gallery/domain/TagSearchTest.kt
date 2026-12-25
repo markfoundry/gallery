@@ -186,6 +186,71 @@ class TagSearchTest {
         assertTrue(TagRefs.of(TagLibrary.EMPTY, items).isEmpty())
     }
 
+    // --- A hash term with no such tag is text, as on main ---
+
+    private val hashed = listOf(
+        item(11, ms(2026, 12, 24), name = "Pic#1.jpg", size = 111),
+        item(12, ms(2026, 12, 23), name = "plain.jpg", size = 112),
+        item(13, ms(2026, 12, 22), name = "other.jpg", size = 113),
+    )
+
+    private fun hashedIndex(lib: TagLibrary) = SearchIndex.build(hashed, zone, tags = lib)
+
+    @Test
+    fun aHashTermWithNoSuchTagStillSearchesFileNames() {
+        val none = hashedIndex(TagLibrary.EMPTY)
+        assertEquals(listOf(11L), Search.run(none, QueryParser.parse("#1", Locale.UK), SearchOrder.NEWEST, now, zone, Locale.UK).map { it.id })
+        // The same with tags in the library, as long as none of them is called "1".
+        var lib = TagLibrary.EMPTY
+        val t = lib.create("beach")!!.also { lib = it.library }
+        lib = lib.addTags(listOf(hashed[1]), listOf(t.tag!!.id)).library
+        val some = hashedIndex(lib)
+        assertEquals(listOf(11L), Search.run(some, QueryParser.parse("#1", Locale.UK), SearchOrder.NEWEST, now, zone, Locale.UK).map { it.id })
+        assertEquals(1, Search.count(some, QueryParser.parse("#1", Locale.UK), now, zone, Locale.UK))
+    }
+
+    @Test
+    fun aHashTermThatIsATagIsNeverAFileNameSearch() {
+        var lib = TagLibrary.EMPTY
+        val t = lib.create("1")!!.also { lib = it.library }
+        lib = lib.addTags(listOf(hashed[2]), listOf(t.tag!!.id)).library
+        val idx = hashedIndex(lib)
+        assertEquals(listOf(13L), Search.run(idx, QueryParser.parse("#1", Locale.UK), SearchOrder.NEWEST, now, zone, Locale.UK).map { it.id })
+    }
+
+    @Test
+    fun aMissingTagNextToARealOneNarrowsByBoth() {
+        var lib = TagLibrary.EMPTY
+        val t = lib.create("beach")!!.also { lib = it.library }
+        lib = lib.addTags(listOf(hashed[0], hashed[1]), listOf(t.tag!!.id)).library
+        val idx = hashedIndex(lib)
+        assertEquals(listOf(11L), Search.run(idx, QueryParser.parse("#beach #1", Locale.UK), SearchOrder.NEWEST, now, zone, Locale.UK).map { it.id })
+    }
+
+    @Test
+    fun typingAHashStillOffersTheFileNameRow() {
+        val idx = hashedIndex(TagLibrary.EMPTY)
+        val rows = Suggestions.build("#1", idx, emptyList(), now, zone, Locale.UK, tags = emptyList())
+        assertEquals(listOf<Suggestion>(Suggestion.FileName("#1", 1)), rows)
+        // Tag rows come first when a tag matches, the file name row after them.
+        val withTag = Suggestions.build("#1", idx, emptyList(), now, zone, Locale.UK, tags = listOf(TagRef("10 days", 2)))
+        assertEquals(listOf<Suggestion>(Suggestion.Tag("10 days", 2), Suggestion.FileName("#1", 1)), withTag)
+    }
+
+    // --- The Rating group of the filter sheet needs to know if any photo is rated ---
+
+    @Test
+    fun theIndexKnowsWhetherAnyPhotoIsRated() {
+        assertTrue(index.anyRated)
+        assertFalse(hashedIndex(TagLibrary.EMPTY).anyRated)
+        // Tags without a rating do not count.
+        var lib = TagLibrary.EMPTY
+        val t = lib.create("beach")!!.also { lib = it.library }
+        lib = lib.addTags(listOf(hashed[0]), listOf(t.tag!!.id)).library
+        assertFalse(hashedIndex(lib).anyRated)
+        assertTrue(hashedIndex(lib.setStars(listOf(hashed[0]), 2).library).anyRated)
+    }
+
     // --- Big libraries ---
 
     @Test
