@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CopyAll
 import androidx.compose.material.icons.outlined.Share
@@ -60,11 +61,16 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelRuntime
+import com.markfoundry.gallery.ml.ModelUi
 import com.markfoundry.gallery.ml.ocr.LiveTextRuntime
 import com.markfoundry.gallery.ml.ocr.OcrLine
 import com.markfoundry.gallery.ml.ocr.OcrResult
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.dot.SignalDot
+import com.markfoundry.gallery.ui.models.rememberModelDownloads
+import com.markfoundry.gallery.ui.settings.LiveTextText
 import com.markfoundry.gallery.ui.theme.DotPalette
 import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -90,6 +96,21 @@ internal class LiveTextState {
         private set
     var selected by mutableStateOf<Set<Int>>(emptySet())
         private set
+
+    /** Where the Live Text model files stand; null until the first answer. */
+    var modelUi by mutableStateOf<ModelUi?>(null)
+        internal set
+
+    /** The user tapped "Get Live Text" in this run. */
+    var asked by mutableStateOf(false)
+        internal set
+
+    /** Asks for the model files (the consent sheet, or the download at once when allowed). Set by [rememberLiveText]. */
+    var askModel: () -> Unit = {}
+        internal set
+
+    /** Whether "Get Live Text" is offered (the caller adds that the photo is one Live Text can read). */
+    val offering: Boolean get() = LiveTextOffer.shows(modelUi, asked)
 
     /** Whether the Text chip shows for photo [id]: it has lines, and they were read for this very photo. */
     fun found(id: Long): Boolean = shownId == id && lines.isNotEmpty()
@@ -125,16 +146,28 @@ internal class LiveTextState {
 /**
  * Reads [item] (the settled photo) for text once it has stayed put for [SETTLE_MS], off the main thread. A swipe changes
  * [item], which cancels the read between its steps (the engine checks). Only photos of the library are read ([LiveTextPick.readable]);
- * with Live Text off nothing runs.
+ * with Live Text off, or without its downloaded model files, nothing runs ([LiveTextState.offering] says whether to offer them).
  */
 @Composable
 internal fun rememberLiveText(item: MediaItem?, enabled: Boolean): LiveTextState {
     val context = LocalContext.current.applicationContext
     val state = remember { LiveTextState() }
+    val downloads = rememberModelDownloads()
     val target = item?.takeIf { enabled && LiveTextPick.readable(it) }
-    LaunchedEffect(target?.id, target?.modifiedSec) {
+    state.askModel = {
+        LiveTextRuntime.get(context).offerAsked = true
+        state.asked = true
+        downloads.request(ModelCatalog.OCR)
+    }
+    // The model files are downloaded on request: follow where they stand, so a finished download starts reading at once.
+    LaunchedEffect(Unit) {
+        state.asked = LiveTextRuntime.get(context).offerAsked
+        ModelRuntime.get(context).ui(ModelCatalog.OCR).collect { state.modelUi = it }
+    }
+    val ready = state.modelUi is ModelUi.Ready
+    LaunchedEffect(target?.id, target?.modifiedSec, ready) {
         state.clear()
-        if (target == null) return@LaunchedEffect
+        if (target == null || !ready) return@LaunchedEffect
         val runtime = LiveTextRuntime.get(context)
         val cached = runtime.cache.get(target.id, target.modifiedSec)
         if (cached == null) delay(SETTLE_MS)
@@ -170,6 +203,20 @@ internal fun LiveTextChip(open: Boolean, selectedCount: Int, onClick: () -> Unit
                 contentDescription = if (open) "Text in this photo, $label. Double tap to close." else "Text in this photo. Double tap to select it."
             },
         leading = if (open && dot) ({ SignalDot(color = Color(DotPalette.SIGNAL_DARK)) }) else null,
+    )
+}
+
+/** "Get Live Text": the chip a photo shows while the model files are not on the phone. Tapping it asks (the consent sheet comes first). */
+@Composable
+internal fun LiveTextOfferChip(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    OverlayChip(
+        text = LiveTextText.OFFER_CHIP,
+        icon = Icons.Outlined.CloudDownload,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = LiveTextText.OFFER_DESCRIPTION },
     )
 }
 

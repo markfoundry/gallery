@@ -687,6 +687,14 @@ private fun ViewerContent(
                         ) {
                             LiveTextChip(live.open, live.selected.size, onClick = { live.toggleOpen() })
                         }
+                        // No model files yet: offer them (a chip, never a sheet by itself).
+                        AnimatedVisibility(
+                            visible = settings.liveTextEnabled && live.offering && LiveTextPick.readable(current),
+                            enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = CHIP_POP_SCALE),
+                            exit = fadeOut(motion.effectsFast()),
+                        ) {
+                            LiveTextOfferChip(onClick = live.askModel)
+                        }
                         if (trashItem) DaysLeftPill(current.expiresSec)
                     }
                 }
