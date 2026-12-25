@@ -404,7 +404,9 @@ private fun Modifier.hiddenHeading(name: String) = semantics { heading(); conten
 
 @Composable
 private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (RowCard) -> Unit, onUnpin: (Album) -> Unit) {
-    val px = thumbPx(OrganizeSizes.collectionCard)
+    // The card grows with the text size, so "Memories" and "Screenshots" are not cut to "Memori..." at 1.3x or more.
+    val cardSize = OrganizeSizes.collectionCard * LocalDensity.current.fontScale.coerceIn(1f, 2f)
+    val px = thumbPx(cardSize)
     Column(Modifier.hiddenHeading("Collections")) {
         LazyRow(
             modifier = Modifier.bleedHorizontally(Spacing.screenMargin),
@@ -414,7 +416,7 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
             items(cards, key = { it.key }) { card ->
                 // Dot style: the caption sits under the square photo, so only the width is fixed.
                 val dot = LocalUiStyle.current.isDot
-                val size = itemMotion().then(if (dot) Modifier.width(OrganizeSizes.collectionCard) else Modifier.size(OrganizeSizes.collectionCard))
+                val size = itemMotion().then(if (dot) Modifier.width(cardSize) else Modifier.size(cardSize))
                 when (card) {
                     is RowCard.Memories -> CoverCard("Memories", MediaThumb.of(card.cover, px), onClick = { onOpen(card) }, modifier = size)
                     is RowCard.Collection -> {
