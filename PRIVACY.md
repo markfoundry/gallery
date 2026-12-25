@@ -82,7 +82,7 @@ While Smart search is off and was never set up, none of these files exist.
 
 | File | Folder | What it holds |
 |---|---|---|
-| `share` | cache | Copies made to share (a photo without its location, or a cut-out PNG); the next share removes any over a day old |
+| `share` | cache | Copies made to share without location, or a cut-out PNG; the next such share removes any over a day old |
 | `motion` | cache | Motion Photo clips while they play, only the latest few |
 | `edit-save-*` | cache | An edit while it is saved, as a copy or over the original |
 | `originals` | no_backup | Exact copies of originals you replaced, or wrote a date or location change into, so Undo can put them back. Each is deleted after an hour, at the next start, or once a date change has checked out |
