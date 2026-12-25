@@ -71,7 +71,9 @@ import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.settings.HeaderStyle
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.LocalWidthClass
+import com.markfoundry.gallery.ui.theme.isDot
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
@@ -206,7 +208,8 @@ fun MediaGrid(
     val headerReveal = rememberHeaderReveal() // Dot: headers ripple in once per grid, never while scrolling (7.D1)
     var topPx by remember { mutableIntStateOf(0) }
     val corner = rememberUpdatedState(tokens.tileCorner)
-    val selecting by remember(selection) { derivedStateOf { selection.active } }
+    val selectingState = remember(selection) { derivedStateOf { selection.active } }
+    val selecting by selectingState
     // Check rings fade in together when a selection starts; tiles read this only while drawing.
     val checks = animateFloatAsState(if (selecting) 1f else 0f, motion.effects(), label = "checks")
     val measurer = rememberTextMeasurer()
@@ -215,7 +218,15 @@ fun MediaGrid(
         typography.titleLarge.let { if (tokens.headerSerif) it.copy(fontFamily = FontFamily.Serif) else it }.copy(color = Color.White)
     }
     val labels = remember { ScrollLabels() }
-    val touch = remember(state, selection, zoom) { GridTouch(state, selection, zoom) }
+    val press = remember(scope) { PressFeedback(scope) }
+    val touch = remember(state, selection, zoom, press) { GridTouch(state, selection, zoom, press) }
+    // One of each per grid, shared by every tile (docs/PERFORMANCE.md, round 4).
+    val a11y = remember(selection, touch) { TileA11y(selection, selectingState, touch::onTap) }
+    val loads = remember(scope) { ThumbLoads(scope) }
+    val dot = LocalUiStyle.current.isDot
+    val tileShared = remember(corner, checks, press, a11y, loads, scope, tokens.tileFit, tileSource, dot, motion) {
+        TileShared(corner, checks, press, a11y, loads, scope, tokens.tileFit, tileSource, dot, motion)
+    }
     val target = LocalSharedMediaTarget.current
     // Set when a tile here opens the viewer; read once when the grid comes back, to bring the photo the viewer
     // ended on into view before the shared element flies back to it (design 7.1).
@@ -276,6 +287,10 @@ fun MediaGrid(
         }
 
         SideEffect {
+            press.spec = motion.spatialFast()
+            a11y.items = shown
+            a11y.actions = tileActions
+            a11y.source = tileSource
             touch.rows = rows
             touch.items = shown
             touch.geometry = geometry
@@ -482,10 +497,8 @@ fun MediaGrid(
                     )
                     is Row.Tile -> {
                         val item = row.item
-                        val itemIndex = geometry.itemIndex(index)
                         val id = item.id
                         val selected by remember(selection, id) { derivedStateOf { selection.contains(id) } }
-                        val pressed by remember(touch, id) { derivedStateOf { touch.pressedKey == id } }
                         val isLead = geometry.isLead(index)
                         val tilePx = geometry.height(index)
                         val thumbPx = GridMath.thumbBucket(max(if (isLead) innerPx else cellPx, tilePx))
@@ -505,29 +518,16 @@ fun MediaGrid(
                         }
                         MediaTile(
                             item = item,
+                            row = index,
+                            itemIndex = geometry.itemIndex(index),
                             height = with(density) { tilePx.toDp() },
                             thumbPx = thumbPx,
-                            corner = corner,
-                            fit = tokens.tileFit,
                             selected = selected,
-                            checks = checks,
-                            pressed = pressed,
                             badges = badges,
                             duration = duration,
                             lead = leadText,
-                            semantics = TileSemantics(
-                                description = { tileSource?.describe?.invoke(item) ?: tileDescription(item) },
-                                clickLabel = when {
-                                    !selecting -> "Open"
-                                    selected -> "Deselect"
-                                    else -> "Select"
-                                },
-                                onClick = { touch.onTap(index) },
-                                onLongClick = { selection.toggle(id) },
-                                actions = { tileAccessibilityActions(item, itemIndex, shown, selection, tileActions) },
-                            ),
+                            shared = tileShared,
                             modifier = animated,
-                            source = tileSource,
                         )
                     }
                 }
@@ -579,6 +579,7 @@ fun MediaGrid(
                     val starts by lazy { labels.monthStarts(shown, sortKey) }
                     ScrollerMonths(starts = { starts }, spoken = { i -> shown.getOrNull(i)?.let { labels.spokenMonth(it, sortKey) } })
                 },
+                loads = loads,
             )
         }
     }
@@ -607,7 +608,7 @@ private fun countVideos(items: List<MediaItem>, range: IntRange): Int {
 }
 
 /** The custom actions TalkBack lists on a tile (design 5.6 and 8). */
-private fun tileAccessibilityActions(
+internal fun tileAccessibilityActions(
     item: MediaItem,
     index: Int,
     items: List<MediaItem>,
@@ -701,6 +702,7 @@ private class GridTouch(
     private val state: LazyGridState,
     private val selection: SelectionState,
     private val zoom: GridZoom,
+    private val press: PressFeedback,
 ) : GridTouchTarget, PinchTarget {
     var rows: List<Row> = emptyList()
     var items: List<MediaItem> = emptyList()
@@ -717,9 +719,6 @@ private class GridTouch(
     var settle: (Float) -> Job? = { null }
     override var topEdge = 0f
     override var bottomEdge = 0f
-
-    var pressedKey by mutableStateOf<Any?>(null)
-        private set
 
     private var settling: Job? = null
     private var hitPinned = false
@@ -753,7 +752,7 @@ private class GridTouch(
     }
 
     override fun onPress(row: Int) {
-        pressedKey = (rows.getOrNull(row) as? Row.Tile)?.key
+        press.press((rows.getOrNull(row) as? Row.Tile)?.item?.id)
     }
 
     override fun onTap(row: Int) {

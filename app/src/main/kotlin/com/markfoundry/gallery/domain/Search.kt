@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.Month
 import java.time.ZoneId
 import java.time.format.TextStyle
+import java.lang.ref.SoftReference
 import java.util.Locale
 
 /** One understood piece of a search. Every term must match (AND); dates of the same kind are alternatives. */
@@ -190,19 +191,20 @@ object QueryParser {
  * The library prepared for fast search: lower-cased names and folders and the local date of every item,
  * computed once per library change (off the main thread). Items are kept newest first. Albums the user made
  * ([build]'s `albums`) add their key and name to each of their photos, so the folder filter and typed words find them.
+ *
+ * Built in two parts (docs/PERFORMANCE.md, round 4): the library part (the sort and every item's text and day) is kept
+ * for the last library list and zone, by identity, so an album edit or coming back to Search only lays the albums'
+ * names over it.
  */
 class SearchIndex private constructor(
-    val items: List<MediaItem>,
-    private val names: Array<String>,
+    private val base: Base,
     private val folders: Array<String>,
-    private val keys: Array<String>,
-    /** year * 10000 + month * 100 + day in the index's zone, or 0 when the date is unknown. */
-    private val ymd: IntArray,
-    private val screenshot: BooleanArray,
     /** Index position to the keys of the user's albums the item is in (only items in one). */
-    private val albumKeys: Map<Int, List<String>> = emptyMap(),
+    private val albumKeys: Map<Int, List<String>>,
 ) {
-    val size: Int get() = items.size
+    val items: List<MediaItem> get() = base.sorted
+    val size: Int get() = base.sorted.size
+    private val ymd: IntArray get() = base.ymd
 
     /** Years that have photos, newest first, with how many. */
     fun years(): List<Pair<Int, Int>> {
@@ -228,43 +230,35 @@ class SearchIndex private constructor(
     /** Items whose lower-cased file name contains [q] (already lower-cased). */
     fun countNamesContaining(q: String): Int {
         var n = 0
-        for (name in names) if (name.contains(q)) n++
+        for (name in base.names) if (name.contains(q)) n++
         return n
     }
 
-    internal fun name(i: Int) = names[i]
+    internal fun name(i: Int) = base.names[i]
     internal fun folder(i: Int) = folders[i]
-    internal fun key(i: Int) = keys[i]
+    internal fun key(i: Int) = base.keys[i]
     internal fun inAlbum(i: Int, wanted: Set<String>): Boolean = albumKeys[i]?.any { it in wanted } == true
     internal fun ymd(i: Int) = ymd[i]
-    internal fun isScreenshot(i: Int) = screenshot[i]
+    internal fun isScreenshot(i: Int) = base.screenshot[i]
 
-    companion object {
-        /** [albums]: the user's own albums to search too (virtual ones; folders are found by each item's own path). */
-        fun build(items: List<MediaItem>, zone: ZoneId = ZoneId.systemDefault(), albums: List<Album> = emptyList()): SearchIndex {
-            val sorted = items.sortedWith(compareByDescending<MediaItem> { it.takenMs }.thenByDescending { it.id })
+    /** The library part: everything that depends only on the items and the zone. */
+    private class Base(val source: List<MediaItem>, val zone: ZoneId) {
+        val sorted: List<MediaItem> = source.sortedWith(compareByDescending<MediaItem> { it.takenMs }.thenByDescending { it.id })
+        val names: Array<String>
+        /** Folder name and path, behind a separator no one types, so a word cannot match across the two. */
+        val folders: Array<String>
+        val keys: Array<String>
+        /** year * 10000 + month * 100 + day in [zone], or 0 when the date is unknown. */
+        val ymd: IntArray
+        val screenshot: BooleanArray
+        val position: Map<Long, Int> by lazy { HashMap<Long, Int>(sorted.size * 2).also { m -> sorted.forEachIndexed { i, item -> m[item.id] = i } } }
+
+        init {
             val n = sorted.size
-            val names = Array(n) { sorted[it].name.lowercase(Locale.ROOT) }
-            // Each album's key and its lower-cased name behind the separator, worked out once.
-            val memberOf = HashMap<Long, MutableList<Pair<String, String>>>()
-            for (a in albums) {
-                val own = a.key to "\u0000" + a.name.lowercase(Locale.ROOT)
-                for (item in a.items) memberOf.getOrPut(item.id) { ArrayList(1) } += own
-            }
-            val albumKeys = HashMap<Int, List<String>>()
-            // A separator no one types, so a word cannot match across the folder name and the path (or an album's name).
-            val folders = Array(n) { i ->
-                val base = "${sorted[i].bucket.lowercase(Locale.ROOT)}\u0000${sorted[i].relativePath.lowercase(Locale.ROOT)}"
-                val own = if (memberOf.isEmpty()) null else memberOf[sorted[i].id]
-                if (own == null) {
-                    base
-                } else {
-                    albumKeys[i] = own.map { it.first }
-                    base + own.joinToString("") { it.second }
-                }
-            }
-            val keys = Array(n) { Albums.keyOf(sorted[it]) }
-            val ymd = IntArray(n)
+            names = Array(n) { sorted[it].name.lowercase(Locale.ROOT) }
+            folders = Array(n) { "${sorted[it].bucket.lowercase(Locale.ROOT)}\u0000${sorted[it].relativePath.lowercase(Locale.ROOT)}" }
+            keys = Array(n) { Albums.keyOf(sorted[it]) }
+            ymd = IntArray(n)
             // Neighbours usually share a day: reuse the last conversion while the item stays inside it.
             var dayStart = Long.MAX_VALUE
             var dayEnd = Long.MIN_VALUE
@@ -281,8 +275,32 @@ class SearchIndex private constructor(
                 }
                 ymd[i] = dayValue
             }
-            val screenshot = BooleanArray(n) { Albums.isScreenshot(sorted[it]) }
-            return SearchIndex(sorted, names, folders, keys, ymd, screenshot, albumKeys)
+            screenshot = BooleanArray(n) { Albums.isScreenshot(sorted[it]) }
+        }
+    }
+
+    companion object {
+        /** The last library part built, kept softly (a few MB for a large library) so memory pressure can drop it. */
+        @Volatile private var last: SoftReference<Base>? = null
+
+        /** [albums]: the user's own albums to search too (virtual ones; folders are found by each item's own path). */
+        fun build(items: List<MediaItem>, zone: ZoneId = ZoneId.systemDefault(), albums: List<Album> = emptyList()): SearchIndex {
+            val base = last?.get()?.takeIf { it.source === items && it.zone == zone } ?: Base(items, zone).also { last = SoftReference(it) }
+            if (albums.isEmpty()) return SearchIndex(base, base.folders, emptyMap())
+            // Each album's key and its lower-cased name behind the separator, worked out once, in album order.
+            val memberOf = LinkedHashMap<Long, MutableList<Pair<String, String>>>()
+            for (a in albums) {
+                val own = a.key to "\u0000" + a.name.lowercase(Locale.ROOT)
+                for (item in a.items) memberOf.getOrPut(item.id) { ArrayList(1) } += own
+            }
+            val folders = base.folders.copyOf()
+            val albumKeys = HashMap<Int, List<String>>(memberOf.size * 2)
+            for ((id, own) in memberOf) {
+                val i = base.position[id] ?: continue
+                albumKeys[i] = own.map { it.first }
+                folders[i] = base.folders[i] + own.joinToString("") { it.second }
+            }
+            return SearchIndex(base, folders, albumKeys)
         }
     }
 }

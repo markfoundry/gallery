@@ -137,6 +137,12 @@ data class AlbumPrefs(
             } catch (_: Exception) {
                 return AlbumPrefs()
             }
+            return fromJsonObject(o)
+        }
+
+        /** [fromJson] of an object already parsed (the store parses its file once). Never throws. */
+        fun fromJsonObject(o: JSONObject?): AlbumPrefs {
+            if (o == null) return AlbumPrefs()
             val hidden = strings(o.optJSONArray("hidden")).toSet()
             return AlbumPrefs(
                 pinned = strings(o.optJSONArray("pinned")).distinct().filterNot(hidden::contains),

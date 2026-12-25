@@ -153,9 +153,32 @@ object Albums {
         )
     }
 
-    /** The library without the items of hidden albums (design 5.18: hidden albums leave the timeline and search). */
+    /**
+     * The library without the items of hidden albums (design 5.18: hidden albums leave the timeline and search). The
+     * same list and hidden set give the same list back (by identity), so what is kept by list, like the search
+     * index's library part, survives a recomposition.
+     */
     fun visibleItems(items: List<MediaItem>, hidden: Set<String>): List<MediaItem> =
-        if (hidden.isEmpty()) items else items.filter { keyOf(it) !in hidden }
+        if (hidden.isEmpty()) items else visible(items, hidden)
+
+    private val visible = LastVisible()
+
+    /** The last [visibleItems] result, for the very same list and an equal hidden set. */
+    private class LastVisible {
+        private var items: List<MediaItem>? = null
+        private var hidden: Set<String> = emptySet()
+        private var result: List<MediaItem> = emptyList()
+
+        @Synchronized
+        operator fun invoke(items: List<MediaItem>, hidden: Set<String>): List<MediaItem> {
+            if (items === this.items && hidden == this.hidden) return result
+            val r = items.filter { keyOf(it) !in hidden }
+            this.items = items
+            this.hidden = hidden
+            result = r
+            return r
+        }
+    }
 
     /**
      * The Collections row: Memories (when there is a photo to show), Favorites (always, even empty), then Videos,

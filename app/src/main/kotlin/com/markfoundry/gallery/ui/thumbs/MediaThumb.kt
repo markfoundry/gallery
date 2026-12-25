@@ -15,15 +15,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** A request for the system thumbnail of one photo or video, [sizePx] on each side. */
-data class MediaThumb(val uri: Uri, val sizePx: Int)
+data class MediaThumb(val uri: Uri, val sizePx: Int) {
+    /** Its memory cache key: the grid looks thumbnails up by it while loads are paused. */
+    val cacheKey: String get() = "$uri@$sizePx"
+}
 
 class MediaThumbKeyer : Keyer<MediaThumb> {
-    override fun key(data: MediaThumb, options: Options): String = "${data.uri}@${data.sizePx}"
+    override fun key(data: MediaThumb, options: Options): String = data.cacheKey
 }
 
 /**
- * Uses ContentResolver.loadThumbnail, which the system caches. Failures (a file deleted while
- * scrolling, a corrupt image) give no image instead of a crash.
+ * Uses ContentResolver.loadThumbnail, which the system caches. Failures (a file deleted while scrolling, a corrupt
+ * image) give no image instead of a crash.
+ *
+ * The result says it is not sampled: its memory cache key already holds the size bucket, so a cached thumbnail suits
+ * every request with that key. Coil would otherwise drop a 400 x 300 thumbnail asked for at 320 and load it again.
  */
 class MediaThumbFetcher(private val data: MediaThumb, private val options: Options) : Fetcher {
     override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
@@ -34,7 +40,7 @@ class MediaThumbFetcher(private val data: MediaThumb, private val options: Optio
         } catch (_: Exception) {
             return@withContext null
         }
-        ImageFetchResult(image = bitmap.asImage(), isSampled = true, dataSource = DataSource.DISK)
+        ImageFetchResult(image = bitmap.asImage(), isSampled = false, dataSource = DataSource.DISK)
     }
 
     class Factory : Fetcher.Factory<MediaThumb> {

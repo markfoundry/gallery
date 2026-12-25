@@ -12,6 +12,7 @@ import java.util.concurrent.Executors
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 
 /**
  * A small value kept in one JSON file in app-private storage. Read once, then updated in memory at once and written
@@ -19,21 +20,31 @@ import kotlinx.coroutines.flow.asStateFlow
  * file [isValid] rejects is kept as `<name>.bak` instead of being replaced; a file [isNewer] says a newer version of
  * the app wrote is read but never written over.
  */
-class JsonFileState<T>(
+class JsonFileState<T> private constructor(
     private val file: File,
-    decode: (String?) -> T,
     private val encode: (T) -> String,
-    isValid: (String) -> Boolean = DurableJson::isJson,
-    isNewer: (String) -> Boolean = { false },
-    private val writer: Executor = SHARED_WRITER,
+    private val writer: Executor,
+    private val readOnly: Boolean,
+    initial: T,
 ) {
-    private val loaded = DurableJson.load(file, isValid, isNewer)
-    private val state = MutableStateFlow(decode(loaded.text))
+    constructor(
+        file: File,
+        decode: (String?) -> T,
+        encode: (T) -> String,
+        isValid: (String) -> Boolean = DurableJson::isJson,
+        isNewer: (String) -> Boolean = { false },
+        writer: Executor = SHARED_WRITER,
+    ) : this(file, encode, writer, DurableJson.load(file, isValid, isNewer), decode)
+
+    private constructor(file: File, encode: (T) -> String, writer: Executor, loaded: DurableJson.Loaded, decode: (String?) -> T) :
+        this(file, encode, writer, loaded.readOnly, decode(loaded.text))
+
+    private val state = MutableStateFlow(initial)
     val flow: StateFlow<T> = state.asStateFlow()
 
     fun update(change: (T) -> T) {
         synchronized(this) { state.value = change(state.value) }
-        if (loaded.readOnly) return
+        if (readOnly) return
         // Each write saves the value as it is when the write runs, not when it was queued: two threads updating at
         // once may queue their writes in the other order, and the file must still end with the last value (review
         // 1225b, P2 3). Full or read-only storage: the in-memory value stays; the next change tries again.
@@ -43,6 +54,22 @@ class JsonFileState<T>(
     internal companion object {
         /** One writer for these files, so writes land in order. */
         val SHARED_WRITER: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "organize-store").apply { isDaemon = true } }
+
+        /**
+         * A store of one JSON object with an integer [versionKey], parsed once at start ([DurableJson.loadObject]): a
+         * file of a [version] above this app's is read but never written over, a damaged one is kept as `.bak`.
+         */
+        fun <T> ofObject(
+            file: File,
+            decode: (JSONObject?) -> T,
+            encode: (T) -> String,
+            versionKey: String,
+            version: Int,
+            writer: Executor = SHARED_WRITER,
+        ): JsonFileState<T> {
+            val loaded = DurableJson.loadObject(file, versionKey, version)
+            return JsonFileState(file, encode, writer, loaded.readOnly, decode(loaded.obj))
+        }
     }
 }
 
@@ -62,12 +89,7 @@ object OrganizeStores {
 
     /** A file from a newer version (a higher "version") is read but never written over; a damaged one is kept as .bak. */
     internal fun virtualAlbumsAt(file: File, writer: Executor = JsonFileState.SHARED_WRITER): JsonFileState<VirtualAlbums> =
-        JsonFileState(
-            file, VirtualAlbums::fromJson, VirtualAlbums::toJson,
-            isValid = DurableJson::isObject,
-            isNewer = { DurableJson.newerThan(it, "version", VirtualAlbums.VERSION) },
-            writer = writer,
-        )
+        JsonFileState.ofObject(file, VirtualAlbums::fromJsonObject, VirtualAlbums::toJson, "version", VirtualAlbums.VERSION, writer)
 
     fun albumPrefs(context: Context): JsonFileState<AlbumPrefs> = albums ?: synchronized(this) {
         albums ?: albumPrefsAt(File(context.applicationContext.filesDir, "album_prefs.json")).also { albums = it }
@@ -82,9 +104,5 @@ object OrganizeStores {
 
     /** Hidden and pinned folders: a file from a newer version (a higher "version") is never written over. */
     internal fun albumPrefsAt(file: File, writer: Executor = JsonFileState.SHARED_WRITER): JsonFileState<AlbumPrefs> =
-        JsonFileState(
-            file, AlbumPrefs::fromJson, AlbumPrefs::toJson,
-            isNewer = { DurableJson.newerThan(it, "version", AlbumPrefs.VERSION) },
-            writer = writer,
-        )
+        JsonFileState.ofObject(file, AlbumPrefs::fromJsonObject, AlbumPrefs::toJson, "version", AlbumPrefs.VERSION, writer)
 }

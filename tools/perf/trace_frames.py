@@ -145,6 +145,19 @@ def main():
         print(f"  {t:8.1f}  {name[:110]}")
     if THREAD_CPU:
         print("\napp threads on CPU over the whole trace (ms):", ", ".join(f"{n} {t:.0f}" for n, t in THREAD_CPU.most_common(8)))
+    # Garbage collection: how many collections ran, and how long the main thread waited for one inside frames
+    # (a suspend check or the thread list lock while a collector pauses threads).
+    t0 = min(f[3] for f in frames)
+    gcs = collections.Counter(s[2] for s in slices if s[3] >= t0 and s[2].endswith(" GC") and s[5] == 0)
+    spans = sorted((s[3], s[3] + s[4]) for s in by_main if s[3] >= t0 and (
+        s[2] == "FullSuspendCheck" or s[2].startswith("Lock contention on thread list lock") or s[2].startswith("WaitForGcToComplete")))
+    waits_gc, end = 0.0, float("-inf")
+    for b, e in spans:  # nested waits count once
+        if e > end:
+            waits_gc += e - max(b, end)
+            end = e
+    print(f"\ngc: {sum(gcs.values())} collections ({', '.join(f'{n} {c}' for n, c in gcs.most_common(4))}); "
+          f"main thread waited {waits_gc:.0f} ms on GC suspends")
     # Thumbnail landing: the last touch, then how long until the last thumbnail load after it ended.
     inputs = [s for s in slices if s[0] == main_tid and s[2].startswith("deliverInputEvent")]
     loads = [s for s in slices if s[2] == "MediaThumb.load"]
