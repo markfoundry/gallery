@@ -138,6 +138,13 @@ object PrivacyReport {
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "location-*", "A photo while its location is removed and checked"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "copy-*", "A photo or clip while it is copied into a folder"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "rotate-*", "A photo while its rotation is checked"),
+        // heicconv: Cleanup "Save space: JPG to HEIC".
+        Stored(
+            StoreGroup.TEMPORARY, Folder.NO_BACKUP, "heic-convert",
+            "The last JPG to HEIC run (which photos, and how far each got) so Undo all and a restart after a crash work, " +
+                "and whether this phone can make HEIC",
+        ),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "heic-convert", "A photo while its HEIC is made and checked, deleted once it is in your library"),
     )
 
     /**
