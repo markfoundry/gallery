@@ -80,15 +80,22 @@ import androidx.compose.ui.text.withStyle
 import com.markfoundry.gallery.edit.EditOp
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerTone
+import com.markfoundry.gallery.ui.components.dot.DotCounter
+import com.markfoundry.gallery.ui.components.dot.DotType
 import com.markfoundry.gallery.ui.components.dot.Slider
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 /**
  * A chip for the editor's rows (6.4): 32 dp high (28 compact) with 16 dp corners, 48 dp to touch. Selected is
  * `secondaryContainer`; [dot] adds the 6 dp `primary` mark of a changed control (5.13); [onLongClick] resets it.
+ * Dot (DESIGN-DOT 5, editor): a capsule with a 1 dp `outline` border, selected inverted, the changed mark signal red.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -105,9 +112,11 @@ internal fun EditorChip(
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = LocalMotion.current
+    val dotStyle = LocalUiStyle.current.isDot
+    val chipShape = if (dotStyle) CircleShape else GalleryShape.m
     val container by animateColorAsState(if (selected) scheme.secondaryContainer else Color.Transparent, motion.effects(), label = "chipBg")
     val content by animateColorAsState(if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant, motion.effects(), label = "chipFg")
-    val border by animateColorAsState(if (selected) Color.Transparent else scheme.outlineVariant, motion.effects(), label = "chipLine")
+    val border by animateColorAsState(if (selected) Color.Transparent else if (dotStyle) scheme.outline else scheme.outlineVariant, motion.effects(), label = "chipLine")
     val interaction = remember { MutableInteractionSource() }
     val on = selected
     Box(
@@ -119,9 +128,9 @@ internal fun EditorChip(
         Row(
             Modifier
                 .height(LocalLookTokens.current.chipHeight)
-                .clip(GalleryShape.m)
+                .clip(chipShape)
                 .background(container)
-                .border(EditorMetrics.colourRing / 2, border, GalleryShape.m)
+                .border(EditorMetrics.colourRing / 2, border, chipShape)
                 .combinedClickable(
                     interactionSource = interaction,
                     enabled = enabled,
@@ -136,9 +145,9 @@ internal fun EditorChip(
             horizontalArrangement = Arrangement.spacedBy(Spacing.s),
         ) {
             if (leadingIcon != null) Icon(leadingIcon, contentDescription = null, tint = content, modifier = Modifier.size(Spacing.m + Spacing.xs / 2))
-            Text(label, style = MaterialTheme.typography.labelLarge, color = content, maxLines = 1)
+            Text(dotCase(label), style = MaterialTheme.typography.labelLarge, color = content, maxLines = 1)
             AnimatedVisibility(dot, enter = scaleIn(motion.spatialFast()) + fadeIn(motion.effects()), exit = scaleOut(motion.spatialFast()) + fadeOut(motion.effects())) {
-                Box(Modifier.size(EditorMetrics.changedDot).background(scheme.primary, CircleShape))
+                Box(Modifier.size(EditorMetrics.changedDot).background(if (dotStyle) scheme.error else scheme.primary, CircleShape))
             }
         }
     }
@@ -154,6 +163,7 @@ private val toolIcons = mapOf(
 /**
  * The four tool tabs (5.11): an icon in a 64 x 36 pill (selected `secondaryContainer`, filled icon) over a labelMedium
  * label. A tab row for TalkBack ("Adjust, tab, 2 of 4, selected"). [vertical] stacks them for the side layout (4.5).
+ * Dot (DESIGN-DOT 5): an outlined circle around the icon, the inverted capsule when chosen, Outlined icons only.
  */
 @Composable
 internal fun ToolTabs(selected: EditorTool, onSelect: (EditorTool) -> Unit, enabled: Boolean, vertical: Boolean, modifier: Modifier = Modifier) {
@@ -186,7 +196,10 @@ private fun ToolTab(tool: EditorTool, selected: Boolean, enabled: Boolean, verti
     val labelInk by animateColorAsState(if (selected) scheme.onSurface else scheme.onSurfaceVariant, motion.effects(), label = "tabLabel")
     // The pill grows out from the icon when its tab is chosen.
     val width by animateDpAsState(if (selected) EditorMetrics.toolPillWidth else EditorMetrics.toolPillHeight, motion.spatialFast(), label = "tabWidth")
-    val (outlined, filled) = toolIcons.getValue(tool)
+    val dot = LocalUiStyle.current.isDot
+    val (outlined, filledIcon) = toolIcons.getValue(tool)
+    val filled = if (dot) outlined else filledIcon
+    val ring by animateColorAsState(if (dot && !selected) scheme.outline else Color.Transparent, motion.effects(), label = "tabRing")
     Column(
         modifier
             .alpha(if (enabled) 1f else DISABLED)
@@ -201,21 +214,37 @@ private fun ToolTab(tool: EditorTool, selected: Boolean, enabled: Boolean, verti
             Modifier.size(EditorMetrics.toolPillWidth, EditorMetrics.toolPillHeight),
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.size(width, EditorMetrics.toolPillHeight).background(pill, CircleShape))
+            Box(Modifier.size(width, EditorMetrics.toolPillHeight).background(pill, CircleShape).border(DotSizes.outline, ring, CircleShape))
             Crossfade(selected, animationSpec = motion.effectsFast(), label = "tabIcon") { on ->
                 Icon(if (on) filled else outlined, contentDescription = null, tint = ink)
             }
         }
         Spacer(Modifier.height(Spacing.xs))
-        Text(tool.label, style = MaterialTheme.typography.labelMedium, color = labelInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(dotCase(tool.label), style = MaterialTheme.typography.labelMedium, color = labelInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** "Brightness +24": the name, then the value in `primary` (onSurfaceVariant at 0), tabular figures (2.4). */
+/**
+ * "Brightness +24": the name, then the value in `primary` (onSurfaceVariant at 0), tabular figures (2.4). Dot
+ * (DESIGN-DOT 5, D11): the name in mono capitals and the value in dot type at dot.header, changing through D2.
+ */
 @Composable
 internal fun ValueLabel(name: String?, value: String, active: Boolean, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val motion = LocalMotion.current
+    if (LocalUiStyle.current.isDot) {
+        Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Spacing.s, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+            if (name != null) Text(name.uppercase(), style = MaterialTheme.typography.labelLarge, color = scheme.onSurface, maxLines = 1)
+            DotCounter(
+                value,
+                DotType.header,
+                color = if (active) scheme.onSurface else scheme.onSurfaceVariant,
+                spoken = listOfNotNull(name, value).joinToString(" "),
+                fallback = MaterialTheme.typography.labelLarge,
+            )
+        }
+        return
+    }
     val number by animateColorAsState(if (active) scheme.primary else scheme.onSurfaceVariant, motion.effects(), label = "valueInk")
     Text(
         buildAnnotatedString {
