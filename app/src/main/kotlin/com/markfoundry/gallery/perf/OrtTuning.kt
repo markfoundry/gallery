@@ -8,16 +8,18 @@ import java.nio.FloatBuffer
 
 /**
  * How every ONNX session in the app is set up so a scan stays a good citizen (docs/EFFICIENCY.md). None of this changes
- * what a model computes: the graph optimisation level stays `ALL_OPT`, and the kernels split work across rows and
- * channels, never inside a reduction (checked: a pass with 2 threads and one with 4 write identical vectors).
+ * what a model computes: the graph optimisation level stays `ALL_OPT`. Checked on the emulator: 336 vectors made by the
+ * old setup (4 threads, arena and memory pattern on, spinning) and the same photos made by this one are byte for byte
+ * identical in the index (a quantised int8 model, so the sums are exact; a float model has not been compared).
  *
  * - **Threads.** Background work (a scan nobody waits for) runs 2 intra-op threads and 1 inter-op thread in sequential
  *   mode; a search typed by the user may use [FOREGROUND_THREADS].
  * - **No spinning.** ONNX Runtime's pool threads busy-wait for the next run by default, burning a core between photos
  *   and fighting the duty cycle; they block instead.
  * - **No memory pattern, no arena.** The memory-pattern planner and the CPU arena keep every temporary of the biggest run
- *   alive for the life of the session (about 100 MB for CLIP's image model); without them the temporaries go back to the
- *   allocator after each run.
+ *   alive for the life of the session; without them the temporaries go back to the allocator after each run. With the
+ *   buffer reuse, Smart search's native heap went from 208 to 127 MB on the emulator (the share of each change was not
+ *   measured one by one).
  */
 object OrtTuning {
     const val BACKGROUND_THREADS = 2

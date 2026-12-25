@@ -102,7 +102,8 @@ Type "bike", "juice" or "christmas tree" in Search and find photos that look lik
 - **Off by default.** Turn it on in Settings > Smart search.
 - **You add the model files yourself.** They are not inside the app. Smart search uses OpenAI's CLIP ViT-B/32 model, in the int8 ONNX export by Xenova on Hugging Face. That is five files, about 150 MB. Pick them with Choose folder or Choose files. Photos checks each file's size and fingerprint and refuses any other file. No new permission is needed.
 - **Nothing leaves the phone.** The index it builds lives in the app's own storage, about 0.6 MB per 1,000 photos.
-- **The first scan takes a while.** It looks at every photo once. For a very large library (60,000 photos) the app estimates about 25 minutes to 2 hours. By default it waits until the phone is charging. After that it keeps up with new photos on its own.
+- **The first scan takes a while.** It looks at every photo once. For a very large library (60,000 photos) the app estimates about 50 minutes to 6 hours: a scan keeps to a small share of the processor so the phone stays cool, and Scan now is faster. By default it waits until the phone is charging. After that it keeps up with new photos on its own.
+- **It stays out of the way.** One scan runs at a time. A scan slows down while you use the app, and pauses when the phone is warm, the battery is low or the phone is short of memory; Settings says why in one line.
 - **English only.** It finds objects, scenes and colours. It is weak at counting and small details, and it does not read text in photos or know people, places or artworks by name.
 
 ### People

@@ -59,12 +59,14 @@ object SmartTuning {
     const val RETRY_UNREADABLE_MS = 30L * 24 * 60 * 60 * 1000
 
     /**
-     * The first-scan estimate on the Smart search page, in photos a second. [SCAN_RATE_FAST] is the emulator's measured
-     * speed (docs/SMART-SEARCH.md, "Speed"); [SCAN_RATE_SLOW] allows for a phone that has to make most thumbnails first,
-     * a guess only a real phone can confirm.
+     * The first-scan estimate on the Smart search page, in photos a second. Passes are paced (perf/ScanBudget: 0.4 core
+     * for an automatic pass, 0.8 for "Scan now"), so the unthrottled 40 photos a second of docs/SMART-SEARCH.md no longer
+     * applies. [SCAN_RATE_FAST] is "Scan now" on the emulator (10.9 a second measured at 0.4 core, doubled for 0.8:
+     * UNVERIFIED); [SCAN_RATE_SLOW] allows for a phone that has to make most thumbnails first, a guess only a real phone
+     * can confirm (docs/EFFICIENCY.md).
      */
-    const val SCAN_RATE_SLOW = 10f
-    const val SCAN_RATE_FAST = 40f
+    const val SCAN_RATE_SLOW = 3f
+    const val SCAN_RATE_FAST = 20f
 
     /** Typed text shorter than this is never sent to the model. */
     const val MIN_QUERY_CHARS = 2
