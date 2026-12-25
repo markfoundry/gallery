@@ -527,6 +527,49 @@ UI dumps only: every tile still carries its "Photo, <date>" description); the Do
 scroller (all drags are injected). The shared-element flight was checked by eye on a screen recording (tile to viewer
 and back, Classic and Dot), not measured.
 
+## Formats: the library query (formats, 25 Dec 2026)
+
+`feat/formats` lists untyped photos and videos too (docs/FORMATS.md), so every library read (the index's id pass,
+fetch and first build, the Trash, plain reads, the Cleanup scanner) asks for more than `media_type IN (1, 3)`. Library:
+15,000 photos and 1,800 videos (`make_library.py`) plus 3,000 non-media files in `Download` (1,500 untyped `.bin`,
+1,500 `.txt` documents) for the untyped half to look past. Before = main `a15acaa` (`.ibase`), after = `feat/formats`
+(`.ifix`), release builds side by side, speed-compiled. Reloads: the app open on the grid while a `DCIM/Perf` photo
+is favourited and unfavourited 6 times, 2.5 s apart, traced (`atrace -a`), 3 interleaved rounds, so 18 reloads per
+build (`tmp/perf/reloads.py`, a local script, not kept).
+
+What was tried, in order (medians of the 18 reloads unless marked):
+
+| Read | Index.ids.query | Index.fetch.query | Index.sync |
+|---|---|---|---|
+| main: `media_type IN (1, 3)` | 26.4 to 26.6 ms | 3.3 to 3.9 ms | 48.9 to 49.8 ms |
+| One selection, `IN (1, 3) OR (media_type = 0 AND ...)` (traced starts only) | 258 and 74 ms (main 33 and 11) | | |
+| One selection, `IN (0, 1, 3) AND (media_type != 0 OR ...)` (traced starts only) | 50 and 507 ms (main 15 and 13) | | |
+| Two queries, one after the other | 35.6 ms | 4.9 ms | 65.4 ms |
+| Two queries side by side | 28.8 ms | 5.1 ms | 57.7 ms |
+| Side by side, untyped half skipped for a minute after a read found none (kept) | 27.0 ms (main 27.0 in the same rounds) | 4.1 ms (main 4.3) | 55.2 ms (main 54.9) |
+
+A single selection that holds both halves changes MediaStore's plan for the whole query (its own visibility filter is
+ANDed on top); traced cold starts were too noisy for a median (main itself ranged from 7 to 465 ms while the emulator
+swapped), but every one was several times main's. The kept read runs main's query unchanged and the untyped one on a
+helper thread, and skips the untyped one for 60 s after a whole read found no untyped row (`UntypedGate`): stock
+Android shows an app no untyped rows but its own, so on most phones the untyped query only runs about once a minute.
+
+Cold starts with the kept read (`index_runs.py`, 5 interleaved rounds; "no saved index" = `pm clear` first; the
+first build of the schema-2 index happened in a warm-up start):
+
+| Metric | main | feat/formats, saved index | feat/formats, no saved index |
+|---|---|---|---|
+| Fully drawn, median (range) | 282 ms (239 to 888) | 282 ms (250 to 324) | 255 ms (213 to 298) |
+| Displayed (am start -W), median (range) | 201 ms (174 to 542) | 229 ms (189 to 235) | 188 ms (170 to 233) |
+| Total PSS 8 s after start, median | 100 MB | 87 MB | 130 MB |
+
+An earlier run of 5 rounds (with the first, slower single-query read) gave fully drawn 372 / 281 / 245 ms and
+displayed 198 / 224 / 187 ms. Fully drawn (the grid on screen) did not move. Displayed with a saved index is about
+25 ms later in both runs, within main's own spread; a likely reason, not checked: the first frame composes the whole
+grid when the saved index is already loaded, and shows the light loading view when it is not, so a faster index load
+can move work into that first frame. Not measured: the phone itself, and a library that really has untyped rows (the
+emulator's MediaStore shows the app none).
+
 ## Remaining suspects
 
 1. **Fast-scroller drag.** Round 4 pauses thumbnail loads during the drag and ramps them in when the thumb rests:
