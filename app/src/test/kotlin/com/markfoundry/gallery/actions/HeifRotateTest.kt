@@ -109,16 +109,46 @@ class HeifRotateTest {
     }
 
     @Test
-    fun aFileWithAThumbnailNeedsAnExifOrientationToSetBecauseTheSystemThumbnailFollowsIt() {
-        // No Exif item at all, and an Exif item without an Orientation tag: the grid thumbnail would not turn.
-        assertTrue(refusal(HeifBuilder.phone(angle = 3, exifOrientation = null).build().bytes).contains("thumbnail"))
+    fun aFileWithAThumbnailAndNoExifOrientationIsTurnedByIrotAlone() {
+        // Measured on the emulator (docs/ROTATE.md): with no Exif item, or an Exif item without an Orientation tag, the system
+        // thumbnail follows irot, so the irot patch is the whole turn.
+        val none = HeifBuilder.phone(angle = 3, exifOrientation = null).build().bytes
         val noTag = HeifBuilder.phone(angle = 3, exifOrientation = null).apply { exifItem(3, null) }.build().bytes
-        assertTrue(refusal(noTag).contains("thumbnail"))
-        // Without a thumbnail the system follows irot: nothing is needed.
-        val none = HeifBuilder.phone(angle = 3, exifOrientation = null, thumbnail = false).build().bytes
-        val p = ok(none, 90) as HeifRotate.Plan.InPlace
-        assertEquals(1, p.patches.size)
-        assertEquals(2, angle(rotated(none, 90), 1))
+        for (bytes in listOf(none, noTag)) {
+            val p = ok(bytes, 90) as HeifRotate.Plan.InPlace
+            assertEquals(1, p.patches.size)
+            val out = rotated(bytes, 90)
+            assertEquals(2, angle(out, 1))
+            assertEquals(2, angle(out, 2))
+            assertEquals(null, p.expect.exifOrientation)
+        }
+    }
+
+    @Test
+    fun aThumbnailWithoutAnExifOrientationAlsoTurnsInACopyWithoutAnIrotYet() {
+        val b = HeifBuilder().apply {
+            val hvc = hvcC()
+            val ispe = ispe(60, 40)
+            item(1, "hvc1", ByteArray(500) { (it * 7).toByte() }, listOf(hvc, ispe))
+            item(2, "hvc1", ByteArray(120) { (it * 3).toByte() }, listOf(hvc, ispe(15, 10)))
+            ref("thmb", 2, 1)
+        }.build().bytes
+        assertTrue(ok(b, 90) is HeifRotate.Plan.Copy)
+        val out = rotated(b, 90)
+        assertEquals(3, angle(out, 1))
+        assertEquals(3, angle(out, 2))
+    }
+
+    @Test
+    fun aThumbnailWithAnOrientationValueOutsideOneToEightIsNotKnownAndIsRefused() {
+        // Only "no tag" was measured. A tag that holds 0 or 9 is not a value the thumbnail is known to treat as "absent".
+        for (odd in intArrayOf(0, 9)) {
+            val b = HeifBuilder.phone(angle = 3, exifOrientation = odd).build().bytes
+            assertTrue("value $odd", refusal(b).contains("Orientation"))
+        }
+        // Without a thumbnail the thumbnail question does not arise: irot alone turns it.
+        val noThumb = HeifBuilder.phone(angle = 3, exifOrientation = 9, thumbnail = false).build().bytes
+        assertTrue(ok(noThumb, 90) is HeifRotate.Plan.InPlace)
     }
 
     @Test

@@ -382,7 +382,7 @@ class RotateEngineHeifTest {
     }
 
     @Test
-    fun aHeicWithAThumbnailAndNoExifOrientationIsReencodedBecauseItsGridThumbnailWouldNotTurn() {
+    fun aHeicWithAThumbnailAndNoExifOrientationIsTurnedLosslesslyBecauseItsGridThumbnailFollowsIrot() {
         // A thumbnail, no irot yet and no Exif item; 60 x 40 so the fake decoder's probe is the fake encoder's own.
         val b = HeifBuilder().apply {
             val hvc = hvcC()
@@ -393,13 +393,27 @@ class RotateEngineHeifTest {
             ref("thmb", 2, 1)
         }
         val (p, original) = fresh(b)
-        p.encoderSize = nearSource(p)
         val out = run(p)
         assertEquals(out.message, WriteResult.COPIED, out.result)
         assertEquals("Saved a rotated copy as HEIC", out.message)
         assertTrue("the original is not touched", p.original.readBytes().contentEquals(original))
-        assertEquals(0, p.writes.size)
-        assertEquals(0, p.reencodedJpeg)
+        assertEquals("no re-encode ran", 0, p.encoderCalls.size)
+        val copy = p.savedFiles.single()
+        assertTrue(copy.size in original.size + 1..original.size + 64)
+        assertEquals(3, angle(copy, 1))
+        assertEquals(3, angle(copy, 2))
+    }
+
+    @Test
+    fun aHeicWithAThumbnailAndItsOwnIrotButNoExifItemIsTurnedInPlace() {
+        val (p, before) = fresh(HeifBuilder.phone(angle = 3, exifOrientation = null))
+        val out = run(p)
+        assertEquals(out.message, WriteResult.DONE, out.result)
+        val after = p.original.readBytes()
+        assertEquals(before.size, after.size)
+        assertEquals(2, angle(after, 1))
+        assertEquals(2, angle(after, 2))
+        assertEquals(0, p.encoderCalls.size)
     }
 
     @Test

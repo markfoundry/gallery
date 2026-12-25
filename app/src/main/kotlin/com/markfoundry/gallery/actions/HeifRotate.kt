@@ -18,8 +18,9 @@ import java.io.OutputStream
  * If the file has an Exif item with an Orientation (1, 3, 6 or 8), the value is set to match the new rotation (the way
  * phones write them), so a reader that looks only at Exif and one that looks only at `irot` agree. This matters: Android's
  * full-size decoder follows `irot` and ignores the Exif value, but the system thumbnail of a file that carries an embedded
- * thumbnail (`thmb`) follows the Exif value and ignores `irot` (both measured on the emulator, docs/ROTATE.md). So a file
- * with a thumbnail and no Exif Orientation to set is refused: its grid thumbnail would not turn.
+ * thumbnail (`thmb`) follows the Exif value and ignores `irot` (both measured on the emulator, docs/ROTATE.md), but only
+ * when the Exif item has an Orientation tag: with no tag (or no Exif item) the thumbnail follows `irot`, so there is
+ * nothing to set and the `irot` change alone turns it.
  */
 object HeifRotate {
     /** [bytes] written over [old] at [offset] of the original file. */
@@ -181,24 +182,27 @@ object HeifRotate {
 
     /**
      * The Exif Orientation change (patch, new value, item) for a primary that ends up turned [primaryAngle], or null when
-     * there is nothing to change. With a [thumbnail] the system's thumbnail follows the Exif value alone, so a missing
-     * Orientation (no Exif item, or none the reader can set) refuses the file.
+     * there is nothing to change. With no Orientation tag (no Exif item, or one without the tag) there is nothing to set:
+     * the system thumbnail then follows `irot` (measured, docs/ROTATE.md). A tag that holds a value outside 1..8 is a case
+     * nobody measured, so with a [thumbnail] it refuses the file.
      */
     private fun exifPatch(h: HeifLayout, src: ByteSource, primaryAngle: Int, thumbnail: Boolean): Triple<Patch, Int, Long>? {
         val exifItems = h.items.values.filter { it.type == "Exif" }
         if (exifItems.size > 1) unsupported("${exifItems.size} Exif items")
-        val noOrientation = "it has a thumbnail and no Exif Orientation to set, so its thumbnail would not turn"
-        val item = exifItems.firstOrNull() ?: return if (thumbnail) unsupported(noOrientation) else null
-        val ranges = h.dataRanges(item.id) ?: return if (thumbnail) unsupported(noOrientation) else null
+        val item = exifItems.firstOrNull() ?: return null
+        val ranges = h.dataRanges(item.id) ?: return null
         if (ranges.size != 1) unsupported("Exif item in ${ranges.size} pieces")
         val r = ranges[0]
         val head = src.read(r.start, 4)
-        if (head.size < 4) return if (thumbnail) unsupported(noOrientation) else null
+        if (head.size < 4) return null
         val tiff = r.start + 4 + Isobmff.u32(head, 0)
-        if (tiff + 8 > r.end) return if (thumbnail) unsupported(noOrientation) else null
-        val found = JpegOrientation.inTiff(src, tiff, r.end)
-        val value = found?.value
-        if (found == null || value == null || value !in 1..8) return if (thumbnail) unsupported(noOrientation) else null
+        if (tiff + 8 > r.end) return null
+        val found = JpegOrientation.inTiff(src, tiff, r.end) ?: return null
+        val value = found.value
+        if (value !in 1..8) {
+            if (thumbnail) unsupported("Exif Orientation $value is not one the system thumbnail is known to follow")
+            return null
+        }
         if (value !in intArrayOf(1, 3, 6, 8)) unsupported("Exif Orientation $value is a mirror")
         val to = EXIF_FOR_ANGLE[primaryAngle]
         if (to == value) return null
