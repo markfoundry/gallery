@@ -5,7 +5,6 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
@@ -116,13 +115,15 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
      */
     fun convert(id: Long, jpgBytes: Long, preset: QualityPreset, accepted: Set<SkipReason>, requireVividAccepted: Boolean, out: File): Result {
         val src = runCatching { app.contentResolver.openFileDescriptor(readUri(id), "r")?.let(::PfdSource) }.getOrNull() ?: return Result.Stays(SkipReason.UNREADABLE)
+        // The choices of the bulk tool, as the owner made them for this photo (an estimate takes the gain map as ticked and reports it).
+        val allow = Allow(portraits = true, ultraHdr = SkipReason.ULTRA_HDR in accepted || !requireVividAccepted, extraImages = SkipReason.EXTRA_IMAGES in accepted, trimOdd = SkipReason.ODD_SIZE in accepted)
         val exif: ByteArray?
         src.use {
             val info = JpegStructure.read(it) ?: return Result.Stays(SkipReason.UNREADABLE)
             if (!SingleRules.explainsTrailingData(accepted)) {
-                // The pictures of the multi-picture index the owner accepted to drop (the gain map, extra images) explain their bytes.
-                val explained = SkipRules.mpfBytes(info, includeExtra = SkipReason.ULTRA_HDR in accepted || SkipReason.EXTRA_IMAGES in accepted)
-                SkipRules.trailing(it.size, JpegStructure.imageEnd(it, info), SamsungTrailer.read(it), explained)?.let { r -> return Result.Stays(r) }
+                // The pictures the multi-picture index lists and the owner accepted to drop (MpfImages) explain their bytes.
+                val features = FeatureDetector.detect(it.read(0, FeatureDetector.HEAD_BYTES), it.read((it.size - FeatureDetector.TAIL_BYTES).coerceAtLeast(0), FeatureDetector.TAIL_BYTES))
+                PreparePlan.afterFile(it.size, JpegStructure.imageEnd(it, info), SamsungTrailer.read(it), info, features.ultraHdr, allow)?.let { r -> return Result.Stays(r) }
             }
             exif = ExifBlock.extract(it, info)
         }
@@ -131,7 +132,7 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
         if (vivid && requireVividAccepted && SkipReason.VIVID_COLOURS !in accepted) return Result.Stays(SkipReason.VIVID_COLOURS)
         var gainmap = false
         val frame = try {
-            val prep = prepared(id, exif, trimOdd = SkipReason.ODD_SIZE in accepted)
+            val prep = prepared(id, exif, allow)
             gainmap = prep.gainmap
             when (val p = prep.outcome) {
                 is PhotoConverter.Prepared.Kept -> return Result.Stays(p.reason)
@@ -143,13 +144,12 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
             Log.w(TAG, "convert: $id could not be decoded", e)
             return Result.Stays(SkipReason.UNREADABLE)
         }
-        SingleRules.gainMapVerdict(gainmap, requireVividAccepted, accepted)?.let { return Result.Stays(it) }
         var q = preset.start
         var tries = 0
         while (true) {
             tries++
             val ssim = try {
-                converter.encodeChecked(frame, q, out)
+                converter.encodeChecked(frame, q, out, preset)
             } catch (e: OutOfMemoryError) {
                 out.delete()
                 return Result.Stays(SkipReason.TOO_LARGE)
@@ -187,31 +187,26 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
      */
     private class Prep(val outcome: PhotoConverter.Prepared, val gainmap: Boolean)
 
-    private fun prepared(id: Long, exif: ByteArray?, trimOdd: Boolean): Prep {
-        val decoded = SingleDecode.srgb(ImageDecoder.createSource(app.contentResolver, readUri(id)))
-        val bitmap = decoded.bitmap
+    /**
+     * The upright sRGB frame of the JPG as the bulk tool makes it ([PreparePlan.frame]): the decoder says whether a gain map is
+     * attached (the HEIC keeps the base picture only), an odd side is trimmed by one pixel row or column when [allow] says so, and the
+     * EXIF is patched for the result; or why the JPG stays.
+     */
+    private fun prepared(id: Long, exif: ByteArray?, allow: Allow): Prep {
+        val bitmap = HeicDecode.srgb(ImageDecoder.createSource(app.contentResolver, readUri(id)))
         try {
-            val odd = OddSize.isOdd(bitmap.width, bitmap.height)
-            if (odd && !trimOdd) return Prep(PhotoConverter.Prepared.Kept(SkipReason.ODD_SIZE), decoded.gainmap)
-            val (w, h) = OddSize.frame(bitmap.width, bitmap.height) ?: return Prep(PhotoConverter.Prepared.Kept(SkipReason.ODD_SIZE), decoded.gainmap)
-            val pixels = i420(bitmap, w, h)
-            val upright = exif?.let { ExifBlock.forUpright(it, w, h, resized = odd) ?: return Prep(PhotoConverter.Prepared.Kept(SkipReason.DAMAGED_DETAILS), decoded.gainmap) }
-            return Prep(PhotoConverter.Prepared.Ready(PhotoConverter.Frame(pixels, w, h, upright, portrait = false)), decoded.gainmap)
+            val gain = HeicDecode.hasGainmap(bitmap)
+            return when (val plan = PreparePlan.frame(bitmap.width, bitmap.height, gain, allow, exif)) {
+                is PreparePlan.Frame.Kept -> Prep(PhotoConverter.Prepared.Kept(plan.reason), gain)
+                is PreparePlan.Frame.Go -> {
+                    if (plan.dropGainmap) HeicDecode.dropGainmap(bitmap)
+                    val pixels = HeicDecode.i420(bitmap, plan.width, plan.height)
+                    Prep(PhotoConverter.Prepared.Ready(PhotoConverter.Frame(pixels, plan.width, plan.height, plan.exif, portrait = false)), gain)
+                }
+            }
         } finally {
             bitmap.recycle()
         }
-    }
-
-    private fun i420(bitmap: Bitmap, w: Int, h: Int): ByteArray {
-        val out = I420.allocate(w, h)
-        val r0 = IntArray(w)
-        val r1 = IntArray(w)
-        for (y in 0 until h step 2) {
-            bitmap.getPixels(r0, 0, w, 0, y, w, 1)
-            bitmap.getPixels(r1, 0, w, 0, y + 1, w, 1)
-            I420.putRows(out, w, h, y, r0, r1)
-        }
-        return out
     }
 
     private companion object {

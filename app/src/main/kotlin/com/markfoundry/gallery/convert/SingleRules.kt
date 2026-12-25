@@ -133,8 +133,8 @@ object SingleRules {
         val samsung = file.trailer?.let(SamsungTrailer::kindOf)
         if (file.features.motionPhoto || samsung == SamsungTrailer.Kind.MOTION) out += SkipReason.MOTION_PHOTO
         if (file.features.ultraHdr) out += SkipReason.ULTRA_HDR
-        // As the bulk tool reads it: an Ultra HDR file's one big picture is its gain map, not an extra image.
-        if (info.mpfSecondarySizes.any { it > SkipRules.MPF_EXTRA_LIMIT } && (!file.features.ultraHdr || info.mpfSecondarySizes.size > 1)) out += SkipReason.EXTRA_IMAGES
+        // The bulk tool's own rule (MpfImages): the gain map and large thumbnails are not "extra images inside"; any other picture is.
+        if (MpfImages.hasExtraImages(info, file.features.ultraHdr)) out += SkipReason.EXTRA_IMAGES
         if (!info.trusted) out += SkipReason.UNUSUAL_JPEG
         when (samsung) {
             SamsungTrailer.Kind.EDIT_HISTORY -> out += SkipReason.SAMSUNG_EDITS
@@ -152,7 +152,7 @@ object SingleRules {
     /**
      * The moving part of a Motion Photo is what the owner already accepted to lose: the check that every trailing byte is
      * explained ([SkipRules.trailing]) then must not block it. A gain map and extra images are explained by the
-     * multi-picture index instead ([SkipRules.mpfBytes]), so a file with more bytes than that still stays.
+     * multi-picture index instead ([MpfImages], [PreparePlan.afterFile]), so a file with more bytes than that still stays.
      */
     fun explainsTrailingData(accepted: Set<SkipReason>): Boolean = SkipReason.MOTION_PHOTO in accepted
 }

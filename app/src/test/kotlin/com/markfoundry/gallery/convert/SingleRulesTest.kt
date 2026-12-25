@@ -178,7 +178,7 @@ class SingleRulesTest {
         assertFalse(SingleRules.explainsTrailingData(emptySet()))
         assertFalse(SingleRules.explainsTrailingData(setOf(SkipReason.PORTRAIT, SkipReason.VIVID_COLOURS)))
         assertTrue(SingleRules.explainsTrailingData(setOf(SkipReason.MOTION_PHOTO)))
-        // A gain map and extra images are explained by the multi-picture index (SkipRules.mpfBytes), not by the tick alone.
+        // A gain map and extra images are explained by the multi-picture index (MpfImages), not by the tick alone.
         assertFalse(SingleRules.explainsTrailingData(setOf(SkipReason.ULTRA_HDR, SkipReason.EXTRA_IMAGES)))
     }
 
