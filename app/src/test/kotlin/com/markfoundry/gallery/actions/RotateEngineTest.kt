@@ -5,7 +5,13 @@ import com.markfoundry.gallery.testItem
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -43,56 +49,56 @@ class RotateEngineTest {
         var noEncoder = false
         val probes = HashMap<String, DecodeProbe>()
 
-        override fun open(item: MediaItem): OpenSource = FileSource(original)
+        /** The next [open] runs out of memory (once). */
+        var oomOnNextOpen = false
+
+        override fun open(item: MediaItem): OpenSource {
+            if (oomOnNextOpen) {
+                oomOnNextOpen = false
+                throw OutOfMemoryError("test")
+            }
+            return FileSource(original)
+        }
 
         override fun copyToTemp(item: MediaItem): File = File(dir, "temp-${System.nanoTime()}.${original.extension}").also { original.copyTo(it) }
 
         override fun platformOrientation(file: File): Int? = added[file.path] ?: FileSource(file).use { JpegOrientation.find(it)?.value }
 
-        override suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult {
-            if (answer != WriteResult.DONE) return answer
-            if (changeBeforeWrite) RandomAccessFile(original, "rw").use { it.seek(offset); it.write(byteArrayOf(9, 9)) }
-            RandomAccessFile(original, "rw").use { raf ->
-                val now = ByteArray(expected.size)
-                raf.seek(offset)
-                raf.readFully(now)
-                if (!now.contentEquals(expected)) return WriteResult.FAILED
-                raf.seek(offset)
-                raf.write(bytes)
-                if (damageOnWrite && writes.isEmpty()) {
-                    raf.seek(raf.length() - 10)
-                    raf.write(0x42)
-                }
-            }
-            writes += offset to bytes
-            return WriteResult.DONE
-        }
+        /** Called once the first write has landed, before the engine looks at the file (a test cancels or breaks things here). */
+        var onLanded: (() -> Unit)? = null
 
-        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult {
-            if (answer != WriteResult.DONE) return answer
-            if (changeBeforeWrite) RandomAccessFile(original, "rw").use { it.seek(patches.first().offset); it.write(byteArrayOf(9)) }
-            RandomAccessFile(original, "rw").use { raf ->
-                for (p in patches) {
-                    val now = ByteArray(p.old.size)
-                    raf.seek(p.offset)
-                    raf.readFully(now)
-                    if (!now.contentEquals(p.old)) return WriteResult.FAILED
-                }
-                for (p in patches) {
-                    raf.seek(p.offset)
-                    raf.write(p.bytes)
-                    writes += p.offset to p.bytes
-                }
-                if (damageOnWrite && !damaged) {
-                    damaged = true
-                    raf.seek(raf.length() - 10)
-                    raf.write(0x42)
-                }
-            }
-            return WriteResult.DONE
-        }
-
+        /** Every [writePatches] after the first fails at once (the engine's own put-back cannot write either). */
+        var failPutBack = false
+        var patchCalls = 0
         private var damaged = false
+
+        /** The write of the phone: the same strict [PatchWrite] over a plain file. */
+        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult {
+            patchCalls++
+            if (answer != WriteResult.DONE) return answer
+            if (failPutBack && patchCalls > 1) return WriteResult.FAILED
+            if (changeBeforeWrite) RandomAccessFile(original, "rw").use { it.seek(patches.first().offset); it.write(byteArrayOf(9, 9)) }
+            val result = RandomAccessFile(original, "rw").use { raf ->
+                val inner = ChannelIo(raf.channel, raf.channel)
+                val io = object : PatchIo by inner {
+                    override fun write(offset: Long, bytes: ByteArray): Int {
+                        val n = inner.write(offset, bytes)
+                        writes += offset to bytes
+                        return n
+                    }
+                }
+                PatchWrite.apply(io, patches, snapshotSize)
+            }
+            if (result == WriteResult.DONE && !damaged) {
+                if (damageOnWrite) {
+                    damaged = true
+                    RandomAccessFile(original, "rw").use { raf -> raf.seek(raf.length() - 10); raf.write(0x42) }
+                }
+                onLanded?.let { hook -> onLanded = null; hook() }
+                currentCoroutineContext().ensureActive()
+            }
+            return result
+        }
 
         override fun addOrientation(file: File, orientation: Int): Boolean {
             added[file.path] = orientation
@@ -191,6 +197,61 @@ class RotateEngineTest {
         // The orientation is put back; only the simulated damage (outside the 2 bytes) remains.
         assertEquals(1, JpegOrientation.find(ArraySource(phone.original.readBytes()))?.value)
         assertEquals(2, phone.writes.size)
+    }
+
+    @Test
+    fun aPutBackThatCannotBeDoneIsSaidAndTheScreenIsToldToReload() {
+        val before = MetadataFixtures.jpeg(exif = MetadataFixtures.tiff(little = true, orientation = 1))
+        val phone = FakePhone(before).apply { damageOnWrite = true; failPutBack = true }
+        val out = runBlocking { RotateEngine(phone).rotateOutcome(jpeg, 90) }
+        assertEquals(WriteResult.FAILED, out.result)
+        assertEquals(RotateText.notRestored(), out.message)
+        assertTrue(out.fileMayHaveChanged)
+        // A plain failure that was put back says the old line and needs no reload.
+        val clean = runBlocking { RotateEngine(FakePhone(before).apply { damageOnWrite = true }).rotateOutcome(jpeg, 90) }
+        assertEquals(RotateText.failed(), clean.message)
+        assertTrue(!clean.fileMayHaveChanged)
+    }
+
+    @Test
+    fun aCallerThatGoesAwayAfterTheBytesLandedFindsThemPutBack() {
+        val before = MetadataFixtures.jpeg(exif = MetadataFixtures.tiff(little = false, orientation = 1))
+        val phone = FakePhone(before)
+        var outcome: RotateOutcome? = null
+        runBlocking {
+            val job = launch { outcome = RotateEngine(phone).rotateOutcome(jpeg, 90) }
+            phone.onLanded = { job.cancel() }
+            job.join()
+            assertTrue(job.isCancelled)
+        }
+        assertEquals("the caller never saw an outcome", null, outcome)
+        assertTrue("the original is as it was", phone.original.readBytes().contentEquals(before))
+    }
+
+    @Test
+    fun aCallerCancelledWhileTheWriteWaitsForTheUserChangesNothing() {
+        val before = MetadataFixtures.jpeg(exif = MetadataFixtures.tiff(little = false, orientation = 1))
+        val phone = object : RotatePort by FakePhone(before) {
+            override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult = awaitCancellation()
+        }
+        runBlocking {
+            val job = launch { RotateEngine(phone).rotateOutcome(jpeg, 90) }
+            yield()
+            job.cancelAndJoin()
+            assertTrue(job.isCancelled)
+        }
+        assertTrue(File(dir, "original.jpg").readBytes().contentEquals(before))
+        assertTrue(dir.listFiles()!!.none { it.name.startsWith("temp-") })
+    }
+
+    @Test
+    fun anOutOfMemoryWhileReadingBackIsPutBackAndSaidAsAFailureNotAsUnchanged() {
+        val before = MetadataFixtures.jpeg(exif = MetadataFixtures.tiff(little = false, orientation = 1))
+        val phone = FakePhone(before).apply { onLanded = { oomOnNextOpen = true } }
+        val out = runBlocking { RotateEngine(phone).rotateOutcome(jpeg, 90) }
+        assertEquals(WriteResult.FAILED, out.result)
+        assertEquals(RotateText.failed(), out.message)
+        assertTrue(phone.original.readBytes().contentEquals(before))
     }
 
     @Test

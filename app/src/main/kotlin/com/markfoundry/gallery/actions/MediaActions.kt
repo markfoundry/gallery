@@ -405,14 +405,8 @@ class MediaActions internal constructor(
         override fun platformOrientation(file: File): Int? =
             runCatching { ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }.getOrNull()
 
-        override suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult =
-            writeStrictly(item, listOf(HeifRotate.Patch(offset, expected, bytes)), null)
-
-        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult =
-            writeStrictly(item, patches, snapshotSize)
-
         /** [PatchWrite] on the original: it checks what it reads whole before writing, and puts back what it wrote if a write fails. */
-        private suspend fun writeStrictly(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long?): WriteResult = withWriteAccess(item) {
+        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult = withWriteAccess(item) {
             resolver.openFileDescriptor(item.uri, "rw")?.use { pfd ->
                 val input = FileInputStream(pfd.fileDescriptor).channel
                 val output = FileOutputStream(pfd.fileDescriptor).channel

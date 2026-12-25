@@ -5,6 +5,9 @@ import com.markfoundry.gallery.testItem
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -48,6 +51,10 @@ class RotateEngineHeifTest {
         /** Every [writePatches] after the first one fails at once (the engine's own restore cannot write either). */
         var failRestoreCalls = false
         var throwInWritePatches = false
+
+        /** Called once, after the first write has landed (a test cancels the caller or runs the phone out of memory here). */
+        var onLanded: (() -> Unit)? = null
+        var oomOnNextOpen = false
         var throwIn: String? = null
 
         /** The decoder shows [KnownPixels] turned by the raw irot byte of the primary, per the standard's words, not per HeifRotate. */
@@ -62,6 +69,10 @@ class RotateEngineHeifTest {
 
         override fun open(item: MediaItem): OpenSource {
             if (throwIn == "open") throw java.io.IOException("open failed")
+            if (oomOnNextOpen) {
+                oomOnNextOpen = false
+                throw OutOfMemoryError("test")
+            }
             return FileSource(original)
         }
 
@@ -89,8 +100,6 @@ class RotateEngineHeifTest {
             return (JpegOrientation.readTiff(src, tiff, r.end) as? JpegOrientation.TiffOrientation.Read)?.found?.value ?: 1
         }
 
-        override suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult = WriteResult.FAILED
-
         override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult {
             patchCalls++
             if (answer != WriteResult.DONE) return answer
@@ -111,6 +120,12 @@ class RotateEngineHeifTest {
                     }
                 }
                 PatchWrite.apply(io, patches, snapshotSize)
+            }
+            if (result == WriteResult.DONE && onLanded != null) {
+                val hook = onLanded!!
+                onLanded = null
+                hook()
+                currentCoroutineContext().ensureActive()
             }
             if (result == WriteResult.DONE && damageOnWrite && !damaged) {
                 damaged = true
@@ -344,6 +359,7 @@ class RotateEngineHeifTest {
         val out = run(p)
         assertEquals(WriteResult.FAILED, out.result)
         assertEquals(RotateText.notRestored(), out.message)
+        assertTrue("the screen reloads the photo", out.fileMayHaveChanged)
         assertEquals("the turn is still in the file", angle(p.original.readBytes()) , (angle(before) + 3) % 4)
     }
 
@@ -371,6 +387,31 @@ class RotateEngineHeifTest {
         p.throwInWritePatches = true
         val out = run(p)
         assertEquals(WriteResult.FAILED, out.result)
+        assertTrue(p.original.readBytes().contentEquals(before))
+    }
+
+    @Test
+    fun aCallerThatGoesAwayAfterAHeicWriteLandedFindsItPutBack() {
+        val (p, before) = fresh()
+        var outcome: RotateOutcome? = null
+        runBlocking {
+            val job = launch { outcome = RotateEngine(p).rotateOutcome(heic, 90) }
+            p.onLanded = { job.cancel() }
+            job.join()
+            assertTrue(job.isCancelled)
+        }
+        assertNull(outcome)
+        assertTrue("the original is as it was", p.original.readBytes().contentEquals(before))
+        assertTrue(dir.listFiles()!!.none { it.name.startsWith("temp-") || it.name.startsWith("rotate-") })
+    }
+
+    @Test
+    fun anOutOfMemoryReadingTheHeicBackIsPutBackAndSaidAsAFailure() {
+        val (p, before) = fresh()
+        p.onLanded = { p.oomOnNextOpen = true }
+        val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        assertEquals(RotateText.failed(), out.message)
         assertTrue(p.original.readBytes().contentEquals(before))
     }
 

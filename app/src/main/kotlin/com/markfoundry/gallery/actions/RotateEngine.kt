@@ -6,6 +6,8 @@ import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /** What a write did, so the screen can say it in one snackbar (design 5.46). */
 enum class WriteResult { DONE, COPIED, CANCELLED, FAILED }
@@ -29,7 +31,13 @@ interface RotateEncoder : Closeable {
  * What a rotate did, in words for the snackbar. [offer] is set only when nothing that keeps the file's format worked
  * and a JPEG copy is the one way left: the screen asks, and only a yes calls [RotateEngine.rotateAsJpegCopy].
  */
-class RotateOutcome(val result: WriteResult, val message: String, val offer: RotateText.Offer? = null)
+class RotateOutcome(
+    val result: WriteResult,
+    val message: String,
+    val offer: RotateText.Offer? = null,
+    /** The original may differ from what it was (a write that could not be put back): the screen must reload it. */
+    val fileMayHaveChanged: Boolean = false,
+)
 
 /** What the rotate needs from the phone (MediaStore, the cache, ExifInterface, the decoders), or a fake in tests. */
 interface RotatePort {
@@ -45,15 +53,10 @@ interface RotatePort {
     fun platformOrientation(file: File): Int?
 
     /**
-     * Writes [patch] into the original: direct with media management, else after the system's write dialog. Before
-     * writing it checks the original still holds [JpegOrientation.Patch.old] there; it syncs to disk after.
-     */
-    suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult
-
-    /**
      * Writes every patch into the original in one go, in order ([PatchWrite]): after checking that the file is still
      * [snapshotSize] bytes long and that each patch still reads back its old bytes whole; a write that fails puts
-     * the earlier ones (and itself) back. Same access rules as [writeInPlace].
+     * the earlier ones (and itself) back. Straight through with media management, else after the system's write dialog.
+     * The JPEG's 2 Orientation bytes go through here too ([snapshotSize] is then the length of the file that was checked).
      */
     suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult
 
@@ -140,30 +143,16 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
     // JPEG ---------------------------------------------------------------------------------------------------
 
     private suspend fun jpeg(item: MediaItem, degrees: Int): RotateOutcome {
-        val result = rotateJpeg(item, degrees)
-        return when (result) {
-            WriteResult.DONE -> RotateOutcome(result, RotateText.rotatedInPlace("JPEG"))
-            WriteResult.COPIED -> RotateOutcome(result, copySaved("JPEG"))
-            WriteResult.CANCELLED -> RotateOutcome(result, "")
-            WriteResult.FAILED -> failed()
-        }
-    }
-
-    private suspend fun rotateJpeg(item: MediaItem, degrees: Int): WriteResult {
-        val (plan, pixels) = port.open(item)?.use { JpegOrientation.plan(it, degrees) to JpegOrientation.pixelHash(it) }
-            ?: return WriteResult.FAILED
-        if (pixels == null) return WriteResult.FAILED
-        val temp = port.copyToTemp(item) ?: return WriteResult.FAILED
+        val (plan, pixels) = port.open(item)?.use { JpegOrientation.plan(it, degrees) to JpegOrientation.pixelHash(it) } ?: return failed()
+        if (pixels == null) return failed()
+        val temp = port.copyToTemp(item) ?: return failed()
         try {
             if (plan == null || !port.canReadLocation) return losslessCopy(item, temp, plan, degrees, pixels)
             applyPatches(temp, listOf(Patch(plan.offset, plan.bytes)))
-            if (!verified(item, temp, plan, pixels)) return WriteResult.FAILED
-            val written = port.writeInPlace(item, plan.offset, plan.old, plan.bytes)
-            if (written != WriteResult.DONE) return written
-            if (originalIsRotated(item, plan, pixels)) return WriteResult.DONE
-            // The original does not read back as planned: put the old value back.
-            port.writeInPlace(item, plan.offset, plan.bytes, plan.old)
-            return WriteResult.FAILED
+            if (!verified(item, temp, plan, pixels)) return failed()
+            // The temp copy is the file that was checked: the original must still be that long, and hold the old bytes, when written.
+            val patch = HeifRotate.Patch(plan.offset, plan.old, plan.bytes)
+            return commit(item, listOf(patch), temp.length(), "JPEG") { originalIsRotated(item, plan, pixels) }
         } finally {
             temp.delete()
         }
@@ -181,7 +170,7 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
     private fun originalIsRotated(item: MediaItem, plan: JpegOrientation.Patch, pixels: String): Boolean =
         port.open(item)?.use { JpegOrientation.find(it)?.value == plan.to && JpegOrientation.pixelHash(it) == pixels } == true
 
-    private fun losslessCopy(item: MediaItem, temp: File, plan: JpegOrientation.Patch?, degrees: Int, pixels: String): WriteResult {
+    private fun losslessCopy(item: MediaItem, temp: File, plan: JpegOrientation.Patch?, degrees: Int, pixels: String): RotateOutcome {
         val to = plan?.to ?: JpegOrientation.rotated(1, degrees)
         val ok = if (plan != null) {
             applyPatches(temp, listOf(Patch(plan.offset, plan.bytes)))
@@ -191,8 +180,8 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
         }
         // Adding the tag rewrites the copy's EXIF block, never its image data.
         val hash = FileSource(temp).use { JpegOrientation.pixelHash(it) }
-        if (!ok || hash != pixels || port.platformOrientation(temp) != to) return WriteResult.FAILED
-        return if (port.saveCopy(item, temp)) WriteResult.COPIED else WriteResult.FAILED
+        if (!ok || hash != pixels || port.platformOrientation(temp) != to) return failed()
+        return if (port.saveCopy(item, temp)) RotateOutcome(WriteResult.COPIED, copySaved("JPEG")) else failed()
     }
 
     // HEIC and HEIF ----------------------------------------------------------------------------------------------
@@ -225,28 +214,41 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
             temp.copyTo(before)
             applyPatches(temp, plan.patches.map { Patch(it.offset, it.bytes) })
             if (!checked(before, temp, plan, expected, TOLERANCE_LOSSLESS)) return failed()
-            val written = try {
-                port.writePatches(item, plan.patches, before.length())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                WriteResult.FAILED
-            }
-            if (written == WriteResult.DONE) {
-                val same = try {
-                    port.open(item)?.use { now -> FileSource(temp).use { identical(now, it) } } == true
-                } catch (_: Exception) {
-                    false
-                }
-                if (same) return RotateOutcome(WriteResult.DONE, RotateText.rotatedInPlace("HEIC"))
-            }
-            // Anything but the planned file in the original (the write broke, was refused, or does not read back): look at
-            // what is there and put back what landed, so a turned thumbnail never stays next to an old Exif value.
-            if (!putBack(item, plan.patches, before.length())) return RotateOutcome(WriteResult.FAILED, RotateText.notRestored())
-            return if (written == WriteResult.CANCELLED) RotateOutcome(written, "") else failed()
+            return commit(item, plan.patches, before.length(), "HEIC") { port.open(item)?.use { now -> FileSource(temp).use { identical(now, it) } } == true }
         } finally {
             before.delete()
         }
+    }
+
+    /**
+     * Writes [patches] into the original ([RotatePort.writePatches]: strict, undone by itself when a write fails) and asks
+     * [readsBack] whether the original now is the file that was checked. Anything but that (the write broke, was refused,
+     * or does not read back, an out-of-memory included) looks at what is there and puts back what landed, so a turned
+     * thumbnail never stays next to an old Exif value. If the caller goes away (cancelled) after bytes may have landed,
+     * they are put back before it lets go. The put-back is never cut short.
+     */
+    private suspend fun commit(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long, format: String, readsBack: () -> Boolean): RotateOutcome {
+        val written = try {
+            port.writePatches(item, patches, snapshotSize)
+        } catch (e: CancellationException) {
+            withContext(NonCancellable) { putBack(item, patches, snapshotSize) }
+            throw e
+        } catch (e: Throwable) {
+            log("write", e)
+            WriteResult.FAILED
+        }
+        if (written == WriteResult.DONE) {
+            val same = try {
+                readsBack()
+            } catch (e: Throwable) {
+                log("read back", e)
+                false
+            }
+            if (same) return RotateOutcome(WriteResult.DONE, RotateText.rotatedInPlace(format))
+        }
+        val restored = withContext(NonCancellable) { putBack(item, patches, snapshotSize) }
+        if (!restored) return RotateOutcome(WriteResult.FAILED, RotateText.notRestored(), fileMayHaveChanged = true)
+        return if (written == WriteResult.CANCELLED) RotateOutcome(written, "") else failed()
     }
 
     /**
@@ -269,7 +271,8 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
             port.writePatches(item, restore.asReversed(), snapshotSize)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Throwable) {
+            log("put back", e)
             WriteResult.FAILED
         }
         if (written != WriteResult.DONE) return false
@@ -279,7 +282,8 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
 
     private fun readRanges(item: MediaItem, patches: List<HeifRotate.Patch>): List<ByteArray>? = try {
         port.open(item)?.use { src -> patches.map { src.read(it.offset, it.old.size) } }
-    } catch (_: Exception) {
+    } catch (e: Throwable) {
+        log("read ranges", e)
         null
     }
 
