@@ -571,50 +571,128 @@ func reach(_ fg: CGImage) -> CGFloat {
     return far * 108 / CGFloat(w)
 }
 
-// MARK: - Colour options (icons 1, 2, 4 and 6): any tile with any glyph
+// MARK: - Colour systems (icons 1, 2, 4 and 6): any tile with any glyph
 
-/// A tile: three gradient stops (top left, middle, bottom right), the top-left lift, and the hill colours icon 6 puts on it.
-struct Tile { let name: String; let stops: [UInt32]; let lift: CGFloat; let hill: (UInt32, UInt32) }
+/// A tile. kind: solid (one flat colour), gradient, multi (three hues), neutral (white to light grey), dark.
+/// One stop means a flat tile. `hill` is what icon 6 puts on it. `blobs` are soft spots of a third hue (multi tiles).
+struct Tile { let name: String; let kind: String; let stops: [UInt32]; let lift: CGFloat; let hill: (UInt32, UInt32); let blobs: [(P, CGFloat, UInt32)] }
+
+func T(_ name: String, _ kind: String, _ stops: [UInt32], lift: CGFloat = 0, hill: (UInt32, UInt32)? = nil, blobs: [(P, CGFloat, UInt32)] = []) -> Tile {
+    let flatTile = stops.count == 1, quiet = kind == "neutral" || kind == "dark"
+    let own: (UInt32, UInt32) = quiet ? (flatTile ? (0xD9531F, 0xD9531F) : (0xF0702C, 0xB63A12))
+        : flatTile ? (mix(stops[0], 0x000000, 0.42), mix(stops[0], 0x000000, 0.42))
+        : (mix(stops[stops.count / 2], 0x000000, 0.36), mix(stops[stops.count - 1], 0x000000, 0.50))
+    return Tile(name: name, kind: kind, stops: stops, lift: lift, hill: hill ?? own, blobs: blobs)
+}
 
 let tileList: [Tile] = [
-    Tile(name: "Persimmon", stops: [0xF58B45, 0xD9531F, 0xAE3610], lift: 0.10, hill: (0x7E2610, 0x581709)),
-    Tile(name: "Amber", stops: [0xFFC860, 0xF59C26, 0xD87210], lift: 0.10, hill: (0xC6521A, 0x99360F)),
-    Tile(name: "Coral", stops: [0xFF9C7C, 0xEE6248, 0xC53D2C], lift: 0.10, hill: (0x8C2530, 0x661621)),
-    Tile(name: "Wine", stops: [0x7A2E44, 0x4C1B2C, 0x2A1019], lift: 0.07, hill: (0xF0702C, 0xB63A12)),
-    Tile(name: "Cocoa", stops: [0x8C5C46, 0x643C2B, 0x402319], lift: 0.07, hill: (0xF4B67E, 0xD98C50)),
-    Tile(name: "Forest", stops: [0x417C58, 0x25593E, 0x123524], lift: 0.07, hill: (0xECA640, 0xC47A1E)),
-    Tile(name: "Teal", stops: [0x2FA39A, 0x127A76, 0x07524F], lift: 0.08, hill: (0xD6F1E7, 0x9FD6C6)),
-    Tile(name: "Ink", stops: [0x3C3533, 0x201C1B, 0x0F0D0C], lift: 0.06, hill: (0xF0702C, 0xB63A12)),
-    Tile(name: "Cream", stops: [0xFFFEFB, 0xFBF1E6, 0xF4E1CF], lift: 0, hill: (0xF0702C, 0xC8481A)),
+    // gradient: light at the top left, deep at the bottom right
+    T("Persimmon", "gradient", [0xF58B45, 0xD9531F, 0xAE3610], lift: 0.10, hill: (0x7E2610, 0x581709)),
+    T("Amber", "gradient", [0xFFC860, 0xF59C26, 0xD87210], lift: 0.10, hill: (0xC6521A, 0x99360F)),
+    T("Coral", "gradient", [0xFF9C7C, 0xEE6248, 0xC53D2C], lift: 0.10, hill: (0x8C2530, 0x661621)),
+    T("Ember", "gradient", [0xFFB23C, 0xEE5A24, 0xA31C3E], lift: 0.08),
+    T("Dusk", "gradient", [0xF58A3C, 0xC8406A, 0x5C2C80], lift: 0.08),
+    T("Blush", "gradient", [0xFFA3B8, 0xF0587F, 0xC02A5E], lift: 0.08),
+    T("Orchid", "gradient", [0xDC86EA, 0x9152E2, 0x5630B0], lift: 0.08),
+    T("Plum", "gradient", [0x9A4A8A, 0x6A2A6E, 0x3A1648], lift: 0.07, hill: (0xF2A0C0, 0xD86A9A)),
+    T("Sky", "gradient", [0x86D2FF, 0x3F9CF2, 0x2466D4], lift: 0.08),
+    T("Ocean", "gradient", [0x3CC3D0, 0x2A78DA, 0x2740A8], lift: 0.08),
+    T("Teal", "gradient", [0x2FA39A, 0x127A76, 0x07524F], lift: 0.08, hill: (0xD6F1E7, 0x9FD6C6)),
+    T("Meadow", "gradient", [0xA6DC6E, 0x43B060, 0x1E7A54], lift: 0.08),
+    T("Forest", "gradient", [0x417C58, 0x25593E, 0x123524], lift: 0.07, hill: (0xECA640, 0xC47A1E)),
+    T("Cocoa", "gradient", [0x8C5C46, 0x643C2B, 0x402319], lift: 0.07, hill: (0xF4B67E, 0xD98C50)),
+    T("Wine", "gradient", [0x7A2E44, 0x4C1B2C, 0x2A1019], lift: 0.07, hill: (0xF0702C, 0xB63A12)),
+    // solid: one flat colour, nothing else
+    T("Flat Persimmon", "solid", [0xCC4A1E]), T("Flat Amber", "solid", [0xF5A623]), T("Flat Coral", "solid", [0xF0624A]),
+    T("Flat Rose", "solid", [0xE8467C]), T("Flat Violet", "solid", [0x7A52E0]), T("Flat Blue", "solid", [0x2F6BEA]),
+    T("Flat Sky", "solid", [0x38A3EE]), T("Flat Teal", "solid", [0x119C94]), T("Flat Green", "solid", [0x2E9E5B]),
+    T("Flat Wine", "solid", [0x5C2036], hill: (0xD9531F, 0xD9531F)),
+    // multi: three hues in one tile
+    T("Aurora", "multi", [0x35C6A0, 0x2C8FD8, 0x6A4FD8], blobs: [(P(x: 30, y: 30), 40, 0x7BE495), (P(x: 86, y: 80), 42, 0x8A5CF0)]),
+    T("Sorbet", "multi", [0xFFC24A, 0xF5683C, 0xD43A8C], blobs: [(P(x: 84, y: 30), 36, 0xFF8A5C), (P(x: 28, y: 84), 40, 0xE8457A)]),
+    T("Nebula", "multi", [0x3F6FE8, 0x7A4FE0, 0xD8459A], blobs: [(P(x: 28, y: 28), 38, 0x38B6F0), (P(x: 84, y: 84), 40, 0xF06A8C)]),
+    // neutral
+    T("White", "neutral", [0xFFFFFF]), T("Paper", "neutral", [0xF6EEE3]), T("Mist", "neutral", [0xECEEF1]),
+    T("Cream", "neutral", [0xFFFEFB, 0xFBF1E6, 0xF4E1CF], hill: (0xF0702C, 0xC8481A)),
+    // dark
+    T("Ink", "dark", [0x3C3533, 0x201C1B, 0x0F0D0C], lift: 0.06), T("Black", "dark", [0x0B0B0C]),
+    T("Midnight", "dark", [0x27335C, 0x151C36, 0x090C1A], lift: 0.06),
 ]
 
 func drawTile(_ c: CGContext, _ t: Tile, hill: Bool) {
-    ground(c, [(0, t.stops[0], 1), (0.5, t.stops[1], 1), (1, t.stops[2], 1)], lift: t.lift)
+    if t.stops.count == 1 { c.setFillColor(rgb(t.stops[0])); c.fill(CGRect(x: 0, y: 0, width: 108, height: 108)) } else {
+        ground(c, t.stops.enumerated().map { (CGFloat($0.offset) / CGFloat(t.stops.count - 1), $0.element, 1) }, lift: t.lift)
+    }
+    for b in t.blobs { c.drawRadialGradient(gradient([(0, b.2, 0.8), (1, b.2, 0)]), startCenter: b.0, startRadius: 0, endCenter: b.0, endRadius: b.1, options: []) }
     if hill { paint(c, circle(P(x: 38, y: 131), 68), [(0, t.hill.0, 1), (1, t.hill.1, 1)], from: P(x: 30, y: 62), to: P(x: 70, y: 96)) }
 }
 
-/// One-colour glyphs: (deep end, light end). The deep end sits at a leaf's root or a peak's foot.
+/// One-colour soft glyphs: (deep end, light end). The deep end sits at a leaf's root or a peak's foot.
 let solids: [String: (UInt32, UInt32)] = [
     "White": (0xF4ECE6, 0xFFFFFF), "Cream": (0xFFDDAA, 0xFFF3DA), "Amber": (0xFF9A28, 0xFFD071),
     "Persimmon": (0xB63A12, 0xF2742E), "Ink": (0x1C110E, 0x3B221B),
 ]
-let comboIcons = [1, 2, 4, 6]
-func glyphNames(_ n: Int) -> [String] { n == 2 ? ["Warm", "Glow", "White", "Amber", "Persimmon", "Ink"] : ["White", "Cream", "Amber", "Persimmon", "Ink", "Sunset"] }
+/// Flat glyphs: one colour, no gradient.
+let flats: [(String, UInt32)] = [("Flat White", 0xFFFFFF), ("Flat Cream", 0xFFF1D6), ("Flat Amber", 0xFFB627), ("Flat Persimmon", 0xCC4A1E), ("Flat Ink", 0x1F1513)]
 
-func drawGlyph(_ c: CGContext, _ n: Int, _ parts: [Part], _ g: String) {
+/// Multicolour palettes. five: the leaves of icons 1 and 6. seven: the blades of icon 2, in order round the circle.
+/// three: peak, hill, sun of icon 4.
+struct Pal { let name: String; let five: [UInt32]; let seven: [UInt32]; let three: [UInt32] }
+let pals: [Pal] = [
+    Pal(name: "Warm", five: [0xFFBD3A, 0xFF8F38, 0xEC6230, 0xE8504E, 0xF27896], seven: [0xFFBD3A, 0xFF9C3A, 0xF87F38, 0xEC6230, 0xEA5552, 0xF27896, 0xFFA277], three: [0xEC6230, 0xFFA277, 0xFFBD3A]),
+    Pal(name: "Citrus", five: [0xFFD23F, 0xFFA62B, 0xFF7A1A, 0xF2542D, 0xA6CE39], seven: [0xFFE066, 0xFFD23F, 0xFFB62B, 0xFF8F1F, 0xF2642D, 0xD9E05A, 0xA6CE39], three: [0xFF8F1F, 0xA6CE39, 0xFFD23F]),
+    Pal(name: "Garden", five: [0x3FAE5E, 0xA6CE39, 0xF2C230, 0xF28A2E, 0xE0507A], seven: [0x3FAE5E, 0x8CC63F, 0xD7D23A, 0xF2B230, 0xF28A2E, 0xE4572E, 0xD8558A], three: [0x2E9E5B, 0x8CC63F, 0xF2C230]),
+    Pal(name: "Dusk", five: [0xFFB03A, 0xF26B3A, 0xD9456B, 0x9A45B0, 0x4F62D8], seven: [0xFFB03A, 0xF78A3A, 0xEE5F48, 0xD9456B, 0xB044A0, 0x7550C8, 0x4F6FE0], three: [0x7550C8, 0xD9456B, 0xFFB03A]),
+    Pal(name: "Candy", five: [0xFF6FA5, 0xFFA25A, 0xFFD15C, 0x5FD0B4, 0x8F9BFF], seven: [0xFF6FA5, 0xFF9670, 0xFFC15C, 0xC9E27A, 0x6FD8C4, 0x7FB2FF, 0xC596FF], three: [0x8F9BFF, 0xFF8FB5, 0xFFD15C]),
+    Pal(name: "Spectrum", five: [0xF5453D, 0xFBB02D, 0x43A857, 0x2F9BE0, 0x9B51D6], seven: [0xF5453D, 0xFB8C1E, 0xFBC02D, 0x43A857, 0x2FA9D6, 0x4F6FE0, 0xB04CC8], three: [0x2F7FE0, 0x43A857, 0xFBC02D]),
+]
+let comboIcons = [1, 2, 4, 6]
+
+/// (name, kind) with kind soft | flat | tonal | multi.
+func glyphList(_ n: Int) -> [(String, String)] {
+    let multi = pals.map { ($0.name, "multi") }, flat = flats.map { ($0.0, "flat") }, tonal = [("Tint", "tonal"), ("Shade", "tonal")]
+    if n == 2 { return multi + [("Glow", "multi"), ("Amber", "soft"), ("Persimmon", "soft")] + flat + tonal }
+    return ["White", "Cream", "Amber", "Persimmon", "Ink", "Sunset"].map { ($0, "soft") } + flat + tonal + multi
+}
+func glyphNames(_ n: Int) -> [String] { glyphList(n).map { $0.0 } }
+
+func drawGlyph(_ c: CGContext, _ n: Int, _ icon: Icon, _ g: String) {
+    let parts = icon.parts
     func two(_ p: Part, _ a: UInt32, _ b: UInt32, alpha: CGFloat = 1, blend: CGBlendMode = .normal) { paint(c, p.path, [(0, a, 1), (1, b, 1)], from: p.a, to: p.b, alpha: alpha, blend: blend) }
-    if n == 2 {                 // seven blades; the overlaps are baked into the layer
-        let warm: [UInt32] = [0xFFBD3A, 0xFF9C3A, 0xF87F38, 0xEC6230, 0xEA5552, 0xF27896, 0xFFA277]
+    if let f = flats.first(where: { $0.0 == g }) {            // flat: one colour; icon 2 uses its themed shape, where blades do not stack
+        if n == 2 { for p in icon.mono { flat(c, scaled(p, 1.16), f.1) } } else { for p in parts { flat(c, p.path, f.1, alpha: n == 4 && p.role == 0 ? 0.72 : 1) } }
+        return
+    }
+    if g == "Tint" || g == "Shade" {                           // tonal: white or ink at part strength, so the tile's own hue shows through
+        let tint = g == "Tint", col: UInt32 = tint ? 0xFFFFFF : 0x160F0D
+        c.beginTransparencyLayer(auxiliaryInfo: nil)
+        for p in parts {
+            let a: CGFloat = n == 2 ? (tint ? 0.5 : 0.45) : n == 4 ? (p.role == 0 ? (tint ? 0.38 : 0.26) : (tint ? 0.74 : 0.5)) : (tint ? 0.68 : 0.46)
+            flat(c, p.path, col, alpha: a)
+        }
+        c.endTransparencyLayer()
+        return
+    }
+    if let pal = pals.first(where: { $0.name == g }) {         // multicolour: every part its own hue
+        if n == 2 {
+            c.beginTransparencyLayer(auxiliaryInfo: nil)
+            for (i, p) in parts.enumerated() { two(p, mix(pal.seven[i], 0xFFFFFF, 0.25), pal.seven[i], blend: .multiply) }
+            c.endTransparencyLayer()
+        } else if n == 4 {
+            for p in parts { let h = pal.three[p.role == 1 ? 0 : p.role == 0 ? 1 : 2]; two(p, mix(h, 0xFFFFFF, p.role == 1 ? 0.16 : 0), h, alpha: p.role == 0 ? 0.95 : 1) }
+        } else {
+            for (i, p) in parts.enumerated() { let h = pal.five[i % 5]; two(p, mix(h, 0xFFFFFF, 0.30), h) }
+        }
+        return
+    }
+    if n == 2 {                 // seven blades in one hue family; the overlaps are baked into the layer
         let glow: [UInt32] = [0xFFB02E, 0xF98A2A, 0xEE6A24, 0xD9501F, 0xD4405A, 0xE85C86, 0xF58A5E]
         c.beginTransparencyLayer(auxiliaryInfo: nil)
         for (i, p) in parts.enumerated() {
             switch g {
-            case "Warm": two(p, mix(warm[i], 0xFFFFFF, 0.25), warm[i], blend: .multiply)
             case "Glow": two(p, glow[i], mix(glow[i], 0xFFFFFF, 0.12), blend: i == 0 ? .normal : .screen)
-            case "White": two(p, 0xFFFFFF, 0xFFFFFF, alpha: 0.5)
             case "Amber": two(p, 0xFFE3A0, 0xFFC24A, blend: .multiply)
-            case "Persimmon": two(p, 0xF9AE8C, 0xF4875A, blend: .multiply)
-            default: two(p, 0x2A1712, 0x2A1712, alpha: 0.5)
+            default: two(p, 0xF9AE8C, 0xF4875A, blend: .multiply)
             }
         }
         c.endTransparencyLayer()
@@ -645,26 +723,26 @@ func rgba(_ img: CGImage) -> [UInt8] {
     return Array(UnsafeBufferPointer(start: c.data!.bindMemory(to: UInt8.self, capacity: img.width * img.height * 4), count: img.width * img.height * 4))
 }
 
-func luminance(_ r: Double, _ g: Double, _ b: Double) -> Double {
-    func f(_ u: Double) -> Double { u <= 0.03928 ? u / 12.92 : pow((u + 0.055) / 1.055, 2.4) }
-    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
-}
+let lumTable: [Double] = (0..<256).map { let u = Double($0) / 255; return u <= 0.03928 ? u / 12.92 : pow((u + 0.055) / 1.055, 2.4) }
 
-/// WCAG-style ratio between the mean colour of the glyph as seen (over the tile) and the mean colour of the tile under it,
-/// inside the 72 dp the launcher shows. Both images are 432 px layers.
-func contrast(_ tile: [UInt8], _ glyph: [UInt8], _ w: Int = 432) -> Double {
-    var g = [0.0, 0.0, 0.0], t = [0.0, 0.0, 0.0], n = 0.0
+/// Mean WCAG-style ratio, pixel by pixel, between the glyph as seen (over the tile) and the tile under it,
+/// inside the 72 dp the launcher shows. Pixel by pixel so that a many-coloured glyph is judged fairly.
+func contrast(_ tile: [UInt8], _ glyph: [UInt8], _ w: Int) -> Double {
+    var sum = 0.0, n = 0.0
     for y in (w / 6)..<(w * 5 / 6) { for x in (w / 6)..<(w * 5 / 6) {
         let i = (y * w + x) * 4, a = Double(glyph[i + 3]) / 255
         if a < 0.25 { continue }
-        for k in 0..<3 { let tv = Double(tile[i + k]) / 255; g[k] += Double(glyph[i + k]) / 255 + tv * (1 - a); t[k] += tv }
-        n += 1
+        var lg = 0.0, lt = 0.0
+        for (k, wgt) in [0.2126, 0.7152, 0.0722].enumerated() {
+            let tv = Double(tile[i + k]), seen = min(255, Double(glyph[i + k]) + tv * (1 - a))
+            lg += wgt * lumTable[Int(seen)]; lt += wgt * lumTable[Int(tv)]
+        }
+        sum += (max(lg, lt) + 0.05) / (min(lg, lt) + 0.05); n += 1
     } }
-    let lg = luminance(g[0] / n, g[1] / n, g[2] / n), lt = luminance(t[0] / n, t[1] / n, t[2] / n)
-    return (max(lg, lt) + 0.05) / (min(lg, lt) + 0.05)
+    return n > 0 ? sum / n : 1
 }
 
-func meanHex(_ px: [UInt8], _ w: Int = 432) -> String {
+func meanHex(_ px: [UInt8], _ w: Int) -> String {
     var s = [0, 0, 0], n = 0
     for y in (w / 6)..<(w * 5 / 6) { for x in (w / 6)..<(w * 5 / 6) { let i = (y * w + x) * 4; for k in 0..<3 { s[k] += Int(px[i + k]) }; n += 1 } }
     return String(format: "#%02X%02X%02X", s[0] / n, s[1] / n, s[2] / n)
@@ -677,64 +755,61 @@ func compose(_ bg: CGImage, _ fg: CGImage, _ px: Int) -> CGImage {
     return c.makeImage()!
 }
 
-/// Writes every tile and glyph layer, the contrast of every pair (combos.json) and one look sheet per icon.
+/// Writes every tile and glyph layer, the contrast of every pair (combos.json) and look sheets (12 tiles a sheet) per icon.
 func combos(_ out: String, _ six: [Icon], px: Int = 432) {
     var json = "{\n"
     for (k, n) in comboIcons.enumerated() {
-        let icon = six[n - 1], names = glyphNames(n), hill = n == 6
+        let icon = six[n - 1], list = glyphList(n), names = list.map { $0.0 }, hill = n == 6
         let bgs = tileList.map { t in canvas(px) { drawTile($0, t, hill: hill) } }
-        let fgs = names.map { g in canvas(px) { drawGlyph($0, n, icon.parts, g) } }
+        let fgs = names.map { g in canvas(px) { drawGlyph($0, n, icon, g) } }
         for (t, img) in zip(tileList, bgs) { savePNG(img, "\(out)/tile-\(hill ? "hill" : "plain")-\(t.name).png") }
         for (g, img) in zip(names, fgs) { savePNG(img, "\(out)/glyph-\(n)-\(g).png") }
         savePNG(monoImage(icon, px), "\(out)/mono-\(n).png")
         let tp = bgs.map(rgba), gp = fgs.map(rgba)
-        let cell: CGFloat = 170, W = Int(cell * CGFloat(names.count) + 150), H = Int(190 * CGFloat(tileList.count) + 50)
-        let c = makeCtx(W, H)
-        c.setFillColor(rgb(0xEDEDEC)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
-        for (j, g) in names.enumerated() { label(c, g, cx: 150 + cell * CGFloat(j) + 75, y: CGFloat(H) - 32, size: 18, ink: 0x1D1B1A, weight: .semibold) }
-        var rows: [String] = []
-        for (i, t) in tileList.enumerated() {
-            let y = CGFloat(H) - 50 - 190 * CGFloat(i + 1)
-            label(c, t.name, cx: 75, y: y + 95, size: 18, ink: 0x1D1B1A, weight: .semibold)
-            var cells: [String] = []
-            for (j, g) in names.enumerated() {
-                let ratio = contrast(tp[i], gp[j], px)
-                drawMasked(c, compose(bgs[i], fgs[j], 300), "squircle", CGRect(x: 150 + cell * CGFloat(j), y: y + 34, width: 150, height: 150))
-                label(c, String(format: "%.1f", ratio), cx: 150 + cell * CGFloat(j) + 75, y: y + 10, size: 16, ink: ratio < 3 ? 0xC0261C : 0x5E5651, weight: ratio < 3 ? .bold : .regular)
-                cells.append(String(format: "\"%@\": %.2f", g, ratio))
-            }
-            rows.append("      \"\(t.name)\": { \(cells.joined(separator: ", ")) }")
+        var rows: [String] = [], ratios: [[Double]] = []
+        for i in 0..<tileList.count {
+            ratios.append((0..<names.count).map { contrast(tp[i], gp[$0], px) })
+            rows.append("      \"\(tileList[i].name)\": { \(zip(names, ratios[i]).map { String(format: "\"%@\": %.2f", $0.0, $0.1) }.joined(separator: ", ")) }")
         }
-        savePNG(c.makeImage()!, "\(out)/sheet-\(n).png")
+        let cell: CGFloat = 104, rowH: CGFloat = 126, per = 12
+        for (sheetNo, start) in stride(from: 0, to: tileList.count, by: per).enumerated() {
+            let chunk = Array(start..<min(start + per, tileList.count))
+            let W = Int(cell * CGFloat(names.count) + 130), H = Int(rowH * CGFloat(chunk.count) + 44)
+            let c = makeCtx(W, H)
+            c.setFillColor(rgb(0xEDEDEC)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+            for (j, g) in names.enumerated() { label(c, g.replacingOccurrences(of: "Flat ", with: "F."), cx: 130 + cell * CGFloat(j) + 46, y: CGFloat(H) - 28, size: 14, ink: 0x1D1B1A, weight: .semibold) }
+            for (r, i) in chunk.enumerated() {
+                let y = CGFloat(H) - 44 - rowH * CGFloat(r + 1)
+                label(c, tileList[i].name, cx: 65, y: y + 62, size: 14, ink: 0x1D1B1A, weight: .semibold)
+                for j in 0..<names.count {
+                    drawMasked(c, compose(bgs[i], fgs[j], 184), "squircle", CGRect(x: 130 + cell * CGFloat(j), y: y + 26, width: 92, height: 92))
+                    label(c, String(format: "%.1f", ratios[i][j]), cx: 130 + cell * CGFloat(j) + 46, y: y + 8, size: 12, ink: ratios[i][j] < 3 ? 0xC0261C : 0x5E5651, weight: ratios[i][j] < 3 ? .bold : .regular)
+                }
+            }
+            savePNG(c.makeImage()!, "\(out)/sheet-\(n)-\(sheetNo + 1).png")
+        }
         json += "  \"\(n)\": {\n    \"name\": \"\(icon.name)\",\n    \"tileSet\": \"\(hill ? "hill" : "plain")\",\n"
-        json += "    \"tiles\": [\(zip(tileList, tp).map { "{\"name\": \"\($0.0.name)\", \"hex\": \"\(meanHex($0.1, px))\"}" }.joined(separator: ", "))],\n"
-        json += "    \"glyphs\": [\(zip(names, gp).enumerated().map { j, e in "{\"name\": \"\(e.0)\", \"hex\": \"\(glyphHex(e.1))\"}" }.joined(separator: ", "))],\n"
+        json += "    \"tiles\": [\(zip(tileList, tp).map { "{\"name\": \"\($0.0.name)\", \"kind\": \"\($0.0.kind)\", \"flat\": \($0.0.stops.count == 1), \"hex\": \"\(meanHex($0.1, px))\"}" }.joined(separator: ", "))],\n"
+        json += "    \"glyphs\": [\(list.map { "{\"name\": \"\($0.0)\", \"kind\": \"\($0.1)\"}" }.joined(separator: ", "))],\n"
         json += "    \"contrast\": {\n\(rows.joined(separator: ",\n"))\n    }\n  }\(k == comboIcons.count - 1 ? "" : ",")\n"
     }
     json += "}\n"
     try! json.write(toFile: "\(out)/combos.json", atomically: true, encoding: .utf8)
 }
 
-/// Mean colour of the opaque part of a glyph layer (for its swatch).
-func glyphHex(_ px: [UInt8]) -> String {
-    var s = [0.0, 0.0, 0.0], n = 0.0
-    for i in stride(from: 0, to: px.count, by: 4) where px[i + 3] > 40 { let a = Double(px[i + 3]) / 255; for k in 0..<3 { s[k] += Double(px[i + k]) / a }; n += 1 }
-    return String(format: "#%02X%02X%02X", Int(min(255, s[0] / n)), Int(min(255, s[1] / n)), Int(min(255, s[2] / n)))
-}
-
 /// One tile with one glyph, as the files apply.sh needs.
 func pair(_ n: Int, _ tile: String, _ glyph: String, _ out: String, _ six: [Icon]) {
     guard comboIcons.contains(n), let t = tileList.first(where: { $0.name.lowercased() == tile.lowercased() }),
           let g = glyphNames(n).first(where: { $0.lowercased() == glyph.lowercased() }) else {
-        print("unknown pair. icons: 1 2 4 6. tiles: \(tileList.map { $0.name }.joined(separator: " ")). glyphs: \(comboIcons.contains(n) ? glyphNames(n).joined(separator: " ") : "-")")
+        print("unknown pair. icons: 1 2 4 6. tiles: \(tileList.map { $0.name }.joined(separator: ", ")). glyphs: \(comboIcons.contains(n) ? glyphNames(n).joined(separator: ", ") : "-")")
         exit(2)
     }
     let icon = six[n - 1]
-    let tileImg = canvas(1024, crop: true) { drawTile($0, t, hill: n == 6); drawGlyph($0, n, icon.parts, g) }
+    let tileImg = canvas(1024, crop: true) { drawTile($0, t, hill: n == 6); drawGlyph($0, n, icon, g) }
     let store = makeCtx(512, 512)
     store.draw(resized(tileImg, 512), in: CGRect(x: 0, y: 0, width: 512, height: 512))
     savePNG(canvas(432) { drawTile($0, t, hill: n == 6) }, "\(out)/bg.png")
-    savePNG(canvas(432) { drawGlyph($0, n, icon.parts, g) }, "\(out)/fg.png")
+    savePNG(canvas(432) { drawGlyph($0, n, icon, g) }, "\(out)/fg.png")
     savePNG(store.makeImage()!, "\(out)/512.png")
     savePNG(maskSheet(tileImg, monoImage(icon)), "\(out)/masks.png")
     print("icon \(n) / tile \(t.name) / glyph \(g)")
