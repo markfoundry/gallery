@@ -1,0 +1,206 @@
+package com.markfoundry.gallery.data
+
+import android.content.Context
+import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.util.Log
+import com.markfoundry.gallery.domain.Tag
+import com.markfoundry.gallery.domain.TagChange
+import com.markfoundry.gallery.domain.TagIdChange
+import com.markfoundry.gallery.domain.TagLibrary
+import com.markfoundry.gallery.domain.TagOp
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Where tags are kept: read once at start, then each change's [TagOp]s written in order. */
+interface TagPersistence {
+    /** What was saved, or null when the file cannot be read (the app then runs on without saving). */
+    fun load(): TagLibrary?
+
+    /** Runs [ops] in one transaction; throws when they cannot all be written. */
+    fun apply(ops: List<TagOp>)
+
+    /** Replaces everything stored with [library] (heals the file after a failed write). */
+    fun rewrite(library: TagLibrary)
+}
+
+/**
+ * The user's tags, ratings and colour labels. [flow] holds them as one [TagLibrary]; a change is applied to it at once
+ * (the screens follow) and written to the database on one background thread, in order. A write that fails does not
+ * lose the change on screen: the whole library is written again, and if that fails the app goes on in memory and
+ * says so in the log. Tags live only in the app's own database, never in the photo files (docs/TAGS.md).
+ */
+class TagStore internal constructor(
+    private val persistence: TagPersistence,
+    private val writer: Executor,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val state = MutableStateFlow(persistence.load() ?: TagLibrary.EMPTY)
+
+    /** Everything, as of the last change. */
+    val flow: StateFlow<TagLibrary> = state.asStateFlow()
+
+    val library: TagLibrary get() = state.value
+
+    /**
+     * Applies [change] to the library and queues its writes; returns what it did, or null when [change] gave none. A
+     * change that changes nothing (the same tags again) writes nothing.
+     */
+    fun update(change: (TagLibrary) -> TagChange?): TagChange? = synchronized(this) {
+        val c = change(state.value) ?: return null
+        if (c.library !== state.value) {
+            state.value = c.library
+            if (c.ops.isNotEmpty()) writer.execute { write(c.ops) }
+        }
+        c
+    }
+
+    /** A tag with this name (the one that has it, when there is one); null when [name] cannot name a tag. */
+    fun create(name: String, colour: Int = 0): Tag? = update { it.create(name, colour) }?.tag
+
+    /**
+     * Moves what is kept for each [changes] old file to its new one (a converted copy, and Undo), and returns how many
+     * photos moved. The change is on disk when this returns, so the old file may go to Trash right after. Call it off
+     * the main thread.
+     */
+    fun remap(changes: List<TagIdChange>): Int {
+        val moved = update { it.remap(changes) }?.ops?.size ?: 0
+        if (moved > 0) flush()
+        return moved
+    }
+
+    /** Brings the tags in line with one full read of the library and Trash ([TagLibrary.reconcile]); true when something changed. */
+    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, deleted: Set<Long> = emptySet()): Boolean {
+        val now = clock()
+        val base = state.value
+        // Worked out outside the lock; only a change that landed meanwhile makes it run again inside.
+        val next = base.reconcile(live, trashed, now, deleted) ?: return false
+        update { if (it === base) next else it.reconcile(live, trashed, now, deleted) }
+        return true
+    }
+
+    /** Waits until every queued write is on disk; false after [seconds] without it. */
+    fun flush(seconds: Long = FLUSH_SECONDS): Boolean {
+        val done = CountDownLatch(1)
+        writer.execute { done.countDown() }
+        return done.await(seconds, TimeUnit.SECONDS)
+    }
+
+    private fun write(ops: List<TagOp>) {
+        try {
+            persistence.apply(ops)
+        } catch (e: Exception) {
+            Log.w(TAG, "write: ${ops.size} changes could not be written; writing everything again", e)
+            try {
+                persistence.rewrite(state.value)
+            } catch (e2: Exception) {
+                Log.e(TAG, "write: the tags database cannot be written; tags stay in memory until it can", e2)
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "TagStore"
+        private const val FLUSH_SECONDS = 10L
+
+        @Volatile private var instance: TagStore? = null
+
+        /** The one store of the app. The first call opens the database and reads it: not on the main thread. */
+        fun get(context: Context): TagStore = instance ?: synchronized(this) {
+            instance ?: TagStore(
+                SqliteTagPersistence(context),
+                Executors.newSingleThreadExecutor { r -> Thread(r, "tag-store").apply { isDaemon = true } },
+            ).also { instance = it }
+        }
+
+        /** The store when something already opened it, else null (never opens the database). */
+        fun peek(): TagStore? = instance
+    }
+}
+
+/**
+ * [TagPersistence] on `tags.db` in the app's database folder. A damaged file is moved aside as `tags.db.bak` (never
+ * deleted: it holds the user's work) and a new one is started. A file from a newer version of the app is read as it is
+ * and never rebuilt.
+ */
+class SqliteTagPersistence(context: Context) : TagPersistence {
+    private val app = context.applicationContext
+
+    private val helper = object : SQLiteOpenHelper(app, NAME, null, TagsSql.VERSION, DatabaseErrorHandler { db -> keepAside(db) }) {
+        override fun onConfigure(db: SQLiteDatabase) {
+            db.setForeignKeyConstraintsEnabled(true)
+        }
+
+        override fun onCreate(db: SQLiteDatabase) = TagsSql.statementsFor(0, TagsSql.VERSION).forEach(db::execSQL)
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
+            TagsSql.statementsFor(oldVersion, newVersion).forEach(db::execSQL)
+
+        // Steps only add, so a newer file is read as it is.
+        override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    }
+
+    private fun keepAside(db: SQLiteDatabase) {
+        val path = db.path
+        runCatching { db.close() }
+        val file = File(path)
+        File("$path.bak").delete()
+        if (!file.renameTo(File("$path.bak"))) file.delete()
+        for (extra in listOf("-journal", "-wal", "-shm")) File(path + extra).delete()
+        Log.w(TAG, "keepAside: the tags database was damaged; kept as tags.db.bak and started again")
+    }
+
+    @Synchronized
+    override fun load(): TagLibrary? = try {
+        val db = helper.writableDatabase
+        val tags = db.rawQuery(TagsSql.LOAD[0], null).use { c ->
+            buildList { while (c.moveToNext()) add(Tag(c.getLong(0), c.getString(1), c.getInt(2))) }
+        }
+        val prints = db.rawQuery(TagsSql.LOAD[1], null).use { c ->
+            buildList { while (c.moveToNext()) add(PrintRow(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4))) }
+        }
+        val links = db.rawQuery(TagsSql.LOAD[2], null).use { c ->
+            buildList { while (c.moveToNext()) add(LinkRow(c.getLong(0), c.getLong(1))) }
+        }
+        val ratings = db.rawQuery(TagsSql.LOAD[3], null).use { c ->
+            buildList { while (c.moveToNext()) add(RatingRow(c.getLong(0), c.getInt(1), c.getInt(2))) }
+        }
+        TagsSql.assemble(tags, prints, links, ratings)
+    } catch (e: Exception) {
+        Log.e(TAG, "load: the tags database could not be read", e)
+        null
+    }
+
+    @Synchronized
+    override fun apply(ops: List<TagOp>) = transaction { db -> for (op in ops) run(db, TagsSql.render(op)) }
+
+    @Synchronized
+    override fun rewrite(library: TagLibrary) = transaction { db -> run(db, TagsSql.rewrite(library)) }
+
+    private inline fun transaction(block: (SQLiteDatabase) -> Unit) {
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        try {
+            block(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun run(db: SQLiteDatabase, statements: List<Stmt>) {
+        for (s in statements) db.execSQL(s.sql, s.args.toTypedArray())
+    }
+
+    private companion object {
+        const val TAG = "TagStore"
+        const val NAME = "tags.db"
+    }
+}

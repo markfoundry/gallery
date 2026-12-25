@@ -142,6 +142,8 @@ object PrivacyReport {
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/models", "The Smart search model files you added (about 150 MB), checked against their fingerprints"),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/index.bin", "512 numbers for each photo that describe what is in it, made on this phone"),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/state.json", "Whether Smart search indexing is paused"),
+        // Tags (12-25): your own work, kept in the app only and never written into the photos.
+        Stored(StoreGroup.CHOICES, Folder.DATABASES, "tags.db", "Tags, star ratings and colour labels you set on photos (the photo files are not changed)"),
     )
 
     /**
@@ -150,6 +152,8 @@ object PrivacyReport {
      */
     fun companions(path: String): List<String> = when {
         path.endsWith(".json") -> listOf(".tmp", ".bak")
+        // The tags database is moved aside as .bak if it is ever found damaged, never deleted.
+        path == "tags.db" -> listOf("-journal", "-wal", "-shm", ".bak")
         path.endsWith(".db") || path.endsWith(".workdb") -> listOf("-journal", "-wal", "-shm")
         // The Smart search index is rewritten through a temporary file when it is compacted.
         path == "smartsearch/index.bin" -> listOf(".tmp")
