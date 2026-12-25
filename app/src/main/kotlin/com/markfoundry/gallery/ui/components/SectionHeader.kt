@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -79,11 +80,12 @@ import com.markfoundry.gallery.ui.components.dot.DotHeaderContent
 import com.markfoundry.gallery.ui.components.dot.DotType
 import com.markfoundry.gallery.ui.components.dot.FullReveal
 import com.markfoundry.gallery.ui.components.dot.dottedBorder
-import com.markfoundry.gallery.ui.theme.LocalUiStyle
-import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.HeaderSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.overline
 
 /** Paddings of each header style (design section 3), in dp. */
@@ -99,8 +101,8 @@ internal object HeaderMetrics {
 
     fun padding(style: HeaderStyle): HeaderPadding = when (style) {
         HeaderStyle.STANDARD -> HeaderPadding(Spacing.sectionHeaderTop, Spacing.sectionHeaderBottom, Spacing.sectionHeaderStart)
-        HeaderStyle.COMPACT -> HeaderPadding(Spacing.s, 6.dp, Spacing.sm)
-        HeaderStyle.LARGE -> HeaderPadding(22.dp, 14.dp, 20.dp)
+        HeaderStyle.COMPACT -> HeaderPadding(Spacing.s, HeaderSizes.compactBottom, Spacing.sm)
+        HeaderStyle.LARGE -> HeaderPadding(HeaderSizes.largeTop, HeaderSizes.largeBottom, HeaderSizes.largeStart)
         HeaderStyle.OVERLINE -> HeaderPadding(Spacing.m, Spacing.s, Spacing.m)
         HeaderStyle.DOT -> HeaderPadding(DotHeaderTop, Spacing.sm, Spacing.m)
     }
@@ -134,8 +136,8 @@ internal object HeaderMetrics {
         if (style.lineHeight.isSpecified) style.lineHeight.toPx() else style.fontSize.toPx() * 1.3f
 }
 
-private val CircleStroke = 2.dp
-private val DotHeaderTop = 20.dp
+private val CircleStroke = HeaderSizes.selectRingStroke
+private val DotHeaderTop = HeaderSizes.dotTop
 private val HeaderEnd = Spacing.sm
 
 /**
@@ -300,7 +302,7 @@ private fun Granularity.icon(): ImageVector = when (this) {
     Granularity.YEAR -> Icons.Outlined.DateRange
 }
 
-private val MenuWidth = 280.dp
+private val MenuWidth = HeaderSizes.menuWidth
 
 /** The pages of the header menu. */
 private enum class MenuPage { MAIN, SORT, DIRECTION }
@@ -412,8 +414,10 @@ private fun Choice(text: String, icon: ImageVector, selected: Boolean, line: Str
         },
         leadingIcon = { Icon(icon, contentDescription = null, tint = if (selected) scheme.primary else scheme.onSurfaceVariant) },
         trailingIcon = {
-            if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected", tint = scheme.primary) else Spacer(Modifier.width(Spacing.l))
+            if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary) else Spacer(Modifier.width(Spacing.l))
         },
         onClick = { if (!selected) onClick() },
+        // TalkBack says "selected" from the state, not from the check mark.
+        modifier = Modifier.semantics { this.selected = selected },
     )
 }

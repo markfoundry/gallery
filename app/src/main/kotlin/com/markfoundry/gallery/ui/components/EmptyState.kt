@@ -14,8 +14,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,10 +33,11 @@ import com.markfoundry.gallery.ui.components.dot.DotPictograms
 import com.markfoundry.gallery.ui.components.dot.DotText
 import com.markfoundry.gallery.ui.components.dot.DotType
 import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.theme.HeaderSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
-import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 /** NEUTRAL for "nothing here", ERROR for "this failed", WORKING for "the phone is busy for you" (its well breathes). */
 enum class EmptyTone { NEUTRAL, ERROR, WORKING }
@@ -75,7 +76,8 @@ fun EmptyState(
             if (pictogram != null) {
                 DotField(pictogram)
             } else {
-                IconWell(icon, size = WellSize.LARGE, tone = tone.well(), modifier = if (breathing) Modifier.breathing() else Modifier)
+                // Design 7.10: reduced motion drops the breathing well.
+                IconWell(icon, size = WellSize.LARGE, tone = tone.well(), modifier = if (breathing && !LocalMotion.current.reduced) Modifier.breathing() else Modifier)
             }
             if (dot && title.length <= DotType.MAX_CHARS && DotFont.supports(title)) {
                 DotText(title, DotType.header, Modifier.padding(top = Spacing.l), heading = true, fallback = MaterialTheme.typography.titleLarge)
@@ -93,7 +95,7 @@ fun EmptyState(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = Spacing.s).widthIn(max = 280.dp),
+                    modifier = Modifier.padding(top = Spacing.s).widthIn(max = HeaderSizes.emptyBodyMaxWidth),
                 )
             }
             if (actionLabel != null && onAction != null) {

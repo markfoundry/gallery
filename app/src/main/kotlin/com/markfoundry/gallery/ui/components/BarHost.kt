@@ -32,8 +32,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.ui.theme.BarSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 
@@ -156,7 +160,7 @@ private data class Shown(val key: Any?, val content: (@Composable () -> Unit)?, 
 private object NavKey
 
 /** Height Material's docked navigation bar takes above the system bar. */
-private val DOCKED_BAR_HEIGHT = 80.dp
+private val DOCKED_BAR_HEIGHT = BarSizes.docked
 
 /**
  * The bottom slot (design 6.2 and 7.7). Shows the newest toolbar request, else [navBar] (null on pushed screens),
@@ -199,7 +203,8 @@ fun BarHost(
         label = "barHide",
     )
 
-    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+    // Design 8: the bottom slot (navigation bar or a toolbar) is last in TalkBack's order though it draws on top.
+    Column(modifier.fillMaxWidth().semantics { isTraversalGroup = true; traversalIndex = 1f }, horizontalAlignment = Alignment.CenterHorizontally) {
         above()
         AnimatedContent(
             targetState = shown,

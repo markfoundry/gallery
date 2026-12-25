@@ -17,7 +17,9 @@ enum class Page(val key: String, val title: String) {
     PEOPLE("people", "People"),
     VAULT("vault", "Vault"),
     BACKUP("backup", "Back up settings"),
-    ABOUT("about", "About");
+    ABOUT("about", "About"),
+    /** Reached from About: every library inside the app and its licence in full. */
+    LICENCES("licences", "Open source licences");
 
     companion object {
         fun of(key: String?): Page? = entries.firstOrNull { it.key == key }
@@ -286,12 +288,12 @@ object SettingsRegistry {
         { it.showVideoBadge }, { s, v -> s.copy(showVideoBadge = v) },
     )
     val favoriteBadge = ToggleSetting(
-        "showFavoriteBadge", "Favourite badge", "A heart on your favourites", Page.LOOK, false,
+        "showFavoriteBadge", "Favorite badge", "A heart on your favorites", Page.LOOK, false,
         listOf("favorite", "favourite", "heart", "badge", "overlay"),
         { it.showFavoriteBadge }, { s, v -> s.copy(showFavoriteBadge = v) },
     )
     val badgeStyle = ChoiceSetting(
-        "badgeStyle", "Badge style", "Video and favourite marks on a dark pill, or plain", Page.LOOK, false,
+        "badgeStyle", "Badge style", "Video and favorite marks on a dark pill, or plain", Page.LOOK, false,
         listOf("badge", "pill", "plain", "overlay", "icon"),
         listOf(Option(BadgeStyle.PILL, "Pill"), Option(BadgeStyle.PLAIN, "Plain")),
         { it.badgeStyle }, { s, v -> s.copy(badgeStyle = v) },
@@ -372,7 +374,7 @@ object SettingsRegistry {
         },
     )
     val textScale = IntSetting(
-        "textScalePercent", "Text size", "On top of the phone's own font size", Page.THEME, false,
+        "textScalePercent", "Text size", "On top of the phone's own font size, up to 200% in all", Page.THEME, false,
         listOf("font", "text", "size", "bigger", "smaller", "accessibility", "large", "read"),
         min = AppSettings.MIN_TEXT_SCALE, max = AppSettings.MAX_TEXT_SCALE, step = 5, live = false, unit = "percent",
         format = { "$it%" }, get = { it.textScalePercent }, set = { s, v -> s.copy(textScalePercent = v) },
@@ -624,11 +626,15 @@ object SettingsRegistry {
         )
         val licences = CardEntry(
             "licences", "Open source licences", "The libraries inside the app", Page.ABOUT,
-            listOf("licence", "license", "open source", "apache", "mit", "libraries", "third party"),
+            listOf("licence", "license", "open source", "libraries", "third party", "credits"),
+        )
+        val licenceTexts = CardEntry(
+            "licenceTexts", "Licence texts", "Each library, who made it, and its licence in full", Page.LICENCES,
+            listOf("apache", "mit", "bsd", "bouncy castle", "protobuf", "notice", "licence text", "license text"),
         )
         val all = listOf(
             lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, noInternet, permissions, onDevice,
-            clearRecentSearches, backup, resetAll, about, licences, rebuildIndex,
+            clearRecentSearches, backup, resetAll, about, licences, licenceTexts, rebuildIndex,
         )
     }
 

@@ -38,13 +38,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import com.markfoundry.gallery.ui.theme.DotPalette
 import com.markfoundry.gallery.ui.components.dot.dotCase
-import com.markfoundry.gallery.ui.theme.LocalUiStyle
-import com.markfoundry.gallery.ui.theme.isDot
+import com.markfoundry.gallery.ui.theme.BarSizes
+import com.markfoundry.gallery.ui.theme.DotPalette
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalThemeFlags
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 /** One toolbar action. [destructive] draws it in the error colour ("Delete permanently"); moving to Trash is not. */
 @Immutable
@@ -228,4 +229,4 @@ private fun OverflowButton(actions: List<ToolbarAction>, tint: Color) {
 }
 
 /** Level 3 of design 2.7: floating bars and toolbars. */
-internal val FLOATING_SHADOW = 6.dp
+internal val FLOATING_SHADOW = BarSizes.floatingShadow

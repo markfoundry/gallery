@@ -119,6 +119,7 @@ import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -154,7 +155,7 @@ private val Page.icon: ImageVector
         Page.PEOPLE -> Icons.Outlined.Face
         Page.VAULT -> Icons.Outlined.Lock
         Page.BACKUP -> Icons.Outlined.SettingsBackupRestore
-        Page.ABOUT, Page.HOME, Page.LOOK -> Icons.Outlined.Info
+        Page.ABOUT, Page.HOME, Page.LOOK, Page.LICENCES -> Icons.Outlined.Info
     }
 
 /**
@@ -432,6 +433,7 @@ private fun PageScaffold(title: String, onBack: (() -> Unit)?, content: @Composa
     val behavior = TopAppBarDefaults.pinnedScrollBehavior()
     Column(Modifier.fillMaxSize().nestedScroll(behavior.nestedScrollConnection)) {
         TopAppBar(
+            windowInsets = topBarInsets(),
             title = { PushedTitle(title) },
             navigationIcon = { if (onBack != null) ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack)) },
             expandedHeight = LocalLookTokens.current.topBarHeight,

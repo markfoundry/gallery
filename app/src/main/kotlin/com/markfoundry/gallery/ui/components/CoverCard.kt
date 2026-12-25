@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -29,14 +29,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import com.markfoundry.gallery.ui.theme.CoverSubtitleSize
 import com.markfoundry.gallery.ui.theme.Corners
+import com.markfoundry.gallery.ui.theme.CoverSubtitleSize
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.HeaderSizes
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
-import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 /** Where the label gradient starts (top of the bottom 45%) and how dark it ends (design 2.9). */
 internal const val COVER_SCRIM_START = 0.55f
@@ -118,7 +118,7 @@ fun CoverCard(
                     .align(Alignment.TopEnd)
                     .padding(Spacing.s)
                     .background(Color.Black.copy(alpha = 0.55f), GalleryShape.full)
-                    .padding(horizontal = Spacing.s, vertical = 2.dp),
+                    .padding(horizontal = Spacing.s, vertical = HeaderSizes.coverLabelPadVertical),
             )
         }
         overlay()
@@ -163,7 +163,7 @@ private fun DotCoverCard(
                         .align(Alignment.TopEnd)
                         .padding(Spacing.s)
                         .background(Color.Black.copy(alpha = DOT_PILL_ALPHA), GalleryShape.full)
-                        .padding(horizontal = Spacing.s, vertical = 2.dp),
+                        .padding(horizontal = Spacing.s, vertical = HeaderSizes.coverLabelPadVertical),
                 )
             }
             overlay()

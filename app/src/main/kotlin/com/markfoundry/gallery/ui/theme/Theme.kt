@@ -100,11 +100,13 @@ fun GalleryTheme(settings: AppSettings, content: @Composable () -> Unit) {
         }
     }
 
-    // Text size multiplies the phone's own font scale, so accessibility sizes still add up. At 100% the platform's
-    // own density is kept as is (it scales very large fonts non-linearly).
+    // Text size multiplies the phone's own font scale, so accessibility sizes still add up, up to [MAX_FONT_SCALE]
+    // ([effectiveFontScale]). At 100% the platform's own density is kept as is (it scales very large fonts non-linearly).
     val density = LocalDensity.current
-    val factor = settings.textScalePercent.coerceIn(AppSettings.MIN_TEXT_SCALE, AppSettings.MAX_TEXT_SCALE) / 100f
-    val scaled = remember(density, factor) { if (factor == 1f) density else Density(density.density, density.fontScale * factor) }
+    val percent = settings.textScalePercent
+    val scaled = remember(density, percent) {
+        if (percent == 100) density else Density(density.density, effectiveFontScale(density.fontScale, percent))
+    }
 
     val widthDp = LocalWindowInfo.current.containerSize.width / density.density
     val width = WidthClass.of(widthDp)
@@ -125,6 +127,21 @@ fun GalleryTheme(settings: AppSettings, content: @Composable () -> Unit) {
     ) {
         MaterialTheme(colorScheme = scheme, typography = typography, shapes = if (dot) DotShapes else GalleryShapes, content = content)
     }
+}
+
+/** Android's largest font size (200%). The app's own Text size never takes the combined scale past it. */
+const val MAX_FONT_SCALE = 2f
+
+/**
+ * The font scale the app draws with: the phone's [system] scale times the app's Text size [percent] (80 to 150,
+ * design 2.4), so both add up. A larger app size stops at [MAX_FONT_SCALE] (review 25 Dec P2: 200% x 150% was 3x and
+ * the layouts of design 8 are written for 1.5, scrolling beyond it), but the cap never shrinks a phone already set
+ * above it. A smaller app size always applies: the reader asked for it.
+ */
+fun effectiveFontScale(system: Float, percent: Int): Float {
+    val factor = percent.coerceIn(AppSettings.MIN_TEXT_SCALE, AppSettings.MAX_TEXT_SCALE) / 100f
+    val wanted = system * factor
+    return if (factor <= 1f) wanted else minOf(wanted, maxOf(system, MAX_FONT_SCALE))
 }
 
 /** The phone's animator duration scale, read again whenever the app comes back (the user may have changed it). */

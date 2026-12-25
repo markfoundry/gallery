@@ -31,10 +31,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.ViewerSizes
 
 /** Design 6.6: the question as title, the consequence as body, a filled error button that repeats the verb. */
 @Composable
@@ -145,4 +145,4 @@ internal fun FolderPickerSheet(title: String, albums: List<Album>, currentKey: S
     }
 }
 
-private val SHEET_MAX_WIDTH = 640.dp
+private val SHEET_MAX_WIDTH = ViewerSizes.sheetMaxWidth

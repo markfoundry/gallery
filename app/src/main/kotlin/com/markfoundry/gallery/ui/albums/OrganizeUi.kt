@@ -29,7 +29,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -38,7 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
@@ -61,9 +59,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -71,18 +66,18 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.ui.components.dot.PushedTitle
-import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ml.PeopleRuntime
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.components.LocalBarHost
 import com.markfoundry.gallery.ui.components.SelectionChrome
-import com.markfoundry.gallery.ui.components.SelectionCount
 import com.markfoundry.gallery.ui.components.SelectionState
+import com.markfoundry.gallery.ui.components.SelectionTopBar
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
+import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -199,6 +194,7 @@ fun PushedTopBar(
 ) {
     ScrolledSurface(scroll, modifier) {
         TopAppBar(
+            windowInsets = topBarInsets(),
             title = {
                 Column {
                     PushedTitle(title)
@@ -234,27 +230,6 @@ fun ScrolledSurface(scroll: TopAppBarScrollBehavior, modifier: Modifier = Modifi
         label = "barContainer",
     )
     Column(modifier.fillMaxWidth().background(color)) { content() }
-}
-
-/**
- * The contextual bar while photos are selected (design 5.6): close, "{n} selected" (the count rolls, and TalkBack
- * hears it change), and "Select all" or "Select none".
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SelectionTopBar(selection: SelectionState, items: List<MediaItem>, modifier: Modifier = Modifier) {
-    val all by remember(selection, items) { derivedStateOf { selection.isAllSelected(items) } }
-    TopAppBar(
-        title = { SelectionCount(selection, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) },
-        navigationIcon = { ToolbarIconButton(ToolbarAction("Clear selection", Icons.Outlined.Close, selection::clear)) },
-        actions = {
-            TextButton(onClick = { if (all) selection.clear() else selection.selectAll(items) }) {
-                Text(dotCase(if (all) "Select none" else "Select all"))
-            }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = modifier,
-    )
 }
 
 /** The screen's own bar, or the selection bar while anything is selected, with the design's 150 ms cross-fade. */

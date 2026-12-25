@@ -1,9 +1,7 @@
 package com.markfoundry.gallery.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -20,7 +18,6 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Deselect
 import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.EditCalendar
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -28,7 +25,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.AlertDialog
@@ -36,7 +32,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,7 +50,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -83,30 +77,6 @@ import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.tabular
 import com.markfoundry.gallery.ui.viewer.ViewerIntents
 import java.text.NumberFormat
-
-/**
- * Replaces the screen's top bar while photos are selected, with the actions in the bar. [items] is the list the
- * selection was made in. [onTrashed] gets what was just moved to the trash (for an Undo snackbar, see [rememberTrashUndo]).
- * Screens moving to the design's selection mode use [SelectionTopBar] and [SelectionChrome] instead.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SelectionBar(
-    selection: SelectionState,
-    items: List<MediaItem>,
-    settings: AppSettings,
-    actions: MediaActions,
-    modifier: Modifier = Modifier,
-    onTrashed: (List<MediaItem>) -> Unit = {},
-) {
-    TopAppBar(
-        modifier = modifier,
-        title = { SelectionCount(selection) },
-        navigationIcon = { ClearSelectionButton(selection) },
-        actions = { SelectionActions(selection, items, settings, actions, onTrashed) },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-    )
-}
 
 @Composable
 fun ClearSelectionButton(selection: SelectionState) {
@@ -171,49 +141,6 @@ fun RollingNumber(value: Int, style: TextStyle, modifier: Modifier = Modifier) {
 }
 
 /**
- * Share, favourite (filled when every selected item already is one; tapping removes it then), trash, and an
- * overflow with select all / deselect all. Emits icon buttons into the caller's row.
- */
-@Composable
-fun SelectionActions(
-    selection: SelectionState,
-    items: List<MediaItem>,
-    settings: AppSettings,
-    actions: MediaActions,
-    onTrashed: (List<MediaItem>) -> Unit = {},
-) {
-    val allFavorite by rememberAllFavorite(selection, items)
-    val allSelected by rememberAllSelected(selection, items)
-    var menu by remember { mutableStateOf(false) }
-
-    ToolbarIconButton(ToolbarAction("Share", Icons.Outlined.Share, { actions.share(selection.selected(items), settings.stripLocationOnShare) }))
-    IconButton(onClick = { actions.setFavorite(selection.selected(items), favorite = !allFavorite) }) {
-        Crossfade(allFavorite, animationSpec = LocalMotion.current.effects(), label = "favorite", modifier = Modifier.popOnChange(allFavorite)) { fav ->
-            Icon(
-                if (fav) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                contentDescription = if (fav) "Remove from Favorites" else "Add to Favorites",
-            )
-        }
-    }
-    ToolbarIconButton(
-        ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, { onTrashed(trashSelected(selection, items, actions)) }),
-    )
-    Box {
-        ToolbarIconButton(ToolbarAction("More options", Icons.Outlined.MoreVert, { menu = true }))
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text(dotCase(if (allSelected) "Select none" else "Select all")) },
-                leadingIcon = { Icon(if (allSelected) Icons.Outlined.Deselect else Icons.Outlined.SelectAll, contentDescription = null) },
-                onClick = {
-                    menu = false
-                    if (allSelected) selection.clear() else selection.selectAll(items)
-                },
-            )
-        }
-    }
-}
-
-/**
  * The contextual top bar of selection mode (design 5.6 and 6.1): close, "{n} selected" with rolling digits, and
  * "Select all" (or "Select none" once everything is). On `surfaceContainer`.
  */
@@ -223,7 +150,7 @@ fun SelectionTopBar(
     selection: SelectionState,
     items: List<MediaItem>,
     modifier: Modifier = Modifier,
-    windowInsets: WindowInsets = TopAppBarDefaults.windowInsets,
+    windowInsets: WindowInsets = topBarInsets(),
 ) {
     val allSelected by rememberAllSelected(selection, items)
     TopAppBar(
@@ -436,24 +363,5 @@ private fun rememberAllFavorite(selection: SelectionState, items: List<MediaItem
             val s = selection.ids
             s.isNotEmpty() && favorites.containsAll(s)
         }
-    }
-}
-
-/** Scales 1 to [HEART_PEAK] to 1 each time [key] changes after the first composition (design 7.8); none when reduced. */
-@Composable
-private fun Modifier.popOnChange(key: Boolean): Modifier {
-    val motion = LocalMotion.current
-    val scale = remember { Animatable(1f) }
-    val last = remember { mutableStateOf(key) }
-    LaunchedEffect(key) {
-        if (last.value == key) return@LaunchedEffect
-        last.value = key
-        if (motion.reduced) return@LaunchedEffect
-        scale.animateTo(HEART_PEAK, motion.spatialFast())
-        scale.animateTo(1f, motion.spatialFast())
-    }
-    return graphicsLayer {
-        scaleX = scale.value
-        scaleY = scale.value
     }
 }

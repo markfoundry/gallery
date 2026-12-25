@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.components.drawGlyph
+import com.markfoundry.gallery.ui.theme.DotTileSizes
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -44,16 +45,6 @@ fun dotInsetStep(p: Float): Float = ceil((p * DOT_PICK_MS / INSET_MS).coerceIn(0
 /** The check at [p]: 0 none, 1 a diagonal of three dots, 2 the 3 x 3 cluster, 3 the solid circle with its tick. */
 fun dotCheckStep(p: Float): Int = ceil(((p * DOT_PICK_MS - INSET_MS) / (DOT_PICK_MS - INSET_MS)).coerceIn(0f, 1f) * CHECK_STEPS).toInt()
 
-/** Tile selection sizes (DESIGN-DOT 5, "Tile selection"). */
-internal object DotTileSizes {
-    val inset: Dp = 9.dp
-    val frame: Dp = 2.dp
-    val check: Dp = 20.dp
-    val checkInset: Dp = 6.dp
-    val tick: Dp = 14.dp
-    val openRing: Dp = 18.dp
-    val ringDot: Dp = 2.dp
-}
 
 private const val RING_DOTS = 12
 private const val CLUSTER_PITCH = 0.3f

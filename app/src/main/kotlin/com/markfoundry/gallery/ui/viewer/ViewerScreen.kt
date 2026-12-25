@@ -4,7 +4,6 @@ import android.content.Context
 import android.text.format.DateFormat
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
@@ -99,9 +98,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
@@ -323,7 +322,7 @@ private fun ViewerContent(
 
     val chromeShown = (chrome || !autoHide) && !exiting
     // The status bar comes back as the viewer leaves, so the screen underneath never jumps when it reappears.
-    SystemBarsEffect(visible = chromeShown || sheet.isOpen || exiting, lightIcons = colors.lightIcons && !exiting)
+    ViewerSystemBars(visible = chromeShown || sheet.isOpen || exiting, lightIcons = colors.lightIcons && !exiting)
     KeepScreenOnEffect(settings.keepScreenOnInViewer)
 
     // One player for the whole viewer, playing the settled page only (and Motion Photo clips).
@@ -564,7 +563,8 @@ private fun ViewerContent(
             visible = chromeShown,
             enter = fadeIn(chromeFade) + slideInVertically(motion.spatial(IntOffset.VisibilityThreshold)) { -it / CHROME_SLIDE_PARTS },
             exit = fadeOut(chromeFade) + slideOutVertically(motion.spatialFast(IntOffset.VisibilityThreshold)) { -it / CHROME_SLIDE_PARTS },
-            modifier = Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = chromeAlpha() },
+            // Design 8: TalkBack reads the top bar first, then the photo, then the toolbar (the BarHost slot is last).
+            modifier = Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = chromeAlpha() }.semantics { isTraversalGroup = true; traversalIndex = -1f },
         ) {
             Box(Modifier.fillMaxWidth()) {
                 Box(Modifier.fillMaxWidth().height(TOP_SCRIM_HEIGHT).background(topScrim(colors)))
@@ -701,7 +701,7 @@ private fun ViewerContent(
             listOfNotNull(
                 ToolbarAction("Share", Icons.Outlined.Share, { actions.share(listOf(item), settings.stripLocationOnShare) }),
                 ToolbarAction(
-                    if (item.favorite) "Remove from favourites" else "Add to favourites",
+                    if (item.favorite) "Remove from Favorites" else "Add to Favorites",
                     if (item.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     { actions.setFavorite(listOf(item), !item.favorite) },
                     signal = item.favorite,
@@ -904,34 +904,6 @@ private suspend fun PointerInputScope.verticalGestures(
         }
         val vy = tracker.calculateVelocity().y
         if (mode == DragMode.DISMISS) onDismissEnd(vy) else onSheetEnd(-vy)
-    }
-}
-
-/** Hides the status and navigation bars with the chrome (they come back with a swipe), and keeps their icons readable. */
-@Composable
-private fun SystemBarsEffect(visible: Boolean, lightIcons: Boolean) {
-    val view = LocalView.current
-    val activity = LocalActivity.current ?: return
-    val controller = remember(activity) { WindowCompat.getInsetsController(activity.window, view) }
-    DisposableEffect(controller) {
-        val status = controller.isAppearanceLightStatusBars
-        val nav = controller.isAppearanceLightNavigationBars
-        val behavior = controller.systemBarsBehavior
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        onDispose {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-            controller.systemBarsBehavior = behavior
-            controller.isAppearanceLightStatusBars = status
-            controller.isAppearanceLightNavigationBars = nav
-        }
-    }
-    // Every recomposition: the app theme sets these too, and the viewer must win while it is open.
-    SideEffect {
-        controller.isAppearanceLightStatusBars = !lightIcons
-        controller.isAppearanceLightNavigationBars = !lightIcons
-    }
-    LaunchedEffect(visible) {
-        if (visible) controller.show(WindowInsetsCompat.Type.systemBars()) else controller.hide(WindowInsetsCompat.Type.systemBars())
     }
 }
 

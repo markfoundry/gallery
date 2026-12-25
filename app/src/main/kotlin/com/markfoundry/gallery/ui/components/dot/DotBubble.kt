@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.Spacing
 
 /** The bubble's dot form of a scroller label: "Dec 2026" to "DEC 26"; a year, an initial or a size only go to capitals. */

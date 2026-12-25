@@ -9,12 +9,13 @@ import org.junit.Test
 class RouteTest {
     @Test
     fun theRouteTableIsTheDesigns() {
-        // Design 4.3, in its order.
+        // Design 4.3, in its order, without the three stubs nobody opened (vault/import and vault/export are pages
+        // inside the Vault, onboarding is the permission gate).
         assertEquals(
             listOf(
                 "photos", "albums", "search", "settings", "settings/{page}", "album/{key}", "collection/{kind}", "viewer",
                 "editor/{id}", "memories", "memory/{id}", "people", "people/consent", "person/{id}", "person/{id}/review",
-                "vault", "vault/setup", "vault/import", "vault/export", "cleanup", "cleanup/{kind}", "albums/hidden", "onboarding",
+                "vault", "vault/setup", "cleanup", "cleanup/{kind}", "albums/hidden",
             ),
             Route.all,
         )
@@ -22,11 +23,21 @@ class RouteTest {
     }
 
     @Test
-    fun everyRouteIsAScreenOrAStub() {
+    fun everyRouteIsABuiltScreen() {
         val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER, Route.HIDDEN_ALBUMS, Route.SETTINGS_PAGE,
             Route.EDITOR, Route.CLEANUP, Route.CLEANUP_KIND, Route.PEOPLE, Route.PEOPLE_CONSENT, Route.PERSON, Route.PERSON_REVIEW, Route.MEMORIES, Route.MEMORY, Route.VAULT, Route.VAULT_SETUP)
-        assertEquals(Route.all.toSet(), built + stubScreens.keys)
-        assertTrue((built intersect stubScreens.keys).isEmpty())
+        assertEquals(Route.all.toSet(), built)
+    }
+
+    @Test
+    fun noScreenSaysItIsNotBuilt() {
+        // The owner's standing order: nothing half-built or "coming soon" is visible.
+        val main = java.io.File("src/main/kotlin/com/markfoundry/gallery")
+        val words = Regex(""""[^"]*(Not built yet|[Cc]oming soon|[Nn]ot available yet|in a later (build|step|version))[^"]*"""")
+        val found = main.walkTopDown().filter { it.isFile && it.extension == "kt" }
+            .flatMap { f -> f.readLines().withIndex().filter { words.containsMatchIn(it.value.substringBefore("//")) }.map { "${f.name}:${it.index + 1}" } }
+            .toList()
+        assertTrue(found.toString(), found.isEmpty())
     }
 
     @Test
@@ -41,9 +52,9 @@ class RouteTest {
     }
 
     @Test
-    fun fullScreenRoutesAreTheViewerEditorVaultAndWelcome() {
+    fun fullScreenRoutesAreTheViewerEditorAndVault() {
         assertTrue(Route.fullScreen.all { it in Route.all })
-        for (r in listOf(Route.VIEWER, Route.EDITOR, Route.VAULT, Route.VAULT_IMPORT, Route.ONBOARDING)) assertTrue(r, r in Route.fullScreen)
+        for (r in listOf(Route.VIEWER, Route.EDITOR, Route.VAULT, Route.VAULT_SETUP)) assertTrue(r, r in Route.fullScreen)
         for (r in Route.tabs + Route.SETTINGS + Route.ALBUM + Route.CLEANUP) assertFalse(r, r in Route.fullScreen)
     }
 

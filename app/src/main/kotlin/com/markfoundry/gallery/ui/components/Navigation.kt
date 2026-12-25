@@ -1,17 +1,13 @@
 package com.markfoundry.gallery.ui.components
 
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.unit.LayoutDirection
-import com.markfoundry.gallery.ui.components.dot.DotSizes
-import com.markfoundry.gallery.ui.theme.LocalUiStyle
-import com.markfoundry.gallery.ui.theme.isDot
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -21,6 +17,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -28,8 +25,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.LayoutDirection
 import com.markfoundry.gallery.settings.NavLabels
+import com.markfoundry.gallery.ui.theme.DotSizes
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.WidthClass
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 
@@ -51,7 +58,7 @@ fun DockedNavBar(
             NavigationBarItem(
                 selected = selected,
                 onClick = { onSelect(item) },
-                icon = { Icon(if (selected && !dot) item.selectedIcon else item.icon, contentDescription = if (labels == NavLabels.NEVER) item.label else null) },
+                icon = { Icon(if (selected && !dot) item.selectedIcon else item.icon, contentDescription = if (showsLabel(labels, selected)) null else item.label) },
                 label = if (labels == NavLabels.NEVER) null else ({ NavLabel(item.label, dot) }),
                 alwaysShowLabel = labels == NavLabels.ALWAYS,
                 colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -81,7 +88,7 @@ fun NavRail(
             NavigationRailItem(
                 selected = selected,
                 onClick = { onSelect(item) },
-                icon = { Icon(if (selected && !dot) item.selectedIcon else item.icon, contentDescription = if (labels == NavLabels.NEVER) item.label else null) },
+                icon = { Icon(if (selected && !dot) item.selectedIcon else item.icon, contentDescription = if (showsLabel(labels, selected)) null else item.label) },
                 label = if (labels == NavLabels.NEVER) null else ({ NavLabel(item.label, dot) }),
                 alwaysShowLabel = labels == NavLabels.ALWAYS,
                 colors = NavigationRailItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -92,6 +99,19 @@ fun NavRail(
             ToolbarIconButton(ToolbarAction("Settings", Icons.Outlined.Settings, onSettings), modifier = Modifier.padding(bottom = Spacing.m))
         }
     }
+}
+
+/**
+ * Window insets for a top bar on a screen that can sit beside the [NavRail]. On any width but compact the rail already
+ * covers a start cutout, so the bar keeps only its top and end insets and its title lines up with the content. Once
+ * the shell consumes that start inset next to the rail, this can return the default everywhere.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun topBarInsets(): WindowInsets = if (LocalWidthClass.current != WidthClass.COMPACT) {
+    TopAppBarDefaults.windowInsets.only(WindowInsetsSides.Top + WindowInsetsSides.End)
+} else {
+    TopAppBarDefaults.windowInsets
 }
 
 /**

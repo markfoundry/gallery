@@ -22,12 +22,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import com.markfoundry.gallery.domain.HeaderText
 import com.markfoundry.gallery.ui.theme.DOT_TRACKING
+import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
 
 /** Between the parts of a dot header and other dot rows. */
-internal val DotGap = 10.dp
+internal val DotGap = DotSizes.gap
 
 /** [style] in system monospace, tracked 0.08 em: the Dot label voice, whatever the current typography. */
 fun TextStyle.mono(): TextStyle = copy(fontFamily = FontFamily.Monospace, letterSpacing = DOT_TRACKING.em)
@@ -98,14 +99,14 @@ fun TabTitle(title: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Pushed screens: dot.header for 12 characters or fewer that the sheet has, else mono labelLarge (DESIGN-DOT 5). */
+/** Pushed screens: dot.header for 12 characters or fewer that the sheet has, else mono labelLarge (DESIGN-DOT 5); a heading. */
 @Composable
 fun PushedTitle(title: String, modifier: Modifier = Modifier) {
     when {
-        !LocalUiStyle.current.isDot -> Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+        !LocalUiStyle.current.isDot -> Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.semantics { heading() })
         title.length <= PUSHED_DOT_CHARS && DotFont.supports(title) ->
-            DotText(title, DotType.header, modifier, spoken = title, fallback = MaterialTheme.typography.titleMedium)
-        else -> Text(title.uppercase(), style = MaterialTheme.typography.labelLarge.mono(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+            DotText(title, DotType.header, modifier, spoken = title, heading = true, fallback = MaterialTheme.typography.titleMedium)
+        else -> Text(title.uppercase(), style = MaterialTheme.typography.labelLarge.mono(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.semantics { heading() })
     }
 }
 

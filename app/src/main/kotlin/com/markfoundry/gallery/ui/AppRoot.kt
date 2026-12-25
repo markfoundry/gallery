@@ -19,26 +19,20 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.PhotoAlbum
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Face
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -51,7 +45,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -110,8 +103,6 @@ import com.markfoundry.gallery.ui.components.LocalTabReselects
 import com.markfoundry.gallery.ui.components.NavItem
 import com.markfoundry.gallery.ui.components.NavRail
 import com.markfoundry.gallery.ui.components.TabReselects
-import com.markfoundry.gallery.ui.components.ToolbarAction
-import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberBarHostState
 import com.markfoundry.gallery.ui.components.rememberHaptics
 import com.markfoundry.gallery.ui.library.PhotosTab
@@ -157,23 +148,22 @@ object Route {
     const val PERSON_REVIEW = "person/{id}/review"
     const val VAULT = "vault"
     const val VAULT_SETUP = "vault/setup"
-    const val VAULT_IMPORT = "vault/import"
-    const val VAULT_EXPORT = "vault/export"
+    // polish4: no "vault/import", "vault/export" or "onboarding" routes; the Vault runs its own import and export
+    // pages inside VaultEntry and the welcome is PermissionGate, so those stubs were never opened.
     const val CLEANUP = "cleanup"
     const val CLEANUP_KIND = "cleanup/{kind}"
     const val HIDDEN_ALBUMS = "albums/hidden"
-    const val ONBOARDING = "onboarding"
 
     /** The three tab roots, in bar order. */
     val tabs = listOf(PHOTOS, ALBUMS, SEARCH)
 
-    /** No bar and no rail: the photo (or the vault, or the welcome) fills the screen. */
-    val fullScreen = setOf(VIEWER, EDITOR, VAULT, VAULT_SETUP, VAULT_IMPORT, VAULT_EXPORT, ONBOARDING)
+    /** No bar and no rail: the photo (or the vault) fills the screen. */
+    val fullScreen = setOf(VIEWER, EDITOR, VAULT, VAULT_SETUP) // polish4: stub routes removed
 
     val all = listOf(
         PHOTOS, ALBUMS, SEARCH, SETTINGS, SETTINGS_PAGE, ALBUM, COLLECTION, VIEWER, EDITOR, MEMORIES, MEMORY,
-        PEOPLE, PEOPLE_CONSENT, PERSON, PERSON_REVIEW, VAULT, VAULT_SETUP, VAULT_IMPORT, VAULT_EXPORT,
-        CLEANUP, CLEANUP_KIND, HIDDEN_ALBUMS, ONBOARDING,
+        PEOPLE, PEOPLE_CONSENT, PERSON, PERSON_REVIEW, VAULT, VAULT_SETUP,
+        CLEANUP, CLEANUP_KIND, HIDDEN_ALBUMS, // polish4: stub routes removed
     )
 
     fun startOf(tab: StartTab): String = when (tab) {
@@ -188,14 +178,7 @@ object Route {
     fun ownerTab(previous: String, route: String?): String = if (route != null && isTab(route)) route else previous
 }
 
-/** A screen that is not built yet: shown with [EmptyState] until its area lands (design 10.3). */
-data class StubScreen(val title: String, val icon: ImageVector)
-
-val stubScreens: Map<String, StubScreen> = mapOf(
-    Route.VAULT_IMPORT to StubScreen("Add to the Vault", Icons.Outlined.Lock),
-    Route.VAULT_EXPORT to StubScreen("Export the Vault", Icons.Outlined.Lock),
-    Route.ONBOARDING to StubScreen("Welcome", Icons.Outlined.PhotoLibrary),
-)
+// polish4: StubScreen and stubScreens removed; every route is a built screen.
 
 private val navItems = listOf(
     NavItem(Route.PHOTOS, "Photos", Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
@@ -212,7 +195,7 @@ private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, R
 
 /**
  * The shell (design 4): three tabs in the floating bar (or a rail on wide windows), Settings behind the gear, the
- * one bottom slot ([BarHost]), the routes of 4.3 (screens not built yet show [EmptyState]) and the shared-element
+ * one bottom slot ([BarHost]), the routes of 4.3 and the shared-element
  * scope for grid to viewer. Screens get the shared [LibraryViewModel] and open the viewer with `onOpen(list, index)`;
  * they never navigate to it themselves.
  */
@@ -506,9 +489,6 @@ private fun Routes(
                         )
                     }
                 }
-                for ((route, stub) in stubScreens) {
-                    screen(route) { Stub(stub, onBack = { nav.popBackStack() }) }
-                }
             }
         }
     }
@@ -546,20 +526,6 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.popEnter(m: Motion
 
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.popExit(m: MotionTokens): ExitTransition =
     if (fromViewer()) fadeOut(m.effects()) else if (betweenTabs() || m.reduced) fadeOut(m.effects()) else fadeOut(m.effects()) + scaleOut(m.spatial(), targetScale = 0.9f)
-
-/** A route whose screen is not built yet. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun Stub(stub: StubScreen, onBack: () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text(stub.title) },
-            navigationIcon = { ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack)) },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-        )
-        EmptyState(stub.icon, "Not built yet", body = "${stub.title} comes in a later build of Photos.")
-    }
-}
 
 /** TalkBack or another touch-exploration service: then bars never hide on scroll (design 8). */
 @Composable

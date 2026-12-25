@@ -2,15 +2,15 @@ package com.markfoundry.gallery.ui.viewer
 
 import android.graphics.drawable.Animatable as AnimatableDrawable
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.DecayAnimationSpec
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.rememberSplineBasedDecay
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -89,6 +89,7 @@ import com.markfoundry.gallery.domain.ZoomMath
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.ViewerSizes
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -429,7 +430,7 @@ internal fun ZoomableImage(
                 .padding(top = VIEWER_TOP_BAR_HEIGHT),
         ) {
             LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().height(2.dp),
+                modifier = Modifier.fillMaxWidth().height(ViewerSizes.loadingBar),
                 color = Color.White,
                 trackColor = Color.White.copy(alpha = 0.2f),
             )

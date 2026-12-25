@@ -90,7 +90,7 @@ import com.markfoundry.gallery.ui.Route
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.albums.OrganizeSizes
 import com.markfoundry.gallery.ui.albums.SelectionActionsHost
-import com.markfoundry.gallery.ui.albums.SelectionTopBar
+import com.markfoundry.gallery.ui.components.SelectionTopBar
 import com.markfoundry.gallery.ui.albums.aboveBar
 import com.markfoundry.gallery.ui.albums.fadeThrough
 import com.markfoundry.gallery.ui.albums.rememberPeopleOn
