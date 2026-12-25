@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.data
 
 import android.content.Context
+import android.provider.MediaStore
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -81,22 +82,28 @@ object CameraDetails {
      * [progress] instead. Cancelling the caller stops the pass at the next batch; what was read is kept. Every saved
      * batch goes to the [watch]ers.
      */
-    suspend fun run(context: Context, items: List<MediaItem>): CameraDetailsPass.Outcome? = gate.ifFree { pass(context, items) }
+    suspend fun run(context: Context, items: List<MediaItem>, scope: PruneScope): CameraDetailsPass.Outcome? = gate.ifFree { pass(context, items, scope) }
 
     /**
      * [run] that waits for a pass that is running (the charging worker, or this screen's own pass that was just
      * cancelled) and then reads what is left, instead of giving up. For the Stats screen, which has nobody to retry it.
      */
-    suspend fun runWhenFree(context: Context, items: List<MediaItem>): CameraDetailsPass.Outcome = gate.whenFree { pass(context, items) }
+    suspend fun runWhenFree(context: Context, items: List<MediaItem>, scope: PruneScope): CameraDetailsPass.Outcome = gate.whenFree { pass(context, items, scope) }
 
-    private suspend fun pass(context: Context, items: List<MediaItem>): CameraDetailsPass.Outcome {
+    private suspend fun pass(context: Context, items: List<MediaItem>, scope: PruneScope): CameraDetailsPass.Outcome {
         _running.value = true
         try {
-            val pass = CameraDetailsPass(store(context), ExifCameraReader(context.applicationContext))
+            val details = store(context)
+            val pass = CameraDetailsPass(details, ExifCameraReader(context.applicationContext))
             return withContext(thread) {
                 val job = currentCoroutineContext()[Job]
+                // Rows of photos that are not in [items] go only when their absence proves they are gone ([CameraPrune]).
+                val known = details.volumes()
+                val decision = CameraPrune.decide(scope.access, scope.mounted, known)
+                if (decision.volumes != known) details.saveVolumes(decision.volumes)
                 pass.run(
                     items,
+                    prune = decision.prune,
                     onProgress = { _progress.value = it },
                     active = { job?.isActive != false },
                     pause = { delay(PAUSE_MS) },
@@ -147,12 +154,21 @@ class LiveCameraDetails(private val load: () -> Map<Long, CameraDetail>) {
 /** The pass in the background, while the phone charges ([CameraDetailsScheduler]). It goes on where the last one stopped. */
 class CameraDetailsWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        // Without access there is nothing to read, and a list the user only partly let us see drops no rows ([CameraPrune]).
+        val access = MediaAccess.current(applicationContext)
+        if (access == Access.NONE) return Result.success()
+        // The volumes are read before and after the library: only the ones mounted both times count.
+        val before = mountedVolumes(applicationContext)
         // Read from MediaStore directly: the app may not be open, so there is no view model to ask.
         val items = (MediaSource.read(applicationContext) as? MediaRead.Items)?.items ?: return Result.retry()
+        val scope = PruneScope(access, CameraPrune.stable(before, mountedVolumes(applicationContext)))
         // null: the Stats screen runs the pass right now. Not done: come back (the work is still wanted).
-        return if (CameraDetails.run(applicationContext, items).finished()) Result.success() else Result.retry()
+        return if (CameraDetails.run(applicationContext, items, scope).finished()) Result.success() else Result.retry()
     }
 }
+
+/** The external volumes Android has mounted now; null when it will not say. */
+internal fun mountedVolumes(context: Context): Set<String>? = runCatching { MediaStore.getExternalVolumeNames(context).toSet() }.getOrNull()
 
 /** The pass read everything it could. A stopped pass, or none because another one holds the lock ([CameraDetails.run] null), is not. */
 internal fun CameraDetailsPass.Outcome?.finished(): Boolean = this == CameraDetailsPass.Outcome.DONE

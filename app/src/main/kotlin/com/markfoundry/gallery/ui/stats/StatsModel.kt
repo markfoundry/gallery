@@ -20,6 +20,7 @@ import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.LiveCameraDetails
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.OrganizeStores
+import com.markfoundry.gallery.data.PruneScope
 import com.markfoundry.gallery.data.StatsCacheFile
 import com.markfoundry.gallery.data.StatsMaker
 import com.markfoundry.gallery.data.readCameraDetailsWhileOpen
@@ -107,7 +108,7 @@ internal fun rememberStatsUi(vm: LibraryViewModel, retry: Int): StatsUi {
             progress = { withContext(Dispatchers.Default) { CameraDetailsPass.progressOf(library, live.rows()) } },
             queueWorker = { CameraDetailsScheduler.ensure(context) },
             // Waits for a pass that still holds the lock (the charging worker, or this screen's own that was just cancelled).
-            run = { CameraDetails.runWhenFree(context, library) },
+            run = { CameraDetails.runWhenFree(context, library, PruneScope(vm.access.value, vm.confirmedLibrary.value?.volumes)) },
             onError = { Log.w(TAG, "rememberStatsUi: the camera details pass failed", it) },
         )
     }
