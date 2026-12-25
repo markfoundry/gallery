@@ -178,11 +178,23 @@ object ConvertText {
         return skipped.groupingBy { it }.eachCount() to failed.size
     }
 
+    /** A run stopped because the tags could not take the photos' data over (the tags file cannot be read, or something it holds is not on disk). */
+    const val NOT_READY = "Stopped: your tags could not be read or saved, so nothing more was converted. Open Tags and choose Try again, then come back to Cleanup."
+
+    /** Undo all stopped because a store could not give the photos back: nothing was deleted, and asking again is safe. */
+    fun undoBlocked(stores: List<String>): String =
+        if ("tags" in stores) {
+            "Undo all stopped: your tags could not be put back on the JPGs, so nothing was deleted. Open Tags and choose Try again, then Undo all again."
+        } else {
+            "Undo all stopped: ${stores.joinToString(", ")} could not be put back on the JPGs, so nothing was deleted. Try Undo all again."
+        }
+
     /** The notification at the end of a run, or null when there is nothing to say (paused, nothing run). */
     fun ended(end: ConvertRun.End, run: RunState?, locale: Locale = Locale.getDefault()): String? {
         if (run == null) return null
         return when (end) {
             ConvertRun.End.NO_SPACE -> "Stopped: this phone is nearly full. Free some space, then resume in Cleanup."
+            ConvertRun.End.NOT_READY -> NOT_READY
             ConvertRun.End.DONE -> {
                 val waiting = run.waitingForTrash().size
                 if (waiting > 0) {

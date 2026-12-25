@@ -232,6 +232,18 @@ class TagsUpgradeTest {
     }
 
     @Test
+    fun aFileThatWouldNotBeReadableAfterwardsIsNeverStampedAsUpgraded() = inFile { file ->
+        // A second-layout file whose prints table lacks a column the loader reads: every step runs, but the app could not start on it.
+        make(file, fileIdLayout.replace(", missing_ms INTEGER NOT NULL DEFAULT 0)", ")") + "INSERT INTO tags (id, name, colour) VALUES (1, 'Beach', 2);\n")
+        val before = dump(file)
+        val db = Sqlite3UpgradeDb(file)
+        assertFalse("the check must say no", db.upgrade(1, TagsSql.VERSION))
+        assertTrue(db.failure.toString(), db.failure!!.message!!.contains("missing_ms"))
+        assertEquals("still the file it was, still version 1", before, dump(file))
+        assertEquals(1, version(file))
+    }
+
+    @Test
     fun aFailedLinkCopyNeverGoesOnToDeleteTheDuplicate() = inFile { file ->
         withDuplicateNames(file, mediaIdLayout)
         val before = dump(file)
