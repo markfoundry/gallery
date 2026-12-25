@@ -34,7 +34,6 @@ sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 [ -n "$sdk" ] || sdk="$HOME/Library/Android/sdk"
 tools_dir="$(find "$sdk/build-tools" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -1)"
 aapt2="$tools_dir/aapt2"
-apksigner="$tools_dir/apksigner"
 keytool="$JAVA_HOME/bin/keytool"
 bundletool() { "$here/bundletool.sh" "$@" 2>&1 | grep -v -e '^WARNING' -e '^INFO'; return "${PIPESTATUS[0]}"; }
 
@@ -42,6 +41,7 @@ aab="$root/app/build/outputs/bundle/release/app-release.aab"
 apk="$root/app/build/outputs/apk/release/app-release.apk"
 mapping="$root/app/build/outputs/mapping/release/mapping.txt"
 symbols="$root/app/build/outputs/native-debug-symbols/release/native-debug-symbols.zip"
+size_of() { wc -c < "$1" | tr -d ' '; }
 prop() { sed -n "s/^$1=//p" "$root/gradle.properties" | head -1; }
 
 names=(); verdicts=(); notes=()
@@ -104,7 +104,7 @@ if [ -f "$aab" ] && [ -f "$apk" ]; then
     dl="$(bundletool get-size total --apks="$work/app.apks" --device-spec="$spec" | sed -n '2p' | cut -d, -f1)"
     parts="$(unzip -l "$work/app.apks" | awk '/splits\/.*\.apk/ {printf "%s %.1f MB, ", $4, $1/1048576}' | sed 's|splits/||g;s|, $||')"
     if [ -n "$dl" ] && [ "$dl" -le $((size_limit_mb * 1048576)) ]; then
-      pass "SIZE" "aab $(( $(stat -f %z "$aab") / 1048576 )) MB, download for an arm64 phone $(( dl / 1048576 )) MB; installed splits: $parts"
+      pass "SIZE" "aab $(( $(size_of "$aab") / 1048576 )) MB, download for an arm64 phone $(( dl / 1048576 )) MB; installed splits: $parts"
     else
       fail "SIZE" "download size '${dl:-unknown}' bytes (limit ${size_limit_mb} MB)"
     fi
@@ -113,8 +113,9 @@ if [ -f "$aab" ] && [ -f "$apk" ]; then
   fi
 
   # ------------------------------------------------------------ mapping and symbols, no debug code
-  if [ -s "$mapping" ] && unzip -Z1 "$aab" | grep -q 'com.android.tools.build.obfuscation/proguard.map'; then
-    pass "MAPPING" "mapping.txt $(( $(stat -f %z "$mapping") / 1048576 )) MB, also inside the aab (Play reads it from there)"
+  aab_entries="$(unzip -Z1 "$aab")"   # a list in a variable: `unzip | grep -q` would fail under pipefail (grep stops early, unzip gets SIGPIPE)
+  if [ -s "$mapping" ] && grep -q 'com.android.tools.build.obfuscation/proguard.map' <<<"$aab_entries"; then
+    pass "MAPPING" "mapping.txt $(( $(size_of "$mapping") / 1048576 )) MB, also inside the aab (Play reads it from there)"
   else
     fail "MAPPING" "mapping.txt missing or not in the aab: R8 did not run"
   fi
@@ -135,10 +136,6 @@ if [ -f "$aab" ] && [ -f "$apk" ]; then
     fail "SIGNING" "DEBUG key (CN=Android Debug), SHA-256 $sha. Play rejects it: run tools/play/make-upload-key.sh, then build again"
   else
     pass "SIGNING" "upload key, SHA-256 $sha (compare with the fingerprint make-upload-key.sh printed)"
-  fi
-  if [ -x "$apksigner" ]; then
-    apk_sha="$("$apksigner" verify --print-certs "$apk" 2>/dev/null | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)"
-    [ -z "$apk_sha" ] || notes+=("apk signer SHA-256 $apk_sha") && true
   fi
 fi
 
