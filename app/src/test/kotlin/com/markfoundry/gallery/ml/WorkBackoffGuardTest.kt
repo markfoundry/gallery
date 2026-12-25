@@ -13,7 +13,7 @@ import org.junit.Test
  * never set a back-off (a stopped daily pass starts a catch-up request instead, `WorkerPass.retrySoon`).
  */
 class WorkBackoffGuardTest {
-    private val files = listOf("ml/ScanWorker.kt", "ml/smart/SmartScanWorker.kt").map { File("src/main/kotlin/com/markfoundry/gallery/$it") }
+    private val files = listOf("ml/ScanWorker.kt", "ml/smart/SmartScanWorker.kt", "ml/ocr/LiveTextWorker.kt").map { File("src/main/kotlin/com/markfoundry/gallery/$it") }
 
     /** The text of each periodic request chain: from its builder to the `.build()` that ends it. */
     private fun periodicChains(source: String): List<String> =

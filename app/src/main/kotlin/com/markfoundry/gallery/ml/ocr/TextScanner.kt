@@ -6,6 +6,8 @@ import com.markfoundry.gallery.ml.ModelLoadException
 import com.markfoundry.gallery.ml.PhotoDecoder
 import com.markfoundry.gallery.ml.ScanLibrary
 import com.markfoundry.gallery.ml.ScanPlanner
+import com.markfoundry.gallery.perf.Pacing
+import com.markfoundry.gallery.perf.Reason
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -16,6 +18,9 @@ object TextIndexTuning {
 
     /** Photos per checkpoint: each group is written to the index before the next starts (the resume point). */
     const val CHECKPOINT = 5
+
+    /** A pass paused this long lets go of the models (the check is made at the start of a pause round, so in practice a little later). */
+    const val PAUSE_CLOSE_MS = 45_000L
 
     /** The first-scan estimate on the Live Text page, in photos a second; both are guesses until a phone has measured its own. */
     const val SCAN_RATE_SLOW = 0.4f
@@ -51,7 +56,11 @@ enum class TextOutcome { NOT_ENABLED, NO_ACCESS, MODEL_FAILED, DONE, STOPPED, LI
  * One indexing pass, resumable (the shape of People's [com.markfoundry.gallery.ml.Scanner]): forget what left the scannable
  * set, then read the photos still to do, newest first, [checkpoint] at a time, each group written before the next starts, so
  * a stopped or killed pass loses at most one group. The recogniser is opened only when there is something to read and closed
- * when the pass ends. Pure: the Android parts come in as functions and interfaces, so it runs on the JVM.
+ * when the pass ends. [pacing] is asked after every photo and sleeps, pauses or stops the pass as the phone allows
+ * (docs/EFFICIENCY.md): a stop saves what the group holds and ends as STOPPED; a pass that waits in the process lets go of the
+ * models ([releaseModels]) when it has been paused [pauseCloseMs] or memory is short, and they open again on the next photo; a
+ * photo that then cannot be read because the models cannot be opened again ends the pass as STOPPED (tried again next time),
+ * not as broken models. Pure: the Android parts come in as functions and interfaces, so it runs on the JVM.
  */
 class TextScanner(
     private val enabled: () -> Boolean,
@@ -62,6 +71,9 @@ class TextScanner(
     private val now: () -> Long = System::currentTimeMillis,
     private val nanos: () -> Long = System::nanoTime,
     private val checkpoint: Int = TextIndexTuning.CHECKPOINT,
+    private val pacing: Pacing = Pacing.NONE,
+    private val releaseModels: () -> Unit = {},
+    private val pauseCloseMs: Long = TextIndexTuning.PAUSE_CLOSE_MS,
 ) {
     fun run(manual: Boolean = false, shouldStop: () -> Boolean = { false }, onProgress: (TextProgress) -> Unit = {}): TextOutcome {
         if (!enabled()) return end(onProgress, TextPhase.NOT_ENABLED, TextOutcome.NOT_ENABLED)
@@ -88,9 +100,12 @@ class TextScanner(
             return TextOutcome.MODEL_FAILED
         }
         var rate = 0f
+        // The models were let go during a pause and no photo has been read since: a model error now is a failed reopen.
+        var released = false
         try {
             for (group in plan.toScan.chunked(checkpoint.coerceAtLeast(1))) {
                 val t0 = nanos()
+                val paused0 = pacing.pausedMs
                 val records = ArrayList<TextRecord>(group.size)
                 for (item in group) {
                     if (shouldStop() || !enabled()) {
@@ -99,18 +114,35 @@ class TextScanner(
                         return TextOutcome.STOPPED
                     }
                     when (val read = read(recognizer, item.photoId, item.version, shouldStop)) {
-                        is Read.Done -> records += read.record
+                        is Read.Done -> {
+                            records += read.record
+                            released = false
+                        }
                         Read.Cancelled, Read.ModelFailed -> {
                             store.put(records)
-                            val phase = if (read == Read.ModelFailed) TextPhase.MODEL_FAILED else TextPhase.IDLE
-                            onProgress(TextProgress(phase, done + records.size, total, rate, manual))
-                            return if (read == Read.ModelFailed) TextOutcome.MODEL_FAILED else TextOutcome.STOPPED
+                            // Models that opened before and will not open again are tried again next time; only models that never
+                            // opened are broken.
+                            val broken = read == Read.ModelFailed && !released
+                            onProgress(TextProgress(if (broken) TextPhase.MODEL_FAILED else TextPhase.IDLE, done + records.size, total, rate, manual))
+                            return if (broken) TextOutcome.MODEL_FAILED else TextOutcome.STOPPED
                         }
+                    }
+                    val goOn = pacing.between { reason, pausedMs ->
+                        if (reason == Reason.LOW_MEMORY || pausedMs >= pauseCloseMs) {
+                            releaseModels()
+                            released = true
+                        }
+                    }
+                    if (!goOn) {
+                        store.put(records)
+                        onProgress(TextProgress(TextPhase.IDLE, done + records.size, total, rate, manual))
+                        return TextOutcome.STOPPED
                     }
                 }
                 store.put(records)
                 done += group.size
-                val seconds = (nanos() - t0) / 1e9f
+                // Time spent paused in the process is not work: it must not drag the speed (and "time left") down.
+                val seconds = (nanos() - t0) / 1e9f - (pacing.pausedMs - paused0) / 1000f
                 if (seconds > 0f) {
                     val r = group.size / seconds
                     rate = if (rate == 0f) r else rate * (1 - RATE_WEIGHT) + r * RATE_WEIGHT
@@ -148,6 +180,9 @@ class TextScanner(
             return failed
         } catch (_: OutOfMemoryError) {
             return failed
+        } finally {
+            // The decoder's pixel arrays are reused (a 1600 px photo is 7.7 MB): give this one back, whatever happened.
+            decoder.recycle(image)
         }
         if (result.isEmpty) return Read.Done(TextRecord(id, version, "", 0))
         val raw = TextIndexTuning.cap(result.text)

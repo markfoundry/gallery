@@ -49,6 +49,7 @@ import com.markfoundry.gallery.ml.ocr.TextIndexState
 import com.markfoundry.gallery.ml.ocr.TextProgress
 import com.markfoundry.gallery.ml.ocr.TextWorkState
 import com.markfoundry.gallery.ml.smart.SmartLibrary
+import com.markfoundry.gallery.perf.rememberScanStatusLine
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
@@ -165,6 +166,17 @@ fun LiveTextIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
             LiveTextText.indexLine(s.liveTextEnabled, s.liveTextIndex, ui.index.bytes, runtimeCounts(ui), ui.progress, ui.work, ui.paused, s.liveTextCharging, locale, modelReady),
             icon = Icons.Outlined.Storage,
         )
+        // "Paused: phone is warm", "Slowed: low memory", "Waiting: Smart search is scanning" (perf/ScanBudget).
+        if (index && modelReady) {
+            rememberScanStatusLine(LiveTextRuntime.JOB)?.let { line ->
+                Text(
+                    line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = Spacing.listItemHorizontal).semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
         val showBar = index && modelReady && ui.progress.total > 0 && !ui.progress.complete
         AnimatedVisibility(
             showBar,
