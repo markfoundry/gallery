@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Schedule
@@ -22,7 +24,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -38,6 +39,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,6 +52,9 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import com.markfoundry.gallery.actions.DateSaveMode
+import com.markfoundry.gallery.actions.OriginalWrites
+import com.markfoundry.gallery.actions.ShellActions
 import com.markfoundry.gallery.data.DateChange
 import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.DateResolver
@@ -59,10 +64,12 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.capturedDates
 import com.markfoundry.gallery.data.isSet
 import com.markfoundry.gallery.domain.DateEdits
+import com.markfoundry.gallery.settings.SaveEditMode
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -70,40 +77,93 @@ import kotlinx.coroutines.launch
 /** What a finished change said, and how to take it back (null when nothing changed). The host shows it with Undo. */
 class DateEditResult(val message: String, val undo: (() -> Unit)?)
 
-private enum class Step { CHOOSE, DATE, TIME }
+private enum class Step { CHOOSE, DATE, TIME, WHERE }
 
 /**
  * "Change date and time" (design 5.10 and the selection's "Edit date and time..."): the date picker, then the time
  * picker. For several items a first step chooses between setting them all to one date and time and shifting them by
- * days and hours. Only the app's own store changes ([DateOverrideStore], owner decision 7): no permission is asked and
- * the files are never written. "Reset to original" shows when an item has a date set in Photos. [onDone] gets the
- * message for an Undo snackbar; the library regroups by itself.
+ * days and hours. Where the new date goes is chosen too (owner request 12-25, [DateSaveChoices]): "In Photos only"
+ * (the app's own store, [DateOverrideStore]; nothing is asked and the files are not changed), "Write to the file" or
+ * "Save a copy with this date" ([OriginalWrites.writeDates], with progress and Cancel). For several items the choice is
+ * in the first step, for one it is the last step. The first choice follows Settings, "When saving an edit"
+ * ([preferred]). "Reset to original" shows when an item has a date set in Photos. [onDone] gets the message for an
+ * Undo snackbar; the library regroups by itself. [writes]: the screen's [OriginalWrites] (else the shell's); without
+ * either only Photos keeps dates.
  *
  * Photos whose date is only an estimate (the file name, its last change or when it was added) get their EXIF date
  * read first, off the main thread and with progress, so a change never starts from a guess when the camera recorded
  * the time (review 1225b, P2 5). One still without a real date is shifted from the date shown and stays shown as an
- * estimate.
+ * estimate, in Photos only whatever the choice.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DateEditDialog(items: List<MediaItem>, onDismiss: () -> Unit, onDone: (DateEditResult) -> Unit) {
+fun DateEditDialog(
+    items: List<MediaItem>,
+    onDismiss: () -> Unit,
+    onDone: (DateEditResult) -> Unit,
+    preferred: SaveEditMode = SaveEditMode.ASK,
+    writes: OriginalWrites? = null,
+) {
     if (items.isEmpty()) return
     val context = LocalContext.current
     val store = remember { DateOverrideStore.get(context) }
     val zone = remember { ZoneId.systemDefault() }
     val nowMs = remember { System.currentTimeMillis() }
     val many = items.size > 1
+    val files = writes ?: ShellActions.current?.originals
+    val canReadLocation = remember(files) { files?.canReadLocation == true }
     var step by rememberSaveable { mutableStateOf(if (many) Step.CHOOSE else Step.DATE) }
     var pickedDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pickedClock by rememberSaveable { mutableStateOf<Pair<Int, Int>?>(null) }
+    var mode by rememberSaveable { mutableStateOf(if (files == null) DateSaveMode.PHOTOS_ONLY else DateSaveChoices.start(preferred, items, canReadLocation)) }
     val canReset = items.any { it.dateSource.isSet }
     // The pickers start at the first item's date (the newest of a selection), or today when it has none.
     val startMs = items.first().takenMs.takeIf { DateResolver.settable(it, nowMs) } ?: nowMs
     val scope = rememberCoroutineScope()
     var reading by remember { mutableStateOf<String?>(null) }
     var readJob by remember { mutableStateOf<Job?>(null) }
+    // A write in progress: how far it got, and Cancel (checked between items).
+    var writing by remember { mutableStateOf(false) }
+    var written by remember { mutableIntStateOf(0) }
+    var writeTotal by remember { mutableIntStateOf(0) }
+    val stop = remember { AtomicBoolean(false) }
+    var stopping by remember { mutableStateOf(false) }
 
     fun finish(message: String, change: DateChange) {
         onDone(DateEditResult(message, if (change.count > 0) ({ store.undo(change) }) else null))
+    }
+
+    /** [plan] where [mode] says: Photos only, or the files (or copies) with what was only a guess kept in Photos. */
+    fun commit(plan: DateEdits.Plan) {
+        if (mode == DateSaveMode.PHOTOS_ONLY || files == null) {
+            val change = store.set(plan.dates, plan.estimated)
+            return finish(DateEditText.changed(change.count, plan.skipped), change)
+        }
+        val (toWrite, guesses) = DateSaveChoices.split(plan)
+        val guessed = if (guesses.isEmpty()) DateChange.NONE else store.set(guesses, plan.estimated)
+        val writeMode = mode
+        stop.set(false)
+        stopping = false
+        written = 0
+        writeTotal = toWrite.size
+        writing = true
+        scope.launch {
+            val result = files.writeDates(toWrite, writeMode, zone, stop::get) { n -> written = n }
+            writing = false
+            val app = context.applicationContext
+            val undo = if (result.undoable || guessed.count > 0) ({ DateWriteUndo.run(app, result, guessed, zone, files) }) else null
+            onDone(DateEditResult(DateEditText.written(result.outcome, guesses.size), undo))
+        }
+    }
+
+    val modeRows: (@Composable () -> Unit)? = if (files == null) null else ({ DateModeRows(items, mode, canReadLocation) { mode = it } })
+
+    if (writing) {
+        WritingStep(mode, written, writeTotal, stopping) {
+            stopping = true
+            stop.set(true)
+        }
+        return
     }
 
     /** The EXIF dates of the photos that need them ([DateEdits.needsRealDate]), then [then] on the main thread. */
@@ -140,13 +200,10 @@ fun DateEditDialog(items: List<MediaItem>, onDismiss: () -> Unit, onDone: (DateE
             nowMs = nowMs,
             canReset = canReset,
             reading = reading,
+            modeRows = modeRows,
             onSetAll = { step = Step.DATE },
             onShift = { days, hours ->
-                withRealDates { real ->
-                    val plan = DateEdits.shiftAll(items, days, hours, System.currentTimeMillis(), zone, real)
-                    val change = store.set(plan.dates, plan.estimated)
-                    finish(DateEditText.changed(change.count, plan.skipped), change)
-                }
+                withRealDates { real -> commit(DateEdits.shiftAll(items, days, hours, System.currentTimeMillis(), zone, real)) }
             },
             onReset = ::reset,
             onDismiss = onDismiss,
@@ -186,13 +243,21 @@ fun DateEditDialog(items: List<MediaItem>, onDismiss: () -> Unit, onDone: (DateE
                     }
                 },
             ) {
-                DatePicker(state, title = { PickerTitle() })
+                // Several items chose where the date goes first: the picker says it. One chooses after the time.
+                val line = when {
+                    files == null -> DateEditText.PHOTOS_ONLY_LINE
+                    many -> DateSaveChoices.options(items, canReadLocation).first { it.value == mode }.title
+                    else -> null
+                }
+                DatePicker(state, title = { PickerTitle(line) })
             }
         }
         Step.TIME -> {
-            val (hour, minute) = remember(startMs, zone) { DateEdits.clock(startMs, zone) }
+            val (hour, minute) = remember(startMs, zone) { pickedClock ?: DateEdits.clock(startMs, zone) }
             val time = rememberTimePickerState(hour, minute, DateFormat.is24HourFormat(context))
             var typing by rememberSaveable { mutableStateOf(false) }
+            // One item chooses where the date goes after the time; several chose it first.
+            val last = many || files == null
             TimePickerDialog(
                 onDismissRequest = onDismiss,
                 shape = GalleryShape.xl,
@@ -202,12 +267,13 @@ fun DateEditDialog(items: List<MediaItem>, onDismiss: () -> Unit, onDone: (DateE
                         val day = pickedDay ?: DateEdits.pickerDay(startMs, zone)
                         val hour = time.hour
                         val minute = time.minute
-                        withRealDates { real ->
-                            val plan = DateEdits.setAll(items, day, hour, minute, System.currentTimeMillis(), zone, real)
-                            val change = store.set(plan.dates)
-                            finish(DateEditText.changed(change.count, plan.skipped), change)
+                        if (last) {
+                            withRealDates { real -> commit(DateEdits.setAll(items, day, hour, minute, System.currentTimeMillis(), zone, real)) }
+                        } else {
+                            pickedClock = hour to minute
+                            step = Step.WHERE
                         }
-                    }) { Text(DateEditText.SAVE) }
+                    }) { Text(if (last) DateEditText.SAVE else DateEditText.NEXT) }
                 },
                 dismissButton = { TextButton(onClick = { step = Step.DATE }) { Text(DateEditText.BACK) } },
                 modeToggleButton = {
@@ -222,15 +288,30 @@ fun DateEditDialog(items: List<MediaItem>, onDismiss: () -> Unit, onDone: (DateE
                 if (typing) TimeInput(time) else TimePicker(time)
             }
         }
+        Step.WHERE -> {
+            val day = pickedDay ?: DateEdits.pickerDay(startMs, zone)
+            val (hour, minute) = pickedClock ?: DateEdits.clock(startMs, zone)
+            val locale = LocalConfiguration.current.locales[0]
+            val is24h = DateFormat.is24HourFormat(context)
+            val newMs = remember(day, hour, minute) { DateEdits.setAll(items, day, hour, minute, nowMs, zone).dates.firstOrNull()?.second }
+            WhereStep(
+                newDate = newMs?.let { DateEditText.at(it, zone, locale, is24h) },
+                rows = { modeRows?.invoke() },
+                reading = reading,
+                onSave = { withRealDates { real -> commit(DateEdits.setAll(items, day, hour, minute, System.currentTimeMillis(), zone, real)) } },
+                onBack = { step = Step.TIME },
+                onDismiss = onDismiss,
+            )
+        }
     }
 }
 
-/** The date picker's title: the dialog's name and that only Photos keeps the change (design 5.10). */
+/** The date picker's title: the dialog's name and, when it was chosen first, where the date goes. */
 @Composable
-private fun PickerTitle() {
+private fun PickerTitle(line: String?) {
     Column(Modifier.padding(start = Spacing.l, end = Spacing.sm, top = Spacing.m)) {
         Text(DateEditText.TITLE, style = MaterialTheme.typography.labelLarge)
-        Text(DateEditText.FILE_UNCHANGED, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (line != null) Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -242,6 +323,7 @@ private fun ChooseStep(
     nowMs: Long,
     canReset: Boolean,
     reading: String?,
+    modeRows: (@Composable () -> Unit)?,
     onSetAll: () -> Unit,
     onShift: (days: Int, hours: Int) -> Unit,
     onReset: () -> Unit,
@@ -279,7 +361,7 @@ private fun ChooseStep(
         shape = GalleryShape.xl,
         title = { Text(DateEditText.TITLE) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     SegmentedButton(selected = !shifting, onClick = { shifting = false }, shape = SegmentedButtonDefaults.itemShape(0, 2)) {
                         Text(DateEditText.SET_ALL)
@@ -307,18 +389,12 @@ private fun ChooseStep(
                         )
                     }
                 }
-                Text(DateEditText.FILE_UNCHANGED, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (reading != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text(
-                            reading,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                    }
+                if (modeRows != null) {
+                    modeRows()
+                } else {
+                    Text(DateEditText.PHOTOS_ONLY_LINE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (reading != null) ReadingLine(reading)
             }
         },
         confirmButton = {

@@ -41,7 +41,10 @@ class DateWriteResult internal constructor(
     internal val cleared: DateChange,
     internal val kept: DateChange,
     internal val copyDates: DateChange,
-)
+) {
+    /** Anything changed that Undo can put back: a file, a copy, or a date in Photos. */
+    val undoable: Boolean get() = outcome.undo.isNotEmpty() || cleared.count > 0 || kept.count > 0 || copyDates.count > 0
+}
 
 /** How "Remove location" went. */
 sealed interface LocationOutcome {

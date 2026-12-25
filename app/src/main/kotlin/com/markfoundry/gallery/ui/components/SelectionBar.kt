@@ -253,7 +253,7 @@ fun SelectionChrome(
                             albums.copyToFolder(selection.selected(items), onDone = selection::clear)
                         }
                     }
-                    // dates4: kept by Photos only, never written to the files.
+                    // dates4: in Photos only, into the files or as copies (owner request 12-25).
                     MenuAction(DateEditText.MENU, Icons.Outlined.EditCalendar) {
                         menu = false
                         dateEdit = selection.selected(items).let { chosen -> LongArray(chosen.size) { chosen[it].id } }
@@ -302,6 +302,8 @@ fun SelectionChrome(
         val chosen = remember(ids, items) { ids.toHashSet().let { wanted -> items.filter { it.id in wanted } } }
         DateEditDialog(
             chosen,
+            preferred = settings.saveEditMode,
+            writes = actions.originals,
             onDismiss = { dateEdit = null },
             onDone = { result ->
                 dateEdit = null
