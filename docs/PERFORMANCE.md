@@ -537,7 +537,8 @@ back). On this emulator most frames miss the deadline in every build, and a roun
 janky frames 101, 150, 106 in one set), so compare the builds side by side, not with other rounds.
 
 The strip went through three versions; each was measured against base in its own interleaved set (medians of three
-rounds; frames / janky / p90 / p99 / slow UI thread):
+rounds; frames / janky / p90 / p99 / slow UI thread). Version 3 is commit `7d420dd`; the cleanup commits after it
+(simplify pass) were not measured again.
 
 | Flow | Strip version | Base | fix | off |
 |---|---|---|---|---|
@@ -564,7 +565,7 @@ What changed:
 1. **Autoplay** (`VideoAutoplay.kt`). One `videoAutoplayMode` (Off, Muted by default, With sound). A muted video takes
    no audio focus (`setAudioAttributes(..., handleAudioFocus = false)`; unmute asks for it). Checked with `dumpsys
    audio`: while a video autoplayed muted, the focus stack was empty; after Unmute the app held `GAIN` with
-   `USAGE_MEDIA` / `CONTENT_TYPE_MOVIE`. off tracks base in every set, so autoplay costs nothing measurable.
+   `USAGE_MEDIA` / `CONTENT_TYPE_MOVIE`. off tracks base in both sets it ran in (versions 1 and 2), so autoplay costs nothing measurable.
 2. **Version 1 to 2.** The strip shows once the open transition ends. Expanding the bottom chrome for it laid the chrome
    out again on every frame of the expand (open: 268 frames against 205). Version 2 keeps the strip's room and only
    fades it.
@@ -625,7 +626,9 @@ second player); TalkBack reading the strip and the mute state; the strip under a
     ms frame that is almost all `Compose:onForgotten`, besides the close frame; none of the four base traces has one.
     The one kept fix trace (version 3) has a single long frame instead, the close, 0.7 s after BACK: 41.9 ms
     (`applyChanges` 28.7, `onForgotten` 12.9), of which the main thread ran 5.9 ms and slept the rest, in three waits
-    of about 12 ms. So something being disposed waits instead of working. The bottom chrome's `AnimatedVisibility` also drops the strip (20 or so thumbnails in a LazyRow)
-    whenever the chrome hides (tap to hide, sheet, leaving), and composes it again when the chrome shows. Next: a kept
-    base trace of the same flow and `sched_wakeup` events to name the thread the main thread waits for, and a strip
-    kept composed (alpha only) while the chrome is hidden.
+    of about 12 ms: in that close frame something being disposed waits instead of working. The separate
+    `onForgotten` frames in the other traces were not split into running and waiting time. The bottom chrome's
+    `AnimatedVisibility` also drops the strip (20 or so thumbnails in a LazyRow) whenever the chrome hides (tap to
+    hide, sheet, leaving), and composes it again when the chrome shows. Next: a kept base trace of the same flow and
+    `sched_wakeup` events to name the thread the main thread waits for, and a strip kept composed (alpha only) while
+    the chrome is hidden.
