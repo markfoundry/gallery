@@ -80,17 +80,18 @@ data class Snippet(val text: String, val highlights: List<IntRange>)
 
 /**
  * Searching the text found in photos (Live Text). A query is folded and split into words; a photo matches when every word
- * is there. A word matches at the start of a word (typing "pass" finds "password", not "bypass"); a word that starts with
- * Chinese or Japanese script matches anywhere, because those scripts have no spaces. Case, accents and full-width forms
- * do not matter.
+ * is there. A word matches at the start of a word (typing "pass" finds "password"); a word that starts with Chinese or
+ * Japanese script matches anywhere, because those scripts have no spaces. PP-OCRv4 also drops the spaces of small English
+ * print ("Thankyouforyourbusiness"), so a word of three letters or more is found inside a word too, ranked below the ones
+ * that start a word. Case, accents and full-width forms do not matter.
  */
 object TextSearch {
     /** At most this many words of a query are used. */
     const val MAX_TOKENS = 8
 
-    /** A better match has a higher [rank]: whole words first, then an earlier position. */
-    class Match(val firstPos: Int, val exactWords: Int) {
-        val rank: Int get() = exactWords * RANK_WORD - firstPos
+    /** A better match has a higher [rank]: whole words first, then words that start a word, then an earlier position. */
+    class Match(val firstPos: Int, val exactWords: Int, val startWords: Int) {
+        val rank: Int get() = exactWords * RANK_WORD + startWords * RANK_START - firstPos
     }
 
     /** The folded words of [query]; empty when there is nothing worth searching (no word, or only single Latin letters and symbols). */
@@ -105,10 +106,12 @@ object TextSearch {
         if (tokens.isEmpty()) return null
         var first = Int.MAX_VALUE
         var exactWords = 0
+        var startWords = 0
         for (token in tokens) {
             val unspaced = startsUnspaced(token)
             var from = 0
             var found = -1
+            var inside = -1
             var exact = false
             while (true) {
                 val p = norm.indexOf(token, from)
@@ -120,14 +123,21 @@ object TextSearch {
                         exact = true
                         break
                     }
+                } else if (inside < 0) {
+                    inside = p
                 }
                 from = p + 1
             }
-            if (found < 0) return null
-            if (found < first) first = found
+            val at = when {
+                found >= 0 -> found
+                inside >= 0 && token.length >= MIN_INSIDE -> inside
+                else -> return null
+            }
+            if (at < first) first = at
+            if (found >= 0) startWords++
             if (exact) exactWords++
         }
-        return Match(first, exactWords)
+        return Match(first, exactWords, startWords)
     }
 
     /**
@@ -145,7 +155,7 @@ object TextSearch {
             while (spans.size < MAX_MARKS) {
                 val p = n.text.indexOf(token, from)
                 if (p < 0) break
-                if (unspaced || p == 0 || !isWordChar(n.text[p - 1])) spans += n.start[p] until n.end[p + token.length - 1]
+                if (unspaced || p == 0 || !isWordChar(n.text[p - 1]) || token.length >= MIN_INSIDE) spans += n.start[p] until n.end[p + token.length - 1]
                 from = p + 1
             }
         }
@@ -164,6 +174,10 @@ object TextSearch {
     }
 
     private const val RANK_WORD = 1_000_000
+    private const val RANK_START = 100_000
+
+    /** A word shorter than this must start a word: "no" would be inside "know" and "casino". */
+    private const val MIN_INSIDE = 3
     private const val SNIPPET_CHARS = 90
     private const val MAX_MARKS = 40
 

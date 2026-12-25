@@ -71,13 +71,28 @@ class TextSearchTest {
     // --- matching ---
 
     @Test
-    fun latinWordsMatchByPrefixNotInTheMiddle() {
+    fun latinWordsMatchByPrefix() {
         val text = TextNorm.fold("Wi-Fi password: hunter2")
-        assertNotNull(TextSearch.match(text, listOf("pass")))
-        assertNotNull(TextSearch.match(text, listOf("hunter")))
-        assertNotNull(TextSearch.match(text, listOf("wi-fi")))
-        assertNull(TextSearch.match(text, listOf("word")))
-        assertNull(TextSearch.match(text, listOf("unter2")))
+        assertEquals(1, TextSearch.match(text, listOf("pass"))!!.startWords)
+        assertEquals(1, TextSearch.match(text, listOf("hunter"))!!.startWords)
+        assertEquals(1, TextSearch.match(text, listOf("wi-fi"))!!.startWords)
+    }
+
+    /** PP-OCRv4 often drops the spaces of small English print ("Thankyouforyourbusiness"), so a word is also found inside a run-on. */
+    @Test
+    fun aWordInsideARunOnStillMatchesButRanksBelowAWordStart() {
+        val runOn = TextSearch.match(TextNorm.fold("Thankyouforyourbusiness"), listOf("business"))!!
+        val spaced = TextSearch.match(TextNorm.fold("Thank you for your business"), listOf("business"))!!
+        assertEquals(0, runOn.startWords)
+        assertEquals(1, spaced.startWords)
+        assertTrue(spaced.rank > runOn.rank)
+        assertNotNull(TextSearch.match(TextNorm.fold("Wi-Fi password: hunter2"), listOf("word")))
+    }
+
+    @Test
+    fun twoLetterWordsNeedAWordStart() {
+        assertNotNull(TextSearch.match(TextNorm.fold("No entry"), listOf("no")))
+        assertNull(TextSearch.match(TextNorm.fold("I know"), listOf("no")))
     }
 
     @Test
@@ -88,9 +103,12 @@ class TextSearchTest {
     }
 
     @Test
-    fun digitsMatchAtTheStartOfANumberOnly() {
-        assertNotNull(TextSearch.match(TextNorm.fold("Order 12345 shipped"), listOf("123")))
-        assertNull(TextSearch.match(TextNorm.fold("Ref A12345"), listOf("123")))
+    fun digitsMatchInsideAnIdButRankBelowTheStartOfANumber() {
+        val number = TextSearch.match(TextNorm.fold("Order 12345 shipped"), listOf("123"))!!
+        val id = TextSearch.match(TextNorm.fold("Ref A12345"), listOf("123"))!!
+        assertEquals(1, number.startWords)
+        assertEquals(0, id.startWords)
+        assertTrue(number.rank > id.rank)
     }
 
     @Test
@@ -119,6 +137,12 @@ class TextSearchTest {
     }
 
     // --- snippets ---
+
+    @Test
+    fun theSnippetMarksAWordInsideARunOn() {
+        val s = TextSearch.snippet("Thankyouforyourbusiness", listOf("business"))!!
+        assertEquals("business", s.text.substring(s.highlights[0].first, s.highlights[0].last + 1))
+    }
 
     @Test
     fun theSnippetHighlightsWhatMatchedInTheOriginalSpelling() {
