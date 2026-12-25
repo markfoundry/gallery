@@ -18,6 +18,8 @@ import androidx.work.workDataOf
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ml.NoticeChannel
 import com.markfoundry.gallery.ml.ScanNotifications
+import com.markfoundry.gallery.ml.WorkerPass
+import com.markfoundry.gallery.ml.WorkerVerdict
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.ScanRunner
 import com.markfoundry.gallery.settings.AppSettings
@@ -56,7 +58,14 @@ class SmartScanWorker(context: Context, params: WorkerParameters) : CoroutineWor
         }
         if (outcome == SmartOutcome.LIBRARY_UNREADABLE) Log.w(TAG, "doWork: the library could not be read, retrying later")
         // STOPPED: the gate was busy, the phone said pause, or a higher priority scan took over: from the checkpoint, soon.
-        return if (outcome == SmartOutcome.STOPPED || outcome == SmartOutcome.LIBRARY_UNREADABLE) Result.retry() else Result.success()
+        if (outcome != SmartOutcome.STOPPED && outcome != SmartOutcome.LIBRARY_UNREADABLE) return Result.success()
+        return when (WorkerPass.retrySoon(periodic = SmartScheduler.DAILY in tags)) {
+            WorkerVerdict.CATCH_UP -> {
+                SmartScheduler.catchUp(applicationContext)
+                Result.success()
+            }
+            else -> Result.retry()
+        }
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = info(SmartProgress(SmartPhase.RUNNING, manual = true))
@@ -143,19 +152,22 @@ object SmartScheduler {
             return
         }
         val daily = PeriodicWorkRequestBuilder<SmartScanWorker>(PERIOD_HOURS, TimeUnit.HOURS)
+            // No back-off here: WorkManager throws on one for work that needs an idle phone; a stopped daily pass starts [catchUp].
             .setConstraints(constraints(s.smartSearchCharging, idle = true))
-            .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_MINUTES, TimeUnit.MINUTES)
             .addTag(DAILY)
             .build()
         wm.enqueueUniquePeriodicWork(DAILY, ExistingPeriodicWorkPolicy.UPDATE, daily)
-        if (newPhotos) {
-            val now = OneTimeWorkRequestBuilder<SmartScanWorker>()
-                .setConstraints(constraints(s.smartSearchCharging))
-                .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_MINUTES, TimeUnit.MINUTES)
-                .addTag(CATCH_UP)
-                .build()
-            wm.enqueueUniqueWork(CATCH_UP, ExistingWorkPolicy.KEEP, now)
-        }
+        if (newPhotos) catchUp(context, s)
+    }
+
+    /** A pass for the photos added since the last one, or the rest of a daily pass that stopped early: no idle wait, short linear back-off. */
+    fun catchUp(context: Context, s: AppSettings = settings(context)) {
+        val request = OneTimeWorkRequestBuilder<SmartScanWorker>()
+            .setConstraints(constraints(s.smartSearchCharging))
+            .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_MINUTES, TimeUnit.MINUTES)
+            .addTag(CATCH_UP)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(CATCH_UP, ExistingWorkPolicy.KEEP, request)
     }
 
     /** Pause: stops a running pass (it keeps its checkpoint) and holds automatic ones until Resume or "Scan now". */

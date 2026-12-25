@@ -26,6 +26,8 @@ object ScanPolicy {
     /**
      * A pass that yielded (another scan, a hot or low phone, the system's time limit) is tried again after this many
      * minutes, then 2x, 3x ... (linear): the checkpoint makes a retry cheap and a yield is not a failure to back away from.
+     * Not for work that needs an idle phone: WorkManager refuses a back-off on those (it throws when the request is built),
+     * so the daily pass ends normally and a one-time catch-up pass ([UNIQUE_CATCH_UP], no idle constraint) goes on instead.
      */
     const val RETRY_MINUTES = 2L
 
@@ -40,6 +42,7 @@ object ScanPolicy {
     const val MODEL_MIN_OPEN_MS = 60_000L
     const val UNIQUE_BACKGROUND = "people-scan"
     const val UNIQUE_NOW = "people-scan-now"
+    const val UNIQUE_CATCH_UP = "people-scan-catchup"
 
     /** Overnight work: on the charger (unless the user turned that off), battery not low, phone idle. */
     fun background(onlyWhileCharging: Boolean) = ScanConstraints(requiresCharging = onlyWhileCharging, requiresBatteryNotLow = true, requiresDeviceIdle = true)

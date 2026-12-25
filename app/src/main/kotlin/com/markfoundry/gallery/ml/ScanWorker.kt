@@ -70,8 +70,16 @@ class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 }.also { if (it == ScanOutcome.LIBRARY_UNREADABLE) Log.w(TAG, "doWork: the library could not be read, retrying later") }
             },
             retry = WorkerPass::retryPeople,
+            periodic = ScanPolicy.UNIQUE_BACKGROUND in tags,
         )
-        return if (verdict == WorkerVerdict.RETRY) Result.retry() else Result.success()
+        return when (verdict) {
+            WorkerVerdict.RETRY -> Result.retry()
+            WorkerVerdict.CATCH_UP -> {
+                ScanScheduler.catchUp(applicationContext, runtime.prefs.value.onlyWhileCharging)
+                Result.success()
+            }
+            WorkerVerdict.SUCCESS -> Result.success()
+        }
     }
 
     /** Asked for by WorkManager when it runs this work in the foreground itself. */
@@ -170,8 +178,8 @@ object ScanScheduler {
     /** The daily background pass (kept, or updated when "Scan only while charging" changes). */
     fun scheduleBackground(context: Context, onlyWhileCharging: Boolean) {
         val request = PeriodicWorkRequestBuilder<ScanWorker>(ScanPolicy.PERIOD_HOURS, TimeUnit.HOURS)
+            // No back-off here: WorkManager throws on one for work that needs an idle phone (see ScanPolicy.RETRY_MINUTES).
             .setConstraints(constraints(ScanPolicy.background(onlyWhileCharging)))
-            .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
             .addTag(ScanPolicy.UNIQUE_BACKGROUND)
             .build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(ScanPolicy.UNIQUE_BACKGROUND, ExistingPeriodicWorkPolicy.UPDATE, request)
@@ -188,6 +196,20 @@ object ScanScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(ScanPolicy.UNIQUE_NOW, ExistingWorkPolicy.KEEP, request)
     }
 
+    /**
+     * The daily pass stopped early (a hot phone, another scan, the system's time limit): go on from the checkpoint soon. Not
+     * constrained to an idle phone (the daily pass already was), so it can have the short linear back-off.
+     */
+    fun catchUp(context: Context, onlyWhileCharging: Boolean) {
+        val request = OneTimeWorkRequestBuilder<ScanWorker>()
+            .setConstraints(constraints(ScanPolicy.background(onlyWhileCharging).copy(requiresDeviceIdle = false)))
+            .setInitialDelay(ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
+            .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
+            .addTag(ScanPolicy.UNIQUE_CATCH_UP)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(ScanPolicy.UNIQUE_CATCH_UP, ExistingWorkPolicy.KEEP, request)
+    }
+
     /** "Pause": stops a "Scan now" pass; the background pass still waits for the charger. */
     fun pause(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(ScanPolicy.UNIQUE_NOW)
@@ -198,11 +220,12 @@ object ScanScheduler {
         Perf.status.clear(ScanWorker.JOB)
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(ScanPolicy.UNIQUE_NOW)
+        wm.cancelUniqueWork(ScanPolicy.UNIQUE_CATCH_UP)
         wm.cancelUniqueWork(ScanPolicy.UNIQUE_BACKGROUND)
     }
 
     fun state(context: Context): Flow<ScanWorkState> = WorkManager.getInstance(context)
-        .getWorkInfosFlow(WorkQuery.fromUniqueWorkNames(ScanPolicy.UNIQUE_BACKGROUND, ScanPolicy.UNIQUE_NOW))
+        .getWorkInfosFlow(WorkQuery.fromUniqueWorkNames(ScanPolicy.UNIQUE_BACKGROUND, ScanPolicy.UNIQUE_NOW, ScanPolicy.UNIQUE_CATCH_UP))
         .map { infos ->
             val running = infos.filter { it.state == WorkInfo.State.RUNNING }
             val manual = running.any { ScanPolicy.UNIQUE_NOW in it.tags }

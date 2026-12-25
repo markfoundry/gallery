@@ -100,4 +100,20 @@ class WorkerPassTest {
         val names = listOf(ScanWorker.JOB, SmartRuntime.JOB, CleanupEngine.JOB, PlaceIndex.JOB_NAME)
         assertEquals(names.toString(), names.toSet().size, names.size)
     }
+
+    @Test
+    fun anIdleConstrainedDailyPassCannotHaveABackoffSoItEndsNormallyAndStartsACatchUpInstead() = run {
+        assertEquals(WorkerVerdict.RETRY, WorkerPass.retrySoon(periodic = false))
+        assertEquals(WorkerVerdict.CATCH_UP, WorkerPass.retrySoon(periodic = true))
+        device = DeviceState(thermalStatus = Thermal.SEVERE)
+        val daily = WorkerPass.run(runner, auto, goForeground = { false }, scan = { r, _ -> if (r.pacing { false }.mayStart()) ScanOutcome.DONE else ScanOutcome.STOPPED }, retry = WorkerPass::retryPeople, periodic = true)
+        assertEquals(WorkerVerdict.CATCH_UP, daily)
+        val holder = runner.gate.acquire(ScanJob("Smart search", JobPriority.MANUAL))
+        device = DeviceState()
+        val busy = WorkerPass.run(runner, manual, goForeground = { false }, scan = { _, _ -> ScanOutcome.DONE }, retry = WorkerPass::retryPeople, periodic = true, manualWaitMs = 20)
+        holder.close()
+        assertEquals("a periodic pass that never got the gate also goes on later", WorkerVerdict.CATCH_UP, busy)
+        val done = WorkerPass.run(runner, auto, goForeground = { false }, scan = { _, _ -> ScanOutcome.DONE }, retry = WorkerPass::retryPeople, periodic = true)
+        assertEquals(WorkerVerdict.SUCCESS, done)
+    }
 }
