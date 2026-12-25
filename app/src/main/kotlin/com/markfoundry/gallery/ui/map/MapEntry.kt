@@ -162,13 +162,17 @@ fun MapEntry(
                 val ref = decodeRef(page.removePrefix(PAGE_CLUSTER))
                 val sort = settings.sortKey to settings.sortDescending
                 val found by produceState<Lookup?>(null, data, ref, sort) {
-                    value = if (data == null || ref == null) null else withContext(Dispatchers.Default) { Lookup(ref, resolve(vm, data, ref)) }
+                    // Sorted here, off the main thread, once per change: a big dot is tens of thousands of photos.
+                    value = if (data == null || ref == null) null else withContext(Dispatchers.Default) {
+                        val resolved = resolve(vm, data, ref)
+                        Lookup(ref, resolved, resolved?.let { Sorting.apply(it.items, sort.first, sort.second) })
+                    }
                 }
                 val photos = found?.found
                 MapListScreen(
                     title = photos?.let { MapText.photos(it.items.size) } ?: "Photos",
                     subtitle = photos?.info?.let { listOfNotNull(it.place, it.dates).joinToString("  ·  ") },
-                    all = found?.let { photos?.items?.let { list -> Sorting.apply(list, settings.sortKey, settings.sortDescending) } ?: emptyList() },
+                    all = found?.let { it.sorted ?: emptyList() },
                     emptyBody = "These photos moved or were deleted.",
                     settings = settings, actions = actions, vm = vm, onOpen = onOpen, onBack = ::pop,
                 )
@@ -437,7 +441,7 @@ private fun MapListScreen(
 }
 
 /** The answer to "what is in this dot": [found] is null when its cell holds no photo now. */
-private class Lookup(val ref: ClusterRef, val found: Resolved?)
+private class Lookup(val ref: ClusterRef, val found: Resolved?, val sorted: List<MediaItem>? = null)
 
 /** A dot opened: where it is, its photos newest first and the box round them. */
 private class Resolved(val info: ClusterInfo, val items: List<MediaItem>, val lat: Double, val lon: Double, val bounds: GeoBounds)
