@@ -1,0 +1,93 @@
+package com.markfoundry.gallery.actions
+
+import com.markfoundry.gallery.domain.FormatSniffer
+import com.markfoundry.gallery.domain.FormatSupport
+import com.markfoundry.gallery.edit.ReplaceRules
+
+/** What the rotate does with a file, by its format (docs/ROTATE.md). The rule: the format and the size class stay. */
+sealed interface RotateStrategy {
+    /** A JPEG: the EXIF orientation changes in place ([RotateEngine]), else a lossless copy. */
+    data object Jpeg : RotateStrategy
+
+    /** A HEIC or HEIF still: the container's `irot` changes ([HeifRotate]), else a HEIC re-encode near the old size. */
+    data object Heif : RotateStrategy
+
+    /** A PNG: decoded, turned and written as a PNG copy (lossless, transparency kept). */
+    data object Png : RotateStrategy
+
+    /** A WebP still: decoded, turned and written as a WebP copy in the same mode. */
+    data class Webp(val lossless: Boolean) : RotateStrategy
+
+    /** Rotating is not offered; [reason] is the one line the screen shows. */
+    data class Blocked(val reason: String) : RotateStrategy
+
+    /**
+     * The phone cannot write [format] again: the only way is a JPEG copy, which is never made unless the user asks
+     * for it by name. [why] is the one line that says why.
+     */
+    data class JpegOnRequest(val format: String, val why: String) : RotateStrategy
+}
+
+object RotateRules {
+    /** A re-encoded copy may be at most this many times the bytes of the file it came from. */
+    const val MAX_SIZE_RATIO = 1.3
+
+    fun withinCap(bytes: Long, source: Long): Boolean = source > 0 && bytes <= source * MAX_SIZE_RATIO
+
+    /**
+     * The strategy for a file whose first bytes are [head] and whose library type is [mime]. The header decides (a HEIC
+     * named .jpg is a HEIC); the type only when the header says nothing.
+     */
+    fun strategy(head: ByteArray, mime: String): RotateStrategy {
+        val sniffed = FormatSniffer.sniff(head)
+        val format = sniffed.format ?: FormatSupport.byMime(mime) ?: return Blocked.unknown()
+        val animated = sniffed.animated == true
+        return when (format.name) {
+            "JPEG" -> RotateStrategy.Jpeg
+            "PNG" -> if (animated) Blocked.animated("PNG") else RotateStrategy.Png
+            "WebP" -> if (animated) Blocked.animated("WebP") else RotateStrategy.Webp(ReplaceRules.isLosslessWebp(head))
+            "GIF" -> RotateStrategy.Blocked("GIFs can't be rotated here: only the first frame would be kept.")
+            // A sequence is told by its moov box, which the HEIF reader sees; the brands alone do not decide.
+            "HEIC", "HEIF" -> RotateStrategy.Heif
+            "AVIF" -> if (animated) {
+                Blocked.animated("AVIF")
+            } else {
+                RotateStrategy.JpegOnRequest("AVIF", "Photos can't write AVIF files on this phone, so it can't turn this one and keep it an AVIF.")
+            }
+            else -> when {
+                format.raw -> RotateStrategy.Blocked("Photos can't rotate camera RAW files.")
+                format.kind.name == "IMAGE" && format.decodeSince != null ->
+                    RotateStrategy.JpegOnRequest(format.name, "Photos can't write ${format.name} files, so it can't turn this one and keep it a ${format.name}.")
+                else -> RotateStrategy.Blocked("Photos can't rotate ${format.name} files.")
+            }
+        }
+    }
+
+    fun extensionOf(strategy: RotateStrategy): String = when (strategy) {
+        RotateStrategy.Heif -> "heic"
+        RotateStrategy.Png -> "png"
+        is RotateStrategy.Webp -> "webp"
+        else -> "jpg"
+    }
+
+    fun mimeOf(strategy: RotateStrategy): String = when (strategy) {
+        RotateStrategy.Heif -> "image/heic"
+        RotateStrategy.Png -> "image/png"
+        is RotateStrategy.Webp -> "image/webp"
+        else -> "image/jpeg"
+    }
+
+    /** The format's plain name as the screen says it ("HEIC", "PNG", "WebP", "JPEG"). */
+    fun nameOf(strategy: RotateStrategy): String = when (strategy) {
+        RotateStrategy.Heif -> "HEIC"
+        RotateStrategy.Png -> "PNG"
+        is RotateStrategy.Webp -> "WebP"
+        else -> "JPEG"
+    }
+
+    private object Blocked {
+        fun animated(name: String) = RotateStrategy.Blocked("Animated $name photos can't be rotated here: only the first frame would be kept.")
+
+        fun unknown() = RotateStrategy.Blocked("Photos can't rotate this kind of file.")
+    }
+}
