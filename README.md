@@ -207,7 +207,7 @@ Not in the app yet:
 
 - Android 11 or newer.
 - A phone with a 64-bit ARM processor (arm64), which most recent phones have.
-- About 40 MB of space for the app.
+- About 55 MB of space for the app (the two Live Text models are 15 MB of it).
 - Smart search: about 150 MB more for its model files, plus the small index.
 
 Some parts need a newer Android: media management and AVIF need Android 12, choosing only some photos needs Android 14.
