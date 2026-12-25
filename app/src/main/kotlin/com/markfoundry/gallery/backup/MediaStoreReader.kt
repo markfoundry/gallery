@@ -19,8 +19,15 @@ class MediaStoreReader(context: Context) : SourceReader {
     private val original = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     override fun open(source: BackupSource): InputStream? {
-        val collection = if (source.mime.startsWith("video/")) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val collection = collectionOf(source)
         val uri = ContentUris.withAppendedId(collection, source.mediaId)
         return app.contentResolver.openInputStream(if (original) MediaStore.setRequireOriginal(uri) else uri)
+    }
+
+    private fun collectionOf(source: BackupSource) = when {
+        // MediaStore left the row untyped: its id is only in the Files table (the library reads it from there too).
+        source.untyped -> MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        source.mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
     }
 }

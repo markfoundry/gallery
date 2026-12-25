@@ -30,6 +30,8 @@ data class BackupSource(
     /** The library id the bytes are read through. */
     val mediaId: Long,
     val mime: String,
+    /** MediaStore left the row untyped: its id is in the Files table, not Images or Video. */
+    val untyped: Boolean = false,
 )
 
 /**
@@ -37,14 +39,23 @@ data class BackupSource(
  * takes, and a numbered name instead of an overwrite. Pure Kotlin.
  */
 object BackupLayout {
-    /** The longest file name written (most file systems stop at 255 bytes; the rest is room for " (1)"). */
+    /**
+     * The longest file name written, in UTF-8 bytes (FAT, exFAT and ext4 stop at 255 bytes, not characters; the rest is
+     * room for " (1)" and the temporary suffix).
+     */
     const val MAX_NAME = 200
     private const val MAX_SEGMENT = 120
+
+    /** The folder a backup writes into, under the folder or drive the user picked. It holds a [NOMEDIA] file. */
+    const val FOLDER = "Photos backup"
+
+    /** An empty file that tells Android's media scanner to leave a folder, and the ones below it, out of the library. */
+    const val NOMEDIA = ".nomedia"
 
     /** Added to the name while a file is being copied; a file with it is ours and may be removed. */
     const val TEMP_SUFFIX = ".photos-part"
 
-    private val refused = Regex("""[\\/:*?"<>|\u0000-\u001f]""")
+    private val refused = Regex("""[\\/:*?"<>|\u0000-\u001f\u007f]""")
 
     /** The folders under the destination for [source]: [zone] decides which month a late evening photo belongs to. */
     fun folders(arrangement: BackupArrangement, source: BackupSource, zone: ZoneId = ZoneId.systemDefault()): List<String> = when (arrangement) {
@@ -62,17 +73,33 @@ object BackupLayout {
     fun safeSegment(raw: String): String {
         val cleaned = refused.replace(raw, "_").trim().trimEnd('.', ' ')
         if (cleaned.isEmpty() || cleaned.all { it == '.' }) return "_"
-        return cleaned.take(MAX_SEGMENT).trimEnd('.', ' ').ifEmpty { "_" }
+        return cut(cleaned, MAX_SEGMENT).trimEnd('.', ' ').ifEmpty { "_" }
     }
 
-    /** A file name a drive takes: [safeSegment]'s rules, cut to [MAX_NAME] with the extension kept. */
+    /** A file name a drive takes: [safeSegment]'s rules, cut to [MAX_NAME] bytes with the extension kept. */
     fun fileName(raw: String): String {
         val cleaned = refused.replace(raw, "_").trim().trimEnd('.', ' ')
         if (cleaned.isEmpty() || cleaned.all { it == '.' }) return "file"
-        if (cleaned.length <= MAX_NAME) return cleaned
+        if (utf8Size(cleaned) <= MAX_NAME) return cleaned
         val dot = cleaned.lastIndexOf('.')
-        val ext = if (dot > 0 && cleaned.length - dot <= 12) cleaned.substring(dot) else ""
-        return cleaned.substring(0, MAX_NAME - ext.length) + ext
+        val ext = if (dot > 0 && utf8Size(cleaned.substring(dot)) <= 12) cleaned.substring(dot) else ""
+        return cut(cleaned.substring(0, cleaned.length - ext.length), MAX_NAME - utf8Size(ext)) + ext
+    }
+
+    private fun utf8Size(s: String): Int = s.codePoints().map { if (it < 0x80) 1 else if (it < 0x800) 2 else if (it < 0x10000) 3 else 4 }.sum()
+
+    /** [s] cut to at most [maxBytes] bytes of UTF-8, never in the middle of a character. */
+    private fun cut(s: String, maxBytes: Int): String {
+        var bytes = 0
+        var end = 0
+        while (end < s.length) {
+            val cp = s.codePointAt(end)
+            val size = if (cp < 0x80) 1 else if (cp < 0x800) 2 else if (cp < 0x10000) 3 else 4
+            if (bytes + size > maxBytes) break
+            bytes += size
+            end += Character.charCount(cp)
+        }
+        return s.substring(0, end)
     }
 
     /** [name], or "name (1).ext", "name (2).ext" ... for the first one [taken] does not know. Never overwrites. */

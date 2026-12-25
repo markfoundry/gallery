@@ -69,6 +69,36 @@ class BackupLayoutTest {
     }
 
     @Test
+    fun namesAreCutByUtf8BytesNotCharacters() {
+        // 255 bytes is the limit of FAT, exFAT and ext4: 100 Hindi letters are 300 bytes, not 100.
+        val name = "\u0915".repeat(100) + ".jpg"
+        val safe = BackupLayout.fileName(name)
+        assertTrue(safe.endsWith(".jpg"))
+        assertTrue("${safe.toByteArray().size} bytes", safe.toByteArray().size <= BackupLayout.MAX_NAME)
+        assertTrue(safe.length < 100)
+        // An emoji is four bytes and two chars: never cut in the middle.
+        val emoji = BackupLayout.fileName("\uD83D\uDE00".repeat(80) + ".png")
+        assertTrue(emoji.toByteArray().size <= BackupLayout.MAX_NAME)
+        assertEquals(emoji, String(emoji.toByteArray()))
+        val folder = BackupLayout.safeSegment("\u0915".repeat(100))
+        assertTrue(folder.toByteArray().size <= 120)
+    }
+
+    @Test
+    fun theTempNameStillFitsAfterTheLongestName() {
+        val name = BackupLayout.fileName("\u0915".repeat(200) + ".jpeg")
+        val numbered = BackupLayout.freeName(name) { it == name || it.endsWith(" (1).jpeg") }
+        assertTrue(numbered.endsWith(" (2).jpeg"))
+        assertTrue(BackupLayout.tempName(numbered).toByteArray().size <= 255)
+    }
+
+    @Test
+    fun theDeleteCharacterIsReplacedToo() {
+        assertEquals("a_b", BackupLayout.safeSegment("a\u007fb"))
+        assertEquals("a_b.jpg", BackupLayout.fileName("a\u007fb.jpg"))
+    }
+
+    @Test
     fun anEmptyNameBecomesFile() {
         assertEquals("file", BackupLayout.fileName(""))
         assertEquals("file", BackupLayout.fileName("..."))

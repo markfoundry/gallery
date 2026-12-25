@@ -187,4 +187,44 @@ class BackupPlanTest {
     fun aRunStoppedPartWayIsNotCalledComplete() {
         assertFalse(BackupRun(finishedMs = 1, copied = 3, bytes = 9, failed = 0, complete = false).complete)
     }
+
+    // ---- what the drive and the ledger remember
+
+    @Test
+    fun aRecordedCopyThatIsNotOnTheDriveAnymoreIsPendingAgain() {
+        val a = src("a/1.jpg")
+        val b = src("a/2.jpg")
+        val ledger = mapOf(a.key to record(a.key), b.key to record(b.key))
+        val plan = BackupPlanner.plan(listOf(a, b), ledger, isOnDrive = { it.key != b.key })
+        assertEquals(listOf(b.key), plan.pending.map { it.key })
+        assertEquals(1, plan.done)
+        assertEquals(1, plan.missing)
+    }
+
+    @Test
+    fun theDriveIsOnlyAskedAboutFilesTheLedgerCallsDone() {
+        val asked = mutableListOf<String>()
+        BackupPlanner.plan(listOf(src("a/1.jpg"), src("a/2.jpg", size = 5)), mapOf("a/2.jpg" to record("a/2.jpg", size = 4)), isOnDrive = { asked += it.key; true })
+        assertTrue(asked.isEmpty())
+    }
+
+    @Test
+    fun aFileTheDriveRefusedIsLeftOutUntilItChanges() {
+        val big = src("a/big.mp4", size = 5_000_000_000)
+        val skip = BackupSkip(big.key, big.sizeBytes, big.modifiedMs, BackupSkip.TOO_BIG, 9)
+        val plan = BackupPlanner.plan(listOf(big), emptyMap(), skipped = mapOf(big.key to skip))
+        assertTrue(plan.pending.isEmpty())
+        assertEquals(1, plan.skipped)
+        val edited = big.copy(modifiedMs = big.modifiedMs + 5_000)
+        assertEquals(1, BackupPlanner.plan(listOf(edited), emptyMap(), skipped = mapOf(big.key to skip)).pending.size)
+        val grown = big.copy(sizeBytes = big.sizeBytes + 1)
+        assertEquals(1, BackupPlanner.plan(listOf(grown), emptyMap(), skipped = mapOf(big.key to skip)).pending.size)
+    }
+
+    @Test
+    fun theSourceKnowsItIsUntypedSoItIsReadFromTheRightTable() {
+        val untyped = item(7).copy(untyped = true)
+        assertTrue(BackupSelection.sources(listOf(untyped), setOf("DCIM/Camera/")).single().untyped)
+        assertFalse(BackupSelection.sources(listOf(item(8)), setOf("DCIM/Camera/")).single().untyped)
+    }
 }
