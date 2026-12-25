@@ -53,6 +53,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import com.markfoundry.gallery.actions.rememberMediaActions
+import com.markfoundry.gallery.convert.Allow
 import com.markfoundry.gallery.convert.ConvertEngine
 import com.markfoundry.gallery.convert.ConvertPlan
 import com.markfoundry.gallery.convert.ConvertRun
@@ -146,7 +147,7 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
 
     LaunchedEffect(Unit) { engine.reload(recover = true) }
     LaunchedEffect(items) { items?.let { engine.scan(it) } }
-    val eligible = remember(s.scan, portraits, older) { engine.eligible(portraits, older) }
+    val eligible = remember(s.scan, portraits, older) { engine.eligible(Allow(portraits = portraits), older) }
     val run = s.run
     // A run still needing something (or its result) is shown instead of the options; "Convert more" goes back to them.
     val showRun = run != null && (!run.ended || run.waitingForTrash().isNotEmpty() || s.toRestore.isNotEmpty() || s.undoing || !more)

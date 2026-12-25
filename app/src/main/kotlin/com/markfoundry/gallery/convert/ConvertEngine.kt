@@ -169,17 +169,18 @@ class ConvertEngine private constructor(private val app: Context) {
                     pass.forEachIndexed { i, item ->
                         job.ensureActive()
                         val v = try {
-                            converter.inspect(item.id, includePortraits = true)
+                            converter.inspect(item.id, Allow.ALL)
                         } catch (e: Exception) {
                             Log.w(TAG, "scan: ${item.id} unreadable", e)
                             SkipRules.Verdict.Skip(SkipReason.UNREADABLE)
                         }
                         when (v) {
                             is SkipRules.Verdict.Skip -> skip(v.reason)
-                            is SkipRules.Verdict.Convert -> candidates += Candidate(item, v.portrait)
+                            is SkipRules.Verdict.Convert -> candidates += Candidate(item, v.portrait, v.ultraHdr, v.extraImages, OddSize.isOdd(item.width, item.height))
                         }
                         if (i % PROGRESS_EVERY == 0) _state.update { it.copy(checking = i to pass.size) }
                     }
+                    Log.i(TAG, "scan: jpgs=${jpgs.size} candidates=${candidates.size} stay=${skipped.values.sum()} ${choiceLine(candidates)} skipped=$skipped")
                     _state.update { it.copy(scan = Scan(candidates, skipped, now, key, jpgs.size)) }
                 } finally {
                     if (scanKey == key) _state.update { it.copy(checking = null) }
@@ -190,9 +191,15 @@ class ConvertEngine private constructor(private val app: Context) {
 
     @Volatile private var scanKey = 0L
 
-    fun eligible(portraits: Boolean, olderThanWeek: Boolean): Eligible? = _state.value.scan?.let {
-        ConvertPlan.eligible(it.candidates, it.skipped, it.nowMs, portraits, olderThanWeek)
+    fun eligible(allow: Allow, olderThanWeek: Boolean): Eligible? = _state.value.scan?.let {
+        ConvertPlan.eligible(it.candidates, it.skipped, it.nowMs, allow, olderThanWeek)
     }
+
+    private fun choiceLine(candidates: List<Candidate>) = ConvertPlan.choiceCounts(candidates).let { "portraits=${it.portraits} ultraHdr=${it.ultraHdr} extraImages=${it.extraImages} oddSizes=${it.oddSizes}" }
+
+    /** The photos the estimate samples: those that need no choice of the user's, so the picks do not move when the options do. */
+    private fun samplePool(candidates: List<Candidate>): List<Candidate> =
+        candidates.filter { !it.ultraHdr && !it.extraImages }.takeIf { it.size >= SpaceEstimate.SAMPLES } ?: candidates
 
     /**
      * The estimate (plan e, f): [SpaceEstimate.SAMPLES] photos of the file check, spread over the size range, are really
@@ -202,7 +209,7 @@ class ConvertEngine private constructor(private val app: Context) {
      */
     fun estimate(preset: QualityPreset) {
         val scan = _state.value.scan ?: return
-        val pool = scan.candidates
+        val pool = samplePool(scan.candidates)
         if (pool.isEmpty()) return
         val key = scan.key * 31 + preset.ordinal
         val s = _state.value
@@ -220,7 +227,7 @@ class ConvertEngine private constructor(private val app: Context) {
                     QualityLadder.decide(preset) { q ->
                         job.ensureActive()
                         val results = picks.map { item ->
-                            val r = converter.trial(item.id, q, includePortraits = true, out = out)
+                            val r = converter.trial(item.id, q, Allow.ALL, out)
                             SampleResult(item.sizeBytes, r?.first, r?.second)
                         }
                         Log.i(TAG, "estimate: q=$q ssim=${results.map { it.ssim?.let { v -> "%.4f".format(v) } }} bytes=${results.map { "${it.heicBytes}/${it.jpgBytes}" }}")
@@ -244,7 +251,7 @@ class ConvertEngine private constructor(private val app: Context) {
         val s = _state.value
         // The gate said no: too few samples made a good HEIC, so this phone is not shown to manage it.
         val estimate = s.estimate?.takeIf { it.preset == options.preset && it.decision.canRun } ?: return false
-        val el = eligible(options.includePortraits, options.onlyOlderThanWeek) ?: return false
+        val el = eligible(options.allow, options.onlyOlderThanWeek) ?: return false
         if (el.items.isEmpty() || s.running || s.run?.let { !it.ended || it.waitingForTrash().isNotEmpty() } == true) return false
         scope.launch {
             runLock.withLock {
@@ -412,9 +419,9 @@ class ConvertEngine private constructor(private val app: Context) {
 internal class AndroidRunPort(private val converter: PhotoConverter?, private val library: HeicLibrary) : RunPort {
     override fun current(id: Long): FileId? = library.current(id)
 
-    override fun convert(p: Planned, preset: QualityPreset, quality: Int, includePortraits: Boolean, out: File): PhotoConverter.Outcome {
+    override fun convert(p: Planned, preset: QualityPreset, quality: Int, allow: Allow, out: File): PhotoConverter.Outcome {
         val c = converter ?: error("convert: no converter for recovery")
-        val o = c.convert(p.sourceId, p.file.size, preset, quality, includePortraits, out)
+        val o = c.convert(p.sourceId, p.file.size, preset, quality, allow, out)
         when (o) {
             is PhotoConverter.Outcome.Ready -> Log.i(TAG, "convert: ${p.sourceId} q=${o.quality} ssim=${"%.4f".format(o.ssim)} ${o.file.length()} of ${p.file.size} bytes, ${c.lastTimings}")
             is PhotoConverter.Outcome.Kept -> Log.i(TAG, "convert: ${p.sourceId} stays (${o.reason.name})")

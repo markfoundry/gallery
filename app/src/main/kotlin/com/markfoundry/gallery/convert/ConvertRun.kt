@@ -9,7 +9,7 @@ interface RunPort {
     /** The JPG as the library has it now (not in Trash), or null when it is gone. */
     fun current(id: Long): FileId?
 
-    fun convert(p: Planned, preset: QualityPreset, quality: Int, includePortraits: Boolean, out: File): PhotoConverter.Outcome
+    fun convert(p: Planned, preset: QualityPreset, quality: Int, allow: Allow, out: File): PhotoConverter.Outcome
 
     /** Inserts [heic] as a hidden row, hands its id to [onInserted] before writing, publishes. Null when Android refused. */
     fun publish(p: Planned, heic: File, onInserted: (Long) -> Unit): HeicLibrary.Published?
@@ -109,7 +109,7 @@ class ConvertRun(
         // Edited since the run was planned: the stores know it as it is now.
         val p = if (cur == planned.file) planned else planned.copy(file = cur)
         val out = File(temp, "$sid.heic")
-        val ready = when (val c = port.convert(p, o.preset, quality, o.includePortraits, out)) {
+        val ready = when (val c = port.convert(p, o.preset, quality, o.allow, out)) {
             is PhotoConverter.Outcome.Kept -> return keep(sid, c.reason)
             is PhotoConverter.Outcome.Ready -> c
         }

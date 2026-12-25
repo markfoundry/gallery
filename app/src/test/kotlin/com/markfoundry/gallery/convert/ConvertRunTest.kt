@@ -49,7 +49,7 @@ class ConvertRunTest {
 
         override fun current(id: Long): FileId? = rows[id]?.takeIf { !it.trashed && !it.pending }?.file
 
-        override fun convert(p: Planned, preset: QualityPreset, quality: Int, includePortraits: Boolean, out: File): PhotoConverter.Outcome {
+        override fun convert(p: Planned, preset: QualityPreset, quality: Int, allow: Allow, out: File): PhotoConverter.Outcome {
             if (p.sourceId == throwOn) throw IllegalStateException("codec died")
             kept[p.sourceId]?.let { return PhotoConverter.Outcome.Kept(it) }
             out.writeBytes(ByteArray((p.file.size / 2000).toInt()))
