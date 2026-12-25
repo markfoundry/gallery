@@ -85,6 +85,10 @@ object FaceCrops {
     suspend fun load(context: Context, face: FaceRef, now: PrivateFolders = PrivateBlur.current, folderNow: String? = null): ImageBitmap? {
         cached(face.faceId, now, folderNow)?.let { return it }
         return withContext(Dispatchers.IO) {
+            // The library did not say where the photo is (People outside the library, a photo not in the list yet) while a
+            // folder is blurred: read it fresh, then look again, the crop in memory may be the right one for that folder.
+            val folder = folderNow ?: if (now.any && !now.revealed) folderKey(context, face.photoId) else null
+            if (folderNow == null && folder != null) cached(face.faceId, now, folder)?.let { return@withContext it }
             decodeOrNull {
                 val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, face.photoId)
                 val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
@@ -106,7 +110,7 @@ object FaceCrops {
                 }
                 // statsblur: a face from a photo in a blurred folder is only ever kept (and drawn) blurred. The folder is the
                 // photo's now (read fresh, never remembered: a photo moved since is blurred or not by its new folder).
-                val blurred = now.any && !now.revealed && blurredFor(now, folderNow ?: folderKey(context, face.photoId))
+                val blurred = now.any && !now.revealed && blurredFor(now, folder)
                 val shown = if (blurred) blurredCopy(bmp) else bmp
                 shown.asImageBitmap().also { cache.put(face.faceId, Entry(it, Mark(blurred))) }
             }
