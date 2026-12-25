@@ -815,11 +815,254 @@ func pair(_ n: Int, _ tile: String, _ glyph: String, _ out: String, _ six: [Icon
     print("icon \(n) / tile \(t.name) / glyph \(g)")
 }
 
+// MARK: - Brand kit for the final icon (icon 1, tile Persimmon, glyph White)
+
+enum Brand {
+    static let icon = 1, tile = "Persimmon", glyph = "White"
+    static let persimmon: UInt32 = 0xCC4A1E, light: UInt32 = 0xF58B45, deep: UInt32 = 0xAE3610, onLight: UInt32 = 0xA83E12
+    static let ink: UInt32 = 0x1D1B1A, ink2: UInt32 = 0x4C4744, paper: UInt32 = 0xFCFAF8, cream: UInt32 = 0xFFF3E4
+    static let night: UInt32 = 0x141312, onDark: UInt32 = 0xE7E2DF, accentOnDark: UInt32 = 0xFFB599
+}
+
+/// Draws left-aligned system text with its baseline at y and returns its width. `draw: false` only measures.
+@discardableResult
+func text(_ c: CGContext, _ s: String, x: CGFloat, y: CGFloat, size: CGFloat, ink: UInt32, weight: NSFont.Weight = .regular, kern: CGFloat = 0, draw: Bool = true) -> CGFloat {
+    let a = NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: NSColor(cgColor: rgb(ink))!, .kern: kern])
+    let line = CTLineCreateWithAttributedString(a)
+    if draw { c.textPosition = P(x: x, y: y); CTLineDraw(line, c) }
+    return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+}
+
+func fill(_ c: CGContext, _ r: CGRect, _ hex: UInt32, radius: CGFloat = 0) { c.setFillColor(rgb(hex)); c.addPath(roundedRect(r, radius)); c.fillPath() }
+
+/// PNG without an alpha channel (the store feature graphic must be 24-bit).
+func saveOpaque(_ img: CGImage, _ path: String) {
+    let c = CGContext(data: nil, width: img.width, height: img.height, bitsPerComponent: 8, bytesPerRow: img.width * 4, space: sRGB, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    c.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+    let d = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(d, c.makeImage()!, nil); CGImageDestinationFinalize(d)
+}
+
+/// A drawn stand-in for a photograph: a sky, a sun and two hills in one of eight colour moods. No real photo is used anywhere.
+func syntheticPhoto(_ c: CGContext, _ r: CGRect, _ k: Int, radius: CGFloat) {
+    let moods: [(UInt32, UInt32, UInt32, UInt32, UInt32)] = [       // sky top, sky bottom, sun, far hill, near hill
+        (0xFFD9A0, 0xF58B45, 0xFFF3DA, 0xB8431A, 0x6E2410), (0xBFE3F2, 0xF6E7C8, 0xFFFFFF, 0x6FA58A, 0x2E6B52),
+        (0x2B2F5A, 0xD9668A, 0xFFD08A, 0x5A2A5E, 0x24143A), (0xF7E7B0, 0xF2B95A, 0xFFFFFF, 0xC98A2E, 0x7A4F18),
+        (0xCDE8D4, 0x8CC7B0, 0xFFF6D8, 0x3F8F7A, 0x1F5A52), (0xFFC9C0, 0xF08A7A, 0xFFF0E0, 0xA8483E, 0x5E2028),
+        (0xDCE6F5, 0xA9BDE0, 0xFFFFFF, 0x5F78A8, 0x2F426E), (0x3A2A22, 0xCC4A1E, 0xFFC56B, 0x7A2A12, 0x2A120C),
+    ]
+    let m = moods[k % moods.count], h = r.height, w = r.width
+    c.saveGState()
+    c.addPath(roundedRect(r, radius)); c.clip()
+    c.drawLinearGradient(gradient([(0, m.0, 1), (1, m.1, 1)]), start: P(x: r.minX, y: r.maxY), end: P(x: r.minX, y: r.minY + h * 0.25), options: [.drawsAfterEndLocation])
+    let jitter = CGFloat((k * 37) % 40) / 100
+    c.setFillColor(rgb(m.2)); c.fillEllipse(in: CGRect(x: r.minX + w * (0.2 + jitter), y: r.minY + h * (0.5 + jitter * 0.4), width: w * 0.2, height: w * 0.2))
+    c.setFillColor(rgb(m.3)); c.fillEllipse(in: CGRect(x: r.minX - w * 0.5 + w * jitter, y: r.minY - h * 0.75, width: w * 1.5, height: h * 1.2))
+    c.setFillColor(rgb(m.4)); c.fillEllipse(in: CGRect(x: r.minX + w * (0.25 - jitter), y: r.minY - h * 0.95, width: w * 1.6, height: h * 1.25))
+    c.restoreGState()
+}
+
+final class Kit {
+    let icon: Icon, tile: Tile, name: String, out: String, big: CGImage
+    let tagline = "Your photos stay here."
+    init(_ six: [Icon], name: String, out: String) {
+        let i = six[Brand.icon - 1], t = tileList.first { $0.name == Brand.tile }!
+        icon = i; tile = t; self.name = name; self.out = out
+        big = canvas(1024, crop: true) { drawTile($0, t, hill: false); drawGlyph($0, Brand.icon, i, Brand.glyph) }
+    }
+    func ctx(_ w: Int, _ h: Int, _ bg: UInt32?) -> CGContext {
+        let c = makeCtx(w, h)
+        if let bg = bg { c.setFillColor(rgb(bg)); c.fill(CGRect(x: 0, y: 0, width: w, height: h)) }
+        return c
+    }
+    /// The icon as a squircle.
+    func mark(_ c: CGContext, _ r: CGRect, shadow: Bool = false) { drawMasked(c, r.width >= 512 ? big : resized(big, Int(r.width) * 2), "squircle", r, shadow: shadow) }
+    /// The glyph alone, in one colour (same paths as the themed icon). `r` is the 72 dp window.
+    func glyph(_ c: CGContext, _ r: CGRect, _ ink: UInt32) {
+        c.saveGState()
+        c.translateBy(x: r.minX, y: r.maxY); c.scaleBy(x: r.width / 72, y: -r.width / 72); c.translateBy(x: -18, y: -18)
+        for p in icon.mono { c.addPath(p) }
+        c.setFillColor(rgb(ink)); c.fillPath()
+        c.restoreGState()
+    }
+    func wordWidth(_ size: CGFloat) -> CGFloat { text(makeCtx(4, 4), name, x: 0, y: 0, size: size, ink: 0, weight: .semibold, kern: -size * 0.02, draw: false) }
+    func word(_ c: CGContext, x: CGFloat, y: CGFloat, size: CGFloat, ink: UInt32) { text(c, name, x: x, y: y, size: size, ink: ink, weight: .semibold, kern: -size * 0.02) }
+
+    func lockup(horizontal: Bool, dark: Bool, mono: Bool) -> CGImage {
+        let m: CGFloat = 240, size: CGFloat = horizontal ? 150 : 120, pad: CGFloat = 70, ww = wordWidth(size)
+        let W = horizontal ? pad * 2 + m + 56 + ww : pad * 2 + max(m, ww), H = horizontal ? pad * 2 + m : pad * 2 + m + 150
+        let c = ctx(Int(W), Int(H), dark ? Brand.night : Brand.paper), ink = dark ? Brand.onDark : Brand.ink
+        let box = horizontal ? CGRect(x: pad, y: pad, width: m, height: m) : CGRect(x: (W - m) / 2, y: H - pad - m, width: m, height: m)
+        if mono { glyph(c, box.insetBy(dx: -m * 0.12, dy: -m * 0.12), ink) } else { mark(c, box) }
+        if horizontal { word(c, x: pad + m + 56, y: pad + m / 2 - size * 0.34, size: size, ink: ink) } else { word(c, x: (W - ww) / 2, y: pad + 6, size: size, ink: ink) }
+        return c.makeImage()!
+    }
+
+    /// A screen of the app, drawn: 0 is the grid, 1 is one photo open. Synthetic pictures only, no device frame.
+    func screen(_ c: CGContext, _ r: CGRect, _ kind: Int) {
+        c.saveGState()
+        c.setShadow(offset: CGSize(width: 0, height: -8), blur: 30, color: rgb(0x5A1E08, 0.28))
+        fill(c, r, kind == 0 ? Brand.paper : 0x0E0D0C, radius: r.width * 0.09)
+        c.restoreGState()
+        c.saveGState(); c.addPath(roundedRect(r, r.width * 0.09)); c.clip()
+        let u = r.width / 100
+        if kind == 0 {
+            text(c, name, x: r.minX + 7 * u, y: r.maxY - 17 * u, size: 8.5 * u, ink: Brand.ink, weight: .semibold)
+            fill(c, CGRect(x: r.maxX - 15 * u, y: r.maxY - 17.5 * u, width: 8 * u, height: 8 * u), 0xE4E1DE, radius: 4 * u)
+            text(c, "Today", x: r.minX + 7 * u, y: r.maxY - 29 * u, size: 4.6 * u, ink: Brand.ink2, weight: .medium)
+            let cell = (100 - 14 - 4) * u / 3
+            for k in 0..<15 { syntheticPhoto(c, CGRect(x: r.minX + 7 * u + CGFloat(k % 3) * (cell + 2 * u), y: r.maxY - 33 * u - cell - CGFloat(k / 3) * (cell + 2 * u), width: cell, height: cell), k * 3 + 1, radius: 2.2 * u) }
+            fill(c, CGRect(x: r.minX, y: r.minY, width: r.width, height: 20 * u), 0xF6F3F1)
+            fill(c, CGRect(x: r.minX + 12 * u, y: r.minY + 6 * u, width: 22 * u, height: 9 * u), 0xF6DED5, radius: 4.5 * u)
+            for k in 0..<3 { fill(c, CGRect(x: r.minX + (19 + CGFloat(k) * 28) * u, y: r.minY + 8 * u, width: 8 * u, height: 5 * u), k == 0 ? Brand.onLight : 0x99918D, radius: 2.5 * u) }
+        } else {
+            syntheticPhoto(c, CGRect(x: r.minX, y: r.minY + 46 * u, width: r.width, height: 112 * u), 0, radius: 0)
+            for k in 0..<5 { syntheticPhoto(c, CGRect(x: r.minX + (5 + CGFloat(k) * 18.5) * u, y: r.minY + 17 * u, width: 16 * u, height: 16 * u), k + 2, radius: 2 * u) }
+            c.setStrokeColor(rgb(0xFFFFFF)); c.setLineWidth(0.9 * u); c.addPath(roundedRect(CGRect(x: r.minX + 4.2 * u, y: r.minY + 16.2 * u, width: 17.6 * u, height: 17.6 * u), 2.6 * u)); c.strokePath()
+            for k in 0..<4 { fill(c, CGRect(x: r.minX + (14 + CGFloat(k) * 21) * u, y: r.minY + 6 * u, width: 9 * u, height: 4 * u), 0x4C4744, radius: 2 * u) }
+        }
+        c.restoreGState()
+    }
+
+    /// One layout for every promotional image: icon, name and line on the left, two drawn screens on the right.
+    func promo(_ W: Int, _ H: Int, screens: Bool = true) -> CGImage {
+        let c = ctx(W, H, nil), w = CGFloat(W), h = CGFloat(H), square = W == H
+        c.drawLinearGradient(gradient([(0, 0xFFF8EE, 1), (1, 0xFFE2C8, 1)]), start: P(x: 0, y: h), end: P(x: w, y: 0), options: [])
+        let m = square ? h * 0.25 : h * 0.34, x = square ? (w - m) / 2 : w * 0.07, size = square ? h * 0.095 : h * 0.15
+        if square {
+            if screens { screen(c, CGRect(x: w * 0.10, y: h * 0.40 - w * 0.76, width: w * 0.36, height: w * 0.76), 0); screen(c, CGRect(x: w * 0.54, y: h * 0.35 - w * 0.76, width: w * 0.36, height: w * 0.76), 1) }
+            mark(c, CGRect(x: x, y: h * 0.69, width: m, height: m), shadow: true)
+            word(c, x: (w - wordWidth(size)) / 2, y: h * 0.69 - size * 1.15, size: size, ink: Brand.ink)
+            let tw = text(c, tagline, x: 0, y: 0, size: size * 0.36, ink: 0, weight: .medium, draw: false)
+            text(c, tagline, x: (w - tw) / 2, y: h * 0.69 - size * 1.75, size: size * 0.36, ink: Brand.onLight, weight: .medium)
+        } else if !screens {            // a banner: the mark, then the name and the line beside it
+            let bm = h * 0.56, bs = h * 0.34
+            mark(c, CGRect(x: w * 0.06, y: (h - bm) / 2, width: bm, height: bm), shadow: true)
+            word(c, x: w * 0.06 + bm * 1.22, y: h * 0.47, size: bs, ink: Brand.ink)
+            text(c, tagline, x: w * 0.06 + bm * 1.24, y: h * 0.29, size: bs * 0.3, ink: Brand.onLight, weight: .medium)
+        } else {
+            mark(c, CGRect(x: x, y: h * 0.52, width: m, height: m), shadow: true)
+            word(c, x: x - size * 0.03, y: h * 0.52 - size * 1.08, size: size, ink: Brand.ink)
+            text(c, tagline, x: x, y: h * 0.52 - size * 1.62, size: size * 0.33, ink: Brand.onLight, weight: .medium)
+            if screens {
+                let sw = min(w * 0.215, h * 0.52)
+                screen(c, CGRect(x: w * 0.50, y: h * 0.90 - sw * 2.06, width: sw, height: sw * 2.06), 0)
+                screen(c, CGRect(x: w * 0.50 + sw * 1.14, y: h * 0.78 - sw * 2.06, width: sw, height: sw * 2.06), 1)
+            }
+        }
+        return c.makeImage()!
+    }
+
+    func svgPath(_ p: CGPath) -> String {
+        var s = ""
+        func f(_ q: P) -> String { String(format: "%.1f %.1f", q.x, q.y) }
+        p.applyWithBlock { e in
+            let q = e.pointee.points
+            switch e.pointee.type {
+            case .moveToPoint: s += "M" + f(q[0]); case .addLineToPoint: s += "L" + f(q[0])
+            case .addQuadCurveToPoint: s += "Q" + f(q[0]) + " " + f(q[1]); case .addCurveToPoint: s += "C" + f(q[0]) + " " + f(q[1]) + " " + f(q[2])
+            case .closeSubpath: s += "Z"
+            @unknown default: break
+            }
+        }
+        return s
+    }
+
+    func sheet() -> CGImage {
+        let W = 1800, H = 1200, c = ctx(W, H, Brand.paper), h = CGFloat(H)
+        text(c, "\(name): brand sheet", x: 80, y: h - 110, size: 44, ink: Brand.ink, weight: .semibold)
+        text(c, "One mark: five turning leaves on a Persimmon tile. The name is live text and can change.", x: 80, y: h - 152, size: 22, ink: Brand.ink2)
+        mark(c, CGRect(x: 80, y: h - 560, width: 340, height: 340), shadow: true)
+        var x: CGFloat = 470
+        for s in [192, 96, 48, 24] as [CGFloat] { mark(c, CGRect(x: x, y: h - 560, width: s, height: s), shadow: true); text(c, "\(Int(s))", x: x, y: h - 590, size: 16, ink: Brand.ink2); x += s + 30 }
+        fill(c, CGRect(x: 470, y: h - 330, width: 150, height: 110), 0xFFDBCE, radius: 24); glyph(c, CGRect(x: 495, y: h - 325, width: 100, height: 100), 0x380D00)
+        fill(c, CGRect(x: 640, y: h - 330, width: 150, height: 110), 0x3A3A3C, radius: 24); glyph(c, CGRect(x: 665, y: h - 325, width: 100, height: 100), 0xF2F2F7)
+        text(c, "Themed icon", x: 470, y: h - 356, size: 16, ink: Brand.ink2)
+        let sw: [(String, UInt32, String)] = [("Persimmon", Brand.persimmon, "#CC4A1E"), ("Light", Brand.light, "#F58B45"), ("Deep", Brand.deep, "#AE3610"), ("Text on light", Brand.onLight, "#A83E12"),
+                                              ("Accent on dark", Brand.accentOnDark, "#FFB599"), ("Ink", Brand.ink, "#1D1B1A"), ("Paper", Brand.paper, "#FCFAF8"), ("Night", Brand.night, "#141312")]
+        text(c, "COLOUR", x: 960, y: h - 240, size: 16, ink: Brand.ink2, weight: .semibold, kern: 1.5)
+        for (k, s) in sw.enumerated() {
+            let r = CGRect(x: 960 + CGFloat(k % 4) * 195, y: h - 360 - CGFloat(k / 4) * 190, width: 175, height: 100)
+            fill(c, r, s.1, radius: 18)
+            if s.1 == Brand.paper { c.setStrokeColor(rgb(0xD0C8C4)); c.setLineWidth(1.5); c.addPath(roundedRect(r, 18)); c.strokePath() }
+            text(c, s.0, x: r.minX, y: r.minY - 26, size: 17, ink: Brand.ink, weight: .medium); text(c, s.2, x: r.minX, y: r.minY - 48, size: 15, ink: Brand.ink2)
+        }
+        text(c, "TYPE", x: 80, y: h - 680, size: 16, ink: Brand.ink2, weight: .semibold, kern: 1.5)
+        word(c, x: 78, y: h - 800, size: 110, ink: Brand.ink)
+        text(c, "System font, semibold, tracking minus 2%. No bundled or web fonts.", x: 80, y: h - 846, size: 20, ink: Brand.ink2)
+        text(c, tagline, x: 80, y: h - 884, size: 24, ink: Brand.onLight, weight: .medium)
+        text(c, "LOCKUPS", x: 960, y: h - 680, size: 16, ink: Brand.ink2, weight: .semibold, kern: 1.5)
+        let ls = [lockup(horizontal: true, dark: false, mono: false), lockup(horizontal: true, dark: true, mono: false), lockup(horizontal: true, dark: false, mono: true), lockup(horizontal: true, dark: true, mono: true)]
+        for (k, l) in ls.enumerated() {
+            let lw: CGFloat = 370, lh = lw * CGFloat(l.height) / CGFloat(l.width), r = CGRect(x: 960 + CGFloat(k % 2) * 395, y: h - 720 - lh - CGFloat(k / 2) * (lh + 20), width: lw, height: lh)
+            c.saveGState(); c.addPath(roundedRect(r, 16)); c.clip(); c.draw(l, in: r); c.restoreGState()
+            c.setStrokeColor(rgb(0xD0C8C4)); c.setLineWidth(1.5); c.addPath(roundedRect(r, 16)); c.strokePath()
+        }
+        text(c, "RULES", x: 80, y: h - 970, size: 16, ink: Brand.ink2, weight: .semibold, kern: 1.5)
+        for (k, line) in ["Keep clear space of one leaf width around the mark.", "Smallest size 24 px. Below 48 px use the tile, never the glyph alone on a busy ground.",
+                          "Leaves are white on the tile, or one flat colour when themed. No other colours, no outline, no shadow on the glyph.",
+                          "Do not rotate, stretch or re-space the leaves. Text on light grounds uses #A83E12, never the tile colour."].enumerated() {
+            text(c, line, x: 80, y: h - 1010 - CGFloat(k) * 34, size: 20, ink: Brand.ink)
+        }
+        return c.makeImage()!
+    }
+
+    func build(site: String) {
+        for s in [512, 256, 64, 32, 16] {
+            let c = makeCtx(s, s); mark(c, CGRect(x: 0, y: 0, width: s, height: s)); savePNG(c.makeImage()!, "\(out)/mark-\(s).png")
+        }
+        for (suffix, ink) in [("light", Brand.ink), ("dark", Brand.onDark)] {
+            let c = makeCtx(512, 512); glyph(c, CGRect(x: 0, y: 0, width: 512, height: 512), ink); savePNG(c.makeImage()!, "\(out)/mark-mono-\(suffix).png")
+            let ww = wordWidth(150), w = makeCtx(Int(ww) + 80, 240); word(w, x: 40, y: 70, size: 150, ink: ink); savePNG(w.makeImage()!, "\(out)/wordmark-\(suffix).png")
+        }
+        let leaves = icon.mono.map(svgPath).joined()
+        try! "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"18 18 72 72\" width=\"432\" height=\"432\"><path fill=\"#1D1B1A\" d=\"\(leaves)\"/></svg>\n".write(toFile: "\(out)/mark-mono.svg", atomically: true, encoding: .utf8)
+        let stops = tile.stops.enumerated().map { "<stop offset=\"\(Double($0.offset) / Double(tile.stops.count - 1))\" stop-color=\"\(String(format: "#%06X", $0.element))\"/>" }.joined()
+        try! "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"18 18 72 72\" width=\"512\" height=\"512\"><defs><linearGradient id=\"mark-tile\" gradientUnits=\"userSpaceOnUse\" x1=\"20\" y1=\"18\" x2=\"88\" y2=\"92\">\(stops)</linearGradient></defs><rect x=\"18\" y=\"18\" width=\"72\" height=\"72\" rx=\"16.5\" fill=\"url(#mark-tile)\"/><path fill=\"#FFFFFF\" d=\"\(leaves)\"/></svg>\n".write(toFile: "\(out)/mark.svg", atomically: true, encoding: .utf8)
+        for h in [true, false] { for d in [false, true] { for m in [false, true] {
+            savePNG(lockup(horizontal: h, dark: d, mono: m), "\(out)/lockup-\(h ? "horizontal" : "stacked")\(m ? "-mono" : "")-\(d ? "dark" : "light").png")
+        } } }
+        savePNG(sheet(), "\(out)/brand-sheet.png")
+        saveOpaque(promo(1024, 500), "\(out)/feature-graphic.png")
+        savePNG(promo(1280, 320, screens: false), "\(out)/readme-header.png")
+        savePNG(promo(1600, 900), "\(out)/site-hero.png")
+        savePNG(promo(1200, 630), "\(out)/og-image.png")
+        savePNG(promo(1024, 1024), "\(out)/social-1x1.png")
+        let f = makeCtx(64, 64); mark(f, CGRect(x: 0, y: 0, width: 64, height: 64)); savePNG(f.makeImage()!, "\(site)/favicon.png")
+        savePNG(lockup(horizontal: true, dark: false, mono: false), "\(site)/logo.png")
+    }
+}
+
 // MARK: - Main
 
 let argv = CommandLine.arguments
-guard argv.count >= 2 else { print("usage: round5 <outDir> | round5 combos [px] <outDir> | round5 pair <1|2|4|6> <tile> <glyph> <outDir>"); exit(2) }
+guard argv.count >= 2 else { print("usage: round5 <outDir> | round5 combos [px] <outDir> | round5 pair <1|2|4|6> <tile> <glyph> <outDir> | round5 kit <brandDir> <siteDir> [name] | round5 check <resDir> <out.png>"); exit(2) }
 let six = [leafBloom(), apertureBloom(), threeLobes(), peakHill(), splitSunrise(), bloomSunrise()]
+if argv[1] == "check" {          // the shipped layers (decoded from the app's WebP files) under masks, 432 to 24 px, on light and dark
+    guard argv.count == 4 else { print("usage: round5 check <dir with ic_launcher_background.webp and ic_launcher_foreground.webp> <out.png>"); exit(2) }
+    func layer(_ name: String) -> CGImage {
+        guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: "\(argv[2])/\(name)") as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { print("cannot read \(name)"); exit(1) }
+        return img
+    }
+    let bg = layer("ic_launcher_background.webp"), fg = layer("ic_launcher_foreground.webp")
+    print("background \(bg.width)x\(bg.height) alpha \(bg.alphaInfo == .none || bg.alphaInfo == .noneSkipLast || bg.alphaInfo == .noneSkipFirst ? "none" : "present"), foreground \(fg.width)x\(fg.height)")
+    let masks = ["circle", "squircle", "rounded", "teardrop", "cookie"], sizes: [CGFloat] = [432, 192, 96, 48, 24]
+    let rowH: CGFloat = 470, W = 1000, H = Int(rowH) * masks.count * 2
+    let c = makeCtx(W, H)
+    for (k, m) in (masks + masks).enumerated() {
+        let band = CGRect(x: 0, y: CGFloat(H) - rowH * CGFloat(k + 1), width: CGFloat(W), height: rowH)
+        wallpaper(c, k < masks.count ? 0 : 1, band)
+        var x: CGFloat = 20
+        for s in sizes { drawMasked(c, compose(bg, fg, Int(s)), m, CGRect(x: x, y: band.midY - s / 2, width: s, height: s)); x += s + 24 }
+    }
+    savePNG(c.makeImage()!, argv[3])
+    exit(0)
+}
+if argv[1] == "kit" {
+    guard argv.count >= 4 else { print("usage: round5 kit <brandDir> <siteDir> [name]"); exit(2) }
+    Kit(six, name: argv.count > 4 ? argv[4] : "Photos", out: argv[2]).build(site: argv[3])
+    exit(0)
+}
 if argv[1] == "combos" || argv[1] == "pair" {
     let dir = argv[argv.count - 1]
     try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)

@@ -1,16 +1,17 @@
 #!/bin/sh
-# Renders the six round-5 icons and builds docs/brand/round5/<1-6>/ and the pick sheet.
-#   tools/icon3d/round5.sh
+# Rebuilds the round-5 layer sets docs/brand/round5/<1|2|4|6>/ (each icon in its round-5 colours)
+# and the brand kit of the final icon.
+#   tools/icon3d/round5.sh [name]        name is the app name on the lockups, default "Photos"
 # Needs the macOS SDK (swiftc) and cwebp. Scratch files go to tmp/r5 (untracked).
+# The app's own icon layers are written by tools/icon3d/apply.sh, the picker by tools/icon3d/round5-picker.py.
 set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$root/tmp/r5"
 mkdir -p "$work"
 swiftc -O "$root/tools/icon3d/round5.swift" -o "$work/round5"
 "$work/round5" "$work"
-n=0
-for key in leafbloom aperture threelobes peakhill splitsunrise bloomsunrise; do
-  n=$((n + 1))
+for pair in 1:leafbloom 2:aperture 4:peakhill 6:bloomsunrise; do
+  n="${pair%%:*}"; key="${pair#*:}"
   dst="$root/docs/brand/round5/$n"
   mkdir -p "$dst"
   cwebp -quiet -lossless -z 9 "$work/$key-bg.png" -o "$dst/background.webp"
@@ -20,5 +21,5 @@ for key in leafbloom aperture threelobes peakhill splitsunrise bloomsunrise; do
   cp "$work/$key-masks.png" "$dst/masks.png"
   echo "$key" > "$dst/concept.txt"
 done
-cp "$work/pick-sheet.png" "$root/docs/brand/round5-pick-sheet.png"
-echo "built docs/brand/round5/1..$n and docs/brand/round5-pick-sheet.png"
+"$work/round5" kit "$root/docs/brand" "$root/site" "${1:-Photos}"
+echo "built docs/brand/round5/{1,2,4,6} and the brand kit in docs/brand and site"

@@ -1,11 +1,13 @@
 #!/bin/sh
-# Applies one icon set to the app.
-#   tools/icon3d/apply.sh <1-6> [round]                  the set as built (round defaults to round5)
-#   tools/icon3d/apply.sh <1|2|4|6> round5 <tile> <glyph>   a colour pair, e.g. apply.sh 1 round5 Amber Cream
+# Applies one icon to the app.
+#   tools/icon3d/apply.sh 1 round5 Persimmon White        the shipped icon (a colour pair)
+#   tools/icon3d/apply.sh <1|2|4|6> round5 <tile> <glyph>   any other pair from the picker
+#   tools/icon3d/apply.sh <1|2|4|6>                         the icon in its round-5 colours, as stored in docs/brand/round5/<n>
 # Copies the adaptive icon layers, the themed layer, the store image and the mask sheet.
 # A colour pair is rendered on the spot (needs swiftc and cwebp; scratch files in tmp/r5/apply).
+# Afterwards rebuild the brand kit: tools/icon3d/round5.sh (it draws the pair named in round5.swift, enum Brand).
 set -eu
-usage="usage: tools/icon3d/apply.sh <n> [round4|round5] [<tile> <glyph>]"
+usage="usage: tools/icon3d/apply.sh <1|2|4|6> [round5 [<tile> <glyph>]]"
 n="${1:?$usage}"
 round="${2:-round5}"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
