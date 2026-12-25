@@ -31,7 +31,7 @@ object DriveSource {
             cursor.use { DriveListing.Ok(DocumentRows.read(it)) }
         }
     } catch (e: Exception) {
-        Log.w(TAG, "children: could not read the folder", e)
+        Log.w(TAG, "children: could not read the folder, ${e.javaClass.simpleName}")
         DriveListing.Problem(DriveErrors.classify(e))
     }
 
@@ -42,7 +42,7 @@ object DriveSource {
             if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
         }
     } catch (e: Exception) {
-        Log.w(TAG, "rootName: could not read the root folder's name", e)
+        Log.w(TAG, "rootName: could not read the root folder's name, ${e.javaClass.simpleName}")
         null
     }
 
@@ -66,7 +66,7 @@ object SafGrants {
             context.contentResolver.takePersistableUriPermission(Uri.parse(tree), flags)
             true
         } catch (e: SecurityException) {
-            Log.w(TAG, "take: the system would not keep the permission", e)
+            Log.w(TAG, "take: the system would not keep the permission, ${e.javaClass.simpleName}")
             false
         }
     }
@@ -79,7 +79,7 @@ object SafGrants {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
             )
         } catch (e: SecurityException) {
-            Log.w(TAG, "release: nothing to give back", e)
+            Log.w(TAG, "release: nothing to give back, ${e.javaClass.simpleName}")
         }
     }
 

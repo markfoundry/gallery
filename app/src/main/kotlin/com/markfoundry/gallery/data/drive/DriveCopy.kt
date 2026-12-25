@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.data.drive
 
-import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupLayout
 import com.markfoundry.gallery.domain.FormatSupport
 import com.markfoundry.gallery.domain.SizeFormat
@@ -12,6 +11,9 @@ import java.util.Locale
  * from. Nothing on the drive is changed.
  */
 object DriveCopy {
+    /** A file of this phone's own storage in a folder like "Pictures/Trips/": enough to tell it is a copy already there. */
+    data class PhoneFile(val relativePath: String, val name: String, val sizeBytes: Long)
+
     /** What a copy would do: [toCopy], and how many selected files are on the phone already ([alreadyHere]). */
     data class Plan(val toCopy: List<DriveEntry>, val alreadyHere: Int) {
         val bytes: Long get() = toCopy.sumOf { it.sizeBytes.coerceAtLeast(0) }
@@ -26,11 +28,21 @@ object DriveCopy {
 
     fun mimeOf(entry: DriveEntry): String = FormatSupport.mimeOf(entry.mime, entry.name)
 
-    /** Photos and videos of [selected] that are not on the phone yet (same name and size in the destination folder). */
-    fun plan(selected: List<DriveEntry>, folderName: String, library: List<MediaItem>): Plan {
-        val folders = listOf("Pictures", "Movies").map { norm(phoneFolder(it, folderName)) }.toSet()
+    /** The two folders a copy of [folderName] can land in: where to look for what is there already. */
+    fun existingFolders(folderName: String): List<String> = listOf(phoneFolder("Pictures", folderName), phoneFolder("Movies", folderName))
+
+    /** [path] as a LIKE pattern that matches only itself: `%`, `_` and the escape character are made plain (ESCAPE '\\'). */
+    fun likeEscaped(path: String): String = path.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+    /**
+     * Photos and videos of [selected] that are not on the phone yet (same name and size in the destination folder).
+     * [onPhone] is what this phone's own storage holds in [existingFolders]: a card's folder of the same name is not a copy
+     * on the phone.
+     */
+    fun plan(selected: List<DriveEntry>, folderName: String, onPhone: List<PhoneFile>): Plan {
+        val folders = existingFolders(folderName).map(::norm).toSet()
         val have = HashSet<String>()
-        for (m in library) if (norm(m.relativePath) in folders) have += key(m.name, m.sizeBytes)
+        for (m in onPhone) if (norm(m.relativePath) in folders) have += key(m.name, m.sizeBytes)
         val toCopy = ArrayList<DriveEntry>()
         var already = 0
         for (e in selected) {

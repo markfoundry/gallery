@@ -17,10 +17,12 @@ object DocumentRows {
     private const val MIME = "mime_type"
     private const val SIZE = "_size"
     private const val MODIFIED = "last_modified"
+    private const val FLAGS = "flags"
+    private const val FLAG_SUPPORTS_THUMBNAIL = 1
     const val DIR_MIME = "vnd.android.document/directory"
 
     /** The columns the query asks for. */
-    val columns: Array<String> = arrayOf(ID, NAME, MIME, SIZE, MODIFIED)
+    val columns: Array<String> = arrayOf(ID, NAME, MIME, SIZE, MODIFIED, FLAGS)
 
     fun read(c: Cursor): DriveFolder {
         val iId = c.getColumnIndex(ID)
@@ -28,6 +30,7 @@ object DocumentRows {
         val iMime = c.getColumnIndex(MIME)
         val iSize = c.getColumnIndex(SIZE)
         val iModified = c.getColumnIndex(MODIFIED)
+        val iFlags = c.getColumnIndex(FLAGS)
         val entries = ArrayList<DriveEntry>()
         var other = 0
         while (c.moveToNext()) {
@@ -37,13 +40,14 @@ object DocumentRows {
             val mime = if (iMime >= 0 && !c.isNull(iMime)) c.getString(iMime).orEmpty() else ""
             val size = if (iSize >= 0 && !c.isNull(iSize)) c.getLong(iSize) else -1L
             val modified = if (iModified >= 0 && !c.isNull(iModified)) c.getLong(iModified) else 0L
+            val thumbs = iFlags >= 0 && !c.isNull(iFlags) && c.getInt(iFlags) and FLAG_SUPPORTS_THUMBNAIL != 0
             val kind = when {
                 mime == DIR_MIME -> DriveKind.FOLDER
                 FormatSupport.kindOf(mime, name) == FormatKind.IMAGE -> DriveKind.PHOTO
                 FormatSupport.kindOf(mime, name) == FormatKind.VIDEO -> DriveKind.VIDEO
                 else -> DriveKind.OTHER
             }
-            if (kind == DriveKind.OTHER) other++ else entries += DriveEntry(id, name, mime, size, modified, kind)
+            if (kind == DriveKind.OTHER) other++ else entries += DriveEntry(id, name, mime, size, modified, kind, thumbs)
         }
         entries.sortWith(compareBy<DriveEntry> { if (it.kind == DriveKind.FOLDER) 0 else 1 }.thenComparator { a, b -> natural(a.name, b.name) })
         return DriveFolder(entries, other)

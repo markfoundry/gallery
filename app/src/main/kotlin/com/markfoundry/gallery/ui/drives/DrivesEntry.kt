@@ -46,8 +46,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.data.JsonFileState
+import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.drive.DriveCopy
 import com.markfoundry.gallery.data.drive.DriveEntry
@@ -71,6 +72,7 @@ import com.markfoundry.gallery.ui.open.ExternalViewer
 import com.markfoundry.gallery.ui.open.Opened
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 private val LocationSaver = listSaver<DriveLocation?, String>(save = { it?.flat().orEmpty() }, restore = { DriveLocation.of(it) })
@@ -84,13 +86,21 @@ private val LocationSaver = listSaver<DriveLocation?, String>(save = { it?.flat(
 @Composable
 fun DrivesEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenBackup: () -> Unit) {
     val context = LocalContext.current
-    val grants by DriveStores.grants(context).flow.collectAsStateWithLifecycle()
+    // The drives and the backup's choices are read from their files off the main thread, the first time.
+    val grantsStore = rememberOpenedStore(DriveStores::grants)
+    val grants = grantsStore.valueOr(DriveGrants())
+    val backupTree = rememberOpenedStore(BackupStores::config).valueOr(BackupConfig()).treeUri
     var location by rememberSaveable(stateSaver = LocationSaver) { mutableStateOf<DriveLocation?>(null) }
     var viewerAt by rememberSaveable { mutableStateOf<Int?>(null) }
     val listings = remember { mutableStateMapOf<String, DriveListing>() }
     val motion = LocalMotion.current
     val here = location
 
+    // Nothing is judged against a list that has not been read: an empty one would end a visit that is restored.
+    if (grantsStore == null) {
+        Box(Modifier.fillMaxSize())
+        return
+    }
     // A folder removed from the list ends the visit to it.
     LaunchedEffect(grants, here?.tree) { if (here != null && !grants.has(here.tree)) location = null }
 
@@ -107,7 +117,7 @@ fun DrivesEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenBackup: () -> Un
             label = "drivesPage",
         ) { loc ->
             if (loc == null) {
-                DriveList(grants, onOpen = { location = DriveLocation(it.treeUri) }, onBack = onBack, onOpenBackup = onOpenBackup)
+                DriveList(grants, grantsStore, backupTree, onOpen = { location = DriveLocation(it.treeUri) }, onBack = onBack, onOpenBackup = onOpenBackup)
             } else {
                 DriveBrowser(
                     vm, loc, grants.grants.firstOrNull { it.treeUri == loc.tree }?.name ?: TreeIds.defaultName(loc.tree),
@@ -137,11 +147,17 @@ private fun opened(tree: String, e: DriveEntry, index: Int): Opened {
 /** The drives and folders that were added, a row to add one, and a way to the backup. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DriveList(grants: DriveGrants, onOpen: (DriveGrant) -> Unit, onBack: () -> Unit, onOpenBackup: () -> Unit) {
+private fun DriveList(
+    grants: DriveGrants,
+    store: JsonFileState<DriveGrants>,
+    backupTree: String?,
+    onOpen: (DriveGrant) -> Unit,
+    onBack: () -> Unit,
+    onOpenBackup: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val backup by BackupStores.config(context).flow.collectAsStateWithLifecycle()
     var removing by remember { mutableStateOf<DriveGrant?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) scope.launch {
@@ -220,9 +236,9 @@ private fun DriveList(grants: DriveGrants, onOpen: (DriveGrant) -> Unit, onBack:
                 TextButton(onClick = {
                     removing = null
                     val rest = grants.remove(grant.treeUri)
-                    DriveStores.grants(context).update { it.remove(grant.treeUri) }
+                    store.update { it.remove(grant.treeUri) }
                     // The system's permission goes back unless the backup still writes through it.
-                    if (DriveGrants.canRelease(grant.treeUri, rest, backup.treeUri)) SafGrants.release(context, grant.treeUri)
+                    if (DriveGrants.canRelease(grant.treeUri, rest, backupTree)) scope.launch(Dispatchers.IO) { SafGrants.release(context, grant.treeUri) }
                 }) { Text("Remove") }
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },

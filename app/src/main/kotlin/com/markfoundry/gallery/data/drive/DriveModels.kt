@@ -11,6 +11,8 @@ data class DriveEntry(
     val sizeBytes: Long,
     val modifiedMs: Long,
     val kind: DriveKind,
+    /** The provider says it makes thumbnails of its own for this file (FLAG_SUPPORTS_THUMBNAIL). */
+    val providesThumbnail: Boolean = false,
 ) {
     val isMedia: Boolean get() = kind == DriveKind.PHOTO || kind == DriveKind.VIDEO
     val isVideo: Boolean get() = kind == DriveKind.VIDEO

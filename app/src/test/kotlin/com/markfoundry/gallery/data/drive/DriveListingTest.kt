@@ -48,6 +48,26 @@ class DriveListingTest {
     }
 
     @Test
+    fun aProviderThatMakesThumbnailsIsToldFromItsFlags() {
+        val f = DocumentRows.read(
+            cursor(
+                listOf(
+                    row("a", "IMG_1.jpg", "image/jpeg") + ("flags" to 1),
+                    row("b", "IMG_2.jpg", "image/jpeg") + ("flags" to 0x21),
+                    row("c", "IMG_3.jpg", "image/jpeg"),
+                ),
+            ),
+        )
+        assertEquals(listOf(true, true, false), f.media.sortedBy { it.name }.map { it.providesThumbnail })
+    }
+
+    @Test
+    fun aListingWithNoFlagsColumnMakesNoClaimAboutThumbnails() {
+        val f = DocumentRows.read(cursor(listOf(mapOf("document_id" to "a", "_display_name" to "IMG_1.jpg", "mime_type" to "image/jpeg"))))
+        assertFalse(f.media.single().providesThumbnail)
+    }
+
+    @Test
     fun foldersComeFirstThenPhotosAndVideosInNaturalNameOrder() {
         val f = DocumentRows.read(
             cursor(

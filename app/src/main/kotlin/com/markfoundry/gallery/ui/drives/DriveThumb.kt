@@ -1,9 +1,13 @@
 package com.markfoundry.gallery.ui.drives
 
+import android.app.ActivityManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.Point
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -25,8 +29,11 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-/** A request for the picture of one photo or video on a drive, about [sizePx] on its long side. [stamp] is its modified time and size. */
-data class DriveThumb(val uri: String, val video: Boolean, val sizePx: Int, val stamp: Long) {
+/**
+ * A request for the picture of one photo or video on a drive, about [sizePx] on its long side. [stamp] is its modified
+ * time and size. [provided]: the provider says it makes thumbnails of its own, which are asked for first.
+ */
+data class DriveThumb(val uri: String, val video: Boolean, val sizePx: Int, val stamp: Long, val provided: Boolean = false) {
     val cacheKey: String get() = "drive:$uri@$sizePx#$stamp"
 }
 
@@ -42,6 +49,9 @@ object DriveThumbs {
         return stepped.coerceIn(MIN_PX, MAX_PX)
     }
 
+    /** How many pictures are made at once: a phone short of memory makes two. */
+    fun lanes(lowRam: Boolean): Int = if (lowRam) 2 else 3
+
     /** The factor that brings [longSide] down to [target]; never above 1 (a small picture is not enlarged). */
     fun scale(longSide: Int, target: Int): Float = if (longSide <= target || longSide <= 0) 1f else target.toFloat() / longSide
 }
@@ -51,26 +61,34 @@ class DriveThumbKeyer : Keyer<DriveThumb> {
 }
 
 /**
- * Makes a thumbnail of a drive's photo or video by decoding the file itself, scaled while decoding: a drive's own
- * thumbnails are missing or tiny (a USB drive has none), and the system's media database does not know the drive.
- * Reading a drive is slow, so at most [LANES] decode at once, and a tile that scrolls away cancels its place in line.
+ * Makes a thumbnail of a drive's photo or video: the provider's own when it says it has one (a small file read instead
+ * of the whole photo), else by decoding the file itself, scaled while decoding. The system's media database does not
+ * know the drive. Reading a drive is slow, so at most [DriveThumbs.lanes] decode at once, and a tile that scrolls away
+ * cancels its place in line.
  * Nothing is written to disk: the picture lives in the loader's bounded memory cache and is gone with it.
  * A file that will not decode (unplugged, unsupported, damaged) gives no image, and the tile shows its placeholder.
  */
 class DriveThumbFetcher(private val data: DriveThumb, private val options: Options) : Fetcher {
-    override suspend fun fetch(): FetchResult? = gate.withPermit {
+    override suspend fun fetch(): FetchResult? = gateFor(options.context).withPermit {
         withContext(Dispatchers.IO) {
             val bitmap = try {
-                if (data.video) frame() else decode()
+                (if (data.provided) providers() else null) ?: if (data.video) frame() else decode()
             } catch (e: Exception) {
-                Log.w(TAG, "fetch: could not make a thumbnail", e)
+                Log.w(TAG, "fetch: could not make a thumbnail, ${e.javaClass.simpleName}")
                 null
             } catch (e: OutOfMemoryError) {
-                Log.w(TAG, "fetch: out of memory making a thumbnail", e)
+                Log.w(TAG, "fetch: out of memory making a thumbnail")
                 null
             } ?: return@withContext null
             ImageFetchResult(image = bitmap.asImage(), isSampled = false, dataSource = DataSource.DISK)
         }
+    }
+
+    /** The provider's own thumbnail; null when it has none for this file (the caller then decodes the file). */
+    private fun providers(): Bitmap? = try {
+        DocumentsContract.getDocumentThumbnail(options.context.contentResolver, Uri.parse(data.uri), Point(data.sizePx, data.sizePx), null)
+    } catch (e: Exception) {
+        null
     }
 
     private fun decode(): Bitmap {
@@ -97,9 +115,14 @@ class DriveThumbFetcher(private val data: DriveThumb, private val options: Optio
 
     private companion object {
         const val TAG = "DriveThumb"
-        const val LANES = 3
         const val FRAME_US = 1_000_000L
-        val gate = Semaphore(LANES)
+
+        @Volatile private var gate: Semaphore? = null
+
+        /** One line for the whole process, sized by the phone the first time it is asked. */
+        fun gateFor(context: Context): Semaphore = gate ?: synchronized(this) {
+            gate ?: Semaphore(DriveThumbs.lanes(context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true)).also { gate = it }
+        }
     }
 }
 

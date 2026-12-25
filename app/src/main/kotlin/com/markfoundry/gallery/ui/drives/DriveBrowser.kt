@@ -85,7 +85,6 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.markfoundry.gallery.data.LibraryViewModel
-import com.markfoundry.gallery.data.drive.DriveCopy
 import com.markfoundry.gallery.data.drive.DriveEntry
 import com.markfoundry.gallery.data.drive.DriveListing
 import com.markfoundry.gallery.data.drive.DriveProblem
@@ -117,9 +116,6 @@ import kotlinx.coroutines.withContext
 /** The photo shrinks to this inside its ring while it is selected, like the library's tiles. */
 private const val SELECTED_SCALE = 0.88f
 
-/** A copy under way: [done] of [total], and whether Cancel was pressed. */
-private data class CopyState(val done: Int, val total: Int, val stopping: Boolean = false)
-
 /** The listing of the folder at [location] in the entry's cache, or null while nothing has been read. */
 internal fun cacheKey(location: DriveLocation, rootDocId: String): String = "${location.tree}|${location.docId(rootDocId)}"
 
@@ -146,7 +142,6 @@ internal fun DriveBrowser(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val loader = rememberDriveImageLoader()
-    val library by vm.items.collectAsStateWithLifecycle()
     val rootDocId = remember(location.tree) { DriveSource.rootDocId(location.tree) }
     val docId = location.docId(rootDocId)
     val key = cacheKey(location, rootDocId)
@@ -164,7 +159,16 @@ internal fun DriveBrowser(
     val media = remember(folder) { folder?.media.orEmpty() }
 
     var selected by rememberSaveable(stateSaver = SelectedSaver) { mutableStateOf(emptySet<String>()) }
-    var copy by remember { mutableStateOf<CopyState?>(null) }
+    // The copy is a job of the app: leaving the folder does not cancel it, and it is still on the card when the user comes back.
+    val copy by DriveCopyJob.state.collectAsStateWithLifecycle()
+    val copyResult by DriveCopyJob.result.collectAsStateWithLifecycle()
+    LaunchedEffect(copyResult) {
+        val text = copyResult ?: return@LaunchedEffect
+        selected = emptySet()
+        vm.refresh()
+        DriveCopyJob.resultShown()
+        snackbar.showSnackbar(text)
+    }
     val selecting = selected.isNotEmpty()
     // What is selected and still there: a folder that lost a file while open does not copy a ghost.
     val chosen = remember(selected, media) { media.filter { it.docId in selected } }
@@ -184,19 +188,7 @@ internal fun DriveBrowser(
         if (copy != null) return
         val entries = (listings[key] as? DriveListing.Ok)?.folder?.media.orEmpty().filter { it.docId in selected }
         if (entries.isEmpty()) return
-        val name = location.title(driveName)
-        copy = CopyState(0, entries.size)
-        scope.launch {
-            val outcome = DriveCopier.run(
-                context, location.tree, name, entries, library.orEmpty(),
-                stopped = { copy?.stopping == true },
-                progress = { done, total -> copy = CopyState(done, total, copy?.stopping == true) },
-            )
-            copy = null
-            selected = emptySet()
-            vm.refresh()
-            snackbar.showSnackbar(DriveCopy.summary(outcome.copied, outcome.skipped, outcome.failed, outcome.folder, outcome.stopped))
-        }
+        DriveCopyJob.start(context, location.tree, location.title(driveName), entries)
     }
 
     // The newest handler wins: the viewer's own back is the overlay's, so this one stands down while it is open.
@@ -244,7 +236,7 @@ internal fun DriveBrowser(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             AnimatedVisibility(copy != null, enter = fadeIn(LocalMotion.current.effects()), exit = fadeOut(LocalMotion.current.effects())) {
-                CopyCard(copy ?: CopyState(0, 0), onCancel = { copy = copy?.copy(stopping = true) })
+                CopyCard(copy ?: CopyState(0, 0), onCancel = { DriveCopyJob.stop() })
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
@@ -373,7 +365,7 @@ private fun LazyGridScope.full(key: String, content: @Composable () -> Unit) =
 
 private fun thumbRequest(context: Context, tree: String, e: DriveEntry, size: Int): ImageRequest =
     ImageRequest.Builder(context)
-        .data(DriveThumb(DriveSource.documentUri(tree, e.docId).toString(), e.isVideo, size, e.modifiedMs xor (e.sizeBytes shl 20)))
+        .data(DriveThumb(DriveSource.documentUri(tree, e.docId).toString(), e.isVideo, size, e.modifiedMs xor (e.sizeBytes shl 20), e.providesThumbnail))
         .build()
 
 /** One photo or video of a drive: its picture, a play mark for a video, and the selection ring and check. */

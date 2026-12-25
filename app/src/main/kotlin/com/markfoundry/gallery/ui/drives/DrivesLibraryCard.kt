@@ -20,12 +20,18 @@ import com.markfoundry.gallery.backup.BackupStatus
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.drive.DriveGrants
 import com.markfoundry.gallery.data.drive.DriveStores
+import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.ui.components.SegmentedListItem
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+
+/** How long the library has to be quiet before the card counts again. */
+private const val SETTLE_MS = 400L
 
 /** What the Library card says: the drives line and the backup's two lines. */
 data class DrivesSummary(val drives: Int, val backup: String)
@@ -37,15 +43,20 @@ data class DrivesSummary(val drives: Int, val backup: String)
 @Composable
 fun rememberDrivesSummary(items: List<MediaItem>?): DrivesSummary {
     val context = LocalContext.current
-    val grants by DriveStores.grants(context).flow.collectAsStateWithLifecycle()
-    val config by BackupStores.config(context).flow.collectAsStateWithLifecycle()
+    // Both files are read off the main thread the first time (rememberOpenedStore).
+    val grants = rememberOpenedStore(DriveStores::grants).valueOr(DriveGrants())
+    val config = rememberOpenedStore(BackupStores::config).valueOr(BackupConfig())
     val work by remember(context) { BackupScheduler.state(context) }.collectAsStateWithLifecycle(BackupWorkState())
     val line by produceState(BackupStatus.NOT_SET_UP, items, config, work.active) {
         value = when {
             !config.hasDestination -> BackupStatus.NOT_SET_UP
             work.active -> "Backing up now"
             items == null -> value
-            else -> withContext(Dispatchers.Default) { BackupStatus.cardLine(BackupStatus.read(context, config, items)) }
+            else -> {
+                // The library changes in bursts: count what is not backed up once it has settled, not at every change.
+                delay(SETTLE_MS)
+                withContext(Dispatchers.IO) { BackupStatus.cardLine(BackupStatus.read(context, config, items)) }
+            }
         }
     }
     return DrivesSummary(grants.grants.size, line)

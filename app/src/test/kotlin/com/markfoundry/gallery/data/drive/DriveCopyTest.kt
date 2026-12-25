@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.data.drive
 
-import com.markfoundry.gallery.testItem
+import com.markfoundry.gallery.data.drive.DriveCopy.PhoneFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,7 +30,7 @@ class DriveCopyTest {
 
     @Test
     fun aFileAlreadyOnThePhoneWithTheSameNameAndSizeIsSkipped() {
-        val there = testItem(1, name = "a.jpg", sizeBytes = 1_000).copy(relativePath = "Pictures/Trips/")
+        val there = PhoneFile("Pictures/Trips/", "a.jpg", 1_000)
         val plan = DriveCopy.plan(listOf(photo("a.jpg", 1_000), photo("b.jpg")), "Trips", listOf(there))
         assertEquals(listOf("b.jpg"), plan.toCopy.map { it.name })
         assertEquals(1, plan.alreadyHere)
@@ -38,7 +38,7 @@ class DriveCopyTest {
 
     @Test
     fun theSameNameWithAnotherSizeIsACopyOfItsOwn() {
-        val there = testItem(1, name = "a.jpg", sizeBytes = 1_000).copy(relativePath = "Pictures/Trips/")
+        val there = PhoneFile("Pictures/Trips/", "a.jpg", 1_000)
         val plan = DriveCopy.plan(listOf(photo("a.jpg", 2_000)), "Trips", listOf(there))
         assertEquals(1, plan.toCopy.size)
         assertEquals(0, plan.alreadyHere)
@@ -46,13 +46,13 @@ class DriveCopyTest {
 
     @Test
     fun theSameNameInAnotherFolderIsNotTheSameFile() {
-        val elsewhere = testItem(1, name = "a.jpg", sizeBytes = 1_000).copy(relativePath = "DCIM/Camera/")
+        val elsewhere = PhoneFile("DCIM/Camera/", "a.jpg", 1_000)
         assertEquals(1, DriveCopy.plan(listOf(photo("a.jpg", 1_000)), "Trips", listOf(elsewhere)).toCopy.size)
     }
 
     @Test
     fun aVideoAlreadyInMoviesIsSkippedToo() {
-        val there = testItem(2, name = "v.mp4", sizeBytes = 9_000, isVideo = true).copy(relativePath = "Movies/Trips/")
+        val there = PhoneFile("Movies/Trips/", "v.mp4", 9_000)
         val plan = DriveCopy.plan(listOf(video("v.mp4")), "Trips", listOf(there))
         assertTrue(plan.toCopy.isEmpty())
         assertEquals(1, plan.alreadyHere)
@@ -91,5 +91,12 @@ class DriveCopyTest {
         assertEquals("Could not copy 1 file", DriveCopy.summary(0, 0, 1, "Pictures/Trips/"))
         assertEquals("Stopped. Copied 2 files to Pictures/Trips", DriveCopy.summary(2, 0, 0, "Pictures/Trips/", stopped = true))
         assertEquals("Stopped.", DriveCopy.summary(0, 0, 0, "Pictures/Trips/", stopped = true))
+    }
+
+    @Test
+    fun theLookForFilesAlreadyThereIsForTheTwoFoldersAndEscapesWhatLikeTreatsAsAWildcard() {
+        assertEquals(listOf("Pictures/Goa trip/", "Movies/Goa trip/"), DriveCopy.existingFolders("Goa trip"))
+        assertEquals("Pictures/100\\%\\_done/", DriveCopy.likeEscaped("Pictures/100%_done/"))
+        assertEquals("Pictures/a\\\\b/", DriveCopy.likeEscaped("Pictures/a\\b/"))
     }
 }

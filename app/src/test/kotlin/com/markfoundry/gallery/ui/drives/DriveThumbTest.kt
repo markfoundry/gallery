@@ -37,4 +37,16 @@ class DriveThumbTest {
         assertTrue(a.cacheKey != a.copy(sizePx = 384).cacheKey)
         assertEquals(a.cacheKey, a.copy().cacheKey)
     }
+
+    @Test
+    fun aPhoneShortOfMemoryDecodesTwoAtATimeNotThree() {
+        assertEquals(3, DriveThumbs.lanes(lowRam = false))
+        assertEquals(2, DriveThumbs.lanes(lowRam = true))
+    }
+
+    @Test
+    fun aProvidersOwnThumbnailDoesNotChangeTheCacheKey() {
+        val a = DriveThumb("content://x/doc/1", video = false, sizePx = 320, stamp = 10)
+        assertEquals(a.cacheKey, a.copy(provided = true).cacheKey)
+    }
 }

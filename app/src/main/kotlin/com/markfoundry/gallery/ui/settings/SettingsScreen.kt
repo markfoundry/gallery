@@ -483,8 +483,11 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
     }
     // usbbackup: the photo backup's one line (its last run), read from the backup's own files.
     val photoBackup by produceState(BackupStatus.NOT_SET_UP, resumes) {
-        val config = BackupStores.config(context).flow.value
-        value = withContext(Dispatchers.IO) { BackupStatus.settingsLine(config.hasDestination, BackupStatus.readLastRun(context, config)) }
+        // The first call of BackupStores.config reads its file: off the main thread, with the rest.
+        value = withContext(Dispatchers.IO) {
+            val config = BackupStores.config(context).flow.value
+            BackupStatus.settingsLine(config.hasDestination, BackupStatus.readLastRun(context, config))
+        }
     }
     val hits = remember(query, s, ctx.env) { SettingsRegistry.search(query, s, ctx.env) }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) onDone() }
