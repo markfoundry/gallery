@@ -49,6 +49,12 @@ enum class MotionPref { SYSTEM, FULL, REDUCED }
 enum class GridDirection { TOP_DOWN, BOTTOM_UP }
 
 /**
+ * Whether a video starts by itself when its page settles in the viewer. MUTED (the default) plays without sound and
+ * takes no audio focus, so music from another app keeps playing. Stored by name.
+ */
+enum class VideoAutoplay { OFF, MUTED, WITH_SOUND }
+
+/**
  * Every visual and behavioural choice lives here, with a default on each field.
  * Stored as one JSON file. [SCHEMA_VERSION] only goes up; [fromJson] reads old files (see [SettingsMigration])
  * and falls back to defaults. To add a setting: add the field with a default, write it in [toJson], read it in
@@ -83,8 +89,10 @@ data class AppSettings(
     val swipeDownToClose: Boolean = true,
     val keepScreenOnInViewer: Boolean = false,
     val doubleTapZoomPercent: Int = 250,
+    /** Legacy: replaced by [videoAutoplayMode]. Still read and written (older versions and backups use it); no row. */
     val videoAutoplay: Boolean = true,
     val videoLoop: Boolean = false,
+    /** Legacy: replaced by [videoAutoplayMode]. Still read and written (older versions and backups use it); no row. */
     val videoMute: Boolean = false,
     // Delete, share, feel
     val trashRetentionDays: Int = 30,
@@ -128,6 +136,11 @@ data class AppSettings(
     // Schema 4
     /** Palette, type, shape, motion and dot parts. Pinned by every look; editing it by hand makes the look Custom. */
     val uiStyle: UiStyle = UiStyle.STANDARD,
+    // Added after schema 4 without a version bump: additive. A file without videoAutoplayMode is read from the legacy
+    // keys ([SettingsMigration.autoplayMode]); one without previewStrip reads the default.
+    val videoAutoplayMode: VideoAutoplay = VideoAutoplay.MUTED,
+    /** The row of thumbnails in the viewer, above the toolbar. */
+    val previewStrip: Boolean = true,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -190,6 +203,8 @@ data class AppSettings(
         .put("onboardingDone", onboardingDone)
         .put("gridDirection", gridDirection.name)
         .put("uiStyle", uiStyle.name)
+        .put("videoAutoplayMode", videoAutoplayMode.name)
+        .put("previewStrip", previewStrip)
         .toString()
 
     companion object {
@@ -286,6 +301,8 @@ data class AppSettings(
             onboardingDone = o.optBoolean("onboardingDone", d.onboardingDone),
             gridDirection = enumOr(o.optString("gridDirection"), d.gridDirection),
             uiStyle = enumOr(o.optString("uiStyle"), d.uiStyle),
+            videoAutoplayMode = SettingsMigration.autoplayMode(o),
+            previewStrip = o.optBoolean("previewStrip", d.previewStrip),
         )
 
         internal inline fun <reified E : Enum<E>> enumOr(name: String, fallback: E): E =

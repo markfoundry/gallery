@@ -19,7 +19,8 @@ class SettingsIndexTest {
         for ((key, page) in placed) assertEquals(key, SettingsRegistry.entry(key)!!.page, page)
         // Everything that can be shown has a place; only the home control and the People and Vault copies do not.
         val unplaced = SettingsRegistry.entries.map { it.key }.toSet() - placed.map { it.first }.toSet()
-        assertEquals(setOf("settingsAdvanced", "peopleEnabled", "vaultLockAfterSec", "vaultBiometric"), unplaced)
+        // Nor do the two video switches "Autoplay videos" replaced (12-25).
+        assertEquals(setOf("settingsAdvanced", "peopleEnabled", "vaultLockAfterSec", "vaultBiometric", "videoAutoplay", "videoMute"), unplaced)
     }
 
     @Test
@@ -40,7 +41,7 @@ class SettingsIndexTest {
         val s = defaults.copy(videoLoop = true)
         val simple = SettingsIndex.shown(Page.VIEWER, s, phone, advanced = false).flatMap { it.entries }.map { it.key }
         assertFalse("videoLoop" in simple)
-        assertEquals(listOf("viewerBackground", "swipeDownToClose", "videoAutoplay", "videoMute"), simple)
+        assertEquals(listOf("viewerBackground", "swipeDownToClose", "previewStrip", "videoAutoplayMode"), simple)
         assertTrue(s.videoLoop)
     }
 
@@ -63,6 +64,8 @@ class SettingsIndexTest {
     @Test
     fun breadcrumbsNameThePageAndTheGroup() {
         assertEquals("Viewer > Video", SettingsIndex.breadcrumb("videoLoop"))
+        assertEquals("Viewer > Video", SettingsIndex.breadcrumb("videoAutoplayMode"))
+        assertEquals("Viewer", SettingsIndex.breadcrumb("previewStrip"))
         assertEquals("Viewer", SettingsIndex.breadcrumb("swipeDownToClose"))
         assertEquals("Grid", SettingsIndex.breadcrumb("grouping"))
         assertEquals("Privacy > On this phone only", SettingsIndex.breadcrumb("onDevice"))
@@ -111,8 +114,11 @@ class SettingsIndexTest {
         assertEquals("Light, Persimmon", SettingsIndex.summary(Page.THEME, noWallpaper.copy(themeMode = ThemeMode.LIGHT, amoled = true), phone))
         assertEquals("4 columns, by day", SettingsIndex.summary(Page.GRID, defaults, phone))
         assertEquals("3 columns, sorted by name, no screenshots", SettingsIndex.summary(Page.GRID, defaults.copy(columnsPortrait = 3, sortKey = SortKey.NAME, hideScreenshots = true), phone))
-        assertEquals("Black background, videos play on open", SettingsIndex.summary(Page.VIEWER, defaults, phone))
-        assertEquals("Theme background", SettingsIndex.summary(Page.VIEWER, defaults.copy(viewerBackground = ViewerBackground.THEME, videoAutoplay = false), phone))
+        assertEquals("Black background, videos play muted", SettingsIndex.summary(Page.VIEWER, defaults, phone))
+        assertEquals("Black background, videos play with sound", SettingsIndex.summary(Page.VIEWER, defaults.copy(videoAutoplayMode = VideoAutoplay.WITH_SOUND), phone))
+        assertEquals("Theme background", SettingsIndex.summary(Page.VIEWER, defaults.copy(viewerBackground = ViewerBackground.THEME, videoAutoplayMode = VideoAutoplay.OFF), phone))
+        // The legacy switch says nothing any more.
+        assertEquals("Black background, videos play muted", SettingsIndex.summary(Page.VIEWER, defaults.copy(videoAutoplay = false), phone))
         assertEquals("Trash first, location removed when sharing", SettingsIndex.summary(Page.DELETE_SHARE, defaults, phone))
         assertEquals("No internet permission", SettingsIndex.summary(Page.PRIVACY, defaults, phone, offline = true))
         assertEquals("Has the internet permission", SettingsIndex.summary(Page.PRIVACY, defaults, phone, offline = false))

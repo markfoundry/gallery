@@ -39,8 +39,9 @@ object SettingsIndex {
             g(null, c.lookLink),
         ),
         Page.VIEWER to listOf(
-            g(null, r.viewerBackground, r.tapToHideUi, r.swipeDownToClose, r.viewerInfoOnSwipeUp, r.doubleTapZoom, r.keepScreenOn),
-            g("Video", r.videoAutoplay, r.videoMute, r.videoLoop),
+            g(null, r.viewerBackground, r.tapToHideUi, r.swipeDownToClose, r.viewerInfoOnSwipeUp, r.previewStrip, r.doubleTapZoom, r.keepScreenOn),
+            // The legacy videoAutoplay and videoMute switches have no row: this one replaced both.
+            g("Video", r.videoAutoplayMode, r.videoLoop),
             g("Motion Photos", r.motionPhotoAutoplay),
         ),
         Page.DELETE_SHARE to listOf(
@@ -160,7 +161,11 @@ object SettingsIndex {
             if (s.hideScreenshots) append(", no screenshots")
             if (s.gridDirection == GridDirection.BOTTOM_UP) append(", bottom to top")
         }
-        Page.VIEWER -> "${r.viewerBackground.label(s)} background" + if (s.videoAutoplay) ", videos play on open" else ""
+        Page.VIEWER -> "${r.viewerBackground.label(s)} background" + when (s.videoAutoplayMode) {
+            VideoAutoplay.OFF -> ""
+            VideoAutoplay.MUTED -> ", videos play muted"
+            VideoAutoplay.WITH_SOUND -> ", videos play with sound"
+        }
         Page.DELETE_SHARE -> "Trash first, location " + if (s.stripLocationOnShare) "removed when sharing" else "kept when sharing"
         Page.PRIVACY -> if (offline) "No internet permission" else "Has the internet permission"
         Page.BACKUP -> "Save or restore a settings file"

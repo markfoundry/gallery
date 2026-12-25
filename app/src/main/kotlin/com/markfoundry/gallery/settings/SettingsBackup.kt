@@ -41,13 +41,16 @@ object SettingsBackup {
     /** The settings a backup carries, in screen order. */
     val backedUp: List<Setting<*>> get() = SettingsRegistry.settings.filter { it.key !in NOT_BACKED_UP }
 
+    /** What a restore preview lists and counts: the backed-up settings without the legacy ones nothing reads. */
+    private val previewed: List<Setting<*>> get() = backedUp.filter { it.key !in SettingsRegistry.legacyKeys }
+
     const val NOT_A_FILE = "This is not a Photos settings file."
     const val NEWER = "This file is from a newer version of Photos. Settings it does not know are skipped."
     const val ALREADY = "These settings are already in use."
 
     /** Every setting whose value differs between [current] and [incoming], in screen order, as words. */
     fun changes(current: AppSettings, incoming: AppSettings): List<Change> =
-        backedUp.filter { it.get(current) != it.get(incoming) }.map { s ->
+        previewed.filter { it.get(current) != it.get(incoming) }.map { s ->
             val title = if (s === SettingsRegistry.sortDescending) "Order" else s.title
             Change(s.key, title, describe(s, current), describe(s, incoming))
         }
@@ -149,11 +152,15 @@ object SettingsBackup {
         // Before schema 4 there was no style: every such file is in the Standard one, whatever the phone uses now
         // (review 1225b, P2 10: restoring onto Dot otherwise kept Dot and read as Custom).
         if (version < 4 && !o.has(SettingsRegistry.uiStyle.key)) result = result.copy(uiStyle = UiStyle.STANDARD)
+        // A file from before the autoplay choice: its old switch decides it, as on the phone (SettingsMigration).
+        if (!o.has(SettingsRegistry.videoAutoplayMode.key) && o.has(SettingsRegistry.videoAutoplay.key)) {
+            result = result.copy(videoAutoplayMode = parsed.videoAutoplayMode)
+        }
         // A file from before schema 3 on a named look gets all of that look (it has no values for the newer keys).
         if (version < 3 && o.has("look") && parsed.look != Look.CUSTOM) result = LookPresets.apply(result, parsed.look)
         // A look the values do not match is recorded as Custom.
         result = LookPresets.normalize(result)
-        val changed = backedUp.count { it.get(result) != it.get(current) }
+        val changed = previewed.count { it.get(result) != it.get(current) }
         return Result.Ok(result, changed, notes, newer)
     }
 

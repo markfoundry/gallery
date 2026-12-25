@@ -60,6 +60,18 @@ internal object SettingsMigration {
         return layout.copy(accent = accent(o))
     }
 
+    /**
+     * [AppSettings.videoAutoplayMode], from its own key, else from the two switches it replaced (12-25, the owner:
+     * "auto play videos but at silent"). `videoAutoplay` off stays OFF; anything else is MUTED. `videoMute` is not
+     * read: every saved file holds its old default (sound on), which cannot be told apart from a choice. An unknown
+     * value falls back the same way.
+     */
+    fun autoplayMode(o: JSONObject): VideoAutoplay {
+        val stored = VideoAutoplay.entries.firstOrNull { it.name == o.optString("videoAutoplayMode") }
+        if (stored != null) return stored
+        return if (o.optBoolean("videoAutoplay", true)) VideoAutoplay.MUTED else VideoAutoplay.OFF
+    }
+
     private fun accent(o: JSONObject): Int {
         val raw = o.optInt("accent", 0)
         val next = if (raw == 0 && o.optBoolean("dynamicColor", true)) AppSettings.DEFAULT_ACCENT else accents[raw] ?: raw

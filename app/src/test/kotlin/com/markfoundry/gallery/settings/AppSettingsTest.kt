@@ -14,6 +14,7 @@ class AppSettingsTest {
             density = UiDensity.COMPACT, navBarStyle = NavBarStyle.DOCKED, navLabels = NavLabels.NEVER, motion = MotionPref.REDUCED,
             tileShape = TileShape.TALL, lookBase = Look.MINIMAL, vaultLockAfterSec = 60, onboardingDone = true, peopleEnabled = true,
             gridDirection = GridDirection.BOTTOM_UP, uiStyle = UiStyle.DOT,
+            videoAutoplayMode = VideoAutoplay.WITH_SOUND, previewStrip = false,
         )
         assertEquals(s, AppSettings.fromJson(s.toJson()))
     }
@@ -29,6 +30,34 @@ class AppSettingsTest {
         assertEquals(GridDirection.BOTTOM_UP, AppSettings.fromJson("""{"schemaVersion":3,"gridDirection":"BOTTOM_UP"}""").gridDirection)
         // An old v2 file migrates with the default direction.
         assertEquals(GridDirection.TOP_DOWN, load(v2Defaults).gridDirection)
+    }
+
+    @Test
+    fun theAutoplayChoiceIsReadFromTheOldSwitchesWhenTheFileHasNone() {
+        fun mode(o: JSONObject) = AppSettings.fromJson(o.toString()).videoAutoplayMode
+        // Every file from before the choice holds both old switches at their old defaults (autoplay on, sound on):
+        // that cannot be told from a choice of sound, so it reads Muted (the owner, 12-25).
+        val before = JSONObject(AppSettings().toJson()).apply { remove("videoAutoplayMode") }
+        assertEquals(true, before.getBoolean("videoAutoplay"))
+        assertEquals(false, before.getBoolean("videoMute"))
+        assertEquals(VideoAutoplay.MUTED, mode(before))
+        assertEquals(VideoAutoplay.MUTED, mode(JSONObject(before.toString()).put("videoMute", true)))
+        // Autoplay turned off stays off, whatever the mute switch said.
+        assertEquals(VideoAutoplay.OFF, mode(JSONObject(before.toString()).put("videoAutoplay", false)))
+        assertEquals(VideoAutoplay.OFF, mode(JSONObject(before.toString()).put("videoAutoplay", false).put("videoMute", true)))
+        // Once written, the choice wins over the old switches; an unknown value falls back the same way.
+        assertEquals(VideoAutoplay.WITH_SOUND, AppSettings.fromJson("""{"videoAutoplayMode":"WITH_SOUND","videoAutoplay":false}""").videoAutoplayMode)
+        assertEquals(VideoAutoplay.OFF, AppSettings.fromJson("""{"videoAutoplayMode":"LOUD","videoAutoplay":false}""").videoAutoplayMode)
+        assertEquals(VideoAutoplay.MUTED, AppSettings.fromJson("{}").videoAutoplayMode)
+        // The old switches are still written and read back unchanged (older versions and backups use them).
+        val s = AppSettings(videoAutoplay = false, videoMute = true, videoAutoplayMode = VideoAutoplay.WITH_SOUND)
+        assertEquals(s, AppSettings.fromJson(s.toJson()))
+        // Old schema files migrate the same way.
+        assertEquals(VideoAutoplay.OFF, load(v2("videoAutoplay" to false)).videoAutoplayMode)
+        assertEquals(VideoAutoplay.MUTED, load(v2("videoMute" to false)).videoAutoplayMode)
+        // No schema bump, like gridDirection: a file without the strip key reads it on.
+        assertEquals(4, AppSettings.SCHEMA_VERSION)
+        assertEquals(true, AppSettings.fromJson(JSONObject(AppSettings(previewStrip = false).toJson()).apply { remove("previewStrip") }.toString()).previewStrip)
     }
 
     @Test
