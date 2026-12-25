@@ -62,6 +62,8 @@ class ReleaseHygieneTest {
                 "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "POST_NOTIFICATIONS", "WAKE_LOCK",
                 // Vault fingerprint unlock.
                 "USE_BIOMETRIC",
+                // Library > Audio, asked for only when it opens (formats).
+                "READ_MEDIA_AUDIO",
             ),
             declared,
         )
