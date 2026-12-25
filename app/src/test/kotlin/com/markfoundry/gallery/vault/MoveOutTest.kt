@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.vault
 
+import com.markfoundry.gallery.vault.android.requirePublished
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -10,6 +11,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class MoveOutTest {
@@ -126,6 +128,19 @@ class MoveOutTest {
         assertTrue(w.published.isEmpty())
         assertEquals(before, vault.store!!.items.value)
         for (item in before) assertTrue(vault.store!!.verify(item.uuid))
+    }
+
+    @Test
+    fun theLibraryWriterRefusesAPublishThatShowedNothing() {
+        // MediaStoreWriter.publish: zero rows or a throw from the IS_PENDING update must throw, so moveOut keeps the copy.
+        for (update in listOf({ 0 }, { throw SecurityException("access lost") })) {
+            try {
+                requirePublished("IMG_1.jpg", update)
+                fail("expected NotPublishedException")
+            } catch (_: NotPublishedException) {
+            }
+        }
+        requirePublished("IMG_1.jpg") { 1 }
     }
 
     @Test

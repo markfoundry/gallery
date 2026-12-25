@@ -157,6 +157,15 @@ class VaultSpace(context: Context) : SpaceProbe {
     }
 }
 
+/**
+ * [MediaStoreWriter]'s publish: throws [NotPublishedException] unless [clearPending] (the update that clears IS_PENDING)
+ * changed the row. A publish that changes no row or throws leaves the item out of the library; throwing makes Move out
+ * keep the vault copy.
+ */
+internal fun requirePublished(name: String, clearPending: () -> Int) {
+    if (!LibraryCopies.published(clearPending)) throw NotPublishedException(name)
+}
+
 /** Writes moved-out items back into MediaStore, hidden (IS_PENDING) until verified. */
 class MediaStoreWriter(context: Context) : LibraryWriter {
     private val resolver = context.applicationContext.contentResolver
@@ -193,12 +202,8 @@ class MediaStoreWriter(context: Context) : LibraryWriter {
 
             override fun readBack(): InputStream = resolver.openInputStream(uri) ?: throw IOException("cannot read back ${item.name}")
 
-            // A publish that changes no row or throws leaves the item out of the library: throwing keeps the vault copy.
-            override fun publish() {
-                val shown = LibraryCopies.published {
-                    resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-                }
-                if (!shown) throw NotPublishedException(item.name)
+            override fun publish() = requirePublished(item.name) {
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             }
 
             override fun discard() {

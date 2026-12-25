@@ -27,9 +27,10 @@ class LibraryCopiesTest {
     @Test
     fun everyPublishInTheAppGoesThroughTheCheck() {
         // An update that clears IS_PENDING and ignores its row count let Move out delete the Vault's only copy and the
-        // editor say "Saved" for a file that never appeared: every such update must sit in LibraryCopies.published.
+        // editor say "Saved" for a file that never appeared: every such update must sit in LibraryCopies.published (or the
+        // Vault writer's requirePublished, built on it).
         val clears = Regex("""IS_PENDING,\s*0\)""")
-        val checks = Regex("""published\s*\{""")
+        val checks = Regex("""published\s*\{|requirePublished\([^)]*\)\s*\{""")
         val unchecked = File("src/main/kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }.filter { file ->
             val text = file.readText()
             clears.findAll(text).count() > checks.findAll(text).count()
