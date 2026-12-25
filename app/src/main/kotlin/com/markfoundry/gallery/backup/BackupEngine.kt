@@ -153,10 +153,14 @@ class BackupEngine(
 
         try {
             if (control.hold()) return result(BackupEnd.VaultImportOpen)
+            if (control.stop()) return result(BackupEnd.Stopped)
             if (!ledger.hasRoom()) return result(BackupEnd.PhoneFull)
             val records = ledger.records(target.id)
             val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), DrivePresence(target)::isThere)
             jobs = resolve(plan.pending, records)
+            // Listing the drive's folders can take long: a stop asked meanwhile ends the run before anything is written.
+            if (control.hold()) return result(BackupEnd.VaultImportOpen)
+            if (control.stop()) return result(BackupEnd.Stopped)
             val toCopy = jobs.filterNot { it.check }
             var preflighted = toCopy.isNotEmpty()
             if (preflighted) target.preflight()
@@ -434,7 +438,13 @@ class BackupEngine(
                         return if (control.hold()) Attempt.Held else Attempt.Stopped
                     }
                 }
-                file.commit(job.name, source.modifiedMs)
+                file.interruptWhen { control.hold() || control.stop() }
+                try {
+                    file.commit(job.name, source.modifiedMs)
+                } catch (e: CommitInterrupted) {
+                    file.discard()
+                    return if (control.hold()) Attempt.Held else Attempt.Stopped
+                }
                 ledger.record(target.id, record(job, job.name))
                 return Attempt.Copied(total)
             } catch (e: IOException) {

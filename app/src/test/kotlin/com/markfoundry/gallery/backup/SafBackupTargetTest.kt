@@ -392,13 +392,29 @@ class SafBackupTargetTest {
     }
 
     @Test
-    fun theWordsOfTheWholeFailureChainTellWhatWentWrong() {
+    fun theWordsOfAFailureTellWhatWentWrong() {
+        // Over binder only the message of an exception travels, and the external storage provider puts the errno in it.
         provider.createThrows = IllegalStateException("Failed to touch /storage/1234-ABCD/x: java.io.IOException: Read-only file system")
         assertThrows(TargetReadOnly::class.java) { target().startFile(listOf("a"), "x.photos-part") }
-        provider.createThrows = IllegalStateException("crash", IOException("write failed: ENOSPC (No space left on device)"))
+        provider.createThrows = IllegalStateException("Failed to touch /storage/1234-ABCD/x: java.io.IOException: No space left on device")
         assertThrows(TargetFull::class.java) { target().startFile(listOf("a"), "x.photos-part") }
-        provider.createThrows = IllegalStateException("outer", IllegalArgumentException("inner: EROFS"))
-        assertThrows(TargetReadOnly::class.java) { target().startFile(listOf("a"), "x.photos-part") }
+        provider.createThrows = IllegalStateException("Failed to touch /storage/1234-ABCD/x: java.io.IOException: File too large")
+        assertThrows(TargetFileTooBig::class.java) { target().startFile(listOf("a"), "x.photos-part") }
+    }
+
+    @Test
+    fun aSecondCopyThatIsAskedToStopLeavesNothingBehindAndTheRunEndsStopped() {
+        // A provider that cannot rename gets the finished file copied under its name; a stop in the middle of that copy ends
+        // it at the next chunk, and neither the second copy nor the temporary one is left.
+        provider.renameSupported = false
+        val big = phone.add(1, size = 700_000)
+        val stopWhileCopying = BackupControl(stop = { BackupLayout.fileName("IMG_1.jpg") in provider.created })
+        val r = engine(target()).run(listOf(big), stopWhileCopying)
+        assertEquals(BackupEnd.Stopped, r.end)
+        assertEquals(0, r.copied)
+        assertEquals(0, r.failed)
+        assertTrue("nothing is recorded", ledger.records(target().id).isEmpty())
+        assertEquals("no photo, no partial file", listOf("Photos backup/.nomedia"), provider.files())
     }
 
     @Test

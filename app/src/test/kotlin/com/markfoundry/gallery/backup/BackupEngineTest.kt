@@ -285,6 +285,41 @@ class BackupEngineTest {
     }
 
     @Test
+    fun aStopAskedBeforeTheRunHasLookedAtTheDriveEndsItWithoutTouchingTheDrive() {
+        // Stop pressed while the library was being read: the folders are not listed (nor partial files removed) first.
+        val a = phone.add(1)
+        val inner = FileBackupTarget(root())
+        var listed = 0
+        val counting = object : BackupTarget by inner {
+            override fun list(dir: List<String>): List<TargetEntry> {
+                listed++
+                return inner.list(dir)
+            }
+        }
+        val r = engine(counting).run(listOf(a), BackupControl(stop = { true }))
+        assertEquals(BackupEnd.Stopped, r.end)
+        assertEquals(0, listed)
+        assertEquals(emptyList<String>(), filesAt(root()))
+    }
+
+    @Test
+    fun aStopAskedWhileTheDriveWasBeingListedEndsTheRunBeforeAnythingIsWritten() {
+        val a = phone.add(1)
+        val inner = FileBackupTarget(root())
+        var stop = false
+        val listing = object : BackupTarget by inner {
+            override fun list(dir: List<String>): List<TargetEntry> {
+                stop = true
+                return inner.list(dir)
+            }
+        }
+        val r = engine(listing).run(listOf(a), BackupControl(stop = { stop }))
+        assertEquals(BackupEnd.Stopped, r.end)
+        assertEquals(0, r.copied)
+        assertEquals(emptyList<String>(), filesAt(root()))
+    }
+
+    @Test
     fun aFileWithTheSameNameAndSizeButOtherBytesIsNotCalledAlreadyThere() {
         // No ledger row for it (a lost ledger, an old backup): the drive's file is another photo of the same size.
         val a = phone.add(1)

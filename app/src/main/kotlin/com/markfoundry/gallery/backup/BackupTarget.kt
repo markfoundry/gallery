@@ -17,6 +17,9 @@ data class TargetEntry(val name: String, val sizeBytes: Long, val modifiedMs: Lo
 /** The destination cannot be reached any more: unplugged, the grant was taken back, the provider is gone. The run stops. */
 class TargetUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
 
+/** A stop (or a hold) was asked while a finished file was being given its name by a second copy; nothing of it is left. */
+class CommitInterrupted : IOException("stopped while the copy was being finished")
+
 /** The destination is full. The run stops. */
 class TargetFull(message: String, cause: Throwable? = null) : IOException(message, cause)
 
@@ -79,6 +82,12 @@ interface TargetFile {
 
     /** The finished file, read back from the drive to check it (after [finish], before [commit]); null when the drive cannot. */
     fun readBack(): InputStream?
+
+    /**
+     * From now on [stop] is asked while [commit] works at length (a drive that cannot rename gets a second copy of the
+     * whole file); when it says true [commit] throws [CommitInterrupted] and leaves no second copy. Most targets rename and ask nothing.
+     */
+    fun interruptWhen(stop: () -> Boolean) {}
 
     /** Gives the finished file its name and, where the drive can hold it, its modified time. Throws if [name] is taken. */
     fun commit(name: String, modifiedMs: Long)
