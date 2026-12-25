@@ -307,11 +307,11 @@ private fun Modifier.sharedTile(id: Long, corner: State<Dp>): Modifier {
 }
 
 /**
- * The thumbnail, drawn by the tile's own node ([tile] is the tile's whole modifier chain). The request has its size,
- * so a thumbnail already in memory shows in the tile's first frame. While a new size loads (after a column change)
- * the previous bitmap stays as the placeholder, so zooming never flashes empty tiles. ORIGINAL tiles ([TileShared.fit])
- * show the whole photo inside the cell. A [TileShared.source] (the Vault) supplies the picture instead of the system
- * thumbnail. While loads are paused a picture that is not in memory leaves the placeholder.
+ * The thumbnail, drawn by the tile's own node ([tile] is the tile's whole modifier chain). While a new size loads
+ * (after a column change) the previous bitmap stays as the placeholder, so zooming never flashes empty tiles. ORIGINAL
+ * tiles ([TileShared.fit]) show the whole photo inside the cell. A [TileShared.source] (the Vault) supplies the
+ * picture instead of the system thumbnail. While loads are paused a picture that is not in memory leaves the
+ * placeholder.
  */
 @Composable
 private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, tile: Modifier) {
@@ -325,7 +325,10 @@ private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, ti
                     source.image(b, item, sizePx)
                 } else {
                     val thumb = MediaThumb(item.uri, sizePx)
-                    b.data(thumb).memoryCacheKey(thumb.cacheKey).size(sizePx)
+                    // No .size(sizePx): with it Coil starts the request in onRemembered, which moved the work into
+                    // the node's first apply without saving any (docs/PERFORMANCE.md, round 4). The key lets a paused
+                    // tile look the thumbnail up.
+                    b.data(thumb).memoryCacheKey(thumb.cacheKey)
                 }
             }
             .placeholderMemoryCacheKey(last[0])
