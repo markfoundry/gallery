@@ -1,0 +1,198 @@
+package com.markfoundry.gallery.ml.ocr
+
+import com.markfoundry.gallery.data.TextIndexStore
+import com.markfoundry.gallery.data.TextRecord
+import com.markfoundry.gallery.ml.ModelLoadException
+import com.markfoundry.gallery.ml.PhotoDecoder
+import com.markfoundry.gallery.ml.ScanLibrary
+import com.markfoundry.gallery.ml.ScanPlanner
+import java.text.NumberFormat
+import java.util.Locale
+
+/** Live Text's index constants, in one place (docs/LIVE-TEXT.md). */
+object TextIndexTuning {
+    /** At most this many characters of one photo's text are kept (a page of dense print is about 3,000). */
+    const val MAX_CHARS = 4000
+
+    /** Photos per checkpoint: each group is written to the index before the next starts (the resume point). */
+    const val CHECKPOINT = 5
+
+    /** The first-scan estimate on the Live Text page, in photos a second; both are guesses until a phone has measured its own. */
+    const val SCAN_RATE_SLOW = 0.4f
+    const val SCAN_RATE_FAST = 1.5f
+
+    /** [text] cut to [MAX_CHARS], at the last line break that leaves most of it. */
+    fun cap(text: String): String {
+        if (text.length <= MAX_CHARS) return text
+        val cut = text.lastIndexOf('\n', MAX_CHARS)
+        return if (cut > MAX_CHARS / 2) text.substring(0, cut) else text.substring(0, MAX_CHARS)
+    }
+}
+
+enum class TextPhase { IDLE, RUNNING, DONE, NOT_ENABLED, NO_ACCESS, MODEL_FAILED }
+
+/** Where the index pass is: [done] of [total] photos have a current entry. [perSecond] is measured in this pass (0 until known). */
+data class TextProgress(val phase: TextPhase, val done: Int = 0, val total: Int = 0, val perSecond: Float = 0f, val manual: Boolean = false) {
+    val complete: Boolean get() = total > 0 && done >= total
+    val fraction: Float get() = if (total <= 0) 0f else (done.toFloat() / total).coerceIn(0f, 1f)
+
+    /** Seconds left at the measured speed, or null while unknown. */
+    val secondsLeft: Long? get() = if (perSecond > 0f && total > done) ((total - done) / perSecond).toLong() else null
+
+    companion object {
+        val IDLE = TextProgress(TextPhase.IDLE)
+    }
+}
+
+/** LIBRARY_UNREADABLE and STOPPED are retried later from the checkpoint; the rest wait for something to change. */
+enum class TextOutcome { NOT_ENABLED, NO_ACCESS, MODEL_FAILED, DONE, STOPPED, LIBRARY_UNREADABLE }
+
+/**
+ * One indexing pass, resumable (the shape of People's [com.markfoundry.gallery.ml.Scanner]): forget what left the scannable
+ * set, then read the photos still to do, newest first, [checkpoint] at a time, each group written before the next starts, so
+ * a stopped or killed pass loses at most one group. The recogniser is opened only when there is something to read and closed
+ * when the pass ends. Pure: the Android parts come in as functions and interfaces, so it runs on the JVM.
+ */
+class TextScanner(
+    private val enabled: () -> Boolean,
+    private val library: ScanLibrary,
+    private val decoder: PhotoDecoder,
+    private val openRecognizer: () -> TextRecognizer,
+    private val store: TextIndexStore,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val nanos: () -> Long = System::nanoTime,
+    private val checkpoint: Int = TextIndexTuning.CHECKPOINT,
+) {
+    fun run(manual: Boolean = false, shouldStop: () -> Boolean = { false }, onProgress: (TextProgress) -> Unit = {}): TextOutcome {
+        if (!enabled()) return end(onProgress, TextPhase.NOT_ENABLED, TextOutcome.NOT_ENABLED)
+        if (!library.hasAccess()) return end(onProgress, TextPhase.NO_ACCESS, TextOutcome.NO_ACCESS)
+        val view = library.view()
+        if (view == null) {
+            onProgress(TextProgress(TextPhase.IDLE, manual = manual))
+            return TextOutcome.LIBRARY_UNREADABLE
+        }
+        val plan = ScanPlanner.plan(view, store.markers(), store.missingSince(), now())
+        store.forget(plan.toForget)
+        store.setMissing(plan.missingSince)
+        var done = plan.done
+        val total = plan.total
+        if (plan.toScan.isEmpty()) {
+            onProgress(TextProgress(TextPhase.DONE, done, total, manual = manual))
+            return TextOutcome.DONE
+        }
+        onProgress(TextProgress(TextPhase.RUNNING, done, total, manual = manual))
+        val recognizer = try {
+            openRecognizer()
+        } catch (_: Exception) {
+            onProgress(TextProgress(TextPhase.MODEL_FAILED, done, total, manual = manual))
+            return TextOutcome.MODEL_FAILED
+        }
+        var rate = 0f
+        try {
+            for (group in plan.toScan.chunked(checkpoint.coerceAtLeast(1))) {
+                val t0 = nanos()
+                val records = ArrayList<TextRecord>(group.size)
+                for (item in group) {
+                    if (shouldStop() || !enabled()) {
+                        store.put(records)
+                        onProgress(TextProgress(TextPhase.IDLE, done + records.size, total, rate, manual))
+                        return TextOutcome.STOPPED
+                    }
+                    when (val read = read(recognizer, item.photoId, item.version, shouldStop)) {
+                        is Read.Done -> records += read.record
+                        Read.Cancelled, Read.ModelFailed -> {
+                            store.put(records)
+                            val phase = if (read == Read.ModelFailed) TextPhase.MODEL_FAILED else TextPhase.IDLE
+                            onProgress(TextProgress(phase, done + records.size, total, rate, manual))
+                            return if (read == Read.ModelFailed) TextOutcome.MODEL_FAILED else TextOutcome.STOPPED
+                        }
+                    }
+                }
+                store.put(records)
+                done += group.size
+                val seconds = (nanos() - t0) / 1e9f
+                if (seconds > 0f) {
+                    val r = group.size / seconds
+                    rate = if (rate == 0f) r else rate * (1 - RATE_WEIGHT) + r * RATE_WEIGHT
+                }
+                onProgress(TextProgress(TextPhase.RUNNING, done, total, rate, manual))
+            }
+        } finally {
+            recognizer.close()
+        }
+        onProgress(TextProgress(TextPhase.DONE, done, total, rate, manual))
+        return TextOutcome.DONE
+    }
+
+    private sealed interface Read {
+        class Done(val record: TextRecord) : Read
+        data object Cancelled : Read
+        data object ModelFailed : Read
+    }
+
+    /** One photo's record. A photo that cannot be decoded or read is a failed record; a cancelled read or a broken model ends the pass. */
+    private fun read(recognizer: TextRecognizer, id: Long, version: Long, shouldStop: () -> Boolean): Read {
+        val failed = Read.Done(TextRecord(id, version, "", 0, failed = true))
+        val image = try {
+            decoder.decode(id)
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        } ?: return failed
+        val result = try {
+            recognizer.recognize(image, shouldStop) ?: return Read.Cancelled
+        } catch (_: ModelLoadException) {
+            return Read.ModelFailed
+        } catch (_: Exception) {
+            return failed
+        } catch (_: OutOfMemoryError) {
+            return failed
+        }
+        if (result.isEmpty) return Read.Done(TextRecord(id, version, "", 0))
+        val raw = TextIndexTuning.cap(result.text)
+        return Read.Done(TextRecord(id, version, raw, raw.count { it == '\n' } + 1))
+    }
+
+    private fun end(onProgress: (TextProgress) -> Unit, phase: TextPhase, outcome: TextOutcome): TextOutcome {
+        onProgress(TextProgress(phase))
+        return outcome
+    }
+
+    private companion object {
+        /** How much each new group moves the measured speed. */
+        const val RATE_WEIGHT = 0.3f
+    }
+}
+
+/** The indexing notification and progress lines. Counts only, never a photo or its text. */
+object TextNotices {
+    const val CHANNEL_ID = "live_text_index"
+    const val CHANNEL_NAME = "Live Text indexing"
+    const val CHANNEL_DESCRIPTION = "Progress of Live Text indexing you started. Shown only while it runs."
+    const val NOTIFICATION_ID = 4109
+    const val TITLE = "Indexing text in photos"
+
+    private fun nf(locale: Locale) = NumberFormat.getIntegerInstance(locale)
+
+    /** "Indexed 1,240 of 6,252". */
+    fun counted(p: TextProgress, locale: Locale = Locale.getDefault()): String =
+        "Indexed ${nf(locale).format(p.done.coerceIn(0, p.total))} of ${nf(locale).format(p.total)}"
+
+    /** "About 12 minutes left", "Less than a minute left", or null while the speed is unknown. */
+    fun timeLeft(p: TextProgress): String? {
+        val s = p.secondsLeft ?: return null
+        val min = (s + 59) / 60
+        return when {
+            s < 60 -> "Less than a minute left"
+            min < 90 -> "About $min minutes left"
+            else -> "About ${(min + 30) / 60} hours left"
+        }
+    }
+
+    fun notice(p: TextProgress, locale: Locale = Locale.getDefault()): com.markfoundry.gallery.ml.ScanNotice {
+        if (p.total <= 0) return com.markfoundry.gallery.ml.ScanNotice(TITLE, "Getting ready", 0, 0)
+        val text = listOfNotNull(counted(p, locale), timeLeft(p)).joinToString(". ")
+        return com.markfoundry.gallery.ml.ScanNotice(TITLE, text, p.done.coerceIn(0, p.total), p.total)
+    }
+}
