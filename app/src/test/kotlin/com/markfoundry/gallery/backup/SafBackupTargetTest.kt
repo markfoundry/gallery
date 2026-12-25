@@ -63,6 +63,34 @@ class SafBackupTargetTest {
     }
 
     @Test
+    fun aNoMediaFileInAnotherCaseIsTheOneThatIsThere() {
+        provider.put("Photos backup/.NoMedia")
+        val r = engine(target()).run(listOf(phone.add(1)))
+        assertEquals(1, r.copied)
+        assertEquals("no second one is made", 0, provider.created.count { it.equals(BackupLayout.NOMEDIA, ignoreCase = true) })
+    }
+
+    @Test
+    fun aNoMediaFileTheProviderNamesDifferentlyDoesNotKeepTheCopiesOutOfTheLibrary() {
+        provider.namesOnCreate = mapOf(BackupLayout.NOMEDIA to ".nomedia.txt")
+        val r = engine(target()).run(listOf(phone.add(1)))
+        assertEquals(0, r.copied)
+        assertEquals(1, r.failed)
+        assertTrue("the odd file is not left behind", provider.files().none { it.contains("nomedia") })
+        assertTrue(provider.files().none { it.endsWith("IMG_1.jpg") })
+    }
+
+    @Test
+    fun aFolderTheProviderNamesDifferentlyIsNotUsed() {
+        provider.namesOnCreate = mapOf("2026" to "2026 (7)")
+        val r = engine(target()).run(listOf(phone.add(1)))
+        assertEquals(0, r.copied)
+        assertEquals(1, r.failed)
+        assertTrue(provider.files().none { it.endsWith("IMG_1.jpg") })
+        assertTrue("the folder it made is removed", provider.nodes.values.none { it.dir && it.name.startsWith("2026") })
+    }
+
+    @Test
     fun aDriveThatMayNotHoldTheNoMediaFileCannotBeBackedUpToWhereTheScannerReads() {
         provider.refuseCreateOf = setOf(BackupLayout.NOMEDIA)
         val r = engine(target()).run(listOf(phone.add(1)))
@@ -155,6 +183,42 @@ class SafBackupTargetTest {
         assertEquals(1, r.copied)
         assertEquals(listOf("Photos backup/.nomedia", "Photos backup/2026/12/IMG_1.jpg"), provider.files())
         assertArrayEquals(phone.content(1), provider.node("Photos backup/2026/12/IMG_1.jpg")!!.bytes)
+    }
+
+    @Test
+    fun aSecondCopyIsNeverWrittenIntoAFileThatIsNotEmpty() {
+        // A provider that hands back the document that is there instead of a new one: "wt" would cut the user's file to zero.
+        provider.renameSupported = false
+        val t = target()
+        val file = write(t, listOf("2026", "12"), "IMG_1.jpg", ByteArray(40) { 1 })
+        val users = provider.put("Photos backup/2026/12/IMG_1.jpg", ByteArray(500) { 9 })
+        provider.returnsExistingOnCreate = true
+        assertThrows(IOException::class.java) { file.commit("IMG_1.jpg", 0) }
+        assertEquals("the file that was there is untouched", 500, users.bytes.size)
+        assertTrue(provider.nodes.containsKey(users.id))
+    }
+
+    @Test
+    fun aSecondCopyTheProviderNamesDifferentlyIsRemovedAndNothingIsWrittenToIt() {
+        provider.renameSupported = false
+        provider.namesOnCreate = mapOf("IMG_1.jpg" to "IMG_1.jpg.bin")
+        val r = engine(target()).run(listOf(phone.add(1)))
+        assertEquals(1, r.failed)
+        assertEquals(listOf("Photos backup/.nomedia"), provider.files())
+    }
+
+    @Test
+    fun aProviderThatFailsOddlyWhileTheSecondCopyIsBeingMadeFailsThatFileAndLeavesNoEmptyOne() {
+        provider.renameSupported = false
+        provider.openWriteThrows = IllegalStateException("provider hiccup")
+        val r = engine(target()).run(listOf(phone.add(1)))
+        assertEquals(1, r.failed)
+        assertEquals(listOf("Photos backup/.nomedia"), provider.files())
+        provider.openWriteThrows = null
+        provider.openReadOfPhotosThrows = SecurityException("revoked")
+        val again = engine(target()).run(listOf(phone.add(1)))
+        assertEquals("a grant taken back mid-copy is a drive that is gone", BackupEnd.Unavailable, again.end)
+        assertEquals(listOf("Photos backup/.nomedia"), provider.files())
     }
 
     @Test

@@ -39,6 +39,13 @@ internal class FakeDocumentProvider : DocumentOps {
     /** The card is write-protected but its folders still say they take new files (a provider that does not check). */
     var flagsLie = false
     var autoRename = true
+    /** Names the provider gives a new document instead of the one asked for (a provider that rewrites names). */
+    var namesOnCreate = emptyMap<String, String>()
+    /** A create of a taken name hands back the document that is there, not a new one (a provider that does not check). */
+    var returnsExistingOnCreate = false
+    /** Opening any document that is not a partial file of ours for writing throws this. */
+    var openWriteThrows: RuntimeException? = null
+    var openReadOfPhotosThrows: RuntimeException? = null
     var sizeUnknown = false
     var childrenCalls = 0
     val deleted = mutableListOf<String>()
@@ -110,7 +117,8 @@ internal class FakeDocumentProvider : DocumentOps {
             else IllegalStateException("Failed to touch /storage/1234-ABCD/$name: java.io.IOException: Read-only file system")
         }
         if (name in refuseCreateOf) return null
-        val n = Node("n${next++}", parentId, unique(parentId, name), mime == Document.MIME_TYPE_DIR, mime)
+        if (returnsExistingOnCreate) nodes.values.firstOrNull { it.parent == parentId && it.name == name }?.let { return it.id }
+        val n = Node("n${next++}", parentId, namesOnCreate[name] ?: unique(parentId, name), mime == Document.MIME_TYPE_DIR, mime)
         nodes[n.id] = n
         created += name
         return n.id
@@ -133,6 +141,7 @@ internal class FakeDocumentProvider : DocumentOps {
 
     override fun openWrite(docId: String): DocWriter? {
         val n = nodes[docId] ?: return null
+        if (!n.name.endsWith(".photos-part")) openWriteThrows?.let { throw it }
         val buffer = object : ByteArrayOutputStream() {
             override fun write(b: ByteArray, off: Int, len: Int) {
                 writeError?.let { throw IOException(it) }
@@ -153,7 +162,11 @@ internal class FakeDocumentProvider : DocumentOps {
         return DocWriter(buffer as OutputStream) { syncError?.let { throw IOException(it) } }
     }
 
-    override fun openRead(docId: String): InputStream? = nodes[docId]?.let { ByteArrayInputStream(it.bytes) }
+    override fun openRead(docId: String): InputStream? {
+        val n = nodes[docId] ?: return null
+        if (!n.name.endsWith(".photos-part") && n.bytes.isNotEmpty()) openReadOfPhotosThrows?.let { throw it }
+        return ByteArrayInputStream(n.bytes)
+    }
 
     override fun info(docId: String): DocChild? = nodes[docId]?.let(::child)
 

@@ -119,15 +119,30 @@ class SafBackupTarget internal constructor(
         return id
     }
 
-    private fun makeDir(parent: String, name: String): String =
-        guarded("make folder") { ops.create(parent, Document.MIME_TYPE_DIR, name) } ?: throw failed("could not make a folder")
+    /** A new folder called exactly [name]: one the provider named differently would be looked for again, and made again, every run. */
+    private fun makeDir(parent: String, name: String): String {
+        val id = guarded("make folder") { ops.create(parent, Document.MIME_TYPE_DIR, name) } ?: throw failed("could not make a folder")
+        if (infoOf(id)?.name != name) {
+            quietDelete(id)
+            throw IOException("the drive named the folder differently")
+        }
+        return id
+    }
+
+    /** The marker file, made with exactly its name: ".nomedia.txt" keeps nothing out of the library. */
+    private fun makeNoMedia(folder: String): Boolean {
+        val id = guarded("create .nomedia") { ops.create(folder, "application/octet-stream", BackupLayout.NOMEDIA) } ?: return false
+        if (infoOf(id)?.name == BackupLayout.NOMEDIA) return true
+        quietDelete(id)
+        return false
+    }
 
     /** The backup's folder, with the file that keeps its copies out of the library. Made at the first write. */
     private fun backupFolder(): String {
         val folder = resolveDir(BASE, create = true) ?: throw failed("no folder")
         if (!noMediaMade) {
-            val has = children(folder).any { it.name == BackupLayout.NOMEDIA && !it.isDir }
-            val made = has || guarded("create .nomedia") { ops.create(folder, "application/octet-stream", BackupLayout.NOMEDIA) } != null
+            val has = children(folder).any { it.name.equals(BackupLayout.NOMEDIA, ignoreCase = true) && !it.isDir }
+            val made = has || makeNoMedia(folder)
             // On the phone or a card the media scanner would index each copy: no .nomedia, no backup. A provider that is
             // not the external storage one (a cloud app) has no scanner to keep out.
             if (!made && TreeIds.authority(tree) == TreeIds.EXTERNAL_STORAGE) throw failed("could not make the $BASE_NAME folder safe from the library")
@@ -264,9 +279,16 @@ class SafBackupTarget internal constructor(
         private fun copyUnder(name: String, size: Long) {
             val mime = FormatSupport.mimeOf(null, name).ifEmpty { "application/octet-stream" }
             val made = guarded("create file") { ops.create(parent, mime, name) } ?: throw failed("could not create the file")
+            // Only a new, empty file of exactly this name is written to ("wt" empties it first): a provider that hands back
+            // a file that was there already must not lose it. One that cannot be looked at is left alone too.
+            val fresh = infoOf(made)
+            if (fresh == null || fresh.name != name || fresh.size != 0L) {
+                if (fresh != null && fresh.size == 0L) quietDelete(made)
+                throw IOException("the drive did not make a new, empty file called the photo's name")
+            }
             try {
-                val input = ops.openRead(docId) ?: throw IOException("could not read the copy back")
-                val out = ops.openWrite(made) ?: throw IOException("could not open the file")
+                val input = guarded("read the copy") { ops.openRead(docId) } ?: throw IOException("could not read the copy back")
+                val out = guarded("open the file") { ops.openWrite(made) } ?: throw IOException("could not open the file")
                 val written = CRC32()
                 var total = 0L
                 input.use { i ->
@@ -288,7 +310,7 @@ class SafBackupTarget internal constructor(
                 if (second == null || second.name != name) throw IOException("the drive named the file differently")
                 if ((size >= 0 && total != size) || second.size != total) throw IOException("the second copy has the wrong size")
                 val check = CRC32()
-                (ops.openRead(made) ?: throw IOException("could not read the second copy")).use { i ->
+                (guarded("read the second copy") { ops.openRead(made) } ?: throw IOException("could not read the second copy")).use { i ->
                     val buffer = ByteArray(CHUNK)
                     while (true) {
                         val n = i.read(buffer)
