@@ -38,7 +38,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.settings.OpenSourceLicences
 import com.markfoundry.gallery.ui.components.IconWell
@@ -126,14 +125,18 @@ fun LicenceTexts(flash: Boolean) {
     }
 }
 
-/** "Show licence text": expands to the licence in full (monospace, selectable), read once from `res/raw`. */
+/** "Show licence text": expands to the licence in full (selectable), read once from `res/raw` and reflowed to fit. */
 @Composable
 private fun LicenceText(licence: OpenSourceLicences.Licence, shape: Shape) {
     val context = LocalContext.current
     val motion = LocalMotion.current
     var open by rememberSaveable(licence) { mutableStateOf(false) }
     val text by produceState<String?>(null, licence, open) {
-        if (open && value == null) value = withContext(Dispatchers.IO) { context.resources.openRawResource(licence.raw()).bufferedReader().use { it.readText() } }
+        if (open && value == null) {
+            value = withContext(Dispatchers.IO) {
+                OpenSourceLicences.reflow(context.resources.openRawResource(licence.raw()).bufferedReader().use { it.readText() })
+            }
+        }
     }
     RowSurface(shape, onClick = { open = !open }, role = Role.Button, onClickLabel = if (open) "Hide licence text" else "Show licence text") {
         RowContent(if (open) "Hide licence text" else "Show licence text", null, icon = Icons.Outlined.Description) {
@@ -151,7 +154,7 @@ private fun LicenceText(licence: OpenSourceLicences.Licence, shape: Shape) {
             SelectionContainer {
                 Text(
                     text.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = Spacing.listItemHorizontal, end = Spacing.listItemHorizontal, bottom = Spacing.m),
                 )

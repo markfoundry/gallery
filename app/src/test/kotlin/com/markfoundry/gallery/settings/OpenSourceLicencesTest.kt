@@ -43,6 +43,29 @@ class OpenSourceLicencesTest {
     }
 
     @Test
+    fun reflowJoinsHardWrappedLinesIntoParagraphs() {
+        val text = "   1. Definitions.\n\n      \"License\" shall mean the terms\n      and conditions.\n\nTHE SOFTWARE IS  PROVIDED\n\"AS IS\".\n"
+        assertEquals("1. Definitions.\n\n\"License\" shall mean the terms and conditions.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\".", OpenSourceLicences.reflow(text))
+    }
+
+    @Test
+    fun reflowKeepsListItemsAndCentredHeadingLinesApart() {
+        val bsd = "are\nmet:\n\n    * Redistributions of source code must retain\nthe notice.\n    * Neither the name\nof Google.\n"
+        assertEquals("are met:\n\n* Redistributions of source code must retain the notice.\n* Neither the name of Google.", OpenSourceLicences.reflow(bsd))
+        val header = "                                 Apache License\n                           Version 2.0, January 2004\n                        http://www.apache.org/licenses/\n\n   TERMS"
+        assertEquals("Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n\nTERMS", OpenSourceLicences.reflow(header))
+    }
+
+    @Test
+    fun reflowKeepsEveryWordOfEachShippedText() {
+        for (licence in OpenSourceLicences.Licence.entries) {
+            val raw = File("src/main/res/raw/${licence.file}.txt").readText()
+            val words = { s: String -> s.split(Regex("\\s+")).filter { it.isNotEmpty() } }
+            assertEquals(licence.name, words(raw), words(OpenSourceLicences.reflow(raw)))
+        }
+    }
+
+    @Test
     fun thePageGroupsLibrariesByLicence() {
         val byLicence = OpenSourceLicences.byLicence()
         assertEquals(OpenSourceLicences.Licence.APACHE_2, byLicence.first().first)

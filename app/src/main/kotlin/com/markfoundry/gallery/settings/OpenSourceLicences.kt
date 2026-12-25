@@ -55,4 +55,26 @@ object OpenSourceLicences {
     /** The libraries under each licence, Apache first (most of them), in [Licence] order. */
     fun byLicence(): List<Pair<Licence, List<Library>>> =
         Licence.entries.map { licence -> licence to all.filter { it.licence == licence } }.filter { it.second.isNotEmpty() }
+
+    /**
+     * A licence text hard-wrapped at 80 columns, as paragraphs that wrap to the phone's width: the lines of a paragraph
+     * are joined, a `*` item starts its own line, and a centred heading (every line indented [CENTRED_INDENT] or more)
+     * keeps its lines. Indents and repeated spaces go; every word stays.
+     */
+    fun reflow(text: String): String = text.replace("\r\n", "\n")
+        .split(Regex("\n[ \t]*\n"))
+        .map { paragraph -> paragraph.lines().filter { it.isNotBlank() } }
+        .filter { it.isNotEmpty() }
+        .joinToString("\n\n") { lines ->
+            val centred = lines.all { line -> line.length - line.trimStart().length >= CENTRED_INDENT }
+            val out = StringBuilder()
+            for (line in lines) {
+                val words = line.trim().replace(Regex("\\s+"), " ")
+                if (out.isNotEmpty()) out.append(if (centred || words.startsWith("* ")) '\n' else ' ')
+                out.append(words)
+            }
+            out.toString()
+        }
+
+    private const val CENTRED_INDENT = 12
 }
