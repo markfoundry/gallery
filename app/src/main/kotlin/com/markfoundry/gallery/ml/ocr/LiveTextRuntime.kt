@@ -142,6 +142,7 @@ class LiveTextRuntime private constructor(private val app: Context) {
                     TextOutcome.STOPPED
                 },
                 stopped = { TextOutcome.STOPPED },
+                closeModels = ocr::closeNow,
             ) { pacing, stop ->
                 val scanner = TextScanner(
                     enabled = { SettingsStore(app).flow.value.let { it.liveTextEnabled && it.liveTextIndex } },

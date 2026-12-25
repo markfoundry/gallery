@@ -21,7 +21,8 @@ import kotlinx.coroutines.withContext
  * 3. the scan thread (background priority, so ONNX's pool is too);
  * 4. [Pacing.mayStart] before anything is opened: a hot or low phone defers an unattended pass at no cost (its "Paused: ..."
  *    line stays up and the worker is run again soon), and a pass someone is waiting for waits in the process instead;
- * 5. the scan, which asks the pacer after every photo.
+ * 5. the scan, which asks the pacer after every photo; a pass that the pacer deferred lets go of the models ([closeModels]) as it
+ *    ends, as the other scans do (an unattended pass that pauses does not wait, so nothing else would close them for a minute).
  */
 internal object TextPass {
     /** The scan this pass is, by name, for the gate, the status line under Settings > Live Text and the saved pause. */
@@ -49,6 +50,7 @@ internal object TextPass {
         skipped: () -> R,
         gateBusy: () -> R,
         stopped: () -> R,
+        closeModels: () -> Unit,
         scan: (pacing: Pacing, stop: () -> Boolean) -> R,
     ): R {
         val manual = job.priority == JobPriority.MANUAL
@@ -64,7 +66,11 @@ internal object TextPass {
             withContext(scanContext) {
                 val stop = { isStopped() || control.shouldStop(manual, paused()) || !isActive || run.shouldYield() }
                 val pacing = run.pacing(stop)
-                if (!pacing.mayStart()) stopped() else scan(pacing, stop)
+                if (!pacing.mayStart()) {
+                    stopped()
+                } else {
+                    scan(pacing, stop).also { if (pacing.deferredFor != null) closeModels() }
+                }
             }
         }
     }

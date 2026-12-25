@@ -48,6 +48,7 @@ class TextPassTest {
     private var paused = false
     private var lifted = 0
     private val events = ArrayList<String>()
+    private var closed = 0
 
     private fun run(block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit) = runBlocking { withTimeout(10_000) { block() } }
 
@@ -70,6 +71,7 @@ class TextPassTest {
         skipped = { "skipped" },
         gateBusy = { "busy" },
         stopped = { "stopped" },
+        closeModels = { closed++ },
         scan = scan,
     )
 
@@ -130,6 +132,7 @@ class TextPassTest {
         }
         assertEquals("stopped", out)
         assertFalse("nothing was opened or read", scanned)
+        assertEquals("nothing was open, so nothing is closed", 0, closed)
         assertNull("the gate is not kept for a pass that did not run", runner.gate.state.value.holder)
         assertEquals("the line says why, until the next try", ScanCondition.Paused(Reason.THERMAL), line())
         assertEquals(WorkerVerdict.RETRY, TextPass.verdict(TextOutcome.STOPPED, periodic = false))
@@ -269,6 +272,7 @@ class TextPassTest {
         assertEquals(TextPhase.IDLE, progress.last().phase)
         assertEquals(ScanCondition.Paused(Reason.THERMAL), line())
         assertNull(runner.gate.state.value.holder)
+        assertEquals("the models were open and the pass was told to leave the phone alone: they are let go of now, not in a minute", 1, closed)
 
         device = DeviceState()
         val rest = FakeDecoder()
@@ -278,5 +282,6 @@ class TextPassTest {
         assertEquals("DONE", again)
         assertEquals("only what was left", listOf(3L, 2L, 1L), rest.decoded)
         assertNull(line())
+        assertEquals("a pass that ran to the end leaves the models to the idle timer (the viewer may want them next)", 1, closed)
     }
 }

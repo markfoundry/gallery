@@ -75,6 +75,11 @@ class OcrService(private val app: Context) : AutoCloseable {
         session.closeIfIdle(0)
     }
 
+    /** A pass that was told to leave the phone alone has no use for the models: closed now, or the moment a read in progress (the viewer's) ends. */
+    fun closeNow() {
+        session.closeNow()
+    }
+
     /** [useBlocking] on a background thread, for the viewer. A swipe cancels the wait, not the read in progress (the read checks its own flag). */
     suspend fun <T> use(block: (TextRecognizer) -> T): T = withContext(Dispatchers.IO) { useBlocking(block) }
 
