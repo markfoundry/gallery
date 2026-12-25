@@ -14,10 +14,40 @@ import com.markfoundry.gallery.data.traced
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** A request for the system thumbnail of one photo or video, [sizePx] on each side. */
-data class MediaThumb(val uri: Uri, val sizePx: Int) {
+/**
+ * A request for the system thumbnail of one photo or video, [sizePx] on each side. [version] is the item's
+ * [ThumbVersions] number when the request was made: a photo whose file was replaced in place (same uri) gets a new
+ * key, so no screen shows the old picture from memory.
+ */
+data class MediaThumb(val uri: Uri, val sizePx: Int, val version: Long = ThumbVersions.of(uri.toString())) {
     /** Its memory cache key: the grid looks thumbnails up by it while loads are paused. */
-    val cacheKey: String get() = "$uri@$sizePx"
+    val cacheKey: String get() = ThumbVersions.key(uri.toString(), sizePx, version)
+}
+
+/**
+ * How many times each item's file was replaced in place in this process ("Replace original", "Write to the file"):
+ * the uri stays, the pixels or the metadata do not. Memory only: the memory cache it keys does not outlive the process
+ * either. Free when nothing was replaced (one empty-map check).
+ */
+object ThumbVersions {
+    private val versions = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    fun of(uri: String): Long = if (versions.isEmpty()) 0L else versions[uri] ?: 0L
+
+    /** The file behind [uri] changed: every thumbnail asked for from now on has a new key. */
+    fun bump(uri: String): Long = versions.merge(uri, 1L, Long::plus) ?: 1L
+
+    /** "content://.../42@320", then "content://.../42@320#1" after the first replace. */
+    fun key(uri: String, sizePx: Int, version: Long): String = if (version == 0L) "$uri@$sizePx" else "$uri@$sizePx#$version"
+
+    /** True for any memory cache key of [uri]'s thumbnails or of its full picture (the viewer keys by the uri itself). */
+    fun isKeyOf(key: String, uri: String): Boolean = key == uri || key.startsWith("$uri@")
+
+    /** [uri]'s file was replaced: a new version, and its old pictures leave [cache]. Main thread (Coil's cache is not locked for us). */
+    fun replaced(cache: coil3.memory.MemoryCache?, uri: String) {
+        bump(uri)
+        cache?.keys?.filter { isKeyOf(it.key, uri) }?.forEach { cache.remove(it) }
+    }
 }
 
 class MediaThumbKeyer : Keyer<MediaThumb> {
