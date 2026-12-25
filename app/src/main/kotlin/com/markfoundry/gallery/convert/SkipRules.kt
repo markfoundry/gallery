@@ -60,7 +60,6 @@ object SkipRules {
     const val SMALL_BYTES = 100_000L
     const val SMALL_BYTES_PER_PIXEL = 0.1
     const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
-    const val MPF_EXTRA_LIMIT = 64_000L
 
     /** Bytes after the picture that need no explaining (padding some cameras add). */
     const val TRAILING_SLACK = 1024L
@@ -126,8 +125,8 @@ object SkipRules {
         if (f.hasExifBlock && f.exif == null) return Verdict.Skip(SkipReason.DAMAGED_DETAILS)
         if (!canReadLocation && f.exif?.hasGps == true) return Verdict.Skip(SkipReason.LOCATION_HIDDEN)
         val ultraHdr = f.features.ultraHdr
-        // The gain map is the one extra picture an Ultra HDR file has; more than that, or any big one in a plain file, is extra images.
-        val extraImages = info.mpfSecondarySizes.any { it > MPF_EXTRA_LIMIT } && (!ultraHdr || info.mpfSecondarySizes.size > 1)
+        // The gain map and large thumbnails are not "extra images inside"; every other picture the MPF index lists is (MpfImages).
+        val extraImages = MpfImages.hasExtraImages(info, ultraHdr)
         val portrait = samsung == SamsungTrailer.Kind.PORTRAIT
         if (ultraHdr && !allow.ultraHdr) return Verdict.Skip(SkipReason.ULTRA_HDR)
         if (extraImages && !allow.extraImages) return Verdict.Skip(SkipReason.EXTRA_IMAGES)
@@ -136,20 +135,15 @@ object SkipRules {
     }
 
     /**
-     * Bytes after the primary image that the multi-picture index accounts for: small pictures (a preview the HEIC
-     * simply drops) always, big ones ([includeExtra]) when the photo was let through as Ultra HDR or with extra images.
+     * At run time, with the whole file read: the bytes after the picture's end must be the Samsung trailer the
+     * head-and-tail check already judged, or lie inside a picture the multi-picture index lists and the user allowed
+     * ([covered], from [MpfImages.ranges]); anything else (an unflagged video, a second image, a hole) keeps the JPG.
+     * The check is on position: a picture counts for the bytes it really covers, not for its size.
      */
-    fun mpfBytes(info: JpegStructure.Info, includeExtra: Boolean): Long =
-        info.mpfSecondarySizes.filter { includeExtra || it <= MPF_EXTRA_LIMIT }.sum()
-
-    /**
-     * At run time, with the whole file read: bytes after the picture's end must be the Samsung trailer the head-and-tail
-     * check already judged, or the pictures of the multi-picture index ([explainedExtra], see [mpfBytes]); anything
-     * else (an unflagged video, a second image) keeps the JPG.
-     */
-    fun trailing(fileSize: Long, imageEnd: Long?, trailer: SamsungTrailer.Trailer?, explainedExtra: Long = 0L): SkipReason? {
+    fun trailing(fileSize: Long, imageEnd: Long?, trailer: SamsungTrailer.Trailer?, covered: List<ByteRange> = emptyList()): SkipReason? {
         val end = imageEnd ?: return SkipReason.UNREADABLE
         val explainedFrom = trailer?.takeIf { it.readable }?.start ?: fileSize
-        return if ((explainedFrom - end).coerceAtLeast(0) > TRAILING_SLACK + explainedExtra) SkipReason.EXTRA_DATA else null
+        val after = (explainedFrom - end).coerceAtLeast(0)
+        return if (after - MpfImages.covered(covered, end, explainedFrom) > TRAILING_SLACK) SkipReason.EXTRA_DATA else null
     }
 }

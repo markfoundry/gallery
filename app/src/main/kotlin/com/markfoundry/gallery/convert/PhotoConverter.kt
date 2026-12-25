@@ -81,10 +81,10 @@ class PhotoConverter(context: Context, private val codec: HeicCodec) {
             val convert = v as SkipRules.Verdict.Convert
             portrait = convert.portrait
             val info = JpegStructure.read(it) ?: return Prepared.Kept(SkipReason.UNREADABLE)
-            // Pictures the multi-picture index lists explain the bytes after the primary image: the gain map of an Ultra HDR
-            // photo and extra images only when the user chose to drop them, small previews always.
-            val explained = SkipRules.mpfBytes(info, includeExtra = convert.ultraHdr || convert.extraImages)
-            SkipRules.trailing(it.size, JpegStructure.imageEnd(it, info), SamsungTrailer.read(it), explained)?.let { r -> return Prepared.Kept(r) }
+            // Pictures the multi-picture index lists explain the bytes after the primary image where they really are: the
+            // gain map of an Ultra HDR photo and extra images only when the user chose to drop them, large thumbnails always.
+            val covered = MpfImages.ranges(MpfImages.classify(info, convert.ultraHdr), allowGainMap = allow.ultraHdr, allowExtra = allow.extraImages)
+            SkipRules.trailing(it.size, JpegStructure.imageEnd(it, info), SamsungTrailer.read(it), covered)?.let { r -> return Prepared.Kept(r) }
             exif = ExifBlock.extract(it, info)
         }
         val gamut = runCatching { HeicDecode.outOfGamut { ImageDecoder.createSource(resolver, readUri(id)) } }.getOrElse { return Prepared.Kept(SkipReason.UNREADABLE) }

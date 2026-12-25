@@ -95,8 +95,14 @@ internal object Jpeg {
 
     fun adobe(transform: Int) = segment(0xEE, "Adobe".toByteArray() + byteArrayOf(0, 100, 0, 0, 0, 0, transform.toByte()))
 
-    /** An MPF APP2 with [sizes] images (the first is the primary). Big-endian. */
-    fun mpf(sizes: List<Long>): ByteArray {
+    /** One MPF index entry after the primary: its MP type code, size and offset (from the MPF header). */
+    class MpfSpec(val type: Int, val size: Long, val offset: Long)
+
+    /** An MPF APP2 with [sizes] images (the first is the primary), type 0 and made-up offsets. Big-endian. */
+    fun mpf(sizes: List<Long>): ByteArray = mpf(4_000_000L, sizes.drop(1).mapIndexed { i, s -> MpfSpec(0, s, 1000L * (i + 1)) })
+
+    /** An MPF APP2 for a primary of [primary] bytes and the pictures after it. Big-endian. */
+    fun mpf(primary: Long, pictures: List<MpfSpec>): ByteArray {
         val t = TiffBuilder(little = false)
         val o = ByteArrayOutputStream()
         o.write("MPF\u0000".toByteArray(Charsets.ISO_8859_1))
@@ -104,15 +110,49 @@ internal object Jpeg {
         // IFD with MPFVersion, NumberOfImages, MPEntry (pointer)
         val entries = 3
         val entryAt = 8 + 2 + entries * 12 + 4
+        val n = pictures.size + 1
         o.write(t.u16(entries))
         o.write(t.u16(0xB000)); o.write(t.u16(7)); o.write(t.u32(4)); o.write("0100".toByteArray())
-        o.write(t.u16(0xB001)); o.write(t.u16(4)); o.write(t.u32(1)); o.write(t.u32(sizes.size.toLong()))
-        o.write(t.u16(0xB002)); o.write(t.u16(7)); o.write(t.u32(16L * sizes.size)); o.write(t.u32(entryAt.toLong()))
+        o.write(t.u16(0xB001)); o.write(t.u16(4)); o.write(t.u32(1)); o.write(t.u32(n.toLong()))
+        o.write(t.u16(0xB002)); o.write(t.u16(7)); o.write(t.u32(16L * n)); o.write(t.u32(entryAt.toLong()))
         o.write(t.u32(0))
-        sizes.forEachIndexed { i, s ->
-            o.write(t.u32(if (i == 0) 0x030000L else 0x000000L)); o.write(t.u32(s)); o.write(t.u32(if (i == 0) 0 else 1000L * i)); o.write(t.u16(0)); o.write(t.u16(0))
+        o.write(t.u32(0x030000L)); o.write(t.u32(primary)); o.write(t.u32(0)); o.write(t.u16(0)); o.write(t.u16(0))
+        for (p in pictures) {
+            o.write(t.u32(p.type.toLong())); o.write(t.u32(p.size)); o.write(t.u32(p.offset)); o.write(t.u16(0)); o.write(t.u16(0))
         }
         return segment(0xE2, o.toByteArray())
+    }
+
+    /** A picture of [size] bytes that is a JPEG as far as its first and last two bytes go (what follows the primary in an MPF file). */
+    fun picture(size: Int): ByteArray = ByteArray(size).also { it[0] = 0xFF.toByte(); it[1] = 0xD8.toByte(); it[size - 2] = 0xFF.toByte(); it[size - 1] = 0xD9.toByte() }
+
+    /**
+     * A camera JPEG followed by [pictures] (MP type, size) as an MPF index lists them, with the offsets really pointing
+     * at them, optionally with [xmp] before the index. [gap] bytes of nothing follow the primary before the first picture
+     * (a hole in the coverage).
+     */
+    fun withPictures(pictures: List<Pair<Int, Int>>, xmp: String? = null, gap: Int = 0, trailer: ByteArray = ByteArray(0)): ByteArray {
+        fun build(offsets: List<Long>, primary: Long): ByteArray {
+            val index = mpf(primary, pictures.mapIndexed { i, p -> MpfSpec(p.first, p.second.toLong(), offsets[i]) })
+            val parts = listOfNotNull(exif(TiffBuilder(false).camera()), xmp?.let(::xmp), index, sof(), scan())
+            return file(*parts.toTypedArray())
+        }
+        val probe = build(List(pictures.size) { 0L }, 0)
+        val primary = probe.size.toLong()
+        val base = indexOf(probe, "MPF\u0000".toByteArray(Charsets.ISO_8859_1)) + 4L
+        var at = primary + gap
+        val offsets = pictures.map { (_, size) -> (at - base).also { at += size } }
+        val file = build(offsets, primary)
+        val out = ByteArrayOutputStream()
+        out.write(file); out.write(ByteArray(gap))
+        for ((_, size) in pictures) out.write(picture(size))
+        out.write(trailer)
+        return out.toByteArray()
+    }
+
+    private fun indexOf(b: ByteArray, needle: ByteArray): Int {
+        for (i in 0..b.size - needle.size) if (needle.indices.all { b[i + it] == needle[it] }) return i
+        return -1
     }
 
     /** SOS header plus entropy bytes with a stuffed FF00, a restart marker and a fake FFD9 inside an APP payload never reached. */
