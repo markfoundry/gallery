@@ -442,8 +442,21 @@ class MediaActions internal constructor(
 
         override fun saveCopy(item: MediaItem, file: File): Boolean = saveCopyAs(item, file, "image/jpeg", "jpg")
 
-        override fun saveCopyAs(item: MediaItem, file: File, mime: String, extension: String): Boolean =
-            LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "${item.name.substringBeforeLast('.')}_rotated.$extension", mime, listOf(item.relativePath, "Pictures/"), item.fileDateMs, file) != null
+        /**
+         * The copy goes next to the original, on the same storage volume (a photo on an SD card gets its copy there); when
+         * that volume refuses it, or the volume cannot be told (a file another app handed over), on the phone's own storage.
+         */
+        override fun saveCopyAs(item: MediaItem, file: File, mime: String, extension: String): Boolean {
+            val name = "${item.name.substringBeforeLast('.')}_rotated.$extension"
+            val folders = listOf(item.relativePath, "Pictures/")
+            val own = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val volume = runCatching {
+                resolver.query(item.uri, arrayOf(MediaStore.MediaColumns.VOLUME_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull()
+            val beside = volume?.takeIf { it != MediaStore.VOLUME_EXTERNAL_PRIMARY }?.let { runCatching { MediaStore.Images.Media.getContentUri(it) }.getOrNull() }
+            if (beside != null && LibraryCopies.insert(app, beside, name, mime, folders, item.fileDateMs, file) != null) return true
+            return LibraryCopies.insert(app, own, name, mime, folders, item.fileDateMs, file) != null
+        }
 
         override fun decodeBudget(): Long = DecodeBudget.forTotalMemory(Saver.totalMemory(app))
 
