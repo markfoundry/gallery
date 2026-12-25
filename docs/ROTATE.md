@@ -17,7 +17,7 @@ A rotate keeps the file's format and its size class. A JPEG copy is made only wh
 | File | What Rotate does | Name |
 |---|---|---|
 | JPEG | EXIF Orientation, 2 bytes in place, checked on a temp copy first (unchanged). Without location access, or no inline Orientation: a lossless copy. | same file, or `<stem>_rotated.jpg` |
-| HEIC, HEIF (still) | The container's `irot` property changes, no re-encode. In place when every item that must turn has its own `irot`; else a rebuilt copy. | same file, or `<stem>_rotated.heic` |
+| HEIC, HEIF (still) | The container's `irot` property changes, no re-encode. In place when every item that must turn has its own `irot`; else a rebuilt copy. | same file, or `<stem>_rotated` with the file's own extension (`.heic`, `.heif`, `.hif`) |
 | HEIC the reader does not understand | HEIC re-encode with HeifWriter at a quality that lands near the old size (at most 1.3x), EXIF carried, full resolution. | `<stem>_rotated.heic` |
 | PNG | Decoded, turned, written as PNG. Lossless, transparency kept (see-through pixels move untouched). | `<stem>_rotated.png` |
 | WebP (still) | Decoded, turned, written as WebP in the same mode: lossless stays lossless, lossy searches the quality for a size within 1.3x. | `<stem>_rotated.webp` |
@@ -48,13 +48,24 @@ Files are read by `Isobmff` (boxes: sizes checked against the container, 64-bit 
 
 **The family.** The primary item, its thumbnails (`thmb` references) and its auxiliary images (`auxl`: gain map, depth,
 alpha), and their thumbnails. They all turn together, so a thumbnail never disagrees with its picture. Other images in the
-file, and the tiles of a grid (`dimg`), do not turn.
+file, and the tiles of a grid (`dimg`), do not turn. A family item must already turn like the primary (same angle, or both
+without `irot`): the code never invents an angle for an item that disagrees.
 
 **Case A, in place.** Every family item already has an `irot`, and no `irot` property is used by an item outside the family
 (writers share equal properties, so the primary and its thumbnail usually share one). One byte of each such property
 changes (the reserved bits are kept), thumbnails and auxiliary images first, the primary last, then the Exif Orientation.
 Nothing moves. The protocol is the JPEG one: copy to the cache, patch the copy, check it, write the original, read it back,
 put the old bytes back if it does not match.
+
+The write itself is `PatchWrite` (the same code for JPEG and HEIC): the file must still have the size of the snapshot, every
+patched range is read back whole and must hold the old bytes (a short read, or a file that ends early, refuses: it could
+otherwise pass as an `irot` of angle 0), each patch is written inside its own try, and when one throws, writes short or the
+sync fails, every patch already written (the failing one included) is undone, newest first. The engine then compares the file
+to the snapshot after any result but DONE and puts back what is still different (`putBack`); if that fails too the message is
+"Could not rotate, and the photo may be half turned. Open it and check it." There is no journal: if the process is killed
+between two patches nothing can repair it (a patch is a few bytes, so the window is tiny). Any other I/O error or
+OutOfMemoryError in the rotate path ends as "could not rotate", never a crash, and a second tap on Rotate while one is
+running is ignored (`SingleFlight`), so a double tap is one turn.
 
 **Case B, a rotated copy.** A family item has no `irot` yet, or its `irot` is shared with an item that must not turn. The
 `meta` box is rebuilt: an `irot` for each new angle is added at the end of `ipco` (so every old property index keeps its
@@ -63,22 +74,28 @@ offsets of items stored after `meta` move by the growth (base offset when the it
 before `meta` and items in `idat` do not move). The rest of the file is copied byte for byte. The copy goes through the normal
 copy path as `<stem>_rotated.heic`.
 
-**Refused (then the HEIC re-encode below).** A mirror (`imir`) on a family item, a crop (`clap`) after the turn, two `irot`
+**Refused (then the HEIC re-encode below).** A group (`grpl`) that lists a family item, a `tmap` item (an HDR tone-map
+derived image), any item that derives from a family item (`dimg` into the family: `tmap`, `iden`, `iovl`; they would end
+half turned and still pass the checks), a family item turned differently from the primary, a mirror (`imir`) on a family item, a crop (`clap`) after the turn, two `irot`
 on one item, an item without properties, a property index above what the `ipma` can hold (127, or 32767 with the wide flag),
 data in another file or by construction method 2, an item with data on both sides of `meta`, an Exif Orientation that is a
-mirror, a file with a thumbnail and no Exif Orientation to set (its grid thumbnail would not turn), more than one Exif item, a cut or damaged box, a `moov` box (an image sequence: nothing is written and nothing is
+mirror, an Orientation value outside 1 to 8 next to a thumbnail (not measured), more than one Exif item, a cut or damaged box, an `iloc` with no length field or more extents than its box can hold, an `ipma` that lists one item
+twice, an `infe` cut before its item id, a `moov` box (an image sequence: nothing is written and nothing is
 offered). Bytes after the last box (some files end in data of their own) are tolerated and copied.
 
 **The Exif item.** If it has an Orientation of 1, 3, 6 or 8, the value is set to the one that matches the new `irot` (angle
 0 is 1, 1 is 8, 2 is 3, 3 is 6), the way phones write them, so a reader that looks only at Exif and one that looks only at
 `irot` agree. Value 1 is set too: the system thumbnail of a file with a `thmb` item follows Exif alone, so leaving 1 would
 leave the grid showing the photo unturned (this was found on the emulator, not guessed). A mirrored Orientation (2, 4, 5, 7)
-refuses the file. With no thumbnail the system follows `irot` and a missing Orientation is harmless; with a thumbnail it
-refuses the file (no Exif item, or none with an Orientation tag), and the HEIC re-encode below makes the copy.
+refuses the file. With no Exif item, or an Exif item without an Orientation tag, there is nothing to set and the system follows `irot`
+for the thumbnail too (measured, see "Measured" below), so `irot` alone turns the file, in place or in a rebuilt copy.
+(The first version refused a file with a thumbnail and no Orientation to set, which sent it to the lossy re-encode; the
+measurement showed the refusal was not needed.) A tag that holds a value outside 1 to 8 next to a thumbnail is not a
+measured case and still refuses the file.
 
 **Checks before anything is published** (`HeifRotate.verify`, then the decoder):
-the result reads; the items, their types and references are the same; every family item has the planned angle and no other
-item's properties changed; every item's bytes are identical (SHA-256 per item, the Exif item only at its orientation bytes);
+the result reads; the items, their types and references are the same; every family item has the planned angle and its other
+properties (`colr`, `clli`, essential flags, order) are the same as before, and no other item's properties changed; every item's bytes are identical (SHA-256 per item, the Exif item only at its orientation bytes);
 nothing else in the file moved (in place: only the patched bytes differ; copy: the head and the tail are the original's, the
 tail `shift` bytes later). Then the phone's own decoder must show the original turned the way asked: `DecodeProbe` is a 12 x
 12 grid of brightness averages of a small decode; the probe of the new file must agree (mean difference at most 14 of 255)
@@ -97,6 +114,9 @@ see-through pixels keep their exact colours; other colour spaces go through Skia
   user set it (`fileDateMs`), never an estimate. A file with no EXIF gets none. JPEG, PNG and WebP are written with
   ExifInterface; HEIC through HeifWriter: the tags are written into a one-pixel JPEG and its APP1 block (`Exif\0\0` + TIFF, the
   form HeifWriter keeps; a bare TIFF block loses every tag) is passed to `addExifData`.
+- JPEG on request (`ReencodeFormat.JPEG`): the photo is decoded with a sample size so that the long edge is at most 8192 and
+  the pixels fit the heap (`RotateRules.jpegSampleSize`). A 50 MP photo that HeifWriter cannot hold can still be saved as a
+  JPEG copy; the other formats still refuse a photo above the budget instead of shrinking it.
 - HEIC: HeifWriter buffer input (I420, full-range BT.601), grid on, one handler thread. 8-bit sRGB only: a 10-bit or wide-gamut
   HEIC is converted to 8-bit sRGB by the fallback (the lossless turn above does not touch it). Odd sizes are not encoded.
 - Quality: `SizeSearch` finds the highest quality at most 1.1x the source size, from a first try at 80, in at most 6 encodes,
@@ -131,8 +151,10 @@ the viewer from a full decode):
 | `irot` 0, Exif 6, with a thumbnail | | **turned right** (by Exif) | 90 |
 | `irot` 0, Exif 3, with a thumbnail | | **upside down** (by Exif) | 180 |
 | `irot` 3, Exif 6, with a thumbnail | | turned once (not twice) | 90 |
+| `irot` 0 / 1 / 2 / 3, **no Exif item**, with a `thmb` thumbnail | | turned by `irot` (all four angles) | 0 / 270 / 180 / 90 (from `irot`) |
+| `irot` 0 / 1 / 2 / 3, an **Exif item without an Orientation tag**, with a thumbnail | | turned by `irot` (all four angles, the same as the row above) | 0 / 270 / 180 / 90 |
 
-So with an embedded thumbnail the grid follows Exif alone. The first version of this work left Exif at 1 and the rotated
+So with an embedded thumbnail the grid follows the Exif Orientation when the file has one, and `irot` when it has none. The first version of this work left Exif at 1 and the rotated
 copy of such a file was right in the viewer and wrong in the grid; the rule in "The Exif item" above is the fix.
 
 **Rotations run from the viewer (before the Exif change above):**
@@ -158,6 +180,21 @@ change; the native codecs and HeifWriter run through the shrunk app). `adb logca
 | the same 2400 x 1600 grid file with its `irot` renamed `imir` (a mirrored HEIC, refused by the lossless turn) | the HeifWriter re-encode: `_rotated.heic` 1,517,385 B (1.06x), 1600 x 2400, 3 s, "Saved a rotated copy as HEIC", shown turned |
 | PNG with transparency, 92,107 B | `_rotated.png` 4,402 B, 400 x 640 |
 
+**Release smoke of the review fixes** (`assembleRelease` at the commit "a thumbnail with no Exif Orientation tag turns by irot
+alone", installed over the earlier build; synthetic pictures only). `adb logcat -b crash -d` showed nothing for the app.
+
+| Source | Result |
+|---|---|
+| JPEG 640 x 400, Exif Orientation 1, 34,390 B | right: Exif 1 to 6, one byte differs, size unchanged, "Rotated"; left: 1 to 8, same |
+| HEIC grid 2400 x 1600, 1,430,669 B | in place, size unchanged, orientation 0 to 90, "Rotated, still HEIC, same size" |
+| HEIC, thumbnail, `irot` 0, **no Exif item**, 7,295 B | in place, size unchanged, "Rotated, still HEIC, same size", MediaStore orientation 90, the grid thumbnail turned right |
+| HEIC, thumbnail, `irot` 1, Exif item **without an Orientation tag**, 7,398 B | left: in place, size unchanged, orientation 270 to 180, the grid thumbnail upside down as the angle says |
+| the same file with its `irot` renamed to an unknown property (so no `irot` at all) | copy `_rotated.heic` 7,306 B (+11), "Saved a rotated copy as HEIC", orientation 90, the grid thumbnail of the copy turned and the original's not |
+| the 2400 x 1600 grid with `irot` renamed `imir` | HeifWriter copy 1,488,623 B (1.04x), 1600 x 2400, "Saved a rotated copy as HEIC" |
+| a 7000 x 5000 (35 MP) HEIC with `imir` | too big for the HEIC encoder: the dialog "Rotate as a JPEG copy?"; "Save as JPEG copy" gave `_rotated.jpg` 2500 x 3500 (decoded at sample size 2), 490,728 B, "Saved a rotated copy" (before the fix this ended in "Could not rotate") |
+| three Rotate taps in about one second on the 1.4 MB grid file | one turn (orientation 90, not 270) |
+| PNG 640 x 400, 373,023 B | `_rotated.png` 400 x 640, 13,695 B |
+
 The HeifWriter run had no EXIF in its source, so the Exif block going through `addExifData` was only checked by unit
 tests (the APP1 form) and not on a phone: see the UNVERIFIED list.
 
@@ -173,9 +210,9 @@ Each line: what is assumed, then the check to run on the phone (use a copy of a 
    If it says "Saved a rotated copy as HEIC" at about the old size, the re-encode ran: the file's layout was not understood.
 2. **Which of case A or case B a camera file hits** is not known. Both are tested on fixtures. The same goes for the Exif
    Orientation: a camera file is assumed to carry an Exif item with an Orientation tag next to its thumbnail (Samsung and
-   Apple files do, as far as is known). A file with a thumbnail and none is re-encoded instead of turned losslessly. Check:
-   the Details sheet of a rotated camera HEIC must still say HEIC at about the same size; if it is a re-encode the
-   Orientation tag is missing, and the rule in `HeifRotate.exifPatch` needs another way to turn the grid thumbnail.
+   Apple files do, as far as is known). A file with a thumbnail and no tag is turned by `irot` alone (measured on the
+   emulator's decoders, not on a camera file). Check: rotate a camera HEIC, go back to the grid: the thumbnail must be
+   turned like the viewer; the Details sheet must still say HEIC at about the same size.
 3. **Auxiliary images turn with the picture** (gain map, depth). The decoder is assumed to apply an `irot` on an `auxl` item
    the same way as on the primary. Check: rotate a HEIC with a gain map, view it in HDR; the gain must line up.
 4. **The decoder probe tolerances** (mean difference 14 of 255 lossless, 24 lossy, 12 x 12 grid, 96 px decode) were set from
@@ -210,3 +247,20 @@ Each line: what is assumed, then the check to run on the phone (use a copy of a 
 11. **The editor** (`edit/Saver.kt`, `SaveRules.kt`) was not changed: a rotate done inside the editor of a PNG, WebP or HEIC is
     still saved as a JPEG copy with the existing note "The copy is saved as JPEG." (`SaveRules.OUTPUT_MIME`).
     Routing a pure rotate in the editor to this engine is a follow-up for the owner to decide.
+12. **Samsung and other camera files with an HDR tone-map (`tmap`) or a group (`grpl`)** are now refused by the lossless turn
+    (rotating only the base image would leave the derived HDR image half turned, and the checks would still pass) and go to the
+    HEIC re-encode, which drops the gain information. Not measured on a real file: the fixtures are hand-built. Check: rotate
+    an HDR camera HEIC; if the snackbar says "Saved a rotated copy as HEIC" at about the old size, this refusal is what ran.
+    Whether the refusal is too wide (a `tmap` that does not depend on the family) needs a real file to decide.
+13. **An auxiliary image without its own `irot`**, next to a primary that has one (or the other way round), is refused now
+    instead of being given an angle. Real writers are assumed to give every family item the same `irot`; the unit tests only
+    cover the refusal. Check: rotate a HEIC with a gain map; if it is re-encoded at the old size, this is why.
+14. **The JPEG copy of a photo above the HeifWriter budget** (50 MP and more) is decoded with a sample size, so the copy has
+    fewer pixels than the original (long edge at most 8192, heap budget). This is deliberate (a JPEG copy of something is better
+    than "could not rotate") and measured on a 35 MP fixture on the emulator only. The real budget (`DecodeBudget`) depends on
+    the phone's heap.
+15. **Process death between two patches of an in-place write** leaves the file half turned: the rollback is in memory, there is
+    no journal. The patches are 1 to 3 bytes each. Nothing was done about it; it would need a journal file next to the photo.
+16. **An Exif item that cannot be read, or an Orientation value outside 1 to 8**, next to a thumbnail. A damaged or cut Exif
+    item is treated like "no Orientation tag" (the file turns by `irot`; what the grid thumbnail does with a damaged Exif block
+    was not measured), a value of 0 or 9 and above is refused. Check: only a real broken file can tell; both are rare.
