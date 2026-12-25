@@ -65,6 +65,9 @@ internal object MapHub {
 
     /** The newest build in this process: a screen that opens later starts from it instead of from nothing. */
     @Volatile private var last: MapData? = null
+
+    /** [last], for a screen's first frame. */
+    fun peek(): MapData? = last
 }
 
 /**
@@ -89,7 +92,7 @@ internal fun rememberMapData(vm: LibraryViewModel, read: Boolean): MapData? {
     // index3: the place index forgets photos that are gone, so it only syncs with a read checked against MediaStore.
     val confirmed by vm.confirmedItems.collectAsStateWithLifecycle()
     if (read) LaunchedEffect(confirmed, index, canRead) { confirmed?.let(index::sync) }
-    val data by produceState<MapData?>(null, items, albums.hidden, table, loaded, canRead) {
+    val data by produceState(MapHub.peek(), items, albums.hidden, table, loaded, canRead) {
         val library = items
         if (library == null || !loaded) return@produceState
         val previous = value

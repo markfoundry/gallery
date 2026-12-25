@@ -115,7 +115,7 @@ internal fun MapCanvas(
             .fillMaxSize()
             .onSizeChanged { state.resize(it.width.toFloat(), it.height.toFloat()) }
             .semantics { contentDescription = description }
-            .pointerInput(state) {
+            .pointerInput(state, controller, metrics, motion) {
                 detectMapGestures(
                     onDown = state::stop,
                     onTap = { p ->

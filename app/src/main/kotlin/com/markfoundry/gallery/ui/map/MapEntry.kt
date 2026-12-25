@@ -211,8 +211,8 @@ private fun MapScreen(
     // has not touched the map, it follows the photos as they turn up.
     val bounds = data?.bounds
     LaunchedEffect(state.ready, data != null, bounds) {
-        if (!state.ready || data == null) return@LaunchedEffect
-        if (state.view == null) controller.fitNow() else if (!state.touched) controller.showAll()
+        if (!state.ready) return@LaunchedEffect
+        if (state.view == null) controller.fitNow() else if (data != null && !state.touched) controller.showAll()
     }
 
     // The dot that was tapped: its photos, looked up off the main thread. A lookup belongs to the dot it was made for.
