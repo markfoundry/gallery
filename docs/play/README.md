@@ -66,7 +66,7 @@ Estimated five to seven weeks from paying the fee to production (UNVERIFIED esti
 
 ## Decisions needed from the owner
 
-1. **Store name** (`LEGAL.md` section 5). The package `com.markfoundry.gallery` is permanent once the app exists in the Console (CONFIRMED, answer/9859152), but it can stay as it is.
+1. **Store name** (`LEGAL.md` section 6). The package `com.markfoundry.gallery` is permanent once the app exists in the Console (CONFIRMED, answer/9859152), but it can stay as it is.
 2. **People:** ship opt-in, ship later, or swap the model (`LEGAL.md` section 3).
 3. **Where the privacy policy lives** (a public URL, not a PDF, not editable: CONFIRMED, answer/10144311). The repository is private and nothing has been published.
 4. **Public support email.**
@@ -95,12 +95,17 @@ The docs were written against main b309490. Three branches were not merged. Afte
 | F3 | `app/build.gradle.kts` line 198 | Comment says "Models are not bundled", but three ONNX files are in `assets/models/` | Comment only |
 | F4 | `ui/onboarding/OnboardingCopy.kt` | The welcome says "Four Looks"; README and site say five | Check which is right before screenshots |
 | F5 | `settings/OpenSourceLicences.kt` vs `NOTICE` | ONNX Runtime is "(People, on the phone)" in the app and "(People and Smart search, on the phone)" in NOTICE | Wording only |
-| F6 | `NOTICE` (CLIP block) | Says the CLIP licence text "has not yet been compared with the LICENSE file in the CLIP repository" | See `LEGAL.md` |
+| F6 | `NOTICE` (CLIP block) | Says the CLIP licence text "has not yet been compared with the LICENSE file in the CLIP repository". I compared it on 25 Dec 2026: the app's text matches upstream | Update the `NOTICE` sentence (`LEGAL.md` section 2) |
 | F7 | Natural Earth | The map's land mask comes from Natural Earth. No credit appears in `NOTICE` or the app | Not legally needed (public domain); see `LEGAL.md` |
 | F8 | `README.md` line 205 ("Coming next") | Lists "Save space: JPG to HEIC" as "In progress", but it is merged (`convert/ConvertWorker.kt`, Cleanup > Save space) | README is stale on one line |
 | F9 | `ui/settings/AboutPage.kt` | Shows "Copyright (c) 2026" and the owner's legal name. For a personal Play account the legal name is public anyway | Only a note |
 | F10 | `tools/play/` | Does not exist on main yet. `make-upload-key.sh` and `check-16kb.py` were seen only in the playtech worktree, uncommitted | These docs name them; confirm after the merge |
 | F11 | Play requires a privacy policy link or text inside the app | The app has no web link by design (`NetworkOnlyInNetTest` forbids web addresses outside the catalogue) | See `PERMISSIONS.md` section 7. Decision for playtech and the owner |
+| F12 | `NOTICE` and `OpenSourceLicences.kt` for JSR 305 | They say Apache-2.0 (as the Maven POM does). The licence file in the JSR 305 reference-implementation mirrors reads as New BSD, with no copyright line found | Pick one and say why (`LEGAL.md` section 2, gap 5) |
+| F13 | ONNX Runtime | The app ships the MIT text only. ONNX Runtime's own `ThirdPartyNotices.txt` (BSD-3, Apache-2.0, MPL-2.0 and others) is not shipped, and whether it must be is UNVERIFIED | Biggest licensing gap. Add it to the licence page (`LEGAL.md` section 2, gap 1) |
+| F14 | SFace credit line in `NOTICE` and the app | Credits "OpenCV Zoo" as the author. No file names the Zoo as the copyright holder of SFace, and the upstream SFace repository states no licence | Reword (`LEGAL.md` section 2, gap 2) |
+| F15 | `ui/settings/AboutPage.kt` and `README.md` licence section | The About text says "Free for personal and other noncommercial use". The Play agreement lets users "use the Product" and says it wins over a conflicting end-user licence (s5.3) | Owner decides the wording for the Play build (`LEGAL.md` section 5) |
+| F16 | CLIP base model card (huggingface.co/openai/clip-vit-base-patch32) | Says any deployed use is "out of scope" and that surveillance and facial recognition are "always out-of-scope". That is intended-use text, not a licence term. The app uses CLIP for text-to-image search on the phone | Know it exists; see `LEGAL.md` section 4 |
 
 ## Everything marked UNVERIFIED, in one place
 
