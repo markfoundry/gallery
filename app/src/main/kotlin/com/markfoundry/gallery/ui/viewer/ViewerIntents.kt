@@ -4,11 +4,13 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.ui.open.withoutThisApp
 
 /** Hand-offs to other apps. Each returns false when no app can take it, so the viewer can say so. */
 internal object ViewerIntents {
+    // formats: the app is itself an "Open with" target now; the chooser leaves it out.
     fun openWith(context: Context, item: MediaItem): Boolean =
-        start(context, Intent.createChooser(view(item), "Open with"))
+        start(context, view(item).withoutThisApp(context, "Open with"))
 
     /** The system editor: used only until the shell wires the in-app editor route (see `ViewerScreen.onEdit`). */
     fun edit(context: Context, item: MediaItem): Boolean =

@@ -130,6 +130,7 @@ import com.markfoundry.gallery.ui.theme.WidthClass
 import com.markfoundry.gallery.ui.viewer.ViewerScreen
 import kotlinx.coroutines.launch
 import com.markfoundry.gallery.ui.audio.AudioEntry // formats
+import com.markfoundry.gallery.ui.open.LibraryOpenRequests // formats
 
 /** Every route of design 4.3. Names that existed before stay; `albums` is the Library tab. */
 object Route {
@@ -280,6 +281,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                 LocalOpenSettings provides if (rail) null else openSettings,
                 LocalAlbumHub provides albumHub, // albums3
             ) {
+                LibraryOpenRequests(items, ::open) // formats: "Open with" on a library photo or video
                 val fullScreen = route in Route.fullScreen
                 val onTab = Route.isTab(route)
                 val bottom = if (fullScreen || route in padsItsOwnBottom) PaddingValues() else PaddingValues(bottom = barHost.clearance)

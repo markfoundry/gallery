@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
 import com.markfoundry.gallery.data.decodeOrNull
+import com.markfoundry.gallery.ui.open.withoutThisApp
 
 /** Fills what MediaStore (or an "Open with" Uri) did not say from the file's own tags. */
 internal object AudioDetails {
@@ -41,7 +42,7 @@ internal object AudioDetails {
 internal object AudioIntents {
     fun openWith(context: Context, t: AudioTrack): Boolean = start(
         context,
-        Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(t.uri, t.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Open with"),
+        Intent(Intent.ACTION_VIEW).setDataAndType(t.uri, t.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).withoutThisApp(context, "Open with"),
     )
 
     fun share(context: Context, t: AudioTrack): Boolean = start(

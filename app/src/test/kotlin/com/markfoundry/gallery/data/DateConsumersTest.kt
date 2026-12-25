@@ -114,6 +114,7 @@ class DateConsumersTest {
             "data/MediaSource.kt", // the Trash and the People scan, through DateResolver
             "ui/vault/VaultLogic.kt", // Vault tiles: the date the item had in the library when it was moved in
             "vault/android/MediaStoreImport.kt", // an import candidate's own MediaStore date, not a library item
+            "ui/open/OpenWithScreen.kt", // formats: a file another app handed over, not a library item; it has no date
         )
         assertEquals("a new place makes items: route its date through DateResolver with the dates set in Photos", allowed, makers)
         val copies = sources().filter { (_, text) -> Regex("""\.copy\([^)]*\b(takenMs|dateSource)\s*=""").containsMatchIn(text) }.keys

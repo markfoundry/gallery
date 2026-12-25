@@ -1,0 +1,281 @@
+package com.markfoundry.gallery.ui.open
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import com.markfoundry.gallery.data.DateSource
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.decodeOrNull
+import com.markfoundry.gallery.domain.FormatKind
+import com.markfoundry.gallery.domain.FormatSniffer
+import com.markfoundry.gallery.domain.FormatSupport
+import com.markfoundry.gallery.settings.ViewerBackground
+import com.markfoundry.gallery.ui.audio.AudioPlayerScreen
+import com.markfoundry.gallery.ui.audio.AudioTrack
+import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.viewer.ImageProblem
+import com.markfoundry.gallery.ui.viewer.ImageProblemState
+import com.markfoundry.gallery.ui.viewer.PagePose
+import com.markfoundry.gallery.ui.viewer.VideoControls
+import com.markfoundry.gallery.ui.viewer.VideoPage
+import com.markfoundry.gallery.ui.viewer.ZoomableImage
+import com.markfoundry.gallery.ui.viewer.rememberViewerVideo
+import com.markfoundry.gallery.ui.viewer.rememberZoomState
+import com.markfoundry.gallery.ui.viewer.viewerColors
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** One handed-over file, as far as the app could tell: [gone] when it could not be read at all. */
+internal data class Opened(val uri: Uri, val mime: String, val name: String, val sizeBytes: Long, val kind: FormatKind?, val gone: Boolean, val index: Int) {
+    /** As a library-shaped item for the viewer's pages: negative id, its own Uri, no date. */
+    fun item(): MediaItem = MediaItem(
+        id = -(index + 1L), isVideo = kind == FormatKind.VIDEO, mime = mime, name = name, takenMs = 0, dateSource = DateSource.UNKNOWN,
+        sizeBytes = sizeBytes, width = 0, height = 0, durationMs = 0, bucket = "", relativePath = "", favorite = false, source = uri,
+    )
+
+    fun track(): AudioTrack = AudioTrack(-(index + 1L), FormatSupport.extension(name).let { name.removeSuffix(".$it") }.ifEmpty { name }, name, 0, sizeBytes, mime, 0, source = uri)
+}
+
+/** What another app handed over: one audio file plays in the audio player; photos and videos open in a pager. */
+@Composable
+internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val opened by produceState<List<Opened>?>(null, incoming) {
+        value = withContext(Dispatchers.IO) { incoming.mapIndexed { i, inc -> resolve(context, inc, i) } }
+    }
+    val list = opened
+    when {
+        list == null -> Box(Modifier.fillMaxSize().background(Color.Black))
+        list.isEmpty() || list.all { it.gone } -> Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding()) {
+            EmptyState(
+                Icons.Outlined.BrokenImage,
+                if (list.isEmpty()) "Nothing to open" else "This file is no longer available",
+                body = "The app that shared it may have moved it or taken back access.",
+                actionLabel = "Close",
+                onAction = onClose,
+            )
+        }
+        list.size == 1 && list[0].kind == FormatKind.AUDIO -> {
+            val track = list[0].track()
+            AudioPlayerScreen(
+                track,
+                onBack = onClose,
+                onOpenWith = { HandOff.openWith(context, track.uri, track.mime) },
+                onShare = { HandOff.share(context, listOf(track.uri), track.mime) },
+            )
+        }
+        else -> ExternalViewer(list, onClose)
+    }
+}
+
+/**
+ * The standalone viewer: swipes only through the handed-over items, zooms photos, plays videos (the library
+ * viewer's own pages), shows each file's name, and offers Share and Open with another app. No trash, favourite or
+ * edit: these files are not the library's.
+ */
+@Composable
+private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val pager = rememberPagerState { items.size }
+    val video = rememberViewerVideo(muted = false, loop = false)
+    val colors = viewerColors(ViewerBackground.BLACK)
+    var chrome by remember { mutableStateOf(true) }
+    val height = remember { mutableFloatStateOf(0f) }
+    val pose = remember {
+        PagePose(
+            drag = mutableStateOf(Offset.Zero),
+            height = height,
+            sheet = mutableFloatStateOf(0f),
+            sheetHalf = mutableFloatStateOf(0f),
+            topChrome = mutableFloatStateOf(0f),
+        )
+    }
+    val current = items[pager.settledPage.coerceIn(0, items.lastIndex)]
+    LaunchedEffect(pager.settledPage) {
+        video.bind(current.item().takeIf { current.kind == FormatKind.VIDEO && !current.gone }, autoplay = true)
+    }
+    Box(Modifier.fillMaxSize().background(colors.background).onSizeChanged { height.floatValue = it.height.toFloat() }) {
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { items[it].index }) { page ->
+            val o = items[page]
+            val item = remember(o) { o.item() }
+            val openWith = { HandOff.openWith(context, o.uri, o.mime) }
+            val share = { HandOff.share(context, listOf(o.uri), o.mime) }
+            when {
+                o.gone -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    ImageProblemState(ImageProblem.MISSING, FormatSupport.label(o.mime, o.name), null, null, null)
+                }
+                o.kind == FormatKind.IMAGE -> ZoomableImage(
+                    item = item,
+                    state = rememberZoomState(),
+                    isCurrent = page == pager.settledPage,
+                    doubleTapScale = DOUBLE_TAP_SCALE,
+                    description = o.name.ifEmpty { "Photo" },
+                    pose = pose,
+                    dismissing = false,
+                    tileCorner = Spacing.s,
+                    shared = false,
+                    onTap = { chrome = !chrome },
+                    onPrevious = {},
+                    onNext = {},
+                    onClose = onClose,
+                    onRemoveMissing = {},
+                    onOpenWith = { openWith() },
+                    onShare = { share() },
+                )
+                o.kind == FormatKind.VIDEO -> VideoPage(
+                    item = item,
+                    video = video,
+                    alwaysShowControls = false,
+                    description = o.name.ifEmpty { "Video" },
+                    pose = pose,
+                    dismissing = false,
+                    tileCorner = Spacing.s,
+                    shared = false,
+                    onTap = { chrome = !chrome },
+                    onOpenWith = { openWith() },
+                    onShare = { share() },
+                )
+                else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    ImageProblemState(ImageProblem.UNSUPPORTED, FormatSupport.label(o.mime, o.name), { openWith() }, { share() }, null)
+                }
+            }
+        }
+        AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.scrim)
+                    .statusBarsPadding()
+                    .padding(horizontal = Spacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onClose), tint = colors.content)
+                Column(Modifier.weight(1f).padding(horizontal = Spacing.s)) {
+                    Text(current.name.ifEmpty { "Shared file" }, color = colors.content, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val sub = listOfNotNull(
+                        FormatSupport.label(current.mime, current.name).ifEmpty { null },
+                        if (items.size > 1) "${pager.settledPage + 1} of ${items.size}" else null,
+                    ).joinToString(" · ")
+                    if (sub.isNotEmpty()) Text(sub, color = colors.contentVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                }
+                ToolbarIconButton(ToolbarAction("Share", Icons.Outlined.Share, { HandOff.share(context, listOf(current.uri), current.mime) }), tint = colors.content)
+                ToolbarIconButton(ToolbarAction("Open with another app", Icons.AutoMirrored.Outlined.OpenInNew, { HandOff.openWith(context, current.uri, current.mime) }), tint = colors.content)
+            }
+        }
+        if (current.kind == FormatKind.VIDEO && !current.gone && video.loadedId == current.item().id && !video.failed) {
+            AnimatedVisibility(chrome, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
+                VideoControls(video, colors, Modifier.background(colors.scrim).navigationBarsPadding().padding(bottom = Spacing.s))
+            }
+        }
+    }
+}
+
+/** Reads what can be known about one handed-over Uri: name, size, a readable stream, and its real MIME type. */
+private fun resolve(context: Context, inc: Incoming, index: Int): Opened {
+    val uri = Uri.parse(inc.uri)
+    val resolver = context.contentResolver
+    var name = ""
+    var size = 0L
+    if (uri.scheme.equals("file", ignoreCase = true)) {
+        val f = File(uri.path.orEmpty())
+        name = f.name
+        size = decodeOrNull { f.length() } ?: 0L
+    } else {
+        decodeOrNull {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    name = c.getString(0).orEmpty()
+                    size = c.getLong(1)
+                }
+            }
+        }
+    }
+    if (name.isEmpty()) name = uri.lastPathSegment.orEmpty().substringAfterLast('/')
+    // A revoked grant or a deleted file: nothing can be read.
+    val head = decodeOrNull {
+        resolver.openInputStream(uri)?.use { input ->
+            val buf = ByteArray(FormatSniffer.HEAD_BYTES)
+            var n = 0
+            while (n < buf.size) {
+                val r = input.read(buf, n, buf.size - n)
+                if (r < 0) break
+                n += r
+            }
+            buf.copyOf(n)
+        }
+    }
+    val providerType = decodeOrNull { resolver.getType(uri) }
+    val sniffed = head?.let { FormatSniffer.sniff(it).format?.mimes?.first() }
+    val mime = OpenRequests.mime(inc.mime, providerType, name, sniffed) ?: "application/octet-stream"
+    return Opened(uri, mime, name, size, FormatSupport.kindOf(mime, name), gone = head == null, index = index)
+}
+
+/** Share and Open with for handed-over files (only what the sender granted is passed on; no persistable grant). */
+internal object HandOff {
+    fun openWith(context: Context, uri: Uri, mime: String): Boolean = start(
+        context,
+        Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).withoutThisApp(context, "Open with"),
+    )
+
+    fun share(context: Context, uris: List<Uri>, mime: String): Boolean {
+        val send = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.single())
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        }
+        return start(context, Intent.createChooser(send.setType(mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share"))
+    }
+
+    private fun start(context: Context, intent: Intent): Boolean = try {
+        context.startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+}
+
+private const val DOUBLE_TAP_SCALE = 2.5f

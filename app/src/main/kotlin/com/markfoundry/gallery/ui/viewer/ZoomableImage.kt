@@ -430,7 +430,8 @@ internal fun ZoomableImage(
         }
         AnimatedVisibility(visible = failed, enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = 0.9f)) {
             val problem = ImageProblem.of(missing, item.mime, item.name, android.os.Build.VERSION.SDK_INT)
-            ImageProblemState(problem, FormatSupport.label(item.mime, item.name), onOpenWith, onShare, onRemoveMissing)
+            // A file another app handed over is not the library's to remove.
+            ImageProblemState(problem, FormatSupport.label(item.mime, item.name), onOpenWith, onShare, onRemoveMissing.takeIf { item.source == null })
         }
     }
 }
