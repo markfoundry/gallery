@@ -1,5 +1,6 @@
 package com.markfoundry.gallery
 
+import com.markfoundry.build.ManifestPolicy
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,17 +45,12 @@ class ReleaseHygieneTest {
 
     @Test
     fun cleartextIsOffInTheManifestAndInTheNetworkConfig() {
-        assertTrue(manifest.contains("""android:usesCleartextTraffic="false""""))
-        assertTrue(manifest.contains("""android:networkSecurityConfig="@xml/network_security_config""""))
+        // The same parser-based policy the Gradle check runs on the merged files (ManifestPolicyTest feeds it bad ones).
         assertTrue("run from the app module: ${config.absolutePath}", config.isFile)
-        val xml = config.readText().replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
-        assertTrue(Regex("""<base-config\s+cleartextTrafficPermitted="false"""").containsMatchIn(xml))
-        assertFalse("no cleartext exception in the app's config", xml.contains("cleartextTrafficPermitted=\"true\""))
-        assertFalse(xml.contains("<domain-config"))
-        assertFalse(xml.contains("debug-overrides"))
-        // Only the phone's own trust store: no user-installed certificate authority can vouch for a model host.
-        assertFalse(xml.contains("src=\"user\""))
-        assertTrue(xml.contains("src=\"system\""))
+        assertEquals(emptyList<String>(), ManifestPolicy.checkNetworkConfig(config.readText()))
+        assertEquals("network_security_config", ManifestPolicy.networkConfigName(manifest))
+        // The source manifest is not a merged one (its permissions are tools:node edits), so only its cleartext attribute is read here.
+        assertTrue(manifest.contains("""android:usesCleartextTraffic="false""""))
     }
 
     @Test
@@ -64,10 +60,11 @@ class ReleaseHygieneTest {
         assertFalse(File("src/release/res/xml/network_security_config.xml").exists())
         assertFalse(File("src/release/AndroidManifest.xml").exists())
         val debug = File("src/debug/res/xml/network_security_config.xml")
-        if (debug.exists()) {
-            val xml = debug.readText()
-            assertEquals(listOf("10.0.2.2"), Regex("""<domain[^>]*>([^<]+)</domain>""").findAll(xml).map { it.groupValues[1].trim() }.toList())
-        }
+        if (debug.exists()) assertEquals(emptyList<String>(), ManifestPolicy.checkDebugNetworkConfig(debug.readText(), setOf("10.0.2.2")))
+        // No flavor or build-type folder may carry a config or a manifest of its own that the main files do not show: the
+        // Gradle check reads the merged resources, but a new variant should show up here as a deliberate decision.
+        val extra = File("src").listFiles().orEmpty().filter { it.isDirectory && it.name !in setOf("main", "debug", "test") }.map { it.name }
+        assertEquals("a new source set (flavor or build type) needs the privacy policy checked for it", emptyList<String>(), extra)
     }
 
     @Test
