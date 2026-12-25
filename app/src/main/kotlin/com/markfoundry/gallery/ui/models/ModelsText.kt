@@ -112,13 +112,14 @@ object ModelsText {
         FailureKind.HOST -> "Photos refused the address, because it is not one of the download sources it lists."
         FailureKind.STORAGE -> "The file could not be saved on this phone."
         FailureKind.NO_CONSENT -> "Downloads are off. Say yes on the next prompt, or turn on Allow model downloads in Settings > Privacy."
+        FailureKind.BAD_ANSWER -> "The server's answer could not be used, so the download stopped. Nothing was installed. Try again later."
     }
 
     /** Whether the failure is one a second attempt can fix; the others only say what happened. */
     fun canRetry(f: WorkFailure): Boolean = when (f.kind) {
         FailureKind.HTTP -> f.code == 408 || f.code == 429 || f.code in 500..599
         FailureKind.HOST, FailureKind.NO_CONSENT -> false
-        FailureKind.NETWORK, FailureKind.NO_SPACE, FailureKind.STORAGE, FailureKind.HASH, FailureKind.SIZE -> true
+        FailureKind.NETWORK, FailureKind.NO_SPACE, FailureKind.STORAGE, FailureKind.HASH, FailureKind.SIZE, FailureKind.BAD_ANSWER -> true
     }
 
     fun allowLine(allowAll: Boolean, allowed: Int): String =

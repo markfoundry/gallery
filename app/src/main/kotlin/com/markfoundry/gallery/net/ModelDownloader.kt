@@ -187,7 +187,8 @@ class ModelDownloader(
                 }
                 206 -> {
                     val range = ContentRange.parse(r.header("Content-Range"))
-                    if (range == null || range.first != offset || (range.total != null && range.total != file.bytes)) {
+                        ?: return Step.Failed(failAfter(DownloadFailure.Net(NetError.BadAnswer("Content-Range")), part, record))
+                    if (range.first != offset || (range.total != null && range.total != file.bytes)) {
                         // Not the bytes that were asked for: do not append them to the part.
                         return Step.Restart
                     }
@@ -317,8 +318,13 @@ class ModelDownloader(
 
     /** What is known about the server a part came from, enough to ask for the rest of the same file. */
     private class PartRecord(val url: String, val etag: String?, val lastModified: String?) {
-        /** A strong ETag, else Last-Modified; a weak ETag cannot be used with `If-Range`. */
-        val validator: String? get() = etag?.takeIf { !it.startsWith("W/") } ?: lastModified
+        /**
+         * A strong ETag, else Last-Modified; a weak ETag cannot be used with `If-Range`. Only a value that can be sent as a
+         * header (printable ASCII, not absurdly long) counts: anything else means this part is not resumed.
+         */
+        val validator: String? get() = etag?.takeIf { !it.startsWith("W/") && sendable(it) } ?: lastModified?.takeIf(::sendable)
+
+        private fun sendable(v: String) = v.isNotEmpty() && v.length <= MAX_VALIDATOR && v.all { it in ' '..'~' }
 
         fun write(file: File) {
             val json = JSONObject().put("v", 1).put("url", url)
@@ -350,9 +356,15 @@ class ModelDownloader(
         companion object {
             private val FORM = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""")
 
+            /** Null for anything that is not a well-formed range: not the form, a number too big for a Long, or an end before its start. */
             fun parse(value: String?): ContentRange? {
                 val m = value?.let { FORM.matchEntire(it.trim()) } ?: return null
-                return ContentRange(m.groupValues[1].toLong(), m.groupValues[3].toLongOrNull())
+                val first = m.groupValues[1].toLongOrNull() ?: return null
+                val last = m.groupValues[2].toLongOrNull() ?: return null
+                val totalText = m.groupValues[3]
+                val total = if (totalText == "*") null else totalText.toLongOrNull() ?: return null
+                if (last < first || (total != null && last >= total)) return null
+                return ContentRange(first, total)
             }
         }
     }
@@ -362,6 +374,7 @@ class ModelDownloader(
         const val PART_RECORD = ".part.json"
         private const val CHUNK = 64 * 1024
         private const val RANGE_NOT_SATISFIABLE = 416
+        private const val MAX_VALIDATOR = 256
         private const val MIN_MARGIN = 8L * 1024 * 1024
         private const val MARGIN_DIVISOR = 20
 

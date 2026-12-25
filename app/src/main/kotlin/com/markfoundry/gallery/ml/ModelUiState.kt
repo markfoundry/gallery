@@ -6,7 +6,7 @@ import com.markfoundry.gallery.net.NetError
 /** Where a model's download work stands, as WorkManager reports it (the Android adapter maps its states onto these). */
 enum class WorkPhase { QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED }
 
-enum class FailureKind { NO_SPACE, HASH, SIZE, STORAGE, NETWORK, HTTP, HOST, NO_CONSENT }
+enum class FailureKind { NO_SPACE, HASH, SIZE, STORAGE, NETWORK, HTTP, HOST, NO_CONSENT, BAD_ANSWER }
 
 /** Why a download failed for good, in the few kinds the screens have words for. Survives WorkManager's data and process death. */
 data class WorkFailure(val kind: FailureKind, val needed: Long = 0, val free: Long = 0, val code: Int = 0, val name: String = "") {
@@ -27,6 +27,7 @@ data class WorkFailure(val kind: FailureKind, val needed: Long = 0, val free: Lo
                 is NetError.HttpStatus -> WorkFailure(FailureKind.HTTP, code = e.code)
                 is NetError.HostNotAllowed, is NetError.InsecureUrl, is NetError.BadUrl, is NetError.TooManyRedirects -> WorkFailure(FailureKind.HOST)
                 is NetError.ConsentRequired -> WorkFailure(FailureKind.NO_CONSENT)
+                is NetError.BadAnswer, is NetError.BadRequestHeader -> WorkFailure(FailureKind.BAD_ANSWER)
                 is NetError.Unreachable -> WorkFailure(FailureKind.NETWORK)
             }
             DownloadFailure.Cancelled, DownloadFailure.Paused -> WorkFailure(FailureKind.NETWORK)

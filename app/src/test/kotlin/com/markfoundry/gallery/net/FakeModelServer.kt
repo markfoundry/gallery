@@ -54,6 +54,10 @@ class FakeModelServer : AutoCloseable {
 
     fun redirect(path: String, to: String, code: Int = 302) = synchronized(routes) { routes[path] = { Reply(code, listOf("Location" to to)) } }
 
+    /** An answer that ignores the request: [code], these [headers] and [body], whatever was asked. */
+    fun answer(path: String, code: Int, headers: List<Pair<String, String>> = emptyList(), body: ByteArray = ByteArray(0)) =
+        synchronized(routes) { routes[path] = { Reply(code, headers, body) } }
+
     fun status(path: String, code: Int) = synchronized(routes) { routes[path] = { Reply(code) } }
 
     private fun handle(client: Socket) {

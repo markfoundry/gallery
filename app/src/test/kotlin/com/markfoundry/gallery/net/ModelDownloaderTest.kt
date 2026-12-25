@@ -86,7 +86,8 @@ class ModelDownloaderTest {
         assertEquals("GET", req.method)
         assertEquals("Photos-model-download", req.headers["user-agent"])
         assertEquals("identity", req.headers["accept-encoding"])
-        val allowed = setOf("host", "user-agent", "accept", "accept-encoding", "connection", "range", "if-range")
+        // cache-control and pragma are the fixed "no-cache" the JDK adds because the transport turns caching off.
+        val allowed = setOf("host", "user-agent", "accept", "accept-encoding", "connection", "range", "if-range", "cache-control", "pragma")
         assertEquals(emptySet<String>(), req.headers.keys - allowed)
         assertNull(req.headers["cookie"])
         assertNull(req.headers["referer"])
@@ -188,6 +189,49 @@ class ModelDownloaderTest {
         // The server's own rule compares If-Range with the strong validator it knows; here only the header sent is checked.
         downloader().downloadFile("clip", remote(body), dir())
         assertEquals(date, server.requests.last().headers["if-range"])
+    }
+
+    @Test
+    fun aValidatorThatCannotBeSentIsNeverSentAndTheDownloadStartsOver() {
+        // Review 25 Dec, P3: a non-ASCII ETag made setRequestProperty throw on Android, which read as "no connection" and retried for ever.
+        val body = bytes(150_000)
+        server.serve("/m.onnx", FakeModelServer.Body(body, etag = "\"caf\u00e9\"", cutAfter = 50_000))
+        val first = downloader().downloadFile("clip", remote(body), dir())
+        assertTrue(failure(first).toString(), failure(first).retryable)
+        server.serve("/m.onnx", FakeModelServer.Body(body, etag = "\"caf\u00e9\""))
+        assertEquals(DownloadResult.Done, downloader().downloadFile("clip", remote(body), dir()))
+        assertNull(server.requests.last().headers["range"])
+        assertNull(server.requests.last().headers["if-range"])
+        assertTrue(File(dir(), "m.onnx").readBytes().contentEquals(body))
+    }
+
+    @Test
+    fun aPartWhoseRecordHoldsAValidatorThatCannotBeSentIsNotResumed() {
+        val body = bytes(60_000)
+        server.serve("/m.onnx", body)
+        File(dir(), "m.onnx.part").writeBytes(body.copyOf(10_000))
+        File(dir(), "m.onnx.part.json").writeText("""{"v":1,"etag":"\"a\nb\"","url":"${server.base}/m.onnx"}""")
+        assertEquals(DownloadResult.Done, downloader().downloadFile("clip", remote(body), dir()))
+        assertNull(server.requests.single().headers["range"])
+    }
+
+    @Test
+    fun aContentRangeTooBigForANumberIsAPermanentFailureNotACrashOrAnEndlessRetry() {
+        // Review 25 Dec, P3: toLong() on the digits threw NumberFormatException out of the worker.
+        val body = bytes(40_000)
+        val huge = "99999999999999999999999"
+        for (range in listOf("bytes $huge-$huge/$huge", "bytes 10000-39999/$huge", "bytes 10000-$huge/40000", "bytes 10000-5/40000")) {
+            server.requests.clear()
+            server.answer("/m.onnx", 206, listOf("Content-Range" to range, "ETag" to "\"v1\""), ByteArray(30_000))
+            File(dir(), "m.onnx.part").writeBytes(body.copyOf(10_000))
+            File(dir(), "m.onnx.part.json").writeText("""{"v":1,"etag":"\"v1\"","url":"${server.base}/m.onnx"}""")
+            val r = downloader().downloadFile("clip", remote(body), dir())
+            val net = failure(r) as DownloadFailure.Net
+            assertTrue("$range: ${net.error}", net.error is NetError.BadAnswer)
+            assertFalse(range, net.retryable)
+            assertEquals(range, 1, server.requests.size)
+            assertEquals(range, emptyList<String>(), leftovers())
+        }
     }
 
     @Test

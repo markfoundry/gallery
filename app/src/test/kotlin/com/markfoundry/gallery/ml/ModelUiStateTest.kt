@@ -58,6 +58,8 @@ class ModelUiStateTest {
         assertEquals(FailureKind.HOST, WorkFailure.of(DownloadFailure.Net(NetError.HostNotAllowed("evil.example"))).kind)
         assertEquals(FailureKind.HOST, WorkFailure.of(DownloadFailure.Net(NetError.InsecureUrl("http"))).kind)
         assertEquals(FailureKind.NO_CONSENT, WorkFailure.of(DownloadFailure.Net(NetError.ConsentRequired("x"))).kind)
+        assertEquals(FailureKind.BAD_ANSWER, WorkFailure.of(DownloadFailure.Net(NetError.BadAnswer("Content-Range"))).kind)
+        assertEquals(FailureKind.BAD_ANSWER, WorkFailure.of(DownloadFailure.Net(NetError.BadRequestHeader("If-Range"))).kind)
         assertEquals(FailureKind.STORAGE, WorkFailure.of(DownloadFailure.Storage("disk")).kind)
     }
 

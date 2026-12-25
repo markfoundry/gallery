@@ -167,7 +167,8 @@ private fun WorkFailure.toData(): Data = Data.Builder().apply { toMap().forEach 
 /** WorkManager's side of the downloads: what to enqueue, with which constraints, and how a model's work reads as [DownloadWork]. */
 object ModelDownloadScheduler {
     fun constraints(network: NeededNetwork): Constraints = Constraints.Builder()
-        .setRequiredNetworkType(if (network == NeededNetwork.WIFI) NetworkType.UNMETERED else NetworkType.CONNECTED)
+        // Mobile data is allowed, roaming is not: a download is never started on a roaming network without the user in the loop.
+        .setRequiredNetworkType(if (network == NeededNetwork.WIFI) NetworkType.UNMETERED else NetworkType.NOT_ROAMING)
         .setRequiresBatteryNotLow(true)
         .build()
 

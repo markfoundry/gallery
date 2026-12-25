@@ -25,6 +25,12 @@ sealed class NetError(message: String, cause: Throwable? = null) : IOException(m
     /** The server answered with something other than the file. */
     class HttpStatus(val code: Int) : NetError("The server answered $code")
 
+    /** A request header value cannot be sent as it is (control or non-ASCII characters). Trying again cannot help. */
+    class BadRequestHeader(val header: String) : NetError("The request header $header cannot be sent")
+
+    /** The server's answer cannot be used ([what] is wrong with it). Trying again would get the same answer. */
+    class BadAnswer(val what: String) : NetError("The server's answer cannot be used: $what")
+
     /** The connection failed or broke: offline, a timeout, a reset, a certificate that did not check out. */
     class Unreachable(cause: Throwable) : NetError("The connection failed: ${cause.message ?: cause.javaClass.simpleName}", cause)
 

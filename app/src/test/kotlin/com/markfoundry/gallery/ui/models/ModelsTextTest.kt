@@ -107,11 +107,12 @@ class ModelsTextTest {
         assertTrue(line(WorkFailure(FailureKind.HOST)).contains("not one of the download sources"))
         assertTrue(line(WorkFailure(FailureKind.STORAGE)).contains("could not be saved"))
         assertTrue(line(WorkFailure(FailureKind.NO_CONSENT)).contains("Allow model downloads"))
+        assertEquals("The server's answer could not be used, so the download stopped. Nothing was installed. Try again later.", line(WorkFailure(FailureKind.BAD_ANSWER)))
     }
 
     @Test
     fun theRetryButtonOnlyAppearsWhereTryingAgainCanHelp() {
-        for (k in listOf(FailureKind.NETWORK, FailureKind.NO_SPACE, FailureKind.STORAGE, FailureKind.HASH, FailureKind.SIZE)) {
+        for (k in listOf(FailureKind.NETWORK, FailureKind.NO_SPACE, FailureKind.STORAGE, FailureKind.HASH, FailureKind.SIZE, FailureKind.BAD_ANSWER)) {
             assertTrue(k.name, ModelsText.canRetry(WorkFailure(k)))
         }
         assertTrue(ModelsText.canRetry(WorkFailure(FailureKind.HTTP, code = 503)))
