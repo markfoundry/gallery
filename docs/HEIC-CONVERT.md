@@ -213,6 +213,28 @@ system restarted the work after its backoff (about 45 s), the run went on by its
 foreground start from the background is refused and handled), and ended with exactly one HEIC per JPG and no
 pending leftovers.
 
+## Checking on the emulator (12-25 changes: odd-size trim, Ultra HDR, extra images, the gate)
+
+The unit tests cover the rules, the gate, the sampling, the trim maths, the EXIF patch and the totals (JVM only). What
+only a device shows is `PhotoConverter.prepare` with a trimmed frame and the real encoder, and the screen. **Not yet run:
+the builder never got the emulator lock (about 100 minutes of waiting), so this is the procedure and what to expect.**
+Release build (`./gradlew --offline -q :app:assembleRelease`, R8 on), emulator-5556 only, under `tmp/emu-lock.sh`:
+
+1. `tools/heic/make_fixtures.py OUT_DIR` (host; ffmpeg and sips), then push the six files to `/sdcard/DCIM/HeicMaxFix/` and
+   scan them (`am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://...`). Note the library as found
+   first (`content query --uri content://media/external/images/media`), install the release APK, `pm clear`, grant the
+   media permissions and POST_NOTIFICATIONS, `appops set com.markfoundry.gallery MANAGE_MEDIA allow`.
+2. Library, Cleanup, "Save space: JPG to HEIC". Expect in `logcat -s HeicConvert`: `scan: ... oddSizes=2 ultraHdr=2
+   extraImages=2` plus the sample photos already on the emulator, and the options rows with those counts. Default options:
+   the two odd photos and the plain one are eligible; Ultra HDR on adds `..13` (not `..15`, which also has extra images),
+   extra images on adds `..14`; "Staying as JPG" counts add up (`eligible + stay` = the JPGs listed).
+3. Convert. Expect: `..11` becomes a 2000 x 1500 HEIC, `..12` a 1500 x 2000 HEIC with Orientation 1 and no thumbnail (read it
+   back: `sips -g pixelWidth -g pixelHeight`, and the EXIF PixelXDimension/PixelYDimension are the new size); `..13` with
+   Ultra HDR on logs `srgb: gain map not carried, base picture only` (API 34+) and its HEIC matches the JPG's base picture
+   (compare with ffmpeg `ssim`); `adb logcat -b crash -d` shows nothing for the app. The estimate's Details row lists the
+   six samples; `estimate: decision=... passed=a/b` is in the log.
+4. Restore the emulator: Undo all, delete `/sdcard/DCIM/HeicMaxFix` and rescan, `pm clear`, delete every screenshot.
+
 ## Only the S24 can tell
 
 The hardware HEIC image encoder's output (size, quality per setting, speed: the ladder picks the phone's own
