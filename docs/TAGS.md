@@ -119,6 +119,18 @@ photo that MediaStore renumbered), and after a MediaStore rebuild the two cannot
 needs the volume on `MediaItem` and in `media_prints`, which is a change to the library index and the media source (other
 builders' files) and a schema step; it is left as it is.
 
+While a volume that held tagged photos is out, or the mounted volumes are not known, clean-up also does not hand an entry
+over to a photo by its print alone (the second pass is skipped): the photo with that print may be the twin on another
+volume, not the entry's own. Such an entry waits, marked missing, and nothing drops it (see below); it is found again by
+its id when its volume is back, or by its print once every volume is accounted for.
+
+**Undo after a re-tag and a renumber can differ (accepted).** Undo reverses one change on the entry that has the change's
+own print and MediaStore id. If, after that change, every tag was taken off the photo (its entry was forgotten), it was
+tagged again (a new entry) and MediaStore then gave it another id, Undo finds no entry with the old id and makes the old
+one again. No photo has that id any more, so the restored tags show on no photo and the entry is dropped by the usual
+30-day clean-up; the tags the photo has now are untouched and none that are visible are lost. In every other order Undo is
+exact (`TagsTest`).
+
 `TagStore.reconcile` runs when the library loads (`rememberTagReconcile`): it refreshes keys, marks photos that are
 gone as missing and drops them only after 30 days. A read with no library at all (Trash only) is treated as a failed
 read and changes nothing. Nothing is dropped, however long it was missing, when any of these holds:
