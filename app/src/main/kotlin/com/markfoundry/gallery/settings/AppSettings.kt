@@ -155,6 +155,11 @@ data class AppSettings(
     val videoAutoplayMode: VideoAutoplay = VideoAutoplay.MUTED,
     /** The row of thumbnails in the viewer, above the toolbar. */
     val previewStrip: Boolean = true,
+    // Live Text (text in photos), additive and on by default: reading a photo you view costs a second of the processor, and
+    // the index of all photos is built only while charging.
+    val liveTextEnabled: Boolean = true,
+    val liveTextIndex: Boolean = true,
+    val liveTextCharging: Boolean = true,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -223,6 +228,9 @@ data class AppSettings(
         .put("smartSearchAuto", smartSearchAuto)
         .put("videoAutoplayMode", videoAutoplayMode.name)
         .put("previewStrip", previewStrip)
+        .put("liveTextEnabled", liveTextEnabled)
+        .put("liveTextIndex", liveTextIndex)
+        .put("liveTextCharging", liveTextCharging)
         .toString()
 
     companion object {
@@ -325,6 +333,9 @@ data class AppSettings(
             smartSearchAuto = o.optBoolean("smartSearchAuto", d.smartSearchAuto),
             videoAutoplayMode = SettingsMigration.autoplayMode(o),
             previewStrip = o.optBoolean("previewStrip", d.previewStrip),
+            liveTextEnabled = o.optBoolean("liveTextEnabled", d.liveTextEnabled),
+            liveTextIndex = o.optBoolean("liveTextIndex", d.liveTextIndex),
+            liveTextCharging = o.optBoolean("liveTextCharging", d.liveTextCharging),
         )
 
         internal inline fun <reified E : Enum<E>> enumOr(name: String, fallback: E): E =
