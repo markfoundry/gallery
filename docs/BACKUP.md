@@ -46,25 +46,41 @@ start with a dot are left out. It takes any
   time the app comes back to the front, and the last good listing stays on screen while the new one is read.
 - **Thumbnails** (`DriveThumb`): Coil with its own loader, so nothing leaks into the app's main caches. A file whose
   provider says it makes thumbnails (`FLAG_SUPPORTS_THUMBNAIL`, read in the listing) is asked with
-  `DocumentsContract.getDocumentThumbnail` first, a small read instead of the whole photo. Without one, or when it
-  answers nothing, the fetcher decodes the file itself with `ImageDecoder` (scaled while decoding) or
-  `MediaMetadataRetriever` (a video frame at 1 s), three at a time (two on a phone that reports `isLowRamDevice`),
-  because a drive is slow and the system's thumbnail service does not know a drive. Memory cache 24 MB, disk cache off, so no picture of a drive's file is ever written to the phone by browsing.
+  `DocumentsContract.getDocumentThumbnail` first **only when the tile is 160 px or less** (`DriveThumbs.usesProvidedPicture`):
+  the provider's picture is usually 160 x 120 with bars, soft and barred on a bigger tile. For a bigger tile, and when the
+  provider answers nothing, the fetcher decodes the file itself with `ImageDecoder` (scaled while decoding) or
+  `MediaMetadataRetriever` (a video frame at 1 s), three at a time, two on a phone that reports `isLowRamDevice` or has under
+  6 GB of RAM (`DriveThumbs.lanes`), because a drive is slow and the system's thumbnail service does not know a drive.
+  Memory cache 24 MB, disk cache off, so no picture of a drive's file is ever written to the phone by browsing.
   Sizes come in 64 px steps between 160 and 512 so a grid keeps hitting its cache.
+- **Private folders (`feat/statsblur`, docs/PRIVATE-BLUR.md):** the rule is by path, as in the library. A file on a card or
+  drive is in the folder `TreeIds.folderKeyOf(tree, docId)` (its relative path, "DCIM/Camera/"; the same key on the phone and
+  on a card), and the grid asks `PrivateBlur.current` once in the composition. A blurred folder's tile is a blurred request
+  (`DriveThumb.blurred`, its own cache key ending `~blur`): the fetcher decodes at most 96 px, blurs it with the library's own
+  `blurred()` (`ThumbBlur`), and a failed blur gives the placeholder, never the sharp picture. The viewer follows
+  "Blur also in the viewer until tapped": a covered page shows the blurred tile (`BlurredViewerPage`) and loads and plays
+  nothing until tapped, and a page shown sharp keeps the screen out of the Recents card (`SecureViewerPage`). Only the
+  external storage provider has paths in its ids; any other provider, and a file at the root of a drive, is never blurred.
+  `DriveBlurGuardTest` pins the call sites.
 - **Viewer:** a tap opens the folder's photos and videos in the existing standalone viewer (`ExternalViewer` in
   `ui/open`, the one "Open with" uses), through the document Uri. Swipe, zoom, video, Share and Open with another app
-  work as they do for a file another app handed over. One shared edit: `ExternalViewer` became `internal` and takes
-  `startIndex`.
+  work as they do for a file another app handed over. Shared edits: `ExternalViewer` became `internal` and takes `startIndex`
+  and an optional `ExternalVeil` (private folders, above); `Opened` carries the file's folder key.
 - **Copy to phone:** touch and hold selects; the toolbar's "Copy to phone" writes each selected file into the library
   through `LibraryCopies.insertFrom` (the same hidden-until-complete publish path every write uses): `Pictures/<folder
   name>/`, a video in `Pictures/` or, where the system refuses that, `Movies/`. Both the "already there" check and the
   insert name the phone's own volume (`VOLUME_EXTERNAL_PRIMARY`): a folder of the same name on a memory card is not a copy
   on the phone. A file with the same name and size already in that folder is skipped (`DriveCopy.plan`); a clash with a
   different file gets MediaStore's own " (1)". One file at a time with progress and Cancel (the stream itself stops, so a
-  big video does not run on). The copy is a job of the app (`DriveCopyJob`), not of the screen: leaving the folder does
-  not cancel it, and the card and the one-line result are there when the user comes back. It still ends if Android
-  closes the app (a file being written is hidden until complete, so none is half there). Read-only on the drive: there
-  is no delete and no move on a drive in this version.
+  big video does not run on). The copy is **foreground work** (`DriveCopyWorker`, unique work `drive-copy`, on the same
+  `dataSync` foreground service the backup uses) with its own notification (channel `drive_copy`, id 4121, counts only, a
+  Stop action), because Android 14 and later freeze an app a little after it is left, which would pause a long copy of
+  videos. The list to copy is kept in a small file in the no-backup folder (`DriveCopyRequest`, names and ids only) so the
+  system can start it again if the app was closed under it. `DriveCopyJob` is what the screens watch: leaving the folder
+  does not cancel it, and the card and the one-line result are there when the user comes back. A copy cancelled from the
+  notification still says what it did ("Stopped. Copied 12 files ..."). A file being written when it ends is hidden until
+  complete, so none is half there. If Android refuses the foreground start, or the day's `dataSync` time is used up, the copy
+  goes on as plain background work. Read-only on the drive: there is no delete and no move on a drive in this version.
 
 ## 3. The backup, step by step
 
@@ -97,6 +113,18 @@ listing per month folder) and a copy that is gone or has another size is copied 
 is believed. A file changed since is pending again and goes next to the old copy, never over it. A file in the "skipped"
 list (below) with the same size and time is left out. Pending files go newest first.
 
+**One name on two volumes.** The library merges the phone and its cards, so `DCIM/Camera/IMG_1.jpg` can be two files. A
+ledger key is the folder plus the name, and one row per key would describe whichever was copied last, so every run copied
+the other again. A key that two files share becomes `key#<library id>` for both (`BackupSelection.sources`); a key that is
+alone stays as it was, so rows written before keep their meaning. When the same photo is on both, the second is found
+already there (below) and the destination holds one copy; two different photos with one name and size each get a file
+(`IMG_1.jpg`, `IMG_1 (1).jpg`), once. A card taken out leaves a key plain again: its row is not there, the file is
+compared, found already there, and nothing is copied.
+
+**The page's count looks at the drive too (`DrivePresence`).** The backup page, when the drive answers, counts a copy deleted
+on the drive as not backed up (one listing per folder, as a run does), so it does not say "Everything is backed up" over a
+gap. The Library card counts by the ledger alone, so it never wakes a drive.
+
 **Where it goes (`BackupLayout`, `SafBackupTarget`):** inside a folder of its own, `Photos backup`, under the folder or drive
 the user picked. That folder holds an empty `.nomedia` file (made with `createDocument`, once): without it a memory card
 or the phone's own storage indexes every copy and the library shows each photo twice (and People, Memories and Smart search
@@ -112,8 +140,12 @@ folder is found again next run.
 
 **Collisions:** names are compared without case. A name taken by a different file becomes `name (1).ext`. A file already
 there with the same name and size counts as already backed up **only when the ledger has no record of that key** (a lost
-ledger, or a kill before its write): it is recorded and not copied twice. A file the ledger does know, edited since (a
-rotation or an EXIF date fix keeps the size, and the drive keeps no modified time), is copied again next to the old one.
+ledger, or a kill before its write) **and the bytes agree**: the phone's file and the drive's file are both read and their
+CRC32 and length compared (`BackupEngine.compare`, `BackupTarget.open`). Equal: it is recorded and not copied twice.
+Anything else (different bytes, unreadable, gone): the phone's file is copied under a free name and the file that was there
+is never touched. A stop or a Vault hold during the comparison ends the run with nothing recorded. A file the ledger does
+know, edited since (a rotation or an EXIF date fix keeps the size, and the drive keeps no modified time), is copied again
+next to the old one without a comparison.
 
 **One file at a time, verified:** the file is written as `name.photos-part`, a CRC32 is computed from the bytes as they
 go out, the bytes are synced (`fsync`; a sync that fails fails the file, except EINVAL from a stream that cannot be
@@ -124,7 +156,12 @@ on. A drive that cannot give the file back leaves it unchecked, which fails it. 
 name and written into the ledger. The read-back may be served from the phone's cache rather than the medium, so it
 catches a truncated or corrupted write, not every fault of the stick. If a provider says it cannot rename
 (`FLAG_SUPPORTS_RENAME` off), the bytes are copied under the real name and that second copy is checked (name, size, CRC)
-before the partial file goes; a second copy that does not check out is deleted. A provider that says it can rename but
+before the partial file goes; a second copy that does not check out is deleted. The new file must be empty and carry
+exactly the photo's name before anything is written to it ("wt" empties a file): a provider that hands back a document
+that was there already, or names it otherwise, is not written to. Its calls go through the same guard as the others, so an
+odd failure there fails that file instead of ending the run. A folder, or the `.nomedia` marker, the provider names
+differently is removed and fails the file, not used (a `.nomedia.txt` keeps nothing out of the library); `.nomedia` is
+found whatever its case. A provider that says it can rename but
 fails has failed that file and gets no second copy. The one case left: a kill in the middle of a second copy leaves a short
 file under a photo's name on such a provider; the next run does not take it for the original (the size differs) and never
 writes over it.
@@ -155,11 +192,13 @@ the run with "Not enough room on this phone" instead of crashing it; the file ju
 that is (an older copy, a scan that ran first) is skipped (`BackupSelection.isInside`, now the `Photos backup` folder
 alone). The page says that such a copy does not protect the photos if the phone is lost. A memory card is another
 volume: its copies carry `.nomedia` too. The source key (folder plus name) has no volume in it because `MediaItem` does not
-carry one (see section 12).
+carry one: a shared key gets the library id instead (above).
 
 **How a run ends** (`BackupEnd`, words in `BackupMessages`): Complete, Stopped, Refused, DriveFull, Unavailable (the drive
 went away; "Plug it back in and back up again to go on. Nothing was lost."), NoAccess (the grant was taken back), ReadOnly
-(a write-protected card: "<name> is write-protected", not "disconnected"), VaultImportOpen, PhoneFull, NoLibraryAccess (the
+(a write-protected card: "<name> is write-protected", not "disconnected"; the storage provider does not mark its folders as
+taking new files, which `SafBackupTarget.preflight` reads once before a run with files to write, and the errno inside the
+`IllegalStateException` it throws for a failed touch is read from the whole chain of messages), VaultImportOpen, PhoneFull, NoLibraryAccess (the
 photo permission is off: said once, no retry; a library that does not answer is tried three times, then said).
 `TargetUnavailable`, `TargetFull` and `TargetReadOnly` end the run at once instead of failing every remaining file. A
 provider that throws something odd (`IllegalStateException`, `UnsupportedOperationException`, `NullPointerException`) while it
@@ -169,26 +208,34 @@ starts. A run the **system** stopped (battery, time limit) says nothing: WorkMan
 as waiting. "Stopped" is only for a run the user stopped (the work's state is CANCELLED).
 
 **Foreground and notifications:** the worker calls `setForeground` with type `dataSync` (the manifest already declares
-`SystemForegroundService` with that type for People and Smart search). The notification (channel `photo_backup`, id 4109,
+`SystemForegroundService` with that type for People and Smart search). The notification (channel `photo_backup`, id 4120,
 low importance, silent, counts only, "Stop" action, tap opens the app) is a convenience: "Back up now" asks for
 `POST_NOTIFICATIONS` once on Android 13 and newer and starts the run whatever the answer is. The channel and both
 intents are made once per run, and the notification and the page's progress are updated once a second (`BackupThrottle`),
-not at every chunk. `NotificationIdsTest` fails if two notices share an id or a channel (Smart search is 4108, People 4107).
+not at every chunk. `NotificationIdsTest` fails if two notices share an id or a channel (Smart search is 4108, People 4107, "Copy to phone"
+4121). Backup moved from 4109 because the HEIC run's end notice already uses 4109 (and its progress notice uses 4108, like
+Smart search: a collision on main that the test cannot see, since it only scans `NOTIFICATION_ID`; not touched here).
 If Android refuses the foreground start the run goes on as plain background work.
 
-**Changing or forgetting the destination** stops the run first (`BackupScheduler.stopAndWait`), and a run also stops by
-itself if the destination in the settings is no longer the one it started with. A grant is given back only when no browsed
+**Changing or forgetting the destination** stops the run first (`BackupScheduler.stopAndWait`: it cancels the work and then
+waits, up to 30 s, for the run to have left its last chunk, `BackupRunning`; WorkManager calls the job cancelled at once,
+which is not the same as the run being over), and a run also stops by itself if the destination in the settings is no
+longer the one it started with. A grant is given back only when no browsed
 drive and no destination uses it (`DriveGrants.canRelease`), so "Stop using" on a folder that is also a drive keeps its
 access.
 
 **"When I open the app and the drive is there":** off by default. `BackupAuto.onAppOpened` runs off the main thread each
-time the app comes to the front, looks at most every 15 minutes (`BackupAutoRule`), and starts a run only when the drive
+time the app comes to the front, looks at most every 15 minutes (`BackupAutoRule`), takes the library from the list the
+screen already has (`vm.items`, waited for up to 30 s; a look that finds it unread tries again at the next opening), a
+ledger that cannot be read is no look instead of a crash (`BackupAutoLook`, tested with a fake phone), and starts a run only when the drive
 answers, the grant still allows writing, something is new that can succeed (files the drive refused are not counted),
 nothing runs, no Vault import is open, and the last ending is not a reason to wait: a **run the user stopped** is not
 started again by opening the app; a drive that was **full or too small** waits until it has more room than when that run
-ended (and, after a refusal, enough for what it had to copy); a run that copied nothing and only failed waits for
-something new; a full phone, a write-protected drive and a missing photo permission wait for the user. It asks for "battery
-not low".
+ended (and, after a refusal, enough for what it had to copy), and one that does not say how much room it has is tried
+again a day later; a run that copied nothing and only failed waits for something new; a full phone and a write-protected
+drive wait for the user. A grant or photo permission that was missing does not wait: the look checks both live. It asks for
+"battery not low". "Back up now" replaces a run that is only queued (an automatic one waiting for the battery) and leaves one
+that is going alone; an automatic start never replaces what the user queued (`BackupScheduler.policy`).
 
 **Photo locations:** with the Photo locations permission the reader asks MediaStore for the original bytes
 (`setRequireOriginal`), so copies keep the GPS tag. Without it Android blanks the place inside every photo it hands
@@ -208,9 +255,9 @@ and Settings > Privacy name `drives.json`, `backup.json`, `backup-ledger.db`, th
 | Rules (pure Kotlin) | `domain/BackupLayout.kt`, `BackupPlan.kt`, `BackupConfig.kt` |
 | Engine and contracts | `backup/BackupTarget.kt` (the `BackupTarget` interface, `BackupLedger`, `SourceReader`, the failure types), `BackupEngine.kt`, `BackupOutcome.kt` (how a run ended, saved) |
 | Android implementations | `backup/SafBackupTarget.kt` (on `DocumentOps`, the seam a fake provider stands behind), `DocumentOps.kt` (the real DocumentsContract calls), `SqliteBackupLedger.kt`, `MediaStoreReader.kt`, `BackupStores.kt` |
-| Work | `backup/BackupWorker.kt` (worker, notifier, scheduler, outcomes, auto start), `BackupPreflight.kt`, `VaultImportHold.kt`, `BackupThrottle.kt`, `BackupNotices.kt`, `BackupAutoRule.kt`, `BackupStatus.kt` |
-| Drives data | `data/drive/DriveModels.kt`, `DocumentRows.kt`, `TreeIds.kt`, `DriveGrants.kt`, `DriveCopy.kt`, `DriveSource.kt` |
-| Screens | `ui/drives/*` (list, browser, thumbnails, copy and `DriveCopyJob`, Library card, `StoreState` for reading store files off the main thread), `ui/backup/*` (page, folders sheet, words) |
+| Work | `backup/BackupWorker.kt` (worker, notifier, scheduler, outcomes), `BackupAutoLook.kt` (the open-time look), `BackupRunning.kt`, `DrivePresence.kt`, `BackupPreflight.kt`, `VaultImportHold.kt`, `BackupThrottle.kt`, `BackupNotices.kt`, `BackupAutoRule.kt`, `BackupStatus.kt` |
+| Drives data | `data/drive/DriveModels.kt`, `DocumentRows.kt`, `TreeIds.kt`, `DriveGrants.kt`, `DriveCopy.kt`, `DriveCopyRequest.kt`, `DriveSource.kt` |
+| Screens | `ui/drives/*` (list, browser, thumbnails, `DriveCopier`, `DriveCopyJob`, `DriveCopyWorker`, Library card, `StoreState` for reading store files off the main thread), `ui/backup/*` (page, folders sheet, words) |
 
 The engine takes a `BackupTarget`. Tests use `FileBackupTarget` (plain `java.io.File`, in `BackupFixtures.kt`, with the
 rules of production: no modified time kept); the app uses `SafBackupTarget`, which is tested against `FakeDocumentProvider`
@@ -227,7 +274,9 @@ wrapper (`FaultyTarget`) and an in-memory ledger drive the failure tests.
 | `BackupPreflightTest` | A real Vault import left open by a refused Trash request: held with the Vault open and locked, freed by finishing or leaving it; the status and the auto start use the same answer; the hold's once-a-second look |
 | `BackupStatusTest`, `BackupMessagesTest`, `BackupNoticesTest`, `BackupAutoRuleTest`, `BackupOutcomeTest`, `BackupThrottleTest` | The card and settings lines, every way a run can end and its saved form, notification text, the open-the-app rule (stopped, full drive, nothing but failures, Vault), the one-a-second throttle |
 | `NotificationIdsTest`, `BackupLogsTest`, `StoresOffMainTest` | No two notices share an id or channel; no log line carries an exception or a document id; no screen reads a store file on the main thread |
-| `DriveCopyJobTest` | The copy has no screen: one at a time, Cancel, a result left for the next screen, a failure frees the job |
+| `DriveCopierTest`, `DriveCopyJobTest` | The copy loop over a fake phone library (skips, failures, stop between and during files, a cancel through the tally); the job runs the real `DriveCopier`: state file by file, the result, Cancel, a cancelled work that still says what it did, a failure frees the job |
+| `BackupAutoLookTest`, `BackupSchedulerTest`, `BackupRunningTest`, `DrivePresenceTest` | The open-time look through its real code with a fake phone (no second library read, a bad ledger, an unread library, the gap), KEEP or REPLACE, waiting for a run to leave, the presence listing |
+| `DriveBlurGuardTest` | Every drive picture request says whether it is blurred; the grid asks the folders in the composition; the fetcher blurs before it returns; the viewer covers a blurred folder's page |
 | `DriveListingTest` | The `DocumentsContract` parsing seam with a fake cursor (columns, natural order, other files, hidden names, missing columns, bad rows); error classes |
 | `TreeIdsTest`, `DriveGrantsTest`, `DriveCopyTest`, `DriveLocationTest`, `DriveTextTest`, `DriveThumbTest`, `BackupPageTextTest` | Tree Uri reading, the grant list and release rule, copy-to-phone planning and wording, saved browser position, thumbnail sizes |
 | `RouteTest`, `StoredDataTest`, `PrivacyReportTest`, `DotKitGuardTest`, `DpLiteralLintTest`, `TouchTargetLintTest`, `IconButtonLabelLintTest`, `TopBarInsetsLintTest` | The two routes, the three stored files and the new permission wording, and the screen rules |
@@ -235,10 +284,12 @@ wrapper (`FaultyTarget`) and an in-memory ledger drive the failure tests.
 ## 7. Shared files touched (small and additive)
 
 `ui/AppRoot.kt` (two routes, two screens, one line in the resume effect), `ui/albums/AlbumsTab.kt` (the Library card),
-`ui/settings/SettingsScreen.kt` (one home row; its one line is read off the main thread), `ui/open/OpenWithScreen.kt` (`ExternalViewer` internal, `startIndex`),
+`ui/settings/SettingsScreen.kt` (one home row; its one line is read off the main thread), `ui/open/OpenWithScreen.kt` (`ExternalViewer` internal, `startIndex`, an optional `ExternalVeil`; `Opened.folder`),
+`ui/privacy/BlurredViewerPage.kt` (a `picture` slot, default unchanged, and `VEIL_PX` public), `ui/thumbs/MediaThumb.kt` (`blurred()` internal, was private), `MediaThumbBlurTest` (`DriveThumb.kt` on its list of hand-decoding screens),
 `actions/LibraryFiles.kt` (`LibraryCopies.insertFrom`, a stream-based copy of `insert`), `settings/PrivacyReport.kt` (three
 stored files, "scan or backup" wording), `AndroidManifest.xml` (a comment), `RouteTest`, `PrivacyReportTest`, README,
-PRIVACY.md. No new permission, no new dependency, no new setting in `AppSettings`.
+PRIVACY.md. After `main` (statsblur, worldmap, cutout, tags) was merged in, Drives and Back up became two tool cards beside
+Tags and Stats in the Library's tool rows (Classic and Dot) instead of a card of their own. No new permission, no new dependency, no new setting in `AppSettings`.
 
 ## 8. Public API added
 
@@ -309,7 +360,7 @@ cleared, Photos permissions granted, the destination `/sdcard/BackupTest` picked
 | 1 | `renameDocument` after a `.photos-part` create keeps the new name on every provider (ExternalStorageProvider does; a USB mass-storage provider is the same code path), and `FLAG_SUPPORTS_RENAME` is set when it can. The second-copy path is only for a provider that says it cannot | Back up three photos to a USB stick and a card; look for stray `.photos-part` files and `.bin` names |
 | 2 | `StorageManager.getStorageVolumes()` lists a USB drive or card with its FAT/exFAT serial as `uuid`, a non-null `directory`, and `StatFs` on that folder works without storage permission. Only the primary volume was checked (on the emulator). When it is not, the run starts and a full drive stops it per file | Open Back up photos with a drive in: "Connected, N GB free" shows. Fill a small stick and run |
 | 3 | exFAT and FAT keep modified time to 2 s and drop sub-second parts; the "already there" match uses size and, only where the target says it keeps times, time within 2 s. The SAF target says it does not, so the match is name and size | Copy, then wipe `drives`'s ledger (clear app data) and back up again: nothing is copied twice |
-| 4 | Thumbnail speed over USB: three decodes at a time and a 24 MB cache are enough for a 1,000-photo folder without a stall. EXIF thumbnails are not used | Open a 500+ photo folder on a USB 2 stick and scroll fast; watch for frozen tiles |
+| 4 | Thumbnail speed over USB: three decodes at a time (two under 6 GB of RAM) and a 24 MB cache are enough for a 1,000-photo folder without a stall. The provider's own (often 160 x 120, barred) picture is used only for tiles of 160 px or less; a normal grid decodes the file | Open a 500+ photo folder on a USB 2 stick and scroll fast; watch for frozen tiles |
 | 5 | A card or USB drive pulled mid-browse and mid-backup answers with a null cursor or an `IOException` (both mapped) rather than blocking for a long time | Pull the drive during a listing and during a copy |
 | 6 | `dataSync` foreground time on Android 15 (about 6 hours a day). A full first backup of a large library may need more than one run; each run goes on from the ledger | Back up 30,000 photos on Android 15 and watch the log for the timeout |
 | 7 | MediaStore accepts `Pictures/<folder>/` for a video on every phone; where it does not, `Movies/<folder>/` is used | Copy a video from a drive on a Samsung and on a Pixel |
@@ -322,7 +373,10 @@ cleared, Photos permissions granted, the destination `/sdcard/BackupTest` picked
 | 14 | Reading every copy back adds a pass over the drive (about as long as the write); a stick that is slow to read makes a big first backup slower | Time 1 GB to a slow stick with and without |
 | 15 | A provider that sets `FLAG_SUPPORTS_RENAME` renames a `.photos-part` file as the emulator's does; one that does not gets the second copy | Back up to a cloud-backed document provider, if one is installed |
 | 16 | A kill of the app mid-run resumes without a duplicate, with the new rule that a file the ledger knows is never taken for "already there" (a changed file killed between the move and the ledger write is copied once more as "(2)") | Kill the app during a run with an edited file in it |
-| 17 | After `feat/statsblur` merges: a blurred folder's copies come back unblurred in the Drives browser | See section 12 |
+| 17 | A blurred folder's pictures are blurred in the Drives browser and its viewer, for a card and a USB drive too, by the path in the document id ("DCIM/Camera/") | Blur `DCIM/Camera/`, open the same folder on a card: blurred tiles, blurred page until tapped |
+| 18 | A write-protected card's root has no `FLAG_DIR_SUPPORTS_CREATE`, so the run ends read-only before it writes; a provider that does set it ends at the first file from the errno in the failure | Back up to a card with its lock switch on |
+| 19 | `Service.onTimeout` for `dataSync` on Android 15 (WorkManager 2.11 handles it for both workers): a "Copy to phone" of more than six hours of foreground time is stopped, and says so | Copy more than the day's `dataSync` time from a card |
+| 20 | A phone and a card holding the same photo under one name back up once; a card taken out and put back copies nothing again | Back up with a card holding `DCIM/Camera/IMG_x.jpg` that the phone also has |
 
 ## 11. For the owner
 
@@ -337,7 +391,7 @@ with where it is now:
 
 | Item | Fixed in | Note |
 |---|---|---|
-| Backup used Smart search's notification id | `BackupNotices` (4109), `NotificationIdsTest` | |
+| Backup used Smart search's notification id | `BackupNotices` (now 4120), `NotificationIdsTest` | |
 | Unfinished Vault import could be backed up in the clear | `VaultImportHold`, `BackupPreflight`, engine hold | Section 3 |
 | Copies re-entered the library on a card or the phone | `Photos backup` folder with `.nomedia`, `folderOnThisPhone` | DCIM or the whole phone as the destination no longer hides `DCIM/Camera` |
 | Same-size edits never reached the backup | `BackupEngine.resolve`, production-rules fixture | |
@@ -368,13 +422,32 @@ with where it is now:
   month with more than that many photos would hit it, and `Like on this phone` puts a whole folder in one. Not handled:
   the write would fail with an error that is not told apart from any other and the file would count as failed. exFAT
   (what most cards and drives over 32 GB use) has no such limit.
-- **The source volume in the ledger key.** `MediaItem` does not carry `VOLUME_NAME` (the library index rows do not either),
-  so a card that also holds `DCIM/Camera/IMG_1.jpg` shares a key with the phone's file of that name. Adding it means a new
-  field in the shared model and the index schema. The cause the review named (a backup copy on an indexed volume
-  flipping the ledger) is removed by `.nomedia`; the shared-name case is not.
-- **Hiding a blurred folder.** When `feat/statsblur` merges (it adds `PrivateBlur`), a backup copy of a blurred folder
-  would come back unblurred in the Drives browser, which shows card folders as they are. With the `.nomedia` folder the
-  copies are not in the library, so the library side does not apply. For the Drives browser the same by-path rule would
-  have to be applied in `DriveThumb`; `PrivateBlur` is not on main yet, so it is not done. See "Unverified" in the
-  report for the merge.
+- **`MediaItem` still has no volume.** Two files with one folder and name get a key with their library id (section 3). The
+  proper key would carry `VOLUME_NAME`, which needs a field in the shared model and the index schema.
+- **Ledger rows of commit 394b296.** That build stored destination paths relative to the picked folder; later builds store
+  them relative to `Photos backup/`. The first build was never released (it lived on this branch only), so there is no
+  migration: a device that ran it copies everything once more into `Photos backup/`, and its first copies stay where they
+  were, without a `.nomedia`. Delete them by hand.
 
+## 13. Second review (25 Dec 2026)
+
+`main` (statsblur, worldmap, cutout, tags) was merged first; then each finding:
+
+| Item | Fixed in | Note |
+|---|---|---|
+| One name on the phone and a card copied again every run | `BackupSelection.withOwnKeys`, `BackupEngine.compare` | Section 3 |
+| Write-protected card ended "N could not be copied" | `SafBackupTarget.classify`, `preflight`, fake provider with the real shapes | |
+| Copy to phone frozen by Android 14 after the app is left | `DriveCopyWorker`, `DriveCopyNotices` (4121), `NotificationIdsTest` | Section 2 |
+| Same-size edit with no ledger row taken for the old copy | `BackupEngine.compare` (CRC of both) | |
+| `.nomedia` and folders: case, and the name the provider gave | `SafBackupTarget.makeNoMedia`, `makeDir` | |
+| NoAccess and NoLibraryAccess waited for | `BackupAutoRule` | |
+| Full drive that hides its room never resumed | `BackupAutoRule.RETRY_UNKNOWN_ROOM_MS` | |
+| `stopAndWait` returned before the run left | `BackupRunning` | |
+| Second copy could write into a file that was there | `SafBackupTarget.copyUnder` | |
+| Ledger readers outside the run crashed on a bad ledger | `BackupAutoLook`, `BackupStatus.readFrom`, `lastRunFrom` | |
+| Drive thumbnails letterboxed; lanes by RAM | `DriveThumbs.usesProvidedPicture`, `lanes` | |
+| `consumed()` could hide a newer ending | `BackupLedger.markFinishShown` | |
+| A second full library read on app open; a buffer per file | `BackupAutoLook` takes `vm.items`; one buffer per engine and target | |
+| The page said "Everything is backed up" over deleted copies | `DrivePresence` in `BackupStatus.read(checkDrive = true)` | |
+| Blurred folders on a card | `DriveThumb.blurred`, `ExternalVeil`, `DriveBlurGuardTest` | Section 2 |
+| "Back up now" dropped while an auto run waited for the battery | `BackupScheduler.policy` | |

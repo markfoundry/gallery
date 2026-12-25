@@ -41,6 +41,7 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `places/locations.bin` | files | Where photos were taken, read from the photos, for Trips |
 | `tag-labels.bin` | no_backup | Numbers for about 60 everyday words (beach, food, receipt...), made on this phone from the Smart search model, to suggest tags. Exists only after Smart search is set up |
 | `androidx.work.workdb` | no_backup | Android's list of background work, for a scan or backup you start |
+| `drive-copy-request.json` | no_backup | The names (and Android's ids) of the photos and videos a Copy to phone from a drive is copying, kept only until it is done, so it can go on if Android closes the app. No photo content |
 | `backup-ledger.db` | no_backup | Which photos were copied to your backup folder or drive, and when: the photo's folder, name, size and date, and the name it was given there, the files the drive refused for their size, and how the last run ended. No photo content |
 
 **Your choices**
@@ -136,6 +137,7 @@ A few more things the app does to keep data in place:
 - **A backup goes only there.** Copies are written to the folder you picked and nowhere else. Inside it, Photos makes a folder called "Photos backup" with an empty `.nomedia` file, so the gallery does not list the copies as a second set of photos. A copy is written under a temporary name, read back from the drive and checked against the original, and only then renamed. A file already there is never written over. While photos you chose for the Vault are still in your library waiting to move to Trash, nothing is copied, so no photo is backed up without its protection.
 - **The list of what was copied** (`backup-ledger.db`) holds each photo's folder, name, size and date, and the name it was given at the destination, the files the drive refused for their size, and how the last run ended. It holds no photo content and is not backed up by Android.
 - **A backup runs without the notification.** If you do not allow notifications, it still runs; only the progress notice is hidden.
+- **Copy to phone from a drive** runs as work Android keeps going after you leave the app, with its own notification (a count and a Stop button, never a name). If you do not allow notifications it still runs.
 
 ## Files you add or make
 

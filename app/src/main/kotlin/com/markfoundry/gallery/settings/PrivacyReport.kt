@@ -165,6 +165,7 @@ object PrivacyReport {
             StoreGroup.INDEXES, Folder.NO_BACKUP, "backup-ledger.db",
             "Which photos and videos were copied to your backup folder, and when: names, sizes and where they went. The copies themselves are in the folder you chose",
         ),
+        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "drive-copy-request.json", "The names of the photos and videos a Copy to phone is copying, until it is done"),
     )
 
     /**
