@@ -8,7 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -56,6 +56,9 @@ fun dotsReadable(): Boolean {
  * when that is wider than the space it lowers the pitch down to 2 sp, and below that, or for any character outside
  * the sheet (another script), more than 16 characters, very large or bold text, it renders [fallback] text instead.
  *
+ * The width fallback is not for good: once the text has the width the dots need again (a rotation, a fold, a window
+ * resize; the activity handles those itself), the dots come back (review 1225b, P2 12).
+ *
  * TalkBack hears [spoken] (pass the full form: a header shows "24 DEC" but says "Thursday, 24 December 2026, 14
  * items"), as a heading when [heading]. [ghost] draws the unlit dots at 14% (only at a pitch of 5 sp or more);
  * [signalAt] draws one character in the signal red; [reveal] (0 to 1, read while drawing) is the ripple-in (D1).
@@ -76,17 +79,54 @@ fun DotText(
 ) {
     val ink = color.takeOrElse { LocalContentColor.current }
     val shown = remember(text) { text.uppercase() }
-    var tooWide by remember(shown) { mutableStateOf(false) }
+    // The width (px) the dots needed when they did not fit; 0 while they fit.
+    var neededPx by remember(shown) { mutableIntStateOf(0) }
     val semantics = Modifier.clearAndSetSemantics {
         contentDescription = spoken
         if (heading) heading()
     }
-    if (tooWide || !dotsReadable() || shown.length > DotType.MAX_CHARS || !DotFont.supports(shown)) {
-        Text(shown, modifier.then(semantics), color = ink, style = fallback.copy(fontFamily = MonoFamily), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val drawable = dotsReadable() && shown.length <= DotType.MAX_CHARS && DotFont.supports(shown)
+    if (neededPx > 0 || !drawable) {
+        // Only width sent it to mono: watch the width, and go back to dots when they fit.
+        val watch = if (drawable) Modifier.then(FitsAgainElement(neededPx) { neededPx = 0 }) else Modifier
+        Text(shown, modifier.then(semantics).then(watch), color = ink, style = fallback.copy(fontFamily = MonoFamily), maxLines = 1, overflow = TextOverflow.Ellipsis)
         return
     }
     val signal = MaterialTheme.colorScheme.error
-    Spacer(modifier.then(semantics).then(DotTextElement(DotFont.layout(shown), pitch, ink, signal, signalAt, ghost, reveal) { tooWide = true }))
+    Spacer(modifier.then(semantics).then(DotTextElement(DotFont.layout(shown), pitch, ink, signal, signalAt, ghost, reveal) { neededPx = it }))
+}
+
+/** The width (px) dots [widthPitches] wide need at the smallest pitch, [minPitchPx]: below it they fall back to mono. */
+internal fun dotsNeedPx(widthPitches: Int, minPitchPx: Float): Int = ceil(widthPitches.coerceAtLeast(1) * minPitchPx).toInt()
+
+/** Whether dots that needed [needPx] fit in [maxWidth] (or in an unbounded width): the same line both ways, so no flip-flop. */
+internal fun dotsFit(bounded: Boolean, maxWidth: Int, needPx: Int): Boolean = !bounded || maxWidth >= needPx
+
+/** On the mono fallback of dots that did not fit: calls [onFits] once the space is [needPx] wide again. */
+private class FitsAgainElement(val needPx: Int, val onFits: () -> Unit) : ModifierNodeElement<FitsAgainNode>() {
+    override fun create() = FitsAgainNode(needPx, onFits)
+
+    override fun update(node: FitsAgainNode) {
+        node.needPx = needPx
+        node.onFits = onFits
+        node.invalidateMeasurement()
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "dotFitsAgain"
+    }
+
+    override fun equals(other: Any?): Boolean = other is FitsAgainElement && other.needPx == needPx
+
+    override fun hashCode(): Int = needPx
+}
+
+private class FitsAgainNode(var needPx: Int, var onFits: () -> Unit) : Modifier.Node(), LayoutModifierNode {
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        if (dotsFit(constraints.hasBoundedWidth, constraints.maxWidth, needPx)) onFits()
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
 }
 
 private val MonoFamily = androidx.compose.ui.text.font.FontFamily.Monospace
@@ -99,7 +139,7 @@ private class DotTextElement(
     val signalAt: Int,
     val ghost: Boolean,
     val reveal: () -> Float,
-    val onTooWide: () -> Unit,
+    val onTooWide: (neededPx: Int) -> Unit,
 ) : ModifierNodeElement<DotTextNode>() {
     override fun create() = DotTextNode(layout, pitch, ink, signal, signalAt, ghost, reveal, onTooWide)
 
@@ -136,7 +176,7 @@ private class DotTextNode(
     var signalAt: Int,
     var ghost: Boolean,
     var reveal: () -> Float,
-    var onTooWide: () -> Unit,
+    var onTooWide: (neededPx: Int) -> Unit,
 ) : Modifier.Node(), LayoutModifierNode, DrawModifierNode {
     private val ink2 = DotInk()
     private var pitchPx = 0f
@@ -150,7 +190,8 @@ private class DotTextNode(
         var p = pitch.px(this)
         if (constraints.hasBoundedWidth && across * p > constraints.maxWidth) {
             p = constraints.maxWidth / across.toFloat()
-            if (p < DotType.min.px(this)) onTooWide()
+            val need = dotsNeedPx(across, DotType.min.px(this))
+            if (!dotsFit(true, constraints.maxWidth, need)) onTooWide(need)
         }
         pitchPx = p
         ghostOk = p >= DotType.ghostMin.px(this)
