@@ -73,4 +73,29 @@ class BackupMessagesTest {
     fun aMissingNameStillReads() {
         assertEquals("Not enough room on the drive", BackupMessages.finish(result(BackupEnd.Refused(2, 1)), "", Locale.US)!!.title)
     }
+
+    @Test
+    fun aFileTooBigForTheDriveSaysSoAndSaysTheRestWasCopied() {
+        val m = BackupMessages.finish(BackupResult(BackupEnd.Complete, 5, 0, 0, 0, 0, skipped = 1), "Backup drive", Locale.US)!!
+        assertEquals("1 file is too big for this drive", m.title)
+        assertEquals(true, "FAT32" in m.body && "Everything else was copied" in m.body)
+        assertEquals("3 files are too big for this drive", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, skipped = 3), "d", Locale.US)!!.title)
+        val both = BackupMessages.finish(BackupResult(BackupEnd.Complete, 5, 0, 2, 0, 0, skipped = 1), "d", Locale.US)!!
+        assertEquals("2 files could not be copied", both.title)
+        assertEquals(true, "FAT32" in both.body)
+    }
+
+    @Test
+    fun anUnfinishedVaultImportHasItsOwnWords() {
+        val m = say(BackupEnd.VaultImportOpen)!!
+        assertEquals("Finish adding to the Vault first", m.title)
+        assertEquals(BackupMessage.Tone.WARNING, m.tone)
+    }
+
+    @Test
+    fun aFullPhoneAWriteProtectedDriveAndNoPhotoAccessAreNotCalledADisconnectedDrive() {
+        assertEquals("Not enough room on this phone", say(BackupEnd.PhoneFull)!!.title)
+        assertEquals("Backup drive is write-protected", say(BackupEnd.ReadOnly)!!.title)
+        assertEquals("Photos cannot read your photos and videos", say(BackupEnd.NoLibraryAccess)!!.title)
+    }
 }

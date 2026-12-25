@@ -3,6 +3,7 @@ package com.markfoundry.gallery.backup
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupLayout
 import com.markfoundry.gallery.domain.BackupPlanner
+import com.markfoundry.gallery.domain.BackupSource
 import java.io.File
 import java.time.ZoneId
 import org.junit.Assert.assertArrayEquals
@@ -52,7 +53,7 @@ class BackupEngineTest {
     @Test
     fun theCopyKeepsTheModifiedTimeWhereTheDriveCanHoldIt() {
         val a = phone.add(1, modifiedMs = 1_700_000_123_000L)
-        engine(FileBackupTarget(root())).run(listOf(a))
+        engine(FileBackupTarget(root(), keepsModifiedTime = true)).run(listOf(a))
         assertEquals(1_700_000_123_000L, root().under("2026", "12", "IMG_1.jpg").lastModified())
     }
 
@@ -145,7 +146,7 @@ class BackupEngineTest {
     @Test
     fun aDriveThatCannotKeepTimesMatchesByNameAndSize() {
         val a = phone.add(1)
-        val target = FileBackupTarget(root(), keepsModifiedTime = false)
+        val target = FileBackupTarget(root())
         engine(target).run(listOf(a))
         root().under("2026", "12", "IMG_1.jpg").setLastModified(1_000L)
         ledger.clear(target.id)
@@ -157,7 +158,7 @@ class BackupEngineTest {
     @Test
     fun aDriveThatKeepsTimesDoesNotCallADifferentTimeTheSameFile() {
         val a = phone.add(1)
-        val target = FileBackupTarget(root())
+        val target = FileBackupTarget(root(), keepsModifiedTime = true)
         engine(target).run(listOf(a))
         root().under("2026", "12", "IMG_1.jpg").setLastModified(1_000L)
         ledger.clear(target.id)
@@ -223,15 +224,62 @@ class BackupEngineTest {
         assertTrue(File(dir, "notes.part").exists())
     }
 
+    /** Files in a real folder, read-only, as the phone's library is to the backup. */
+    private class PhoneFolder(val dir: File) : SourceReader {
+        fun add(id: Long, size: Int, modifiedMs: Long = 1_700_000_000_000L): BackupSource {
+            val f = File(dir, "IMG_$id.jpg")
+            f.writeBytes(ByteArray(size) { (it + id.toInt()).toByte() })
+            f.setLastModified(modifiedMs)
+            return BackupSource("DCIM/Camera/IMG_$id.jpg", f.name, "DCIM/Camera/", size.toLong(), modifiedMs, 1_798_106_400_000L - id, id, "image/jpeg")
+        }
+
+        override fun open(source: BackupSource): java.io.InputStream? = File(dir, source.name).takeIf { it.isFile }?.inputStream()
+
+        /** Every file with its size, modified time and a checksum of its bytes. */
+        fun snapshot(): List<String> = dir.walkTopDown().sorted().map {
+            "${it.relativeTo(dir).path} ${if (it.isFile) it.length() else -1} ${it.lastModified()} ${if (it.isFile) it.readBytes().contentHashCode() else 0}"
+        }.toList()
+
+        fun lock() {
+            dir.walkBottomUp().forEach { it.setWritable(false) }
+        }
+
+        fun unlock() {
+            dir.walkTopDown().forEach { it.setWritable(true) }
+        }
+    }
+
     @Test
-    fun theEngineReadsThePhoneAndNeverWritesToIt() {
-        // The reader has only open(): there is no way to delete, move or rewrite a source. What the engine does to the
-        // phone is read it, once per file.
-        val a = phone.add(1)
-        val b = phone.add(2)
-        engine(FileBackupTarget(root())).run(listOf(a, b))
-        assertEquals(setOf(1L, 2L), phone.opens.toSet())
-        assertEquals(2, phone.opens.size)
+    fun theEngineLeavesTheFilesOfThePhoneAsTheyWereThroughEveryKindOfRun() {
+        val folder = File(tmp.root, "phone").also { it.mkdirs() }
+        val phoneFolder = PhoneFolder(folder)
+        val sources = (1L..4L).map { phoneFolder.add(it, 3_000 * it.toInt()) }
+        val before = phoneFolder.snapshot()
+        phoneFolder.lock()
+        try {
+            fun run(target: BackupTarget, control: BackupControl = BackupControl()) =
+                BackupEngine(target, ledger, phoneFolder, BackupArrangement.BY_DATE, utc) { clock++ }.run(sources, control)
+            // A run that goes through, one that is stopped, one that loses the drive, one with a copy that never verifies,
+            // one killed in the middle of a file, and a second whole run over what is there.
+            val target = FaultyTarget(FileBackupTarget(root()))
+            run(target, BackupControl(stop = { target.started.size >= 2 }))
+            target.unavailableAtFile = target.started.size + 2
+            run(target)
+            target.wrongSizeOnFinish = 2
+            run(target)
+            target.killAfterBytes = 100
+            try {
+                run(target)
+            } catch (e: SimulatedKill) {
+                target.restart()
+            }
+            run(target)
+            run(FileBackupTarget(File(tmp.root, "second").also { it.mkdirs() }))
+            assertTrue("the backup copied something", filesAt(root()).isNotEmpty())
+        } finally {
+            phoneFolder.unlock()
+        }
+        assertEquals(before, phoneFolder.snapshot())
     }
 
     // ---- free space
@@ -309,12 +357,12 @@ class BackupEngineTest {
     @Test
     fun stopBetweenFilesKeepsTheFirstOnesAndReportsStopped() {
         val files = (1L..3L).map { phone.add(it) }
-        val target = FileBackupTarget(root())
-        var asked = 0
-        val r = engine(target).run(files, BackupControl(stop = { ++asked > 4 }))
+        val target = FaultyTarget(FileBackupTarget(root()))
+        // Stop as the second file is begun: the first is whole, the second is thrown away, the third is never looked at.
+        val r = engine(target).run(files, BackupControl(stop = { target.started.size >= 2 }))
         assertEquals(BackupEnd.Stopped, r.end)
-        assertTrue(r.copied in 1..2)
-        assertEquals(3 - r.copied, r.remaining)
+        assertEquals(1, r.copied)
+        assertEquals(2, r.remaining)
         assertFalse(filesAt(root()).any { BackupLayout.isTemp(it.substringAfterLast('/')) })
     }
 
@@ -466,6 +514,228 @@ class BackupEngineTest {
         engine(two).run(listOf(a))
         assertEquals(listOf(1L), phone.opens)
         assertEquals(1, ledger.records(two.id).size)
+    }
+
+    // ---- review fixes
+
+    @Test
+    fun aFileEditedInPlaceKeepingItsSizeIsCopiedAgainOnADriveThatKeepsNoTimes() {
+        // A rotation or an EXIF date rewrite keeps the size; the drive keeps no modified time to tell them apart.
+        val a = phone.add(1, size = 100, modifiedMs = 1_700_000_000_000L)
+        val target = FileBackupTarget(root())
+        engine(target).run(listOf(a))
+        val edited = a.copy(modifiedMs = a.modifiedMs + 90_000)
+        phone.opens.clear()
+        val r = engine(target).run(listOf(edited))
+        assertEquals(1, r.copied)
+        assertEquals(0, r.alreadyThere)
+        assertEquals(listOf("2026/12/IMG_1 (1).jpg", "2026/12/IMG_1.jpg"), filesAt(root()))
+        assertEquals(edited.modifiedMs, ledger.records(target.id).getValue(a.key).modifiedMs)
+        assertEquals("2026/12/IMG_1 (1).jpg", ledger.records(target.id).getValue(a.key).destPath)
+    }
+
+    @Test
+    fun aCopyDeletedFromTheDriveIsCopiedAgain() {
+        val a = phone.add(1)
+        val b = phone.add(2, dateMs = a.dateMs - 5_000)
+        val target = FileBackupTarget(root())
+        engine(target).run(listOf(a, b))
+        root().under("2026", "12", "IMG_1.jpg").delete()
+        phone.opens.clear()
+        val r = engine(target).run(listOf(a, b))
+        assertEquals(1, r.copied)
+        assertEquals(listOf(1L), phone.opens)
+        assertEquals(listOf("2026/12/IMG_1.jpg", "2026/12/IMG_2.jpg"), filesAt(root()))
+    }
+
+    @Test
+    fun aCopyCutShortOnTheDriveIsCopiedAgainAndTheShortOneIsLeftAlone() {
+        val a = phone.add(1, size = 100)
+        val target = FileBackupTarget(root())
+        engine(target).run(listOf(a))
+        root().under("2026", "12", "IMG_1.jpg").writeBytes(ByteArray(10))
+        val r = engine(target).run(listOf(a))
+        assertEquals(1, r.copied)
+        assertEquals(10, root().under("2026", "12", "IMG_1.jpg").length().toInt())
+        assertEquals(100, root().under("2026", "12", "IMG_1 (1).jpg").length().toInt())
+    }
+
+    @Test
+    fun theLedgerIsCheckedWithOneListingPerFolder() {
+        val files = (1L..6L).map { phone.add(it, size = 50, dateMs = 1_798_106_400_000L - it) }
+        val inner = FileBackupTarget(root())
+        engine(inner).run(files)
+        var listings = 0
+        val counting = object : BackupTarget by inner {
+            override fun list(dir: List<String>): List<TargetEntry> {
+                listings++
+                return inner.list(dir)
+            }
+        }
+        val r = engine(counting).run(files)
+        assertEquals(0, r.copied)
+        assertEquals("six files in one month folder", 1, listings)
+    }
+
+    @Test
+    fun aDriveThatSaysNoSizesIsBelievedAndNothingIsCopiedTwice() {
+        val a = phone.add(1)
+        val inner = FileBackupTarget(root())
+        engine(inner).run(listOf(a))
+        val noSizes = object : BackupTarget by inner {
+            override fun list(dir: List<String>): List<TargetEntry> = inner.list(dir).map { it.copy(sizeBytes = -1) }
+        }
+        assertEquals(0, engine(noSizes).run(listOf(a)).copied)
+    }
+
+    @Test
+    fun aCopyThatReadsBackDifferentlyIsRetriedAndThenFine() {
+        val a = phone.add(1, size = 5_000)
+        val target = FaultyTarget(FileBackupTarget(root()))
+        target.corruptReadBacks = 1
+        val r = engine(target).run(listOf(a))
+        assertEquals(1, r.copied)
+        assertEquals(0, r.failed)
+        assertEquals(2, target.started.size)
+        assertArrayEquals(phone.content(1), root().under("2026", "12", "IMG_1.jpg").readBytes())
+    }
+
+    @Test
+    fun aCopyThatNeverReadsBackRightIsFailedAndLeavesNothingUnderItsName() {
+        val a = phone.add(1, size = 5_000)
+        val target = FaultyTarget(FileBackupTarget(root()))
+        target.corruptReadBacks = 2
+        val r = engine(target).run(listOf(a))
+        assertEquals(1, r.failed)
+        assertEquals(0, r.copied)
+        assertTrue(filesAt(root()).isEmpty())
+        assertNull(ledger.records(target.id)[a.key])
+    }
+
+    @Test
+    fun aDriveThatCannotGiveTheCopyBackLeavesItUnchecked() {
+        val target = FaultyTarget(FileBackupTarget(root()))
+        target.noReadBack = true
+        val r = engine(target).run(listOf(phone.add(1)))
+        assertEquals(1, r.failed)
+        assertTrue(filesAt(root()).isEmpty())
+    }
+
+    @Test
+    fun aFailureToSyncFailsTheFileAndTheLedgerDoesNotSayItIsDone() {
+        val a = phone.add(1)
+        val target = FaultyTarget(FileBackupTarget(root()))
+        target.syncFailures = 2
+        val r = engine(target).run(listOf(a))
+        assertEquals(1, r.failed)
+        assertNull(ledger.records(target.id)[a.key])
+        assertTrue(filesAt(root()).isEmpty())
+        // The drive is fine next time.
+        assertEquals(1, engine(target).run(listOf(a)).copied)
+    }
+
+    @Test
+    fun aFileTheDriveRefusesForItsSizeIsNotRetriedAndIsRememberedUntilItChanges() {
+        val big = phone.add(1, size = 400)
+        val small = phone.add(2, size = 100, dateMs = big.dateMs - 5_000)
+        val target = FaultyTarget(FileBackupTarget(root()))
+        target.tooBigAtFile = 1
+        val r = engine(target).run(listOf(big, small))
+        assertEquals(1, r.skipped)
+        assertEquals(0, r.failed)
+        assertEquals(1, r.copied)
+        assertEquals("the big file was tried once", listOf(1L, 2L), phone.opens)
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(listOf("2026/12/IMG_2.jpg"), filesAt(root()))
+        // The next run does not even open it.
+        phone.opens.clear()
+        val again = engine(target).run(listOf(big, small))
+        assertEquals(0, again.skipped)
+        assertTrue(phone.opens.isEmpty())
+        // Edited, it is looked at again.
+        val edited = big.copy(modifiedMs = big.modifiedMs + 1)
+        target.tooBigAtFile = null
+        assertEquals(1, engine(target).run(listOf(edited, small)).copied)
+    }
+
+    @Test
+    fun onceAFileIsTooBigEveryBiggerOneIsLeftAloneWithoutCopyingIt() {
+        val first = phone.add(1, size = 500, dateMs = 1_798_106_400_000L)
+        val second = phone.add(2, size = 900, dateMs = first.dateMs - 1_000)
+        val third = phone.add(3, size = 200, dateMs = first.dateMs - 2_000)
+        val target = FaultyTarget(FileBackupTarget(root()))
+        target.tooBigAtFile = 1
+        val r = engine(target).run(listOf(first, second, third))
+        assertEquals(2, r.skipped)
+        assertEquals(1, r.copied)
+        assertEquals(listOf(1L, 3L), phone.opens)
+        assertEquals(setOf(first.key, second.key), ledger.skipped(target.id).keys)
+    }
+
+    @Test
+    fun aPhoneWithNoRoomForTheLedgerEndsTheRunWithItsOwnReasonAndTouchesNothing() {
+        ledger.room = false
+        val target = FaultyTarget(FileBackupTarget(root()))
+        val r = engine(target).run(listOf(phone.add(1)))
+        assertEquals(BackupEnd.PhoneFull, r.end)
+        assertTrue(target.started.isEmpty())
+        assertTrue(phone.opens.isEmpty())
+    }
+
+    @Test
+    fun aLedgerThatFillsUpMidRunEndsItWithoutALostFile() {
+        val files = (1L..3L).map { phone.add(it, dateMs = 1_798_106_400_000L - it * 1_000) }
+        ledger.fullAfterRecords = 1
+        val target = FileBackupTarget(root())
+        val r = engine(target).run(files)
+        assertEquals(BackupEnd.PhoneFull, r.end)
+        assertEquals(1, r.copied)
+        // The second file reached the drive but not the ledger: the next run finds it there and does not copy it twice.
+        ledger.fullAfterRecords = null
+        val again = engine(target).run(files)
+        assertEquals(BackupEnd.Complete, again.end)
+        assertEquals(1, again.copied)
+        assertEquals(1, again.alreadyThere)
+        assertEquals(3, filesAt(root()).size)
+    }
+
+    @Test
+    fun aWriteProtectedDriveEndsTheRunAsReadOnlyNotAsUnplugged() {
+        val target = FaultyTarget(FileBackupTarget(root()))
+        target.readOnlyAtFile = 1
+        val r = engine(target).run(listOf(phone.add(1), phone.add(2)))
+        assertEquals(BackupEnd.ReadOnly, r.end)
+        assertEquals(0, r.failed)
+    }
+
+    @Test
+    fun foldersThatDifferOnlyByCaseAreOneFolderAndTheirNamesDoNotClash() {
+        val one = phone.add(1, name = "IMG_7.jpg", path = "DCIM/Camera/", size = 100)
+        val two = phone.add(2, name = "IMG_7.jpg", path = "dcim/camera/", size = 120, dateMs = one.dateMs - 1_000)
+        val target = FileBackupTarget(root())
+        val r = engine(target, BackupArrangement.MIRROR).run(listOf(one, two))
+        assertEquals(2, r.copied)
+        assertEquals(0, r.failed)
+        assertEquals(setOf("IMG_7.jpg", "IMG_7 (1).jpg"), root().under("DCIM", "Camera").list()!!.toSet())
+    }
+
+    @Test
+    fun anUnfinishedVaultImportHoldsTheRunBeforeAnythingIsRead() {
+        val target = FaultyTarget(FileBackupTarget(root()))
+        val r = engine(target).run(listOf(phone.add(1)), BackupControl(hold = { true }))
+        assertEquals(BackupEnd.VaultImportOpen, r.end)
+        assertTrue(phone.opens.isEmpty())
+        assertTrue(target.started.isEmpty())
+    }
+
+    @Test
+    fun aVaultImportThatStartsMidRunStopsTheCopyingAndLeavesNoPartialFile() {
+        val files = (1L..3L).map { phone.add(it, size = 2_000, dateMs = 1_798_106_400_000L - it * 1_000) }
+        val target = FaultyTarget(FileBackupTarget(root()))
+        val r = engine(target).run(files, BackupControl(hold = { target.started.size >= 2 }))
+        assertEquals(BackupEnd.VaultImportOpen, r.end)
+        assertEquals(1, r.copied)
+        assertEquals(listOf("2026/12/IMG_1.jpg"), filesAt(root()))
     }
 
     private object BackupSpaceFixture {

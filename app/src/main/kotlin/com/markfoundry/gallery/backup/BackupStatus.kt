@@ -60,6 +60,11 @@ data class BackupMessage(val tone: Tone, val title: String, val body: String) {
 }
 
 object BackupMessages {
+    const val VAULT_FIRST = "Finish adding to the Vault first"
+    private const val TOO_BIG_BODY = "A drive formatted as FAT32 cannot hold a file over 4 GB. Format it as exFAT, or choose another drive for these."
+
+    private fun tooBig(n: Int) = if (n > 0) " $TOO_BIG_BODY" else ""
+
     /** What to tell the user about how [r] ended, or null when it went as hoped. [dest] is the drive's name. */
     fun finish(r: BackupResult, dest: String, locale: Locale = Locale.getDefault()): BackupMessage? {
         val name = dest.ifBlank { "the drive" }
@@ -67,14 +72,18 @@ object BackupMessages {
         fun were(n: Int) = if (n == 1) "was" else "were"
         return when (val end = r.end) {
             BackupEnd.Complete -> when {
-                r.failed == 0 -> null
+                r.failed == 0 && r.skipped == 0 -> null
+                r.failed == 0 -> BackupMessage(
+                    BackupMessage.Tone.WARNING, if (r.skipped == 1) "1 file is too big for this drive" else "${files(r.skipped)} are too big for this drive",
+                    "$TOO_BIG_BODY Everything else was copied.",
+                )
                 r.failed == 1 -> BackupMessage(
                     BackupMessage.Tone.WARNING, "1 file could not be copied",
-                    "It is still in the not-backed-up count. Back up again to try it once more.",
+                    "It is still in the not-backed-up count. Back up again to try it once more." + tooBig(r.skipped),
                 )
                 else -> BackupMessage(
                     BackupMessage.Tone.WARNING, "${files(r.failed)} could not be copied",
-                    "They are still in the not-backed-up count. Back up again to try them once more.",
+                    "They are still in the not-backed-up count. Back up again to try them once more." + tooBig(r.skipped),
                 )
             }
             is BackupEnd.Refused -> BackupMessage(
@@ -101,6 +110,25 @@ object BackupMessages {
             BackupEnd.NoAccess -> BackupMessage(
                 BackupMessage.Tone.ERROR, "Photos can no longer write to ${if (dest.isBlank()) "the drive" else name}",
                 "Android took the permission back. Choose the folder or drive again.",
+            )
+            BackupEnd.VaultImportOpen -> BackupMessage(
+                BackupMessage.Tone.WARNING, VAULT_FIRST,
+                "Some photos you chose for the Vault are still in your library. Open the Vault and finish adding them, or leave them there, then back up again. " +
+                    "Until then nothing is copied, so no photo is backed up without its protection.",
+            )
+            BackupEnd.PhoneFull -> BackupMessage(
+                BackupMessage.Tone.ERROR, "Not enough room on this phone",
+                "Photos needs a little room on this phone to keep its list of what is copied. " +
+                    (if (r.copied > 0) "${files(r.copied)} ${were(r.copied)} copied before it ran out. " else "") +
+                    "Free up some space and back up again to go on.",
+            )
+            BackupEnd.ReadOnly -> BackupMessage(
+                BackupMessage.Tone.ERROR, if (dest.isBlank()) "The drive is write-protected" else "$name is write-protected",
+                "Switch off the lock on the card or drive, or choose another folder or drive.",
+            )
+            BackupEnd.NoLibraryAccess -> BackupMessage(
+                BackupMessage.Tone.ERROR, "Photos cannot read your photos and videos",
+                "Allow Photos to see photos and videos in the phone's settings, then back up again.",
             )
             BackupEnd.Stopped -> BackupMessage(
                 BackupMessage.Tone.INFO, "Stopped",

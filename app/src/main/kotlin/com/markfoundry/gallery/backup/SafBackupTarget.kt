@@ -7,54 +7,62 @@ import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.util.Log
-import com.markfoundry.gallery.data.drive.DriveSource
 import com.markfoundry.gallery.data.drive.TreeIds
 import com.markfoundry.gallery.domain.BackupLayout
 import com.markfoundry.gallery.domain.FormatSupport
-import java.io.FileOutputStream
 import java.io.IOException
-import java.io.OutputStream
+import java.io.InputStream
+import java.util.zip.CRC32
 
 /**
- * A folder or drive the user picked, written through DocumentsContract with the grant the app holds for the tree. A
- * file is created under a temporary name, written, synced and renamed, so a half-written file never has a photo's name.
+ * A folder or drive the user picked, written through DocumentsContract with the grant the app holds for the tree. The
+ * copies go into a folder of their own, [BackupLayout.FOLDER], under the picked one, and that folder holds a
+ * [BackupLayout.NOMEDIA] file: without it a card's or the phone's own storage would index every copy, and the library
+ * would show each photo twice. A file is created under a temporary name, written, synced, read back and renamed, so a
+ * half-written file never has a photo's name.
  *
  * Failures are told apart: a drive that is gone (no answer, grant taken back) is [TargetUnavailable], a full one is
- * [TargetFull], and anything else is a plain [IOException] for that one file.
+ * [TargetFull], a write-protected one is [TargetReadOnly], a file the drive refuses for its size is [TargetFileTooBig],
+ * and anything else is a plain [IOException] for that one file.
  *
  * Android cannot set a modified time through DocumentsContract, so [keepsModifiedTime] is false and the engine
  * recognises a file already there by its name and size.
  */
-class SafBackupTarget(context: Context, private val treeUri: Uri) : BackupTarget {
-    private val app = context.applicationContext
-    private val resolver = app.contentResolver
-    private val tree = treeUri.toString()
-    private val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+class SafBackupTarget internal constructor(
+    private val ops: DocumentOps,
+    private val tree: String,
+    private val rootId: String,
+    private val free: () -> Long?,
+) : BackupTarget {
+    constructor(context: Context, treeUri: Uri) : this(
+        ResolverDocumentOps(context, treeUri),
+        treeUri.toString(),
+        DocumentsContract.getTreeDocumentId(treeUri),
+        { freeBytesOf(context.applicationContext, treeUri.toString()) },
+    )
+
     private val dirIds = HashMap<String, String>()
+    private var noMediaMade = false
 
     override val id: String = BackupTargetIds.saf(tree)
     override val keepsModifiedTime: Boolean = false
 
-    private class Child(val docId: String, val name: String, val mime: String, val size: Long, val modified: Long) {
-        val isDir: Boolean get() = mime == Document.MIME_TYPE_DIR
-    }
-
-    private fun docUri(docId: String): Uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-
-    /** An IOException as the engine should see it: full, gone, or just this file. */
+    /** An IOException as the engine should see it: full, gone, write-protected, too big for the drive, or just this file. */
     private fun translate(e: IOException): IOException {
-        if (e is TargetUnavailable || e is TargetFull) return e
+        if (e is TargetUnavailable || e is TargetFull || e is TargetReadOnly || e is TargetFileTooBig) return e
         val text = e.message.orEmpty()
         return when {
-            "ENOSPC" in text || "No space left" in text -> TargetFull("the drive is full", e)
-            !DriveSource.isReachable(app, tree) -> TargetUnavailable("the drive went away", e)
+            "ENOSPC" in text || "No space left" in text || "EDQUOT" in text -> TargetFull("the drive is full", e)
+            "EFBIG" in text || "File too large" in text -> TargetFileTooBig("the file is too big for the drive", e)
+            "EROFS" in text || "Read-only file system" in text -> TargetReadOnly("the drive is write-protected", e)
+            !ops.reachable() -> TargetUnavailable("the drive went away", e)
             else -> e
         }
     }
 
-    /** A failure with no exception of its own (a null where a Uri was due): a lost drive, or this file. */
+    /** A failure with no exception of its own (a null where an id was due): a lost drive, or this file. */
     private fun failed(what: String): IOException =
-        if (DriveSource.isReachable(app, tree)) IOException(what) else TargetUnavailable("the drive went away: $what")
+        if (ops.reachable()) IOException(what) else TargetUnavailable("the drive went away: $what")
 
     private fun <T> guarded(what: String, block: () -> T): T = try {
         block()
@@ -62,23 +70,29 @@ class SafBackupTarget(context: Context, private val treeUri: Uri) : BackupTarget
         throw TargetUnavailable("access to the drive was taken back", e)
     } catch (e: IOException) {
         throw translate(e)
-    } catch (e: IllegalArgumentException) {
-        throw TargetUnavailable("the drive did not answer ($what)", e)
-    } catch (e: IllegalStateException) {
-        throw TargetUnavailable("the drive did not answer ($what)", e)
+    } catch (e: RuntimeException) {
+        // A provider that fails oddly (a bad id, an operation it lacks, a crash inside it) is gone only if it stops
+        // answering; one that still answers has failed this file, and the run goes on with the next.
+        if (e !is IllegalArgumentException && e !is IllegalStateException && e !is UnsupportedOperationException && e !is NullPointerException) throw e
+        throw if (ops.reachable()) IOException("the drive failed ($what): ${e.javaClass.simpleName}", e) else TargetUnavailable("the drive did not answer ($what)", e)
     }
 
-    private fun children(docId: String): List<Child> = guarded("list") {
-        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
-        val cursor = resolver.query(uri, COLUMNS, null, null, null) ?: throw TargetUnavailable("the drive is not there")
-        cursor.use { c ->
-            val out = ArrayList<Child>()
-            while (c.moveToNext()) {
-                val childId = c.getString(0) ?: continue
-                val name = c.getString(1) ?: continue
-                out += Child(childId, name, c.getString(2).orEmpty(), if (c.isNull(3)) 0L else c.getLong(3), if (c.isNull(4)) 0L else c.getLong(4))
-            }
-            out
+    private fun children(docId: String): List<DocChild> = guarded("list") { ops.children(docId) }
+
+    /**
+     * The folder called [segment] inside [parent]: an existing one (case ignored), else the first free name of
+     * "segment", "segment (1)", ... A file already named [segment] is not a folder, so the same alternative is found
+     * next run, not a new one each time.
+     */
+    private fun folderIn(parent: String, segment: String, create: Boolean): String? {
+        val kids = children(parent)
+        var n = 0
+        while (true) {
+            val name = if (n == 0) segment else "$segment ($n)"
+            val same = kids.filter { it.name.equals(name, ignoreCase = true) }
+            same.firstOrNull { it.isDir }?.let { return it.docId }
+            if (same.isEmpty()) return if (create) makeDir(parent, name) else null
+            n++
         }
     }
 
@@ -88,100 +102,86 @@ class SafBackupTarget(context: Context, private val treeUri: Uri) : BackupTarget
         var path = ""
         for (segment in dir) {
             path = if (path.isEmpty()) segment else "$path/$segment"
-            id = dirIds[path] ?: run {
-                val found = children(id).firstOrNull { it.isDir && it.name.equals(segment, ignoreCase = true) }?.docId
-                val made = found ?: if (create) makeDir(id, segment) else return null
-                dirIds[path] = made
-                made
+            id = dirIds[path.lowercase()] ?: run {
+                val found = folderIn(id, segment, create) ?: return null
+                dirIds[path.lowercase()] = found
+                found
             }
         }
         return id
     }
 
-    private fun makeDir(parent: String, name: String): String {
-        val uri = guarded("make folder") { DocumentsContract.createDocument(resolver, docUri(parent), Document.MIME_TYPE_DIR, name) }
-            ?: throw failed("could not make the folder $name")
-        return DocumentsContract.getDocumentId(uri)
+    private fun makeDir(parent: String, name: String): String =
+        guarded("make folder") { ops.create(parent, Document.MIME_TYPE_DIR, name) } ?: throw failed("could not make a folder")
+
+    /** The backup's folder, with the file that keeps its copies out of the library. Made at the first write. */
+    private fun backupFolder(): String {
+        val folder = resolveDir(BASE, create = true) ?: throw failed("no folder")
+        if (!noMediaMade) {
+            val has = children(folder).any { it.name == BackupLayout.NOMEDIA && !it.isDir }
+            val made = has || guarded("create .nomedia") { ops.create(folder, "application/octet-stream", BackupLayout.NOMEDIA) } != null
+            // On the phone or a card the media scanner would index each copy: no .nomedia, no backup. A provider that is
+            // not the external storage one (a cloud app) has no scanner to keep out.
+            if (!made && TreeIds.authority(tree) == TreeIds.EXTERNAL_STORAGE) throw failed("could not make the $BASE_NAME folder safe from the library")
+            noMediaMade = true
+        }
+        return folder
     }
 
-    /**
-     * The room left on the destination's volume. The provider's roots table says it, but Android shows it to the
-     * system's own file picker only (a third-party app gets a SecurityException), so it is read from the volume
-     * itself: the storage manager names the volume the tree is on, and the volume's folder tells its free space.
-     * Null when the volume cannot be found (the provider is not the external storage one, or the drive is not mounted).
-     */
-    override fun freeBytes(): Long? {
-        val volumeId = TreeIds.rootIdOf(tree) ?: return null
-        return try {
-            val manager = app.getSystemService(StorageManager::class.java) ?: return null
-            val volume = manager.storageVolumes.firstOrNull { TreeIds.isVolume(volumeId, it.isPrimary, it.uuid) } ?: return null
-            val dir = volume.directory ?: return null
-            StatFs(dir.path).availableBytes
-        } catch (e: Exception) {
-            Log.w(TAG, "freeBytes: could not read how much room is left", e)
-            null
-        }
-    }
+    override fun freeBytes(): Long? = free()
 
     override fun list(dir: List<String>): List<TargetEntry> {
-        val id = resolveDir(dir, create = false) ?: return emptyList()
+        val id = resolveDir(BASE + dir, create = false) ?: return emptyList()
         return children(id).map { TargetEntry(it.name, it.size, it.modified, it.isDir) }
     }
 
     override fun startFile(dir: List<String>, tempName: String): TargetFile {
-        val parent = resolveDir(dir, create = true) ?: throw failed("no folder")
+        backupFolder()
+        val parent = resolveDir(BASE + dir, create = true) ?: throw failed("no folder")
         // Octet-stream, so the provider keeps the name as it is (a typed name gets an extension added by some providers).
-        val uri = guarded("create file") { DocumentsContract.createDocument(resolver, docUri(parent), "application/octet-stream", tempName) }
-            ?: throw failed("could not create $tempName")
-        val stream = try {
-            guarded("open file") { resolver.openOutputStream(uri, "wt") }
+        val docId = guarded("create file") { ops.create(parent, "application/octet-stream", tempName) } ?: throw failed("could not create a file")
+        val writer = try {
+            guarded("open file") { ops.openWrite(docId) }
         } catch (e: IOException) {
-            quietDelete(uri)
+            quietDelete(docId)
             throw e
         } ?: run {
-            quietDelete(uri)
-            throw failed("could not open $tempName")
+            quietDelete(docId)
+            throw failed("could not open a file")
         }
-        return SafFile(uri, parent, stream)
+        return SafFile(docId, parent, writer)
     }
 
     override fun delete(dir: List<String>, name: String): Boolean {
         // Safety belt: only partial files of ours are ever removed.
         if (!BackupLayout.isTemp(name)) return false
-        val id = resolveDir(dir, create = false) ?: return false
+        val id = resolveDir(BASE + dir, create = false) ?: return false
         val child = children(id).firstOrNull { it.name == name && !it.isDir } ?: return false
-        return quietDelete(docUri(child.docId))
+        return quietDelete(child.docId)
     }
 
-    private fun quietDelete(uri: Uri): Boolean = try {
-        DocumentsContract.deleteDocument(resolver, uri)
+    private fun quietDelete(docId: String): Boolean = try {
+        ops.delete(docId)
     } catch (e: Exception) {
-        Log.w(TAG, "quietDelete: could not remove a partial file", e)
+        Log.w(TAG, "quietDelete: could not remove a partial file (${e.javaClass.simpleName})")
         false
     }
 
-    private fun displayName(uri: Uri): String? = try {
-        resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    private fun infoOf(docId: String): DocChild? = try {
+        ops.info(docId)
     } catch (e: Exception) {
         null
     }
 
-    private fun sizeOf(uri: Uri): Long? = try {
-        resolver.query(uri, arrayOf(Document.COLUMN_SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
-    } catch (e: Exception) {
-        null
-    }
-
-    private inner class SafFile(private val uri: Uri, private val parent: String, stream: OutputStream) : TargetFile {
-        private val raw = stream
+    private inner class SafFile(private var docId: String, private val parent: String, private val writer: DocWriter) : TargetFile {
         private var closed = false
 
-        override val output: OutputStream = object : OutputStream() {
-            override fun write(b: Int) = io { raw.write(b) }
+        override val output = object : java.io.OutputStream() {
+            override fun write(b: Int) = io { writer.stream.write(b) }
 
-            override fun write(b: ByteArray, off: Int, len: Int) = io { raw.write(b, off, len) }
+            override fun write(b: ByteArray, off: Int, len: Int) = io { writer.stream.write(b, off, len) }
 
-            override fun flush() = io { raw.flush() }
+            override fun flush() = io { writer.stream.flush() }
 
             private inline fun io(block: () -> Unit) = try {
                 block()
@@ -192,60 +192,123 @@ class SafBackupTarget(context: Context, private val treeUri: Uri) : BackupTarget
 
         override fun finish(): Long {
             close()
-            return sizeOf(uri) ?: throw failed("could not read the size of the copy")
+            val size = infoOf(docId)?.size?.takeIf { it >= 0 } ?: throw failed("could not read the size of the copy")
+            return size
         }
 
+        /** Syncs, then closes. A sync that fails fails the file: the bytes may not have reached the drive. */
         private fun close() {
             if (closed) return
             closed = true
             try {
-                // Data on the drive before the ledger says so: a pulled cable then costs this file only.
-                (raw as? FileOutputStream)?.let { runCatching { it.fd.sync() } }
-                raw.close()
+                writer.sync()
+            } catch (e: IOException) {
+                runCatching { writer.stream.close() }
+                throw translate(e)
+            }
+            try {
+                writer.stream.close()
             } catch (e: IOException) {
                 throw translate(e)
             }
         }
 
+        override fun readBack(): InputStream? = guarded("read back") { ops.openRead(docId) }
+
         override fun commit(name: String, modifiedMs: Long) {
-            val renamed = try {
-                DocumentsContract.renameDocument(resolver, uri, name)
-            } catch (e: Exception) {
-                null
+            val info = infoOf(docId) ?: throw failed("the copy is gone")
+            if (!info.canRename) {
+                // Only a provider that says it cannot rename gets the second copy. One that can and failed has failed this file.
+                copyUnder(name, info.size)
+                return
             }
-            if (renamed != null) {
-                val actual = displayName(renamed)
-                if (actual == name) return
-                quietDelete(renamed)
-                throw IOException("the drive named the file $actual instead of $name")
-            }
-            copyUnder(name)
+            val renamed = guarded("rename") { ops.rename(docId, name) } ?: throw failed("the drive did not rename the copy")
+            docId = renamed
+            val actual = infoOf(renamed)?.name
+            if (actual == name) return
+            quietDelete(renamed)
+            throw IOException("the drive named the file ${if (actual == null) "differently" else "something else"} instead of $name")
         }
 
-        /** The drive cannot rename: a second copy under the real name, then the temporary one goes. */
-        private fun copyUnder(name: String) {
+        /**
+         * The drive cannot rename: the finished file is copied under its real name and that copy is checked (name, size
+         * and a checksum read back) before the temporary one goes. A copy that does not check out is deleted, so a short
+         * file never stays under a photo's name; a kill in the middle is the one case that can leave one, which the next
+         * run does not take for the original (its size differs) and so never overwrites.
+         */
+        private fun copyUnder(name: String, size: Long) {
             val mime = FormatSupport.mimeOf(null, name).ifEmpty { "application/octet-stream" }
-            val made = guarded("create file") { DocumentsContract.createDocument(resolver, docUri(parent), mime, name) } ?: throw failed("could not create $name")
+            val made = guarded("create file") { ops.create(parent, mime, name) } ?: throw failed("could not create the file")
             try {
-                val input = resolver.openInputStream(uri) ?: throw IOException("could not read the copy back")
-                val out = resolver.openOutputStream(made, "wt") ?: throw IOException("could not open $name")
-                input.use { i -> out.use { o -> i.copyTo(o, 256 * 1024) } }
-                if (displayName(made) != name) throw IOException("the drive named the file differently")
+                val input = ops.openRead(docId) ?: throw IOException("could not read the copy back")
+                val out = ops.openWrite(made) ?: throw IOException("could not open the file")
+                val written = CRC32()
+                var total = 0L
+                input.use { i ->
+                    val buffer = ByteArray(CHUNK)
+                    try {
+                        while (true) {
+                            val n = i.read(buffer)
+                            if (n < 0) break
+                            out.stream.write(buffer, 0, n)
+                            written.update(buffer, 0, n)
+                            total += n
+                        }
+                        out.sync()
+                    } finally {
+                        out.stream.close()
+                    }
+                }
+                val second = infoOf(made)
+                if (second == null || second.name != name) throw IOException("the drive named the file differently")
+                if ((size >= 0 && total != size) || second.size != total) throw IOException("the second copy has the wrong size")
+                val check = CRC32()
+                (ops.openRead(made) ?: throw IOException("could not read the second copy")).use { i ->
+                    val buffer = ByteArray(CHUNK)
+                    while (true) {
+                        val n = i.read(buffer)
+                        if (n < 0) break
+                        check.update(buffer, 0, n)
+                    }
+                }
+                if (check.value != written.value) throw IOException("the second copy does not match")
             } catch (e: IOException) {
                 quietDelete(made)
                 throw translate(e)
             }
-            quietDelete(uri)
+            quietDelete(docId)
+            docId = made
         }
 
         override fun discard() {
             runCatching { close() }
-            quietDelete(uri)
+            quietDelete(docId)
         }
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "SafBackupTarget"
-        val COLUMNS = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
+        const val BASE_NAME = BackupLayout.FOLDER
+        val BASE = listOf(BackupLayout.FOLDER)
+        private const val CHUNK = 256 * 1024
+
+        /**
+         * The room left on the destination's volume. The provider's roots table says it, but Android shows it to the
+         * system's own file picker only (a third-party app gets a SecurityException), so it is read from the volume
+         * itself: the storage manager names the volume the tree is on, and the volume's folder tells its free space.
+         * Null when the volume cannot be found (the provider is not the external storage one, or the drive is not mounted).
+         */
+        fun freeBytesOf(context: Context, tree: String): Long? {
+            val volumeId = TreeIds.rootIdOf(tree) ?: return null
+            return try {
+                val manager = context.getSystemService(StorageManager::class.java) ?: return null
+                val volume = manager.storageVolumes.firstOrNull { TreeIds.isVolume(volumeId, it.isPrimary, it.uuid) } ?: return null
+                val dir = volume.directory ?: return null
+                StatFs(dir.path).availableBytes
+            } catch (e: Exception) {
+                Log.w(TAG, "freeBytesOf: could not read how much room is left (${e.javaClass.simpleName})")
+                null
+            }
+        }
     }
 }

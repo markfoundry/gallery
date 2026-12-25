@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupRun
+import com.markfoundry.gallery.domain.BackupSkip
 import com.markfoundry.gallery.domain.BackupSource
 import java.io.IOException
 import java.io.InputStream
@@ -15,6 +16,18 @@ class TargetUnavailable(message: String, cause: Throwable? = null) : IOException
 
 /** The destination is full. The run stops. */
 class TargetFull(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** The destination takes no writes at all (a write-protected card). The run stops; unplugging is not the cause. */
+class TargetReadOnly(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/**
+ * The drive refuses this file for what it is, however often it is tried: a file over 4 GiB on FAT32. It is not tried
+ * again until the file changes, and the other files go on.
+ */
+class TargetFileTooBig(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** The ledger could not be written: this phone has no room left. The run stops; nothing is lost. */
+class LedgerFull(cause: Throwable? = null) : RuntimeException("the phone has no room for the backup's list", cause)
 
 /**
  * Where a backup writes: a folder or drive the user picked ([SafBackupTarget]) or a plain folder (tests). Paths are
@@ -45,8 +58,11 @@ interface BackupTarget {
 interface TargetFile {
     val output: OutputStream
 
-    /** Closes [output] and returns the size now at the destination. */
+    /** Closes [output], makes sure the bytes reached the drive (a failure to sync throws), and returns the size now at the destination. */
     fun finish(): Long
+
+    /** The finished file, read back from the drive to check it (after [finish], before [commit]); null when the drive cannot. */
+    fun readBack(): InputStream?
 
     /** Gives the finished file its name and, where the drive can hold it, its modified time. Throws if [name] is taken. */
     fun commit(name: String, modifiedMs: Long)
@@ -69,6 +85,14 @@ interface BackupLedger {
     fun lastRun(target: String): BackupRun?
 
     fun setLastRun(target: String, run: BackupRun)
+
+    /** Files the drive refused for what they are, until they change. */
+    fun skipped(target: String): Map<String, BackupSkip>
+
+    fun skip(target: String, skip: BackupSkip)
+
+    /** Whether the phone has room to write to the ledger at all; a run does not start without it. */
+    fun hasRoom(): Boolean = true
 
     /** Forgets everything about [target]. */
     fun clear(target: String)

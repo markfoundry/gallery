@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.domain.BackupRecord
+import com.markfoundry.gallery.domain.BackupSkip
 import com.markfoundry.gallery.domain.BackupSource
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -9,11 +10,15 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
-/** A destination in a plain folder: the same contract as the drive one, for tests. */
+/**
+ * A destination in a plain folder: the same contract as the drive one, for tests. It runs by the rules of production
+ * (SafBackupTarget): no modified time is kept, so a file at the destination says nothing about when it was taken.
+ * Tests of a drive that does keep times say so.
+ */
 class FileBackupTarget(
     private val root: File,
     private val free: () -> Long? = { null },
-    override val keepsModifiedTime: Boolean = true,
+    override val keepsModifiedTime: Boolean = false,
     override val id: String = "file:${root.path}",
 ) : BackupTarget {
     private fun dirOf(dir: List<String>): File {
@@ -30,12 +35,12 @@ class FileBackupTarget(
     override fun startFile(dir: List<String>, tempName: String): TargetFile {
         val d = dirOf(dir)
         d.mkdirs()
-        return PlainFile(File(d, tempName))
+        return PlainFile(File(d, tempName), keepsModifiedTime)
     }
 
     override fun delete(dir: List<String>, name: String): Boolean = File(dirOf(dir), name).delete()
 
-    private class PlainFile(private val file: File) : TargetFile {
+    private class PlainFile(private val file: File, private val keepsTime: Boolean) : TargetFile {
         override val output: OutputStream = file.outputStream()
 
         override fun finish(): Long {
@@ -43,11 +48,13 @@ class FileBackupTarget(
             return file.length()
         }
 
+        override fun readBack(): InputStream = file.inputStream()
+
         override fun commit(name: String, modifiedMs: Long) {
             val to = File(file.parentFile, name)
             if (to.exists()) throw IOException("exists: $name")
             if (!file.renameTo(to)) throw IOException("rename failed")
-            if (modifiedMs > 0) to.setLastModified(modifiedMs)
+            if (keepsTime && modifiedMs > 0) to.setLastModified(modifiedMs)
         }
 
         override fun discard() {
@@ -68,6 +75,13 @@ class FaultyTarget(private val inner: BackupTarget) : BackupTarget by inner {
     var killAfterBytes: Long? = null
     var killAfterCommit: Int? = null
     var wrongSizeOnFinish = 0
+    /** How many copies come back from the drive with a flipped byte (right size, wrong bytes). */
+    var corruptReadBacks = 0
+    /** How many files fail to sync to the drive. */
+    var syncFailures = 0
+    var tooBigAtFile: Int? = null
+    var readOnlyAtFile: Int? = null
+    var noReadBack = false
     var unavailableAtFile: Int? = null
     var fullAtFile: Int? = null
     var dead = false
@@ -96,6 +110,7 @@ class FaultyTarget(private val inner: BackupTarget) : BackupTarget by inner {
         starts++
         if (unavailableAtFile == starts) throw TargetUnavailable("unplugged")
         if (fullAtFile == starts) throw TargetFull("no space")
+        if (readOnlyAtFile == starts) throw TargetReadOnly("write-protected")
         started += tempName
         return Faulty(inner.startFile(dir, tempName))
     }
@@ -103,6 +118,7 @@ class FaultyTarget(private val inner: BackupTarget) : BackupTarget by inner {
     private inner class Faulty(private val file: TargetFile) : TargetFile {
         override val output: OutputStream = object : FilterOutputStream(file.output) {
             override fun write(b: ByteArray, off: Int, len: Int) {
+                if (tooBigAtFile == starts) throw TargetFileTooBig("write failed: EFBIG (File too large)")
                 val limit = killAfterBytes
                 if (limit != null && written + len > limit) {
                     // Half of this chunk lands, then the process is gone.
@@ -120,8 +136,22 @@ class FaultyTarget(private val inner: BackupTarget) : BackupTarget by inner {
             override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
         }
 
+        override fun readBack(): InputStream? {
+            if (noReadBack) return null
+            val bytes = file.readBack()?.use { it.readBytes() } ?: return null
+            if (corruptReadBacks > 0 && bytes.isNotEmpty()) {
+                corruptReadBacks--
+                bytes[bytes.size / 2] = (bytes[bytes.size / 2].toInt() xor 0x55).toByte()
+            }
+            return ByteArrayInputStream(bytes)
+        }
+
         override fun finish(): Long {
             val size = file.finish()
+            if (syncFailures > 0) {
+                syncFailures--
+                throw IOException("sync failed")
+            }
             return if (wrongSizeOnFinish > 0) {
                 wrongSizeOnFinish--
                 size + 1
@@ -149,10 +179,26 @@ class FaultyTarget(private val inner: BackupTarget) : BackupTarget by inner {
 class MemoryLedger : BackupLedger {
     private val records = HashMap<String, MutableMap<String, BackupRecord>>()
     private val runs = HashMap<String, com.markfoundry.gallery.domain.BackupRun>()
+    private val skips = HashMap<String, MutableMap<String, BackupSkip>>()
+
+    /** Writes after this many records fail like a full phone ([LedgerFull]); null: never. */
+    var fullAfterRecords: Int? = null
+    var room = true
+    private var written = 0
+
+    override fun hasRoom(): Boolean = room
+
+    override fun skipped(target: String): Map<String, BackupSkip> = skips[target].orEmpty().toMap()
+
+    override fun skip(target: String, skip: BackupSkip) {
+        skips.getOrPut(target) { HashMap() }[skip.key] = skip
+    }
 
     override fun records(target: String): Map<String, BackupRecord> = records[target].orEmpty().toMap()
 
     override fun record(target: String, record: BackupRecord) {
+        if (fullAfterRecords?.let { written >= it } == true) throw LedgerFull()
+        written++
         records.getOrPut(target) { HashMap() }[record.key] = record
     }
 
@@ -165,6 +211,7 @@ class MemoryLedger : BackupLedger {
     override fun clear(target: String) {
         records.remove(target)
         runs.remove(target)
+        skips.remove(target)
     }
 }
 
