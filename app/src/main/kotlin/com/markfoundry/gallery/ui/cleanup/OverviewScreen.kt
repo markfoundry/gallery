@@ -119,6 +119,8 @@ internal fun CleanupOverviewScreen(
     onOpen: (CleanupKind) -> Unit,
     onRetry: () -> Unit,
     onBack: () -> Unit,
+    // heicconv: tool cards under the categories ("Save space: JPG to HEIC").
+    tools: @Composable () -> Unit = {},
 ) {
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val complete = report?.complete == true
@@ -140,7 +142,7 @@ internal fun CleanupOverviewScreen(
             else -> Body.LIST
         }
         AnimatedContent(body, transitionSpec = { fadeIn(motion.effects()) togetherWith fadeOut(motion.effects()) }, label = "overview") { shown ->
-            OverviewBody(shown, report, rows, padding, onOpen, onRetry)
+            OverviewBody(shown, report, rows, padding, onOpen, onRetry, tools)
         }
     }
 }
@@ -155,6 +157,7 @@ private fun OverviewBody(
     padding: PaddingValues,
     onOpen: (CleanupKind) -> Unit,
     onRetry: () -> Unit,
+    tools: @Composable () -> Unit,
 ) {
     when (body) {
         Body.ERROR -> EmptyState(
@@ -165,12 +168,16 @@ private fun OverviewBody(
             onAction = onRetry,
             tone = EmptyTone.ERROR,
         )
-        Body.NOTHING -> EmptyState(
-            Icons.Outlined.CheckCircle,
-            "Nothing to clean up",
-            Modifier.padding(padding).appear(),
-            body = "No duplicates, similar shots or large files found.",
-        )
+        // heicconv: the tool cards stay reachable when there is nothing else to clean up.
+        Body.NOTHING -> Column(Modifier.padding(padding)) {
+            EmptyState(
+                Icons.Outlined.CheckCircle,
+                "Nothing to clean up",
+                Modifier.weight(1f).appear(),
+                body = "No duplicates, similar shots or large files found.",
+            )
+            Box(Modifier.padding(start = Spacing.screenMargin, end = Spacing.screenMargin, bottom = barClearance() + Spacing.m)) { tools() }
+        }
         Body.LIST -> LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -186,6 +193,10 @@ private fun OverviewBody(
             }
             itemsIndexed(rows, key = { _, r -> r.kind.name }, contentType = { _, _ -> "row" }) { i, row ->
                 CategoryRow(row, segmentShape(i, rows.size), onClick = { onOpen(row.kind) })
+            }
+            // heicconv
+            item(key = "tools", contentType = "tools") {
+                Box(Modifier.padding(top = Spacing.groupGap - Spacing.groupItemGap)) { tools() }
             }
         }
     }

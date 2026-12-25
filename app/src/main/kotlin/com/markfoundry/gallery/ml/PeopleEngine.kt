@@ -136,6 +136,27 @@ class PeopleEngine(
         true
     }
 
+    /**
+     * heicconv: JPGs replaced by their HEIC (Cleanup "Save space: JPG to HEIC", and its Undo all). Each photo's faces,
+     * names and cannot-links move to the new id and its scan marker takes the new file's version, so the planner does
+     * not scan it again (a rescan would drop faces assigned by hand). Photos People never looked at are left alone.
+     * False when nothing moved, People is off or [epoch] is stale.
+     */
+    fun movePhotos(epoch: Long, moves: List<PhotoMove>): Boolean = synchronized(lock) {
+        if (epoch != this.epoch) return false
+        val c = state() ?: return false
+        val known = moves.filter { it.from != it.to && markers.containsKey(it.from) }
+        if (known.isEmpty()) return false
+        val map = known.associate { it.from to it.to }
+        c.movePhotos(map)
+        val newMarkers = known.map { m -> markers.getValue(m.from).copy(photoId = m.to, version = m.toVersion) }
+        store!!.movePhotos(c.drainChanges(), map, newMarkers)
+        known.forEach { markers.remove(it.from) }
+        newMarkers.forEach { markers[it.photoId] = it }
+        changed()
+        true
+    }
+
     /** Places the faces of a batch and stores them with the batch's markers in one transaction (the checkpoint). */
     fun applyBatch(epoch: Long, results: List<PhotoOutcome>): Boolean = mutate(epoch) { c, s ->
         val newMarkers = results.map { r ->

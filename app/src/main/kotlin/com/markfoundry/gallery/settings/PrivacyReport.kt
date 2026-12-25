@@ -142,6 +142,13 @@ object PrivacyReport {
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/models", "The Smart search model files you added (about 150 MB), checked against their fingerprints"),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/index.bin", "512 numbers for each photo that describe what is in it, made on this phone"),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/state.json", "Whether Smart search indexing is paused"),
+        // heicconv: Cleanup "Save space: JPG to HEIC".
+        Stored(
+            StoreGroup.TEMPORARY, Folder.NO_BACKUP, "heic-convert",
+            "The last JPG to HEIC run (which photos, and how far each got) so Undo all and a restart after a crash work, " +
+                "and whether this phone can make HEIC",
+        ),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "heic-convert", "A photo while its HEIC is made and checked, deleted once it is in your library"),
     )
 
     /**
