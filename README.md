@@ -105,6 +105,15 @@ Type "bike", "juice" or "christmas tree" in Search and find photos that look lik
 - **The first scan takes a while.** It looks at every photo once. For a very large library (60,000 photos) the app estimates about 25 minutes to 2 hours. By default it waits until the phone is charging. After that it keeps up with new photos on its own.
 - **English only.** It finds objects, scenes and colours. It is weak at counting and small details, and it does not read text in photos or know people, places or artworks by name.
 
+### Live Text
+
+Open a photo with writing in it and a small Text button appears. Tap it, pick the lines you want, then copy or share them. Search finds photos by the words in them.
+
+- **On by default.** Settings > Live Text turns it off, and turns off the search side separately.
+- **Nothing is downloaded and nothing leaves the phone.** The two text models (PP-OCRv4 from PaddleOCR, in the ONNX files by RapidOCR) are inside the app, about 15 MB.
+- **Searching text needs an index.** Photos reads each photo once, while the phone is charging by default, and keeps the text it finds in its own storage as plain text (not encrypted). Settings > Live Text shows the progress and deletes the index.
+- **Printed Chinese and English only.** No handwriting, no upside-down text, and no Hindi or other scripts yet. It is new and is being tuned on real photos.
+
 ### People
 
 - **Off until you turn it on.** When you do, Photos finds faces in your photos on the phone and groups them. Name a group to find that person in Search.
@@ -190,8 +199,8 @@ Not in the app yet:
 
 - **Save space:** turn JPEG photos into smaller HEIC files. In progress.
 - **Place names for Trips.** This needs an offline file of place names, which is not included yet. Until then a trip is named after its folder, or called something like "Weekend away".
-- **Better People and Smart search results.** Both are new and are being tuned on real photos.
-- **Checks on real phones:** fingerprint unlock, People on real faces, Smart search speed, TalkBack, and camera formats.
+- **Better People, Smart search and Live Text results.** All three are new and are being tuned on real photos.
+- **Checks on real phones:** fingerprint unlock, People on real faces, Smart search speed, Live Text on real photos, TalkBack, and camera formats.
 - **A final name** and a store listing.
 
 ## Requirements
@@ -223,6 +232,7 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 - A copy of Android's photo list (names, folders, sizes, dates), for a quick start.
 - Photo fingerprints (hashes) for Cleanup, and photo locations for Trips.
 - Your settings, albums you made, hidden albums, dates you set in Photos only, and recent searches.
+- Live Text's index of the text in your photos (plain text, on by default; you can turn it off or delete it).
 - If you turn them on: People's face data (encrypted), the Vault (encrypted), and Smart search's model files and index.
 - Short-lived working copies while something is saved or shared. Backups of originals you replaced are deleted after an hour.
 
@@ -297,7 +307,7 @@ Only the copyright holder, Priyanshu Garg, can do those things or give permissio
 
 ### Third-party credits
 
-Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
+Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, Live Text uses PaddleOCR's PP-OCRv4 text models (as ONNX files by RapidOCR), and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
 
 ### Contributing
 

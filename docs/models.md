@@ -9,6 +9,10 @@ Smart search (find photos by what is in them, CLIP ViT-B/32) has its own model f
 see [SMART-SEARCH.md](SMART-SEARCH.md). It shares ONNX Runtime and the "Scan now" notice builder with People,
 nothing else.
 
+Live Text (copy text from a photo, search the text in photos; two PP-OCRv4 files, bundled) is in
+[LIVE-TEXT.md](LIVE-TEXT.md). Its two pins are kept out of `ModelFiles.pins()` on purpose: People's status check
+hashes every pinned file, and these are not People's. They are in `ModelFiles.ocrPins()`.
+
 **Status (25 Dec 2026): the two files are approved, pinned and bundled in `assets/models/` (YuNet `2023mar` 232,589 B, SFace `2021dec_int8` 9,896,933 B; sha256 pins in `ModelFiles`). Face detection and recognition have never run on a real photo until the owner turns People on, on the phone.** Older text below: The model files are not in the
 repository, the pre- and post-processing is tested only against fake tensors, and the screens were checked
 on the emulator with the debug-only fake models of section 8, which invent faces.
