@@ -14,8 +14,25 @@ class AppSettingsTest {
             density = UiDensity.COMPACT, navBarStyle = NavBarStyle.DOCKED, navLabels = NavLabels.NEVER, motion = MotionPref.REDUCED,
             tileShape = TileShape.TALL, lookBase = Look.MINIMAL, vaultLockAfterSec = 60, onboardingDone = true, peopleEnabled = true,
             gridDirection = GridDirection.BOTTOM_UP, uiStyle = UiStyle.DOT, saveEditMode = SaveEditMode.REPLACE,
+            smartSearchEnabled = true, smartSearchCharging = false, smartSearchAuto = false,
         )
         assertEquals(s, AppSettings.fromJson(s.toJson()))
+    }
+
+    @Test
+    fun smartSearchKeysAreAdditiveWithoutASchemaBump() {
+        // Owner request 12-25: off by default, waits for the charger, keeps up once on. A file from before reads those.
+        assertEquals(4, AppSettings.SCHEMA_VERSION)
+        val d = AppSettings()
+        assertEquals(false, d.smartSearchEnabled)
+        assertEquals(true, d.smartSearchCharging)
+        assertEquals(true, d.smartSearchAuto)
+        val before = JSONObject(AppSettings(themeMode = ThemeMode.DARK).toJson()).apply {
+            remove("smartSearchEnabled"); remove("smartSearchCharging"); remove("smartSearchAuto")
+        }.toString()
+        assertEquals(AppSettings(themeMode = ThemeMode.DARK), AppSettings.fromJson(before))
+        assertEquals(true, AppSettings.fromJson("""{"schemaVersion":3,"smartSearchEnabled":true}""").smartSearchEnabled)
+        assertEquals(true, AppSettings.fromJson("""{"smartSearchCharging":"yes"}""").smartSearchCharging)
     }
 
     @Test
