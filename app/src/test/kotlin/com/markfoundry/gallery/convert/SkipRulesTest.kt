@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.convert
 
 import com.markfoundry.gallery.actions.ArraySource
+import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.edit.MediaFeatures
 import com.markfoundry.gallery.testItem
 import org.junit.Assert.assertEquals
@@ -37,6 +38,18 @@ class SkipRulesTest {
         assertNull(SkipRules.quick(jpg(name = "IMG_1_editorial.jpg"), ctx))
         assertEquals(SkipReason.HEIC_EXISTS, SkipRules.quick(jpg(name = "IMG_9.jpg"), ctx.copy(heicNames = setOf(SkipRules.heicKey("DCIM/Camera/", "IMG_9.HEIC")))))
         assertNull(SkipRules.quick(jpg(name = "IMG_9.jpg"), ctx.copy(heicNames = setOf(SkipRules.heicKey("Pictures/", "IMG_9.heic")))))
+    }
+
+    @Test
+    fun aPhotoDatedOnlyByItsFileTimesStays() {
+        // The HEIC is a new file: a date from the JPG's file times would become today's.
+        for (source in listOf(DateSource.MODIFIED, DateSource.ADDED, DateSource.UNKNOWN)) {
+            assertEquals(source.name, SkipReason.NO_OWN_DATE, SkipRules.quick(jpg().copy(dateSource = source), ctx))
+        }
+        // A camera date is in the EXIF the HEIC gets, a name date in the name it keeps, a date set in Photos moves to it.
+        for (source in listOf(DateSource.TAKEN, DateSource.FILENAME, DateSource.SET, DateSource.SET_ESTIMATE)) {
+            assertNull(source.name, SkipRules.quick(jpg().copy(dateSource = source), ctx))
+        }
     }
 
     @Test

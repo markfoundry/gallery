@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.convert
 
+import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.edit.MediaFeatures
 
@@ -13,6 +14,7 @@ enum class SkipReason(val one: String, val many: String, val why: String) {
     TOO_LARGE("photo too large", "photos too large", "Too many pixels to convert in this phone's memory."),
     ALREADY_SMALL("already small", "already small", "Already small files would barely shrink and lose detail twice."),
     TOO_RECENT("from the last 7 days", "from the last 7 days", "You chose only photos older than 7 days."),
+    NO_OWN_DATE("photo dated by its file", "photos dated by their file", "They have no date of their own (from the camera or the file name), so a new file would show today's date."),
     UNDO_PENDING("just edited", "just edited", "You replaced these in the editor within the hour; Undo still needs the JPG."),
     MADE_BY_EDITOR("saved by the editor", "saved by the editor", "Copies and originals the editor saved stay exactly as they are."),
     HEIC_EXISTS("already has a HEIC", "already have a HEIC", "A HEIC with the same name is already in the folder."),
@@ -30,7 +32,8 @@ enum class SkipReason(val one: String, val many: String, val why: String) {
     UNREADABLE("photo that can't be read", "photos that can't be read", "The file is damaged or incomplete."),
     FAILED_CHECK("photo that didn't pass the check", "photos that didn't pass the check", "The HEIC wasn't close enough to the JPG, so the JPG stayed."),
     TOO_LITTLE_GAIN("would barely shrink", "would barely shrink", "The HEIC would be less than 10 % smaller, so the JPG stayed."),
-    NOT_SAVED("photo that couldn't be saved", "photos that couldn't be saved", "Android didn't take the HEIC (storage or folder), so the JPG stayed.");
+    NOT_SAVED("photo that couldn't be saved", "photos that couldn't be saved", "Android didn't take the HEIC (storage or folder), so the JPG stayed."),
+    GONE("photo no longer there", "photos no longer there", "They were moved or deleted before their turn.");
 
     /** The heading in the reasons list: "Motion Photos", "Already small". */
     val title: String get() = many.replaceFirstChar { it.uppercase() }
@@ -63,6 +66,9 @@ object SkipRules {
 
     private val editorNames = Regex("""_(edit\d*|original|rotated)$""", RegexOption.IGNORE_CASE)
 
+    /** Dates read from the file's own times, which a new file cannot keep (the HEIC's would be today). */
+    private val fileTimeDates = setOf(DateSource.MODIFIED, DateSource.ADDED, DateSource.UNKNOWN)
+
     /** Everything the head-and-tail read found. [hasExifBlock]: an APP1 Exif segment was there (read or not). */
     data class FileFacts(
         val info: JpegStructure.Info?,
@@ -90,6 +96,7 @@ object SkipRules {
         if (pixels > c.pixelBudget || item.width > MAX_SIDE || item.height > MAX_SIDE) return SkipReason.TOO_LARGE
         if (item.sizeBytes < SMALL_BYTES || (pixels > 0 && item.sizeBytes < SMALL_BYTES_PER_PIXEL * pixels)) return SkipReason.ALREADY_SMALL
         if (c.onlyOlderThanWeek && item.takenMs > c.nowMs - WEEK_MS) return SkipReason.TOO_RECENT
+        if (item.dateSource in fileTimeDates) return SkipReason.NO_OWN_DATE
         if (item.id in c.keptBackups) return SkipReason.UNDO_PENDING
         if (editorNames.containsMatchIn(item.name.substringBeforeLast('.'))) return SkipReason.MADE_BY_EDITOR
         if (heicKey(item.relativePath, item.name) in c.heicNames) return SkipReason.HEIC_EXISTS
