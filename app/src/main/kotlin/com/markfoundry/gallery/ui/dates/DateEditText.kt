@@ -8,7 +8,8 @@ import java.util.Locale
 /** The copy of "Change date and time" (design 5.10 and 5.6), kept free of Android so it can be tested. */
 internal object DateEditText {
     const val TITLE = "Change date and time"
-    const val FILE_UNCHANGED = "Saved in Photos only. The file is not changed."
+    /** A set date stays out of the file; a copy made in Photos later (folder copy, edit, rotate, Vault) carries it. */
+    const val FILE_UNCHANGED = "Saved in Photos only. The file is not changed, but copies you make in Photos take this date."
     const val RESET = "Reset to original"
     const val EDIT = "Edit"
     const val EDIT_LABEL = "Edit date and time"
