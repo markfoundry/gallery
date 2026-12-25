@@ -78,4 +78,16 @@ class BackupConfigTest {
         assertEquals("content://a/tree/b", c.treeUri)
         assertTrue(c.autoOnOpen)
     }
+
+    @Test
+    fun forgettingTheDestinationKeepsTheOtherChoices() {
+        val c = BackupConfig(treeUri = "content://x/tree/1", destName = "Card", albums = setOf("Pictures/"), arrangement = BackupArrangement.MIRROR, autoOnOpen = true)
+        val gone = c.withoutDestination()
+        assertEquals(null, gone.treeUri)
+        assertEquals("", gone.destName)
+        assertEquals(false, gone.hasDestination)
+        assertEquals(setOf("Pictures/"), gone.albums)
+        assertEquals(BackupArrangement.MIRROR, gone.arrangement)
+        assertEquals(true, gone.autoOnOpen)
+    }
 }

@@ -22,6 +22,9 @@ data class BackupConfig(
     /** A new destination; the other choices stay. */
     fun withDestination(uri: String, name: String): BackupConfig = copy(treeUri = uri, destName = name)
 
+    /** No destination any more; which folders, the arrangement and the open-the-app choice stay for the next one. */
+    fun withoutDestination(): BackupConfig = copy(treeUri = null, destName = "")
+
     /** [album] ticked or unticked (compared without case or the last slash). */
     fun toggled(album: String): BackupConfig {
         val key = BackupSelection.normal(album)

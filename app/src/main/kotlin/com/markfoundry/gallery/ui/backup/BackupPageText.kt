@@ -1,0 +1,52 @@
+package com.markfoundry.gallery.ui.backup
+
+import com.markfoundry.gallery.backup.BackupWorkState
+import com.markfoundry.gallery.domain.BackupArrangement
+import com.markfoundry.gallery.domain.BackupText
+import com.markfoundry.gallery.domain.SizeFormat
+import java.util.Locale
+
+/** Whether the chosen destination can be written to right now. */
+enum class DestState { NONE, CHECKING, CONNECTED, NOT_CONNECTED, NO_ACCESS }
+
+/** The words of the Back up photos page. Pure, so the wording is tested. */
+object BackupPageText {
+    /** "Camera", "Camera and Screenshots", "Camera and 2 more": the Camera folder first, the rest A to Z. */
+    fun folders(names: List<String>): String {
+        val ordered = names.distinct().sortedWith(compareBy({ it != CAMERA }, { it.lowercase(Locale.ROOT) }))
+        return when (ordered.size) {
+            0 -> "No folders chosen"
+            1 -> ordered[0]
+            2 -> "${ordered[0]} and ${ordered[1]}"
+            else -> "${ordered[0]} and ${ordered.size - 1} more"
+        }
+    }
+
+    fun destination(state: DestState, freeBytes: Long?, locale: Locale = Locale.getDefault()): String = when (state) {
+        DestState.NONE -> ""
+        DestState.CHECKING -> "Checking"
+        DestState.CONNECTED -> if (freeBytes != null) "Connected, ${SizeFormat.bytes(freeBytes, locale)} free" else "Connected"
+        DestState.NOT_CONNECTED -> "Not connected. Plug it in to back up."
+        DestState.NO_ACCESS -> "Photos can no longer write here. Choose it again."
+    }
+
+    /** "12 of 214 files, 40.0 MB of 1.2 GB". */
+    fun progress(w: BackupWorkState, locale: Locale = Locale.getDefault()): String {
+        if (w.total <= 0) return "Getting ready"
+        val bytes = if (w.bytesTotal > 0) ", ${SizeFormat.bytes(w.bytesDone.coerceIn(0, w.bytesTotal), locale)} of ${SizeFormat.bytes(w.bytesTotal, locale)}" else ""
+        return "${SizeFormat.count(w.done.coerceIn(0, w.total), locale)} of ${SizeFormat.count(w.total, locale)} files$bytes"
+    }
+
+    /** How far the bar goes: by bytes when they are known (one big video should not read as one file of many), else by files. */
+    fun fraction(w: BackupWorkState): Float = when {
+        w.bytesTotal > 0 -> (w.bytesDone.toFloat() / w.bytesTotal).coerceIn(0f, 1f)
+        w.total > 0 -> (w.done.toFloat() / w.total).coerceIn(0f, 1f)
+        else -> 0f
+    }
+
+    fun pending(n: Int, locale: Locale = Locale.getDefault()): String = BackupText.notBackedUp(n, locale)
+
+    fun layout(a: BackupArrangement): String = "Files go in folders like ${a.example}"
+
+    private const val CAMERA = "Camera"
+}

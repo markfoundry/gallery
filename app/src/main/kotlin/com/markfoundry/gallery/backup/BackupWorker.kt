@@ -216,11 +216,12 @@ object BackupAuto {
 
     fun onAppOpened(context: Context, nowMs: Long = System.currentTimeMillis()) {
         val app = context.applicationContext
-        val config = BackupStores.config(app).flow.value
-        if (!BackupAutoRule.shouldLook(config.autoOnOpen, config.hasDestination, lastLookMs, nowMs)) return
-        lastLookMs = nowMs
-        val tree = config.treeUri ?: return
+        // Everything, even reading the choices, off the main thread: this runs each time the app comes to the front.
         scope.launch {
+            val config = BackupStores.config(app).flow.value
+            if (!BackupAutoRule.shouldLook(config.autoOnOpen, config.hasDestination, lastLookMs, nowMs)) return@launch
+            lastLookMs = nowMs
+            val tree = config.treeUri ?: return@launch
             val reachable = DriveSource.isReachable(app, tree)
             val canWrite = SafGrants.canWrite(app, tree)
             if (!reachable || !canWrite) return@launch
