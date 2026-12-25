@@ -130,6 +130,7 @@ import com.markfoundry.gallery.ui.theme.WidthClass
 import com.markfoundry.gallery.ui.viewer.ViewerScreen
 import kotlinx.coroutines.launch
 import com.markfoundry.gallery.ui.audio.AudioEntry // formats
+import com.markfoundry.gallery.ui.map.MapEntry // worldmap
 import com.markfoundry.gallery.ui.open.LibraryOpenRequests // formats
 
 /** Every route of design 4.3. Names that existed before stay; `albums` is the Library tab. */
@@ -157,6 +158,7 @@ object Route {
     const val CLEANUP_KIND = "cleanup/{kind}"
     const val HIDDEN_ALBUMS = "albums/hidden"
     const val AUDIO = "audio" // formats: Library > Audio
+    const val MAP = "map" // worldmap: Library > Map
 
     /** The three tab roots, in bar order. */
     val tabs = listOf(PHOTOS, ALBUMS, SEARCH)
@@ -169,6 +171,7 @@ object Route {
         PEOPLE, PEOPLE_CONSENT, PERSON, PERSON_REVIEW, VAULT, VAULT_SETUP,
         CLEANUP, CLEANUP_KIND, HIDDEN_ALBUMS, // polish4: stub routes removed
         AUDIO, // formats
+        MAP, // worldmap
     )
 
     fun startOf(tab: StartTab): String = when (tab) {
@@ -196,7 +199,7 @@ private val navItems = listOf(
  * floating bar. Every other non-full-screen route is padded by the shell. A builder adds its route here when its
  * screen applies the clearance.
  */
-private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY)
+private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY, Route.MAP)
 
 /**
  * The shell (design 4): three tabs in the floating bar (or a rail on wide windows), Settings behind the gear, the
@@ -429,6 +432,7 @@ private fun Routes(
                     CollectionScreen(vm, settings, actions, kind, open, onBack = { nav.popBackStack() }, onSettings = onSettings, onOpenRoute = { nav.navigate(it) })
                 }
                 screen(Route.AUDIO) { AudioEntry(onBack = { nav.popBackStack() }) } // formats
+                screen(Route.MAP) { MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // worldmap
                 screen(Route.HIDDEN_ALBUMS) {
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
                 }
