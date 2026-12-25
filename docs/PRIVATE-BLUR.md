@@ -95,7 +95,9 @@ Viewer: the preview strip and the scrub preview follow the folder rule (blurred 
 follows the page-cover rule above (`ViewerVeil`): the photo opened by tap is shown (`MediaThumb.revealed`) unless
 "Blur also in the viewer until tapped" is on; pages reached by swiping are covered.
 
-Faces: People face crops (`FaceCrop`) of photos in blurred folders are drawn blurred too. A crop is blurred by where its
+Faces: People face crops (`FaceCrop`) of photos in blurred folders are drawn blurred too, never for one frame sharp after a
+folder is marked (a value made for other keys does not draw), and a photo whose folder cannot be read is blurred while
+any folder is marked (failing open would show it). A crop is blurred by where its
 photo is now, not where it was when the crop was made: People hands the crops the library's current folder for each
 photo (`LocalFacePhotos`), so a photo moved into a blurred folder is re-blurred at once and one moved out gets its
 sharp crop back. Where the library is not known the folder is read from MediaStore for each crop that is made.
@@ -115,6 +117,18 @@ Not covered, by design or by limit:
 - Anything outside the app: the share sheet, other apps, the system photo picker's own grid, Android's recents card
   (use the FLAG_SECURE setting for that).
 - Names and counts: Stats and the Library still list a blurred folder's name and size.
+- The Map leaves out the dots, places and dates of blurred folders while they are blurred (they are treated like hidden
+  albums, `MapHub.hiddenFor`); "Show blurred folders" brings them back, so the "N photos on the map" count drops too.
+- Open with and share-in (the standalone viewer, `OpenWithScreen`): a handed-over photo whose Uri says its folder (a
+  MediaStore Uri, or the system files provider's document id) follows the viewer's rule above: the first file is the
+  one opened, every other page is covered and asks the Vault's lock (a PIN-only Vault cannot be opened from there, so
+  those pages stay covered), and the secure window is held while one is sharp. A Uri that does not say where the file
+  is (a chat app, a browser) is not in a blurred folder as far as the app can tell, and is shown.
+- A covered page shows no name, folder, place, people or tags (the Details sheet is closed and cannot be opened), and
+  offers no Edit, Cut out, Print, Set as, Share, Open with or Motion Photo copies (`CoveredPage`, one table); Cut out
+  closes when its page is covered again. Favourite, Move to Vault, Trash, Add to album, Copy/Move to folder and Rotate
+  stay: none of them draws the photo. The date in the top bar stays.
+- The preview strip and the scrub preview are blurred by the folder rule, as before.
 - A blurred tile is decoded at no more than 96 px (`ThumbBlur.DECODE_PX`): it ends as 24 px, so a full-size thumbnail
   would be wasted work.
 
