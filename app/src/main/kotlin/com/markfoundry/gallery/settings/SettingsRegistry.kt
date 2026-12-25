@@ -648,9 +648,11 @@ object SettingsRegistry {
         viewerBackground, tapToHideUi, swipeDownToClose, viewerInfoOnSwipeUp, previewStrip, doubleTapZoom, keepScreenOn,
         videoAutoplayMode, videoAutoplay, videoMute, videoLoop, motionPhotoAutoplay, saveEditMode,
         trashRetention, confirmPermanentDelete, stripLocation,
-        saveRecentSearches, hideRecentsPreview, blurInViewer,
+        saveRecentSearches,
         peopleEnabled, vaultLockAfter, vaultBiometric,
         smartSearchEnabled, smartSearchCharging, smartSearchAuto,
+        // Private blur (statsblur): additive, at the end.
+        hideRecentsPreview, blurInViewer,
     )
 
     object Cards {

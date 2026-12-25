@@ -54,12 +54,13 @@ object SettingsIndex {
         Page.PRIVACY to listOf(
             g(null, c.noInternet),
             g("Permissions Photos asks for", c.permissions),
-            g("Blurred folders", c.privateFolders),
-            g(null, r.blurInViewer),
-            g("App switcher", r.hideRecentsPreview),
             g("On this phone only", c.onDevice),
             g("Search", r.saveRecentSearches, c.clearRecentSearches),
             g("Library index", c.rebuildIndex),
+            // Private blur (statsblur): additive, at the end.
+            g("Blurred folders", c.privateFolders),
+            g(null, r.blurInViewer),
+            g("App switcher", r.hideRecentsPreview),
         ),
         Page.SMART_SEARCH to listOf(
             g(null, c.smartAbout),
