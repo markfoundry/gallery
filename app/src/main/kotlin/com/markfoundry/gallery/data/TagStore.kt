@@ -196,8 +196,24 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
 
         override fun onCreate(db: SQLiteDatabase) = TagsSql.statementsFor(0, TagsSql.VERSION).forEach(db::execSQL)
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) =
+        // The steps run in the helper's transaction with foreign keys on (TagsSql.STEPS). Then, for a file older than
+        // TagsSql.NAMES_COLLAPSE_VERSION, tags whose names are the same by the app's rule are merged: one that cannot be
+        // merged is logged and left as it is, never a reason to fail the whole upgrade (a failed upgrade is a store that is
+        // unreadable for good).
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
             TagsSql.statementsFor(oldVersion, newVersion).forEach(db::execSQL)
+            if (oldVersion >= TagsSql.NAMES_COLLAPSE_VERSION || newVersion < TagsSql.NAMES_COLLAPSE_VERSION) return
+            val names = db.rawQuery(TagsSql.LOAD[0], null).use { c ->
+                buildList { while (c.moveToNext()) add(TagsSql.TagNameRow(c.getLong(0), c.getString(1), c.getInt(2))) }
+            }
+            for (s in TagsSql.collapseNames(names)) {
+                try {
+                    db.execSQL(s.sql, s.args.toTypedArray())
+                } catch (e: SQLiteException) {
+                    Log.w(TAG, "onUpgrade: a tag name could not be merged; it is left as it is", e)
+                }
+            }
+        }
 
         // A file from a newer app is not opened: letting the helper lower its version would make a later upgrade run steps
         // that already ran (and fail), and this app does not know what the newer one stored. The open fails, load() says
