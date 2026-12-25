@@ -61,26 +61,26 @@ class HeicCodec : Closeable {
 
 /** Decodes for the converter: software pixels in sRGB (a Display P3 JPG is converted, its out-of-gamut colours clipped). */
 internal object HeicDecode {
-    fun srgb(source: ImageDecoder.Source, sample: Int = 1): Bitmap = ImageDecoder.decodeBitmap(source) { d, _, _ ->
-        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
-        if (sample > 1) d.setTargetSampleSize(sample)
+    private const val TAG = "HeicConvert"
+
+    fun srgb(source: ImageDecoder.Source, sample: Int = 1): Bitmap {
+        val bitmap = ImageDecoder.decodeBitmap(source) { d, _, _ ->
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+            if (sample > 1) d.setTargetSampleSize(sample)
+        }
+        // An Ultra HDR photo decodes as its base (SDR) picture with the gain map attached for drawing on HDR screens.
+        // The HEIC takes the base pixels only (HeifWriter cannot keep the gain map), so say so and let go of it.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && bitmap.hasGainmap()) {
+            Log.i(TAG, "srgb: gain map not carried, base picture only")
+            bitmap.gainmap = null
+        }
+        return bitmap
     }
 
-    /** The I420 frame of [bitmap] (sRGB, even size), two rows at a time. */
-    fun i420(bitmap: Bitmap): ByteArray {
-        val w = bitmap.width
-        val h = bitmap.height
-        val out = I420.allocate(w, h)
-        val r0 = IntArray(w)
-        val r1 = IntArray(w)
-        for (y in 0 until h step 2) {
-            bitmap.getPixels(r0, 0, w, 0, y, w, 1)
-            bitmap.getPixels(r1, 0, w, 0, y + 1, w, 1)
-            I420.putRows(out, w, h, y, r0, r1)
-        }
-        return out
-    }
+    /** The I420 frame of the top-left [w] x [h] region of [bitmap] (sRGB; both even, at most its size; all of it by default). */
+    fun i420(bitmap: Bitmap, w: Int = bitmap.width, h: Int = bitmap.height): ByteArray =
+        I420.frame(w, h) { y, into -> bitmap.getPixels(into, 0, w, 0, y, w, 1) }
 
     /**
      * Share of pixels outside sRGB by more than 3/255, from a 1/8 decode in extended sRGB. Zero for sRGB files (the

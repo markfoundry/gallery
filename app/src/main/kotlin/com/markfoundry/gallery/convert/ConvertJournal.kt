@@ -11,7 +11,35 @@ data class FileId(val name: String, val path: String, val size: Long)
 /** A JPG a run will convert, with what a restart needs to find and judge it again. */
 data class Planned(val sourceId: Long, val file: FileId, val width: Int, val height: Int, val takenMs: Long, val favorite: Boolean)
 
-data class RunOptions(val preset: QualityPreset, val includePortraits: Boolean, val onlyOlderThanWeek: Boolean, val onlyWhileCharging: Boolean)
+/**
+ * What the converter may take besides plain photos (HEIC-CONVERT.md, "Choices"). Portraits lose Samsung's blur data;
+ * Ultra HDR photos lose their extra highlight brightness (only the base picture is converted); photos with extra
+ * images inside lose those pictures; an odd-size photo loses its last pixel row or column. The defaults are what a new
+ * run starts with: only the first and last are on.
+ */
+data class Allow(
+    val portraits: Boolean = true,
+    val ultraHdr: Boolean = false,
+    val extraImages: Boolean = false,
+    val trimOdd: Boolean = true,
+) {
+    companion object {
+        /** Everything allowed: what the file check asks, to learn each photo's flags before the options filter them. */
+        val ALL = Allow(portraits = true, ultraHdr = true, extraImages = true, trimOdd = true)
+    }
+}
+
+data class RunOptions(
+    val preset: QualityPreset,
+    val includePortraits: Boolean,
+    val onlyOlderThanWeek: Boolean,
+    val onlyWhileCharging: Boolean,
+    val includeUltraHdr: Boolean = false,
+    val includeExtraImages: Boolean = false,
+    val trimOddSizes: Boolean = true,
+) {
+    val allow: Allow get() = Allow(includePortraits, includeUltraHdr, includeExtraImages, trimOddSizes)
+}
 
 /**
  * Where one photo is (plan g). [TODO]: not started, or rolled back. [INSERTED]: our pending row exists ([Entry.newId]).
@@ -127,8 +155,12 @@ class ConvertJournal(val file: File) {
                 "run" -> {
                     id = o.optString("run").ifEmpty { null }
                     started = o.optLong("at")
+                    // A run started before the choices existed has none of their keys: it ran with the old behaviour (nothing trimmed).
                     options = runCatching {
-                        RunOptions(QualityPreset.valueOf(o.getString("preset")), o.getBoolean("portraits"), o.getBoolean("older"), o.getBoolean("charging"))
+                        RunOptions(
+                            QualityPreset.valueOf(o.getString("preset")), o.getBoolean("portraits"), o.getBoolean("older"), o.getBoolean("charging"),
+                            includeUltraHdr = o.optBoolean("uhdr", false), includeExtraImages = o.optBoolean("extra", false), trimOddSizes = o.optBoolean("trim", false),
+                        )
                     }.getOrNull()
                     entries.clear()
                 }
@@ -201,7 +233,8 @@ class ConvertJournal(val file: File) {
 
     private fun runLine(id: String, at: Long, options: RunOptions) = JSONObject().put("e", "run").put("run", id).put("at", at)
         .put("preset", options.preset.name).put("portraits", options.includePortraits).put("older", options.onlyOlderThanWeek)
-        .put("charging", options.onlyWhileCharging)
+        .put("charging", options.onlyWhileCharging).put("uhdr", options.includeUltraHdr).put("extra", options.includeExtraImages)
+        .put("trim", options.trimOddSizes)
 
     private fun plan(o: JSONObject, p: Planned) = o.put("id", p.sourceId).put("name", p.file.name).put("path", p.file.path).put("size", p.file.size)
         .put("w", p.width).put("h", p.height).put("taken", p.takenMs).put("fav", p.favorite)

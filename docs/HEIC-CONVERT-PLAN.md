@@ -72,6 +72,9 @@ sensor noise sigma 1 to 3; 12 MP at JPEG q95 = 2.2 to 4.2 MB, so close to the ow
 
 ## (d) Skip rules (each is a counted reason on the screen)
 
+> Changed 12-25 (owner report on the S24): an odd width or height is trimmed by one pixel instead of skipped, and Ultra HDR
+> and extra images are opt-in choices. See HEIC-CONVERT.md, "Skip rules" and "Choices".
+
 Cheap (library row only): not `image/jpeg`; odd width or height; above the pixel budget or 16,384 px a side;
 already small (under 100 KB or under 0.1 bytes a pixel: messaging-app copies gain little and lose twice); newer than
 7 days (only with that option); a replaced original still kept for Undo (`OriginalBackups`); our own editor outputs
@@ -90,6 +93,8 @@ At run time (full read): anything after the image's end that the head/tail check
 inside"); wide gamut as in (c); location as in (b); a file that does not decode ("Can't read this photo").
 
 ## (e) Quality
+
+> Changed 12-25: the quality is the lowest at which 4 of 6 samples look the same, not all six. See HEIC-CONVERT.md, "Why Convert can be off".
 
 Emulator, software HEVC, 6 photo-like 12 MP JPEGs (q95), HEIC compared with the decoded JPEG (PSNR over RGB, SSIM
 on luma in 8 x 8 windows):
@@ -114,6 +119,9 @@ every sample meets the floor and is smaller than its JPG; the run uses that. Eac
 once 10 higher when it misses the floor, and kept as JPG when it still misses or is not at least 10 % smaller.
 
 ## (f) Space estimate
+
+> Changed 12-25: samples come from the middle of the sizes, a run is offered when 2 samples pass, and the saving follows the share
+> that passed. See HEIC-CONVERT.md, "Why Convert can be off".
 
 Six eligible photos spread over the size range (sorted by size, evenly spaced picks) are really converted into
 the cache folder (deleted at once). ratio = sum(HEIC) / sum(JPG) of those that passed; estimate =

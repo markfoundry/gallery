@@ -2,6 +2,7 @@ package com.markfoundry.gallery.convert
 
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.edit.MediaFeatures
 
 /**
@@ -10,17 +11,17 @@ import com.markfoundry.gallery.edit.MediaFeatures
  */
 enum class SkipReason(val one: String, val many: String, val why: String) {
     NOT_JPEG("photo that isn't a JPG", "photos that aren't JPGs", "Only JPGs are converted."),
-    ODD_SIZE("photo with an odd size", "photos with an odd size", "Their width or height is an odd number of pixels, which the HEIC encoder can't take."),
+    ODD_SIZE("photo with an odd size", "photos with an odd size", "Their width or height is an odd number of pixels, and you chose not to trim the last pixel row or column."),
     TOO_LARGE("photo too large", "photos too large", "Too many pixels to convert in this phone's memory."),
-    ALREADY_SMALL("already small", "already small", "Already small files would barely shrink and lose detail twice."),
+    ALREADY_SMALL("already small", "already small", "They would save little: small files barely shrink and lose detail twice."),
     TOO_RECENT("from the last 7 days", "from the last 7 days", "You chose only photos older than 7 days."),
     NO_OWN_DATE("photo dated by its file", "photos dated by their file", "They have no date of their own (from the camera or the file name), so a new file would show today's date."),
     UNDO_PENDING("just edited", "just edited", "You replaced these in the editor within the hour; Undo still needs the JPG."),
     MADE_BY_EDITOR("saved by the editor", "saved by the editor", "Copies and originals the editor saved stay exactly as they are."),
     HEIC_EXISTS("already has a HEIC", "already have a HEIC", "A HEIC with the same name is already in the folder."),
     MOTION_PHOTO("Motion Photo", "Motion Photos", "The moving part would be lost."),
-    ULTRA_HDR("Ultra HDR photo", "Ultra HDR photos", "The extra brightness (HDR) would be lost."),
-    EXTRA_IMAGES("photo with extra images inside", "photos with extra images inside", "They hold more than one picture (a depth map or a second shot)."),
+    ULTRA_HDR("Ultra HDR photo", "Ultra HDR photos", "The extra highlight brightness on HDR screens would be lost. You can include them above."),
+    EXTRA_IMAGES("photo with extra images inside", "photos with extra images inside", "They hold more than one picture (a depth map or a second shot) and only the main one would be kept. You can include them above."),
     UNUSUAL_JPEG("unusual JPG", "unusual JPGs", "CMYK, 12-bit or other rare JPG kinds stay as they are."),
     PORTRAIT("Portrait", "Portraits", "Include portraits is off."),
     SAMSUNG_EDITS("photo with Samsung edit history", "photos with Samsung edit history", "Samsung Gallery could no longer undo its edits."),
@@ -38,7 +39,7 @@ enum class SkipReason(val one: String, val many: String, val why: String) {
     /** The heading in the reasons list: "Motion Photos", "Already small". */
     val title: String get() = many.replaceFirstChar { it.uppercase() }
 
-    fun count(n: Int): String = "$n ${if (n == 1) one else many}"
+    fun count(n: Int): String = CleanupFormat.count(n, one, many)
 
     /** Failures at run time (the photo was tried) rather than rules checked before. */
     val failure: Boolean get() = this == FAILED_CHECK || this == NOT_SAVED || this == UNREADABLE
@@ -81,8 +82,11 @@ object SkipRules {
     sealed interface Verdict {
         data class Skip(val reason: SkipReason) : Verdict
 
-        /** [portrait]: a Samsung portrait whose depth data goes (allowed by "Include portraits"). */
-        data class Convert(val portrait: Boolean) : Verdict
+        /**
+         * What the photo needs the user's say on (each flag is a choice in [Allow]): [portrait] (a Samsung portrait whose
+         * depth data goes), [ultraHdr] (only the base picture is kept), [extraImages] (pictures beyond the gain map go).
+         */
+        data class Convert(val portrait: Boolean, val ultraHdr: Boolean = false, val extraImages: Boolean = false) : Verdict
     }
 
     /** "dcim/camera/|img_9": a folder and a base name, without case, so IMG_9.jpg finds IMG_9.HEIC. */
@@ -92,7 +96,6 @@ object SkipRules {
     fun quick(item: MediaItem, c: QuickContext): SkipReason? {
         if (item.isVideo || !item.mime.equals("image/jpeg", ignoreCase = true)) return SkipReason.NOT_JPEG
         val pixels = item.width.toLong() * item.height
-        if (item.width % 2 != 0 || item.height % 2 != 0) return SkipReason.ODD_SIZE
         if (pixels > c.pixelBudget || item.width > MAX_SIDE || item.height > MAX_SIDE) return SkipReason.TOO_LARGE
         if (item.sizeBytes < SMALL_BYTES || (pixels > 0 && item.sizeBytes < SMALL_BYTES_PER_PIXEL * pixels)) return SkipReason.ALREADY_SMALL
         if (c.onlyOlderThanWeek && item.takenMs > c.nowMs - WEEK_MS) return SkipReason.TOO_RECENT
@@ -103,33 +106,50 @@ object SkipRules {
         return null
     }
 
-    /** Rules on what the file holds (its first 256 KB and last 64 KB), in the order that explains it best. */
-    fun fromFile(f: FileFacts, includePortraits: Boolean, canReadLocation: Boolean): Verdict {
+    /**
+     * Rules on what the file holds (its first 256 KB and last 64 KB). What can never convert comes first (Motion
+     * Photo, unusual JPEG, Samsung data this app can't read, damaged EXIF, hidden location); then what [allow] opens:
+     * a photo that needs a choice the user did not make is skipped for it, otherwise it converts and the verdict says
+     * which choices it needs. The file check asks with [Allow.ALL] and filters by the options afterwards.
+     */
+    fun fromFile(f: FileFacts, allow: Allow, canReadLocation: Boolean): Verdict {
         val info = f.info ?: return Verdict.Skip(SkipReason.UNREADABLE)
         if (info.frame == null) return Verdict.Skip(SkipReason.UNREADABLE)
         val samsung = f.trailer?.let(SamsungTrailer::kindOf)
         if (f.features.motionPhoto || samsung == SamsungTrailer.Kind.MOTION) return Verdict.Skip(SkipReason.MOTION_PHOTO)
-        if (f.features.ultraHdr) return Verdict.Skip(SkipReason.ULTRA_HDR)
-        if (info.mpfSecondarySizes.any { it > MPF_EXTRA_LIMIT }) return Verdict.Skip(SkipReason.EXTRA_IMAGES)
         if (!info.trusted) return Verdict.Skip(SkipReason.UNUSUAL_JPEG)
         when (samsung) {
             SamsungTrailer.Kind.EDIT_HISTORY -> return Verdict.Skip(SkipReason.SAMSUNG_EDITS)
             SamsungTrailer.Kind.OTHER -> return Verdict.Skip(SkipReason.OTHER_SAMSUNG_DATA)
-            SamsungTrailer.Kind.PORTRAIT -> if (!includePortraits) return Verdict.Skip(SkipReason.PORTRAIT)
             else -> Unit
         }
         if (f.hasExifBlock && f.exif == null) return Verdict.Skip(SkipReason.DAMAGED_DETAILS)
         if (!canReadLocation && f.exif?.hasGps == true) return Verdict.Skip(SkipReason.LOCATION_HIDDEN)
-        return Verdict.Convert(portrait = samsung == SamsungTrailer.Kind.PORTRAIT)
+        val ultraHdr = f.features.ultraHdr
+        // The gain map is the one extra picture an Ultra HDR file has; more than that, or any big one in a plain file, is extra images.
+        val extraImages = info.mpfSecondarySizes.any { it > MPF_EXTRA_LIMIT } && (!ultraHdr || info.mpfSecondarySizes.size > 1)
+        val portrait = samsung == SamsungTrailer.Kind.PORTRAIT
+        if (ultraHdr && !allow.ultraHdr) return Verdict.Skip(SkipReason.ULTRA_HDR)
+        if (extraImages && !allow.extraImages) return Verdict.Skip(SkipReason.EXTRA_IMAGES)
+        if (portrait && !allow.portraits) return Verdict.Skip(SkipReason.PORTRAIT)
+        return Verdict.Convert(portrait, ultraHdr, extraImages)
     }
 
     /**
-     * At run time, with the whole file read: bytes after the picture's end must be the Samsung trailer the head-and-tail
-     * check already judged; anything else (an unflagged video, a second image) keeps the JPG.
+     * Bytes after the primary image that the multi-picture index accounts for: small pictures (a preview the HEIC
+     * simply drops) always, big ones ([includeExtra]) when the photo was let through as Ultra HDR or with extra images.
      */
-    fun trailing(fileSize: Long, imageEnd: Long?, trailer: SamsungTrailer.Trailer?): SkipReason? {
+    fun mpfBytes(info: JpegStructure.Info, includeExtra: Boolean): Long =
+        info.mpfSecondarySizes.filter { includeExtra || it <= MPF_EXTRA_LIMIT }.sum()
+
+    /**
+     * At run time, with the whole file read: bytes after the picture's end must be the Samsung trailer the head-and-tail
+     * check already judged, or the pictures of the multi-picture index ([explainedExtra], see [mpfBytes]); anything
+     * else (an unflagged video, a second image) keeps the JPG.
+     */
+    fun trailing(fileSize: Long, imageEnd: Long?, trailer: SamsungTrailer.Trailer?, explainedExtra: Long = 0L): SkipReason? {
         val end = imageEnd ?: return SkipReason.UNREADABLE
         val explainedFrom = trailer?.takeIf { it.readable }?.start ?: fileSize
-        return if ((explainedFrom - end).coerceAtLeast(0) > TRAILING_SLACK) SkipReason.EXTRA_DATA else null
+        return if ((explainedFrom - end).coerceAtLeast(0) > TRAILING_SLACK + explainedExtra) SkipReason.EXTRA_DATA else null
     }
 }
