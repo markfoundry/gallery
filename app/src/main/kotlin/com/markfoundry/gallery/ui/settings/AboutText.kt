@@ -8,6 +8,13 @@ object AboutText {
     const val ON_PHONE = "Everything ${AppName.NAME} keeps, its library index, tags, faces, places, settings and the Vault, is on this phone and listed under Privacy. " +
         "Android does not back it up, and uninstalling ${AppName.NAME} removes it."
 
+    const val LICENCE_TITLE = "Licence"
+    const val LICENCE = "The app is free to use. The source code is under the PolyForm Strict 1.0.0 licence (source available, not open source). " +
+        "Libraries and models keep their own licences."
+
+    /** The publisher, not a person. */
+    const val COPYRIGHT = "Copyright (c) 2026 markfoundry"
+
     const val NETWORK = "No update checks, no account. The only connection ${AppName.NAME} makes is a model download you allowed."
 
     const val POLICY_TITLE = "Privacy policy"

@@ -71,7 +71,7 @@ fun ModelsMissingScreen(onBack: () -> Unit, onSettings: () -> Unit, onTurnOff: (
             )
             SegmentedList(Modifier.padding(top = Spacing.l)) {
                 item("Face detector", supporting = "YuNet, about 230 KB", icon = Icons.Outlined.Extension, trailing = { NotInstalled() })
-                item("Face recognizer", supporting = "SFace, about 9.9 MB", icon = Icons.Outlined.Extension, trailing = { NotInstalled() })
+                item("Face grouping model", supporting = "SFace, about 9.9 MB", icon = Icons.Outlined.Extension, trailing = { NotInstalled() })
             }
             Text(
                 "${AppName.NAME} downloads model files only for Smart search, Live Text and Cutout. The face models are part of the app, so they can only arrive with an update of the app.",

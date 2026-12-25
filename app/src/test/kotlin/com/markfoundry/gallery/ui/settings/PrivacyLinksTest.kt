@@ -39,6 +39,17 @@ class PrivacyLinksTest {
     }
 
     @Test
+    fun theLicenceLinePromisesNothingThePlayAgreementOverrides() {
+        // Play's agreement gives its users the right to use the app and wins over a conflicting end-user licence (docs/play/LEGAL.md 5.3):
+        // the About text says the app is free to use and puts PolyForm Strict on the source code only.
+        assertTrue(AboutText.LICENCE.startsWith("The app is free to use."))
+        assertTrue(AboutText.LICENCE.contains("PolyForm Strict 1.0.0"))
+        assertTrue(AboutText.LICENCE.contains("source code"))
+        for (forbidden in listOf("noncommercial", "non-commercial", "personal", "not allowed", "Sharing copies")) assertFalse(forbidden, AboutText.LICENCE.contains(forbidden, ignoreCase = true))
+        assertEquals("Copyright (c) 2026 markfoundry", AboutText.COPYRIGHT)
+    }
+
+    @Test
     fun aboutNoLongerClaimsToHaveNoLinks() {
         assertFalse(AboutText.NETWORK, AboutText.NETWORK.contains("No links"))
         assertTrue(AboutText.POLICY.startsWith("Opens in your browser"))

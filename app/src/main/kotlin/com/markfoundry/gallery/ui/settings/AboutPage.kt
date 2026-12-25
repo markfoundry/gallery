@@ -71,11 +71,8 @@ fun AboutCard(facts: PackageFacts, shape: Shape, flash: Boolean) {
                     Text("Version ${facts.versionName} (${facts.versionCode})", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            AboutLine(
-                Icons.Outlined.Gavel, "Licence",
-                "PolyForm Strict 1.0.0. Free for personal and other noncommercial use. Sharing copies and making changed versions are not allowed.",
-            )
-            AboutLine(Icons.Outlined.Copyright, "Copyright", "Copyright (c) 2026 Priyanshu Garg")
+            AboutLine(Icons.Outlined.Gavel, AboutText.LICENCE_TITLE, AboutText.LICENCE)
+            AboutLine(Icons.Outlined.Copyright, "Copyright", AboutText.COPYRIGHT)
             AboutLine(Icons.Outlined.PhoneAndroid, AboutText.ON_PHONE_TITLE, AboutText.ON_PHONE)
             AboutLine(Icons.Outlined.CloudDownload, "Network", AboutText.NETWORK)
             if (PrivacyLinks.shown) {

@@ -90,6 +90,17 @@ What does NOT follow the name, and must be changed by hand when it changes:
 | The Play listing, the privacy policy page, the store icon and feature graphic | The Console. |
 | The package name `com.markfoundry.gallery` | Permanent once the app exists in the Console. Do not change it. |
 
+## Decisions taken in the build (25 Dec 2026)
+
+| Question | Decision and why |
+|---|---|
+| Does JPG to HEIC conversion need the `mediaProcessing` foreground service type? | **No, it stays `dataSync`.** (1) Play lists "Local processing: Import or export" and "Local processing: Other" as `dataSync` use cases for user-started work (https://support.google.com/googleplay/android-developer/answer/13392821, per `PERMISSIONS.md` section 5), and Android lists "Local file processing" under `dataSync`: conversion is declared under a type we already declare. (2) `mediaProcessing` needs Android 15 (API 35) at runtime and a new permission, but the app runs on Android 11 and up: two code paths, one of them untestable on most phones, and a second declaration with a second demo video on the part of the review the pack calls the likeliest stumbling block. (3) A conversion run is minutes to an hour; the separate six-hour budget buys nothing. If a reviewer asks for the other type, the change is the manifest `foregroundServiceType`, one permission and `ConvertWorker.foregroundInfo`. |
+| What does WorkManager do when `dataSync` times out (Android 15)? | `SystemForegroundService.onTimeout` is present in work-runtime 2.11.2 (found in the class file), so WorkManager handles the system's timeout call itself. What it does with a running worker was not exercised: UNVERIFIED. The workers already treat a refused foreground start as "carry on in the background and resume from the checkpoint". |
+| People in release 1 | Opt-in, off by default. The code-side conditions of `LEGAL.md` section 3.5 are pinned by `PeopleOptInTest`: off by default, the consent screen's button is the only way on, the consent text says it stays on the phone and that turning People off removes all face data, the master switch off asks to delete, "Delete all face data" exists, no screen says the app recognises or identifies a person (the model rows say "Face grouping model"), no log line or notification names a face, a vector or a person. |
+| Licence text in the app | About says: "The app is free to use. The source code is under the PolyForm Strict 1.0.0 licence (source available, not open source). Libraries and models keep their own licences." (`LEGAL.md` section 5.3, option A.) Nothing about noncommercial use, nothing the Play agreement overrides. `LICENSE` is unchanged. |
+| Names | The app and the documents name the publisher `markfoundry` and no person (`NoPersonalNameTest`). The one exception is the "Required Notice" line in `LICENSE`, which is part of the licence text and is not changed. |
+| Privacy policy inside the app | Settings > About has a "Privacy policy" row that opens the page in the browser (ACTION_VIEW). It reads `PrivacyLinks.POLICY_URL` and is hidden while that is blank (it is blank until the policy page has a public address). The user leaves the app; the app opens no connection (`NetworkOnlyInNetTest` allows the address in that one file, and `PrivacyLinksTest` checks it holds only that). |
+
 ## When a check fails
 
 | Line | What it means and what to do |

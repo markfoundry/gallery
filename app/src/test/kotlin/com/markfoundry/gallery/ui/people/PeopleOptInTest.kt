@@ -1,0 +1,117 @@
+package com.markfoundry.gallery.ui.people
+
+import com.markfoundry.gallery.SourceScan
+import com.markfoundry.gallery.ml.ScanNotices
+import com.markfoundry.gallery.ml.ScanProgress
+import com.markfoundry.gallery.ml.ScanPhase
+import com.markfoundry.gallery.settings.AppSettings
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * People ships in release 1 as an opt-in feature (owner decision 12-25; the conditions are in docs/play/LEGAL.md, section 3.5).
+ * The ones that live in code, each pinned here:
+ *  1. off by default, and the consent screen's filled button is the only way on;
+ *  2. the consent screen says it stays on the phone and that turning People off removes all face data;
+ *  3. the master switch cannot turn People off without the delete question, and "Delete all face data" exists;
+ *  4. the words are "face grouping" and "People": no screen says the app recognises, identifies or matches a person;
+ *  5. nothing about a face, a vector or a person reaches logcat or a notification.
+ */
+class PeopleOptInTest {
+    private val ui = File("src/main/kotlin/com/markfoundry/gallery/ui/people")
+
+    private fun text(name: String) = File(ui, name).readText()
+
+    @Test
+    fun peopleIsOffUntilTheUserTurnsItOn() {
+        assertFalse(AppSettings().peopleEnabled)
+        assertFalse("a stored file without the key also means off", AppSettings.fromJson("{}").peopleEnabled)
+    }
+
+    @Test
+    fun theConsentScreensFilledButtonIsTheOnlyWayOn() {
+        val consent = text("ConsentScreen.kt")
+        val onClicks = Regex("""onTurnOn""").findAll(consent).count()
+        assertTrue("onTurnOn is a parameter and one button's click, nothing else: $onClicks", onClicks == 2)
+        assertTrue(consent.contains("Button(onClick = onTurnOn"))
+        assertTrue(consent.contains("\"Not now\""))
+    }
+
+    @Test
+    fun theConsentTextSaysItStaysOnThePhoneAndHowToDeleteIt() {
+        val consent = text("ConsentScreen.kt")
+        assertTrue(consent.contains("Stays on this phone"))
+        assertTrue(consent.contains("Turning People off removes all face data."))
+        assertTrue(PeopleText.CONSENT_STAYS_BODY, PeopleText.CONSENT_STAYS_BODY.contains("stored only here") && PeopleText.CONSENT_STAYS_BODY.contains("never backed up or shared"))
+        assertTrue(consent.contains("It will not guess age, gender or mood"))
+    }
+
+    @Test
+    fun turningPeopleOffAsksToDeleteAndDeleteAllExists() {
+        val settings = text("PeopleSettings.kt")
+        assertTrue("the master switch off goes to the delete question", settings.contains("if (want) onTurnOn() else onAskDelete()"))
+        assertTrue(settings.contains("\"Delete all face data\""))
+        assertTrue(settings.contains("Removes every group and name. Photos are not touched."))
+    }
+
+    /** Phrases that claim the app knows who someone is, in any user-facing string of the app. */
+    private val identifying = Regex(
+        "(?i)face recogni|facial recogni|recogni[sz](e|es|ed|ing|er) (a |the |your )?(face|people|person|who)|identif(y|ies|ied|ying) (a |the |your )?(face|people|person)|" +
+            "match(es|ed|ing)? (a |the |your )?(face|people|person)|who (this|they|he|she) (is|are)|verif(y|ies|ied|ying) (a |the |your )?(face|person|people)",
+    )
+    private val literal = Regex(""""(?:[^"\\\n]|\\.)*"""")
+
+    @Test
+    fun noScreenSaysTheAppRecognisesOrIdentifiesAPerson() {
+        val hits = SourceScan.files().flatMap { (rel, f) ->
+            f.readLines().withIndex().filter { (_, l) -> l.trimStart().let { !it.startsWith("//") && !it.startsWith("*") && !it.startsWith("/*") } }
+                .flatMap { (i, l) -> literal.findAll(l).filter { identifying.containsMatchIn(it.value) }.map { "$rel:${i + 1}: ${it.value.take(90)}" }.toList() }
+        }
+        assertEquals("Say \"face grouping\" and \"People\":", emptyList<String>(), hits)
+    }
+
+    @Test
+    fun theWordingScannerSeesWhatItShould() {
+        for (bad in listOf("Face recognizer", "face recognition", "identify people", "Matches faces", "It recognises who is in a photo", "verify a person")) {
+            assertTrue(bad, identifying.containsMatchIn(bad))
+        }
+        for (fine in listOf("Group photos by who is in them", "Face grouping model", "Face detector", "It does not recognise what is in a photo.")) {
+            assertFalse(fine, identifying.containsMatchIn(fine))
+        }
+    }
+
+    @Test
+    fun theScanNotificationNamesNoFaceOrPerson() {
+        val words = Regex("(?i)face|person|people|name")
+        for (p in listOf(ScanProgress(ScanPhase.RUNNING, manual = true), ScanProgress(ScanPhase.RUNNING, done = 40, total = 200, manual = true))) {
+            val n = ScanNotices.of(p)
+            assertFalse(n.title, words.containsMatchIn(n.title))
+            assertFalse(n.text, words.containsMatchIn(n.text))
+        }
+        assertFalse(words.containsMatchIn(ScanNotices.PAUSE))
+    }
+
+    /** The files that touch face data: the engine, its runtime and workers, and the People screens. */
+    private fun faceFiles() = SourceScan.files().filter { (rel, _) ->
+        rel.startsWith("ui/people/") || Regex("""ml/(People|Scan|Face|Cluster|Quality|Alignment|Embedding|Sqlite|Reconcile)[A-Za-z]*\.kt""").matches(rel)
+    }
+
+    @Test
+    fun noLogLineOfThePeopleCodeNamesAFaceAVectorOrAPerson() {
+        val leak = Regex("""\$\{?[\w.]*(person|Person|embedding|vector|landmark|label|name|\bbox)[\w.]*""")
+        val hits = faceFiles().flatMap { (rel, f) ->
+            val code = SourceScan.code(f)
+            listOf("Log.w", "Log.i", "Log.e", "Log.d", "Log.v", "log").flatMap { name ->
+                SourceScan.calls(code, name).flatMap { (line, args) ->
+                    val message = if (name.startsWith("Log.")) args.getOrNull(1) else args.firstOrNull()
+                    if (message != null && leak.containsMatchIn(message)) listOf("$rel:$line: ${message.take(100)}") else emptyList()
+                }
+            }
+        }
+        assertEquals("A log line may count faces and photos, never name or describe one:", emptyList<String>(), hits)
+        assertTrue("the scan covered the People code", faceFiles().size >= 8)
+    }
+}
