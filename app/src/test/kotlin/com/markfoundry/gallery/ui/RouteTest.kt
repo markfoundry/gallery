@@ -20,6 +20,7 @@ class RouteTest {
                 "audio", // formats
                 "tags", // tags
                 "stats", // statsblur
+                "drives", "backup", // usbbackup
             ),
             Route.all,
         )
@@ -32,7 +33,8 @@ class RouteTest {
             Route.EDITOR, Route.CLEANUP, Route.CLEANUP_KIND, Route.PEOPLE, Route.PEOPLE_CONSENT, Route.PERSON, Route.PERSON_REVIEW, Route.MEMORIES, Route.MEMORY, Route.VAULT, Route.VAULT_SETUP,
             Route.MAP, // worldmap
             Route.AUDIO, // formats
-            Route.TAGS, Route.STATS) // tags, statsblur
+            Route.TAGS, Route.STATS, // tags, statsblur
+            Route.DRIVES, Route.BACKUP) // usbbackup
         assertEquals(Route.all.toSet(), built)
     }
 
