@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icon A "Horizon" (design 9): twin peaks and a floating sun, scaled into the 66 dp safe zone of the 108 dp canvas.
+     The same drawable is the monochrome layer for themed icons. Source: tmp/design/icon-a-horizon.svg (512 tile). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="@color/ic_foreground"
+        android:pathData="M21.00,76.17 L41.31,49.09 L48.92,59.25 L61.61,42.33 L87.00,76.17 Z" />
+    <path
+        android:fillColor="@color/ic_foreground"
+        android:pathData="M22.70,39.62 a7.78,7.78 0 1,0 15.56,0 a7.78,7.78 0 1,0 -15.56,0 Z" />
+</vector>

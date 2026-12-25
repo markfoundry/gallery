@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="window_bg">#FFFBFE</color>
-    <color name="ic_background">#CC4A1E</color>
-    <color name="ic_foreground">#F2F2F7</color>
+    <color name="ic_background">#FFF3E4</color>
+    <color name="ic_kaki_fruit">#CC4A1E</color>
+    <color name="ic_kaki_cap">#4E5527</color>
+    <color name="ic_kaki_lens">#FFF3E4</color>
 </resources>
