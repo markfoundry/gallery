@@ -1,0 +1,443 @@
+package com.markfoundry.gallery.backup
+
+import com.markfoundry.gallery.domain.BackupArrangement
+import com.markfoundry.gallery.domain.BackupLayout
+import com.markfoundry.gallery.domain.BackupPlanner
+import com.markfoundry.gallery.domain.BackupRecord
+import com.markfoundry.gallery.domain.BackupRun
+import com.markfoundry.gallery.domain.BackupSkip
+import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.gallery.domain.BackupSpace
+import java.io.IOException
+import java.time.ZoneId
+import java.util.Locale
+import java.util.zip.CRC32
+import kotlin.math.abs
+
+/** How far a run has got: files and bytes, and the name of the file it is on. */
+data class BackupProgress(val done: Int, val total: Int, val bytesDone: Long, val bytesTotal: Long, val current: String)
+
+/**
+ * What the caller can do to a run: [stop] is asked between chunks of a file, [progress] is told as it goes, and [hold]
+ * (asked as often as [stop]) ends the run when something else needs the photos left alone, an unfinished Vault import.
+ */
+class BackupControl(
+    val stop: () -> Boolean = { false },
+    val progress: (BackupProgress) -> Unit = {},
+    val hold: () -> Boolean = { false },
+)
+
+/** Why a run ended. */
+sealed interface BackupEnd {
+    /** It went through every file (some may have failed: see [BackupResult.failed]). */
+    data object Complete : BackupEnd
+
+    /** The user (or the system) stopped it. What was copied stays; the next run goes on. */
+    data object Stopped : BackupEnd
+
+    /** The drive has too little room: nothing was copied. */
+    data class Refused(val needed: Long, val free: Long) : BackupEnd
+
+    /** The drive filled up part way. */
+    data object DriveFull : BackupEnd
+
+    /** The drive went away (unplugged, the card is out, the provider is not answering). */
+    data object Unavailable : BackupEnd
+
+    /** The system no longer lets Photos write to the destination (the grant was taken back). Checked before a run starts. */
+    data object NoAccess : BackupEnd
+
+    /** Adding photos to the Vault is not finished: their originals are still in the library, and a copy would not be protected. */
+    data object VaultImportOpen : BackupEnd
+
+    /** This phone has no room to keep the backup's list of what is copied. */
+    data object PhoneFull : BackupEnd
+
+    /** The drive takes no writes at all (a write-protected card). */
+    data object ReadOnly : BackupEnd
+
+    /** The photos cannot be read: the permission is off, or the library did not answer. */
+    data object NoLibraryAccess : BackupEnd
+}
+
+data class BackupResult(
+    val end: BackupEnd,
+    val copied: Int,
+    /** Files that were at the destination already (a lost ledger, or a kill before the ledger was written). */
+    val alreadyThere: Int,
+    val failed: Int,
+    val bytes: Long,
+    /** Files not looked at when the run ended early. */
+    val remaining: Int,
+    /** Files the drive refuses for their size (over 4 GiB on FAT32): left alone until they change. */
+    val skipped: Int = 0,
+)
+
+/**
+ * "Back up now": copies the files [BackupPlanner] says are new to a [BackupTarget], one at a time, and writes each into
+ * the [ledger] only once it is verified at the destination.
+ *
+ * - **Never overwrites**: a name that is taken (by a different file) becomes "name (1).ext".
+ * - **Never deletes from the phone**: [SourceReader] only opens. The only thing ever removed is a leftover partial file
+ *   of its own, which has the [BackupLayout.TEMP_SUFFIX].
+ * - **Verifies**: a file is written under a temporary name; its size at the destination must equal the bytes read
+ *   and the size the library said, and read back from the drive it must give the same CRC32 as the bytes written, or
+ *   it is thrown away and tried once more, then counted as failed.
+ * - **Checks the ledger against the drive**: a file the ledger calls done is looked for in its folder (one listing
+ *   per folder); a copy that is gone or cut short is copied again.
+ * - **Resumable**: every file is recorded on its own, so a run that dies (a kill, the drive pulled) loses at most the
+ *   file it was on. A file moved into place just before a kill is found at the destination next time and recorded
+ *   without a second copy.
+ * - **Free space first**: what still has to be copied is counted, and a drive with less room than that (and a small
+ *   reserve) refuses the run before it starts.
+ *
+ * Blocking: run it off the main thread.
+ */
+class BackupEngine(
+    private val target: BackupTarget,
+    private val ledger: BackupLedger,
+    private val reader: SourceReader,
+    private val arrangement: BackupArrangement,
+    private val zone: ZoneId = ZoneId.systemDefault(),
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    /** The one buffer every read and copy of this engine goes through: a run does one thing at a time. */
+    private val buffer = ByteArray(CHUNK)
+
+    private class Dir(val folders: List<String>) {
+        val entries = HashMap<String, TargetEntry>()
+
+        fun key(name: String) = name.lowercase(Locale.ROOT)
+
+        fun taken(name: String) = key(name) in entries
+    }
+
+    /**
+     * One file of the run: where it goes. [name] is the free name it will be copied under; a [check] job instead finds a
+     * file of the same name and size at the destination with no ledger row, which is it only if the bytes agree.
+     */
+    private class Job(val source: BackupSource, val dir: Dir, var name: String, var check: Boolean)
+
+    /** What reading a file and the drive's file of the same name showed. */
+    private enum class Compared { Same, Different, Interrupted }
+
+    private sealed interface Attempt {
+        data class Copied(val bytes: Long) : Attempt
+        data object Failed : Attempt
+        data object Stopped : Attempt
+        data object Held : Attempt
+        data object TooBig : Attempt
+    }
+
+    fun run(sources: List<BackupSource>, control: BackupControl = BackupControl()): BackupResult {
+        var copied = 0
+        var already = 0
+        var failed = 0
+        var skipped = 0
+        var bytes = 0L
+        var jobs: List<Job> = emptyList()
+        // A file this size or more failed for its size: the same goes for every bigger one, so none is copied to find out.
+        var tooBigFrom = Long.MAX_VALUE
+
+        fun result(end: BackupEnd): BackupResult {
+            val remaining = (jobs.size - copied - already - failed - skipped).coerceAtLeast(0)
+            if (copied > 0 || end == BackupEnd.Complete) {
+                try {
+                    ledger.setLastRun(target.id, BackupRun(now(), copied, bytes, failed, complete = end == BackupEnd.Complete))
+                } catch (e: LedgerFull) {
+                    // The run's own ending is what counts; the line "Last backup" waits for room.
+                }
+            }
+            return BackupResult(end, copied, already, failed, bytes, remaining, skipped)
+        }
+
+        try {
+            if (control.hold()) return result(BackupEnd.VaultImportOpen)
+            if (!ledger.hasRoom()) return result(BackupEnd.PhoneFull)
+            val records = ledger.records(target.id)
+            val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), DrivePresence(target)::isThere)
+            jobs = resolve(plan.pending, records)
+            val toCopy = jobs.filterNot { it.check }
+            if (toCopy.isNotEmpty()) target.preflight()
+            val needed = toCopy.sumOf { it.source.sizeBytes }
+            val space = BackupSpace.check(needed, if (toCopy.isEmpty()) null else target.freeBytes())
+            if (space is BackupSpace.Refused) return BackupResult(BackupEnd.Refused(space.needed, space.free), 0, 0, 0, 0, jobs.size)
+
+            var done = 0
+            fun report(current: String, partial: Long = 0) =
+                control.progress(BackupProgress(done, jobs.size, bytes + partial, needed, current))
+
+            fun leaveAlone(s: BackupSource) {
+                ledger.skip(target.id, BackupSkip(s.key, s.sizeBytes, s.modifiedMs, BackupSkip.TOO_BIG, now()))
+                skipped++
+            }
+
+            for (job in jobs) {
+                if (control.hold()) return result(BackupEnd.VaultImportOpen)
+                if (control.stop()) return result(BackupEnd.Stopped)
+                val s = job.source
+                if (job.check) {
+                    when (compare(job, control)) {
+                        Compared.Same -> {
+                            ledger.record(target.id, record(job, job.name))
+                            already++
+                            done++
+                            report(s.name)
+                            continue
+                        }
+                        Compared.Interrupted -> return result(if (control.hold()) BackupEnd.VaultImportOpen else BackupEnd.Stopped)
+                        Compared.Different -> giveFreeName(job)
+                    }
+                }
+                if (s.sizeBytes >= tooBigFrom) {
+                    leaveAlone(s)
+                } else {
+                    when (val a = copyFile(job, control) { partial -> report(s.name, partial) }) {
+                        is Attempt.Copied -> {
+                            copied++
+                            bytes += a.bytes
+                        }
+                        Attempt.Failed -> failed++
+                        Attempt.TooBig -> {
+                            tooBigFrom = minOf(tooBigFrom, s.sizeBytes)
+                            leaveAlone(s)
+                        }
+                        Attempt.Stopped -> return result(BackupEnd.Stopped)
+                        Attempt.Held -> return result(BackupEnd.VaultImportOpen)
+                    }
+                }
+                done++
+                report(s.name)
+            }
+            return result(BackupEnd.Complete)
+        } catch (e: TargetUnavailable) {
+            return result(BackupEnd.Unavailable)
+        } catch (e: TargetFull) {
+            return result(BackupEnd.DriveFull)
+        } catch (e: TargetReadOnly) {
+            return result(BackupEnd.ReadOnly)
+        } catch (e: LedgerFull) {
+            return result(BackupEnd.PhoneFull)
+        }
+    }
+
+    /** Where every pending file goes, reading each destination folder once. Names are claimed so two files never get one. */
+    private fun resolve(pending: List<BackupSource>, records: Map<String, BackupRecord>): List<Job> {
+        val dirs = HashMap<String, Dir>()
+        val jobs = ArrayList<Job>(pending.size)
+        for (s in pending) {
+            val folders = BackupLayout.folders(arrangement, s, zone)
+            val dir = dirs.getOrPut(folders.joinToString("/").lowercase(Locale.ROOT)) { load(folders) }
+            val wanted = BackupLayout.fileName(s.name)
+            val existing = dir.entries[dir.key(wanted)]
+            // Only a file the ledger knows nothing about can be one already copied, and only if the bytes agree (see
+            // [compare]). One it has a record for was edited since (a rotation or a date fix can keep the size, and the
+            // drive keeps no modified time): it is copied again.
+            if (existing != null && !existing.isDir && records[s.key] == null && sameFile(existing, s)) {
+                jobs += Job(s, dir, existing.name, check = true)
+            } else {
+                jobs += Job(s, dir, claim(dir, wanted, s), check = false)
+            }
+        }
+        return jobs
+    }
+
+    /** The first free name for [wanted] in [dir], taken for [s] so no other file of the run gets it. */
+    private fun claim(dir: Dir, wanted: String, s: BackupSource): String {
+        val name = BackupLayout.freeName(wanted) { dir.taken(it) }
+        dir.entries[dir.key(name)] = TargetEntry(name, s.sizeBytes, s.modifiedMs, false)
+        return name
+    }
+
+    private fun giveFreeName(job: Job) {
+        job.name = claim(job.dir, BackupLayout.fileName(job.source.name), job.source)
+        job.check = false
+    }
+
+    /**
+     * Reads the phone's file and the drive's file of the same name and size and compares their checksums. Anything short
+     * of a certain match ends as [Compared.Different], and the phone's file is copied under a free name: a copy is never
+     * skipped on a doubt, and the file that is there is never touched.
+     */
+    private fun compare(job: Job, control: BackupControl): Compared {
+        val mine = openOrNull(job.source) ?: return Compared.Different
+        val there = try {
+            target.open(job.dir.folders, job.name)
+        } catch (e: TargetUnavailable) {
+            mine.close()
+            throw e
+        } catch (e: IOException) {
+            null
+        }
+        if (there == null) {
+            mine.close()
+            return Compared.Different
+        }
+        val first = try {
+            mine.use { checksum(it, control) }
+        } catch (e: IOException) {
+            there.close()
+            return Compared.Different
+        }
+        if (first == null) {
+            there.close()
+            return Compared.Interrupted
+        }
+        val second = try {
+            there.use { checksum(it, control) }
+        } catch (e: TargetUnavailable) {
+            throw e
+        } catch (e: IOException) {
+            return Compared.Different
+        } ?: return Compared.Interrupted
+        return if (first == second) Compared.Same else Compared.Different
+    }
+
+    /** Bytes and CRC32 of [input]; null when the run was asked to stop or hold part way. */
+    private fun checksum(input: java.io.InputStream, control: BackupControl): Pair<Long, Long>? {
+        val crc = CRC32()
+        var total = 0L
+        while (true) {
+            if (control.hold() || control.stop()) return null
+            val n = input.read(buffer)
+            if (n < 0) break
+            crc.update(buffer, 0, n)
+            total += n
+        }
+        return total to crc.value
+    }
+
+    /** Lists [folders] and removes the partial files an earlier run left in it. */
+    private fun load(folders: List<String>): Dir {
+        val dir = Dir(folders)
+        for (e in target.list(folders)) {
+            if (!e.isDir && BackupLayout.isTemp(e.name)) {
+                target.delete(folders, e.name)
+            } else {
+                dir.entries[dir.key(e.name)] = e
+            }
+        }
+        return dir
+    }
+
+    private fun sameFile(existing: TargetEntry, s: BackupSource): Boolean =
+        existing.sizeBytes == s.sizeBytes &&
+            (!target.keepsModifiedTime || existing.modifiedMs <= 0 || abs(existing.modifiedMs - s.modifiedMs) <= TIME_SLACK_MS)
+
+    private fun record(job: Job, name: String) =
+        BackupRecord(job.source.key, job.source.sizeBytes, job.source.modifiedMs, BackupLayout.path(job.dir.folders, name), now())
+
+    /** One file, tried twice. A drive that is gone or full ends the run instead ([TargetUnavailable], [TargetFull]). */
+    private fun copyFile(job: Job, control: BackupControl, partial: (Long) -> Unit): Attempt {
+        var last: Attempt = Attempt.Failed
+        repeat(ATTEMPTS) {
+            last = try {
+                attempt(job, control, partial)
+            } catch (e: TargetUnavailable) {
+                throw e
+            } catch (e: TargetFull) {
+                throw e
+            } catch (e: TargetReadOnly) {
+                throw e
+            } catch (e: TargetFileTooBig) {
+                Attempt.TooBig
+            } catch (e: IOException) {
+                Attempt.Failed
+            }
+            if (last !is Attempt.Failed) return last
+        }
+        return last
+    }
+
+    private fun attempt(job: Job, control: BackupControl, partial: (Long) -> Unit): Attempt {
+        val source = job.source
+        val input = openOrNull(source) ?: return Attempt.Failed
+        input.use {
+            val file = target.startFile(job.dir.folders, BackupLayout.tempName(job.name))
+            try {
+                val crc = CRC32()
+                var total = 0L
+                var reported = 0L
+                while (true) {
+                    if (control.hold()) {
+                        file.discard()
+                        return Attempt.Held
+                    }
+                    if (control.stop()) {
+                        file.discard()
+                        return Attempt.Stopped
+                    }
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    file.output.write(buffer, 0, n)
+                    crc.update(buffer, 0, n)
+                    total += n
+                    if (total - reported >= REPORT_EVERY) {
+                        reported = total
+                        partial(total)
+                    }
+                }
+                val size = file.finish()
+                // The bytes read, the bytes at the destination and the size the library gave must all agree.
+                if (size != total || total != source.sizeBytes) {
+                    file.discard()
+                    return Attempt.Failed
+                }
+                // Then the drive is asked for the bytes back: what it gives must be what was written.
+                when (readsBackAs(file, crc.value, total, control)) {
+                    ReadBack.Same -> Unit
+                    ReadBack.Different -> {
+                        file.discard()
+                        return Attempt.Failed
+                    }
+                    ReadBack.Interrupted -> {
+                        file.discard()
+                        return if (control.hold()) Attempt.Held else Attempt.Stopped
+                    }
+                }
+                file.commit(job.name, source.modifiedMs)
+                ledger.record(target.id, record(job, job.name))
+                return Attempt.Copied(total)
+            } catch (e: IOException) {
+                runCatching { file.discard() }
+                throw e
+            }
+        }
+    }
+
+    private enum class ReadBack { Same, Different, Interrupted }
+
+    private fun readsBackAs(file: TargetFile, crc: Long, bytes: Long, control: BackupControl): ReadBack {
+        // A drive that cannot give the file back leaves the copy unchecked: it is not called a backup.
+        val input = file.readBack() ?: return ReadBack.Different
+        val check = CRC32()
+        var total = 0L
+        input.use {
+            while (true) {
+                if (control.hold() || control.stop()) return ReadBack.Interrupted
+                val n = it.read(buffer)
+                if (n < 0) break
+                check.update(buffer, 0, n)
+                total += n
+            }
+        }
+        return if (total == bytes && check.value == crc) ReadBack.Same else ReadBack.Different
+    }
+
+    private fun openOrNull(source: BackupSource): java.io.InputStream? = try {
+        reader.open(source)
+    } catch (e: IOException) {
+        null
+    } catch (e: SecurityException) {
+        null
+    }
+
+    private companion object {
+        const val CHUNK = 256 * 1024
+        const val REPORT_EVERY = 8L * 1024 * 1024
+        const val ATTEMPTS = 2
+
+        /** FAT and exFAT keep modified times to two seconds. */
+        const val TIME_SLACK_MS = 2_000L
+    }
+}

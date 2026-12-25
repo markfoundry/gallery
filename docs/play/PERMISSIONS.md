@@ -4,7 +4,7 @@ Every permission and foreground service in the merged manifest, why the app need
 
 Tags: **CONFIRMED (URL, read 25 Dec 2026)** means the page text said it. **UNVERIFIED** means memory, a summary, or a page I could not read. The Play Console forms are behind a login and were not seen, so field names below come from help pages and may differ from the live form. The owner reads each form and adjusts.
 
-Code state read: main b309490 (manifest), plus the branches not merged yet (`feat/livetext`, `feat/usbbackup`, `feat/icon3d`). None of those three adds a permission. `feat/usbbackup` only widens the comment on the WorkManager foreground service (it adds "Back up now").
+Code state read: main aa92dc7 (manifest; the model catalogue in `ml/ModelCatalog.kt` lists the Smart search, Live Text and Cutout models, all downloaded), plus the branches not merged yet (`feat/livetext`, `feat/usbbackup`, `feat/icon3d`). None of those three adds a permission. `feat/usbbackup` only widens the comment on the WorkManager foreground service (it adds "Back up now").
 
 ## 1. Every permission, in one table
 
@@ -23,7 +23,7 @@ Code state read: main b309490 (manifest), plus the branches not merged yet (`fea
 | `FOREGROUND_SERVICE` | Required by Android to run a foreground service | none (declared only) | See section 5 | None. CONFIRMED (https://developer.android.com/about/versions/14/changes/fgs-types-required, "Users cannot revoke these permissions") |
 | `FOREGROUND_SERVICE_DATA_SYNC` | The type permission for the WorkManager service (`foregroundServiceType="dataSync"`) | Manifest line for `androidx.work.impl.foreground.SystemForegroundService` | **Yes**: Foreground service declaration for `dataSync` (section 5) | None |
 | `WAKE_LOCK` | WorkManager holds a wake lock while a worker runs in the foreground | none (library) | No | None |
-| `INTERNET` | Only to download model files after consent. Nothing else uses it | `net/ModelGateway.kt` (the only file that opens a connection) | No declaration. It must match the Data safety form and the privacy policy | None (install-time, normal) |
+| `INTERNET` | Only to download model files after consent: Smart search (about 150 MB), Live Text OCR (about 15 MB) and Cutout (about 4.5 MB), all through the same consent flow. Nothing else uses it | `net/ModelGateway.kt` (the only file that opens a connection) | No declaration. It must match the Data safety form and the privacy policy | None (install-time, normal) |
 | `ACCESS_NETWORK_STATE` | Lets WorkManager wait for Wi-Fi before a download | WorkManager constraint | No | None |
 | `<package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Added by an androidx library so the app can talk to itself. Other apps cannot hold it | none | No | None |
 | `RECEIVE_BOOT_COMPLETED` | Removed from the merged manifest on purpose (`tools:node="remove"`) | n/a | n/a | n/a |
@@ -136,7 +136,7 @@ The form wants one entry for the type `dataSync`. Choose the use case "Local pro
 
 **Use case 4: model download:**
 
-> After the user taps Download on a sheet that names the files, their sizes and where they come from (or turns on Allow model downloads), the app downloads the AI model files that a feature needs (about 150 MB for Smart search) over Wi-Fi, with a progress notification and Pause and Cancel actions. The download resumes where it stopped, and each file is checked against a fixed size and SHA-256 before it is used. Only the file is requested; none of the user's data is sent.
+> After the user taps Download on a sheet that names the files, their sizes and where they come from (or turns on Allow model downloads), the app downloads the AI model files that a feature needs (about 150 MB for Smart search, about 15 MB for Live Text, about 4.5 MB for Cutout) over Wi-Fi, with a progress notification and Pause and Cancel actions. The download resumes where it stopped, and each file is checked against a fixed size and SHA-256 before it is used. Only the file is requested; none of the user's data is sent.
 
 **Use case 5: Back up now:**
 
@@ -185,7 +185,7 @@ Extra take for Android 14+: grant only a few photos and show the "Showing N sele
 1. 0:00 Open Settings > Smart search, off. Turn it on. A sheet names the model files, their sizes (about 150 MB), where they come from (huggingface.co) and what is sent (nothing of the user's).
 2. 0:20 Tap Download. Show the notification with progress and the Pause and Cancel actions. Pull down the shade.
 3. 0:35 Tap Pause, then resume. Say: "The download resumes where it stopped."
-4. 0:45 When it finishes, tap "Scan now" for the index. Show the notification with the progress count.
+4. 0:45 (Live Text and Cutout use the same sheet, the same notification and the same Pause and Cancel, with smaller sizes. Mention it in one sentence; do not film them separately.) When it finishes, tap "Scan now" for the index. Show the notification with the progress count.
 5. 1:00 Open Search, type "bike" or another word, show results.
 6. 1:15 Say: "Both started by a button the user pressed." End.
 

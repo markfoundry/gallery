@@ -97,6 +97,7 @@ class MediaThumbBlurTest {
         val listed = mapOf(
             "ui/thumbs/MediaThumb.kt" to "the fetcher: blurred requests are blurred here",
             "ui/people/FaceCrop.kt" to "face crops: blurred for a blurred folder",
+            "ui/drives/DriveThumb.kt" to "pictures of files on a card or drive: blurred for a blurred folder (DriveBlurGuardTest)",
             "ui/viewer/ViewerPrint.kt" to "prints the photo the user opened",
             "ui/viewer/DetailLayer.kt" to "sharp zoom detail of the photo the user opened (a covered page is never a photo page)",
             "ui/audio/AudioDetails.kt" to "an audio file's own cover art, not a library photo",

@@ -14,7 +14,7 @@ Tags: **CONFIRMED (URL, read 25 Dec 2026)** means the page text said it. **UNVER
 | Fill every form in the Console (App content, store listing) | Yes. Copy from this folder | The texts |
 | Record the demo videos and put them on YouTube as unlisted | Yes | The scripts (`PERMISSIONS.md`) |
 | Screenshots and the feature graphic | Approve | A later step makes them (`LISTING.md`) |
-| Recruit 12 testers for 14 days | Yes | Nothing |
+| Recruit 12 testers for 14 days | Yes | The plan in section 3b |
 | Press "Apply for production", press "Publish" | Yes | Nothing |
 | Answer Google's emails and appeals | Yes | Facts for the answer |
 
@@ -33,7 +33,7 @@ Tags: **CONFIRMED (URL, read 25 Dec 2026)** means the page text said it. **UNVER
 
 ### 2.2 Recommendation
 
-A personal account, because the owner is an individual and `markfoundry` is not a company. The cost is that the legal name and country are public. Decide this before paying.
+**Decided (owner, 25 Dec 2026): a personal account**, because the owner is an individual and `markfoundry` is not a company. The cost is that the legal name and country are public. It also means the testing gate in section 3 applies, and section 3b is the plan for it.
 
 ## 3. The testing gate for new personal accounts (the biggest time cost)
 
@@ -45,6 +45,71 @@ A personal account, because the owner is an individual and `markfoundry` is not 
 - **Does this apply to an organization account?** The page only describes personal accounts. UNVERIFIED for organizations.
 - **Practical tip (UNVERIFIED, community only):** testers who leave do not count. Recruit 15 to 20 to be safe.
 - **How to add testers.** CONFIRMED (https://support.google.com/googleplay/android-developer/answer/9845334): email lists or Google Groups. Up to 200 lists per account, 50 per track, 2,000 testers per list. The opt-in link "can take several hours to become available". The opt-in link appears only when the app status is Published (on the test track).
+
+## 3b. The closed test plan (personal account)
+
+Facts below are CONFIRMED from https://support.google.com/googleplay/android-developer/answer/14151465 and https://support.google.com/googleplay/android-developer/answer/9845334, read again on 25 Dec 2026, unless marked UNVERIFIED. The plan itself is mine.
+
+### 3b.1 What the pages say that shapes the plan
+
+- At least 12 testers, opted in continuously for 14 days. A tester who opts in, leaves before 14 days and comes back must make the 14 days consecutive. Testers who leave early do not count. The page does not say whether the clock restarts for the whole group if the count dips below 12, or whether the count must stay at 12 on every day. It says only that 12 must have the 14 days when you apply. Plan as if every day matters.
+- The page does not say testers must install or use the app. The application form still asks whether testers used the features and how well their use matched real use, so engagement matters.
+- Testers need a Google account. The opt-in link appears only when the app's status is "Published" on the test track, and for the first publication it can take several hours. The app cannot be found by searching Play, so you must send the link.
+- Testers cannot write public reviews of a test build. Give a feedback email or URL; testers can also send private feedback through Play. The Console has a Testing feedback page. You must summarise the feedback in the application.
+- Adding people: an email list (a CSV upload **overwrites** earlier addresses on that list) or a Google Group (no size limit; people join the group first). How to remove one tester: the page does not say (UNVERIFIED).
+- The application asks: how easy recruiting was, whether testers used all the features, how their use differed from real use, the feedback and how you collected it, your audience, your value proposition, a first-year install range, what you changed because of the test, and why you think the app is ready. Review "usually takes seven days or less".
+- If Google is not satisfied you must keep the test running, for example because fewer than 12 are opted in or engagement is low. The page gives no re-apply wait (UNVERIFIED).
+
+### 3b.2 Recruit
+
+- **Target: 20 people who say yes, to keep at least 12.** Add all 20 to the track from the start. Keep 10 more addresses ready for the same-day top-up (section 3b.4).
+- **Who** (Google's own list): friends, family, colleagues, classmates, people in communities where gallery users are. Ask for a mix: at least three phone makers, at least two on Android 11 or 12, at least two on Android 15 or newer, one small-screen phone.
+- **Each tester needs**: an Android phone on Android 11 or newer (`minSdk = 30`), a 64-bit ARM chip (the build ships `arm64-v8a` only; most phones from about 2017 on have one: UNVERIFIED), a Google account, and the Play Store. A tablet, an emulator or a Chromebook is not a safe bet.
+- **What to collect** (before Day 0 of the clock): the Google-account email each person will use. A work or school address that is not a Google account will not work. Keep a private sheet: name, email, phone model, Android version, date opted in, last contact.
+- **Use a Google Group** for the list. It can grow without touching the track and avoids the CSV overwrite trap. The group must not be public (set it so only members see members).
+- **The ask** (copy and adjust): "I am about to publish a photo gallery app on Google Play. Google needs 12 people to try it for 14 days in a row. Please send me the Google email on your Android phone. You will get a link, tap Opt in, install, and keep it opted in and installed for two weeks. Use it a few times. Tell me what breaks. Do not remove yourself from the test before the date I give you."
+- **Warn every tester**: the app can change files (rotate, JPG to HEIC, dates written into photos). Use it on a few copies of photos first, never your only copy. This protects them and the owner.
+
+### 3b.3 Run the closed track
+
+1. Complete the app's required forms first (App content, listing draft). Upload the signed bundle to **Internal testing** (not counted) and read every warning.
+2. Create the closed track (Test and release > Testing > Closed testing > Manage track). Upload the same bundle. Add the Google Group as the tester list. Add the feedback email. Save. Send the release for review.
+3. The first review decides when the opt-in link shows. When it shows, send it to the 20 with the tasks card below.
+4. **Day 1 of the clock is the day the 12th tester has opted in**, not the day the link went out. Write the date down. Count 14 full days from there.
+5. Fix bugs by uploading a new bundle with a higher `versionCode` to the same track. Testers update within minutes once they have installed. An update should not need a new opt-in (UNVERIFIED).
+6. Keep a feedback log (date, who, what, fix, build). The application needs a summary of it.
+7. Do not apply on Day 13. Apply on Day 15 or later, after checking the count.
+
+**Tasks card for testers** (send with the link): (1) Open the app, allow photo access, scroll your library. (2) Open five photos and a video. (3) Search by a word. (4) Make an album. (5) Optional: turn on Smart search or People on Wi-Fi and say what happened. (6) Turn the phone sideways. (7) Tell me anything confusing, slow or wrong. Two lines are enough.
+
+### 3b.4 If a tester drops
+
+Check the count on Day 3, 7, 10 and 13 of the clock. The Console page that shows the live opted-in count: UNVERIFIED (look under Testing > Closed testing > Testers).
+
+| Situation | Action |
+|---|---|
+| A tester asks to leave | Ask once whether they can stay until the date. Never press. Do not ask anyone to opt out and in again |
+| A tester disappears | Message after 2 days of silence. Replace after 4 |
+| The count of testers with 14 full days will still be 12 or more on the day you want to apply | Nothing. The reserve exists for this |
+| It will fall below 12 | Add replacements the same day from the reserve of 10. Their own 14 days start when they opt in. Move the apply date to the day 12 testers each have 14 full days |
+| Google asks for more testing | Keep the track running. Recruit 5 more, fix what testers reported, write down what changed. Re-apply when you have 12 with 14 days and a better feedback log |
+
+### 3b.5 Week by week
+
+"Day 0" is the day the developer account is created and the identity check has passed. The days of the identity check itself ("a few days", section 2.1) come before it. All review times are Google's and are not promises (CONFIRMED only as "up to seven days or longer").
+
+| Week | Days | Owner | Builders | Gate |
+|---|---|---|---|---|
+| 0 | 0 to 7 | Create the app in the Console, confirm the package name, declare free and no ads. Host the privacy policy. Create the upload key. Ask the 20 testers and collect their Google emails. Book the lawyer check for People. Start the demo videos | Playtech's signing and checks merged. Final store name chosen and applied to the app and docs (README, "When the name is decided") | Policy URL works logged out. Signed `.aab` builds. Name final |
+| 1 | 7 to 14 | Upload to Internal testing. Fill App content (Data safety, rating, audience, photo and video, foreground service with the videos). Fill the listing. Create the Google Group and the closed track. Send the release for review | Fix anything the Console warns about. Screenshots (synthetic photos) | The closed release is in review. The first review can take up to seven days or longer |
+| 2 | 14 to 21 | When the link shows: send it with the tasks card. Day 1 of the clock is the day the 12th tester opts in. Answer testers daily | Triage feedback. Ship fix builds to the same track | 12 or more opted in. Clock running |
+| 3 | 21 to 28 | Check the count on clock days 3 and 7. Top up from the reserve if needed. Draft the production application answers while waiting | Fix builds | Count is 12 or more |
+| 4 | 28 to 35 | Check the count on clock day 10 and 13. Apply on clock day 15 or later. Send a thank-you to testers; ask them to stay until Google answers | Final fixes. Update the release notes | Application sent |
+| 5 | 35 to 42 | Google reviews the application ("seven days or less", can be longer). Prepare the production release: final text, screenshots, the foldable screenshots if the release lands in April 2027 or later (section 7b) | Final build | Production access granted |
+| 6 | 42 to 49 | Create the production release (first release cannot be a staged rollout). Send it. Google reviews it once more (up to seven days or longer). Publish | Nothing | Live |
+| 7 to 8 | 49 to 63 | Buffer for a rejection, an appeal, or more closed testing | Fix what was found | |
+
+**Best case about six weeks from Day 0; plan for eight** (UNVERIFIED estimate). If Day 0 falls in mid-February 2027 or later, the April 2027 rules (section 7b) apply to this first release.
 
 ## 4. Tracks, rollout, reports
 
@@ -103,7 +168,7 @@ All CONFIRMED from one source: the Android Developers Blog post "Elevating apps:
 
 ## 8. The order of work and a realistic timeline
 
-Estimates are mine, built from the CONFIRMED figures above. Nothing here is a Google promise.
+Estimates are mine, built from the CONFIRMED figures above. Nothing here is a Google promise. The week-by-week plan in section 3b is the one to follow once the account is verified; this table is the earlier, coarser version.
 
 | Day | What | Notes |
 |---|---|---|
@@ -167,8 +232,8 @@ Sources of other 2026 policy dates I saw but did not read in full: a sensitive-p
 ## 11. Decisions the owner must make now
 
 1. **Store name** (see LEGAL.md): the package name `com.markfoundry.gallery` is fixed with it.
-2. **Account type**: personal (legal name and country public) or organization.
+2. **Account type: DECIDED, personal** (25 Dec 2026). The legal name and country are public; the testing gate in section 3 applies; the plan is section 3b.
 3. **Public hosting for the privacy policy.** It must be an active, public, non-geofenced URL, not a PDF, and not editable by users (CONFIRMED, 10144311). The repository is private. Options: a small public repository or site that holds only `site/privacy.html` (GitHub Pages: the two docs pages I read on 25 Dec 2026, https://docs.github.com/en/pages/getting-started-with-github-pages/about-github-pages and .../what-is-github-pages, do not say which repository types or plans can use it, so whether a private repository works is UNVERIFIED and I do not rely on it), or any static host. This is a choice for the owner; nothing has been published.
 4. **Support email** that is safe to show publicly.
-5. **People**: ship, delay or swap the model (LEGAL.md).
-6. **Bundled or downloaded** Cutout and Live Text models (integrator): this changes the APK size and the policy sentence, not the Data safety answer.
+5. **People: DECIDED, ship in release 1 as opt-in** with seven conditions (LEGAL.md sections 3.5 and 3.6).
+6. **Cutout and Live Text models: DECIDED, downloaded on request** through the catalogue with the same consent flow (25 Dec 2026). The builders still have to remove the bundled Cutout file and unbundle Live Text (README findings F1 and F2). The Data safety answer does not change.

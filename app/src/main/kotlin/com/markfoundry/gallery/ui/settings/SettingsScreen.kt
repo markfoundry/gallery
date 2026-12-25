@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Face
@@ -95,6 +96,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.backup.BackupStatus
+import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.ui.components.dot.PushedTitle
 import com.markfoundry.gallery.settings.UiStyle
 import com.markfoundry.gallery.data.LibraryViewModel
@@ -479,6 +482,14 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
     val areas by produceState<AreaFacts?>(null, resumes) {
         value = withContext(Dispatchers.IO) { readOnDevice(context).let { AreaFacts(it.peopleOn, it.vaultSetUp) } }
     }
+    // usbbackup: the photo backup's one line (its last run), read from the backup's own files.
+    val photoBackup by produceState(BackupStatus.NOT_SET_UP, resumes) {
+        // The first call of BackupStores.config reads its file: off the main thread, with the rest.
+        value = withContext(Dispatchers.IO) {
+            val config = BackupStores.config(context).flow.value
+            BackupStatus.settingsLine(config.hasDestination, BackupStatus.readLastRun(context, config))
+        }
+    }
     val hits = remember(query, s, ctx.env) { SettingsRegistry.search(query, s, ctx.env) }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) onDone() }
 
@@ -498,6 +509,7 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
                     val a = areas
                     add(HomeRow("people", "People", if (a?.peopleOn == true) "On, face data stays on this phone" else "Off", Page.PEOPLE.icon) { open("people") })
                     add(HomeRow("vault", "Vault", if (a?.vaultSetUp == true) "Set up, locked with your PIN" else "Not set up", Page.VAULT.icon) { open("vault") })
+                    add(HomeRow("photobackup", "Back up photos", photoBackup, Icons.Outlined.Backup) { open("backup") }) // usbbackup
                 }
                 add(page(Page.BACKUP))
             },
