@@ -41,7 +41,7 @@ interface RotatePort {
     /** An exact copy of the original in the app's cache, or null. The caller deletes it. */
     fun copyToTemp(item: MediaItem): File?
 
-    /** The platform's own reader agrees that [file] has Orientation [expected] (ExifInterface on the phone). */
+    /** The Orientation the platform's own reader (ExifInterface on the phone) finds in [file], a JPEG or a HEIC; null when it cannot read it. */
     fun platformOrientation(file: File): Int?
 
     /**
@@ -309,6 +309,8 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
     private fun checked(before: File, after: File, plan: HeifRotate.Plan.Ok, expected: DecodeProbe, tolerance: Int): Boolean {
         val problem = FileSource(before).use { b -> FileSource(after).use { a -> HeifRotate.verify(b, a, plan) } }
         if (problem != null) return false
+        // The phone's own Exif reader must see the new Orientation too (as the JPEG path asks of ExifInterface).
+        plan.expect.exifOrientation?.let { if (port.platformOrientation(after) != it) return false }
         return port.decodeProbe(after)?.agrees(expected, tolerance) == true
     }
 

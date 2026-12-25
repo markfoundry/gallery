@@ -70,7 +70,24 @@ class RotateEngineHeifTest {
             return File(dir, "temp-${System.nanoTime()}.${original.extension}").also { original.copyTo(it) }
         }
 
-        override fun platformOrientation(file: File): Int? = null
+        /** What the phone's Exif reader says of a patched file, when a test wants it to disagree with the bytes. */
+        var platformSays: Int? = null
+
+        /** Like ExifInterface on a HEIC: the Orientation of the Exif item, 1 (normal) when there is none or it cannot be read. */
+        override fun platformOrientation(file: File): Int? {
+            platformSays?.let { return it }
+            val bytes = file.readBytes()
+            val src = ArraySource(bytes)
+            val h = try {
+                HeifLayout.read(src)
+            } catch (_: HeifUnsupported) {
+                return null
+            }
+            val item = h.items.values.firstOrNull { it.type == "Exif" } ?: return 1
+            val r = h.dataRanges(item.id)?.singleOrNull() ?: return 1
+            val tiff = r.start + 4 + Isobmff.u32(src.read(r.start, 4), 0)
+            return (JpegOrientation.readTiff(src, tiff, r.end) as? JpegOrientation.TiffOrientation.Read)?.found?.value ?: 1
+        }
 
         override suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult = WriteResult.FAILED
 
@@ -253,6 +270,35 @@ class RotateEngineHeifTest {
                 assertEquals(expected.width, shown.width)
             }
         }
+    }
+
+    @Test
+    fun aPlatformThatReadsAnotherOrientationThanWasPatchedStopsTheWriteBeforeTheOriginalIsTouched() {
+        // The bytes say Exif 3 after the turn, but the phone's own reader does not agree: nothing is written.
+        val (p, before) = fresh()
+        p.platformSays = 1
+        val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        assertNull(out.offer)
+        assertEquals(0, p.patchCalls)
+        assertTrue(p.original.readBytes().contentEquals(before))
+        // The same for a rebuilt copy: nothing is saved.
+        val b = HeifBuilder().apply {
+            val hvc = hvcC()
+            item(1, "hvc1", ByteArray(500) { (it * 7).toByte() }, listOf(hvc, ispe(60, 40)))
+            exifItem(3, 1)
+        }
+        val (q, _) = fresh(b)
+        q.platformSays = 1
+        assertEquals(WriteResult.FAILED, run(q).result)
+        assertTrue(q.saved.isEmpty())
+    }
+
+    @Test
+    fun theWriteGoesAheadWhenThePhoneReadsTheNewOrientation() {
+        val (p, _) = fresh()
+        assertEquals(WriteResult.DONE, run(p).result)
+        assertEquals(3, p.platformOrientation(p.original))
     }
 
     @Test

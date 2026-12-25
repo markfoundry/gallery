@@ -151,6 +151,43 @@ class HeifRotateTest {
         assertTrue(ok(noThumb, 90) is HeifRotate.Plan.InPlace)
     }
 
+    /** Big-endian TIFF blocks (as [HeifBuilder.exifItem] writes them) whose Orientation cannot be read, each by a different fault. */
+    private val unreadableOrientation: Map<String, (ByteArray) -> Unit> = mapOf(
+        "LONG type" to { t -> t[24] = 0; t[25] = 4 },
+        "count 2" to { t -> t[29] = 2 },
+        "IFD past the item" to { t -> t[4] = 0x10 },
+        "byte order" to { t -> t[0] = 'X'.code.toByte(); t[1] = 'X'.code.toByte() },
+        "magic" to { t -> t[3] = 43 },
+    )
+
+    @Test
+    fun anOrientationTheReaderCannotReadIsNotTakenForMissingWhenThereIsAThumbnail() {
+        for ((name, damage) in unreadableOrientation) {
+            val b = HeifBuilder.phone(angle = 3, exifOrientation = null).apply { exifItem(3, 6, damage = damage) }.build().bytes
+            assertTrue("$name: ${(plan(b, 90) as? HeifRotate.Plan.Refused)?.reason}", plan(b, 90) is HeifRotate.Plan.Refused)
+            assertTrue(name, refusal(b).contains("Exif Orientation"))
+        }
+    }
+
+    @Test
+    fun anOrientationTheReaderCannotReadLeavesTheExifAloneWhenThereIsNoThumbnail() {
+        for ((name, damage) in unreadableOrientation) {
+            val b = HeifBuilder.phone(angle = 3, exifOrientation = null, thumbnail = false).apply { exifItem(3, 6, damage = damage) }.build().bytes
+            val p = ok(b, 90) as HeifRotate.Plan.InPlace
+            assertEquals(name, 1, p.patches.size)
+            assertNull(name, p.expect.exifOrientation)
+        }
+    }
+
+    @Test
+    fun anExifItemTooShortForATiffBlockIsUnreadableToo() {
+        val b = HeifBuilder.phone(angle = 3, exifOrientation = null).apply {
+            item(3, "Exif", byteArrayOf(0, 0, 0, 6, 'E'.code.toByte(), 'x'.code.toByte()))
+            ref("cdsc", 3, primary)
+        }.build().bytes
+        assertTrue(refusal(b).contains("Exif Orientation"))
+    }
+
     @Test
     fun anExifOrientationAlreadyRightIsLeftAlone() {
         // irot 0 with Exif 1 turned a whole way round again is the same picture.
