@@ -2,9 +2,12 @@ package com.markfoundry.gallery.ui.components
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.markfoundry.gallery.ui.components.dot.DotContainerShape
+import com.markfoundry.gallery.ui.components.dot.ShutterRoutes
 import com.markfoundry.gallery.ui.components.dot.bubbleDots
 import com.markfoundry.gallery.ui.components.dot.dotCheckStep
 import com.markfoundry.gallery.ui.components.dot.dotInsetStep
+import com.markfoundry.gallery.ui.components.dot.dotsFit
+import com.markfoundry.gallery.ui.components.dot.dotsNeedPx
 import com.markfoundry.gallery.ui.components.dot.rollRows
 import com.markfoundry.gallery.ui.components.dot.shutterApplies
 import org.junit.Assert.assertEquals
@@ -80,5 +83,32 @@ class DotVariantsTest {
         assertFalse(shutterApplies("photos", "albums"))
         assertFalse(shutterApplies(null, "photos"))
         assertFalse(shutterApplies("photos", "photos"))
+    }
+
+    @Test
+    fun dotTextThatFellBackToMonoComesBackWhenTheWidthIsThereAgain() {
+        // 30 pitches at a smallest pitch of 3.35 px need 100.5 px: 101.
+        val need = dotsNeedPx(30, 3.35f)
+        assertEquals(101, need)
+        assertFalse("portrait at 150%: too narrow, mono", dotsFit(bounded = true, maxWidth = 100, needPx = need))
+        assertTrue("landscape: room again, dots", dotsFit(bounded = true, maxWidth = 640, needPx = need))
+        assertTrue("the same line both ways", dotsFit(bounded = true, maxWidth = 101, needPx = need))
+        assertTrue(dotsFit(bounded = false, maxWidth = 0, needPx = need))
+        assertEquals(dotsNeedPx(1, 3f), dotsNeedPx(0, 3f))
+    }
+
+    @Test
+    fun aPredictiveBackGesturePlaysNoShutterAfterItsPop() {
+        val routes = ShutterRoutes()
+        assertTrue(routes.changed("albums", "albums/hidden"))
+        // The gesture pops back to albums with the normal pop animation: no blades over the screen it already shows.
+        routes.gesturePop("albums")
+        assertFalse(routes.changed("albums/hidden", "albums"))
+        // The note is used once: a later push and pop play the shutter again.
+        assertTrue(routes.changed("albums", "albums/hidden"))
+        assertTrue(routes.changed("albums/hidden", "albums"))
+        // A cancelled gesture, then a push elsewhere: the push still plays.
+        routes.gesturePop("settings")
+        assertTrue(routes.changed("settings/look", "settings/privacy"))
     }
 }
