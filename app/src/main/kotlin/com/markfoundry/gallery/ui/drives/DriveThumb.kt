@@ -77,6 +77,13 @@ object DriveThumbs {
     /** What to decode at: a blurred tile ends as a few pixels, so more than the blur needs is wasted work. */
     fun decodePx(sizePx: Int, blurred: Boolean): Int = ThumbBlur.decodePx(sizePx, blurred)
 
+    /**
+     * What a request gets of the picture [made] (the provider's, a decoded photo or a video frame): a sharp request, [made];
+     * a blurred one only what [blur] makes of it, nothing when that fails. The sharp picture of a blurred request is never
+     * returned, whatever the blur does (an exception leaves before anything is returned).
+     */
+    fun <T : Any> finished(blurred: Boolean, made: T?, blur: (T) -> T?): T? = if (blurred) made?.let(blur) else made
+
     /** The factor that brings [longSide] down to [target]; never above 1 (a small picture is not enlarged). */
     fun scale(longSide: Int, target: Int): Float = if (longSide <= target || longSide <= 0) 1f else target.toFloat() / longSide
 }
@@ -99,7 +106,7 @@ class DriveThumbFetcher(private val data: DriveThumb, private val options: Optio
             val bitmap = try {
                 val made = (if (data.provided) providers() else null) ?: if (data.video) frame() else decode()
                 // A blurred request gets only the blurred picture: a failed blur gives none, never the sharp one.
-                if (data.blurred && made != null) blurred(made) else made
+                DriveThumbs.finished(data.blurred, made) { blurred(it) }
             } catch (e: Exception) {
                 Log.w(TAG, "fetch: could not make a thumbnail, ${e.javaClass.simpleName}")
                 null

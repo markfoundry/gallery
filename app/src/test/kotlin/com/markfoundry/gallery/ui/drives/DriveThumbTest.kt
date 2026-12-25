@@ -3,6 +3,8 @@ package com.markfoundry.gallery.ui.drives
 import com.markfoundry.gallery.ui.thumbs.ThumbBlur
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,6 +62,27 @@ class DriveThumbTest {
         assertFalse(DriveThumbs.providedIsEnough(160, 320))
         assertTrue("a provider that makes a big picture is used for a big tile", DriveThumbs.providedIsEnough(512, 384))
         assertFalse(DriveThumbs.providedIsEnough(0, 160))
+    }
+
+    @Test
+    fun aSharpRequestGetsThePictureAsItIsAndNeverCallsTheBlur() {
+        var blurs = 0
+        assertEquals("sharp", DriveThumbs.finished(false, "sharp") { blurs++; "blur" })
+        assertNull(DriveThumbs.finished(false, null as String?) { blurs++; "blur" })
+        assertEquals(0, blurs)
+    }
+
+    @Test
+    fun aBlurredRequestGetsOnlyWhatTheBlurMakes() {
+        assertEquals("blur(sharp)", DriveThumbs.finished(true, "sharp") { "blur($it)" })
+    }
+
+    @Test
+    fun aBlurredRequestWhoseBlurFailsGetsNothingNotTheSharpPicture() {
+        assertNull(DriveThumbs.finished(true, "sharp") { null })
+        assertNull("no picture, no blur", DriveThumbs.finished(true, null as String?) { "blur" })
+        // A blur that throws leaves before anything is returned: the fetcher turns it into no image.
+        assertThrows(IllegalStateException::class.java) { DriveThumbs.finished(true, "sharp") { error("out of memory") } }
     }
 
     @Test

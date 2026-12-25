@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.drives
 
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -38,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
@@ -50,10 +52,13 @@ import androidx.compose.ui.platform.LocalContext
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.markfoundry.gallery.backup.BackupLedger
 import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.data.LibraryViewModel
+import com.markfoundry.gallery.data.drive.BackupCopies
 import com.markfoundry.gallery.data.drive.DriveCopy
 import com.markfoundry.gallery.data.drive.DriveEntry
 import com.markfoundry.gallery.data.drive.DriveGrant
@@ -77,12 +82,14 @@ import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.open.ExternalVeil
 import com.markfoundry.gallery.ui.open.ExternalViewer
 import com.markfoundry.gallery.ui.open.Opened
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.privacy.VEIL_PX
 import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val LocationSaver = listSaver<DriveLocation?, String>(save = { it?.flat().orEmpty() }, restore = { DriveLocation.of(it) })
 
@@ -98,7 +105,14 @@ fun DrivesEntry(vm: LibraryViewModel, settings: AppSettings, onBack: () -> Unit,
     // The drives and the backup's choices are read from their files off the main thread, the first time.
     val grantsStore = rememberOpenedStore(DriveStores::grants)
     val grants = grantsStore.valueOr(DriveGrants())
-    val backupTree = rememberOpenedStore(BackupStores::config).valueOr(BackupConfig()).treeUri
+    val backupConfig = rememberOpenedStore(BackupStores::config).valueOr(BackupConfig())
+    val backupTree = backupConfig.treeUri
+    // Which folder of this phone each copy in "Photos backup" came from, from the backup's ledger, so a blurred folder stays
+    // blurred there. Read off the main thread; nothing is blurred by it until it is read, as before.
+    val copies by produceState(BackupCopies(selected = backupConfig.albums), backupTree, backupConfig.albums) {
+        value = withContext(Dispatchers.IO) { copiesOf(BackupStores.ledger(context), backupConfig) }
+    }
+    val privateFolders = PrivateBlur.current
     var location by rememberSaveable(stateSaver = LocationSaver) { mutableStateOf<DriveLocation?>(null) }
     var viewerAt by rememberSaveable { mutableStateOf<Int?>(null) }
     val listings = remember { mutableStateMapOf<String, DriveListing>() }
@@ -133,7 +147,7 @@ fun DrivesEntry(vm: LibraryViewModel, settings: AppSettings, onBack: () -> Unit,
             } else {
                 DriveBrowser(
                     vm, loc, grants.grants.firstOrNull { it.treeUri == loc.tree }?.name ?: TreeIds.defaultName(loc.tree),
-                    loader, listings, viewerOpen = viewerAt != null,
+                    loader, listings, copies, viewerOpen = viewerAt != null,
                     onGo = { location = it },
                     onView = { viewerAt = it },
                 )
@@ -142,7 +156,7 @@ fun DrivesEntry(vm: LibraryViewModel, settings: AppSettings, onBack: () -> Unit,
         val media = here?.let { (listings[cacheKey(it, DriveSource.rootDocId(it.tree))] as? DriveListing.Ok)?.folder?.media }
         val at = viewerAt
         if (here != null && at != null && !media.isNullOrEmpty()) {
-            val opened = remember(media, here.tree) { media.mapIndexed { i, e -> opened(here.tree, e, i) } }
+            val opened = remember(media, here.tree, copies, privateFolders) { media.mapIndexed { i, e -> opened(here.tree, e, i, copies.folderKeyOf(here.tree, e.docId, privateFolders)) } }
             val veil = remember(viewerVeil, loader) { ExternalVeil(viewerVeil) { o, m -> DriveVeilPicture(o, loader, m) } }
             ExternalViewer(opened, onClose = { viewerAt = null }, startIndex = at, veil = veil)
             BackHandler { viewerAt = null }
@@ -152,12 +166,24 @@ fun DrivesEntry(vm: LibraryViewModel, settings: AppSettings, onBack: () -> Unit,
     }
 }
 
-private fun opened(tree: String, e: DriveEntry, index: Int): Opened {
+private fun opened(tree: String, e: DriveEntry, index: Int, folder: String): Opened {
     val mime = DriveCopy.mimeOf(e)
     return Opened(
         DriveSource.documentUri(tree, e.docId), mime, e.name, e.sizeBytes.coerceAtLeast(0), FormatSupport.kindOf(mime, e.name), gone = false, index = index,
-        folder = TreeIds.folderKeyOf(tree, e.docId),
+        folder = folder,
     )
+}
+
+/** The ledger's rows of the backup destination as a lookup; an unreadable ledger knows nothing (the path and the backup's folders decide). */
+private fun copiesOf(ledger: BackupLedger, config: BackupConfig): BackupCopies {
+    val tree = config.treeUri ?: return BackupCopies(selected = config.albums)
+    val rows = try {
+        ledger.records(BackupTargetIds.saf(tree)).values
+    } catch (e: Exception) {
+        Log.w("DrivesEntry", "copiesOf: the backup's list could not be read (${e.javaClass.simpleName})")
+        emptyList()
+    }
+    return BackupCopies.of(rows, config.albums)
 }
 
 /** The blurred tile of a covered page: the drive's picture, blurred (the sharp one is never made visible). */
