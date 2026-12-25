@@ -20,6 +20,9 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        // ONNX Runtime ships ~75 MB of native code for four ABIs; every phone this runs on (Android 11+) is arm64.
+        // The App Bundle route (Play) would split by ABI on its own; a sideloaded APK needs this.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
     buildTypes {
@@ -35,6 +38,11 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    packaging {
+        // BouncyCastle's post-quantum parameter tables (Picnic): 1.2 MB the Argon2id vault never reads.
+        resources.excludes += "org/bouncycastle/pqc/**"
     }
 
     dependenciesInfo {
