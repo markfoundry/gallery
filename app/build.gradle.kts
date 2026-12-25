@@ -1,5 +1,6 @@
 import com.android.build.api.artifact.SingleArtifact
 import com.markfoundry.build.ManifestPolicy
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -133,6 +134,44 @@ androidComponents {
         val shipping = setOf("assemble$title", "bundle$title", "package$title", "package${title}Bundle")
         tasks.matching { it.name in shipping }.configureEach { dependsOn(check) }
     }
+}
+
+/**
+ * What ships, library by library: every `group:name` on the release runtime classpath, transitive ones included, one per
+ * line. The unit tests compare it with the checked-in `src/test/resources/shipped-artifacts.txt` and fail on ANY difference,
+ * and on any library that can open a connection (OkHttp, Cronet, Ktor, Coil's network module, a data source for http...), so
+ * a new dependency, or a new transitive one a version bump brings in, is a reviewed change and cannot arrive unnoticed.
+ */
+abstract class ShippedArtifacts : DefaultTask() {
+    @get:Input
+    abstract val artifacts: SetProperty<String>
+
+    @get:OutputFile
+    abstract val list: RegularFileProperty
+
+    @TaskAction
+    fun write() {
+        list.get().asFile.apply { parentFile.mkdirs() }.writeText(artifacts.get().sorted().joinToString("\n", postfix = "\n"))
+    }
+}
+
+val shippedArtifacts = tasks.register<ShippedArtifacts>("shippedArtifacts") {
+    group = "verification"
+    description = "Writes the group:name of every library on the release runtime classpath."
+    artifacts.set(
+        provider {
+            configurations.getByName("releaseRuntimeClasspath").incoming.resolutionResult.allComponents
+                .filter { it.id !is ProjectComponentIdentifier }
+                .mapNotNull { it.moduleVersion?.let { m -> "${m.group}:${m.name}" } }
+                .toSet()
+        },
+    )
+    list.set(layout.buildDirectory.file("generated/shipped-artifacts.txt"))
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(shippedArtifacts)
+    inputs.file(shippedArtifacts.flatMap { it.list }).withPropertyName("shippedArtifactsList")
 }
 
 // Only Apache-2.0 / MIT / BSD libraries. No network libraries (no OkHttp, Retrofit, Ktor, Coil network): the only connection

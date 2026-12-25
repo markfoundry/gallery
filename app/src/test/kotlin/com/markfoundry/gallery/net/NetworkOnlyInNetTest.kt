@@ -2,29 +2,48 @@ package com.markfoundry.gallery.net
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * The privacy promise in code: Photos has the internet permission only to download model files, and every connection is
- * opened in one place, `net/`. This scans every main source file outside `net/` and fails when it names a class that opens
- * a connection (`java.net.URL`, `HttpURLConnection`, `HttpsURLConnection`, `okhttp`, any `Socket`, `WebView`...), and when
- * it holds a web address that is not on the one list. [allowed] names the few exceptions with a reason, reviewed like the
- * Dot kit guard's list; an entry that no longer matches anything fails too, so the list cannot go stale.
+ * opened in one place, `net/`. This scans every Kotlin, Java and script file of the app (main and debug) outside `net/`,
+ * with comments removed and strings kept, and fails when one names anything that opens or enables a connection, when a
+ * platform reader (`MediaPlayer`, `setDataSource`) is used without a reviewed reason, when a player is built with
+ * ExoPlayer's default source (which speaks http, udp and rtmp), when a web address is outside the catalogue, when a
+ * test-only hook is used by the app, and when the release classpath differs from the reviewed list or holds a network library.
+ * [allowed] names the few exceptions with a reason, reviewed like the Dot kit guard's list; an entry that no longer
+ * matches anything fails too, so the list cannot go stale.
  */
 class NetworkOnlyInNetTest {
     private val main = File("src/main/kotlin/com/markfoundry/gallery")
+    private val mainJava = File("src/main/java")
     private val debug = File("src/debug/kotlin/com/markfoundry/gallery")
     private val net = "net/"
 
-    /** Class and package names that open or enable a connection. Matched as plain text, case-sensitive, comments ignored. */
+    /**
+     * Names that open or enable a connection, matched as plain text (case-sensitive) in code outside `net/`: the whole
+     * `java.net.` package (so `import java.net.*` and `java.net.URL(...)` both count), the stream and connection calls
+     * of URL and URI, the platform's own downloaders and players, and the web libraries.
+     */
     private val forbidden = listOf(
-        "java.net.URL", "HttpURLConnection", "HttpsURLConnection", "URLConnection", "okhttp", "Socket", "WebView", "android.webkit",
-        "InetAddress", "java.net.http", "android.net.http", "HttpClient", "HttpDataSource", "CronetEngine", "DownloadManager",
+        "java.net.", "javax.net", "URLConnection", "okhttp", "Socket", "WebView", "android.webkit", "InetAddress", "android.net.http",
+        "HttpClient", "HttpDataSource", "UdpDataSource", "DefaultDataSource", "CronetEngine", "DownloadManager", "openConnection",
+        "openStream", "toURL", "URL(", "URI(", "MediaPlayer", "NetworkRequest", "ConnectivityManager",
     )
 
     /** file (relative to the package root) to the names it may use, with the reason. */
     private val allowed: Map<String, Map<String, String>> = emptyMap()
+
+    /** Calls that hand an address or a file to a platform reader which would fetch an http address on its own: only these files, each with its reason. */
+    private val readers: Map<String, String> = mapOf(
+        "ui/audio/AudioDetails.kt" to "guarded: only after LocalUris.isLocal",
+        "data/Exif.kt" to "guarded: only after LocalUris.isLocal",
+        "actions/OriginalWrites.kt" to "a file in the app's own cache, and a file descriptor of a local file",
+        "actions/MediaActions.kt" to "a copy in the app's own cache",
+        "vault/android/VaultImages.kt" to "a decrypting channel over the vault file",
+    )
 
     /** Web addresses that are not connections: identifiers inside file formats. */
     private val addressAllowed = listOf(
@@ -33,26 +52,25 @@ class NetworkOnlyInNetTest {
         "https://git-lfs" to "the text a Git LFS pointer file starts with, checked in a model file",
     )
 
+    /** Namespace identifiers of XML files (not fetched), and nothing else, in the non-code files. */
+    private val xmlNamespaces = listOf("http://schemas.android.com/", "http://www.w3.org/")
+
     /** Files that may hold a web address of a model host: the catalogue, and nothing else. */
     private val catalogue = "ml/ModelCatalog.kt"
 
     private val address = Regex("""https?://[^\s"')]+""")
 
-    private fun code(source: String): List<Pair<Int, String>> = source.lines().withIndex().mapNotNull { (i, raw) ->
-        val line = raw.trim()
-        if (line.startsWith("//") || line.startsWith("*") || line.startsWith("/*")) null else (i + 1) to raw.substringBefore(" // ")
-    }
+    private fun code(source: String): List<Pair<Int, String>> = SourceScan.codeLines(source)
 
     internal fun violations(source: String): Set<String> =
         code(source).flatMap { (_, line) -> forbidden.filter { it in line } }.toSet()
 
-    private fun sources(root: File) = root.walkTopDown().filter { it.isFile && it.extension == "kt" }
-        .map { it.relativeTo(root).invariantSeparatorsPath to it }.toList()
+    private fun appSources(): List<Pair<String, File>> = SourceScan.sources(main) + SourceScan.sources(mainJava)
 
     @Test
     fun noClassThatOpensAConnectionIsUsedOutsideTheGateway() {
         assertTrue("run from the app module: ${main.absolutePath}", main.isDirectory)
-        val used = sources(main).filterNot { (rel, _) -> rel.startsWith(net) }
+        val used = appSources().filterNot { (rel, _) -> rel.startsWith(net) }
             .associate { (rel, f) -> rel to violations(f.readText()) }
             .filterValues { it.isNotEmpty() }
         val bad = used.flatMap { (file, names) -> names.filter { allowed[file]?.containsKey(it) != true }.map { "$file: $it" } }
@@ -63,30 +81,97 @@ class NetworkOnlyInNetTest {
 
     @Test
     fun theDebugSourcesFollowTheSameRule() {
-        val bad = sources(debug).filter { (_, f) -> violations(f.readText()).isNotEmpty() }.map { it.first }
+        val bad = SourceScan.sources(debug).filter { (_, f) -> violations(f.readText()).isNotEmpty() }.map { it.first }
         assertTrue("Debug code opens connections through net/ too: $bad", bad.isEmpty())
     }
 
     @Test
     fun onlyTheTransportOpensAConnectionInsideTheGateway() {
-        val opening = sources(File(main, "net")).filter { (_, f) -> code(f.readText()).any { (_, l) -> "openConnection" in l || "HttpURLConnection" in l || "HttpsURLConnection" in l } }.map { it.first }
+        val opening = SourceScan.sources(File(main, "net")).filter { (_, f) -> code(f.readText()).any { (_, l) -> "openConnection" in l || "openStream" in l || "HttpURLConnection" in l || "HttpsURLConnection" in l } }.map { it.first }
         assertEquals(listOf("JdkTransport.kt"), opening)
     }
 
     @Test
-    fun theTestOnlyHooksAreNotUsedByTheApp() {
-        // HostPolicy.forTests and JdkTransport(allowCleartext) exist for the unit tests and the debug harness: the app itself
-        // builds HostPolicy.production() and JdkTransport(), which cannot reach a plain-http or unlisted address.
-        val own = setOf("net/HostPolicy.kt", "net/JdkTransport.kt")
-        val bad = sources(main).filterNot { it.first in own }
-            .filter { (_, f) -> code(f.readText()).any { (_, l) -> "forTests(" in l || "allowCleartext" in l } }.map { it.first }
-        assertTrue("These use a test-only network hook: $bad", bad.isEmpty())
+    fun platformReadersAreOnlyHandedLocalFiles() {
+        // MediaMetadataRetriever, MediaExtractor and MediaPlayer fetch an http address by themselves. Every use is listed with why it is local.
+        val using = appSources().filterNot { (rel, _) -> rel.startsWith(net) }
+            .filter { (_, f) -> code(f.readText()).any { (_, l) -> "setDataSource(" in l } }.map { it.first }.toSet()
+        val unlisted = using - readers.keys
+        assertTrue("setDataSource( in files that are not reviewed: $unlisted", unlisted.isEmpty())
+        val stale = readers.keys - using
+        assertTrue("reviewed readers that no longer call setDataSource: $stale", stale.isEmpty())
+        for ((file, why) in readers.filterValues { it.startsWith("guarded") }) {
+            val text = code(appSources().first { it.first == file }.second.readText()).joinToString("\n") { it.second }
+            assertTrue("$file hands an address to a platform reader and must check LocalUris.isLocal first", "LocalUris.isLocal(" in text)
+        }
     }
+
+    @Test
+    fun everyPlayerIsBuiltWithALocalOnlySource() {
+        val players = appSources().filter { (_, f) -> code(f.readText()).any { (_, l) -> "ExoPlayer.Builder(" in l } }
+        assertTrue("expected the viewer, the audio player and the vault player", players.map { it.first }.toSet().size >= 3)
+        for ((rel, file) in players) {
+            val text = code(file.readText()).joinToString("\n") { it.second }
+            var from = text.indexOf("ExoPlayer.Builder(")
+            while (from >= 0) {
+                val statement = text.substring(from).substringBefore(".build()")
+                val ok = ".setMediaSourceFactory(LocalOnlyPlayback.mediaSourceFactory(" in statement ||
+                    ".setMediaSourceFactory(ProgressiveMediaSource.Factory(VaultDataSource.Factory" in statement
+                assertTrue("$rel builds an ExoPlayer with its default source (http, udp, rtmp):\n$statement", ok)
+                from = text.indexOf("ExoPlayer.Builder(", from + 1)
+            }
+        }
+        val others = appSources().filterNot { it.first == "ui/components/LocalOnlyPlayback.kt" }
+            .filter { (_, f) -> code(f.readText()).any { (_, l) -> "DefaultMediaSourceFactory(" in l || "ProgressiveMediaSource.Factory(" in l && "VaultDataSource" !in l } }.map { it.first }
+        assertTrue("only LocalOnlyPlayback builds a media source factory: $others", others.isEmpty())
+        val factory = code(File(main, "ui/components/LocalOnlyPlayback.kt").readText()).joinToString("\n") { it.second }
+        assertTrue("DefaultMediaSourceFactory(DataSource.Factory" in factory)
+        assertFalse("DefaultMediaSourceFactory(context" in factory)
+        assertTrue("LocalUris.isLocal(" in factory)
+    }
+
+    /** The declarations marked [TestOnlyNetworkHook]: the file, and the names a use of it would show (the function, or the class and its parameters for a constructor). */
+    private data class Hook(val file: String, val names: Set<String>)
+
+    private fun hooks(): List<Hook> = appSources().flatMap { (rel, f) ->
+        val text = code(f.readText()).joinToString("\n") { it.second }
+        Regex("""@TestOnlyNetworkHook\s+(?:internal\s+|public\s+|private\s+)*(fun|constructor)\s*([A-Za-z0-9_]*)\s*\(([^)]*)\)""").findAll(text).map { m ->
+            val kind = m.groupValues[1]
+            val params = m.groupValues[3].split(',').mapNotNull { Regex("""(?:val|var)?\s*(\w+)\s*:""").find(it)?.groupValues?.get(1) }
+            if (kind == "fun") {
+                Hook(rel, setOf(m.groupValues[2] + "("))
+            } else {
+                val owner = Regex("""class\s+(\w+)\s*@TestOnlyNetworkHook""").find(text)?.groupValues?.get(1)
+                Hook(rel, params.toSet() + setOfNotNull(owner?.let { "$it(" }))
+            }
+        }.toList()
+    }
+
+    @Test
+    fun theTestOnlyHooksAreNotUsedByTheApp() {
+        // HostPolicy.forTests and JdkTransport(allowCleartext) exist for the unit tests and the debug harness. They are found by
+        // their marker, not by name, so a rename cannot hide them; the app builds HostPolicy.production() and JdkTransport().
+        val found = hooks()
+        assertEquals("the two hooks are marked: $found", setOf("net/HostPolicy.kt", "net/JdkTransport.kt"), found.map { it.file }.toSet())
+        val bad = found.flatMap { hook ->
+            appSources().filterNot { it.first == hook.file }.filter { (_, f) ->
+                code(f.readText()).any { (_, l) -> hook.names.any { name -> usesHook(l, name) } }
+            }.map { "${it.first} uses a test-only hook of ${hook.file}" }
+        }
+        assertTrue("These use a test-only network hook:\n" + bad.joinToString("\n"), bad.isEmpty())
+        // Only the harness may use them in debug builds.
+        val harness = SourceScan.sources(debug).filter { (_, f) -> code(f.readText()).any { (_, l) -> found.any { h -> h.names.any { n -> usesHook(l, n) } } } }.map { it.first }
+        assertEquals(listOf("ml/ModelDownloadHarnessActivity.kt"), harness)
+    }
+
+    /** A call of [name] (`forTests(`, `JdkTransport(` with an argument) or a named argument (`allowCleartext =`). */
+    private fun usesHook(line: String, name: String): Boolean =
+        if (name.endsWith("(")) Regex("""\b${Regex.escape(name)}\s*[^)\s]""").containsMatchIn(line) else Regex("""\b${Regex.escape(name)}\s*=""").containsMatchIn(line)
 
     @Test
     fun theAppBuildsOneGatewayWithTheProductionRules() {
         // The one place a gateway exists in the app: the host list of the catalogue, https only, nothing else.
-        val made = sources(main).filterNot { it.first.startsWith(net) }
+        val made = appSources().filterNot { it.first.startsWith(net) }
             .flatMap { (rel, f) -> code(f.readText()).filter { (_, l) -> "ModelGateway(" in l && "class ModelGateway" !in l }.map { (_, l) -> rel to l } }
         assertEquals(listOf("ml/ModelRuntime.kt"), made.map { it.first })
         assertTrue(made.single().second, "HostPolicy.production()" in made.single().second && "JdkTransport()" in made.single().second)
@@ -94,44 +179,116 @@ class NetworkOnlyInNetTest {
 
     @Test
     fun theGatewayHasNoAndroidInIt() {
-        val bad = sources(File(main, "net")).filter { (_, f) -> f.readLines().any { it.trim().startsWith("import android.") || it.trim().startsWith("import androidx.") } }.map { it.first }
+        val bad = SourceScan.sources(File(main, "net")).filter { (_, f) -> f.readLines().any { it.trim().startsWith("import android.") || it.trim().startsWith("import androidx.") } }.map { it.first }
         assertTrue("net/ is plain Kotlin so its rules are unit tested: $bad", bad.isEmpty())
     }
 
     @Test
     fun webAddressesAreOnlyInTheCatalogueAndTheGateway() {
-        val found = sources(main).filterNot { (rel, _) -> rel.startsWith(net) || rel == catalogue }.flatMap { (rel, f) ->
+        val found = appSources().filterNot { (rel, _) -> rel.startsWith(net) || rel == catalogue }.flatMap { (rel, f) ->
             code(f.readText()).flatMap { (n, line) ->
                 address.findAll(line).map { it.value }.filter { a -> addressAllowed.none { (prefix, _) -> a.startsWith(prefix) } }.map { "$rel:$n: $it" }.toList()
             }
         }
         assertTrue("A web address outside the catalogue (docs/models.md says where model files come from):\n" + found.joinToString("\n"), found.isEmpty())
         // Every exception still matches something, so the list stays honest.
-        val all = sources(main).filterNot { (rel, _) -> rel.startsWith(net) }.joinToString("\n") { it.second.readText() }
+        val all = appSources().filterNot { (rel, _) -> rel.startsWith(net) }.joinToString("\n") { it.second.readText() }
         for ((prefix, _) in addressAllowed) assertTrue("$prefix is in no file any more", prefix in all)
     }
 
     @Test
-    fun noNetworkLibraryIsDeclaredOrShipped() {
-        val gradle = File("build.gradle.kts").readText().lines().filter { it.trim().startsWith("implementation") }.joinToString("\n")
-        val shipped = javaClass.classLoader!!.getResource("shipped-dependency-groups.txt")!!.readText().lines().filterNot { it.startsWith("#") }
-        val networking = listOf("okhttp", "retrofit", "ktor", "cronet", "volley", "coil-network", "apache.http", "gms", "firebase", "sentry", "crashlytics", "analytics")
-        val bad = networking.filter { n -> n in gradle.lowercase() || shipped.any { n in it.lowercase() } }
-        assertTrue("A networking, analytics or crash library is not allowed: $bad", bad.isEmpty())
+    fun noFileOfTheAppOtherThanCodeHoldsAWebAddress() {
+        // Manifests, resources, assets and the baseline profile: nothing but XML namespace identifiers (which nothing fetches)
+        // and the licence texts (which are prose). Network security configs are checked by ManifestPolicy.
+        val roots = listOf(File("src/main"), File("src/debug"))
+        val found = roots.filter { it.isDirectory }.flatMap { root ->
+            root.walkTopDown().filter { it.isFile && it.extension in setOf("xml", "txt", "json", "pro", "properties", "html", "js") }
+                .filterNot { it.relativeTo(root).invariantSeparatorsPath.startsWith("res/raw/licence_") }
+                .flatMap { f -> f.readLines().withIndex().flatMap { (i, line) -> address.findAll(line).map { it.value }.filter { a -> xmlNamespaces.none { a.startsWith(it) } }.map { "${f.path}:${i + 1}: $it" } } }
+        }
+        assertTrue("A web address in a non-code file of the app:\n" + found.joinToString("\n"), found.isEmpty())
+    }
+
+    @Test
+    fun theReleaseClasspathIsTheReviewedListAndHoldsNoNetworkLibrary() {
+        val generated = File("build/generated/shipped-artifacts.txt")
+        assertTrue("${generated.path} is made by :app:shippedArtifacts, which the test task runs first", generated.isFile)
+        val now = generated.readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val reviewed = javaClass.classLoader!!.getResource("shipped-artifacts.txt")!!.readText().lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.toSet()
+        assertTrue("the shipped list looks empty: ${now.size}", now.size > 100)
+        assertTrue(
+            "The libraries on the release classpath changed. Added: ${now - reviewed}. Removed: ${reviewed - now}. " +
+                "Check each added one cannot open a connection and has a licence in OpenSourceLicences, then copy build/generated/shipped-artifacts.txt to src/test/resources/shipped-artifacts.txt.",
+            now == reviewed,
+        )
+        val bad = networkLibraries(now)
+        assertTrue("A networking, analytics or crash library is shipped: $bad", bad.isEmpty())
+        // The hand-kept list of licence groups follows the real classpath too.
+        val groups = javaClass.classLoader!!.getResource("shipped-dependency-groups.txt")!!.readText().lines().map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }.toSet()
+        assertEquals("shipped-dependency-groups.txt (OpenSourceLicencesTest) must list exactly the groups of the classpath", now.map { it.substringBefore(':') }.toSet(), groups)
+    }
+
+    /** Artifacts (`group:name`) that can open a connection, report or send data: any HTTP client, a media data source for http, analytics, crash reporting, Play services. */
+    internal fun networkLibraries(artifacts: Set<String>): List<String> {
+        val patterns = listOf(
+            "okhttp", "retrofit", "io.ktor", "cronet", "volley", "coil-network", "apache.http", "httpclient", "httpcomponents", "netty", "grpc", "conscrypt",
+            "datasource-okhttp", "datasource-cronet", "datasource-rtmp", "media3-datasource-http", "google.android.gms", "play-services", "google.firebase", "firebase",
+            "io.sentry", "sentry", "crashlytics", "analytics", "mixpanel", "amplitude", "appsflyer", "adjust", "facebook", "bugsnag", "datadog", "newrelic",
+            "androidx.webkit", "androidx.browser", "androidx.tracing:tracing-perfetto",
+        )
+        return artifacts.filter { a -> patterns.any { it in a.lowercase() } }.sorted()
+    }
+
+    @Test
+    fun noNetworkLibraryIsDeclaredInTheBuildFile() {
+        val gradle = File("build.gradle.kts").readText().lines().filter { it.trim().startsWith("implementation") || it.trim().startsWith("api") }.joinToString("\n")
+        val bad = networkLibraries(gradle.lines().toSet())
+        assertTrue("A networking, analytics or crash library is declared: $bad", bad.isEmpty())
+    }
+
+    @Test
+    fun theLibraryCheckSeesWhatItShould() {
+        val bad = networkLibraries(setOf("com.squareup.okhttp3:okhttp", "io.coil-kt.coil3:coil-network-okhttp", "io.ktor:ktor-client-core", "androidx.media3:media3-datasource-cronet", "androidx.media3:media3-datasource", "com.squareup.okio:okio", "androidx.core:core"))
+        assertEquals(listOf("androidx.media3:media3-datasource-cronet", "com.squareup.okhttp3:okhttp", "io.coil-kt.coil3:coil-network-okhttp", "io.ktor:ktor-client-core"), bad)
     }
 
     @Test
     fun theScannerSeesWhatItShould() {
-        val source = """
-            import java.net.URL
-            import okhttp3.OkHttpClient
-            val c = (u.openConnection() as HttpsURLConnection)
-            val s = java.net.Socket()
-            // WebView in a comment
-            * Socket in a KDoc line
-            val ok = android.net.Uri.parse("content://x")
-        """.trimIndent()
-        assertEquals(setOf("java.net.URL", "okhttp", "HttpClient", "HttpsURLConnection", "URLConnection", "Socket"), violations(source))
-        assertEquals(emptySet<String>(), violations("val x = SizeFormat.bytes(1)\n// java.net.URL\n/* Socket */"))
+        val bypasses = mapOf(
+            "import java.net.*" to "java.net.",
+            "val s = URL(x).openStream()" to "openStream",
+            "val s = URI(x).toURL().openStream()" to "toURL",
+            "val c = u.openConnection()" to "openConnection",
+            "MediaPlayer().setDataSource(url)" to "MediaPlayer",
+            "val s = java.net.Socket()" to "java.net.",
+            "val c = okhttp3.OkHttpClient()" to "okhttp",
+            "val w = android.webkit.WebView(ctx)" to "android.webkit",
+            "val d = DefaultDataSource.Factory(context)" to "DefaultDataSource",
+            "val d = UdpDataSource()" to "UdpDataSource",
+            // A "//" inside a string does not start a comment: what follows it is code.
+            "val s = \"a // b\"; java.net.URL(s).openStream()" to "java.net.",
+            "val s = \"https://x.example/a\"; URL(s)" to "URL(",
+            "val c = '\"'; Socket()" to "Socket",
+            "val r = \"\"\"x // y\"\"\"; URL(r)" to "URL(",
+        )
+        for ((source, name) in bypasses) assertTrue("$source -> $name, saw ${violations(source)}", name in violations(source))
+        // Comments hide nothing real, and hide nothing that is code.
+        assertEquals(emptySet<String>(), violations("// java.net.URL\n/* Socket */\n/**\n * Socket in a KDoc line\n */\nval x = SizeFormat.bytes(1) // okhttp"))
+        assertEquals(emptySet<String>(), violations("/* outer /* nested Socket */ still comment URL( */\nval ok = android.net.Uri.parse(\"content://x\")"))
+        assertTrue("URL(" in violations("/* c */ val u = URL(x)"))
+    }
+
+    @Test
+    fun theHookFinderSeesWhatItShould() {
+        // Names come from the marked declarations, never from this file: a function gives "name(", a constructor gives its class and parameters.
+        val byFile = hooks().groupBy({ it.file }, { it.names })
+        assertTrue(byFile.getValue("net/HostPolicy.kt").flatten().all { it.endsWith("(") })
+        val constructor = byFile.getValue("net/JdkTransport.kt").flatten().toSet()
+        assertTrue(constructor.toString(), constructor.any { it.endsWith("(") } && constructor.any { !it.endsWith("(") })
+        assertTrue(usesHook("val p = HostPolicy.somethingNew(a, b, c)", "somethingNew("))
+        assertTrue(usesHook("Thing(flag = true)", "flag"))
+        assertTrue(usesHook("val t = Thing(true)", "Thing("))
+        assertFalse(usesHook("val t = Thing()", "Thing("))
+        assertFalse(usesHook("val t = Thing(a)", "Other("))
     }
 }

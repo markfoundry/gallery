@@ -66,6 +66,7 @@ class HostPolicy private constructor(val schemes: Set<String>, private val rules
         )
 
         /** For tests and the debug harness only: exactly the [exact] hosts, over [schemes], on exactly the [ports] (an address without a port is refused). */
+        @TestOnlyNetworkHook
         internal fun forTests(schemes: Set<String>, exact: Set<String>, ports: Set<Int>): HostPolicy =
             HostPolicy(schemes, exact.map { Rule(it, apex = true, subdomains = false) }, ports)
 

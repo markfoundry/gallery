@@ -11,7 +11,7 @@ import java.net.URL
  * headers it is given, so the default user agent (which names the Android version and the phone) is never sent.
  * Cleartext is refused unless [allowCleartext], which only tests and the debug harness pass.
  */
-class JdkTransport internal constructor(private val allowCleartext: Boolean) : HttpTransport {
+class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCleartext: Boolean) : HttpTransport {
     constructor() : this(allowCleartext = false)
 
     override fun get(url: String, headers: Map<String, String>): HttpResponse {
