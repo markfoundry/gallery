@@ -191,13 +191,12 @@ which fits. Not proven (no heap dump was taken) and not fixed: there is no safe 
 - That ONNX threads inherit `THREAD_PRIORITY_BACKGROUND` (the pool is created from the scan thread; the emulator shows the
   pool's CPU under the scan thread's name, `scan-bg`, which is the same inheritance of the thread name).
 - Graphics, swap and the real GC thread share (section 3).
-- Live Text and Backup (branch `feat/wirescan`, tested on the JVM with the real gate, pacer and engine and fake device states; none of
-  it was run on the S24): a real battery-saver or thermal pause of a Live Text pass and of a backup, the "Paused: ..." line on the
-  Live Text page and on the Backup card, that WorkManager runs a deferred pass or backup again after about 2 minutes, a real
-  backup to a drive stopped and resumed at a file boundary, the CPU of an OCR pass against the 0.4 core budget (the ONNX
-  threads' priority when the viewer opened the models first), and the garbage saved by pooling the detector's input.
-- Whether a scan survives Android's own freezer and Doze better or worse than before.
-- The first-scan time on the phone (estimate above).
+- Live Text and Backup (branch `feat/wirescan`). Live Text was run on the emulator (docs/LIVE-TEXT.md section 13: a release
+  build, battery saver deferring the pass, WorkManager's retry 121 s later, 42% of one core); Backup only in unit tests that run
+  the real engine, runner (no gate taken) and pacer against a plain folder and fake device states. Phone-only: a thermal or
+  low-memory pause of either (the emulator has neither), a real drive backup stopped and resumed at a file boundary, the
+  "Paused: ..." line on the Backup card, the garbage saved by pooling the detector's input, and the ONNX pool's priority when
+  the viewer opened the models first.
 
 ## 6. How to measure again
 

@@ -76,8 +76,9 @@ What the files really contain (read from the real bytes with a protobuf parser, 
   shared between the viewer and the index pass (one photo per lock) and closed a minute after the last use, when memory is
   short (never within a minute of opening them), and when a pass that waits in the process has been paused 45 s or more (they
   open again on the next photo). The detector's input floats (about 11 MB for a photo shrunk to 960 px) come from a `SizedPool`
-  and go back after each run, and the decoded pixels go back to the decoder's pool, so a pass does not make about 20 MB of
-  garbage per photo (UNVERIFIED on the phone: no GC measurement was taken).
+  and go back after each run, and the decoded pixels go back to the decoder's pool: about 16 MB less garbage per 12 MP photo.
+  The resized copy for the detector (about 2.7 MB), the detector's output map and the recogniser's batches are still new for
+  every photo. No GC measurement was taken (UNVERIFIED on the phone).
 
 ## 3. The viewer (`ui/viewer/LiveText*.kt`)
 
@@ -131,7 +132,9 @@ from its still. Results are kept in memory, by photo and modified time, 24 at a 
   "Paused: phone is warm" (or "low memory", "battery saver is on", "battery is low", "waiting for the charger"), "Slowed: ..."
   while it runs at half speed, or "Waiting: Smart search is scanning" while it queues behind another scan. A photo is never
   marked failed because the phone paused. Search and the viewer are not paused. The models are 16 MB, in this process: the
-  CPU budget sees all of it (unlike ML Kit through Play Services). UNVERIFIED: a real battery-saver or thermal pause on the S24.
+  CPU budget sees all of it (unlike ML Kit through Play Services). A scheduled pass that was told to leave the phone alone also
+  closes the models as it ends (`OcrService.closeNow`; a viewer read in progress delays that to its end), so they are not held for
+  the minute the idle timer would give them. UNVERIFIED: a real battery-saver or thermal pause on the S24.
 - **No FTS (decision)**: a search reads every `norm` once into an in-memory `TextSnapshot` and scans it with
   `String.indexOf`. Reasons: an FTS module is not guaranteed on every SQLite build, FTS tokenisers fold accents but not
   Chinese substrings (the common use), and 50,000 photos with 30% holding 150 characters is about 2 MB of text. Measured:
@@ -331,3 +334,23 @@ contacted.
 Not done on the emulator: the same states in the Dot look and in dark, the offer chip at font scale 1.5, a download against a
 real host (resume, Wi-Fi only, the foreground notice, the failure texts), Not now then Download from the Settings button, a
 model that was deleted while the viewer was open, and Chinese queries.
+
+## 13. Behind the efficiency pacer: emulator check (25 Dec 2026, branch `feat/wirescan`)
+
+Release APK (speed-compiled) on the `stax_test` emulator, the two downloaded model files placed in the app's model folder,
+19 library photos, "Only while charging" off, the app opened on Settings > Live Text. Nothing here is the S24.
+
+- **Runs, with the gate and the pacer in the way:** the catch-up pass opened the models ("models loaded"), read the 19 photos
+  and ended DONE, about 24 s after the page opened. Over 12 s of that pass the app used **42% of one core, 41% of it on the
+  scan thread** (`scan-bg`, 1% the garbage collector): the 0.4 core budget of an automatic pass. `adb logcat -b crash` was empty
+  after every run.
+- **Battery saver (the app's own rule):** unplugged at 50% with battery saver on, the pass ended at once with
+  `runScan: STOPPED` and the worker answered RETRY; the models were never opened and no index file was made; the page read
+  "Indexed 0 of 19" and "Paused: battery saver is on"; `no_backup/perf/scan-state.json` held `BATTERY_SAVER` with a 5 s back-off.
+  With battery saver off and the battery reset, WorkManager ran the pass again **121 s after the pause** (its 2 minute linear
+  back-off), it ended DONE, and the state file was gone.
+- **Emulator quirk:** `settings put global low_power 1` does nothing while it already reads 1, and Android turns battery saver
+  off again by itself when the battery is 90% or more ("sticky" auto-disable). Unplug, set the level to 50, write 0 and then 1.
+- **Not run:** a thermal or low-memory pause (the emulator has neither), a "Scan now" on a phone that pauses, and the viewer's
+  read while a pass runs.
+

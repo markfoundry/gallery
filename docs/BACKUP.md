@@ -259,8 +259,12 @@ the run at that file boundary as Stopped, never as a failed file: every file so 
 left, and nothing is shown as an ending (a stop the system asked for is not the user's). An automatic start asks before it
 reads the library, lists the drive or shows its notification, so on a phone that is to be left alone it ends at once and
 costs nothing; WorkManager runs it again after 2 minutes (linear: 2, 4, 6 ...; this request needs no idle phone, so the
-back-off is allowed) and it goes on from the ledger. "Back up now" does not end: it waits in the process, in 1 s slices that
-look for Stop, until the phone recovers. Nothing in the worker sleeps to wait out a pause. What the user sees: while a run
+back-off is allowed) and it goes on from the ledger. "Back up now" is the exception, and **an owner decision to confirm**:
+it does not end, the pacer waits in the process, in 1 s slices that look for Stop, until the phone recovers, under the
+progress notification, as "Scan now" does for People and Smart search. No code of the worker sleeps (the wait is the pacer's),
+but the run does stay up during the pause, and on Android 15 a foreground service of this type counts that time against the
+day's dataSync allowance. If that is not wanted, make the job `ScanJob(JOB, MANUAL, unattended = true)` and "Back up now"
+ends and retries like an automatic start. What the user sees: while a run
 is going or queued, the card under "Back up photos" shows one more line, "Paused: phone is warm" (or "low memory", "battery
 saver is on", "battery is low") or "Slowed: ...", and the progress text reads "Getting ready" while a deferred start waits for its
 retry. The notification, its channel and id 4120 are as they were. A retry also counts toward the three tries the worker gives
