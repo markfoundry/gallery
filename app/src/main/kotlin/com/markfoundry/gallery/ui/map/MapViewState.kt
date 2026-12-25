@@ -14,7 +14,6 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import com.markfoundry.gallery.domain.GeoBounds
-import kotlin.math.hypot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -102,10 +101,12 @@ class MapViewState internal constructor(initial: MapView?, touched: Boolean = fa
             AnimationState(Offset.VectorConverter, Offset.Zero, velocity).animateDecay(decay) {
                 val step = value - last
                 last = value
+                // The first frame reports the start value: no step yet, so nothing to judge by.
+                if (step == Offset.Zero) return@animateDecay
                 val before = view
                 pan(step.x, step.y)
                 // Pushed against the edge of the world on both axes: nothing left to glide over.
-                if (before == view && hypot(velocity.x, velocity.y) > 0f) cancelAnimation()
+                if (before == view) cancelAnimation()
             }
         }
     }

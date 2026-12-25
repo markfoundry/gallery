@@ -1,7 +1,12 @@
 package com.markfoundry.gallery.ui.map
 
-import com.markfoundry.gallery.domain.GeoBounds
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.saveable.SaverScope
+import androidx.compose.ui.geometry.Offset
+import com.markfoundry.gallery.domain.GeoBounds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -88,5 +93,54 @@ class MapViewStateTest {
         assertTrue(back.touched)
         // Nothing to keep before the first fit: the saver stores nothing, and the screen starts from its own fit.
         assertNull(with(MapViewState.Saver) { SaverScope { true }.save(MapViewState(null)) })
+    }
+
+    /** A frame clock that ticks 16 ms each time it is asked and counts the frames, so a fling runs to its end inside the test. */
+    private class Frames : MonotonicFrameClock {
+        var count = 0
+        private var now = 0L
+
+        override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+            count++
+            now += 16_000_000L
+            return onFrame(now)
+        }
+    }
+
+    private fun scopeOf(frames: Frames) = CoroutineScope(Dispatchers.Unconfined + frames)
+
+    @Test
+    fun aFlingGlidesOnAfterTheFingerLetsGo() {
+        val s = ready(MapView(20.0, 10.0, 20.0))
+        val frames = Frames()
+        s.fling(scopeOf(frames), Offset(1500f, 0f), exponentialDecay())
+        val v = s.view!!
+        // Dragged right, the map slides right (the view's longitude goes down) by a good part of a second of glide.
+        val travelPx = (10.0 - v.lon) * v.scale
+        assertTrue("glided $travelPx px in ${frames.count} frames", travelPx > 200.0)
+        assertTrue("a glide lasts many frames, not one: ${frames.count}", frames.count > 10)
+        assertEquals(20.0, v.lat, 1e-9)
+        assertTrue(s.touched)
+    }
+
+    @Test
+    fun aFlingIntoTheEdgeOfTheWorldStopsInsteadOfRunningOutItsGlide() {
+        // The view already shows the west edge of the world; dragging right pushes against it.
+        val atWest = MapView(0.0, -180.0 + 1080f / 2.0 / 20.0, 20.0)
+        val blocked = Frames()
+        ready(atWest).fling(scopeOf(blocked), Offset(4000f, 0f), exponentialDecay())
+        val free = Frames()
+        ready(atWest).fling(scopeOf(free), Offset(-4000f, 0f), exponentialDecay())
+        assertTrue("blocked fling ran ${blocked.count} frames, a free one ${free.count}", blocked.count <= 4 && free.count > 10)
+    }
+
+    @Test
+    fun aTouchStopsAFlingInProgress() {
+        val s = ready(MapView(20.0, 10.0, 20.0))
+        val frames = Frames()
+        s.fling(scopeOf(frames), Offset(1500f, 0f), exponentialDecay())
+        val end = s.view
+        s.stop()
+        assertEquals(end, s.view)
     }
 }
