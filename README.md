@@ -46,6 +46,7 @@ Everything that is not the timeline lives in the Library tab.
 - **Albums:** your phone's folders, with pinning, sorting and hidden albums. You can also make your own albums. One photo can sit in several, and nothing is copied.
 - **Collections:** Favorites, Videos, Screenshots and Recently added.
 - **Memories:** Recent days, On this day and Trips.
+- **Map:** a dot-matrix world map of where your photos were taken, drawn on the phone with no map tiles and nothing downloaded. Pinch to zoom, tap a dot to see its photos. Photos with no place stay one tap away under "No location".
 - **Trash:** deleted items wait here for 30 days, then Android removes them. Restore them or delete them for good.
 - **Tools:** People, Vault and Cleanup.
 

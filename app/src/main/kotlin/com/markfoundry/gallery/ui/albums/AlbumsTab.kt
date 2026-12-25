@@ -136,6 +136,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import com.markfoundry.gallery.ui.audio.AudioLibraryRow // formats
 import com.markfoundry.gallery.ui.audio.rememberAudioSummary // formats
+import com.markfoundry.gallery.ui.map.MapLibraryCard // worldmap
+import com.markfoundry.gallery.ui.map.rememberMapData // worldmap
 
 /** "Recently added" moves with the clock, so the counts are kept for an hour at most. */
 private const val HOUR_MS = 3_600_000L
@@ -184,6 +186,7 @@ fun AlbumsTab(
     val peopleOn = rememberPeopleOn()
     val vaultSetUp = rememberVaultSetUp()
     val audio = rememberAudioSummary() // formats
+    val mapData = rememberMapData(vm, read = false) // worldmap: the Map row's line and preview; the scan starts on the Map screen
 
     val tokens = LocalLookTokens.current
     val haptics = LocalHaptics.current
@@ -281,6 +284,7 @@ fun AlbumsTab(
                     onTrash = { onOpenCollection(CollectionKind.TRASH) },
                 )
             }
+            fullSpan("map") { MapLibraryCard(mapData, onOpen = { onOpenRoute(Route.MAP) }, Modifier.padding(top = Spacing.s)) } // worldmap
             fullSpan("albums-header") {
                 AlbumsHeader(prefs.sort, showSort = arranged.visible.size > 1) { sort -> store.update { it.copy(sort = sort) } }
             }

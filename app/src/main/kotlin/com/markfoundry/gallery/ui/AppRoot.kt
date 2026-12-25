@@ -107,6 +107,7 @@ import com.markfoundry.gallery.ui.components.TabReselects
 import com.markfoundry.gallery.ui.components.rememberBarHostState
 import com.markfoundry.gallery.ui.components.rememberHaptics
 import com.markfoundry.gallery.ui.library.PhotosTab
+import com.markfoundry.gallery.ui.map.MapEntry // worldmap
 import com.markfoundry.gallery.ui.editor.EditorScreen
 import com.markfoundry.gallery.ui.editor.showSavedCopy
 import com.markfoundry.gallery.ui.memories.MemoriesEntry
@@ -156,6 +157,7 @@ object Route {
     const val CLEANUP = "cleanup"
     const val CLEANUP_KIND = "cleanup/{kind}"
     const val HIDDEN_ALBUMS = "albums/hidden"
+    const val MAP = "map" // worldmap: Library > Map
     const val AUDIO = "audio" // formats: Library > Audio
 
     /** The three tab roots, in bar order. */
@@ -168,6 +170,7 @@ object Route {
         PHOTOS, ALBUMS, SEARCH, SETTINGS, SETTINGS_PAGE, ALBUM, COLLECTION, VIEWER, EDITOR, MEMORIES, MEMORY,
         PEOPLE, PEOPLE_CONSENT, PERSON, PERSON_REVIEW, VAULT, VAULT_SETUP,
         CLEANUP, CLEANUP_KIND, HIDDEN_ALBUMS, // polish4: stub routes removed
+        MAP, // worldmap
         AUDIO, // formats
     )
 
@@ -184,6 +187,9 @@ object Route {
 }
 
 // polish4: StubScreen and stubScreens removed; every route is a built screen.
+
+// worldmap: the Map screen pads its own bottom too (a set of its own, so the one below keeps its line for others to edit).
+private val padsItsOwnBottomWorldmap = setOf(Route.MAP)
 
 private val navItems = listOf(
     NavItem(Route.PHOTOS, "Photos", Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
@@ -284,7 +290,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                 LibraryOpenRequests(items, ::open) // formats: "Open with" on a library photo or video
                 val fullScreen = route in Route.fullScreen
                 val onTab = Route.isTab(route)
-                val bottom = if (fullScreen || route in padsItsOwnBottom) PaddingValues() else PaddingValues(bottom = barHost.clearance)
+                val bottom = if (fullScreen || route in padsItsOwnBottom || route in padsItsOwnBottomWorldmap) PaddingValues() else PaddingValues(bottom = barHost.clearance)
                 Row(Modifier.fillMaxSize()) {
                     if (rail && !fullScreen) {
                         NavRail(
@@ -428,6 +434,7 @@ private fun Routes(
                     val kind = CollectionKind.entries.firstOrNull { it.name == entry.arguments?.getString("kind") } ?: CollectionKind.FAVORITES
                     CollectionScreen(vm, settings, actions, kind, open, onBack = { nav.popBackStack() }, onSettings = onSettings, onOpenRoute = { nav.navigate(it) })
                 }
+                screen(Route.MAP) { MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // worldmap
                 screen(Route.AUDIO) { AudioEntry(onBack = { nav.popBackStack() }) } // formats
                 screen(Route.HIDDEN_ALBUMS) {
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
