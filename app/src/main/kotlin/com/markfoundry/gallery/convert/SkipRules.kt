@@ -2,6 +2,7 @@ package com.markfoundry.gallery.convert
 
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.edit.MediaFeatures
 
 /**
@@ -38,7 +39,7 @@ enum class SkipReason(val one: String, val many: String, val why: String) {
     /** The heading in the reasons list: "Motion Photos", "Already small". */
     val title: String get() = many.replaceFirstChar { it.uppercase() }
 
-    fun count(n: Int): String = "$n ${if (n == 1) one else many}"
+    fun count(n: Int): String = CleanupFormat.count(n, one, many)
 
     /** Failures at run time (the photo was tried) rather than rules checked before. */
     val failure: Boolean get() = this == FAILED_CHECK || this == NOT_SAVED || this == UNREADABLE

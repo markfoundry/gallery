@@ -2,6 +2,7 @@ package com.markfoundry.gallery.convert
 
 import com.markfoundry.gallery.actions.ArraySource
 import com.markfoundry.gallery.data.DateSource
+import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.edit.MediaFeatures
 import com.markfoundry.gallery.testItem
 import org.junit.Assert.assertEquals
@@ -179,5 +180,11 @@ class SkipRulesTest {
         assertNull(SkipRules.trailing(fileSize = 1_000 + 320_500, imageEnd = 1_000, trailer = null, explainedExtra = 320_000))
         // A Samsung trailer after the pictures is explained as before.
         assertNull(SkipRules.trailing(fileSize = 900_000, imageEnd = 1_000, trailer = SamsungTrailer.Trailer(1_000 + 300_000, listOf("Image_UTC_Data"), true), explainedExtra = 300_000))
+    }
+
+    @Test
+    fun theCountInAReasonRowHasThousandsSeparatorsLikeTheTotals() {
+        assertEquals("${CleanupFormat.count(4017)} already small", SkipReason.ALREADY_SMALL.count(4017))
+        assertEquals("1 photo with extra images inside", SkipReason.EXTRA_IMAGES.count(1))
     }
 }
