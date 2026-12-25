@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -335,7 +337,7 @@ private fun Controls(session: CutoutSession, modifier: Modifier = Modifier) {
     ) {
         val busy = session.working != null
         Column(
-            Modifier.padding(horizontal = Spacing.m, vertical = Spacing.s),
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Spacing.m, vertical = Spacing.s),
             verticalArrangement = Arrangement.spacedBy(Spacing.s),
         ) {
             FlowRow(
@@ -359,6 +361,7 @@ private fun Controls(session: CutoutSession, modifier: Modifier = Modifier) {
                     modifier = Modifier.padding(start = Spacing.s),
                 )
             }
+            Text(CutoutText.BACKGROUND_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(CutoutText.SOFTEN, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = Spacing.sm))
                 Slider(

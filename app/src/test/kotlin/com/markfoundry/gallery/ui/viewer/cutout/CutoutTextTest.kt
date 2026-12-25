@@ -34,6 +34,13 @@ class CutoutTextTest {
     }
 
     @Test
+    fun theLineUnderTheBackgroundChoicesSaysTheyOnlyChangeThePreview() {
+        val note = CutoutText.BACKGROUND_NOTE
+        assertTrue(note, note.contains("preview") && note.contains("see-through"))
+        assertTrue("one short line, not a paragraph: ${note.length} characters", note.length <= 70)
+    }
+
+    @Test
     fun theBackgroundChoicesAreTheFourTheBriefNamesWithDistinctLabels() {
         assertEquals(4, CutoutBackground.entries.size)
         assertEquals(CutoutBackground.entries.size, CutoutBackground.entries.map { it.label }.toSet().size)

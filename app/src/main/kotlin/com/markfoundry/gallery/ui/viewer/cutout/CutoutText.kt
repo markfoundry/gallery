@@ -12,6 +12,9 @@ internal object CutoutText {
     const val NO_SUBJECT = "No subject found"
     const val NO_SUBJECT_BODY = "Nothing in this photo stands out from its background. A clear person, pet or object works best."
     const val BACKGROUND = "Background"
+
+    /** Under the background choices: they change what is drawn here, not what Share, Save and Copy make. */
+    const val BACKGROUND_NOTE = "The background is for the preview only. Files stay see-through."
     const val SOFTEN = "Soften edge"
     const val STICKER = "Sticker"
     const val SHARE = "Share"
