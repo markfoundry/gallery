@@ -234,7 +234,8 @@ internal fun BoxScope.LiveTextOverlay(item: MediaItem, live: LiveTextState, zoom
 @Composable
 private fun LiveTextLines(live: LiveTextState, zoom: ZoomState) {
     val dot = LocalUiStyle.current.isDot
-    val primary = MaterialTheme.colorScheme.primary
+    // The tint of a picked line: the theme's colour, or Dot's signal red (Dot's own primary is black or white).
+    val pick = if (dot) Color(DotPalette.SIGNAL_DARK) else MaterialTheme.colorScheme.primary
     val density = LocalDensity.current
     val stroke = with(density) { ViewerSizes.motionRingStroke.toPx() }
     val gap = with(density) { DotSizes.dottedGap.toPx() }
@@ -262,7 +263,7 @@ private fun LiveTextLines(live: LiveTextState, zoom: ZoomState) {
         Canvas(Modifier.fillMaxSize()) {
             // Strokes keep their screen width however far the photo is zoomed.
             val s = zoom.scale.coerceAtLeast(1f)
-            for ((i, line) in live.lines.withIndex()) drawLine(line, i in live.selected, dot, primary, stroke / s, gap / s)
+            for ((i, line) in live.lines.withIndex()) drawLine(line, i in live.selected, dot, pick, stroke / s, gap / s)
         }
         // TalkBack: one checkbox per line, in reading order, over the line's box.
         for ((i, line) in live.lines.withIndex()) {
@@ -290,11 +291,13 @@ private fun LiveTextLines(live: LiveTextState, zoom: ZoomState) {
 }
 
 /**
- * One line's outline. Standard: a thin white outline with a faint fill, a theme-coloured fill when picked. Dot: a dotted
- * outline ("could be picked"), solid and filled once picked ("this is a thing", DESIGN-DOT 3.3).
+ * One line's outline: white over a dark halo, so it shows on a white page and a black one. Standard: a solid outline, and a
+ * [pick] fill once picked. Dot: a dotted outline ("could be picked"), solid once picked ("this is a thing", DESIGN-DOT 3.3).
+ * The box is grown a little first: the detector's box hugs the glyphs, and an outline on the glyphs would hide their edges.
  */
-private fun DrawScope.drawLine(line: OcrLine, picked: Boolean, dot: Boolean, primary: Color, stroke: Float, gap: Float) {
-    val q = line.quad.scaled(size.width, size.height)
+private fun DrawScope.drawLine(line: OcrLine, picked: Boolean, dot: Boolean, pick: Color, stroke: Float, gap: Float) {
+    val raw = line.quad.scaled(size.width, size.height)
+    val q = raw.grown(maxOf(raw.height * GROW, stroke * 2f))
     val path = Path().apply {
         moveTo(q.tl.x, q.tl.y)
         lineTo(q.tr.x, q.tr.y)
@@ -302,21 +305,20 @@ private fun DrawScope.drawLine(line: OcrLine, picked: Boolean, dot: Boolean, pri
         lineTo(q.bl.x, q.bl.y)
         close()
     }
-    val fill = when {
-        picked && dot -> Color.White.copy(alpha = PICKED_DOT_FILL)
-        picked -> primary.copy(alpha = PICKED_FILL)
-        dot -> Color.Transparent
-        else -> Color.White.copy(alpha = IDLE_FILL)
-    }
-    if (fill != Color.Transparent) drawPath(path, fill, style = Fill)
-    val style = if (dot && !picked) {
-        Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.01f, gap), 0f))
+    if (picked) drawPath(path, pick.copy(alpha = if (dot) PICKED_DOT_FILL else PICKED_FILL), style = Fill)
+    val dotted = dot && !picked
+    fun style(width: Float) = if (dotted) {
+        Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = PathEffect.dashPathEffect(floatArrayOf(0.01f, gap), 0f))
     } else {
-        Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round)
     }
-    drawPath(path, Color.White, style = style)
+    drawPath(path, Color.Black.copy(alpha = HALO), style = style(stroke * HALO_WIDTH))
+    drawPath(path, Color.White, style = style(stroke))
 }
 
-private const val IDLE_FILL = 0.12f
-private const val PICKED_FILL = 0.45f
-private const val PICKED_DOT_FILL = 0.28f
+/** How much a line's box grows for drawing, as a share of its height. */
+private const val GROW = 0.18f
+private const val PICKED_FILL = 0.4f
+private const val PICKED_DOT_FILL = 0.35f
+private const val HALO = 0.6f
+private const val HALO_WIDTH = 2.5f

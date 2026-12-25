@@ -33,6 +33,19 @@ data class Quad(val tl: Pt, val tr: Pt, val br: Pt, val bl: Pt) {
         return true
     }
 
+    /** The box with every side moved [by] outwards along its own edges (for drawing: a detector box hugs the glyphs). */
+    fun grown(by: Float): Quad {
+        val u = unit(tl, tr, 1f, 0f)
+        val v = unit(tl, bl, 0f, 1f)
+        fun at(p: Pt, su: Float, sv: Float) = Pt(p.x + su * by * u.x + sv * by * v.x, p.y + su * by * u.y + sv * by * v.y)
+        return Quad(at(tl, -1f, -1f), at(tr, 1f, -1f), at(br, 1f, 1f), at(bl, -1f, 1f))
+    }
+
+    private fun unit(a: Pt, b: Pt, fx: Float, fy: Float): Pt {
+        val d = dist(a, b)
+        return if (d == 0f) Pt(fx, fy) else Pt((b.x - a.x) / d, (b.y - a.y) / d)
+    }
+
     /** How far (x, y) is from the box: 0 inside, else the gap to the nearest edge. */
     fun distanceTo(x: Float, y: Float): Float {
         if (contains(x, y)) return 0f

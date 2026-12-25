@@ -31,6 +31,8 @@ class LiveTextTextTest {
         // The limits the brief names: no handwriting, no Hindi yet.
         assertTrue(LiveTextText.LIMITS.contains("handwriting"))
         assertTrue(LiveTextText.LIMITS.contains("Hindi"))
+        // Found on the first real run: PP-OCRv4 drops spaces in small English print.
+        assertTrue(LiveTextText.LIMITS.contains("spaces"))
         assertTrue(about.contains("6,252"))
         assertFalse(LiveTextText.about(0).contains("0 photos"))
         assertTrue(LiveTextText.PRIVACY.contains("no internet permission"))

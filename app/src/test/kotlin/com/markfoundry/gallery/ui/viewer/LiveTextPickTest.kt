@@ -58,6 +58,26 @@ class LiveTextPickTest {
     }
 
     @Test
+    fun aGrownQuadIsLargerOnEverySideAlongItsOwnAxes() {
+        val g = box(10f, 10f, 10f, 4f).grown(2f)
+        assertEquals(Pt(8f, 8f), g.tl)
+        assertEquals(Pt(22f, 8f), g.tr)
+        assertEquals(Pt(22f, 16f), g.br)
+        assertEquals(Pt(8f, 16f), g.bl)
+    }
+
+    @Test
+    fun aRotatedQuadGrowsAlongItsOwnEdgesNotTheScreensAxes() {
+        // Text running straight down: its "right" edge points down the screen.
+        val down = Quad(Pt(10f, 0f), Pt(10f, 10f), Pt(0f, 10f), Pt(0f, 0f))
+        val g = down.grown(1f)
+        assertEquals(Pt(11f, -1f), g.tl)
+        assertEquals(Pt(11f, 11f), g.tr)
+        assertEquals(Pt(-1f, 11f), g.br)
+        assertEquals(Pt(-1f, -1f), g.bl)
+    }
+
+    @Test
     fun toggleAddsAndRemoves() {
         val once = LiveTextPick.toggle(emptySet(), 2)
         assertEquals(setOf(2), once)

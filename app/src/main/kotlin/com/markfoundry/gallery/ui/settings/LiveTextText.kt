@@ -14,7 +14,8 @@ enum class TextAction { SCAN_NOW, PAUSE, RESUME, NONE }
 
 /** Everything the Live Text page needs to say, from the state. Pure, so the copy and the rules are unit tested. */
 object LiveTextText {
-    const val LIMITS = "It reads printed Chinese and English only. It does not read handwriting or Hindi yet, and text that is upside down is missed."
+    const val LIMITS = "It reads printed Chinese and English only. It does not read handwriting or Hindi yet, and text that is upside down is missed. " +
+        "In small English print it sometimes leaves out the spaces between words."
     const val PRIVACY = "Nothing leaves this phone: Photos has no internet permission."
     const val STORED = "The words it finds are kept in the app's own storage, as plain text that only Photos can open. " +
         "Photos in the Trash, in hidden albums and in the Vault are never read."
