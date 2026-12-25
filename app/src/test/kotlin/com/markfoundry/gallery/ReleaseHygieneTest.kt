@@ -94,4 +94,13 @@ class ReleaseHygieneTest {
         assertFalse(manifest.contains("MANAGE_EXTERNAL_STORAGE"))
         assertFalse(manifest.contains("QUERY_ALL_PACKAGES"))
     }
+
+    @Test
+    fun onnxRuntimeKeepsItsNamesBecauseItsNativeCodeLooksClassesUpByName() {
+        // 12-25 on the S24: Smart search and People crashed in OrtSession.run with "JNI DETECTED ERROR: java_class == null in
+        // GetMethodID". The native library finds ai.onnxruntime classes by name and R8 had renamed them. Unit tests and the
+        // emulator ran debug builds, which are not shrunk, so only a release build on a phone showed it.
+        val rules = File("proguard-rules.pro").readText()
+        assertTrue(Regex("""(?m)^-keep\s+class\s+ai\.onnxruntime\.\*\*\s*\{\s*\*;\s*\}""").containsMatchIn(rules))
+    }
 }
