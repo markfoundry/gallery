@@ -100,6 +100,8 @@ internal fun FilterSheet(
     onApply: (SearchFilters) -> Unit,
     onDismiss: () -> Unit,
     tags: List<TagRef> = emptyList(),
+    /** Some photo has stars: "Rated 4+" is worth offering even when no photo has a tag. */
+    rated: Boolean = false,
 ) {
     val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
@@ -138,11 +140,13 @@ internal fun FilterSheet(
             }
             FilterGroup("Folder") { FolderChoice(draft.folder, folders) { draft = draft.copy(folder = it) } }
             // Tags (12-25): "Rated 4+" and "Has tag" for every photo, then the most used tags (the rest are typed as #tag).
-            if (tags.isNotEmpty() || draft.minRating > 0 || draft.tagged) {
+            if (rated || tags.isNotEmpty() || draft.minRating > 0 || draft.tagged) {
                 FilterGroup("Rating") {
                     Choice("Any", draft.minRating == 0) { draft = draft.copy(minRating = 0) }
                     for (n in RATING_CHOICES) Choice(Term.MinRating(n).label, draft.minRating == n) { draft = draft.copy(minRating = if (draft.minRating == n) 0 else n) }
                 }
+            }
+            if (tags.isNotEmpty() || draft.tagged) {
                 FilterGroup("Tags") {
                     Choice(Term.AnyTag.label, draft.tagged) { draft = draft.copy(tagged = !draft.tagged) }
                     val chosen = draft.tags.map { TagNames.key(it) }.toSet()

@@ -463,6 +463,7 @@ fun SearchTab(
             },
             onDismiss = { sheet = false },
             tags = tagRefs,
+            rated = index?.anyRated == true,
         )
     }
 }
