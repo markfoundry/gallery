@@ -29,6 +29,14 @@ data class ModelConsent(
 
     fun revoke(key: String): ModelConsent = copy(models = models - key)
 
+    /**
+     * What is left of the permission for [model] once its files are deleted: none. The permission was given for fetching the
+     * files, so it goes with them and the next use asks on the sheet again ("stops until you download it again" says the
+     * Delete dialog). The master switch [allowAll] is not touched: while it is on, models download without asking, by its own
+     * words.
+     */
+    fun afterDelete(model: CatalogModel): ModelConsent = revoke(model.consentKey)
+
     fun withAllowAll(on: Boolean): ModelConsent = if (on) copy(allowAll = true) else copy(allowAll = false, models = emptySet())
 
     fun withMobileData(on: Boolean): ModelConsent = copy(mobileData = on)

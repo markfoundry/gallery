@@ -12,6 +12,8 @@ import androidx.compose.runtime.snapshotFlow
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BlurredCopies
 import com.markfoundry.gallery.domain.CopyNote
+import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelRuntime
 import com.markfoundry.gallery.ml.cutout.BitmapPixelSource
 import com.markfoundry.gallery.ml.cutout.CutoutFailure
 import com.markfoundry.gallery.ml.cutout.CutoutRender
@@ -71,6 +73,13 @@ internal class CutoutSession(
     var phase: CutoutPhase by mutableStateOf(CutoutPhase.Loading)
         private set
 
+    /**
+     * [start] has been called and the model was usable: the screen is the cut-out's own (see [CutoutModelGate]). A failure of the
+     * model itself puts it back, so the screen can ask for the file again.
+     */
+    var begun: Boolean by mutableStateOf(false)
+        private set
+
     /** The photo at screen size, shown dimmed while the model works. */
     var photo: Bitmap? by mutableStateOf(null)
         private set
@@ -99,6 +108,7 @@ internal class CutoutSession(
 
     /** Starts (or restarts, after a failure) looking for the subject. */
     fun start() {
+        begun = true
         runJob?.cancel()
         previewJob?.cancel()
         phase = CutoutPhase.Loading
@@ -125,7 +135,14 @@ internal class CutoutSession(
                 throw e
             } catch (t: Throwable) {
                 Log.w(TAG, "start: id=${item.id} failed", t)
-                phase = CutoutPhase.Failed(CutoutFailure.of(t))
+                val reason = CutoutFailure.of(t)
+                phase = CutoutPhase.Failed(reason)
+                if (reason == CutoutFailure.MODEL) {
+                    // The model file was not usable (gone, changed, unreadable). Let the screen look at it again: if the file is
+                    // not there or not the pinned one it shows the model panel (and its Download) instead of a dead end.
+                    begun = false
+                    ModelRuntime.get(context).modelsChanged(ModelCatalog.CUTOUT)
+                }
             }
         }
     }

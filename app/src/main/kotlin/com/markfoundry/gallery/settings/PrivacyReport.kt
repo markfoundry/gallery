@@ -228,7 +228,7 @@ object PrivacyReport {
         // Model downloads (owner decision 12-25): the other models, and which downloads you allowed.
         Stored(
             StoreGroup.MODELS, Folder.NO_BACKUP, "models",
-            "Model files you downloaded for Live Text and Cutout, checked against their fingerprints; a download that is not finished is kept here until it is",
+            "Model files you downloaded: Live Text (about 16 MB) and Cut out subject (4.6 MB), checked against their fingerprints; a download that is not finished is kept here until it is",
         ),
         Stored(StoreGroup.MODELS, Folder.NO_BACKUP, "model-consent.json", "Which model downloads you allowed (by model and file list, so a model whose files change asks again), and whether they may use mobile data"),
         // Live Text (12-25): the words found in photos, made on this phone with the two downloaded model files.

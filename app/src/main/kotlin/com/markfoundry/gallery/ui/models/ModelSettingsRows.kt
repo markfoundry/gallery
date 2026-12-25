@@ -120,8 +120,9 @@ private class ModelRow(val model: CatalogModel, val ui: ModelUi, val sizes: Mode
 
 /**
  * "Downloaded models": each model that is here, being fetched or damaged, with its size and Delete (after a confirm),
- * then "Delete all models". Smart search's model is always listed, so its Download is one tap from Settings; the others
- * appear when a feature asks for them. Nothing is deleted without a tap on the confirm.
+ * then "Delete all models". Smart search's model and the cut-out model are always listed, so their Download is one tap from
+ * Settings (Cutout has no settings page of its own; Live Text has, and is listed once it is asked for). Nothing is deleted
+ * without a tap on the confirm.
  */
 @Composable
 fun DownloadedModelsRows(flash: Boolean) {
@@ -137,7 +138,7 @@ fun DownloadedModelsRows(flash: Boolean) {
     val rows = all.map { m ->
         val ui = rememberModelUi(m).value
         ModelRow(m, ui, rememberModelSizes(m, ui).value)
-    }.filter { it.model === ModelCatalog.CLIP || it.ui !is ModelUi.Missing || it.sizes.total > 0 }
+    }.filter { it.model === ModelCatalog.CLIP || it.model === ModelCatalog.CUTOUT || it.ui !is ModelUi.Missing || it.sizes.total > 0 }
     val here = rows.sumOf { it.sizes.total }
     val count = rows.size + if (here > 0) 1 else 0
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
@@ -165,9 +166,9 @@ fun DownloadedModelsRows(flash: Boolean) {
         val model = all.firstOrNull { it.id == target }
         val title = if (model != null) ModelsText.deleteTitle(model) else ModelsText.DELETE_ALL_TITLE
         val body = if (model != null) {
-            ModelsText.deleteBody(model, rows.firstOrNull { it.model === model }?.sizes?.total ?: 0, locale)
+            ModelsText.deleteBody(model, rows.firstOrNull { it.model === model }?.sizes?.total ?: 0, locale, consent.allowAll)
         } else {
-            ModelsText.deleteAllBody(here, locale)
+            ModelsText.deleteAllBody(here, locale, consent.allowAll)
         }
         AlertDialog(
             onDismissRequest = { deleting = null },

@@ -100,9 +100,13 @@ class ModelRuntime private constructor(private val app: Context) {
     /** Withdraws the permission for one model (it asks again next time) and stops its download. */
     fun revoke(model: CatalogModel) = consent.update { it.revoke(model.consentKey) }
 
-    /** Deletes [model]'s files (and anything unfinished). Smart search's own state follows. */
+    /**
+     * Deletes [model]'s files (and anything unfinished). Smart search's own state follows. The permission given for the model
+     * goes with them ([ModelConsent.afterDelete]), so the next use asks on the sheet again instead of downloading quietly.
+     */
     suspend fun delete(model: CatalogModel) = withContext(Dispatchers.IO) {
         cancel(model)
+        consent.update { it.afterDelete(model) }
         if (model === ModelCatalog.CLIP) {
             SmartScheduler.stopAll(app)
             SmartRuntime.get(app).removeModels()

@@ -21,7 +21,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.markfoundry.gallery.ml.CatalogModel
-import com.markfoundry.gallery.ml.FailureKind
 import com.markfoundry.gallery.ml.ModelUi
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
@@ -61,7 +60,9 @@ fun ModelProgress(ui: ModelUi, model: CatalogModel, modifier: Modifier = Modifie
  * The buttons that fit where [model] stands: Download (Resume when part of it is here), Download now on mobile data while it
  * waits for Wi-Fi, Cancel while it is queued, running or retrying, Try again after a failure that a second attempt can fix,
  * Delete when it is here ([onDelete] is null where the screen keeps its own Remove). [idleExtras] sit after Download: the
- * Smart search page puts Choose folder and Choose files there.
+ * Smart search page puts Choose folder and Choose files there. [retryAnyFailure]: a screen that has no row of its own to fall back
+ * on (Cut out) offers Try again after every failure, also the ones a second attempt may not fix (a 404, a refused address): a new
+ * request replaces the failed work, so an app update that fixes the address is not held back by the old failure.
  */
 @Composable
 fun ModelActions(
@@ -71,6 +72,7 @@ fun ModelActions(
     partialBytes: Long,
     modifier: Modifier = Modifier,
     onDelete: (() -> Unit)? = null,
+    retryAnyFailure: Boolean = false,
     idleExtras: @Composable () -> Unit = {},
 ) {
     FlowRow(
@@ -98,9 +100,10 @@ fun ModelActions(
             is ModelUi.Downloading, is ModelUi.Retrying ->
                 OutlinedButton(onClick = { downloads.cancel(model) }) { Text(dotCase(ModelsText.CANCEL)) }
             is ModelUi.Failed -> {
-                when {
-                    ui.failure.kind == FailureKind.NO_CONSENT -> FilledTonalButton(onClick = { downloads.request(model) }) { Text(dotCase(download)) }
-                    ModelsText.canRetry(ui.failure) -> FilledTonalButton(onClick = { downloads.request(model) }) { Text(dotCase(ModelsText.RETRY)) }
+                when (ModelsText.failureButton(ui.failure, retryAnyFailure)) {
+                    FailureButton.DOWNLOAD -> FilledTonalButton(onClick = { downloads.request(model) }) { Text(dotCase(download)) }
+                    FailureButton.TRY_AGAIN -> FilledTonalButton(onClick = { downloads.request(model) }) { Text(dotCase(ModelsText.RETRY)) }
+                    FailureButton.NONE -> Unit
                 }
                 idleExtras()
             }

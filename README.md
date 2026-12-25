@@ -74,7 +74,7 @@ Change one of a look's settings and it becomes Custom, so your tweaks are kept. 
 - A strip of thumbnails above the toolbar lets you jump along. You can turn it off.
 - Videos start muted. Choose Off, Muted or With sound.
 - GIFs and animated WebP play. Motion Photos play their moving part.
-- **Cut out subject** (More menu): lifts the person, pet or object out of the background on the phone. Preview it on see-through, white, black or colour, soften the edge, add a white sticker border, then share it as a PNG, save it as a new PNG copy or copy it. The original is never changed.
+- **Cut out subject** (More menu): lifts the person, pet or object out of the background on the phone. Preview it on see-through, white, black or colour, soften the edge, add a white sticker border, then share it as a PNG, save it as a new PNG copy or copy it. The original is never changed. It needs a 4.6 MB model file, downloaded once: the first time you open it, a sheet names the file and where it comes from, and nothing downloads until you say Download. After that it works offline.
 - **Convert to HEIC** and **Compress** (More menu, and the selection menu for several photos): turn a JPG into a smaller HEIC, or shrink a JPG, PNG or WebP by quality and size, and see the new size before you save. The JPG is kept unless you choose to move it to Trash; a compressed photo is saved as a copy or replaces the original, as you set for edits. Both have Undo.
 - Rotate left or right keeps the file's format and size: a JPEG changes only its orientation, a HEIC changes only its rotation flag and stays a HEIC of the same size. PNG and WebP are saved as a rotated copy in the same format. A JPEG copy is made only if you ask for it, and animated pictures are not rotated.
 
@@ -230,9 +230,10 @@ Not in the app yet:
 
 - Android 11 or newer.
 - A phone with a 64-bit ARM processor (arm64), which most recent phones have.
-- About 40 MB of space for the app.
+- About 38 MB of space for the app.
 - Smart search: about 150 MB more for its model files, plus the small index. Downloading them needs an internet connection once; searching never does.
 - Live Text: about 16 MB more for its two model files, downloaded once when you ask, plus the small text index.
+- Cut out subject: about 5 MB more for its model file, downloaded once when you ask.
 
 Some parts need a newer Android: media management and AVIF need Android 12, choosing only some photos needs Android 14.
 
@@ -333,7 +334,7 @@ Only the copyright holder, markfoundry, can do those things or give permission. 
 
 ### Third-party credits
 
-Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, Live Text uses PaddleOCR's PP-OCRv4 text models (as ONNX files by RapidOCR), Cut out subject uses U-2-Net small, and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
+Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, Live Text uses PaddleOCR's PP-OCRv4 text models (as ONNX files by RapidOCR), Cut out subject uses U-2-Net small (downloaded on request), and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
 
 ### Contributing
 

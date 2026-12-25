@@ -178,16 +178,19 @@ PP-OCRv4 text detector and recognizer (Live Text), downloaded on request
             (Apache License 2.0 above). RapidOCR's own notes on dictionaries
             were not read offline: the owner may confirm them (docs/LIVE-TEXT.md).
 
-U-2-Net small, subject cut-out (Cut out subject), bundled in the app
+U-2-Net small, subject cut-out (Cut out subject), downloaded on request
   By:       Xuebin Qin and the U-2-Net authors. The ONNX file is the
             u2netp release asset of the rembg project (Daniel Gatis), which
             hosts it; Photos runs it the way rembg does.
   Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
   Project:  https://github.com/xuebinqin/U-2-Net
             https://github.com/danielgatis/rembg
-  File:     u2netp.onnx, 4,574,861 bytes, stored as
-            app/src/main/assets/models/cutout_u2netp.onnx
+  File:     u2netp.onnx, 4,574,861 bytes
             SHA-256 309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8
+            Photos does not contain this file. After you say yes it downloads
+            it from github.com (danielgatis/rembg, release v0.0.0; GitHub
+            passes the download on to its release servers) into its own
+            storage and checks the size and SHA-256 above.
   Note:     The LICENSE file in the U-2-Net repository (fetched 25 Dec 2026)
             is the standard Apache 2.0 text. licenses/Apache-2.0.txt has the
             same terms without the unfilled "How to apply" appendix.

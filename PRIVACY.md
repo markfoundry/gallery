@@ -101,7 +101,7 @@ While Smart search is off and was never set up, none of these files exist.
 
 | File | Folder | What it holds |
 |---|---|---|
-| `models` | no_backup | The other model files you downloaded (Live Text and Cutout), checked against their fingerprints. A download that is not finished is kept as `.dl` and `.dl.json` files until it is |
+| `models` | no_backup | The other model files you downloaded, checked against their fingerprints: Live Text (`ppocr-v4/`, about 16 MB) and Cut out subject (`u2netp/u2netp.onnx`, 4.6 MB). A download that is not finished is kept as `.dl` and `.dl.json` files until it is |
 | `model-consent.json` | no_backup | Which model downloads you allowed (by model and by the list of its files and addresses, so a model whose files change asks again), and whether they may use mobile data. Kept apart from the settings file, so restoring a settings backup can never turn a download on |
 
 Settings > Privacy > Downloaded models lists each model with its size.
@@ -122,7 +122,7 @@ Photos has the `INTERNET` permission for one reason: to fetch model files that a
 |---|---|---|
 | `huggingface.co`, and the download servers it hands over to under `hf.co` and `huggingface.co` | Smart search model (CLIP ViT-B/32, MIT licence) | `vision_model_quantized.onnx` (89,117,001 bytes), `text_model_quantized.onnx` (64,504,507), `vocab.json` (862,328), `merges.txt` (524,619), `preprocessor_config.json` (520). 155,008,975 bytes in all |
 | `huggingface.co`, same servers | Live Text model (PP-OCRv4 by RapidOCR, Apache 2.0) | `ocr_det.onnx` (4,745,517 bytes), `ocr_rec.onnx` (10,857,958) |
-| `github.com`, and its release servers `objects.githubusercontent.com` and `release-assets.githubusercontent.com` | Cutout model (u2netp from rembg, Apache 2.0) | `u2netp.onnx` (4,574,861 bytes) |
+| `github.com`, and its release servers `objects.githubusercontent.com` and `release-assets.githubusercontent.com` | Cutout model for Cut out subject (u2netp from rembg, Apache 2.0). Opening Cut out subject without it asks first, on the same sheet | `u2netp.onnx` (4,574,861 bytes) |
 
 Any other host is refused. A redirect is checked again, hop by hop, and at most five are followed.
 
