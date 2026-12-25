@@ -1,0 +1,134 @@
+# Tags, ratings and colour labels
+
+Written 25 Dec 2026 (branch `feat/tags`). A tag is a word you put on a photo ("beach", "receipt"). Each photo can
+also carry 0 to 5 stars and one of six colour labels. Search can filter by all three.
+
+**Tags, stars and labels live only in the app's database (`databases/tags.db`).** They are not written into the photo
+files and they are not in the "Back up settings" file. Uninstalling Photos, clearing its data or moving to a new
+phone loses them. Other apps never see them. The Privacy page and `PRIVACY.md` list the file. Whether to also write
+tags into the files (XMP) is an open choice for the owner, see section 9.
+
+## 1. What you can do
+
+- **Info sheet (swipe up on a photo):** tag chips (tap a chip to remove it), "Add tag" with autocomplete and
+  "Create "x"" inline, five stars (tap the same star again to clear), six colour dots plus "none".
+- **Suggested tags:** up to three one-tap chips under the tags, only when Smart search is ready (section 6).
+- **Selection:** More > "Tag...". One sheet for many photos: each tag shows All, Some (mixed) or None; tap cycles
+  it. Stars and label apply to all chosen photos. Each tap is saved at once; Done closes the sheet and ends the
+  selection.
+- **Library > Tags:** every tag with its photo count, then a grid of that tag's photos (the normal `MediaGrid`).
+  The "Options" button on a row (and on the grid's top bar): rename, colour, merge into another tag, delete. Deleting a tag only removes the tag
+  from photos. It never touches a photo. Delete and merge show Undo.
+- **Search:** `#beach` (or `#"new year"`) is a tag filter and combines with every other filter. The start page lists
+  your tags as chips. The filter sheet has "Rating" (Any, Rated 3+, 4+, 5) and "Tags" (Has tag, and your tags).
+  Typing text suggests matching tags (at most two among other suggestions; up to six after a leading `#`).
+
+Names are 1 to 40 characters, trimmed, inner spaces folded. Two names are the same when they differ only by case
+(`Beach` and `beach`); the first spelling you typed is kept. Creating a duplicate picks the existing tag.
+
+## 2. Where it is stored and why not `library-index.db`
+
+The task asked for tables in the app database. `library-index.db` is a disposable cache of MediaStore: it is dropped
+and rebuilt on a schema change, a damaged read or when photo access is withdrawn. Tags are user work and cannot be
+rebuilt, so they got a durable file of their own, `databases/tags.db` (`data/TagsSql.kt`, `data/TagStore.kt`).
+`databases/` is excluded from backup and device transfer like the app's other databases.
+
+| Table | Columns | Notes |
+|---|---|---|
+| `tags` | `id`, `name` (NOCASE, UNIQUE), `colour` | colour 0 = none, 1 to 6 |
+| `media_prints` | `media_id` (PK), `path`, `name`, `size`, `missing_ms` | one row per photo that has anything set; the print is how the photo is found again |
+| `media_tags` | `media_id`, `tag_id` | both foreign keys `ON DELETE CASCADE`, index on `tag_id` |
+| `ratings` | `media_id` (PK), `stars`, `colour_label` | cascades from `media_prints` |
+
+- **Migration:** `TagsSql.VERSION = 1`. `STEPS[v - 1]` takes a file from v - 1 to v and may only add (table, column,
+  index). `onUpgrade` runs the missing steps, `onDowngrade` does nothing (an older app reads a newer file as is).
+  `TagsSqlTest` creates a file at version 1, writes data, runs an added step on top and checks the data survived.
+- **Damaged file:** moved aside as `tags.db.bak`, never deleted, and the app starts with no tags.
+- **Writes:** `TagStore.update` changes the in-memory `TagLibrary` at once (a StateFlow the screens read) and queues
+  the SQL on one single-thread writer, so order is kept. A failed write triggers a full rewrite from memory.
+  `remap` waits for its write before it returns.
+
+## 3. Which file a tag belongs to
+
+A tag belongs to a file, not to a MediaStore id: ids change when a file is converted or re-indexed. Each row in
+`media_prints` carries id, folder, name and size, and the match uses the same rule as `data/SameFile`: same id with
+the same size, or same id with the same name and folder; failing that, same folder, name and size. A photo that is
+moved to another folder by Photos is carried along by its id.
+
+`TagStore.reconcile` runs when the library loads (`rememberTagReconcile` in `AppRoot`): it repairs ids, marks photos
+that are gone as missing and drops them only after 30 days (an unplugged SD card must not cost your tags). It never
+drops anything on an empty read, and holds the whole pass if it would drop more than 50 photos and more than half
+of what is kept. Photos in Trash keep their tags.
+
+## 4. Keeping tags when a file is replaced: `remap`
+
+When the app replaces a file by an equivalent one (a JPG converted to HEIC, an edit that replaces the original, and
+Undo of either), call once, after the new file exists:
+
+```kotlin
+TagStore.get(context).remap(listOf(TagIdChange(oldId, newId, FilePrint(oldName, oldPath, oldSize), FilePrint(newName, newPath, newSize))))
+```
+
+It returns how many photos moved. It is safe to call twice, `TagIdChange.reversed()` is the Undo, and a new file
+that already has tags gets both sets (its own rating and label win). `TagsTest` and `TagStoreTest` cover it.
+
+The `heicconv` branch has a registry (`convert/MediaIdRemap.kt`, `IdChange(oldId, newId, old: FileId, new: FileId)`).
+One line connects tags to it after both branches merge:
+
+```kotlin
+MediaIdRemap.register(store("tags") { ch -> TagStore.get(app).remap(ch.map {
+    TagIdChange(it.oldId, it.newId, FilePrint(it.old.name, it.old.path, it.old.size), FilePrint(it.new.name, it.new.path, it.new.size)) }) })
+```
+
+This line is not in this branch because `MediaIdRemap` is not on main.
+
+## 5. Search
+
+`#word` and `#"two words"` become a tag term (a lone `#` stays plain text). Terms are ANDed with the date, album,
+type and Smart search terms. `SearchFilters` gained `tags`, `minRating` and `tagged`; old saved filter strings still
+decode. `SearchIndex.build(items, zone, albums, tags)` adds a per-photo overlay (tag ids, stars) so a tag lookup is
+an array scan, not a query. `#tag` does not work inside the search box of an album's own page (that index has no tag
+overlay).
+
+## 6. Suggested tags
+
+- Only when Smart search is on and ready, and only for a photo that already has a stored vector. **No image is run
+  through a model for this.**
+- `TagVocabulary.LABELS`: 60 everyday words (beach, sunset, food, receipt, pet...), each with a phrase for CLIP
+  ("a photo of a beach"). The text model embeds them once; the result is cached in `no_backup/tag-labels.bin` (CRC
+  and vocabulary version checked, rebuilt if either is wrong or the model changed).
+- `TagSuggestions.rank`: cosine of the photo's stored vector against each label, drop labels the photo already has,
+  keep those at or above `SuggestTuning.FLOOR`, top `SuggestTuning.MAX` (3). Chips are never applied by themselves.
+- Code: `domain/TagSuggest.kt` (pure), `data/TagSuggester.kt` (Android adapter), `SmartRuntime.vectorOf` and
+  `embedTexts` (the only ONNX touch).
+
+## 7. Colours
+
+The six colour labels (red, orange, yellow, green, blue, purple) are fixed hues in `ui/tags/TagParts.kt`, not scheme
+colours: a "red" label must stay red under every accent colour, light and dark. Everything else on the new screens
+uses `MaterialTheme.colorScheme`. Every label also has a name read by TalkBack, so colour is not the only signal.
+
+## 8. UNVERIFIED (nothing here could be tuned on real photos)
+
+| What | Value | Check on the phone |
+|---|---|---|
+| `SuggestTuning.FLOOR` | 0.25 (Smart search's own floor) | Open 20 photos with Smart search ready. Chips that are plainly wrong mean raise it (try 0.27 to 0.30); photos with no chip that clearly show a label mean lower it |
+| Label phrases in `TagVocabulary` | "a photo of x" style | Same check. A label that never fires or always fires gets a better phrase, and `TagVocabulary.VERSION` goes up so the cache is rebuilt |
+| `SuggestTuning.MAX` | 3 | Taste |
+| `PRUNE_GRACE_MS` (30 days), `PRUNE_FLOOR` (50) | as Virtual albums | Pull an SD card with tagged photos on it, put it back within a month: tags must be there |
+| Dot and other Looks on a real display | screenshots on the emulator only | Look at the Tag sheet, Info row and Tags list in Dot at font scale 1.5 |
+
+## 9. For the owner
+
+- Decide whether tags and ratings should also be written into the photo files (XMP) so other apps and a new phone
+  keep them. This build does not, on purpose: it would change files and need write access per photo.
+- Add the `MediaIdRemap` line in section 4 when `heicconv` and `tags` are merged.
+- No "Export tags" file exists yet. It would be the only way to carry tags to another phone.
+
+## 10. Tests
+
+`TagsTest` (model: CRUD, case-insensitive uniqueness, bulk add/remove with mixed state, merge, remap, reconcile,
+50k "photos with tag"), `TagsSqlTest` (every statement against the real `sqlite3`: schema, cascade, upgrade),
+`TagStoreTest` (ordering, healing, restore), `TagSearchTest` (parser, filters, suggestions, 50k index overlay),
+`TagSuggestTest` (ranking with synthetic vectors, cache file), `TagTextTest` (copy), plus the existing lint tests
+(`DotKitGuardTest`, `DpLiteralLintTest`, `StoredDataTest`, `RouteTest`, `SmartPurityTest`).

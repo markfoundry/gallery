@@ -37,6 +37,7 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `library-index.db` | no_backup | A copy of Android's photo list for a quick start: names, folders, sizes, dates |
 | `cleanup_index.db` | databases | Fingerprints (hashes) of photos, to find duplicates, similar shots and blur |
 | `places/locations.bin` | files | Where photos were taken, read from the photos, for Trips |
+| `tag-labels.bin` | no_backup | Numbers for about 60 everyday words (beach, food, receipt...), made on this phone from the Smart search model, to suggest tags. Exists only after Smart search is set up |
 | `androidx.work.workdb` | no_backup | Android's list of background work, for a scan you start |
 
 **Your choices**
@@ -47,6 +48,7 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `album_prefs.json` | files | Pinned, hidden and sorted albums |
 | `virtual_albums.json` | files | Albums you make and the photos in them |
 | `date_overrides.json` | files | Dates you set with "In Photos only" (those files are not changed) |
+| `tags.db` | databases | Tags, star ratings and colour labels you set on photos. The photo files are not changed, and the settings backup file does not include this |
 | `recent_searches.json` | files | Recent searches |
 | `search_prefs.json` | files | Notes you closed in Search |
 | `memories.json` | files | Memories you hid and their covers |

@@ -48,6 +48,7 @@ Everything that is not the timeline lives in the Library tab.
 - **Memories:** Recent days, On this day and Trips.
 - **Trash:** deleted items wait here for 30 days, then Android removes them. Restore them or delete them for good.
 - **Tools:** People, Vault and Cleanup.
+- **Tags:** put tags, stars and a colour label on photos, then open them from Library > Tags or type `#beach` in Search. They stay in Photos only: the files are not changed.
 
 You can also move or copy photos to another folder.
 
