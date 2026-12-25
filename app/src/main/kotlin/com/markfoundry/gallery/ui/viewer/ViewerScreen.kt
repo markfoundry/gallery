@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.viewer
 
 import android.content.Context
+import android.os.Build
 import android.text.format.DateFormat
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.BackHandler
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -104,6 +106,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.ui.components.dot.OnBlack
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
+import com.markfoundry.gallery.ui.viewer.cutout.CutoutScreen
+import com.markfoundry.gallery.ui.viewer.cutout.CutoutText
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.actions.MediaActions
@@ -117,6 +121,7 @@ import com.markfoundry.gallery.data.ViewerSession
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.ViewerPaging
+import com.markfoundry.gallery.ml.cutout.CutoutSupport
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.components.BarToolbar
@@ -281,6 +286,8 @@ private fun ViewerContent(
     var dateEditId by rememberSaveable { mutableStateOf<Long?>(null) }
     // The item whose location is being removed (owner request 12-25).
     var locationEditId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // cutout: the item "Cut out subject" is open for (a screen over the viewer; not kept across a restart).
+    var cutoutId by remember { mutableStateOf<Long?>(null) }
     val autoHide = settings.tapToHideUi && !touchExploration
     val toggleChrome = { if (autoHide) chrome = !chrome }
 
@@ -600,6 +607,7 @@ private fun ViewerContent(
                             onFolder = { action -> folderPick = action to current },
                             onAddToAlbum = albumHub?.let { hub -> { hub.addToAlbum(listOf(current)) } }, // albums3
                             onSetAs = { if (!ViewerIntents.setAs(context, current)) say("No app on this phone can use this") },
+                            onCutOut = if (CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutId = current.id }) else null, // cutout
                             onOpenWith = { if (!ViewerIntents.openWith(context, current)) say("No app on this phone can open this") },
                             onPrint = { if (!ViewerPrint.print(context, current)) say("Could not print. Printing is not available on this phone.") },
                             onRotate = { degrees -> rotate(current, degrees) },
@@ -699,11 +707,16 @@ private fun ViewerContent(
                     .padding(bottom = if (toolbarUp && stripSlot != null) StripSizes.strip else 0.dp),
             )
         }
+
+        // cutout: "Cut out subject" is a screen over the whole viewer (it follows the item by id, like the dialogs).
+        cutoutId?.let { id -> liveById[id] }?.let { item ->
+            CutoutScreen(item, settings, onClose = { cutoutId = null }, onLibraryChanged = { vm.refresh() })
+        }
     }
 
     // The bottom actions live in the shell's one bottom slot (design 6.2): the viewer toolbar, or Restore and Delete
     // permanently for an item in the trash.
-    val toolbarVisible = chromeShown && !sheet.isOpen && !dismissing && !closing && !previewing
+    val toolbarVisible = chromeShown && !sheet.isOpen && !dismissing && !closing && !previewing && cutoutId == null
     BarToolbar(VIEWER_TOOLBAR_KEY, visible = toolbarVisible) {
         val item = current
         val toolbarActions = if (item.expiresSec > 0) {
@@ -837,6 +850,7 @@ private fun moreMenu(
     onFolder: (FolderAction) -> Unit,
     onAddToAlbum: (() -> Unit)?,
     onSetAs: () -> Unit,
+    onCutOut: (() -> Unit)?,
     onOpenWith: () -> Unit,
     onPrint: () -> Unit,
     onRotate: (Int) -> Unit,
@@ -850,6 +864,7 @@ private fun moreMenu(
         add(MenuEntry("Move to folder...", Icons.Outlined.DriveFileMove) { onFolder(FolderAction.MOVE) })
         add(MenuEntry("Copy to folder...", Icons.Outlined.ContentCopy) { onFolder(FolderAction.COPY) })
         if (!item.isVideo) add(MenuEntry("Set as...", Icons.Outlined.Wallpaper, onClick = onSetAs))
+        if (onCutOut != null) add(MenuEntry(CutoutText.MENU, Icons.Outlined.ContentCut, onClick = onCutOut)) // cutout
         add(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith))
         if (!item.isVideo) {
             add(MenuEntry("Print", Icons.Outlined.Print, onClick = onPrint))
