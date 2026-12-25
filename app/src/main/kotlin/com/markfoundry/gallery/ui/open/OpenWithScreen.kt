@@ -68,7 +68,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** One handed-over file, as far as the app could tell: [gone] when it could not be read at all. */
-internal data class Opened(val uri: Uri, val mime: String, val name: String, val sizeBytes: Long, val kind: FormatKind?, val gone: Boolean, val index: Int) {
+internal data class Opened(
+    val uri: Uri,
+    val mime: String,
+    val name: String,
+    val sizeBytes: Long,
+    val kind: FormatKind?,
+    val gone: Boolean,
+    val index: Int,
+    /** What the file's header said (null: not known), for "GIF (animated)". */
+    val animated: Boolean? = null,
+) {
     /** As a library-shaped item for the viewer's pages: negative id, its own Uri, no date. */
     fun item(): MediaItem = MediaItem(
         id = -(index + 1L), isVideo = kind == FormatKind.VIDEO, mime = mime, name = name, takenMs = 0, dateSource = DateSource.UNKNOWN,
@@ -195,7 +205,7 @@ private fun ExternalViewer(items: List<Opened>, onClose: () -> Unit) {
                 Column(Modifier.weight(1f).padding(horizontal = Spacing.s)) {
                     Text(current.name.ifEmpty { "Shared file" }, color = colors.content, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val sub = listOfNotNull(
-                        FormatSupport.label(current.mime, current.name).ifEmpty { null },
+                        FormatSupport.label(current.mime, current.name, current.animated).ifEmpty { null },
                         if (items.size > 1) "${pager.settledPage + 1} of ${items.size}" else null,
                     ).joinToString(" · ")
                     if (sub.isNotEmpty()) Text(sub, color = colors.contentVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
@@ -247,9 +257,9 @@ private fun resolve(context: Context, inc: Incoming, index: Int): Opened {
         }
     }
     val providerType = decodeOrNull { resolver.getType(uri) }
-    val sniffed = head?.let { FormatSniffer.sniff(it).format?.mimes?.first() }
-    val mime = OpenRequests.mime(inc.mime, providerType, name, sniffed) ?: "application/octet-stream"
-    return Opened(uri, mime, name, size, FormatSupport.kindOf(mime, name), gone = head == null, index = index)
+    val sniffed = head?.let(FormatSniffer::sniff)
+    val mime = OpenRequests.mime(inc.mime, providerType, name, sniffed?.format?.mimes?.first()) ?: "application/octet-stream"
+    return Opened(uri, mime, name, size, FormatSupport.kindOf(mime, name), gone = head == null, index = index, animated = sniffed?.animated)
 }
 
 /** Share and Open with for handed-over files (only what the sender granted is passed on; no persistable grant). */

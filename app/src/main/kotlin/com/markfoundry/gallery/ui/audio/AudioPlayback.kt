@@ -128,8 +128,9 @@ internal class AudioPlayback(private val context: Context) {
     /** Polled while playing: ExoPlayer has no position callback. */
     fun sync() {
         player?.let {
-            positionMs = it.currentPosition.coerceAtLeast(0)
             it.duration.takeIf { d -> d != C.TIME_UNSET && d > 0 }?.let { d -> durationMs = d }
+            // An MP3 without a seek table has an estimated length; the position never reads past it.
+            positionMs = it.currentPosition.coerceIn(0, durationMs.takeIf { d -> d > 0 } ?: Long.MAX_VALUE)
         }
     }
 
