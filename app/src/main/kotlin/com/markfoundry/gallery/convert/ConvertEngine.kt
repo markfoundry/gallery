@@ -229,7 +229,8 @@ class ConvertEngine private constructor(private val app: Context) {
                     estimateKey = ranKey
                     _state.update { it.copy(estimatingPreset = p) }
                     val decision = decide(p, pool, job)
-                    _state.update { it.copy(estimates = it.estimates + (p to Estimate(p, ranKey, decision))) }
+                    // The file check may have run again meanwhile (new scan, estimates cleared): an answer for the old one is dropped.
+                    _state.update { if (it.scan?.key == scan.key) it.copy(estimates = it.estimates + (p to Estimate(p, ranKey, decision))) else it }
                     val smallerKnown = _state.value.estimates[QualityPreset.SMALLER]?.key == estimateKeyOf(scan, QualityPreset.SMALLER)
                     next = if (p == QualityPreset.HIGH && !decision.canRun && !smallerKnown) QualityPreset.SMALLER else null
                 }
