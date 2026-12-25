@@ -10,5 +10,10 @@
             android:name=".EnginesHarnessActivity"
             android:exported="true"
             android:theme="@style/Theme.Gallery" />
+        <!-- Smart search: runs the real CLIP files on the emulator and logs what unit tests cannot show. -->
+        <activity
+            android:name=".ml.smart.SmartSearchHarnessActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Gallery" />
     </application>
 </manifest>
