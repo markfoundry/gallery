@@ -7,23 +7,73 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The privacy promise in the SOURCE manifest: no INTERNET, no backup, and only the permissions the plan allows. What
- * ships is checked on the merged release manifest by the Gradle task `checkReleaseMergedManifest` (app/build.gradle.kts),
- * which every unit test run depends on.
+ * The privacy promise in the SOURCE manifest: the internet permission is there for one purpose, downloading model files
+ * after the user says yes (so INTERNET and ACCESS_NETWORK_STATE are declared and cleartext is off), nothing else is
+ * added to the network surface, no backup, and only the permissions the plan allows. What ships is checked on the merged
+ * release manifest by the Gradle task `checkReleaseMergedManifest` (app/build.gradle.kts), which every unit test run
+ * depends on. The code side of the promise (one gateway, consent first, a host list) is in `net/` and its tests.
  */
 class ReleaseHygieneTest {
     private val manifest = File("src/main/AndroidManifest.xml").readText()
+    private val config = File("src/main/res/xml/network_security_config.xml")
+
+    private fun declared(permission: String) =
+        Regex("""<uses-permission\s+android:name="android\.permission\.$permission"\s*/>""").containsMatchIn(manifest)
 
     @Test
-    fun internetIsMarkedForRemovalFromTheMergedManifest() {
-        // tools:node="remove" keeps a dependency from adding it back.
-        assertTrue(Regex("""android\.permission\.INTERNET"\s+tools:node="remove"""").containsMatchIn(manifest))
+    fun internetAndNetworkStateAreDeclaredForModelDownloadsOnly() {
+        // Owner decision 12-25: the app downloads model files itself. INTERNET is an install-time permission, so it is declared;
+        // the ask is the in-app consent that gates every connection (net/ModelGateway), and the host list.
+        assertTrue(declared("INTERNET"))
+        assertTrue(declared("ACCESS_NETWORK_STATE"))
+        assertFalse(Regex("""android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)"\s+tools:node="remove"""").containsMatchIn(manifest))
     }
 
     @Test
-    fun networkAndBootPermissionsFromLibrariesAreRemoved() {
-        for (p in listOf("ACCESS_NETWORK_STATE", "RECEIVE_BOOT_COMPLETED")) {
-            assertTrue(p, Regex("""android\.permission\.$p"\s+tools:node="remove"""").containsMatchIn(manifest))
+    fun theNetworkPermissionsExplainThemselvesInTheManifest() {
+        val at = manifest.indexOf("android.permission.INTERNET")
+        assertTrue(at > 0)
+        val before = manifest.substring((at - 900).coerceAtLeast(0), at)
+        assertTrue("a comment above INTERNET says it is for downloading model files after consent", before.contains("model files") && before.contains("consent"))
+    }
+
+    @Test
+    fun bootCompletedFromLibrariesStaysRemoved() {
+        assertTrue(Regex("""android\.permission\.RECEIVE_BOOT_COMPLETED"\s+tools:node="remove"""").containsMatchIn(manifest))
+    }
+
+    @Test
+    fun cleartextIsOffInTheManifestAndInTheNetworkConfig() {
+        assertTrue(manifest.contains("""android:usesCleartextTraffic="false""""))
+        assertTrue(manifest.contains("""android:networkSecurityConfig="@xml/network_security_config""""))
+        assertTrue("run from the app module: ${config.absolutePath}", config.isFile)
+        val xml = config.readText().replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
+        assertTrue(Regex("""<base-config\s+cleartextTrafficPermitted="false"""").containsMatchIn(xml))
+        assertFalse("no cleartext exception in the app's config", xml.contains("cleartextTrafficPermitted=\"true\""))
+        assertFalse(xml.contains("<domain-config"))
+        assertFalse(xml.contains("debug-overrides"))
+        // Only the phone's own trust store: no user-installed certificate authority can vouch for a model host.
+        assertFalse(xml.contains("src=\"user\""))
+        assertTrue(xml.contains("src=\"system\""))
+    }
+
+    @Test
+    fun noBuildTypeOtherThanDebugChangesTheNetworkConfig() {
+        // Cleartext to the emulator's host (10.0.2.2) exists for the debug harness only. A release override would not be seen
+        // by the check on the main file, so none may exist.
+        assertFalse(File("src/release/res/xml/network_security_config.xml").exists())
+        assertFalse(File("src/release/AndroidManifest.xml").exists())
+        val debug = File("src/debug/res/xml/network_security_config.xml")
+        if (debug.exists()) {
+            val xml = debug.readText()
+            assertEquals(listOf("10.0.2.2"), Regex("""<domain[^>]*>([^<]+)</domain>""").findAll(xml).map { it.groupValues[1].trim() }.toList())
+        }
+    }
+
+    @Test
+    fun noNetworkLibraryOrServiceIsDeclaredByTheApp() {
+        for (word in listOf("WebView", "android:usesCleartextTraffic=\"true\"", "android.permission.CHANGE_NETWORK_STATE", "ACCESS_WIFI_STATE", "CHANGE_WIFI_STATE", "NEARBY_WIFI_DEVICES", "BLUETOOTH")) {
+            assertFalse(word, manifest.contains(word))
         }
     }
 
@@ -58,8 +108,10 @@ class ReleaseHygieneTest {
             sortedSetOf(
                 "READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED",
                 "READ_EXTERNAL_STORAGE", "ACCESS_MEDIA_LOCATION", "MANAGE_MEDIA",
-                // People "Scan now" only (owner decision 10).
+                // People "Scan now" (owner decision 10), Smart search indexing and model downloads: a foreground service the user started.
                 "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "POST_NOTIFICATIONS", "WAKE_LOCK",
+                // Model downloads only (owner decision 12-25): the connection, and whether the phone is on Wi-Fi.
+                "INTERNET", "ACCESS_NETWORK_STATE",
                 // Vault fingerprint unlock.
                 "USE_BIOMETRIC",
                 // Library > Audio, asked for only when it opens (formats).

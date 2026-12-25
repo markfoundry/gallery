@@ -31,16 +31,22 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- The app is offline by design: make sure no dependency can merge INTERNET back in. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <!-- Libraries (the video player, WorkManager) add these; the app needs neither, so they are removed from the merged
-         manifest. Work after a reboot is rescheduled on the next app start instead. -->
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <!-- Model downloads (owner decision 12-25): the app downloads model files itself. INTERNET is an install-time permission:
+         Android cannot ask for it later. The ask is the in-app consent. No model file is fetched until the user says yes for that model (or turns on Allow model
+         downloads in Settings), every connection goes through net/ModelGateway, only over https and only to the hosts of the
+         model catalogue (net/HostPolicy). ACCESS_NETWORK_STATE lets WorkManager wait for Wi-Fi first. Nothing else uses the
+         network: no analytics, no crash reports, no update checks, and no photo, face, name or identifier is ever sent. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- A library adds this; the app does not need it (work after a reboot is rescheduled on the next app start instead), so it
+         is removed from the merged manifest. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
 
     <application
         android:name=".GalleryApp"
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
         android:fullBackupContent="@xml/backup_rules"
