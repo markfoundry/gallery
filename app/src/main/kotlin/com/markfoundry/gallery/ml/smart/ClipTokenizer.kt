@@ -110,7 +110,6 @@ class ClipTokenizer(private val vocab: Map<String, Int>, merges: List<Pair<Strin
 
         /** CLIP's split, without the two special-token alternatives (typed text never becomes a special token). */
         private val PATTERN = Regex("""'s|'t|'re|'ve|'m|'ll|'d|\p{L}+|\p{N}|[^\s\p{L}\p{N}]+""")
-        private val SPACES = Regex("""(?U)\s+""")
 
         private val BYTE_CHARS: CharArray = run {
             val bs = ArrayList<Int>()
@@ -136,12 +135,20 @@ class ClipTokenizer(private val vocab: Map<String, Int>, merges: List<Pair<Strin
 
         fun clean(text: String): String {
             val nfc = Normalizer.normalize(text, Normalizer.Form.NFC)
+            // Android's ICU regex has no (?U) flag, so whitespace runs (Unicode, like Python's \s) are folded by hand.
             val sb = StringBuilder(nfc.length)
+            var space = false
             for (c in nfc) {
-                if (Character.getType(c) == Character.CONTROL.toInt() && !c.isWhitespace()) continue
+                if (c.isWhitespace() || c == '\u0085') {
+                    space = sb.isNotEmpty()
+                    continue
+                }
+                if (Character.getType(c) == Character.CONTROL.toInt()) continue
+                if (space) sb.append(' ')
+                space = false
                 sb.append(c)
             }
-            return sb.toString().replace(SPACES, " ").trim().lowercase(Locale.ROOT)
+            return sb.toString().lowercase(Locale.ROOT)
         }
 
         /** The pieces CLIP's regex makes of already [clean]ed text. */
