@@ -353,3 +353,12 @@ On the phone
 
 Instrumented tests do not exist yet (no `androidTest` source set, and no Robolectric). The last three
 "On the phone" items are the first ones to automate when they are added.
+
+## 10. The cut-out model (not People's)
+
+"Cut out subject" (viewer > More, [CUTOUT.md](CUTOUT.md)) bundles a third file in the same folder:
+`cutout_u2netp.onnx`, U-2-Net small from rembg's release (4,574,861 bytes, Apache-2.0, approved by the owner
+25 Dec 2026). Its size and SHA-256 are pinned in `ModelFiles` (`CUTOUT_BYTES`, `CUTOUT_SHA256`) and checked at
+every load (`CutoutModelFile.matches`) and by `ModelIoTest`. It is deliberately not in `ModelFiles.pins()`:
+that list is People's, and a damaged cut-out file must not turn People's status BROKEN. Where it comes from,
+its licence and what it gets wrong: CUTOUT.md, `NOTICE` and the open-source licences page.

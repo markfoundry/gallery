@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -63,6 +64,7 @@ import com.markfoundry.gallery.domain.DatePreset
 import com.markfoundry.gallery.domain.FolderRef
 import com.markfoundry.gallery.domain.SearchFilters
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.domain.TagRef
 import com.markfoundry.gallery.domain.Suggestion
 import com.markfoundry.gallery.ml.PersonSummary
 import com.markfoundry.gallery.ui.albums.CheckChip
@@ -94,6 +96,7 @@ import kotlinx.coroutines.delay
 /** At most this many recent searches and folder chips (design 5.21). */
 private const val MAX_FOLDER_CHIPS = 6
 private const val MAX_YEAR_CHIPS = 3
+private const val MAX_TAG_CHIPS = 10
 
 /** Sections stagger in this far apart, on the first show only (design 5.21). */
 private const val STAGGER_MS = 30L
@@ -128,6 +131,8 @@ internal fun StartSections(
     onStaggered: () -> Unit = {},
     peopleRow: (@Composable () -> Unit)? = null,
     smartHint: (@Composable () -> Unit)? = null,
+    tags: List<TagRef> = emptyList(),
+    onTag: (TagRef) -> Unit = {},
 ) {
     val dates = remember(years) { listOf(DateFilter.Preset(DatePreset.THIS_MONTH), DateFilter.OnThisDay) + years.take(MAX_YEAR_CHIPS).map { DateFilter.Year(it) } }
     val bigFolders = remember(folders) { folders.sortedByDescending { it.count }.take(MAX_FOLDER_CHIPS) }
@@ -166,6 +171,22 @@ internal fun StartSections(
                             label = { Text(dotCase(d.label)) },
                             leadingIcon = if (i == 0) ({ Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) }) else null,
                             shape = GalleryShape.m,
+                        )
+                    }
+                }
+            }
+        })
+        // Tags (12-25): the most used, one tap filters (and #tag in the field does the same).
+        if (tags.isNotEmpty()) add("tags" to {
+            Section("Tags") {
+                ChipScroller {
+                    for (t in tags.take(MAX_TAG_CHIPS)) {
+                        AssistChip(
+                            onClick = { onTag(t) },
+                            label = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            leadingIcon = { Icon(Icons.Outlined.Sell, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
+                            shape = GalleryShape.m,
+                            modifier = Modifier.semantics { contentDescription = "Tag ${t.name}, ${SizeFormat.items(t.count)}" },
                         )
                     }
                 }
@@ -373,6 +394,7 @@ internal fun SuggestionList(
                     is Suggestion.Folder -> if (s.virtual) Icons.Outlined.PhotoAlbum else Icons.Outlined.Folder
                     is Suggestion.Date -> Icons.Outlined.CalendarMonth
                     is Suggestion.FileName -> Icons.Outlined.Description
+                    is Suggestion.Tag -> Icons.Outlined.Sell
                     null -> Icons.Outlined.Search
                 },
                 shape = segmentShape(i, total),
@@ -397,6 +419,7 @@ internal fun uniqueSuggestionKeys(rows: List<Suggestion?>): List<String> {
             is Suggestion.Folder -> "folder:${s.key}"
             is Suggestion.Date -> "date:${s.filter.label}"
             is Suggestion.FileName -> "file:${s.text}"
+            is Suggestion.Tag -> "tag:${s.label}"
             null -> "run"
         }
         val n = (seen[base] ?: 0) + 1

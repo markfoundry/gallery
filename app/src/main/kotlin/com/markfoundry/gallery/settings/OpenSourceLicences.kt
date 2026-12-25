@@ -30,6 +30,7 @@ object OpenSourceLicences {
                 "androidx.collection", "androidx.arch.core", "androidx.concurrent", "androidx.startup", "androidx.tracing", "androidx.profileinstaller",
                 "androidx.emoji2", "androidx.autofill", "androidx.appcompat", "androidx.customview", "androidx.interpolator", "androidx.recyclerview",
                 "androidx.vectordrawable", "androidx.versionedparcelable", "androidx.graphics", "androidx.window",
+                "androidx.heifwriter", // heicconv: Cleanup "Save space: JPG to HEIC"
             ),
         ),
         Library("Media3 (video playback)", "The Android Open Source Project", Licence.APACHE_2, listOf("androidx.media3")),
@@ -63,6 +64,7 @@ object OpenSourceLicences {
         Library("CLIP ViT-B/32, image and text models (Smart search)", "OpenAI; int8 ONNX export by Xenova on Hugging Face", Licence.MIT_CLIP, emptyList()),
         Library("YuNet face detector (People)", "Shiqi Yu, via the OpenCV Zoo", Licence.MIT_YUNET, emptyList()),
         Library("SFace face recognizer (People)", "OpenCV Zoo", Licence.APACHE_2, emptyList()),
+        Library("U-2-Net small, subject cut-out (Cut out subject)", "Xuebin Qin and the U-2-Net authors; ONNX file by the rembg project", Licence.APACHE_2, emptyList()),
     )
 
     fun covers(group: String): Boolean = all.any { lib -> lib.groups.any { group == it || group.startsWith("$it.") } }

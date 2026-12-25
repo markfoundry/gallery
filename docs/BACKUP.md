@@ -244,7 +244,7 @@ PRIVACY.md. No new permission, no new dependency, no new setting in `AppSettings
 
 `BackupTarget`, `BackupLedger`, `SourceReader`, `BackupEngine`, `BackupScheduler` (`start`, `stop`, `state`),
 `BackupAuto.onAppOpened`, `BackupStatus`, `DriveSource`, `SafGrants`, `DriveGrants`, `DriveCopy`,
-`LibraryCopies.insertFrom`, the `DrivesEntry` and `BackupEntry` composables, `DrivesLibraryCard` and
+`LibraryCopies.insertFrom`, the `DrivesEntry` and `BackupEntry` composables, the Library tool cards and
 `rememberDrivesSummary`.
 
 ## 9. How it was checked

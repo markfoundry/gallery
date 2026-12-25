@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.data.TagsSql
+
 /**
  * Turns the permissions Android says this app requested (the merged manifest, read at run time from
  * `PackageInfo.requestedPermissions`) into the rows of the Privacy page (design 5.44). Nothing is hard-coded as
@@ -125,7 +127,7 @@ object PrivacyReport {
         Stored(StoreGroup.CHOICES, Folder.FILES, "search_prefs.json", "Notes you closed in Search"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "memories.json", "Memories you hid and their covers"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "onboarding.json", "Whether photo access was refused before"),
-        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "share", "Copies made to share without location; the next such share removes any over a day old"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "share", "Copies made to share without location, or a cut-out PNG; the next such share removes any over a day old"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "motion", "Motion Photo clips while they play, only the latest few"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "edit-save-*", "An edit while it is saved, as a copy or over the original"),
         // Owner request 12-25: "Replace original", "Write to the file" and "Remove location" (OriginalBackups).
@@ -142,6 +144,20 @@ object PrivacyReport {
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/models", "The Smart search model files you added (about 150 MB), checked against their fingerprints"),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/index.bin", "512 numbers for each photo that describe what is in it, made on this phone"),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/state.json", "Whether Smart search indexing is paused"),
+        // heicconv: Cleanup "Save space: JPG to HEIC".
+        Stored(
+            StoreGroup.TEMPORARY, Folder.NO_BACKUP, "heic-convert",
+            "The last JPG to HEIC run (which photos, and how far each got) so Undo all and a restart after a crash work, " +
+                "and whether this phone can make HEIC",
+        ),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "heic-convert", "A photo while its HEIC is made and checked, deleted once it is in your library"),
+        // Tags (12-25): your own work, kept in the app only and never written into the photos.
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "tag-labels.bin", "Numbers for about 60 everyday words (beach, food, receipt...), made on this phone from the Smart search model, to suggest tags"),
+        Stored(StoreGroup.CHOICES, Folder.DATABASES, "tags.db", "Tags, star ratings and colour labels you set on photos (the photo files are not changed)"),
+        // Stats and Private blur (statsblur): additive, at the end.
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-index.db", "Camera make, model and lens read from each photo, for Stats"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-cache.json", "The last Stats numbers: counts by year and day, folders, formats and cameras"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "private_folders.json", "Folders whose thumbnails are blurred"),
         // Drives and Back up photos (usbbackup): the folders you pointed the app at, and what it copied there.
         Stored(StoreGroup.CHOICES, Folder.FILES, "drives.json", "Drives and folders you added to browse or back up to"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "backup.json", "Where Back up photos puts copies, which folders it takes and how it arranges them"),
@@ -157,9 +173,11 @@ object PrivacyReport {
      */
     fun companions(path: String): List<String> = when {
         path.endsWith(".json") -> listOf(".tmp", ".bak")
+        // The tags database is moved aside (as .bak, then .bak2, .bak3, with its journal files) if it is ever found damaged, never deleted.
+        path == "tags.db" -> TagsSql.companionSuffixes
         path.endsWith(".db") || path.endsWith(".workdb") -> listOf("-journal", "-wal", "-shm")
         // The Smart search index is rewritten through a temporary file when it is compacted.
-        path == "smartsearch/index.bin" -> listOf(".tmp")
+        path == "smartsearch/index.bin" || path == "tag-labels.bin" -> listOf(".tmp")
         else -> emptyList()
     }
 

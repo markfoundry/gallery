@@ -30,6 +30,17 @@ object TreeIds {
     /** "DCIM/Camera" of "1234-ABCD:DCIM/Camera"; empty at the root. */
     fun pathOf(docId: String): String = if (':' in docId) docId.substringAfter(':') else ""
 
+    /**
+     * The library's folder key (`Albums.keyOf`: the relative path, "DCIM/Camera/") of the file [docId] in [tree], so the
+     * private-folder rule reads the same for a photo on a card as for one on the phone. Only the system's storage
+     * provider has paths in its ids: any other, and a file at the root of a drive, have no key (empty, never blurred).
+     */
+    fun folderKeyOf(tree: String, docId: String): String {
+        if (authority(tree) != EXTERNAL_STORAGE) return ""
+        val folder = pathOf(docId).substringBeforeLast('/', "")
+        return if (folder.isEmpty()) "" else "$folder/"
+    }
+
     /** The phone's own storage (not a card or a USB drive). */
     fun isPhoneStorage(uri: String): Boolean = rootIdOf(uri) == PRIMARY
 

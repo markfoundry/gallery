@@ -22,6 +22,8 @@ import coil3.fetch.ImageFetchResult
 import coil3.key.Keyer
 import coil3.memory.MemoryCache
 import coil3.request.Options
+import com.markfoundry.gallery.ui.thumbs.ThumbBlur
+import com.markfoundry.gallery.ui.thumbs.blurred
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -31,10 +33,19 @@ import kotlinx.coroutines.withContext
 
 /**
  * A request for the picture of one photo or video on a drive, about [sizePx] on its long side. [stamp] is its modified
- * time and size. [provided]: the provider says it makes thumbnails of its own, which are asked for first.
+ * time and size. [provided]: the provider says it makes thumbnails of its own, which are asked for first. [blurred]: the
+ * file is in a private folder (docs/PRIVATE-BLUR.md): only the blurred tile is made, under its own key, and the sharp
+ * picture never reaches the cache.
  */
-data class DriveThumb(val uri: String, val video: Boolean, val sizePx: Int, val stamp: Long, val provided: Boolean = false) {
-    val cacheKey: String get() = "drive:$uri@$sizePx#$stamp"
+data class DriveThumb(
+    val uri: String,
+    val video: Boolean,
+    val sizePx: Int,
+    val stamp: Long,
+    val provided: Boolean = false,
+    val blurred: Boolean = false,
+) {
+    val cacheKey: String get() = "drive:$uri@$sizePx#$stamp" + if (blurred) "~blur" else ""
 }
 
 /** Thumbnail sizes: one bucket per grid, so a tile asks for what it shows and the memory cache hits when the grid comes back. */
@@ -49,8 +60,18 @@ object DriveThumbs {
         return stepped.coerceIn(MIN_PX, MAX_PX)
     }
 
-    /** How many pictures are made at once: a phone short of memory makes two. */
-    fun lanes(lowRam: Boolean): Int = if (lowRam) 2 else 3
+    /** The largest tile the provider's own picture is used for: it is often 160 x 120 with bars, soft and barred on a bigger tile. */
+    const val PROVIDED_MAX_PX = 160
+
+    private const val ROOMY_RAM_BYTES = 6L * 1024 * 1024 * 1024
+
+    fun usesProvidedPicture(sizePx: Int): Boolean = sizePx <= PROVIDED_MAX_PX
+
+    /** How many pictures are made at once: a phone flagged low-RAM or under 6 GB (or one that does not say) makes two. */
+    fun lanes(lowRam: Boolean, totalRamBytes: Long): Int = if (lowRam || totalRamBytes < ROOMY_RAM_BYTES) 2 else 3
+
+    /** What to decode at: a blurred tile ends as a few pixels, so more than the blur needs is wasted work. */
+    fun decodePx(sizePx: Int, blurred: Boolean): Int = ThumbBlur.decodePx(sizePx, blurred)
 
     /** The factor that brings [longSide] down to [target]; never above 1 (a small picture is not enlarged). */
     fun scale(longSide: Int, target: Int): Float = if (longSide <= target || longSide <= 0) 1f else target.toFloat() / longSide
@@ -72,7 +93,9 @@ class DriveThumbFetcher(private val data: DriveThumb, private val options: Optio
     override suspend fun fetch(): FetchResult? = gateFor(options.context).withPermit {
         withContext(Dispatchers.IO) {
             val bitmap = try {
-                (if (data.provided) providers() else null) ?: if (data.video) frame() else decode()
+                val made = (if (data.provided && DriveThumbs.usesProvidedPicture(data.sizePx)) providers() else null) ?: if (data.video) frame() else decode()
+                // A blurred request gets only the blurred picture: a failed blur gives none, never the sharp one.
+                if (data.blurred && made != null) blurred(made) else made
             } catch (e: Exception) {
                 Log.w(TAG, "fetch: could not make a thumbnail, ${e.javaClass.simpleName}")
                 null
@@ -84,9 +107,11 @@ class DriveThumbFetcher(private val data: DriveThumb, private val options: Optio
         }
     }
 
+    private val px: Int get() = DriveThumbs.decodePx(data.sizePx, data.blurred)
+
     /** The provider's own thumbnail; null when it has none for this file (the caller then decodes the file). */
     private fun providers(): Bitmap? = try {
-        DocumentsContract.getDocumentThumbnail(options.context.contentResolver, Uri.parse(data.uri), Point(data.sizePx, data.sizePx), null)
+        DocumentsContract.getDocumentThumbnail(options.context.contentResolver, Uri.parse(data.uri), Point(px, px), null)
     } catch (e: Exception) {
         null
     }
@@ -94,16 +119,16 @@ class DriveThumbFetcher(private val data: DriveThumb, private val options: Optio
     private fun decode(): Bitmap {
         val source = ImageDecoder.createSource(options.context.contentResolver, Uri.parse(data.uri))
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-            val scale = DriveThumbs.scale(max(info.size.width, info.size.height), data.sizePx)
+            val scale = DriveThumbs.scale(max(info.size.width, info.size.height), px)
             if (scale < 1f) decoder.setTargetSize(max(1, (info.size.width * scale).roundToInt()), max(1, (info.size.height * scale).roundToInt()))
         }
     }
 
     private fun frame(): Bitmap? = MediaMetadataRetriever().use { r ->
         r.setDataSource(options.context, Uri.parse(data.uri))
-        val w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: data.sizePx
-        val h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: data.sizePx
-        val scale = DriveThumbs.scale(max(w, h), data.sizePx)
+        val w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: px
+        val h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: px
+        val scale = DriveThumbs.scale(max(w, h), px)
         val tw = max(1, (w * scale).roundToInt())
         val th = max(1, (h * scale).roundToInt())
         r.getScaledFrameAtTime(FRAME_US, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, tw, th) ?: r.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, tw, th)
@@ -121,7 +146,13 @@ class DriveThumbFetcher(private val data: DriveThumb, private val options: Optio
 
         /** One line for the whole process, sized by the phone the first time it is asked. */
         fun gateFor(context: Context): Semaphore = gate ?: synchronized(this) {
-            gate ?: Semaphore(DriveThumbs.lanes(context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true)).also { gate = it }
+            gate ?: Semaphore(lanesOf(context.getSystemService(ActivityManager::class.java))).also { gate = it }
+        }
+
+        private fun lanesOf(am: ActivityManager?): Int {
+            val info = ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(info)
+            return DriveThumbs.lanes(am?.isLowRamDevice == true, info.totalMem)
         }
     }
 }

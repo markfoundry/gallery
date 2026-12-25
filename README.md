@@ -46,8 +46,11 @@ Everything that is not the timeline lives in the Library tab.
 - **Albums:** your phone's folders, with pinning, sorting and hidden albums. You can also make your own albums. One photo can sit in several, and nothing is copied.
 - **Collections:** Favorites, Videos, Screenshots and Recently added.
 - **Memories:** Recent days, On this day and Trips.
+- **Map:** a dot-matrix world map of where your photos were taken, drawn on the phone with no map tiles and nothing downloaded. Pinch to zoom, tap a dot to see its photos. Photos with no place stay one tap away under "No location".
 - **Trash:** deleted items wait here for 30 days, then Android removes them. Restore them or delete them for good.
 - **Tools:** People, Vault and Cleanup.
+- **Tags:** put tags, stars and a colour label on photos, then open them from Library > Tags or type `#beach` in Search. They stay in Photos only: the files are not changed.
+- **Stats and blur:** Library > Stats shows your library in numbers (years, a calendar of dots, busiest day, streaks, folders, formats, cameras). Blur the thumbnails of any folder so a glance sees nothing; it hides, it does not lock, the Vault does that.
 - **Drives and back up:** browse a USB drive or card, and copy new photos to one.
 
 You can also move or copy photos to another folder.
@@ -71,6 +74,7 @@ Change one of a look's settings and it becomes Custom, so your tweaks are kept. 
 - A strip of thumbnails above the toolbar lets you jump along. You can turn it off.
 - Videos start muted. Choose Off, Muted or With sound.
 - GIFs and animated WebP play. Motion Photos play their moving part.
+- **Cut out subject** (More menu): lifts the person, pet or object out of the background on the phone. Preview it on see-through, white, black or colour, soften the edge, add a white sticker border, then share it as a PNG, save it as a new PNG copy or copy it. The original is never changed.
 
 ### Editing
 
@@ -305,7 +309,7 @@ Only the copyright holder, Priyanshu Garg, can do those things or give permissio
 
 ### Third-party credits
 
-Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
+Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, Cut out subject uses U-2-Net small, and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
 
 ### Contributing
 

@@ -16,7 +16,10 @@ class RouteTest {
                 "photos", "albums", "search", "settings", "settings/{page}", "album/{key}", "collection/{kind}", "viewer",
                 "editor/{id}", "memories", "memory/{id}", "people", "people/consent", "person/{id}", "person/{id}/review",
                 "vault", "vault/setup", "cleanup", "cleanup/{kind}", "albums/hidden",
+                "map", // worldmap
                 "audio", // formats
+                "tags", // tags
+                "stats", // statsblur
                 "drives", "backup", // usbbackup
             ),
             Route.all,
@@ -28,7 +31,9 @@ class RouteTest {
     fun everyRouteIsABuiltScreen() {
         val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER, Route.HIDDEN_ALBUMS, Route.SETTINGS_PAGE,
             Route.EDITOR, Route.CLEANUP, Route.CLEANUP_KIND, Route.PEOPLE, Route.PEOPLE_CONSENT, Route.PERSON, Route.PERSON_REVIEW, Route.MEMORIES, Route.MEMORY, Route.VAULT, Route.VAULT_SETUP,
+            Route.MAP, // worldmap
             Route.AUDIO, // formats
+            Route.TAGS, Route.STATS, // tags, statsblur
             Route.DRIVES, Route.BACKUP) // usbbackup
         assertEquals(Route.all.toSet(), built)
     }

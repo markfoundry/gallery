@@ -89,6 +89,7 @@ import com.markfoundry.gallery.data.drive.DriveEntry
 import com.markfoundry.gallery.data.drive.DriveListing
 import com.markfoundry.gallery.data.drive.DriveProblem
 import com.markfoundry.gallery.data.drive.DriveSource
+import com.markfoundry.gallery.data.drive.TreeIds
 import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.EmptyState
@@ -105,6 +106,7 @@ import com.markfoundry.gallery.ui.components.dot.containerShape
 import com.markfoundry.gallery.ui.components.dot.dotOutlined
 import com.markfoundry.gallery.ui.components.dot.photoShape
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -131,6 +133,7 @@ internal fun DriveBrowser(
     vm: LibraryViewModel,
     location: DriveLocation,
     driveName: String,
+    loader: ImageLoader,
     listings: MutableMap<String, DriveListing>,
     viewerOpen: Boolean,
     onGo: (DriveLocation?) -> Unit,
@@ -141,7 +144,6 @@ internal fun DriveBrowser(
     val haptics = LocalHaptics.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val loader = rememberDriveImageLoader()
     val rootDocId = remember(location.tree) { DriveSource.rootDocId(location.tree) }
     val docId = location.docId(rootDocId)
     val key = cacheKey(location, rootDocId)
@@ -303,6 +305,8 @@ private fun FolderGrid(
     val tokens = LocalLookTokens.current
     val widthPx = LocalWindowInfo.current.containerSize.width
     val bucket = DriveThumbs.bucket(widthPx, tokens.columns)
+    // Asked here, in the composition (not inside a remember): marking a folder or lifting the blur redraws the tiles.
+    val privateFolders = PrivateBlur.current
     val inset = (Spacing.screenMargin - tokens.gridEdge).coerceAtLeast(0.dp)
     LazyVerticalGrid(
         columns = GridCells.Fixed(tokens.columns),
@@ -336,7 +340,8 @@ private fun FolderGrid(
         }
         itemsIndexed(media, key = { _, e -> "m:${e.docId}" }, contentType = { _, _ -> "tile" }) { i, e ->
             val context = LocalContext.current
-            val request = remember(e.docId, bucket) { thumbRequest(context, tree, e, bucket) }
+            val blurred = privateFolders.any && privateFolders.isBlurred(TreeIds.folderKeyOf(tree, e.docId))
+            val request = remember(e.docId, bucket, blurred) { thumbRequest(context, tree, e, bucket, blurred) }
             DriveTile(
                 entry = e,
                 request = request,
@@ -363,9 +368,9 @@ private fun FolderGrid(
 private fun LazyGridScope.full(key: String, content: @Composable () -> Unit) =
     item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { content() }
 
-private fun thumbRequest(context: Context, tree: String, e: DriveEntry, size: Int): ImageRequest =
+private fun thumbRequest(context: Context, tree: String, e: DriveEntry, size: Int, blurred: Boolean): ImageRequest =
     ImageRequest.Builder(context)
-        .data(DriveThumb(DriveSource.documentUri(tree, e.docId).toString(), e.isVideo, size, e.modifiedMs xor (e.sizeBytes shl 20), e.providesThumbnail))
+        .data(DriveThumb(DriveSource.documentUri(tree, e.docId).toString(), e.isVideo, size, e.modifiedMs xor (e.sizeBytes shl 20), e.providesThumbnail, blurred = blurred))
         .build()
 
 /** One photo or video of a drive: its picture, a play mark for a video, and the selection ring and check. */

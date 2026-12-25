@@ -75,6 +75,7 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.launch
 
@@ -292,9 +293,10 @@ private fun ZoomPage(item: MediaItem, active: Boolean, onZoomed: (Boolean) -> Un
 
 @Composable
 private fun BoxScope.Images(item: MediaItem) {
-    AsyncImage(model = MediaThumb(item.uri, PREVIEW_THUMB_PX), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-    // Videos stay on their poster; photos get the full image (Coil decodes it at the screen's size).
-    if (!item.isVideo) {
+    AsyncImage(model = MediaThumb.of(item, PREVIEW_THUMB_PX), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+    // Videos stay on their poster; photos get the full image (Coil decodes it at the screen's size), unless the folder
+    // is blurred (docs/PRIVATE-BLUR.md): then the blurred picture is all this view shows.
+    if (!item.isVideo && !PrivateBlur.current.isBlurred(item)) {
         AsyncImage(model = item.uri, contentDescription = item.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
     }
 }

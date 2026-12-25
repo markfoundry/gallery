@@ -54,26 +54,21 @@ class BackupStatusTest {
     }
 
     @Test
-    fun theCardLineSaysWhatIsLeftAndWhenItWasLastDone() {
-        val run = BackupRun(1_798_106_400_000L, 312, 1_400_000_000, 0, true)
-        val o = BackupStatus.overview(configured, camera, emptyMap(), run)
-        assertEquals(
-            "Not backed up yet: 5\nLast backup: 24 Dec 2026, 312 files, 1.4 GB",
-            BackupStatus.cardLine(o, java.time.ZoneId.of("UTC"), Locale.US),
-        )
+    fun theLibraryToolCardLeadsWithTheCountLeft() {
+        val o = BackupStatus.overview(configured, camera, emptyMap(), null)
+        assertEquals("5 to back up", BackupStatus.toolLine(o, Locale.US))
+        assertEquals("Not set up", BackupStatus.toolLine(BackupOverview(configured = false), Locale.US))
     }
 
     @Test
-    fun theCardLineBeforeAnySetup() {
-        assertEquals("Copy new photos to a drive or folder", BackupStatus.cardLine(BackupOverview(configured = false), java.time.ZoneId.of("UTC"), Locale.US))
-    }
-
-    @Test
-    fun whenEverythingIsDoneTheCardSaysSo() {
+    fun whenEverythingIsDoneTheToolCardSaysSo() {
         val ledger = camera.associate { it.relativePath + it.name to record(it) }
-        val run = BackupRun(1_798_106_400_000L, 5, 5_000, 0, true)
-        val o = BackupStatus.overview(configured, camera, ledger, run)
-        assertEquals("Everything is backed up\nLast backup: 24 Dec 2026, 5 files, 5.0 KB", BackupStatus.cardLine(o, java.time.ZoneId.of("UTC"), Locale.US))
+        assertEquals("Up to date", BackupStatus.toolLine(BackupStatus.overview(configured, camera, ledger, null), Locale.US))
+    }
+
+    @Test
+    fun aHeldBackupSaysItIsWaitingForTheVault() {
+        assertEquals("Waiting for the Vault", BackupStatus.toolLine(BackupStatus.overview(configured, camera, emptyMap(), null, held = true), Locale.US))
     }
 
     @Test

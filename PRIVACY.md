@@ -36,7 +36,10 @@ All of it is in the app's private storage, which other apps cannot read. Android
 |---|---|---|
 | `library-index.db` | no_backup | A copy of Android's photo list for a quick start: names, folders, sizes, dates |
 | `cleanup_index.db` | databases | Fingerprints (hashes) of photos, to find duplicates, similar shots and blur |
+| `stats-index.db` | no_backup | Camera make, model and lens read from each photo, for Stats |
+| `stats-cache.json` | no_backup | The last Stats numbers: counts by year and day, folders, formats and cameras |
 | `places/locations.bin` | files | Where photos were taken, read from the photos, for Trips |
+| `tag-labels.bin` | no_backup | Numbers for about 60 everyday words (beach, food, receipt...), made on this phone from the Smart search model, to suggest tags. Exists only after Smart search is set up |
 | `androidx.work.workdb` | no_backup | Android's list of background work, for a scan or backup you start |
 | `backup-ledger.db` | no_backup | Which photos were copied to your backup folder or drive, and when: the photo's folder, name, size and date, and the name it was given there, the files the drive refused for their size, and how the last run ended. No photo content |
 
@@ -48,14 +51,16 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `album_prefs.json` | files | Pinned, hidden and sorted albums |
 | `virtual_albums.json` | files | Albums you make and the photos in them |
 | `date_overrides.json` | files | Dates you set with "In Photos only" (those files are not changed) |
+| `tags.db` | databases | Tags, star ratings and colour labels you set on photos. The photo files are not changed, and the settings backup file does not include this |
 | `recent_searches.json` | files | Recent searches |
+| `private_folders.json` | files | Folders whose thumbnails are blurred |
 | `search_prefs.json` | files | Notes you closed in Search |
 | `memories.json` | files | Memories you hid and their covers |
 | `onboarding.json` | files | Whether photo access was refused before |
 | `drives.json` | files | The drives and folders you added under Library > Drives and folders: the address Android gave Photos, a name and the date |
 | `backup.json` | files | Where your backup goes, which folders it takes, how it arranges them, and whether it starts when you open the app |
 
-Each of these may also have a `.tmp` copy while it is saved, and a `.bak` copy if it was ever found damaged. The databases may have their usual `-journal`, `-wal` and `-shm` files next to them.
+Each of these may also have a `.tmp` copy while it is saved, and, for the tags database, a `.bak`, `.bak2` or `.bak3` copy (with its journal files) if it was ever found damaged. The databases may have their usual `-journal`, `-wal` and `-shm` files next to them.
 
 **People** (only after you turn it on)
 
@@ -85,7 +90,7 @@ While Smart search is off and was never set up, none of these files exist.
 
 | File | Folder | What it holds |
 |---|---|---|
-| `share` | cache | Copies made to share without location; the next such share removes any over a day old |
+| `share` | cache | Copies made to share without location, or a cut-out PNG; the next such share removes any over a day old |
 | `motion` | cache | Motion Photo clips while they play, only the latest few |
 | `edit-save-*` | cache | An edit while it is saved, as a copy or over the original |
 | `originals` | no_backup | Exact copies of originals you replaced, or wrote a date or location change into, so Undo can put them back. Each is deleted after an hour, at the next start, or once a date change has checked out |

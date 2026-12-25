@@ -75,4 +75,23 @@ class TreeIdsTest {
         assertFalse(TreeIds.isVolume("1234-ABCD", isPrimary = false, uuid = null))
         assertFalse(TreeIds.isVolume("1234-ABCD", isPrimary = false, uuid = "5678-EF01"))
     }
+    @Test
+    fun aFilesFolderKeyIsItsRelativePathLikeTheLibrarysAlbumKey() {
+        // The same "DCIM/Camera/" on the phone and on a card: the library names a folder by its path, not by its volume.
+        assertEquals("DCIM/Camera/", TreeIds.folderKeyOf("$ext/tree/primary%3A", "primary:DCIM/Camera/IMG_1.jpg"))
+        assertEquals("DCIM/Camera/", TreeIds.folderKeyOf("$ext/tree/1234-ABCD%3A", "1234-ABCD:DCIM/Camera/IMG_1.jpg"))
+        assertEquals("Pictures/Screenshots/a/", TreeIds.folderKeyOf("$ext/tree/primary%3A", "primary:Pictures/Screenshots/a/b.png"))
+    }
+
+    @Test
+    fun aFileAtTheRootOfADriveHasNoFolderKeySoNothingBlursIt() {
+        assertEquals("", TreeIds.folderKeyOf("$ext/tree/1234-ABCD%3A", "1234-ABCD:IMG_1.jpg"))
+        assertEquals("", TreeIds.folderKeyOf("$ext/tree/1234-ABCD%3A", "raw"))
+    }
+
+    @Test
+    fun aProviderWhoseIdsCarryNoPathHasNoFolderKey() {
+        assertEquals("", TreeIds.folderKeyOf("content://com.example.docs/tree/abc", "abc:one/two.jpg"))
+        assertEquals("", TreeIds.folderKeyOf("not a uri", "primary:DCIM/a.jpg"))
+    }
 }

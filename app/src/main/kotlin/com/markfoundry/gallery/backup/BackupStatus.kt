@@ -56,12 +56,16 @@ object BackupStatus {
         return BackupStores.ledger(context).lastRun(BackupTargetIds.saf(tree))
     }
 
-    /** The two lines under the Library card's "Back up photos" row. */
-    fun cardLine(o: BackupOverview, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String = when {
-        !o.configured -> NOT_SET_UP
-        o.heldByVault -> BackupMessages.VAULT_FIRST + "\n" + BackupText.lastBackup(o.lastRun, zone, locale)
-        else -> BackupText.notBackedUp(o.pending, locale) + "\n" + BackupText.lastBackup(o.lastRun, zone, locale)
+    /** The short line on the Library's "Back up" tool card: a count leads, so the Dot form can show it as a number. */
+    fun toolLine(o: BackupOverview, locale: Locale = Locale.getDefault()): String = when {
+        !o.configured -> TOOL_NOT_SET_UP
+        o.heldByVault -> "Waiting for the Vault"
+        o.pending > 0 -> "${com.markfoundry.gallery.domain.SizeFormat.count(o.pending, locale)} to back up"
+        else -> "Up to date"
     }
+
+    const val TOOL_NOT_SET_UP = "Not set up"
+    const val TOOL_RUNNING = "Backing up now"
 
     /** The one line under Settings' "Back up photos" row. */
     fun settingsLine(configured: Boolean, run: BackupRun?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =

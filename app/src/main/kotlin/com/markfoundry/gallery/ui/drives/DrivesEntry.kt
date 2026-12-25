@@ -45,7 +45,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import coil3.ImageLoader
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.domain.BackupConfig
@@ -59,7 +63,9 @@ import com.markfoundry.gallery.data.drive.DriveSource
 import com.markfoundry.gallery.data.drive.DriveStores
 import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.data.drive.TreeIds
+import com.markfoundry.gallery.domain.FormatKind
 import com.markfoundry.gallery.domain.FormatSupport
+import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.SegmentedListItem
@@ -68,8 +74,11 @@ import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.open.ExternalVeil
 import com.markfoundry.gallery.ui.open.ExternalViewer
 import com.markfoundry.gallery.ui.open.Opened
+import com.markfoundry.gallery.ui.privacy.VEIL_PX
+import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
@@ -84,7 +93,7 @@ private val LocationSaver = listSaver<DriveLocation?, String>(save = { it?.flat(
  * this phone.
  */
 @Composable
-fun DrivesEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenBackup: () -> Unit) {
+fun DrivesEntry(vm: LibraryViewModel, settings: AppSettings, onBack: () -> Unit, onOpenBackup: () -> Unit) {
     val context = LocalContext.current
     // The drives and the backup's choices are read from their files off the main thread, the first time.
     val grantsStore = rememberOpenedStore(DriveStores::grants)
@@ -93,6 +102,9 @@ fun DrivesEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenBackup: () -> Un
     var location by rememberSaveable(stateSaver = LocationSaver) { mutableStateOf<DriveLocation?>(null) }
     var viewerAt by rememberSaveable { mutableStateOf<Int?>(null) }
     val listings = remember { mutableStateMapOf<String, DriveListing>() }
+    // One loader for the grid and for the viewer's blurred pages: its memory cache is bounded and goes with the screen.
+    val loader = rememberDriveImageLoader()
+    val viewerVeil = rememberViewerVeil(settings.blurInViewer)
     val motion = LocalMotion.current
     val here = location
 
@@ -121,7 +133,7 @@ fun DrivesEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenBackup: () -> Un
             } else {
                 DriveBrowser(
                     vm, loc, grants.grants.firstOrNull { it.treeUri == loc.tree }?.name ?: TreeIds.defaultName(loc.tree),
-                    listings, viewerOpen = viewerAt != null,
+                    loader, listings, viewerOpen = viewerAt != null,
                     onGo = { location = it },
                     onView = { viewerAt = it },
                 )
@@ -131,7 +143,8 @@ fun DrivesEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenBackup: () -> Un
         val at = viewerAt
         if (here != null && at != null && !media.isNullOrEmpty()) {
             val opened = remember(media, here.tree) { media.mapIndexed { i, e -> opened(here.tree, e, i) } }
-            ExternalViewer(opened, onClose = { viewerAt = null }, startIndex = at)
+            val veil = remember(viewerVeil, loader) { ExternalVeil(viewerVeil) { o, m -> DriveVeilPicture(o, loader, m) } }
+            ExternalViewer(opened, onClose = { viewerAt = null }, startIndex = at, veil = veil)
             BackHandler { viewerAt = null }
         } else if (at != null && (here == null || media.isNullOrEmpty())) {
             LaunchedEffect(Unit) { viewerAt = null }
@@ -141,7 +154,22 @@ fun DrivesEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenBackup: () -> Un
 
 private fun opened(tree: String, e: DriveEntry, index: Int): Opened {
     val mime = DriveCopy.mimeOf(e)
-    return Opened(DriveSource.documentUri(tree, e.docId), mime, e.name, e.sizeBytes.coerceAtLeast(0), FormatSupport.kindOf(mime, e.name), gone = false, index = index)
+    return Opened(
+        DriveSource.documentUri(tree, e.docId), mime, e.name, e.sizeBytes.coerceAtLeast(0), FormatSupport.kindOf(mime, e.name), gone = false, index = index,
+        folder = TreeIds.folderKeyOf(tree, e.docId),
+    )
+}
+
+/** The blurred tile of a covered page: the drive's picture, blurred (the sharp one is never made visible). */
+@Composable
+private fun DriveVeilPicture(o: Opened, loader: ImageLoader, modifier: Modifier) {
+    val context = LocalContext.current
+    val request = remember(o.uri, o.sizeBytes) {
+        ImageRequest.Builder(context)
+            .data(DriveThumb(o.uri.toString(), o.kind == FormatKind.VIDEO, VEIL_PX, o.sizeBytes, blurred = true))
+            .build()
+    }
+    AsyncImage(model = request, imageLoader = loader, contentDescription = null, contentScale = ContentScale.Fit, modifier = modifier)
 }
 
 /** The drives and folders that were added, a row to add one, and a way to the backup. */

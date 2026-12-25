@@ -1,0 +1,223 @@
+package com.markfoundry.gallery.ui.viewer.cutout
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.ml.cutout.BitmapPixelSource
+import com.markfoundry.gallery.ml.cutout.CutoutFailure
+import com.markfoundry.gallery.ml.cutout.CutoutRender
+import com.markfoundry.gallery.ml.cutout.CutoutResult
+import com.markfoundry.gallery.ml.cutout.CutoutRunner
+import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Where the cut-out screen is. */
+internal sealed interface CutoutPhase {
+    /** Reading the photo. */
+    data object Loading : CutoutPhase
+
+    /** The photo is on screen and the model is looking for the subject. */
+    data object Finding : CutoutPhase
+
+    /** The cut-out is on screen and can be changed and sent. */
+    data object Ready : CutoutPhase
+
+    data object NoSubject : CutoutPhase
+
+    data class Failed(val reason: CutoutFailure) : CutoutPhase
+}
+
+/** What the person tapped that is being made right now (one at a time). */
+internal enum class CutoutJob { SHARE, SAVE, COPY }
+
+/**
+ * The state of one cut-out screen: runs the model once, keeps the preview current as the person changes the soft edge
+ * or the sticker border, and makes the PNG for Share, Save and Copy. Everything slow runs off the main thread in
+ * [scope] (the screen's own: leaving the screen cancels it), and nothing here touches the original photo.
+ */
+@Stable
+internal class CutoutSession(
+    private val context: Context,
+    val item: MediaItem,
+    private val scope: CoroutineScope,
+    /** A line to show in the screen's snackbar. */
+    private val say: (String) -> Unit,
+    /** The library has a new item (after Save): the shell should read it again. */
+    private val libraryChanged: () -> Unit,
+    /** Share, Save or Copy ended: true when it did what was asked (for the haptic). */
+    private val finished: (Boolean) -> Unit,
+) {
+    var phase: CutoutPhase by mutableStateOf(CutoutPhase.Loading)
+        private set
+
+    /** The photo at screen size, shown dimmed while the model works. */
+    var photo: Bitmap? by mutableStateOf(null)
+        private set
+
+    /** The cut-out as drawn now (with the soft edge and the sticker border applied), at screen size. */
+    var cutout: Bitmap? by mutableStateOf(null)
+        private set
+
+    var background by mutableStateOf(CutoutBackground.TRANSPARENT)
+
+    /** "Soften edge", 0 to 1. */
+    var softness by mutableFloatStateOf(0f)
+
+    var sticker by mutableStateOf(false)
+
+    var working: CutoutJob? by mutableStateOf(null)
+        private set
+
+    /** Previews are drawn one at a time (and the first one the same way), apart from the model's run. */
+    private val drawing = Dispatchers.Default.limitedParallelism(1)
+
+    private var result: CutoutResult? = null
+    private var runJob: Job? = null
+    private var previewJob: Job? = null
+    private var made: Triple<Float, Boolean, File>? = null
+
+    /** Starts (or restarts, after a failure) looking for the subject. */
+    fun start() {
+        runJob?.cancel()
+        previewJob?.cancel()
+        phase = CutoutPhase.Loading
+        runJob = scope.launch {
+            try {
+                val job = currentCoroutineContext()[Job]
+                val cancelled = { job?.isActive != true }
+                val preview = withContext(Dispatchers.IO) { CutoutRunner.decodePreview(context, item) }
+                photo = preview
+                phase = CutoutPhase.Finding
+                val found = withContext(Dispatchers.Default) { CutoutRunner.findSubject(context, preview, cancelled) }
+                if (!found.hasSubject) {
+                    phase = CutoutPhase.NoSubject
+                    return@launch
+                }
+                result = found
+                // The first picture is drawn before the screen switches, so the reveal never shows an empty frame.
+                val amount = softness
+                val withBorder = sticker
+                cutout = withContext(drawing) { render(preview, found, amount, withBorder, cancelled) }
+                phase = CutoutPhase.Ready
+                keepPreviewCurrent(preview, found, amount to withBorder)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.w(TAG, "start: id=${item.id} failed", t)
+                phase = CutoutPhase.Failed(CutoutFailure.of(t))
+            }
+        }
+    }
+
+    /**
+     * Draws the preview again whenever the soft edge or the sticker changes; a newer change replaces an older one,
+     * which stops at its next row (the render looks at its job). [shown] is what [cutout] already shows, so the value
+     * the flow starts with is not drawn a second time. Redraws run one at a time: a phone short on memory must not hold
+     * two sets of working arrays.
+     */
+    private fun keepPreviewCurrent(preview: Bitmap, found: CutoutResult, shown: Pair<Float, Boolean>) {
+        var drawn = shown
+        previewJob = scope.launch {
+            snapshotFlow { softness to sticker }.collectLatest { want ->
+                if (want == drawn) return@collectLatest
+                // A tiny wait so a dragged slider does not draw every value it passes.
+                delay(PREVIEW_DELAY_MS)
+                val job = currentCoroutineContext()[Job]
+                val next = try {
+                    withContext(drawing) { render(preview, found, want.first, want.second) { job?.isActive != true } }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    Log.w(TAG, "keepPreviewCurrent: could not draw", t)
+                    return@collectLatest
+                }
+                cutout = next
+                drawn = want
+            }
+        }
+    }
+
+    /** The picture for one setting. [cancelled] is looked at before any work, through the setup and between rows, and before the bitmap is made. */
+    private fun render(preview: Bitmap, found: CutoutResult, amount: Float, withBorder: Boolean, cancelled: () -> Boolean = { false }): Bitmap {
+        val render = CutoutRender(BitmapPixelSource(preview), found, amount, withBorder, cancelled)
+        if (cancelled()) throw CancellationException("Preview cancelled")
+        val out = Bitmap.createBitmap(render.width, render.height, Bitmap.Config.ARGB_8888)
+        val row = IntArray(render.width)
+        for (y in 0 until render.height) {
+            if (cancelled()) throw CancellationException("Preview cancelled")
+            render.readRow(y, row)
+            out.setPixels(row, 0, render.width, 0, y, render.width, 1)
+        }
+        return out
+    }
+
+    fun share() = make(CutoutJob.SHARE, CutoutText.COULD_NOT_SHARE) { file ->
+        if (!CutoutExport.share(context, file)) say(CutoutText.COULD_NOT_SHARE)
+        true
+    }
+
+    fun saveCopy() = make(CutoutJob.SAVE, CutoutText.COULD_NOT_SAVE) { file ->
+        val saved = withContext(Dispatchers.IO) { CutoutExport.saveToLibrary(context, item, file) }
+        if (saved) {
+            say(CutoutText.SAVED)
+            libraryChanged()
+        } else {
+            say(CutoutText.COULD_NOT_SAVE)
+        }
+        saved
+    }
+
+    fun copy() = make(CutoutJob.COPY, CutoutText.COULD_NOT_COPY) { file ->
+        val copied = CutoutExport.copy(context, file)
+        say(if (copied) CutoutText.COPIED else CutoutText.COULD_NOT_COPY)
+        copied
+    }
+
+    private fun make(job: CutoutJob, failure: String, then: suspend (File) -> Boolean) {
+        val found = result ?: return
+        if (working != null) return
+        working = job
+        scope.launch {
+            try {
+                val amount = softness
+                val withBorder = sticker
+                val cached = made?.takeIf { it.first == amount && it.second == withBorder && it.third.isFile }?.third
+                val file = cached ?: run {
+                    val coroutine = currentCoroutineContext()[Job]
+                    withContext(Dispatchers.IO) { CutoutExport.write(context, item, found, amount, withBorder) { coroutine?.isActive != true } }
+                        .also { made = Triple(amount, withBorder, it) }
+                }
+                finished(then(file))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Log.w(TAG, "make: $job failed for id=${item.id}", t)
+                say(if (CutoutFailure.of(t) == CutoutFailure.MEMORY) CutoutText.failureTitle(CutoutFailure.MEMORY) else failure)
+                finished(false)
+            } finally {
+                working = null
+            }
+        }
+    }
+
+    private companion object {
+        const val TAG = "CutoutSession"
+        const val PREVIEW_DELAY_MS = 40L
+    }
+}
