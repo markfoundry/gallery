@@ -218,6 +218,48 @@ class VirtualAlbumsTest {
     }
 
     @Test
+    fun anIdRenumberedOntoAFileWithTheSameGenericNameElsewhereNeverTakesTheSlot() {
+        val mine = item(500, name = "image.jpg", path = "Download/", size = 1_000)
+        val albums = trip(mine)
+        val stranger = item(500, name = "image.jpg", path = "Pictures/Telegram/", size = 4_242)
+        assertTrue(albums.resolve(listOf(stranger)).single().items.isEmpty())
+        // Reconcile marks the member missing instead of rewriting it to the stranger's name and size.
+        val next = albums.reconcile(library(stranger, a), emptyList(), t0)!!
+        val m = next.byKey(key)!!.members.single()
+        assertEquals(listOf("image.jpg", "Download/", "1000"), listOf(m.name, m.path, m.size.toString()))
+        assertEquals(t0, m.missingSinceMs)
+    }
+
+    @Test
+    fun aMoveRenamedOnACollisionAndAnEditInPlaceStayInTheAlbum() {
+        val albums = trip(a)
+        assertEquals(1, albums.resolve(listOf(a.copy(name = "IMG_1 (1).jpg", relativePath = "Pictures/Trips/"))).single().count)
+        assertEquals(1, albums.resolve(listOf(a.copy(sizeBytes = a.sizeBytes + 2))).single().count)
+        val moved = albums.reconcile(library(a.copy(relativePath = "Pictures/Trips/")), emptyList(), t0)!!
+        assertEquals("Pictures/Trips/", moved.byKey(key)!!.members.single().path)
+    }
+
+    @Test
+    fun aMemberSavedBeforeFoldersWereRecordedMatchesByNameUntilItIsSeen() {
+        val legacy = VirtualAlbums.fromJson("""{"version":1,"albums":[{"id":"t1","name":"Goa","members":[[1,5,77,"IMG_1.jpg",0]]}]}""")
+        assertEquals("", legacy.byKey(key)!!.members.single().path)
+        // Edited in place by another app (new size): the name alone still holds while the folder is unknown.
+        assertEquals(1, legacy.resolve(listOf(a)).single().count)
+        val seen = legacy.reconcile(library(a), emptyList(), t0)!!
+        assertEquals(a.relativePath, seen.byKey(key)!!.members.single().path)
+        assertEquals(seen, VirtualAlbums.fromJson(seen.toJson()))
+    }
+
+    @Test
+    fun aSameNameSameSizeCopyInAnotherFolderDoesNotTakeAMissingMembersSlot() {
+        val albums = trip(a, b)
+        val copyElsewhere = b.copy(id = 902, relativePath = "Pictures/Backup/")
+        val next = albums.reconcile(library(a, copyElsewhere), emptyList(), t0)!!
+        assertEquals(listOf(1L, 2L), next.byKey(key)!!.members.map { it.id })
+        assertEquals(t0, next.byKey(key)!!.members.last().missingSinceMs)
+    }
+
+    @Test
     fun reconcileRefreshesTheNameAfterARename() {
         val renamed = a.copy(name = "Sunset.jpg")
         val next = trip(a).reconcile(library(renamed), emptyList(), t0)!!

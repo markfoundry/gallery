@@ -91,6 +91,25 @@ class DateOverridesTest {
     }
 
     @Test
+    fun afterMediaStoreRenumbersItsRowsAnotherFileWithTheSameNameDoesNotTakeTheDate() {
+        val download = testItem(500, name = "image.jpg", sizeBytes = 1_000).copy(relativePath = "Download/")
+        val d = DateOverrides.EMPTY.set(listOf(DateKey.of(download) to 1_500_000_000_000L)).first
+        // Id 500 now names Pictures/Telegram/image.jpg, another file of another size.
+        assertNull(d.millisFor(500, "Pictures/Telegram/", "image.jpg", 4_242))
+        // Editing that file therefore adds its own entry and leaves the first one alone.
+        val telegram = download.copy(relativePath = "Pictures/Telegram/", sizeBytes = 4_242)
+        val (next, _) = d.set(listOf(DateKey.of(telegram) to 1_400_000_000_000L))
+        assertEquals(2, next.entries.size)
+        assertEquals(1_500_000_000_000L, next.millisFor(901, "Download/", "image.jpg", 1_000))
+    }
+
+    @Test
+    fun aMoveThatMediaStoreRenamedOnACollisionKeepsItsDate() {
+        val d = DateOverrides.EMPTY.set(listOf(DateKey.of(a) to 1_500_000_000_000L)).first
+        assertEquals(1_500_000_000_000L, d.millisFor(a.id, "Pictures/Trip/", "IMG_1 (1).jpg", a.sizeBytes))
+    }
+
+    @Test
     fun aFileWithANewIdFindsItsDateByFolderNameAndSize() {
         val d = DateOverrides.EMPTY.set(listOf(DateKey.of(a) to 1_500_000_000_000L)).first
         assertEquals(1_500_000_000_000L, d.millisFor(77, a.relativePath, a.name, a.sizeBytes))

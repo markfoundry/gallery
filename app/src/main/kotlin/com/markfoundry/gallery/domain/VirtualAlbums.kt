@@ -1,24 +1,33 @@
 package com.markfoundry.gallery.domain
 
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.SameFile
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * One photo in an album of the user's own: its library id, when it was added, and the name and size the file had
- * when last seen. The name and size guard against a library rebuilt with new ids (an id that now points at another
- * file is not shown) and let [VirtualAlbums.reconcile] find the photo again under its new id. [missingSinceMs]: when
- * a full read of the library first found it neither in the library nor in Trash (0 = seen).
+ * One photo in an album of the user's own: its library id, when it was added, and the name, size and folder ([path])
+ * the file had when last seen. They guard against a library rebuilt with new ids (an id that now points at another
+ * file is not shown) and let [VirtualAlbums.reconcile] find the photo again under its new id, by the rule the dates
+ * set in Photos use too ([SameFile]). [missingSinceMs]: when a full read of the library first found it neither in the
+ * library nor in Trash (0 = seen). A member saved before folders were recorded has a blank [path] until it is seen.
  */
-data class AlbumMember(val id: Long, val addedMs: Long, val name: String, val size: Long, val missingSinceMs: Long = 0) {
-    /** The same file: a rename or an edit in place changes one of the two, never both at once. */
-    fun matches(item: MediaItem): Boolean = item.name == name || item.sizeBytes == size
+data class AlbumMember(val id: Long, val addedMs: Long, val name: String, val size: Long, val missingSinceMs: Long = 0, val path: String = "") {
+    /** [item] (with this member's id) is still this file: see [SameFile.byId]. */
+    fun matches(item: MediaItem): Boolean = SameFile.byId(name, path, size, item.name, item.relativePath, item.sizeBytes)
+
+    /** [item] (with another id) is this file again: see [SameFile.byPrint]. */
+    internal fun sameAs(item: MediaItem): Boolean = SameFile.byPrint(name, path, size, item.name, item.relativePath, item.sizeBytes)
 
     internal fun seenAs(item: MediaItem): AlbumMember =
-        if (item.name == name && item.sizeBytes == size && missingSinceMs == 0L) this else copy(name = item.name, size = item.sizeBytes, missingSinceMs = 0)
+        if (item.name == name && item.sizeBytes == size && item.relativePath == path && missingSinceMs == 0L) {
+            this
+        } else {
+            copy(name = item.name, size = item.sizeBytes, path = item.relativePath, missingSinceMs = 0)
+        }
 
     companion object {
-        fun of(item: MediaItem, nowMs: Long) = AlbumMember(item.id, nowMs, item.name, item.sizeBytes)
+        fun of(item: MediaItem, nowMs: Long) = AlbumMember(item.id, nowMs, item.name, item.sizeBytes, path = item.relativePath)
     }
 }
 
@@ -177,8 +186,8 @@ data class VirtualAlbums(val albums: List<VirtualAlbum> = emptyList()) {
      * Brings the albums in line with one trustworthy read of the library: full access, both the library and Trash
      * read (the caller checks both). Null when nothing changes. Per member:
      * - in the library or in Trash: kept, its name and size refreshed, any missing mark cleared;
-     * - in neither, but exactly one library item has its name and size (the library was rebuilt with new ids): it
-     *   takes that id;
+     * - in neither, but exactly one library item has its folder, name and size (the library was rebuilt with new ids):
+     *   it takes that id;
      * - in neither: marked missing at [nowMs] the first time; dropped once it was missing for [PRUNE_GRACE_MS] (so a
      *   removed SD card, or the two queries of one read racing a restore, never drops anything), or at once when this
      *   app deleted it for good ([deleted]).
@@ -217,13 +226,13 @@ data class VirtualAlbums(val albums: List<VirtualAlbum> = emptyList()) {
             val taken = album.members.mapTo(HashSet()) { it.id }
             album.members.map { m ->
                 val item = seen(m)
-                // Taken by the one library item with its name and size, when exactly one is free.
-                val again = if (item == null) byFingerprint[m.name to m.size]?.singleOrNull { it.id !in taken } else null
+                // Taken by the one library item with its folder, name and size, when exactly one is free.
+                val again = if (item == null) byFingerprint[m.name to m.size]?.singleOrNull { it.id !in taken && m.sameAs(it) } else null
                 when {
                     item != null -> Plan(m, m.seenAs(item))
                     again != null -> {
                         taken += again.id
-                        Plan(m, AlbumMember(again.id, m.addedMs, m.name, m.size))
+                        Plan(m, AlbumMember(again.id, m.addedMs, m.name, m.size, path = again.relativePath))
                     }
                     m.id in deleted -> Plan(m, null)
                     m.missingSinceMs == 0L -> Plan(m, m.copy(missingSinceMs = nowMs))
@@ -261,8 +270,8 @@ data class VirtualAlbums(val albums: List<VirtualAlbum> = emptyList()) {
                             .put("created", a.createdMs)
                             .put("used", a.usedMs)
                             .apply { a.coverId?.let { put("cover", it) } }
-                            // Compact rows: [id, added, size, name, missingSince].
-                            .put("members", JSONArray().apply { for (m in a.members) put(JSONArray().put(m.id).put(m.addedMs).put(m.size).put(m.name).put(m.missingSinceMs)) }),
+                            // Compact rows: [id, added, size, name, missingSince, folder].
+                            .put("members", JSONArray().apply { for (m in a.members) put(JSONArray().put(m.id).put(m.addedMs).put(m.size).put(m.name).put(m.missingSinceMs).put(m.path)) }),
                     )
                 }
             },
@@ -319,7 +328,7 @@ data class VirtualAlbums(val albums: List<VirtualAlbum> = emptyList()) {
                         val r = rows.optJSONArray(j) ?: continue
                         val mediaId = r.optLong(0, -1)
                         if (mediaId < 0 || !have.add(mediaId)) continue
-                        members += AlbumMember(mediaId, r.optLong(1, 0), r.optString(3, ""), r.optLong(2, -1), r.optLong(4, 0).coerceAtLeast(0))
+                        members += AlbumMember(mediaId, r.optLong(1, 0), r.optString(3, ""), r.optLong(2, -1), r.optLong(4, 0).coerceAtLeast(0), r.optString(5, ""))
                     }
                 }
                 val cover = if (a.has("cover")) a.optLong("cover", -1).takeIf { c -> c >= 0 && c in have } else null

@@ -30,11 +30,12 @@ class DateChange internal constructor(internal val before: List<Pair<DateKey, Da
  * The dates the user set in Photos (design 5.10, owner decision 7): kept in the app's own file, never written to the
  * photo or its EXIF. [DateResolver] ranks them above every date the file has.
  *
- * An item finds its date by its MediaStore id when the name still matches (a move or an in-place rotate keeps both;
- * after MediaStore rebuilds its database an id can name another file, whose name rarely matches). Otherwise by folder,
- * name and size, so a date survives a new id for the same file (a rebuilt MediaStore, a file put back where it was).
- * A file renamed or moved by another app under a new id loses its date. Entries are never pruned: a photo that is gone
- * for now (Trash, an SD card, partial access) keeps its date for when it is back.
+ * An item finds its date by the rule albums use too ([SameFile]): by its MediaStore id when the size is unchanged (a
+ * move, a rename) or the name and folder are (an edit in place), so an id MediaStore gave to another file after a
+ * rebuild does not take the date. Otherwise by folder, name and size, so a date survives a new id for the same file (a
+ * rebuilt MediaStore, a file put back where it was). A file renamed or moved by another app under a new id loses its
+ * date. Entries stay while a photo is gone for now (Trash, an SD card, partial access), so it keeps its date for when it
+ * is back; only a Move to Vault drops them ([without]).
  *
  * Immutable; [millisFor] is cheap enough for every row of a 50,000-item index (two hash lookups, none when empty).
  */
@@ -53,8 +54,8 @@ class DateOverrides private constructor(val entries: List<DateOverride>) {
 
     fun find(id: Long, path: String, name: String, size: Long): DateOverride? {
         if (entries.isEmpty()) return null
-        byId[id]?.firstOrNull { it.key.name == name }?.let { return it }
-        return bySize[size]?.firstOrNull { it.key.name == name && it.key.path == path }
+        byId[id]?.firstOrNull { SameFile.byId(it.key.name, it.key.path, it.key.size, name, path, size) }?.let { return it }
+        return bySize[size]?.firstOrNull { SameFile.byPrint(it.key.name, it.key.path, it.key.size, name, path, size) }
     }
 
     fun millisFor(id: Long, path: String, name: String, size: Long): Long? = find(id, path, name, size)?.ms
