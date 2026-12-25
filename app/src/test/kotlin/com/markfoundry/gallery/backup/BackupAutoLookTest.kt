@@ -140,4 +140,17 @@ class BackupAutoLookTest {
         ledger.setFinish(id, BackupFinish(BackupResult(BackupEnd.NoAccess, 0, 0, 0, 0, 0), now - 1_000, target = id))
         assertTrue(look(Env(on(), ledger)))
     }
+
+    // The open-time look is called from one place and reads no library of its own.
+    private fun source(path: String) = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == path }.second)
+
+    @Test
+    fun theAppHandsTheLookItsOwnLibraryListAndTheLookReadsNoOther() {
+        val calls = com.markfoundry.gallery.SourceScan.calls(source("ui/AppRoot.kt"), "BackupAuto.onAppOpened")
+        assertEquals("the app root is the one caller", 1, calls.size)
+        assertEquals(listOf("context", "vm.items"), calls.single().second)
+        val look = source("backup/BackupAutoLook.kt")
+        assertFalse("no second read of the library", look.contains("MediaSource.read"))
+        assertTrue("the real entry point runs the look that is tested here", look.contains("taking.look(nowMs, library)"))
+    }
 }
