@@ -67,11 +67,13 @@ Estimated five to seven weeks from paying the fee to production (UNVERIFIED esti
 ## Decisions needed from the owner
 
 1. **Store name** (`LEGAL.md` section 6). The package `com.markfoundry.gallery` is permanent once the app exists in the Console (CONFIRMED, answer/9859152), but it can stay as it is.
-2. **People:** ship opt-in, ship later, or swap the model (`LEGAL.md` section 3).
+2. **People:** A, ship opt-in with seven conditions and a lawyer check (recommended), B, leave it out of release one, or C, swap the model (not possible today) (`LEGAL.md` section 3.5).
 3. **Where the privacy policy lives** (a public URL, not a PDF, not editable: CONFIRMED, answer/10144311). The repository is private and nothing has been published.
 4. **Public support email.**
 5. **Account type:** a personal account shows the legal name and country publicly (CONFIRMED, answer/13628312); an organization needs a registered organization and a D-U-N-S number.
-6. For the integrator, not the owner: whether Cutout and Live Text models are bundled or downloaded (see findings).
+6. **What users read about our licence** in the Play build: A (change the About text, keep PolyForm for the code), B (add an end-user agreement) or C (change the repository licence) (`LEGAL.md` section 5.3).
+7. **Which legal owner publishes** (a person or an organisation): the licence line and the grant to Google follow from it (`LEGAL.md` section 5.4).
+8. For the integrator, not the owner: whether Cutout and Live Text models are bundled or downloaded (see findings), and which OCR dictionary file ships.
 
 ## Re-check after the merges
 
