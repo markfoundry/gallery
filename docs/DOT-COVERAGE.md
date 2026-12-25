@@ -62,6 +62,9 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Tags: tag sheet from the selection menu, Info sheet tags row (chips, stars, colour dots) | Yes (kit sheet, chips, dot heading) | Code |
 | Tags: "Tags could not be read" notice (Info row, Tag sheet, Tags list) with Try again | Yes (text and a kit text button, scheme colours) | Code |
 | Search: tag chips on the start page, Rating and Tags groups in the filter sheet | Yes (kit chips) | Code |
+| Viewer: Live Text chip, line overlay (dark halo under a white outline, dotted in Dot; picked lines tinted, red in Dot) and the Copy, Copy all, Share text, Done toolbar | Yes (the overlay is drawn on a canvas in the look's colours, no Material component; `DotPalette.SIGNAL_DARK` for the picked fill) | Emulator, release build, Standard and Dot; the chip and toolbar at font scale 1.5. Dark is the viewer's own always-dark ground |
+| Settings: Live Text page (honest copy, three switches, index progress, Scan now, Pause, Delete text index) and its Privacy row | Yes | Emulator, release build, Standard light, Dot light and Dot dark; font scale 1.5 for the page is code |
+| Search: "Text in photos" list under the results (photo, excerpt with the matched words marked, date) | Yes (outlined rows, bold underlined match, mono header in Dot) | Emulator, release build, Standard and Dot light; dark and font scale 1.5 are code |
 
 ## Components
 

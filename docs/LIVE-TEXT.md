@@ -1,16 +1,22 @@
 # Live Text: copy text from a photo, search the text in photos
 
-Branch `feat/livetext`, 25 Dec 2026. Two PP-OCRv4 files run on the ONNX Runtime the app already has. Nothing is
-downloaded and nothing leaves the phone. **It has never run on a real photo taken with a camera**: the checks below are
+Branch `feat/livetext`, 25 Dec 2026. Two PP-OCRv4 files run on the ONNX Runtime the app already has. They are inside the
+app (section 1), Live Text downloads nothing, and nothing leaves the phone. **It has never run on a real photo taken with a camera**: the checks below are
 unit tests against fakes and synthetic maps, plus four rendered images on the emulator (section 9). Every threshold is
 UNVERIFIED until the phone has run it (section 8).
 
-## 1. The two files (bundled)
+## 1. The two files (bundled, read through the model store's seam)
 
 | File in `assets/models/` | Source | Bytes | SHA-256 |
 |---|---|---|---|
 | `ocr_detector.onnx` | RapidOCR `PP-OCRv4/ch_PP-OCRv4_det_infer.onnx`, Apache-2.0 | 4,745,517 | `d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9` |
 | `ocr_recognizer.onnx` | RapidOCR `PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx`, Apache-2.0 | 10,857,958 | `48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b` |
+
+The same two files are in the downloadable catalogue (`ModelCatalog.OCR`, `ocr_det.onnx` and `ocr_rec.onnx`, same sizes
+and SHA-256; `OcrModelSourceTest` fails if the two lists ever differ). Live Text asks for them through
+`OcrModelSource` (`ml/ocr/OcrModelSource.kt`) on top of `BundledOrDownloaded`: a copy under `Settings > Privacy > Downloaded
+models` wins, else the copy inside the app, and either way the bytes are hashed against the pin before ONNX Runtime sees
+them. Nothing in Live Text starts a download today, because the copy inside the app is always there (section 11).
 
 Pinned in `ml/Models.kt` (`ModelFiles.OCR_*`). The pins are in `ModelFiles.ocrPins()`, **not** in `pins()`: People's
 status check hashes every pinned file, and these are not People's. `OcrModelFilesTest` hashes the bundled files against
@@ -126,6 +132,7 @@ the phone. Privacy page: a Live Text row with the size of the index. Everything 
 ## 7. Public API and integrator notes
 
 - `ModelFiles.OCR_DETECTOR`, `OCR_RECOGNIZER`, `OCR_*_SHA256`, `OCR_*_BYTES`, `ocrPins()`.
+- `OcrFiles` (`DETECTOR`, `RECOGNIZER`, `assetName`) and `OcrModelSource(model, BundledOrDownloaded)` with `bytes(name)` and `available()`.
 - `LiveTextRuntime.get(context)`: `read(id, modifiedSec)` (the viewer), `search(query, allowed)` returns `TextHit(id, snippet)`,
   `warm()`, `runScan`, `coverage`, `deleteIndex`, `progress`, `index`, `version`, `counts()`, `cache`.
 - `TextIndexStore` (interface) and `SqliteTextIndexStore`; `TextScanner`; `OcrEngine(detector, recognizer, alphabet)`.
@@ -226,3 +233,20 @@ file deleted; font scale 1.0, night mode off).
 default 1.6: raise if the boxes cut letters on camera photos), the missing spaces on camera photos of small print, I against
 l in sans-serif type, the overlay look on a real photo, indexing speed on a phone chip (the emulator is x86_64 on a Mac), and
 the memory of a 48 MP photo.
+
+## 11. Going download-only (for the integrator)
+
+`docs/models.md` section 10.8 describes the seam; this is what is left to do for Live Text, if the owner wants the 15 MB out
+of the APK:
+
+1. Delete `app/src/main/assets/models/ocr_detector.onnx` and `ocr_recognizer.onnx`, and the `bundled` lambda in `OcrService`
+   (pass `{ null }`); drop `OcrModelFilesTest.theBundledFilesMatchTheirPins` and the README size line (55 MB back to 40 MB).
+2. Where Live Text finds the models missing (`OcrService.available()` is false), show the download: on the Live Text page,
+   `rememberModelDownloads()` and `downloads.request(ModelCatalog.OCR)` behind a "Download (about 15 MB)" button, with
+   `rememberModelUi(ModelCatalog.OCR)` for the progress. The viewer chip and the index pass already do nothing while the
+   models cannot be read (`LiveTextRuntime.read` returns null; the pass ends as a model failure).
+3. Rewrite the README, PRIVACY.md and `LiveTextText.PRIVACY` lines that say the models are inside the app, and the NOTICE
+   entry ("bundled in the app").
+
+Not done here because it changes first use (the feature would be dead until a 15 MB download is accepted) and the download
+path cannot be run on this machine (no real host may be reached).
