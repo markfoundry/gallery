@@ -36,12 +36,13 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
                 add(MediaThumbKeyer())
                 add(MediaThumbFetcher.Factory())
             }
-            // About 12% of the app's memory class (it was 25%): the thumbnails of a few screens. A larger cache only
-            // keeps bitmaps the grid has scrolled past, and each of them is also a texture the GPU holds (docs/EFFICIENCY.md).
+            // About 18% of the app's memory class (it was 25%): the thumbnails of a few screens, with room for the grid to come
+            // back to after the viewer. The viewer's screen-sized photos are kept out of this cache (ZoomableImage). A larger
+            // cache only keeps bitmaps the grid has scrolled past, and each is also a texture the GPU holds (docs/EFFICIENCY.md).
             .memoryCache { MemoryCache.Builder().maxSizePercent(context, THUMBNAIL_CACHE_SHARE).build() }
             .build()
 
     private companion object {
-        const val THUMBNAIL_CACHE_SHARE = 0.12
+        const val THUMBNAIL_CACHE_SHARE = 0.18
     }
 }

@@ -77,6 +77,7 @@ import coil3.asDrawable
 import coil3.compose.AsyncImage
 import coil3.gif.AnimatedImageDecoder
 import coil3.memory.MemoryCache
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.markfoundry.gallery.data.MediaItem
@@ -304,6 +305,9 @@ internal fun ZoomableImage(
             .data(item.uri)
             .size(boxW.coerceAtLeast(1), boxH.coerceAtLeast(1))
             .memoryCacheKeyExtra("modified", item.modifiedSec.toString())
+            // A screen-sized photo is up to 10 MB, and as a hardware bitmap it counts as Graphics: a dozen of them would push the
+            // grid's thumbnails out of the shared memory cache. The grid's tiles and the thumbnail below stay cached.
+            .memoryCachePolicy(CachePolicy.DISABLED)
             .crossfade(if (motion.reduced) 0 else CROSSFADE_MS)
             .apply { if (FormatSupport.mayAnimate(item.mime, item.name)) decoderFactory(AnimatedImageDecoder.Factory()) }
             .build()
