@@ -71,6 +71,15 @@ tools/play/bundletool.sh install-apks --apks=tmp/app.apks
 
 `--connected-device` needs exactly one phone or emulator attached, and reads its ABI, density and Android version. For a build without a phone use `--device-spec=` with a small JSON (`verify-release.sh` writes one at `tmp/verify/device-arm64.json`) and `tools/play/bundletool.sh get-size total --apks=... --device-spec=...` for the download size. `bundletool.sh` uses `BUNDLETOOL_JAR`, a `bundletool` on the PATH, or the copy the Android Gradle plugin already holds in `~/.gradle`; it downloads nothing.
 
+### Monkey on the release build
+
+```sh
+adb shell monkey -p <package> --throttle 300 -s 1225 --ignore-crashes --ignore-timeouts --monitor-native-crashes --pct-syskeys 0 3000
+adb logcat -b crash -d      # must show nothing for the app
+```
+
+`--pct-syskeys 0` is needed on a phone or emulator with no physical keys: without it monkey prints "SYS_KEYS has no physical keys" and exits (251) before sending one event. Use the release APK, a synthetic library and no network. Monkey also reports "Got IOException performing flip ... /dev/input/event0" on an emulator: that is its flip key, not the app.
+
 ## Renaming the app
 
 The name is NOT final. The launcher label, every screen text, the texts the unit tests compare them with, and the start of the Vault file names come from one line. Nothing has been renamed yet.
