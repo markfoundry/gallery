@@ -1,0 +1,36 @@
+# The REVIEWED contents of the release manifest, as the Play artefact has them (merged: our manifest plus every library's).
+# tools/play/verify-release.sh compares the real .apk/.aab with this file and FAILS on any difference, a missing line as well as an extra one.
+# To change the app's permissions or exported components: edit AndroidManifest.xml, rebuild, read the difference, change THIS file in the
+# same commit, and update docs/play/PERMISSIONS.md (the Play declaration text).
+#
+# permission <name> [maxSdkVersion=N]
+#   Why each one is here: READ_MEDIA_* and READ_EXTERNAL_STORAGE (<= Android 12L): the library; READ_MEDIA_VISUAL_USER_SELECTED: partial access
+#   on Android 14+; READ_MEDIA_AUDIO: Library > Audio, asked for on opening it; ACCESS_MEDIA_LOCATION: GPS in EXIF is redacted without it;
+#   MANAGE_MEDIA: move to Trash and edit without a prompt per photo (special access, the user grants it); USE_BIOMETRIC: Vault unlock;
+#   FOREGROUND_SERVICE(_DATA_SYNC), WAKE_LOCK, POST_NOTIFICATIONS: the scans and downloads the user starts; INTERNET and ACCESS_NETWORK_STATE:
+#   model downloads the user agreed to, nothing else; DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION: added by androidx.core, signature level, ours.
+permission android.permission.ACCESS_MEDIA_LOCATION
+permission android.permission.ACCESS_NETWORK_STATE
+permission android.permission.FOREGROUND_SERVICE
+permission android.permission.FOREGROUND_SERVICE_DATA_SYNC
+permission android.permission.INTERNET
+permission android.permission.MANAGE_MEDIA
+permission android.permission.POST_NOTIFICATIONS
+permission android.permission.READ_EXTERNAL_STORAGE maxSdkVersion=32
+permission android.permission.READ_MEDIA_AUDIO
+permission android.permission.READ_MEDIA_IMAGES
+permission android.permission.READ_MEDIA_VIDEO
+permission android.permission.READ_MEDIA_VISUAL_USER_SELECTED
+permission android.permission.USE_BIOMETRIC
+permission android.permission.WAKE_LOCK
+permission com.markfoundry.gallery.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+#
+# exported <component> [guarded-by=<permission>]
+#   The three activities other apps may start (open with, share-in, picker). The library components are exported by their libraries and
+#   can only be started by the system or by `adb` (they need BIND_JOB_SERVICE or DUMP, which only the system and the shell hold).
+exported com.markfoundry.gallery.MainActivity
+exported com.markfoundry.gallery.ui.open.OpenWithActivity
+exported com.markfoundry.gallery.ui.open.PickActivity
+exported androidx.work.impl.background.systemjob.SystemJobService guarded-by=android.permission.BIND_JOB_SERVICE
+exported androidx.work.impl.diagnostics.DiagnosticsReceiver guarded-by=android.permission.DUMP
+exported androidx.profileinstaller.ProfileInstallReceiver guarded-by=android.permission.DUMP
