@@ -6,7 +6,7 @@ import kotlin.math.roundToLong
  * One sample photo converted at one quality for the estimate: its JPG size and, when a HEIC came back that decodes
  * to the right size and colour, the luma SSIM against the JPG and the HEIC's size. Both null: the photo stayed a JPG.
  */
-data class SampleResult(val jpgBytes: Long, val ssim: Double? = null, val heicBytes: Long? = null) {
+data class SampleResult(val jpgBytes: Long, val ssim: Double? = null, val heicBytes: Long? = null, val label: String = "") {
     val madeHeic: Boolean get() = ssim != null && heicBytes != null
 
     /** Looks the same as the JPG to the preset's standard. */
