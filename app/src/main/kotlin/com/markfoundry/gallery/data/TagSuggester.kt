@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.data
 
 import android.content.Context
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.domain.LabelCache
 import com.markfoundry.gallery.domain.LabelVector
 import com.markfoundry.gallery.domain.Suggested

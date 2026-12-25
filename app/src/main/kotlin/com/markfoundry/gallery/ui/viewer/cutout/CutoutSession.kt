@@ -2,7 +2,7 @@ package com.markfoundry.gallery.ui.viewer.cutout
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf

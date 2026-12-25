@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.data
 
 import android.content.Context
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 
 /** The process's one [LibraryIndex]: MediaStore and the SQLite file. [preload] starts reading the file early. */
 object AppLibraryIndex {

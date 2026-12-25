@@ -1,0 +1,97 @@
+package com.markfoundry.gallery.log
+
+import com.markfoundry.gallery.SourceScan
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * What a release build writes to logcat (Play pre-launch reports and bug reports carry it): ids, counts, class names and
+ * timings, never a file name, a path, a content address, a tag, a person's name or text read from a photo.
+ * - Every log call goes through `log/Log.kt` (which drops debug lines and throwable messages in release); nothing else may import
+ *   `android.util.Log`, print to the console or print a stack trace.
+ * - The message of a log call (also the `log(...)` callbacks of the engines, which end up in logcat) may not interpolate an exception's
+ *   message or text, or a field that holds a name, path, address, tag or text. [allowed] lists the few that are not (a model file's
+ *   name, an enum's name) with the reason, and a stale entry fails too.
+ * - No StrictMode, no debuggable flag in the manifest, no test-only component in the main source set.
+ */
+class LogHygieneTest {
+    private val loggers = listOf("Log.v", "Log.d", "Log.i", "Log.w", "Log.e", "log")
+
+    /** Fields and calls that can hold what must not be logged. */
+    private val risky = Regex(
+        """\.(message|localizedMessage|name|displayName|fileName|path|absolutePath|canonicalPath|uri|label|tags?|text|title|query|caption|address)\b""" +
+            """|\bUri\b|\$(e|x|t|ex|error|err|throwable|uri|path|name|file|tag|text|label|title|query|address)\b|\$\{(e|x|t|ex|error|err|throwable)\}""",
+    )
+
+    /** file to the snippets it may log, with the reason. */
+    private val allowed: Map<String, Map<String, String>> = mapOf(
+        "actions/RotateEncoders.kt" to mapOf(".name" to "format.name is the enum (JPEG, PNG, ...), not a file name"),
+        "actions/MediaActions.kt" to mapOf(".name" to "kind.name is the enum of the request (TRASH, DELETE, ...)"),
+        "convert/ConvertEngine.kt" to mapOf(".name" to "reason.name is the enum of why a photo stays (a fixed list)"),
+        "ml/smart/SmartRuntime.kt" to mapOf(".name" to "pin.name is the model file's own fixed name from the catalogue"),
+        "convert/MediaIdRemap.kt" to mapOf(".name" to "store.name is the name of one of the app's own stores (tags, albums, ...)"),
+    )
+
+    private fun lines(file: File): String = SourceScan.code(file)
+
+    @Test
+    fun everyLogCallGoesThroughTheAppsOwnLog() {
+        val bad = SourceScan.files().filter { (rel, f) ->
+            rel != "log/Log.kt" && Regex("""import\s+android\.util\.Log\b|android\.util\.Log\.|System\.(out|err)\b|printStackTrace\(|\bprintln\(|StrictMode""").containsMatchIn(lines(f))
+        }.map { it.first }
+        assertEquals("Import com.markfoundry.gallery.log.Log instead of android.util.Log, and never print to the console:", emptyList<String>(), bad)
+    }
+
+    private fun messages(): List<Triple<String, Int, String>> = SourceScan.files().filter { it.first != "log/Log.kt" }.flatMap { (rel, f) ->
+        val text = lines(f)
+        loggers.flatMap { name ->
+            SourceScan.calls(text, name).filter { (line, _) ->
+                // `log(` must be a call of a logger callback, not the tail of another name (catalog(, dialog(): checked by the char before it.
+                val at = text.lines()[line - 1]
+                Regex("""(?<![\w.])${Regex.escape(name)}\(""").containsMatchIn(at) || name.startsWith("Log.")
+            }.map { (line, args) -> Triple(rel, line, args.filterIndexed { i, _ -> if (name.startsWith("Log.")) i == 1 else i == 0 }.joinToString(" ")) }
+        }
+    }.filter { it.third.isNotBlank() }
+
+    @Test
+    fun noLogMessageNamesAFileAnAddressATagOrAnExceptionText() {
+        val hits = messages().mapNotNull { (rel, line, message) ->
+            val found = risky.findAll(message).map { it.value }.toSet().filter { allowed[rel]?.containsKey(it) != true }
+            if (found.isEmpty()) null else "$rel:$line: ${found.joinToString()} in: ${message.take(110)}"
+        }
+        assertEquals(
+            "Log ids, counts and class names. Pass the exception as the last argument instead of putting its text in the message " +
+                "(Log.w prints only its class and place in a release build). If a hit is not private, list it in `allowed` with the reason:",
+            emptyList<String>(), hits,
+        )
+    }
+
+    @Test
+    fun theAllowListHasNoStaleEntries() {
+        val used = messages().flatMap { (rel, _, message) -> risky.findAll(message).map { rel to it.value } }.toSet()
+        val stale = allowed.flatMap { (file, names) -> names.keys.filter { (file to it) !in used }.map { "$file: $it" } }
+        assertEquals("allowed entries that match nothing any more:", emptyList<String>(), stale)
+    }
+
+    @Test
+    fun theScannerSeesWhatItShould() {
+        for (bad in listOf("""read ${'$'}{file.name}""", """failed: ${'$'}{e.message}""", """open ${'$'}uri""", """tag ${'$'}{tag.text}""", """x: ${'$'}e""")) {
+            assertTrue(bad, risky.containsMatchIn(bad))
+        }
+        for (fine in listOf("""id=${'$'}{item.id} (${'$'}{item.mime}) ${'$'}count items in ${'$'}ms ms""", """${'$'}{e.javaClass.simpleName}""")) {
+            assertTrue(fine, !risky.containsMatchIn(fine))
+        }
+    }
+
+    @Test
+    fun debugAndReleaseLogsAreSeparatedInTheBuild() {
+        val rules = File("proguard-rules.pro").readText()
+        assertTrue(Regex("""-assumenosideeffects\s+class\s+android\.util\.Log\s*\{[^}]*\bv\(\.\.\.\)[^}]*\bd\(\.\.\.\)""").containsMatchIn(rules))
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertTrue(!manifest.contains("android:debuggable"))
+        assertTrue(!manifest.contains("android:testOnly"))
+        assertTrue(!File("src/main/kotlin").walkTopDown().any { it.isFile && it.name.contains("Harness") })
+    }
+}

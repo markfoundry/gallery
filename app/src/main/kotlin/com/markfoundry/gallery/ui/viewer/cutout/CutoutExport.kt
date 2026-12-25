@@ -5,7 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.provider.MediaStore
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import androidx.core.content.FileProvider
 import com.markfoundry.gallery.actions.LibraryCopies
 import com.markfoundry.gallery.actions.SharePreparer

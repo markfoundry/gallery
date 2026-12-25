@@ -10,7 +10,7 @@ import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -148,7 +148,7 @@ class MediaActions internal constructor(
     suspend fun rotateAsJpegCopy(item: MediaItem, degrees: Int): RotateOutcome =
         ROTATE_FLIGHT.runOrSkip { withContext(Dispatchers.IO) { rotateEngine().rotateAsJpegCopy(item, degrees) } } ?: RotateOutcome(WriteResult.CANCELLED, "")
 
-    private fun rotateEngine() = RotateEngine(Rotating()) { where, e -> Log.w(TAG, "rotate: $where: ${e.javaClass.simpleName}: ${e.message}") }
+    private fun rotateEngine() = RotateEngine(Rotating()) { where, e -> Log.w(TAG, "rotate: $where", e) }
 
     /**
      * Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. The

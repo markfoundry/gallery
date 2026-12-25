@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.convert
 
 import android.content.Context
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.actions.BackupState
 import com.markfoundry.gallery.actions.OriginalBackups
 import com.markfoundry.gallery.data.MediaItem

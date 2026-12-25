@@ -8,7 +8,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.MediaStore
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.actions.OpenSource
 import com.markfoundry.gallery.actions.PfdSource
 import com.markfoundry.gallery.edit.FeatureDetector

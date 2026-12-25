@@ -3,7 +3,7 @@ package com.markfoundry.gallery.vault.android
 import android.app.Application
 import android.content.Context
 import android.content.pm.ApplicationInfo
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import coil3.SingletonImageLoader
 import com.markfoundry.gallery.vault.Argon2Params
 import com.markfoundry.gallery.vault.Argon2id

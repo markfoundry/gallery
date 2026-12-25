@@ -5,7 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.provider.MediaStore
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaRead

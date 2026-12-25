@@ -3,3 +3,10 @@
 # ONNX Runtime's native library finds its Java classes and methods by name (TensorInfo, OnnxTensor, ...). If R8 renames or
 # strips them, OrtSession.run aborts the whole process with "JNI DETECTED ERROR: java_class == null in GetMethodID".
 -keep class ai.onnxruntime.** { *; }
+
+# Debug and verbose logging does not exist in a release build, the libraries' calls included (the app's own `log/Log.kt` already
+# stays silent for them unless the build is debuggable).
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}

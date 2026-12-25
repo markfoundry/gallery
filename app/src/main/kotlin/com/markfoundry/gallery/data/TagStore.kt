@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.domain.FilePrint
 import com.markfoundry.gallery.domain.Tag
 import com.markfoundry.gallery.domain.TagChange
