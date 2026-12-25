@@ -70,6 +70,7 @@ Change one of a look's settings and it becomes Custom, so your tweaks are kept. 
 - A strip of thumbnails above the toolbar lets you jump along. You can turn it off.
 - Videos start muted. Choose Off, Muted or With sound.
 - GIFs and animated WebP play. Motion Photos play their moving part.
+- Rotate left or right keeps the file's format and size: a JPEG changes only its orientation, a HEIC changes only its rotation flag and stays a HEIC of the same size. PNG and WebP are saved as a rotated copy in the same format. A JPEG copy is made only if you ask for it, and animated pictures are not rotated.
 
 ### Editing
 
