@@ -436,11 +436,23 @@ class TagLibrary private constructor(
 
         val next = HashMap(files)
         val forgotten = ArrayList<Long>()
+        // Entries the change touched that still exist keep their own deltas; no other delta may take them over.
+        val claimed = HashSet<Long>()
+        for (d in u.deltas) (d.before ?: d.after)?.fileId?.takeIf { it in files }?.let { claimed += it }
         for (d in u.deltas) {
             val before = d.before
             val after = d.after
-            val id = (before ?: after)?.fileId ?: continue
-            val cur = files[id]
+            val ownId = (before ?: after)?.fileId ?: continue
+            // An entry that is gone may have been made again for the same photo since (its tags were all taken off, then
+            // others put on): the reverse goes to THAT entry, so the photo never ends with two. Only when the photo has none
+            // is the old entry made again, under its own fileId.
+            val replacement = if (ownId !in files && before != null) {
+                find(before.key.id, before.key.path, before.key.name, before.key.size)?.takeIf { it.fileId !in claimed }?.also { claimed += it.fileId }
+            } else {
+                null
+            }
+            val id = replacement?.fileId ?: ownId
+            val cur = replacement ?: files[id]
             val base = cur ?: before?.copy(tagIds = emptySet(), stars = 0, label = 0) ?: continue
             val added = mapped((after?.tagIds ?: emptySet()) - (before?.tagIds ?: emptySet()))
             val removed = mapped((before?.tagIds ?: emptySet()) - (after?.tagIds ?: emptySet()))

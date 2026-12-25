@@ -558,6 +558,24 @@ class TagsTest {
 
     private val grace = TagLibrary.PRUNE_GRACE_MS
 
+    @Test
+    fun undoneAfterThePhotoGotADifferentEntryDoesNotMakeASecondEntryForIt() {
+        val (l1, dog) = made(TagLibrary.EMPTY, "dog")
+        val (l2, pet) = made(l1, "pet")
+        val (l3, cat) = made(l2, "cat")
+        val lib = tagged(l3, dog, a)
+        val merged = lib.merge(dog.id, pet.id)!!
+        // While the Undo is on offer: Pet comes off the photo (its entry is forgotten), then Cat goes on (a new entry).
+        val removed = merged.library.removeTags(listOf(a), listOf(pet.id)).library
+        assertEquals(0, removed.entries.size)
+        val renewed = removed.addTags(listOf(a), listOf(cat.id)).library
+        val back = renewed.undo(merged.undo!!)!!.library
+        // One entry for the photo, with what it has now and what the undo gives back.
+        assertEquals(1, back.entries.size)
+        assertEquals(listOf("cat", "dog"), back.tagsOf(a).map { it.name })
+        assertEquals(renewed.entryOf(a)!!.fileId, back.entryOf(a)!!.fileId)
+    }
+
     /** [n] photos with one tag, as a library and as the photos. */
     private fun manyTagged(n: Int): Pair<TagLibrary, List<com.markfoundry.gallery.data.MediaItem>> {
         val (l, t) = made(TagLibrary.EMPTY, "x")
