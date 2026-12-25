@@ -66,7 +66,7 @@ class MediaStoreProvider(context: Context) : MediaProvider {
     }
 
     private fun <T> query(projection: Array<String>, section: String, extra: String? = null, extraArgs: List<String> = emptyList(), sort: String? = null, read: (Cursor) -> T): T? = try {
-        traced(section) { app.contentResolver.query(uri, projection, args(extra, extraArgs, sort), null)?.also { it.count } }?.use(read)
+        traced(section) { app.contentResolver.query(uri, projection, args(extra, extraArgs, sort), null)?.filled() }?.use(read)
     } catch (e: Exception) {
         Log.w(TAG, "query: $section failed", e)
         null

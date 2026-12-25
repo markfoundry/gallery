@@ -18,6 +18,18 @@ sealed interface MediaRead {
 }
 
 /**
+ * The cursor with its first window filled (`count`, so a trace section ends when the provider has answered), or closed
+ * and the failure thrown on: a cursor whose count throws never leaks (review 1225b, P2 14).
+ */
+internal fun Cursor.filled(): Cursor = try {
+    count
+    this
+} catch (e: Throwable) {
+    close()
+    throw e
+}
+
+/**
  * Reads every photo and video the app is allowed to see, newest first. Trashed items are excluded unless [trashed].
  * Dates the user set in Photos ([DateOverrideStore]) apply, as in the library index.
  */
@@ -48,7 +60,7 @@ object MediaSource {
         val name = if (trashed) "MediaSource.trashed" else "MediaSource.live"
         // The query section ends when the first window of rows is filled; the rest of the read is the row loop.
         val dates = DateOverrideStore.get(context).flow.value
-        return readCursor(dates) { traced("$name.query") { context.contentResolver.query(uri, projection, args, null)?.also { it.count } } }
+        return readCursor(dates) { traced("$name.query") { context.contentResolver.query(uri, projection, args, null)?.filled() } }
     }
 
     /**

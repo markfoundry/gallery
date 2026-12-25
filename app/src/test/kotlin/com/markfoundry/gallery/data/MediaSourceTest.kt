@@ -84,6 +84,14 @@ class MediaSourceTest {
     }
 
     @Test
+    fun aCursorWhoseCountThrowsIsClosedAndAFailedRead() {
+        // The fake has no getCount: it throws, as a provider dying while it fills the first window would.
+        val fake = FakeCursor(listOf(row(1, 10)))
+        assertTrue(MediaSource.readCursor { fake.cursor.filled() } is MediaRead.Failed)
+        assertTrue(fake.closed)
+    }
+
+    @Test
     fun anEmptyCursorIsAnEmptyLibrary() {
         val fake = FakeCursor(emptyList())
         assertEquals(MediaRead.Items(emptyList()), MediaSource.readCursor { fake.cursor })
