@@ -208,10 +208,11 @@ interleaves its rounds. Each run is one cold start, one warm-up play and one tra
 breakdown is in the tables below. `trace_frames.py` now also prints the GCs in the trace and how long the main thread
 waited on GC suspends (`FullSuspendCheck`, thread list lock contention, `WaitForGcToComplete`).
 
-Summary (medians of interleaved rounds, emulator; per-round values in the sections below; the Classic scroller row is
-b5, which this flow cannot tell from the branch):
+Summary (medians of interleaved rounds, emulator; per-round values in the sections below). The right column is fin
+(b6) except the Classic scroller row (b5, which that flow cannot tell from b6); the branch is fin without the request
+size, measured against fin in the last two rows:
 
-| Flow | Metric | Base | Branch |
+| Flow | Metric | Base | fin |
 |---|---|---|---|
 | Fast-scroller drag, Classic (5 rounds, b5) | WORK per frame; p99; worst frame | 20.6; 162; 250 ms | 10.8; 54; 61 ms |
 | | main thread waiting on GC; thumbnail loads | 177 ms; 1,929 | 64 ms; 85 |
@@ -223,6 +224,9 @@ b5, which this flow cannot tell from the branch):
 | Viewer open and back x4; select; pinch (3 rounds) | WORK total | 417; 127; 193 ms | 412; 132; 191 ms |
 | Album edit, search index (host JVM) | rebuild | 5 ms | 1 ms |
 | Album stores at start (host JVM, 349 KB file) | load | 12 ms (3 parses) | 4 ms (1 parse) |
+| | | **fin** | **branch** |
+| Fast fling, Classic, fin against the branch (5 rounds) | main-thread CPU; p99; worst frame | 1,540; 20.7; 52 ms | 1,622; 24.4; 35 ms |
+| Fast fling, Dot, fin against the branch (5 rounds) | main-thread CPU; p99; worst frame | 1,477; 19.0; 35 ms | 1,431; 16.9; 29 ms |
 
 What changed:
 
@@ -233,13 +237,15 @@ What changed:
    shared bounds, scale and clip, background, badges) sits on the image's own node. `TileFloat` starts a coroutine
    only when its target changes, the grid has one `PressFeedback` that animates only the pressed and the released
    tile, and one `TileShared` and `TileA11y` per grid carry what every tile shares. `selecting` (for the click label)
-   is read inside the semantics block instead of in each tile's composition.
-2. **The thumbnail request has its size and key** (`MediaThumb.kt`). `.size(thumbPx)` replaces Coil's
-   `ConstraintsSizeResolver` (7.5% of main-thread time in the perf3 profile): Coil now starts the request when the
-   node is first applied and reads the memory cache there, so a cached thumbnail shows in the tile's first frame. That
-   work moved rather than shrank (final set below). The explicit memory cache key lets a paused tile check the cache
-   (3). The fetcher now reports `isSampled = false`: its result depends only on the key's size bucket, and a "sampled"
-   400 x 300 result was treated as too small for a 320 request and fetched again.
+   is read inside the semantics block instead of in each tile's composition; the grid's list, actions and source are
+   snapshot state read there too, so a tile that skips a recomposition still gets fresh TalkBack actions.
+2. **The thumbnail request has its memory key, not its size** (`MediaThumb.kt`, `MediaTile.kt`). The explicit
+   `memoryCacheKey` lets a paused tile check the cache (3). The fetcher now reports `isSampled = false`: its result
+   depends only on the key's size bucket, and a "sampled" 400 x 300 result was treated as too small for a 320 request
+   and fetched again. An explicit `.size(thumbPx)` (instead of Coil's `ConstraintsSizeResolver`, 7.5% of main-thread
+   time in the perf3 profile) was in every build up to fin and then dropped: with a known size Coil starts the request
+   inside `AsyncImagePainter.onRemembered`, which moved that work into the node's first apply without saving any, and
+   on its own it helped Classic flings a little and hurt Dot flings a little (A/B below).
 3. **Thumbnail loads pause while the fast-scroller thumb moves** (`ThumbLoads`, `FastScroller.kt`; design 5.5: the
    grid may show placeholders; thumbnails for the landing position load first). Each drag frame shows a new page;
    loading every page only to drop it a frame later meant about 1,900 decodes per drag and 180 ms of main-thread GC
@@ -261,8 +267,8 @@ What changed:
    `.bak`, as `virtual_albums.json` already was.
 
 Builds: base; b1 = changes 1 and 2; b2 = b1 with hardware thumbnails (rejected below); b4 = b1 with change 3, resuming
-every tile at once; b5 = b4 with the ramped resume; b6 = b5 with the landing paused too (the branch); box = b4 with
-`SharedTransitionLayout` replaced by a `Box` (an experiment, not kept).
+every tile at once; b5 = b4 with the ramped resume; b6 (fin) = b5 with the landing paused too; the branch = fin without
+`.size()`; box = b4 with `SharedTransitionLayout` replaced by a `Box` (an experiment, not kept).
 
 The emulator's data partition is 6 GB. With the full synthetic library, the media provider's thumbnail cache
 (`Pictures/.thumbnails`, about 130 KB a thumbnail) outgrew it during these runs: at 100% the app crashed at start
@@ -424,6 +430,32 @@ interleaved, 219 ms (196 to 559) for base and 220 ms (182 to 239) for fin; Displ
 
 Pinch did not change either.
 
+**The request size alone** (fin against the branch, which is fin without `.size(sizePx)`; every run from 4 columns,
+5 interleaved rounds in each look):
+
+| Fling, Classic | fin (sized) | branch (no size) |
+|---|---|---|
+| WORK total, ms | 1568, 2142, 1610, 1740, 1583 (**1610**) | 1828, 1935, 1622, 2159, 1740 (**1828**) |
+| main-thread CPU, ms | 1418, 1759, 1540, 1563, 1409 (**1540**) | 1622, 1669, 1561, 1623, 1523 (**1622**) |
+| WORK p99, ms | 19.7, 35.1, 20.7, 22.2, 17.5 (**20.7**) | 18.1, 24.5, 14.1, 34, 24.4 (**24.4**) |
+| WORK max, ms | 52.1, 57.1, 27.2, 43.3, 53.1 (**52.1**) | 22.6, 60, 30.5, 55.7, 35.1 (**35.1**) |
+| frames over 16.7 ms | 8, 18, 10, 8, 7 (**8**) | 6, 13, 3, 19, 11 (**11**) |
+| main thread waiting on GC, ms | 43, 66, 21, 64, 41 (**43**) | 62, 51, 44, 84, 47 (**51**) |
+
+| Fling, Dot | fin (sized) | branch (no size) |
+|---|---|---|
+| WORK total, ms | 1743, 1525, 1790, 1485, 2280 (**1743**) | 1349, 1564, 1678, 1514, 1909 (**1564**) |
+| main-thread CPU, ms | 1458, 1477, 1642, 1376, 1943 (**1477**) | 1310, 1410, 1484, 1431, 1664 (**1431**) |
+| WORK p99, ms | 21.6, 14.9, 18.3, 19, 26.2 (**19**) | 15.6, 16, 19, 16.9, 26.2 (**16.9**) |
+| WORK max, ms | 52, 25, 34.7, 29.1, 65.3 (**34.7**) | 19.7, 25.2, 35.8, 29.4, 41.9 (**29.4**) |
+| frames over 16.7 ms | 11, 1, 7, 7, 17 (**7**) | 3, 3, 7, 5, 19 (**5**) |
+| main thread waiting on GC, ms | 72, 31, 71, 52, 69 (**69**) | 40, 40, 56, 66, 54 (**54**) |
+
+Classic: fin ahead in 4 rounds of 5 on main-thread CPU (median 5% lower) and on p99, but with the worse median worst
+frame (52 against 35 ms). Dot: the branch ahead in 4 rounds of 5 on CPU (3% lower) and on every tail number. A small
+gain in one look, a small loss in the other and a worse worst frame in both: dropped. The scroller and stop-and-go sets above were taken with the size in
+place; the pause and the ramp do not depend on it, but those flows were not re-run without it.
+
 **Dot look** (both builds switched with `measure.py look Dot`; every run starts at 4 columns; 5 interleaved rounds).
 
 | Fling, Dot | base | fin |
@@ -502,8 +534,9 @@ and back, Classic and Dot), not measured.
    page of tiles (`requestScrollToItem`), about 10 ms of WORK per frame here, with date-header text measure and GC
    suspends inside. Next: cache the header text layouts (below), or compose fewer tiles per frame while the thumb
    moves fast.
-2. **Per-tile composition during flings.** Round 4 sized the request (no `ConstraintsSizeResolver`), made the tile
-   one node with no per-tile animation coroutines and read `selecting` inside the semantics block. Still open: the
+2. **Per-tile composition during flings.** Round 4 made the tile one node with no per-tile animation coroutines and
+   read `selecting` inside the semantics block (a small gain in Classic, none in Dot); a sized request only moved
+   Coil's request start from measure into the node's first apply, so it was dropped. Still open: the
    date headers' `Text` measure (`TextStringSimpleNode::measure`: about 6% of a scroller drag, about 50 ms over a
    16-fling run); a `TextMeasurer` cache keyed by label and style would remove most of it.
 3. **SharedTransitionLayout lookahead** (design 10.4). Measured again in round 4: no fling cost against a `Box` (5
