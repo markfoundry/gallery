@@ -92,14 +92,15 @@ object Sqlite3Cli {
  * A [TagPersistence] on a real database file made by the `sqlite3` tool, with the app's own statements. [failLoads] makes
  * [load] fail as a busy database would; [applied] and [rewritten] count what the store asked it to write.
  *
- * A file that is not a database at all is handled the way Android's helper does it: the open fails, its error handler moves
- * the file aside with [TagFiles.keepAside] (the app's own code, on the real file), and the NEXT open starts a new file.
+ * A damaged file is what the tool itself reports ("file is not a database", "malformed"), and then it is handled the way
+ * Android's helper does it: the call fails, its error handler moves the file aside with [TagFiles.keepAside] (the app's own
+ * code, on the real file, which also leaves the marker for the notice), and the NEXT call opens a new file. Not covered:
+ * Android's `SQLiteDatabaseCorruptException` and the helper's own call of the handler.
  */
 class Sqlite3FilePersistence(val file: File) : TagPersistence {
     var failLoads = false
     var applied = 0
     var rewritten = 0
-    private var movedAside = false
 
     init {
         if (!file.exists()) create()
@@ -109,23 +110,29 @@ class Sqlite3FilePersistence(val file: File) : TagPersistence {
         check(Sqlite3Cli.run(Sqlite3Cli.schema(), file.path).first == 0) { "could not create ${file.path}" }
     }
 
-    /** The 16 bytes every SQLite file starts with. */
-    private fun isDatabase(): Boolean = file.length() == 0L || file.inputStream().use { it.readNBytes(16) }.contentEquals("SQLite format 3\u0000".toByteArray(Charsets.ISO_8859_1))
+    /** The tool's verdict on a failed run: damage, as opposed to a busy file or a bad statement. */
+    private fun damaged(text: String) = listOf("not a database", "malformed", "disk image").any { text.contains(it, ignoreCase = true) }
+
+    /** Runs [script] on the file (made first when it is not there, as the helper's onCreate would); damage is kept aside and reported as null. */
+    private fun guarded(script: String): Pair<Int, String>? {
+        if (!file.exists()) create()
+        val r = Sqlite3Cli.runText(script, file.path)
+        if (r.first != 0 && damaged(r.second)) {
+            TagFiles.keepAside(file)
+            return null
+        }
+        return r
+    }
 
     override fun load(): TagLibrary? {
         if (failLoads) return null
-        if (file.exists() && !isDatabase()) {
-            if (TagFiles.keepAside(file) != null) movedAside = true
-            return null
-        }
-        if (!file.exists()) create()
         val read = TagsSql.LOAD.joinToString("\n") { "$it;\n.print @@" }
-        val (code, arrays) = Sqlite3Cli.run(".mode json\n$read\n", file.path)
+        val (code, text) = guarded(".mode json\n$read\n") ?: return null
         if (code != 0) return null
-        return TagsSql.assemble(Sqlite3Cli.rowsOf(arrays))
+        return TagsSql.assemble(Sqlite3Cli.rowsOf(text.split("@@\n").dropLast(1).map { org.json.JSONArray(it.trim().ifEmpty { "[]" }) }))
     }
 
-    override fun takeKeptCopy(): Boolean = movedAside.also { movedAside = false }
+    override fun takeKeptCopy(): Boolean = TagFiles.takeMarker(file)
 
     override fun apply(ops: List<TagOp>) {
         applied++
@@ -138,8 +145,8 @@ class Sqlite3FilePersistence(val file: File) : TagPersistence {
     }
 
     private fun transaction(body: String) {
-        val (code, _) = Sqlite3Cli.run("BEGIN;\n$body\nCOMMIT;\n", file.path)
-        if (code != 0) throw IllegalStateException("the write failed")
+        val r = guarded("BEGIN;\n$body\nCOMMIT;\n") ?: throw IllegalStateException("the file was damaged and has been kept aside")
+        if (r.first != 0) throw IllegalStateException("the write failed")
     }
 }
 

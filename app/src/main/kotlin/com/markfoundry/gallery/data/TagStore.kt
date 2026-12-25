@@ -193,6 +193,7 @@ class TagStore internal constructor(
     private fun write(ops: List<TagOp>) {
         if (notOnDisk) {
             rewriteAll()
+            noteKeptCopy()
             return
         }
         try {
@@ -200,7 +201,16 @@ class TagStore internal constructor(
         } catch (e: Exception) {
             Log.w(TAG, "write: ${ops.size} changes could not be written; writing everything again", e)
             rewriteAll()
+            noteKeptCopy()
         }
+    }
+
+    /**
+     * A write that failed may have found the file damaged and had it set aside (the new file then got the whole library
+     * from [rewriteAll]); the user is told, like at start. Only asked after a failure.
+     */
+    private fun noteKeptCopy() {
+        if (persistence.takeKeptCopy()) update { it.setKeptCopy(true) }
     }
 
     private fun rewriteAll() {
@@ -271,19 +281,18 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
      */
     private fun keepAside(db: SQLiteDatabase) {
         val path = db.path
-        runCatching { db.close() }
+        // The handler can be called for a database that never finished opening: only an open one is closed.
+        if (db.isOpen) runCatching { db.close() }
         val suffix = TagFiles.keepAside(File(path))
         if (suffix == null) {
             Log.e(TAG, "keepAside: the tags database is damaged and could not be moved aside; it is left as it is")
             return
         }
-        movedAside = true
         Log.w(TAG, "keepAside: the tags database was damaged; kept as tags.db$suffix and started again")
     }
 
-    @Volatile private var movedAside = false
-
-    override fun takeKeptCopy(): Boolean = movedAside.also { movedAside = false }
+    /** The marker [TagFiles.keepAside] leaves survives a restart, so the notice is told even if the app died first. */
+    override fun takeKeptCopy(): Boolean = TagFiles.takeMarker(app.getDatabasePath(NAME))
 
     @Synchronized
     override fun load(): TagLibrary? = try {

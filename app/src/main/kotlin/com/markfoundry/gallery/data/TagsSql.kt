@@ -194,7 +194,7 @@ object TagsSql {
     val SIDECARS = listOf("-journal", "-wal", "-shm")
 
     /** Every name that can be beside tags.db (settings/PrivacyReport.kt counts them in its size). */
-    val companionSuffixes: List<String> = SIDECARS + BACKUP_SUFFIXES.flatMap { b -> listOf(b) + SIDECARS.map { b + it } }
+    val companionSuffixes: List<String> = SIDECARS + BACKUP_SUFFIXES.flatMap { b -> listOf(b) + SIDECARS.map { b + it } } + TagFiles.KEPT_MARKER
 
     /** What a start reads, as [TagRows]. */
     val LOAD = listOf(

@@ -200,6 +200,8 @@ class TagsSqlTest {
             assertTrue(backup, backup in all)
             for (extra in TagsSql.SIDECARS) assertTrue(backup + extra, backup + extra in all)
         }
+        // The marker that tells the user a damaged file was kept is counted too.
+        assertTrue(TagFiles.KEPT_MARKER in all)
         assertEquals(all.size, all.toSet().size)
     }
 

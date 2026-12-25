@@ -143,6 +143,48 @@ class TagStoreTest {
     }
 
     @Test
+    fun aFileDamagedWhileTheAppRunsIsKeptTheWholeLibraryIsWrittenAgainAndTheUserIsTold() {
+        val dir = kotlin.io.path.createTempDirectory("tags-midsession").toFile()
+        try {
+            val file = java.io.File(dir, "tags.db")
+            val store = TagStore(Sqlite3FilePersistence(file), direct)
+            val beach = store.create("beach")!!
+            store.update { it.addTags(listOf(a, b), listOf(beach.id)) }
+            store.update { it.setStars(listOf(a), 4) }
+            // The file goes bad under the running app.
+            val damaged = ByteArray(200) { (it * 3 + 1).toByte() }
+            file.writeBytes(damaged)
+            store.update { it.create("sea") }
+            // The memory held everything, so the new file has everything (not only the last change), and the user is told.
+            assertTrue(store.library.keptCopy)
+            assertTrue(damaged.contentEquals(java.io.File(dir, "tags.db.bak").readBytes()))
+            val reread = Sqlite3FilePersistence(file).load()!!
+            assertEquals(listOf("beach", "sea"), reread.tags.map { it.name })
+            assertEquals(listOf("beach"), reread.tagsOf(b).map { it.name })
+            assertEquals(4, reread.starsOf(a))
+            assertTrue("the notice survives a restart", reread.keptCopy)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aFileKeptAsideJustBeforeTheAppDiedStillShowsTheNoticeAtTheNextStart() {
+        val dir = kotlin.io.path.createTempDirectory("tags-killed").toFile()
+        try {
+            val file = java.io.File(dir, "tags.db")
+            TagStore(Sqlite3FilePersistence(file), direct).create("beach")
+            // The helper moved the damaged file aside (the marker is left), and the process died before it wrote anything new.
+            assertNotNull(TagFiles.keepAside(file))
+            val next = TagStore(Sqlite3FilePersistence(file), direct)
+            assertTrue(next.library.tags.isEmpty())
+            assertTrue("the user still hears about it", next.library.keptCopy)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun aDamagedFileThatCannotBeKeptIsLeftAloneAndTheTagsAreUnreadableNotEmpty() {
         val dir = kotlin.io.path.createTempDirectory("tags-damaged-full").toFile()
         try {
