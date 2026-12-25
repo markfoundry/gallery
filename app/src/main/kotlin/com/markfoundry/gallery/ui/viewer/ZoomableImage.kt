@@ -86,10 +86,15 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.ZoomMath
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.OnBlack
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dottedBorder
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.ViewerSizes
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -429,11 +434,15 @@ internal fun ZoomableImage(
                 .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
                 .padding(top = VIEWER_TOP_BAR_HEIGHT),
         ) {
-            LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().height(ViewerSizes.loadingBar),
-                color = Color.White,
-                trackColor = Color.White.copy(alpha = 0.2f),
-            )
+            // Dot: a row of 7 dp dots, which a forced 2 dp height would clip; OnBlack keeps its red head readable on the black page.
+            val dot = LocalUiStyle.current.isDot
+            OnBlack {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().then(if (dot) Modifier else Modifier.height(ViewerSizes.loadingBar)),
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.2f),
+                )
+            }
         }
         AnimatedVisibility(visible = failed, enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = 0.9f)) {
             FileError(if (missing) onRemoveMissing else null)
@@ -444,24 +453,30 @@ internal fun ZoomableImage(
 /** Design 5.7 error state: the thumbnail stays; a pill says the file could not be opened. */
 @Composable
 private fun FileError(onRemoveMissing: (() -> Unit)?) {
+    val dot = LocalUiStyle.current.isDot
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         androidx.compose.foundation.layout.Row(
             Modifier
                 .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                .then(if (dot) Modifier.dottedBorder(Color.White, CircleShape) else Modifier)
                 .padding(horizontal = Spacing.m, vertical = Spacing.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Outlined.BrokenImage, contentDescription = null, tint = Color.White, modifier = Modifier.size(OVERLAY_CHIP_ICON))
+            // A sentence stays sans under Dot; only labels are mono.
             Text(
                 "This file could not be opened",
                 color = Color.White,
-                style = MaterialTheme.typography.labelLarge,
+                style = if (dot) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelLarge,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(start = Spacing.s),
             )
         }
         if (onRemoveMissing != null) {
-            FilledTonalButton(onClick = onRemoveMissing, modifier = Modifier.padding(top = Spacing.sm)) { Text("Remove from library") }
+            // The page is always black: the Dot dark scheme keeps the outlined button's text and outline white in the light theme.
+            OnBlack {
+                FilledTonalButton(onClick = onRemoveMissing, modifier = Modifier.padding(top = Spacing.sm)) { Text(dotCase("Remove from library")) }
+            }
         }
     }
 }

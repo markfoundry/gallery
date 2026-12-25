@@ -1,7 +1,9 @@
 package com.markfoundry.gallery.ui.viewer
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,7 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.Button
@@ -21,20 +23,35 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.domain.Album
+import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.components.dotSegmentOutline
+import com.markfoundry.gallery.ui.components.forDot
+import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.DotHeading
 import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.ViewerSizes
+import com.markfoundry.gallery.ui.theme.isDot
 
 /** Design 6.6: the question as title, the consequence as body, a filled error button that repeats the verb. */
 @Composable
@@ -47,10 +64,10 @@ internal fun DeletePermanentlyDialog(isVideo: Boolean, onConfirm: () -> Unit, on
         text = { Text("${if (isVideo) "This video" else "This photo"} will be removed from this phone. This cannot be undone.") },
         confirmButton = {
             Button(onClick = onConfirm, colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError)) {
-                Text("Delete permanently")
+                Text(dotCase("Delete permanently"))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(dotCase("Cancel")) } },
     )
 }
 
@@ -68,10 +85,10 @@ internal fun RemoveMissingDialog(isVideo: Boolean, onConfirm: () -> Unit, onDism
         text = { Text(MissingFile.body(isVideo)) },
         confirmButton = {
             Button(onClick = onConfirm, colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError)) {
-                Text(MissingFile.REMOVE)
+                Text(dotCase(MissingFile.REMOVE))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(dotCase("Cancel")) } },
     )
 }
 
@@ -107,12 +124,14 @@ internal fun FolderPickerSheet(title: String, albums: List<Album>, currentKey: S
         shape = GalleryShape.sheet,
         sheetMaxWidth = SHEET_MAX_WIDTH,
     ) {
+        val dot = LocalUiStyle.current.isDot
         Column(Modifier.navigationBarsPadding()) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.s).semantics { heading() },
-            )
+            val titlePadding = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.s)
+            if (dot) {
+                DotHeading(title, titlePadding)
+            } else {
+                Text(title, style = MaterialTheme.typography.titleLarge, modifier = titlePadding.semantics { heading() })
+            }
             val choices = albums.filter { it.key != currentKey }
             if (choices.isEmpty()) {
                 Text(
@@ -122,8 +141,17 @@ internal fun FolderPickerSheet(title: String, albums: List<Album>, currentKey: S
                     modifier = Modifier.padding(Spacing.l),
                 )
             }
-            LazyColumn(Modifier.fillMaxWidth()) {
-                items(choices, key = { it.key }) { album ->
+            // Dot: the folders are one outlined group, rows split by dotted dividers (the 3 dp gap carries them).
+            LazyColumn(
+                Modifier.fillMaxWidth(),
+                contentPadding = if (dot) PaddingValues(horizontal = Spacing.screenMargin) else PaddingValues(0.dp),
+                verticalArrangement = if (dot) Arrangement.spacedBy(Spacing.groupItemGap) else Arrangement.Top,
+            ) {
+                itemsIndexed(choices, key = { _, album -> album.key }) { i, album ->
+                    if (dot) {
+                        DotFolderRow(album, segmentShape(i, choices.size)) { onPick(album) }
+                        return@itemsIndexed
+                    }
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -140,6 +168,38 @@ internal fun FolderPickerSheet(title: String, albums: List<Album>, currentKey: S
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** One folder of the Dot picker: a row of the outlined group, its icon in a well, the path under the name in mono. */
+@Composable
+private fun DotFolderRow(album: Album, shape: Shape, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = shape.forDot(),
+        color = Color.Transparent,
+        modifier = Modifier.fillMaxWidth().dotSegmentOutline(shape).semantics { role = Role.Button },
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = LocalLookTokens.current.listItemMinHeight)
+                .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            IconWell(Icons.Outlined.Folder)
+            Column(Modifier.weight(1f)) {
+                Text(album.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    album.path.trimEnd('/'),
+                    style = MaterialTheme.typography.bodySmall.monoIfDot(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

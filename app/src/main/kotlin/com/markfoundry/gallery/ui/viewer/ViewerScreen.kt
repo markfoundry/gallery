@@ -102,6 +102,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.ui.components.dot.OnBlack
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
@@ -667,14 +668,17 @@ private fun ViewerContent(
 
         val barHost = LocalBarHost.current
         val toolbarUp = chromeShown && !sheet.isOpen && !dismissing && !closing && !previewing
-        SnackbarHost(
-            snackbars,
-            Modifier
-                .align(Alignment.BottomCenter)
-                .padding(horizontal = Spacing.s)
-                // The bar's clearance is 0 until the shell has measured it (first frame, after a theme change): never negative.
-                .padding(bottom = if (toolbarUp) (barHost.clearance + Spacing.sm - Spacing.m).coerceAtLeast(0.dp) else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + Spacing.sm),
-        )
+        // The inverted snackbar is black in the light Dot theme, which would vanish on the black viewer: it gets the dark scheme.
+        OnBlack {
+            SnackbarHost(
+                snackbars,
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = Spacing.s)
+                    // The bar's clearance is 0 until the shell has measured it (first frame, after a theme change): never negative.
+                    .padding(bottom = if (toolbarUp) (barHost.clearance + Spacing.sm - Spacing.m).coerceAtLeast(0.dp) else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + Spacing.sm),
+            )
+        }
     }
 
     // The bottom actions live in the shell's one bottom slot (design 6.2): the viewer toolbar, or Restore and Delete
