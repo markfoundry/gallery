@@ -32,8 +32,11 @@ sealed interface BackupEnd {
     /** The drive filled up part way. */
     data object DriveFull : BackupEnd
 
-    /** The drive went away (unplugged, access taken back). */
+    /** The drive went away (unplugged, the card is out, the provider is not answering). */
     data object Unavailable : BackupEnd
+
+    /** The system no longer lets Photos write to the destination (the grant was taken back). Checked before a run starts. */
+    data object NoAccess : BackupEnd
 }
 
 data class BackupResult(

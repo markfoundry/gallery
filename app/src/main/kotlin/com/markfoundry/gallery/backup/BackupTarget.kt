@@ -73,3 +73,8 @@ interface BackupLedger {
     /** Forgets everything about [target]. */
     fun clear(target: String)
 }
+
+/** The ledger key of a destination, the same wherever it is worked out. */
+object BackupTargetIds {
+    fun saf(tree: String): String = "saf:$tree"
+}
