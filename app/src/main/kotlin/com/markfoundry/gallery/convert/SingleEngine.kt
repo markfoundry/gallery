@@ -143,7 +143,7 @@ class SingleEngine private constructor(private val app: Context) {
             if (entry != RunGate.Entry.ENTERED) return@withContext Preview.Refused(entry)
             try {
                 background {
-                    discardPreview()
+                    dropPreview()
                     val out = File(previewDir, "${item.id}.heic")
                     HeicCodec().use { codec ->
                         when (val r = SingleConverter(app, codec).convert(item.id, item.sizeBytes, preset, accepted, requireVividAccepted = false, out = out)) {
@@ -169,8 +169,13 @@ class SingleEngine private constructor(private val app: Context) {
 
     fun replaceBlock(item: MediaItem, facts: CompressFacts, hasAlpha: Boolean) = compressor.replaceBlock(item, facts, hasAlpha)
 
-    /** Deletes the kept estimate file (the sheet closed, or the setting changed). */
+    /** Deletes the kept estimate file (the sheet closed). A run that is going has its own: it is left alone. */
     fun discardPreview() {
+        if (_state.value.active) return
+        dropPreview()
+    }
+
+    private fun dropPreview() {
         cached = null
         previewDir.listFiles()?.forEach { it.delete() }
     }
@@ -253,7 +258,7 @@ class SingleEngine private constructor(private val app: Context) {
             journal.begin(UUID.randomUUID().toString(), System.currentTimeMillis(), RunOptions(request.preset, includePortraits = true, onlyOlderThanWeek = false, onlyWhileCharging = false), planned)
             journal.quality(request.preset.start)
             val dir = runDir.also { d -> d.listFiles()?.forEach { it.delete() } }
-            HeicCodec().use { codec ->
+            val end = HeicCodec().use { codec ->
                 val port = ConvertPort(SingleConverter(app, codec), request.fate, request.accepted)
                 ConvertRun(journal, port, dir, log = { Log.i(TAG, it) }).run({ cancelRequested }) { p -> progress(SingleText.Kind.CONVERT, p.done, p.total) }
             }
@@ -262,12 +267,12 @@ class SingleEngine private constructor(private val app: Context) {
                 when (e.step) {
                     Step.REMAPPED, Step.TRASHED -> made += e
                     Step.KEPT -> e.reason?.let { stays[it] = (stays[it] ?: 0) + 1 }
-                    // Not reached (cancelled, or the phone filled up): the JPG simply stays.
-                    else -> stays[SkipReason.GONE] = (stays[SkipReason.GONE] ?: 0) + 1
+                    // Not reached: cancelled (not counted, nothing was tried) or the phone filled up (the JPG stays).
+                    else -> if (end == ConvertRun.End.NO_SPACE) stays[SkipReason.NOT_SAVED] = (stays[SkipReason.NOT_SAVED] ?: 0) + 1
                 }
             }
         }
-        discardPreview()
+        dropPreview()
         for (e in made) dateKeeps[e.sourceId]?.let { (ms, estimated) -> keepDate(e, ms, estimated) }
         val trashed: Set<Long> = if (request.fate == JpgFate.TRASH && made.isNotEmpty()) askTrash(made) else emptySet()
         val declined = if (request.fate == JpgFate.TRASH) made.filter { it.sourceId !in trashed } else emptyList()
@@ -526,7 +531,7 @@ class SingleEngine private constructor(private val app: Context) {
                 }
                 journal.file.delete()
             }
-            discardPreview()
+            dropPreview()
             runDir.listFiles()?.forEach { it.delete() }
         } catch (e: Exception) {
             Log.w(TAG, "recoverLeftovers: failed", e)
