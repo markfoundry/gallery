@@ -39,7 +39,8 @@ class CutoutResult(val width: Int, val height: Int, val matte: FloatArray, val p
     val hasSubject: Boolean get() = CutoutVerdict.hasSubject(peak, coverage)
 
     /** The alpha channel at [w] x [h] (0 to 255). */
-    fun alpha(w: Int = width, h: Int = height): ByteArray = Matte.resizeToAlpha(matte, CutoutSizing.MODEL_SIZE, CutoutSizing.MODEL_SIZE, w, h)
+    fun alpha(w: Int = width, h: Int = height, cancelled: () -> Boolean = Matte.NEVER): ByteArray =
+        Matte.resizeToAlpha(matte, CutoutSizing.MODEL_SIZE, CutoutSizing.MODEL_SIZE, w, h, cancelled)
 }
 
 /**

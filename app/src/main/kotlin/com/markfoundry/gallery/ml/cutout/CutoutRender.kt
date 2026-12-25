@@ -9,14 +9,23 @@ import kotlin.coroutines.cancellation.CancellationException
  * (the photo at the size wanted), [result] (what the model saw), the edge softness [featherAmount] (0 to 1) and, with
  * [sticker], a white border (the canvas is then [Sticker.outlineRadius] larger on every side). Only the alpha channel
  * (and the border's) is held in memory; the photo is read a row at a time, so the same code serves the 1600 px preview
- * and the 12 MP file.
+ * and the 12 MP file. Setting up is the slow part (resize, blur, distance transform) and looks at [cancelled] before it
+ * starts and in every loop, throwing a [CancellationException], so a preview that a newer slider value has replaced stops at once.
  */
-class CutoutRender(private val source: PixelSource, result: CutoutResult, featherAmount: Float, val sticker: Boolean) {
+class CutoutRender(private val source: PixelSource, result: CutoutResult, featherAmount: Float, val sticker: Boolean, cancelled: () -> Boolean = Matte.NEVER) {
     private val sw = source.width
     private val sh = source.height
-    private val alpha = Matte.feather(result.alpha(sw, sh), sw, sh, Matte.featherRadius(featherAmount, sw, sh))
-    private val border = if (sticker) Sticker.outlineRadius(sw, sh) else 0
-    private val outline: ByteArray? = if (sticker) Sticker.outlineAlpha(alpha, sw, sh, border) else null
+    private val alpha: ByteArray
+    private val border: Int
+    private val outline: ByteArray?
+
+    init {
+        throwIfCancelled(cancelled)
+        alpha = Matte.feather(result.alpha(sw, sh, cancelled), sw, sh, Matte.featherRadius(featherAmount, sw, sh), cancelled)
+        border = if (sticker) Sticker.outlineRadius(sw, sh) else 0
+        outline = if (sticker) Sticker.outlineAlpha(alpha, sw, sh, border, cancelled) else null
+    }
+
     private val scratch = IntArray(sw)
 
     val width: Int = sw + 2 * border

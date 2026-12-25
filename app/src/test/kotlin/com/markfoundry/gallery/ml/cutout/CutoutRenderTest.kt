@@ -158,6 +158,32 @@ class CutoutRenderTest {
     }
 
     @Test
+    fun settingUpARenderLooksForCancellationFirstAndThroughout() {
+        // Cancelled from the start: the very first look stops it, before any array is made.
+        var polls = 0
+        try {
+            CutoutRender(Flat(400, 300, red), withHaze(400, 300), 1f, true) { polls++; true }
+            fail("expected a cancellation")
+        } catch (_: CancellationException) {
+            assertEquals(1, polls)
+        }
+        // Not cancelled: it looks many times (rows of the resize, the blur, the outline), so a newer drag stops it early.
+        polls = 0
+        CutoutRender(Flat(400, 300, red), withHaze(400, 300), 1f, true) { polls++; false }
+        assertTrue("looked $polls times", polls > 1500)
+        // Cancelled part-way, inside the blur or the outline.
+        for (stopAfter in listOf(100, 400, 900, 1400)) {
+            var n = 0
+            try {
+                CutoutRender(Flat(400, 300, red), withHaze(400, 300), 1f, true) { n++ >= stopAfter }
+                fail("a cancel after $stopAfter looks was not seen")
+            } catch (_: CancellationException) {
+                assertEquals(stopAfter + 1, n)
+            }
+        }
+    }
+
+    @Test
     fun aCancelledWriteStopsAtOnce() {
         val r = CutoutRender(Flat(10, 6, red), leftHalf(), 0f, false)
         try {

@@ -21,12 +21,16 @@ object Sticker {
      * (a pixel counts as subject at half alpha or more), fading to 0 over the next pixel. Exact Euclidean distances
      * (Felzenszwalb and Huttenlocher's distance transform), so the border follows the shape and rounds its corners.
      */
-    fun outlineAlpha(alpha: ByteArray, w: Int, h: Int, radius: Int): ByteArray {
+    fun outlineAlpha(alpha: ByteArray, w: Int, h: Int, radius: Int, cancelled: () -> Boolean = Matte.NEVER): ByteArray {
+        throwIfCancelled(cancelled)
         val pw = w + 2 * radius
         val ph = h + 2 * radius
         val dist2 = FloatArray(pw * ph) { INF }
-        for (y in 0 until h) for (x in 0 until w) {
-            if ((alpha[y * w + x].toInt() and 0xFF) >= Matte.HALF) dist2[(y + radius) * pw + x + radius] = 0f
+        for (y in 0 until h) {
+            throwIfCancelled(cancelled)
+            for (x in 0 until w) {
+                if ((alpha[y * w + x].toInt() and 0xFF) >= Matte.HALF) dist2[(y + radius) * pw + x + radius] = 0f
+            }
         }
         // Columns, then rows.
         val n = max(pw, ph)
@@ -35,15 +39,18 @@ object Sticker {
         val v = IntArray(n)
         val z = FloatArray(n + 1)
         for (x in 0 until pw) {
+            throwIfCancelled(cancelled)
             for (y in 0 until ph) f[y] = dist2[y * pw + x]
             transform1d(f, ph, d, v, z)
             for (y in 0 until ph) dist2[y * pw + x] = d[y]
         }
         for (y in 0 until ph) {
+            throwIfCancelled(cancelled)
             for (x in 0 until pw) f[x] = dist2[y * pw + x]
             transform1d(f, pw, d, v, z)
             for (x in 0 until pw) dist2[y * pw + x] = d[x]
         }
+        throwIfCancelled(cancelled)
         val reach = radius + 0.5f
         return ByteArray(pw * ph) { i ->
             val dist = if (dist2[i] >= INF) Float.POSITIVE_INFINITY else sqrt(dist2[i])

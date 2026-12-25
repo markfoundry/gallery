@@ -1,9 +1,15 @@
 package com.markfoundry.gallery.ml.cutout
 
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/** Throws when [cancelled] says so. The long loops below call it once per row or column, so a newer request stops an older one at once. */
+internal fun throwIfCancelled(cancelled: () -> Boolean) {
+    if (cancelled()) throw CancellationException("Cut out cancelled")
+}
 
 /** Turning the model's raw answer into an alpha channel at the photo's size. All pure, all on plain arrays. */
 object Matte {
@@ -24,7 +30,7 @@ object Matte {
      * A [srcW] x [srcH] matte (0 to 1) as [dstW] x [dstH] alpha bytes, bilinear with half-pixel centres and the edges
      * clamped, so a constant stays constant and the picture does not shift.
      */
-    fun resizeToAlpha(matte: FloatArray, srcW: Int, srcH: Int, dstW: Int, dstH: Int): ByteArray {
+    fun resizeToAlpha(matte: FloatArray, srcW: Int, srcH: Int, dstW: Int, dstH: Int, cancelled: () -> Boolean = NEVER): ByteArray {
         val out = ByteArray(dstW * dstH)
         val sx = srcW.toDouble() / dstW
         val sy = srcH.toDouble() / dstH
@@ -39,6 +45,7 @@ object Matte {
             fx[x] = (p - i).toFloat()
         }
         for (y in 0 until dstH) {
+            throwIfCancelled(cancelled)
             val p = ((y + 0.5) * sy - 0.5).coerceIn(0.0, (srcH - 1).toDouble())
             val j = floor(p).toInt()
             val j1 = min(srcH - 1, j + 1)
@@ -61,20 +68,22 @@ object Matte {
         return (a * max(width, height) * MAX_FEATHER_SHARE).roundToInt()
     }
 
-    /** A box blur of radius [radius] over the alpha, rows then columns, edges clamped. Radius 0 returns a copy. */
-    fun feather(alpha: ByteArray, w: Int, h: Int, radius: Int): ByteArray {
-        if (radius <= 0 || alpha.isEmpty()) return alpha.copyOf()
+    /** A box blur of radius [radius] over the alpha, rows then columns, edges clamped. Radius 0 returns [alpha] itself, no copy. */
+    fun feather(alpha: ByteArray, w: Int, h: Int, radius: Int, cancelled: () -> Boolean = NEVER): ByteArray {
+        throwIfCancelled(cancelled)
+        if (radius <= 0 || alpha.isEmpty()) return alpha
         val tmp = ByteArray(alpha.size)
-        blurRows(alpha, tmp, w, h, radius)
+        blurRows(alpha, tmp, w, h, radius, cancelled)
         // Columns: blur the transposed picture's rows by walking columns with a stride.
         val out = ByteArray(alpha.size)
-        blurColumns(tmp, out, w, h, radius)
+        blurColumns(tmp, out, w, h, radius, cancelled)
         return out
     }
 
-    private fun blurRows(src: ByteArray, dst: ByteArray, w: Int, h: Int, r: Int) {
+    private fun blurRows(src: ByteArray, dst: ByteArray, w: Int, h: Int, r: Int, cancelled: () -> Boolean) {
         val window = 2 * r + 1
         for (y in 0 until h) {
+            throwIfCancelled(cancelled)
             val base = y * w
             var sum = 0
             for (k in -r..r) sum += src[base + k.coerceIn(0, w - 1)].toInt() and 0xFF
@@ -85,9 +94,10 @@ object Matte {
         }
     }
 
-    private fun blurColumns(src: ByteArray, dst: ByteArray, w: Int, h: Int, r: Int) {
+    private fun blurColumns(src: ByteArray, dst: ByteArray, w: Int, h: Int, r: Int, cancelled: () -> Boolean) {
         val window = 2 * r + 1
         for (x in 0 until w) {
+            throwIfCancelled(cancelled)
             var sum = 0
             for (k in -r..r) sum += src[k.coerceIn(0, h - 1) * w + x].toInt() and 0xFF
             for (y in 0 until h) {
@@ -114,5 +124,6 @@ object Matte {
     }
 
     const val HALF = 128
+    internal val NEVER: () -> Boolean = { false }
     private const val MAX_FEATHER_SHARE = 0.006f
 }

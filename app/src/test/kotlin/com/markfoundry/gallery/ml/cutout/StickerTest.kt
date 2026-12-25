@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ml.cutout
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class StickerTest {
@@ -14,6 +15,25 @@ class StickerTest {
         val r = Sticker.outlineRadius(2000, 1500)
         assertTrue(r in 30..80)
         assertEquals(Sticker.outlineRadius(2000, 1500), Sticker.outlineRadius(1500, 2000))
+    }
+
+    @Test
+    fun theOutlineLooksForCancellationInsideItsLoops() {
+        val w = 60
+        val h = 40
+        val subject = ByteArray(w * h) { if (it % w in 20..40) 255.toByte() else 0 }
+        var polls = 0
+        Sticker.outlineAlpha(subject, w, h, 5) { polls++; false }
+        assertTrue("outline looked $polls times", polls >= h + (w + 10) + (h + 10)) // the rows of the matte, then columns and rows of the distance transform
+        for (stopAfter in listOf(0, 3, 40, 100)) {
+            var n = 0
+            try {
+                Sticker.outlineAlpha(subject, w, h, 5) { n++ >= stopAfter }
+                fail("the outline did not stop after $stopAfter looks")
+            } catch (_: kotlin.coroutines.cancellation.CancellationException) {
+                assertEquals(stopAfter + 1, n)
+            }
+        }
     }
 
     @Test

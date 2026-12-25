@@ -1,8 +1,11 @@
 package com.markfoundry.gallery.ml.cutout
 
 import org.junit.Assert.assertArrayEquals
+import kotlin.coroutines.cancellation.CancellationException
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class MatteTest {
@@ -61,6 +64,40 @@ class MatteTest {
     fun radiusZeroLeavesTheMatteAsItWas() {
         val a = bytes(0, 10, 200, 255, 3, 90)
         assertArrayEquals(a, Matte.feather(a, 3, 2, 0))
+    }
+
+    @Test
+    fun radiusZeroGivesBackTheSameArrayNotACopy() {
+        // On a 12 MP export a copy is 12 MB for nothing.
+        val a = bytes(0, 10, 200, 255, 3, 90)
+        assertSame(a, Matte.feather(a, 3, 2, 0))
+    }
+
+    @Test
+    fun theBlurAndTheResizeLookForCancellationInsideTheirLoops() {
+        val w = 200
+        val h = 100
+        var polls = 0
+        Matte.feather(ByteArray(w * h), w, h, 3) { polls++; false }
+        assertTrue("feather looked $polls times", polls >= h + w)
+        for (stopAfter in listOf(0, 5, 150)) {
+            var n = 0
+            try {
+                Matte.feather(ByteArray(w * h), w, h, 3) { n++ >= stopAfter }
+                fail("feather did not stop after $stopAfter looks")
+            } catch (_: CancellationException) {
+                assertEquals(stopAfter + 1, n)
+            }
+        }
+        polls = 0
+        Matte.resizeToAlpha(FloatArray(16), 4, 4, w, h) { polls++; false }
+        assertTrue("resize looked $polls times", polls >= h)
+        try {
+            Matte.resizeToAlpha(FloatArray(16), 4, 4, w, h) { true }
+            fail("resize did not stop")
+        } catch (_: CancellationException) {
+            // expected
+        }
     }
 
     @Test
