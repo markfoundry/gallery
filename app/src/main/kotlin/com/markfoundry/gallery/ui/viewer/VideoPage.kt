@@ -591,7 +591,11 @@ private fun VideoError(onOpenWith: () -> Unit, onShare: (() -> Unit)?) {
             Icon(Icons.Outlined.VideocamOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(OVERLAY_CHIP_ICON))
             Text(VideoTracks.ERROR, color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = Spacing.s))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s), modifier = Modifier.padding(top = Spacing.sm)) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Spacing.s),
+            modifier = Modifier.padding(top = Spacing.sm),
+        ) {
             FilledTonalButton(onClick = onOpenWith) {
                 Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(OVERLAY_CHIP_ICON))
                 Text("Open with...", modifier = Modifier.padding(start = Spacing.s))

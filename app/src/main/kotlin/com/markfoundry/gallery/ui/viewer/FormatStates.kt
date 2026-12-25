@@ -84,8 +84,10 @@ internal fun ImageProblemState(
         when {
             problem == ImageProblem.MISSING && onRemoveMissing != null ->
                 FilledTonalButton(onClick = onRemoveMissing, modifier = Modifier.padding(top = Spacing.sm)) { Text("Remove from library") }
-            problem != ImageProblem.MISSING && (onOpenWith != null || onShare != null) -> Row(
-                horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+            // Stacked: side by side they wrap in a large font or the Dot face.
+            problem != ImageProblem.MISSING && (onOpenWith != null || onShare != null) -> Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Spacing.s),
                 modifier = Modifier.padding(top = Spacing.sm),
             ) {
                 if (onOpenWith != null) {
