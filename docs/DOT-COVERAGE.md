@@ -43,6 +43,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Vault: setup, PIN pad, unlock and lockout counter, home, import, export, viewer, recovery | Yes | Code (the Vault is FLAG_SECURE, screenshots come out black) |
 | Settings main, Grid (switches, direction cards), Theme and colour | Yes | Emulator |
 | Settings: App look, Privacy, Backup, other rows | Yes | Code |
+| Drives and folders (list, folder rows, tiles, selection ring and check, copy card), Back up photos (status card, rows, folders sheet) | Yes (kit `AlertDialog`, `ModalBottomSheet`, `Checkbox`, `Switch`, `LinearProgressIndicator`, `SnackbarHost`; outlined containers) | Emulator: Back up page in Dot light, and dark at font 1.5; folders sheet, Drives list, browser and selection in Dot light. Copy progress card, the progress bar and the dialogs: code |
 | Settings: Smart search page (paragraph, model files, index, indexing switches), Privacy row | Yes | Emulator, dark |
 | Onboarding: welcome, manage-media sheet, library loading | Yes | Code (needs a fresh install) |
 | Partial-access banner (shared `Banner`) | Yes, already Dot | Code |
