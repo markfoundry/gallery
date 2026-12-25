@@ -146,7 +146,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                         }
                     },
                     hold = vaultOpen,
-                    // After every file: sleeps to the budget, waits out a pause for "Back up now", false ends the run here.
+                    // After every file but the last: sleeps to the CPU budget; false (a pause, a stop, a Vault import) ends the run at this file boundary.
                     between = { pacing.between() },
                 ),
             )

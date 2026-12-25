@@ -41,12 +41,19 @@ class BackupPassTest {
     private var cpu = 0L
     private var sleeps = 0
     private var onSleep: (Int) -> Unit = {}
+
+    /** A run never waits out a pause in the process: a pacer that does would sleep for ever on a fixed phone, so it fails here instead of hanging. */
+    private fun sleep() {
+        sleeps++
+        if (sleeps > 1_000) throw AssertionError("the run waited in the process for the phone to recover")
+        onSleep(sleeps)
+    }
     private var stopped = false
 
     /** An unfinished import into the Vault (its journal file exists). */
     private var vault = false
     private val runner = ScanRunner(ScanGate(), hub) { job, owner, stop ->
-        ScanPacer(job, { device }, { 0L }, { cpu }, { sleeps++; onSleep(sleeps) }, stop, { c, b -> hub.report(job.name, c, b, owner) }).also { it.begin() }
+        ScanPacer(job, { device }, { 0L }, { cpu }, { sleep() }, stop, { c, b -> hub.report(job.name, c, b, owner) }).also { it.begin() }
     }
 
     private val auto = BackupPass.job(auto = true)
