@@ -39,8 +39,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/** What one conversion run is asked to do: [accepted] are the warnings the owner ticked, [heicNames] the library's HEICs. */
-class ConvertJob(val items: List<MediaItem>, val preset: QualityPreset, val fate: JpgFate, val accepted: Set<SkipReason>, val heicNames: Set<String>)
+/** What one conversion run is asked to do: [accepted] are the warnings the owner ticked. */
+class ConvertJob(val items: List<MediaItem>, val preset: QualityPreset, val fate: JpgFate, val accepted: Set<SkipReason>)
 
 /** What one compression run is asked to do. [replace] only for one photo whose original may be replaced ([hasAlpha] as the sheet saw it). */
 class CompressJob(
@@ -126,9 +126,9 @@ class SingleEngine private constructor(private val app: Context) {
     fun heicSupport(): ConvertEngine.Support = ConvertEngine.get(app).state.value.support
 
     /** Each photo's findings, read off the main thread at background priority. */
-    suspend fun assess(items: List<MediaItem>, fate: JpgFate, heicNames: Set<String>): Map<Long, SingleRules.Assessment> = withContext(Dispatchers.IO) {
+    suspend fun assess(items: List<MediaItem>, fate: JpgFate): Map<Long, SingleRules.Assessment> = withContext(Dispatchers.IO) {
         background {
-            items.associate { it.id to SingleRules.assess(inspector.facts(it, heicNames), fate) }
+            items.associate { it.id to SingleRules.assess(inspector.facts(it), fate) }
         }
     }
 
@@ -228,7 +228,7 @@ class SingleEngine private constructor(private val app: Context) {
         val planned = ArrayList<Planned>()
         val dateKeeps = HashMap<Long, Pair<Long, Boolean>>()
         for (item in request.items) {
-            val a = SingleRules.assess(inspector.facts(item, request.heicNames), request.fate)
+            val a = SingleRules.assess(inspector.facts(item), request.fate)
             if (!a.ready(request.accepted)) {
                 val why = a.blocks.firstOrNull()?.reason ?: a.accepts.first { it.reason !in request.accepted }.reason
                 stays[why] = (stays[why] ?: 0) + 1
@@ -542,9 +542,5 @@ class SingleEngine private constructor(private val app: Context) {
         fun get(context: Context): SingleEngine = instance ?: synchronized(this) {
             instance ?: SingleEngine(context.applicationContext).also { instance = it }
         }
-
-        /** [SkipRules.heicKey] of every HEIC in [items]. */
-        fun heicNames(items: Collection<MediaItem>): Set<String> =
-            items.filter { it.mime.equals("image/heic", true) || it.mime.equals("image/heif", true) }.mapTo(HashSet()) { SkipRules.heicKey(it.relativePath, it.name) }
     }
 }

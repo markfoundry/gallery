@@ -1,12 +1,14 @@
 package com.markfoundry.gallery.convert
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Log
 import com.markfoundry.gallery.actions.BackupState
@@ -33,8 +35,8 @@ class SingleInspector(context: Context) {
 
     private fun open(id: Long): OpenSource? = runCatching { app.contentResolver.openFileDescriptor(uri(id), "r")?.let(::PfdSource) }.getOrNull()
 
-    /** The facts for [item]; [heicNames] are the library's HEICs ([SkipRules.heicKey]). */
-    fun facts(item: MediaItem, heicNames: Set<String>): SingleRules.Facts {
+    /** The facts for [item]. */
+    fun facts(item: MediaItem): SingleRules.Facts {
         val file = open(item.id)?.use { src ->
             val info = JpegStructure.read(src)
             val block = info?.let { ExifBlock.extract(src, it) }
@@ -43,7 +45,28 @@ class SingleInspector(context: Context) {
             SkipRules.FileFacts(info, FeatureDetector.detect(head, tail), SamsungTrailer.read(src), block?.let(ExifBlock::facts), block != null)
         }
         val budget = HeicBudget.pixels(Runtime.getRuntime().maxMemory(), DecodeBudget.forTotalMemory(Saver.totalMemory(app)))
-        return SingleRules.Facts(item, file, canReadLocation, budget, keptBackups(), heicNames)
+        val heic = if (heicExists(item)) setOf(SkipRules.heicKey(item.relativePath, item.name)) else emptySet()
+        return SingleRules.Facts(item, file, canReadLocation, budget, keptBackups(), heic)
+    }
+
+    /** A HEIC of the JPG's name is in its folder (hidden, pending and trashed rows count: MediaStore would rename ours). */
+    private fun heicExists(item: MediaItem): Boolean {
+        val want = SingleNames.heic(item.name)
+        val args = Bundle().apply {
+            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ?")
+            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(item.relativePath, want))
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+        }
+        return runCatching {
+            app.contentResolver.query(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), args, null)
+                ?.use { c ->
+                    var found = false
+                    // LIKE reads "_" as any character: the name is compared again here.
+                    while (c.moveToNext() && !found) found = c.getString(0).equals(want, ignoreCase = true)
+                    found
+                }
+        }.getOrNull() ?: false
     }
 
     /** Photos replaced in the editor within the hour (read only: the editor's own store deletes the expired ones). */
