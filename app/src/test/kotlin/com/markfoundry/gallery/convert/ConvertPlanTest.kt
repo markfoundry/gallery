@@ -65,4 +65,18 @@ class ConvertPlanTest {
         assertNotEquals(ConvertPlan.fingerprint(a), ConvertPlan.fingerprint(listOf(testItem(1))))
         assertNotEquals(ConvertPlan.fingerprint(a), ConvertPlan.fingerprint(listOf(testItem(1), testItem(2).copy(sizeBytes = 9))))
     }
+
+    @Test
+    fun aJpgGoesToTrashOnlyWhileItsHeicIsThere() {
+        fun waiting(id: Long) = Entry(
+            Planned(id, FileId("IMG_$id.jpg", "DCIM/Camera/", 4_000_000), 4000, 3000, 0, false), Step.REMAPPED,
+            newId = id + 100, target = FileId("IMG_$id.heic", "DCIM/Camera/", 1_500_000),
+        )
+        val entries = listOf(waiting(1), waiting(2), waiting(3), waiting(4).copy(newId = null))
+        // HEIC 101 is in the library, 102 was trashed (in Cleanup's review, say), 103 is gone; 4 has no HEIC id.
+        val heics = mapOf(101L to false, 102L to true)
+        val (trash, keep) = ConvertPlan.trashable(entries) { heics[it] }
+        assertEquals(listOf(1L), trash.map { it.sourceId })
+        assertEquals(listOf(2L, 3L, 4L), keep.map { it.sourceId })
+    }
 }

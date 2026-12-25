@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The converter's process-wide state (plan h), shared by the Cleanup card, the screen and [ConvertWorker]: whether
@@ -241,7 +242,8 @@ class ConvertEngine private constructor(private val app: Context) {
     /** Starts a run of what is eligible now with [options] at the estimate's quality. False when it cannot start. */
     fun start(options: RunOptions): Boolean {
         val s = _state.value
-        val estimate = s.estimate?.takeIf { it.preset == options.preset } ?: return false
+        // No ratio: too few samples made a good HEIC, so this phone is not shown to manage it.
+        val estimate = s.estimate?.takeIf { it.preset == options.preset && it.ratio != null } ?: return false
         val el = eligible(options.includePortraits, options.onlyOlderThanWeek) ?: return false
         if (el.items.isEmpty() || s.running || s.run?.let { !it.ended || it.waitingForTrash().isNotEmpty() } == true) return false
         scope.launch {
@@ -316,9 +318,18 @@ class ConvertEngine private constructor(private val app: Context) {
      * The next JPGs waiting for Trash, up to [ConvertPlan.DIALOG_CHUNK], for the screen to hand to `MediaActions.trash`.
      * Android lets an app trash another app's files only through its request (emulator, 12-25: a direct IS_TRASHED
      * update is refused even with media management), which needs an activity: with media management it asks nothing.
+     * Checked as it is asked: a JPG whose HEIC was trashed or deleted meanwhile keeps its place (its stores go back to it).
      */
-    fun nextTrashBatch(): List<MediaItem> =
-        _state.value.run?.waitingForTrash().orEmpty().take(ConvertPlan.DIALOG_CHUNK).map { ConvertPlan.itemOf(it.planned) }
+    suspend fun nextTrashBatch(): List<MediaItem> = withContext(Dispatchers.IO) {
+        val run = journal.load() ?: return@withContext emptyList()
+        val (ok, lost) = ConvertPlan.trashable(run.waitingForTrash(), library::state)
+        if (lost.isNotEmpty()) {
+            Log.i(TAG, "nextTrashBatch: ${lost.size} JPGs stay, their HEIC is gone")
+            finishUndo(lost, deleteHeic = false)
+            reloadNow()
+        }
+        ok.take(ConvertPlan.DIALOG_CHUNK).map { ConvertPlan.itemOf(it.planned) }
+    }
 
     /** After a system Trash or Restore dialog: notes what MediaStore now says, then goes on with Undo all. */
     fun afterSystemDialog() {
@@ -372,7 +383,7 @@ class ConvertEngine private constructor(private val app: Context) {
     /** Stops asking: what was put back stays put back. */
     fun stopUndo() = _state.update { it.copy(toRestore = emptyList(), undoing = false) }
 
-    private fun finishUndo(entries: List<Entry>) {
+    private fun finishUndo(entries: List<Entry>, deleteHeic: Boolean = true) {
         if (entries.isEmpty()) return
         BuiltInRemaps.register(app)
         val changes = entries.mapNotNull { e -> e.newId?.let { id -> e.target?.let { t -> IdChange(e.sourceId, id, e.planned.file, t).reversed() } } }
@@ -380,7 +391,7 @@ class ConvertEngine private constructor(private val app: Context) {
         BuiltInRemaps.flush()
         for (e in entries) {
             val id = e.newId
-            if (id != null && !library.delete(id)) Log.w(TAG, "finishUndo: HEIC $id of ${e.sourceId} could not be deleted")
+            if (deleteHeic && id != null && !library.delete(id)) Log.w(TAG, "finishUndo: HEIC $id of ${e.sourceId} could not be deleted")
             journal.undone(e.sourceId)
         }
     }

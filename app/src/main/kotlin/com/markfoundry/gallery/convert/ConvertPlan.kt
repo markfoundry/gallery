@@ -49,4 +49,11 @@ object ConvertPlan {
     /** The same library twice gives the same key (ids, sizes and modified times). */
     fun fingerprint(items: List<MediaItem>): Long =
         items.fold(-0x340d631b7bdddcdbL) { h, it -> ((h xor it.id) * 0x100000001b3L xor it.sizeBytes) * 0x100000001b3L xor it.modifiedSec }
+
+    /**
+     * Of the JPGs waiting for Trash, those whose HEIC is still in the library ([heicTrashed] false) and those that must
+     * keep their JPG: the HEIC was trashed or deleted meanwhile (Cleanup's review pairs the two), so it is not a copy.
+     */
+    fun trashable(waiting: List<Entry>, heicTrashed: (Long) -> Boolean?): Pair<List<Entry>, List<Entry>> =
+        waiting.partition { e -> e.newId?.let(heicTrashed) == false }
 }
