@@ -180,4 +180,17 @@ class ConvertGateTextTest {
         assertTrue(ConvertPlan.ChoiceCounts(0, 0, 0, 0).none)
         assertFalse(counts.none)
     }
+
+    @Test
+    fun aLibraryWithOneSamplePhotoStillReadsRight() {
+        assertEquals(
+            "The sample photo made a good HEIC: nearly all photos are expected to convert, about 2.0 GB smaller (estimate), once the JPGs leave Trash",
+            ConvertText.gate(decision(results = arrayOf(r(0.99))), 4_000_000_000, en),
+        )
+        assertEquals("This phone's encoder made no HEIC from the sample photo, so your JPGs stay as they are.", ConvertText.gate(decision(results = arrayOf(r(null))), 1, en))
+        assertEquals(
+            "The sample photo did not make a HEIC that looks the same as its JPG (tried up to quality 70), so your JPGs stay as they are.",
+            ConvertText.gate(decision(quality = 70, results = arrayOf(r(0.9))), 1, en),
+        )
+    }
 }

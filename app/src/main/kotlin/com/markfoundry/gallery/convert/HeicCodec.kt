@@ -61,10 +61,21 @@ class HeicCodec : Closeable {
 
 /** Decodes for the converter: software pixels in sRGB (a Display P3 JPG is converted, its out-of-gamut colours clipped). */
 internal object HeicDecode {
-    fun srgb(source: ImageDecoder.Source, sample: Int = 1): Bitmap = ImageDecoder.decodeBitmap(source) { d, _, _ ->
-        d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
-        if (sample > 1) d.setTargetSampleSize(sample)
+    private const val TAG = "HeicConvert"
+
+    fun srgb(source: ImageDecoder.Source, sample: Int = 1): Bitmap {
+        val bitmap = ImageDecoder.decodeBitmap(source) { d, _, _ ->
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+            if (sample > 1) d.setTargetSampleSize(sample)
+        }
+        // An Ultra HDR photo decodes as its base (SDR) picture with the gain map attached for drawing on HDR screens.
+        // The HEIC takes the base pixels only (HeifWriter cannot keep the gain map), so say so and let go of it.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && bitmap.hasGainmap()) {
+            Log.i(TAG, "srgb: gain map not carried, base picture only")
+            bitmap.gainmap = null
+        }
+        return bitmap
     }
 
     /** The I420 frame of the top-left [w] x [h] region of [bitmap] (sRGB; both even, at most its size; all of it by default). */

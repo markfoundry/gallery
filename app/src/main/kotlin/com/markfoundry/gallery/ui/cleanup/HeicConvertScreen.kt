@@ -346,7 +346,7 @@ private fun NothingBody(eligible: Eligible?, padding: PaddingValues, onAllowLoca
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding(padding).withBar(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         item { Text("Nothing to convert", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }) }
-        item { Text(ConvertText.staying(eligible?.stay ?: skipped.values.sum(), skipped.values.sum()) + ", for these reasons:", style = MaterialTheme.typography.bodyMedium) }
+        item { Text(ConvertText.staying(eligible?.stay ?: skipped.values.sum(), skipped.values.sum()), style = MaterialTheme.typography.bodyMedium) }
         reasons(skipped, onAllowLocation)
     }
 }

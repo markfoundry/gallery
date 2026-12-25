@@ -73,7 +73,7 @@ object ConvertText {
         GateVerdict.CAN_RUN -> {
             val saving = "about ${CleanupFormat.size(d.savingFor(eligibleBytes), locale)} smaller (estimate), once the JPGs leave Trash"
             if (d.passed == d.samples) {
-                "All ${d.samples} sample photos made a good HEIC: nearly all photos are expected to convert, $saving"
+                "${if (d.samples == 1) "The sample photo" else "All ${d.samples} sample photos"} made a good HEIC: nearly all photos are expected to convert, $saving"
             } else {
                 val (a, b) = d.expectedShare()
                 "${d.passed} of ${d.samples} sample photos made a good HEIC: about $a of $b photos are expected to convert, $saving"
@@ -86,13 +86,15 @@ object ConvertText {
         }
         GateVerdict.TOO_FEW_GOOD -> {
             val tried = "tried up to quality ${d.rounds.last().quality}"
-            if (d.reached == 0) {
+            if (d.samples == 1) {
+                "The sample photo did not make a HEIC that looks the same as its JPG ($tried), so your JPGs stay as they are."
+            } else if (d.reached == 0) {
                 "None of the ${d.samples} sample photos made a HEIC that looks the same as its JPG ($tried), so your JPGs stay as they are."
             } else {
                 "Only ${d.reached} of ${d.samples} sample photos made a HEIC that looks the same as its JPG ($tried), so your JPGs stay as they are."
             }
         }
-        GateVerdict.NO_HEIC -> "This phone's encoder made no HEIC from the ${d.samples} sample photos, so your JPGs stay as they are."
+        GateVerdict.NO_HEIC -> "This phone's encoder made no HEIC from ${if (d.samples == 1) "the sample photo" else "the ${d.samples} sample photos"}, so your JPGs stay as they are."
         GateVerdict.NO_SAMPLES -> "No photo could be tried as a sample, so your JPGs stay as they are."
     }
 
