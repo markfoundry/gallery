@@ -310,13 +310,19 @@ class ConvertEngine private constructor(private val app: Context) {
             is EstimateFlow.Start.Go -> d
         }
         scope.launch {
-            val began = runLock.withLock {
-                // What the last run left half done is put right first: a new journal would forget its HEIC, a permanent duplicate.
-                journal.load()?.let { newRun().recover(it) }
-                if (journal.load()?.let { ConvertJournal.recovery(it).isNotEmpty() } == true) return@withLock false
-                journal.begin(UUID.randomUUID().toString(), System.currentTimeMillis(), options, go.items.map(ConvertPlan::planned))
-                journal.quality(go.quality)
-                true
+            // The recovery below can move stores back: not while a single photo's run is moving them.
+            SingleGate.gate.enter(RunGate.Who.BULK)
+            val began = try {
+                runLock.withLock {
+                    // What the last run left half done is put right first: a new journal would forget its HEIC, a permanent duplicate.
+                    journal.load()?.let { newRun().recover(it) }
+                    if (journal.load()?.let { ConvertJournal.recovery(it).isNotEmpty() } == true) return@withLock false
+                    journal.begin(UUID.randomUUID().toString(), System.currentTimeMillis(), options, go.items.map(ConvertPlan::planned))
+                    journal.quality(go.quality)
+                    true
+                }
+            } finally {
+                SingleGate.gate.leave(RunGate.Who.BULK)
             }
             if (!began) {
                 Log.w(TAG, "start: the last run still has a HEIC to put right (a store cannot give its photo back); no new run")
