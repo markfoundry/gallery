@@ -365,7 +365,10 @@ private fun ViewerContent(
     val motionPhotos = rememberMotionPhotos(video)
     // blurfix2: a page of a blurred folder is covered unless it is the photo the user opened (docs/PRIVATE-BLUR.md); a
     // covered page plays and probes nothing, and showing one reached by swiping asks the Vault's lock like Show does.
-    val veil = rememberViewerVeil(settings.blurInViewer, startId)
+    // The photo the user opened is pinned once: the session's index moves when a photo is trashed (the next one takes its
+    // place) and Undo opens a new session, and neither makes a page reached by swiping an "opened" one.
+    val openedId = rememberSaveable { startId ?: Long.MIN_VALUE }
+    val veil = rememberViewerVeil(settings.blurInViewer, openedId.takeIf { it != Long.MIN_VALUE })
     val revealGate = rememberRevealGate(onOpenVault, ::say)
     // A photo of a blurred folder shown sharp must not be in the Recents card either, and a half-visible one during a
     // swipe must not be in a screenshot: the window is held while any page on screen is a sharp photo of a marked folder.
@@ -950,14 +953,18 @@ private fun moreMenu(
     return buildList {
         // albums3: the picker of the user's own albums (photos from anywhere, nothing moved).
         add(MenuEntry("Add to album", Icons.Outlined.PhotoAlbum, enabled = onAddToAlbum != null) { onAddToAlbum?.invoke() })
-        add(MenuEntry("Move to folder...", Icons.Outlined.DriveFileMove) { onFolder(FolderAction.MOVE) })
-        add(MenuEntry("Copy to folder...", Icons.Outlined.ContentCopy) { onFolder(FolderAction.COPY) })
+        if (CoveredPage.offers(PageAction.COPY_OR_MOVE, covered)) {
+            add(MenuEntry("Move to folder...", Icons.Outlined.DriveFileMove) { onFolder(FolderAction.MOVE) })
+            add(MenuEntry("Copy to folder...", Icons.Outlined.ContentCopy) { onFolder(FolderAction.COPY) })
+        }
         if (!item.isVideo && CoveredPage.offers(PageAction.SET_AS, covered)) add(MenuEntry("Set as...", Icons.Outlined.Wallpaper, onClick = onSetAs))
         if (CoveredPage.offers(PageAction.OPEN_WITH, covered)) add(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith))
         if (!item.isVideo) {
             if (CoveredPage.offers(PageAction.PRINT, covered)) add(MenuEntry("Print", Icons.Outlined.Print, onClick = onPrint))
-            add(MenuEntry("Rotate left", Icons.AutoMirrored.Outlined.RotateLeft) { onRotate(-90) })
-            add(MenuEntry("Rotate right", Icons.AutoMirrored.Outlined.RotateRight) { onRotate(90) })
+            if (CoveredPage.offers(PageAction.ROTATE, covered)) {
+                add(MenuEntry("Rotate left", Icons.AutoMirrored.Outlined.RotateLeft) { onRotate(-90) })
+                add(MenuEntry("Rotate right", Icons.AutoMirrored.Outlined.RotateRight) { onRotate(90) })
+            }
         }
         if (motionClip != null) {
             add(MenuEntry("Save video as a copy", Icons.Outlined.Movie) { onSaveClip(motionClip) })

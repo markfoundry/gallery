@@ -10,6 +10,8 @@ class CoveredPageTest {
     private val shows = setOf(
         PageAction.EDIT, PageAction.CUT_OUT, PageAction.DETAILS, PageAction.PRINT, PageAction.SET_AS, PageAction.SHARE,
         PageAction.OPEN_WITH, PageAction.MOTION_CHIP, PageAction.MOTION_COPY,
+        // They would put the photo sharp in another folder (or hand a sharp copy to one), past the Vault's lock.
+        PageAction.COPY_OR_MOVE, PageAction.ROTATE,
     )
 
     @Test
@@ -25,6 +27,11 @@ class CoveredPageTest {
     @Test
     fun aCoveredPageStillOffersWhatNeverShowsIt() {
         for (a in PageAction.entries - shows) assertTrue("$a", CoveredPage.offers(a, covered = true))
+    }
+
+    @Test
+    fun aCoveredPageOffersOnlyWhatChangesNothingAboutWhereOrHowSharpThePhotoIs() {
+        assertEquals(setOf(PageAction.FAVORITE, PageAction.TRASH, PageAction.MOVE_TO_VAULT, PageAction.ADD_TO_ALBUM), CoveredPage.KEPT)
     }
 
     @Test

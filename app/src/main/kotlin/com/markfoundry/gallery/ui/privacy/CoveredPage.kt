@@ -13,10 +13,12 @@ enum class PageAction {
  * another app that draws it (the share sheet and Open with show a preview). What only changes the file or its place stays.
  */
 object CoveredPage {
-    /** Offered on a covered page: none of them draws the photo. */
-    val KEPT = setOf(
-        PageAction.FAVORITE, PageAction.TRASH, PageAction.MOVE_TO_VAULT, PageAction.ADD_TO_ALBUM, PageAction.COPY_OR_MOVE, PageAction.ROTATE,
-    )
+    /**
+     * Offered on a covered page: none of them draws the photo or makes it sharp somewhere else. Copy and Move to folder
+     * and Rotate are not here: a move takes the photo out of the blurred folder, a copy puts a sharp one in another, and
+     * a rotate of a PNG or WebP writes a sharp copy next to it or in Pictures, all without the Vault's lock.
+     */
+    val KEPT = setOf(PageAction.FAVORITE, PageAction.TRASH, PageAction.MOVE_TO_VAULT, PageAction.ADD_TO_ALBUM)
 
     fun offers(action: PageAction, covered: Boolean): Boolean = !covered || action in KEPT
 }

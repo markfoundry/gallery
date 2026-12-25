@@ -33,6 +33,6 @@ class ViewerVeil(val enabled: Boolean, private val openedId: Long? = null, priva
     }
 }
 
-/** [openedId]: the photo the viewer was opened on (`ViewerSession.index`; nothing moves it while the user pages). */
+/** [openedId]: the photo the viewer was opened on, pinned once when it opened (the session's own index moves when a photo is trashed or restored). */
 @Composable
 fun rememberViewerVeil(enabled: Boolean, openedId: Long?): ViewerVeil = remember(enabled, openedId) { ViewerVeil(enabled, openedId) }

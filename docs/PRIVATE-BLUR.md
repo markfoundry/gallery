@@ -27,8 +27,9 @@ secure place; the screens say so in the same words ("Hides pictures from a glanc
   | any page of a folder that is not blurred, or after "Show blurred folders" | shown | shown |
 
   A page shown by a tap is covered again when the app leaves the screen, except the opened photo with the setting off
-  (it stays as it always was). Nothing moves "the opened photo" while the user pages, so rotating the phone cannot turn
-  a swiped page into the opened one.
+  (it stays as it always was). "The opened photo" is pinned once, when the viewer opens (kept across a rotation). It is not
+  re-derived from the session: a trashed photo shifts the next one into its index, and Undo opens a new session on the
+  restored photo, and neither may turn a page reached by swiping into an opened one.
 - Settings > Privacy > "Hide app preview in recent apps" (default off): the app switcher shows a blank card
   (FLAG_SECURE through the Vault's own reference-counted `VaultSecureWindow`). Side effect, said in the copy:
   screenshots and screen recording are blocked in the app while it is on. It covers every screen of the app
@@ -125,9 +126,10 @@ Not covered, by design or by limit:
   those pages stay covered), and the secure window is held while one is sharp. A Uri that does not say where the file
   is (a chat app, a browser) is not in a blurred folder as far as the app can tell, and is shown.
 - A covered page shows no name, folder, place, people or tags (the Details sheet is closed and cannot be opened), and
-  offers no Edit, Cut out, Print, Set as, Share, Open with or Motion Photo copies (`CoveredPage`, one table); Cut out
-  closes when its page is covered again. Favourite, Move to Vault, Trash, Add to album, Copy/Move to folder and Rotate
-  stay: none of them draws the photo. The date in the top bar stays.
+  offers no Edit, Cut out, Print, Set as, Share, Open with, Motion Photo copies, Copy/Move to folder or Rotate (`CoveredPage`,
+  one table: a move takes the photo out of the blurred folder, a copy or the rotated copy of a PNG puts a sharp one in
+  another, all without the Vault's lock); Cut out closes when its page is covered again. Favourite, Move to Vault,
+  Trash and Add to album stay: none of them draws the photo or makes it sharp. The date in the top bar stays.
 - The preview strip and the scrub preview are blurred by the folder rule, as before.
 - A blurred tile is decoded at no more than 96 px (`ThumbBlur.DECODE_PX`): it ends as 24 px, so a full-size thumbnail
   would be wasted work.
