@@ -51,12 +51,11 @@ class BackupPlanTest {
     }
 
     @Test
-    fun trashAndTheVaultAreNeverBackedUpEvenInAChosenAlbum() {
+    fun trashAndFilesFromOtherAppsAreNeverBackedUpEvenInAChosenAlbum() {
         val inTrash = item(1).copy(expiresSec = 1_900_000_000)
-        val vaulted = item(2)
         val other = item(3)
         val shared = item(-4)
-        val picked = BackupSelection.sources(listOf(inTrash, vaulted, other, shared), setOf("DCIM/Camera/"), excluded = setOf(2L))
+        val picked = BackupSelection.sources(listOf(inTrash, other, shared), setOf("DCIM/Camera/"))
         assertEquals(listOf(3L), picked.map { it.mediaId })
     }
 

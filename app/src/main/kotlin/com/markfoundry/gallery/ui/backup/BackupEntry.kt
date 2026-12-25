@@ -121,7 +121,7 @@ private data class Dest(val state: DestState, val freeBytes: Long? = null)
 
 /**
  * Settings > Back up photos (route `backup`): choose where copies go, what to copy and how to arrange it, then "Back
- * up now". A run is a foreground job that copies one file at a time, checks every copy, goes on from where it stopped,
+ * up now". A run is a foreground job that copies one file at a time, reads every copy back to check it, goes on from where it stopped,
  * and never deletes anything from this phone. The destination is a folder or drive the user picked with the system
  * picker; nothing is sent anywhere else.
  */
@@ -428,7 +428,7 @@ private fun StatusCard(
                 IconWell(Icons.Outlined.Backup, size = WellSize.LARGE, tone = WellTone.PRIMARY)
                 Text("Copy new photos to a drive or folder", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Pick a USB drive, memory card or a folder. Photos copies each new photo and video there once, checks every copy, " +
+                    "Pick a USB drive, memory card or a folder. Photos copies each new photo and video there once, reads every copy back to check it, " +
                         "and never deletes anything from this phone.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

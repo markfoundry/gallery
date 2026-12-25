@@ -35,17 +35,18 @@ object BackupSelection {
 
     /**
      * The files in [albums] (folders, by relative path), newest first as [items] is. Never taken, even from a chosen
-     * folder: anything in the Trash (a trashed item carries its expiry), any id in [excluded] (the Vault's, while an
-     * import is under way) and files that are not in the library at all (a negative id: something another app handed
-     * over). The Vault's own files are not in the library, so they never get here. [insideFolder] is the backup's own
-     * folder when it is on this phone: what is in it is a copy already, and is never backed up again.
+     * folder: anything in the Trash (a trashed item carries its expiry) and files that are not in the library at all (a
+     * negative id: something another app handed over). The Vault's own files are not in the library, so they never get
+     * here; the originals of an import that is not finished are, which is why a run waits for it (`BackupPreflight`).
+     * [insideFolder] is the backup's own folder when it is on this phone: what is in it is a copy already, and is never
+     * backed up again.
      */
-    fun sources(items: List<MediaItem>, albums: Set<String>, excluded: Set<Long> = emptySet(), insideFolder: String? = null): List<BackupSource> {
+    fun sources(items: List<MediaItem>, albums: Set<String>, insideFolder: String? = null): List<BackupSource> {
         if (albums.isEmpty()) return emptyList()
         val chosen = albums.mapTo(HashSet(), ::normal)
         val out = ArrayList<BackupSource>()
         for (item in items) {
-            if (item.id < 0 || item.source != null || item.expiresSec > 0 || item.id in excluded) continue
+            if (item.id < 0 || item.source != null || item.expiresSec > 0) continue
             if (insideFolder != null && isInside(item.relativePath, insideFolder)) continue
             if (normal(Albums.keyOf(item)) !in chosen) continue
             out += BackupSource(
