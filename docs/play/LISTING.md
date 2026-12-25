@@ -24,6 +24,7 @@ All CONFIRMED, read 25 Dec 2026.
 | Feature graphic | JPEG or 24-bit PNG (no alpha), 1024 by 500 px | 9866151 |
 | Phone screenshots | 2 to 8; JPEG or 24-bit PNG (no alpha); each side 320 to 3840 px; the longer side no more than 2.3 times the shorter; up to 8 MB each. At least 2 across device types are needed to publish. At least 4 at 1080 px or more is recommended for promotion | 9866151 |
 | Tablet and Chromebook screenshots | At least 4 if you provide them (optional) | 9866151 |
+| Foldable screenshots | Required from April 2027 for new apps and updates: 3, in addition to 2 phone screenshots (section 6) | https://developer.android.com/blog/posts/google-play-adaptive-quality-standards, a blog post |
 | Promo video | One YouTube URL, public or unlisted, not age-restricted, embeddable, ads off | 9866151 |
 | Contact email | Required. Phone and website are optional | 9859152 |
 | Rules about private photos or real people in screenshots | No rule found on the assets page (UNVERIFIED beyond the general misleading-claims and impersonation policies) | 9866151 |
@@ -146,6 +147,10 @@ Why not the Vault: Vault screens come out black in screenshots by design (`PRIVA
 | 6 | Editor: crop with the ratio chips, or Adjust with sliders | Magazine, light | A synthetic photo being edited, with the toolbar |
 | 7 | Cleanup overview: Duplicates, Similar shots, Large files, Save space JPG to HEIC with the estimate | Compact, light | Counts and sizes; all synthetic |
 | 8 | Settings > Privacy: the permission list read from Android, the file list with sizes, Internet row "Downloads off" | Classic, dark | The trust screen: what the app can and cannot do |
+
+### Foldable screenshots (required from April 2027)
+
+CONFIRMED (https://developer.android.com/blog/posts/google-play-adaptive-quality-standards, 18 Nov 2026): from April 2027 new apps and updates must include 3 foldable screenshots as well as the 2 phone screenshots. Take them in the foldable Android emulators (1:1 inner display, 4:3 inner display) after playtech checks the layout on them. Use shots 1, 4 and 5 above. They are not needed for a first release before April 2027, but add them early: Play Console accepts them now. Whether the app's layout is acceptable on a foldable is UNVERIFIED.
 
 Extras if a ninth is wanted for the promo set (Play allows 8 per device type, so only if one above is dropped): Stats (a calendar of dots); a collage of the five looks.
 

@@ -22,7 +22,7 @@ Code state read: main b309490 (model downloads merged). Not yet merged when this
 | Committed to follow the Play Families Policy | No. The app is not directed at children (see TARGET-AUDIENCE.md) | Certain |
 | Privacy policy URL | Required even when nothing is collected. Use the public page made from `PRIVACY-POLICY.md` | CONFIRMED, see section 2 |
 
-What users will then see on the listing: "No data collected" and "No data shared with third parties". CONFIRMED (live listing https://play.google.com/store/apps/datasafety?id=org.fossify.gallery, an unrelated gallery app, read 25 Dec 2026, "No data collected"). That is one app's page, not a Google rule.
+What users will then see on the listing: "No data collected" and "No data shared with third parties". This is an OBSERVATION of one unrelated gallery app's live Data safety page (https://play.google.com/store/apps/datasafety?id=org.fossify.gallery, read 25 Dec 2026), not policy text: the help page shows the label only as images. So the exact label wording is UNVERIFIED as primary text.
 
 ## 2. Google's definitions this relies on
 
@@ -30,7 +30,7 @@ All from https://support.google.com/googleplay/android-developer/answer/10787469
 
 - **Collect.** CONFIRMED: "'Collect' means transmitting data from your app off a user's device."
 - **Share.** CONFIRMED: "'Sharing' refers to transferring user data collected from your app to a third party."
-- **On-device only is out of scope.** CONFIRMED: the page has a "Not in scope for data collection" list that includes "User data accessed by your app that is only processed locally on the user's device". CONFIRMED (heading "Optional format for SDKs"): "Developers do not have to declare data access as collection if it occurs solely on the user's device".
+- **On-device only is out of scope.** CONFIRMED: the page has a "Not in scope for data collection" list that includes "User data accessed by your app that is only processed locally on the user's device and not sent off device" which "does not need to be disclosed" (read in full on a second fetch, 25 Dec 2026). CONFIRMED (heading "Optional format for SDKs"): "Developers do not have to declare data access as collection if it occurs solely on the user's device".
 - **Libraries count.** CONFIRMED: data transmitted off the device "by libraries and/or SDKs used in your app" counts. The release classpath has no analytics, ads, crash or network library (see section 5).
 - **User-initiated transfer is not "sharing".** CONFIRMED (short phrase): "Transferring user data to a third party based on a specific user-initiated action". The page adds a condition about what the user reasonably expects. This covers Share, Vault export, settings backup and a drive backup the user starts (section 6).
 - **Everyone fills the form.** CONFIRMED: "Even developers with apps that do not collect any user data must complete this form."

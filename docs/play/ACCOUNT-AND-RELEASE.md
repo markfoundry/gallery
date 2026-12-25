@@ -41,7 +41,7 @@ A personal account, because the owner is an individual and `markfoundry` is not 
 - **Earlier numbers.** The Google blog of 9 November 2023 said 20 testers for two weeks (https://android-developers.googleblog.com/2023/11/ensuring-high-quality-apps-on-google-play.html). An update note in that post dated 11 December 2024 says "12 instead of 20 testers". The current page says 12. No page I read says 20 now.
 - **Applying.** CONFIRMED (14151465): on the Dashboard, "Apply for production". The form has three parts: about your closed test (how you found testers, how they engaged, a summary of feedback and how you collected it), about the app (target audience, value proposition, estimated first-year installs), and production readiness ("Describe any changes made to your app or game based on what you learned from your closed test."). Review "usually takes seven days or less, but can occasionally take longer."
 - **If Google wants more.** CONFIRMED (14151465): you "may need to continue running your closed test", for example with fewer than 12 opted-in testers. The page does not say how long before you can re-apply (UNVERIFIED).
-- **Internal testing** is optional (CONFIRMED, 14151465) and does not count toward the 12.
+- **The 14 days must be consecutive** (a second Play page read for this, answer/9859152 via the reader; the first page says "continuously"). **Internal testing** is optional (CONFIRMED, 14151465) and does not count toward the 12.
 - **Does this apply to an organization account?** The page only describes personal accounts. UNVERIFIED for organizations.
 - **Practical tip (UNVERIFIED, community only):** testers who leave do not count. Recruit 15 to 20 to be safe.
 - **How to add testers.** CONFIRMED (https://support.google.com/googleplay/android-developer/answer/9845334): email lists or Google Groups. Up to 200 lists per account, 50 per track, 2,000 testers per list. The opt-in link "can take several hours to become available". The opt-in link appears only when the app status is Published (on the test track).
@@ -76,8 +76,9 @@ All read 25 Dec 2026.
 | App bundle | CONFIRMED (https://support.google.com/googleplay/android-developer/answer/9859348): releases are Android App Bundles (APKs only for apps created before August 2021) | Must upload an `.aab` (`bundleRelease`) |
 | 16 KB memory pages | CONFIRMED (https://developer.android.com/guide/practices/page-sizes): "all apps targeting Android 15 (API level 35) and higher must support 16 KB memory page sizes on 64-bit devices on Google Play." "Starting February 1, 2027, if your app updates don't support 16 KB memory page sizes, you won't be able to release these updates." The page does not say what happens to a first release; treat the new app as in scope now. AGP 8.5.1 or higher and uncompressed native libs are needed (we have AGP 9.1.0) | In the unpacked ONNX Runtime 1.22.0 AAR from the Gradle cache, the arm64-v8a and x86_64 libraries have load-segment alignment 2**14 (my read-only check with the Android NDK tools on 25 Dec 2026, not from a web page). The 32-bit libraries are 4 KB aligned, which the rule does not cover. Still to check on the final file: `python3 tools/play/check-16kb.py <apk-or-aab>` (playtech), or `zipalign -c -P 16 -v 4 <apk>` (CONFIRMED command, page-sizes page) |
 | 64-bit | The app ships only `arm64-v8a` (`abiFilters`). Phones that cannot run arm64 will not see the app | Fine for Android 11+ phones. Tell testers |
-| Package name | `com.markfoundry.gallery`. UNVERIFIED (memory): it cannot be changed after the first upload to Play, so settle it before creating the app in the Console | Owner decision with the final name |
-| Version | `versionCode = 1`, `versionName = "0.1.0"` | Raise the code on every upload (UNVERIFIED rule; Play rejects a repeated code) |
+| Package name | `com.markfoundry.gallery`. CONFIRMED (https://support.google.com/googleplay/android-developer/answer/9859152, read 25 Dec 2026): "Package names for app files are unique and permanent, so name them carefully." and "Package names can't be deleted or re-used." Settle it before creating the app in the Console | Owner decision with the final name. The package can stay `gallery` while the store name is something else; it is never shown to most users |
+| Version | `versionCode = 1`, `versionName = "0.1.0"` | CONFIRMED (9859152): "you must increase the versionCode for every update", maximum 2100000000. Pick a first public `versionName` (for example 1.0.0) |
+| Size | CONFIRMED (https://support.google.com/googleplay/android-developer/answer/9859372): base module 500 MB compressed download, 4 GB total. (A search summary said 200 MB; no page I read says so, so UNVERIFIED and probably old.) | The app is far under it |
 
 ## 7. Android developer verification (2026)
 
@@ -91,6 +92,15 @@ All read 25 Dec 2026 on developer.android.com unless named.
 - **Lost signing key.** CONFIRMED (FAQ, 23 Mar 2026): "If you lose your signing key you won't be able to register your packages."
 - **What an unverified app looks like to the user.** CONFIRMED (FAQ, 23 Mar 2026 and the user help page https://support.google.com/android/answer/17588095): an "advanced flow" with developer mode, a wait ("This will include a 24-hour security delay"), and a warning that the app is from an unverified developer.
 
+## 7b. Dates after launch that will bite the first update
+
+All CONFIRMED from one source: the Android Developers Blog post "Elevating apps: New adaptive quality standards on Google Play" (https://developer.android.com/blog/posts/google-play-adaptive-quality-standards, dated 18 Nov 2026, read 25 Dec 2026). It is a blog post, not a Play Help page, and gives months, not days.
+
+- **April 2027.** "New apps and updates are required to include dedicated foldable screenshots at submission." The page says to provide "3 foldable screenshots in addition to the standard 2 phone screenshots": at least one unfolded inner screen at 1:1 or at 4:3 (and with 4:3, also one 10:16 portrait outer screen). Emulator screenshots from the foldable emulators count. See LISTING.md section 6.
+- **April 2027.** "Baseline Tier 3 adaptive quality support takes effect for standard applications": the app must "fill the available display area without letterboxing or compatibility modes" and keep scroll position, text input and playback across rotation, folding and resizing. "Apps that do not meet this quality bar will no longer be able to publish or update on Google Play" (for foldables). "Existing un-updated apps will remain downloadable." Whether this app meets Tier 3 is **UNVERIFIED**: nobody has tested it on a foldable or large screen emulator. The manifest sets `configChanges` on the activities (the app handles size changes itself), which is not proof either way. Ask playtech to check on the foldable emulators before the first release if the release lands near April, and for sure before the first update.
+- **August 2027.** "New and updated apps are required to target API level 37 (Android 17)." Month only, not on a Play Help page yet. This app targets 36 today.
+- The blog also says Play will remove "developer opt-outs for orientation and resizability restrictions on large screens" for API 37 targets. Check `android:screenOrientation` and `resizeableActivity` before targeting 37 (the manifest sets neither today).
+
 ## 8. The order of work and a realistic timeline
 
 Estimates are mine, built from the CONFIRMED figures above. Nothing here is a Google promise.
@@ -102,7 +112,7 @@ Estimates are mine, built from the CONFIRMED figures above. Nothing here is a Go
 | 0 to 5 in parallel | Playtech merges signing and checks; integrator merges the features; create the upload key | Owner types the password |
 | 5 to 7 | Create the app, fill App content (Data safety, rating, audience, permissions, FGS), upload the bundle to Internal testing, read the Console warnings | See DATA-SAFETY, PERMISSIONS, CONTENT-RATING, TARGET-AUDIENCE |
 | 7 | Start the Closed test with 15 to 20 testers; send the opt-in link | Link "can take several hours" |
-| 7 to 21 and a little more | Testers stay opted in for 14 days. Fix crashes, answer feedback | Count from the day the 12th tester has opted in, not from day 7 |
+| 7 to 21 and a little more | Testers stay opted in for 14 days in a row. Fix crashes, answer feedback | Count from the day the 12th tester has opted in, not from day 7 |
 | about 22 to 25 | Apply for production | Needs the answers in section 3 |
 | about 25 to 32 | Google reviews the application | "Seven days or less, but can occasionally take longer" |
 | about 32 to 40 | Production release, reviewed once more | Up to seven days or longer |
