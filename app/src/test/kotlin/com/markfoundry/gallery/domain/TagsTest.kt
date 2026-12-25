@@ -649,6 +649,31 @@ class TagsTest {
     }
 
     @Test
+    fun volumesAreRecordedByTheReadsBeforeAnyPhotoIsTagged() {
+        val both = setOf("external_primary", "1234-5678")
+        val other = item(9_999, name = "other.jpg", size = 1)
+        // Nothing is tagged yet: the read still records which volumes are there, and writes only that.
+        val first = TagLibrary.EMPTY.reconcile(listOf(other), emptyList(), nowMs = 100, mounted = both)!!
+        assertEquals(both, first.library.volumes)
+        assertEquals(listOf<TagOp>(TagOp.SetVolumes(both)), first.ops)
+        // The same read again, an unknown set, or no library at all changes nothing.
+        assertNull(first.library.reconcile(listOf(other), emptyList(), nowMs = 200, mounted = both))
+        assertNull(TagLibrary.EMPTY.reconcile(listOf(other), emptyList(), nowMs = 100, mounted = null))
+        assertNull(TagLibrary.EMPTY.reconcile(emptyList(), emptyList(), nowMs = 100, mounted = both))
+
+        // Photos on the card are tagged after that read, and the card is pulled before the library reloads: it was known.
+        val (l, x) = made(first.library, "x")
+        val photos = (1L..10L).map { item(it, name = "p$it.jpg", size = 1000 + it) }
+        val lib = l.addTags(photos, listOf(x.id)).library
+        assertEquals(both, lib.volumes)
+        assertEquals(0, dropped(monthLater(lib, photos, 3, mounted = setOf("external_primary"))))
+        // Without that record the same month would have dropped them.
+        val (ul, ux) = made(TagLibrary.EMPTY, "x")
+        val unrecorded = tagged(ul, ux, *photos.toTypedArray())
+        assertEquals(3, dropped(monthLater(unrecorded, photos, 3, mounted = setOf("external_primary"))))
+    }
+
+    @Test
     fun aReadWithTrashButNoLibraryIsAFailedReadAndStartsNoTimers() {
         val (l, beach) = made(TagLibrary.EMPTY, "beach")
         val lib = tagged(l, beach, a, b)

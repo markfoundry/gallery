@@ -533,7 +533,13 @@ class TagLibrary private constructor(
      * not proof.
      */
     fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, nowMs: Long, deleted: Set<Long> = emptySet(), mounted: Set<String>? = null): TagChange? {
-        if (files.isEmpty() || live.isEmpty()) return null
+        if (live.isEmpty()) return null
+        // With nothing tagged yet there is nothing to match, but the volumes are still noted: photos tagged on a card after this
+        // read, and the card pulled before the next one, must still find the card known.
+        if (files.isEmpty()) {
+            if (mounted == null || mounted == volumes) return null
+            return TagChange(derive(volumes = mounted), listOf(TagOp.SetVolumes(mounted)))
+        }
         val entries = files.values
         val wantedNames = HashSet<NameSize>(entries.size * 2)
         val wantedIds = HashSet<Long>(entries.size * 2)
