@@ -219,6 +219,22 @@ class TagsTest {
     }
 
     @Test
+    fun theTagListHasEveryTagWithItsCountAndNewestPhoto() {
+        val (l1, beach) = made(TagLibrary.EMPTY, "beach")
+        val (l2, family) = made(l1, "family")
+        val (l3, unused) = made(l2, "unused")
+        val lib = l3.addTags(listOf(a, b), listOf(beach.id)).library.addTags(listOf(b), listOf(family.id)).library
+        // The library is newest first: c, b, a.
+        val s = lib.summaries(listOf(c, b, a))
+        assertEquals(listOf("beach", "family", "unused"), s.map { it.tag.name })
+        assertEquals(listOf(2, 1, 0), s.map { it.count })
+        assertEquals(listOf<Long?>(2L, 2L, null), s.map { it.cover?.id })
+        assertEquals(unused.id, s.last().tag.id)
+        // With nothing in the library every tag is empty.
+        assertEquals(listOf(0, 0, 0), lib.summaries(emptyList()).map { it.count })
+    }
+
+    @Test
     fun aPhotoIsFoundByItsFilePrintWhenItsIdChanged() {
         val (l, beach) = made(TagLibrary.EMPTY, "beach")
         val lib = l.addTags(listOf(a), listOf(beach.id)).library

@@ -62,6 +62,18 @@ class TagStore internal constructor(
         c
     }
 
+    /** Puts back an earlier [previous] library (Undo of a delete or merge) and writes it whole. */
+    fun restore(previous: TagLibrary) = synchronized(this) {
+        state.value = previous
+        writer.execute {
+            try {
+                persistence.rewrite(previous)
+            } catch (e: Exception) {
+                Log.e(TAG, "restore: the tags database cannot be written; tags stay in memory until it can", e)
+            }
+        }
+    }
+
     /** A tag with this name (the one that has it, when there is one); null when [name] cannot name a tag. */
     fun create(name: String, colour: Int = 0): Tag? = update { it.create(name, colour) }?.tag
 

@@ -117,6 +117,21 @@ class TagStoreTest {
     }
 
     @Test
+    fun restoringAnEarlierLibraryPutsItBackOnScreenAndOnDisk() {
+        val fake = Fake()
+        val store = TagStore(fake, direct)
+        val beach = store.create("beach")!!
+        store.update { it.addTags(listOf(a, b), listOf(beach.id)) }
+        val before = store.library
+        store.update { it.delete(beach.id) }
+        assertTrue(store.library.tags.isEmpty())
+        store.restore(before)
+        assertSame(before, store.library)
+        assertEquals(before, fake.stored)
+        assertEquals(listOf("beach"), store.library.tagsOf(a).map { it.name })
+    }
+
+    @Test
     fun reconcileUsesTheClockAndWritesOnlyAChange() {
         val fake = Fake()
         var now = 1_000L

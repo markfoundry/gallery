@@ -58,6 +58,9 @@ sealed interface TagOp {
 /** The new [library], what to write ([ops]) and, for create, rename, recolour and merge, the [tag] concerned. */
 class TagChange(val library: TagLibrary, val ops: List<TagOp> = emptyList(), val tag: Tag? = null)
 
+/** A tag with how many of the given photos have it and the first of them (the newest, in a newest-first list). */
+data class TagSummary(val tag: Tag, val count: Int, val cover: MediaItem?)
+
 /** The six colour labels (and tag colours); 0 is "none". Names are for TalkBack and menus. */
 object ColourLabels {
     const val COUNT = 6
@@ -176,6 +179,22 @@ class TagLibrary private constructor(val tags: List<Tag>, private val files: Map
         val counts = HashMap<Long, Int>()
         for (item in items) entryOf(item)?.tagIds?.forEach { counts.merge(it, 1, Int::plus) }
         return counts
+    }
+
+    /** Every tag by name with how many of [items] have it and the first of those (the newest when [items] is newest first). One pass. */
+    fun summaries(items: List<MediaItem>): List<TagSummary> {
+        val counts = HashMap<Long, Int>()
+        val covers = HashMap<Long, MediaItem>()
+        if (files.isNotEmpty()) {
+            for (item in items) {
+                val ids = entryOf(item)?.tagIds ?: continue
+                for (id in ids) {
+                    counts.merge(id, 1, Int::plus)
+                    covers.putIfAbsent(id, item)
+                }
+            }
+        }
+        return tags.map { TagSummary(it, counts[it.id] ?: 0, covers[it.id]) }
     }
 
     // --- Tags ---
