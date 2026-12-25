@@ -189,6 +189,18 @@ class TagsSqlTest {
     }
 
     @Test
+    fun everyFileTheDatabaseCanLeaveBehindIsCountedInItsSize() {
+        val all = TagsSql.companionSuffixes
+        // Its own journal files, every backup name, and the journal files that go with each backup.
+        for (own in listOf("-journal", "-wal", "-shm")) assertTrue(own, own in all)
+        for (backup in TagsSql.BACKUP_SUFFIXES) {
+            assertTrue(backup, backup in all)
+            for (extra in TagsSql.SIDECARS) assertTrue(backup + extra, backup + extra in all)
+        }
+        assertEquals(all.size, all.toSet().size)
+    }
+
+    @Test
     fun replacingEverythingWritesTheWholeLibraryAgain() {
         val photos = (1L..3L).map { item(it, name = "p$it.jpg", size = 100 + it) }
         var lib = TagLibrary.EMPTY

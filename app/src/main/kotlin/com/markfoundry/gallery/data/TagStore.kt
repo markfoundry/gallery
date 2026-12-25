@@ -222,7 +222,7 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
             return
         }
         // Its journal files describe the damaged file: they go with it, and must not meet the new one.
-        for (extra in SIDECARS) File(path + extra).takeIf { it.exists() }?.renameTo(File(path + suffix + extra))
+        for (extra in TagsSql.SIDECARS) File(path + extra).takeIf { it.exists() }?.renameTo(File(path + suffix + extra))
         Log.w(TAG, "keepAside: the tags database was damaged; kept as tags.db$suffix and started again")
     }
 
@@ -274,6 +274,5 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
     private companion object {
         const val TAG = "TagStore"
         const val NAME = "tags.db"
-        val SIDECARS = listOf("-journal", "-wal", "-shm")
     }
 }

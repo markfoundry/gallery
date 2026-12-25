@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.data.TagsSql
+
 /**
  * Turns the permissions Android says this app requested (the merged manifest, read at run time from
  * `PackageInfo.requestedPermissions`) into the rows of the Privacy page (design 5.44). Nothing is hard-coded as
@@ -153,8 +155,8 @@ object PrivacyReport {
      */
     fun companions(path: String): List<String> = when {
         path.endsWith(".json") -> listOf(".tmp", ".bak")
-        // The tags database is moved aside as .bak if it is ever found damaged, never deleted.
-        path == "tags.db" -> listOf("-journal", "-wal", "-shm", ".bak")
+        // The tags database is moved aside (as .bak, then .bak2, .bak3, with its journal files) if it is ever found damaged, never deleted.
+        path == "tags.db" -> TagsSql.companionSuffixes
         path.endsWith(".db") || path.endsWith(".workdb") -> listOf("-journal", "-wal", "-shm")
         // The Smart search index is rewritten through a temporary file when it is compacted.
         path == "smartsearch/index.bin" || path == "tag-labels.bin" -> listOf(".tmp")

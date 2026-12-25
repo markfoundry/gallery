@@ -91,6 +91,12 @@ object TagsSql {
 
     fun backupSuffix(taken: (String) -> Boolean): String? = BACKUP_SUFFIXES.firstOrNull { !taken(it) }
 
+    /** The journal files SQLite keeps next to a database; a file moved aside takes its own with it. */
+    val SIDECARS = listOf("-journal", "-wal", "-shm")
+
+    /** Every name that can be beside tags.db (settings/PrivacyReport.kt counts them in its size). */
+    val companionSuffixes: List<String> = SIDECARS + BACKUP_SUFFIXES.flatMap { b -> listOf(b) + SIDECARS.map { b + it } }
+
     /** What a start reads, as [TagRows]. */
     val LOAD = listOf(
         "SELECT id, name, colour FROM tags ORDER BY id",
