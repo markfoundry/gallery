@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CalendarViewDay
 import androidx.compose.material.icons.outlined.CalendarViewMonth
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.EditCalendar
@@ -75,6 +76,7 @@ import com.markfoundry.gallery.settings.HeaderStyle
 import com.markfoundry.gallery.settings.SettingsIndex
 import com.markfoundry.gallery.settings.SettingsRegistry
 import com.markfoundry.gallery.settings.SortKey
+import com.markfoundry.gallery.ui.components.dot.DotDivider
 import com.markfoundry.gallery.ui.components.dot.DotHeaderContent
 import com.markfoundry.gallery.ui.components.dot.DotType
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
@@ -260,7 +262,7 @@ private fun SelectCircle(visible: Boolean, selected: Boolean) {
                 enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = 0.5f),
                 exit = fadeOut(motion.effectsFast()),
             ) {
-                Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(Spacing.m))
+                Icon(tickIcon(), contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(Spacing.m))
             }
         }
     }
@@ -337,7 +339,7 @@ internal fun HeaderMenu(
                                 onDismiss()
                             }
                         }
-                        HorizontalDivider(Modifier.padding(vertical = Spacing.xs))
+                        MenuDivider(Modifier.padding(vertical = Spacing.xs))
                         DropdownMenuItem(
                             text = { Text("Sort...") },
                             leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = null) },
@@ -354,7 +356,7 @@ internal fun HeaderMenu(
                         for (key in SortKey.entries) {
                             Choice(key.label(), key.icon(), settings.sortKey == key) { onSettings { it.copy(sortKey = key) } }
                         }
-                        HorizontalDivider(Modifier.padding(vertical = Spacing.xs))
+                        MenuDivider(Modifier.padding(vertical = Spacing.xs))
                         for (descending in listOf(true, false)) {
                             Choice(
                                 orderLabel(settings.sortKey, descending),
@@ -387,6 +389,16 @@ internal fun HeaderMenu(
 internal fun directionLabel(d: GridDirection): String =
     SettingsRegistry.gridDirection.options.first { it.value == d }.label
 
+/** A rule between the menu's groups: Material's line, or under Dot a row of dots (DESIGN-DOT 4). */
+@Composable
+private fun MenuDivider(modifier: Modifier) {
+    if (LocalUiStyle.current.isDot) DotDivider(modifier.padding(horizontal = Spacing.m)) else HorizontalDivider(modifier)
+}
+
+/** The tick of a chosen menu row or header circle: Outlined under Dot (DESIGN-DOT 3.4), Filled otherwise. */
+@Composable
+private fun tickIcon(): ImageVector = if (LocalUiStyle.current.isDot) Icons.Outlined.Check else Icons.Filled.Check
+
 /** A sub-page's first line: its title, with back to the main page. */
 @Composable
 private fun SubPageTitle(title: String, onBack: () -> Unit) {
@@ -395,7 +407,7 @@ private fun SubPageTitle(title: String, onBack: () -> Unit) {
         leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") },
         onClick = onBack,
     )
-    HorizontalDivider(Modifier.padding(bottom = Spacing.xs))
+    MenuDivider(Modifier.padding(bottom = Spacing.xs))
 }
 
 @Composable
@@ -414,7 +426,7 @@ private fun Choice(text: String, icon: ImageVector, selected: Boolean, line: Str
         },
         leadingIcon = { Icon(icon, contentDescription = null, tint = if (selected) scheme.primary else scheme.onSurfaceVariant) },
         trailingIcon = {
-            if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary) else Spacer(Modifier.width(Spacing.l))
+            if (selected) Icon(tickIcon(), contentDescription = null, tint = scheme.primary) else Spacer(Modifier.width(Spacing.l))
         },
         onClick = { if (!selected) onClick() },
         // TalkBack says "selected" from the state, not from the check mark.

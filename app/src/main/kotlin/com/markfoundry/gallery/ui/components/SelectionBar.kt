@@ -142,7 +142,7 @@ fun RollingNumber(value: Int, style: TextStyle, modifier: Modifier = Modifier) {
 
 /**
  * The contextual top bar of selection mode (design 5.6 and 6.1): close, "{n} selected" with rolling digits, and
- * "Select all" (or "Select none" once everything is). On `surfaceContainer`.
+ * "Select all" (or "Select none" once everything is). On `surfaceContainer` (`surface` under Dot).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -163,7 +163,12 @@ fun SelectionTopBar(
                 Text(dotCase(if (allSelected) "Select none" else "Select all"))
             }
         },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        // Dot (DESIGN-DOT 5): black like the screen, so the count and "SELECT ALL" read as the bar of the page.
+        colors = if (LocalUiStyle.current.isDot) {
+            TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface, scrolledContainerColor = MaterialTheme.colorScheme.surface)
+        } else {
+            TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        },
     )
 }
 
