@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,11 +51,15 @@ import com.markfoundry.gallery.ui.albums.OrganizeSizes
 import com.markfoundry.gallery.ui.albums.RollingCount
 import com.markfoundry.gallery.ui.components.dot.DatePickerDialog
 import com.markfoundry.gallery.ui.components.dot.DateRangePicker
+import com.markfoundry.gallery.ui.components.dot.DotHeading
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.dot.FilterChip
 import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import java.time.Instant
 import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
@@ -104,8 +109,12 @@ internal fun FilterSheet(
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = Spacing.l, end = Spacing.l, bottom = Spacing.l)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Filters", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
-                TextButton(onClick = { draft = SearchFilters() }, enabled = draft.active) { Text("Reset") }
+                if (LocalUiStyle.current.isDot) {
+                    DotHeading("Filters", Modifier.weight(1f))
+                } else {
+                    Text("Filters", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
+                }
+                TextButton(onClick = { draft = SearchFilters() }, enabled = draft.active) { Text(dotCase("Reset")) }
             }
             FilterGroup("Type") {
                 for (kind in SearchFilters.typeChips) {
@@ -127,7 +136,7 @@ internal fun FilterSheet(
                 onClick = { close { onApply(draft) } },
                 enabled = live != 0,
                 modifier = Modifier.fillMaxWidth().padding(top = Spacing.l).heightIn(min = Spacing.touchTarget).semantics { liveRegion = LiveRegionMode.Polite },
-            ) { RollingCount(live ?: NO_COUNT) { Text(showResultsLabel(it.takeIf { n -> n != NO_COUNT })) } }
+            ) { RollingCount(live ?: NO_COUNT) { Text(dotCase(showResultsLabel(it.takeIf { n -> n != NO_COUNT }))) } }
         }
     }
 
@@ -148,9 +157,9 @@ internal fun FilterSheet(
                         picking = false
                     },
                     enabled = range.selectedStartDateMillis != null,
-                ) { Text("Done") }
+                ) { Text(dotCase("Done")) }
             },
-            dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text(dotCase("Cancel")) } },
         ) {
             DateRangePicker(state = range, modifier = Modifier.weight(1f))
         }
@@ -161,7 +170,7 @@ internal fun FilterSheet(
 @Composable
 private fun FilterGroup(title: String, content: @Composable () -> Unit) {
     Column(Modifier.padding(top = Spacing.m)) {
-        Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { heading() })
+        Text(dotCase(title), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { heading() })
         FlowRow(Modifier.padding(top = Spacing.s), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) { content() }
     }
 }
@@ -181,8 +190,11 @@ private fun FolderChoice(selected: String?, folders: List<FolderRef>, onPick: (S
         FilterChip(
             selected = selected != null,
             onClick = { open = true },
-            label = { Text(name ?: "Any", maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = OrganizeSizes.albumThumb)) },
-            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) },
+            label = { Text(name ?: dotCase("Any"), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = OrganizeSizes.albumThumb)) },
+            trailingIcon = {
+                val caret = if (LocalUiStyle.current.isDot) Icons.Outlined.ArrowDropDown else Icons.Filled.ArrowDropDown
+                Icon(caret, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize))
+            },
             shape = GalleryShape.m,
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {

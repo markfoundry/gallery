@@ -34,6 +34,7 @@ import com.markfoundry.gallery.ui.albums.itemMotion
 import com.markfoundry.gallery.ui.albums.thumbPx
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.WellSize
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -82,7 +83,7 @@ internal fun HiddenMemoriesScreen(hidden: List<Memory>, onShow: (Memory) -> Unit
                             onClick = { onShow(m) },
                             modifier = itemMotion().semantics { contentDescription = "${m.spoken}. Hidden" },
                             leading = { CoverThumb(m.cover, thumb, RoundedCornerShape(Corners.thumb), Modifier.size(WellSize.SMALL.box)) },
-                            trailing = { TextButton(onClick = { onShow(m) }) { Text("Show") } },
+                            trailing = { TextButton(onClick = { onShow(m) }) { Text(dotCase("Show")) } },
                         )
                     }
                 }

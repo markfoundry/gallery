@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -95,6 +96,7 @@ import com.markfoundry.gallery.ui.albums.fadeThrough
 import com.markfoundry.gallery.ui.albums.rememberPeopleOn
 import com.markfoundry.gallery.ui.components.OnTabReselected
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
+import com.markfoundry.gallery.ui.components.dot.containerFill
 import com.markfoundry.gallery.ui.components.scrollToStart
 import com.markfoundry.gallery.ui.components.SettingsButton
 import com.markfoundry.gallery.ui.components.ToolbarAction
@@ -108,8 +110,11 @@ import com.markfoundry.gallery.ui.people.personRoute
 import com.markfoundry.gallery.ui.people.photosOfPeople
 import com.markfoundry.gallery.ui.people.rememberVisiblePeople
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -394,8 +399,8 @@ fun SearchTab(
 }
 
 /**
- * The search bar (design 5.21): 56 dp, full round, `surfaceContainerHigh`. A search icon at rest and a back arrow once
- * anything is asked; the filters icon while empty, a clear icon once there is text.
+ * The search bar (design 5.21): 56 dp, full round, `surfaceContainerHigh` (Dot: no fill, an `outline` border). A search
+ * icon at rest and a back arrow once anything is asked; the filters icon while empty, a clear icon once there is text.
  */
 @Composable
 internal fun SearchField(
@@ -410,10 +415,13 @@ internal fun SearchField(
     val empty = state.text.isEmpty()
     val motion = LocalMotion.current
     val requester = remember { FocusRequester() }
+    // Dot: no fill, a 1 dp `outline` capsule (an input is an interactive outline, DESIGN-DOT risk 5).
+    val dot = LocalUiStyle.current.isDot
     Surface(
         onClick = { requester.requestFocus() },
         shape = GalleryShape.full,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = containerFill(MaterialTheme.colorScheme.surfaceContainerHigh),
+        border = if (dot) BorderStroke(DotSizes.outline, MaterialTheme.colorScheme.outline) else null,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(Modifier.heightIn(min = OrganizeSizes.searchBar).padding(horizontal = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {

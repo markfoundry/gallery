@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.AssistChipDefaults
@@ -37,6 +38,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -56,12 +58,18 @@ import com.markfoundry.gallery.ui.albums.itemMotion
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.MediaGrid
 import com.markfoundry.gallery.ui.components.dot.AssistChip
+import com.markfoundry.gallery.ui.components.dot.DotCounter
+import com.markfoundry.gallery.ui.components.dot.DotGap
+import com.markfoundry.gallery.ui.components.dot.DotType
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.dot.InputChip
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.openInGridOrder
 import com.markfoundry.gallery.ui.components.SelectionState
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.tabular
 
 /** The no-results sentence of design 5.22 and 5.46, word for word: what search looks at, and what it does not. */
@@ -87,7 +95,7 @@ internal fun ActiveFilterRow(filters: SearchFilters, names: Map<String, String>,
             InputChip(
                 selected = true,
                 onClick = { onFilters(chip.without) },
-                label = { Text(chip.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                label = { Text(dotCase(chip.label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 trailingIcon = { Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(InputChipDefaults.IconSize)) },
                 shape = GalleryShape.m,
                 modifier = itemMotion().semantics { contentDescription = "${chip.description}, remove" },
@@ -96,7 +104,7 @@ internal fun ActiveFilterRow(filters: SearchFilters, names: Map<String, String>,
         item(key = "more") {
             AssistChip(
                 onClick = onMore,
-                label = { Text("Filter") },
+                label = { Text(dotCase("Filter")) },
                 leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) },
                 shape = GalleryShape.m,
                 modifier = itemMotion(),
@@ -172,6 +180,19 @@ internal fun Results(
 @Composable
 private fun ResultCount(n: Int, modifier: Modifier = Modifier) {
     val label = if (n == 1) "1 result" else "${SizeFormat.count(n)} results"
+    if (LocalUiStyle.current.isDot) {
+        // Dot: the number in dot digits (it swaps column by column), then a mono unit. One spoken, polite line.
+        Row(modifier.clearAndSetSemantics { liveRegion = LiveRegionMode.Polite; contentDescription = label }, verticalAlignment = Alignment.CenterVertically) {
+            DotCounter(SizeFormat.count(n), DotType.small, spoken = label, fallback = MaterialTheme.typography.bodyMedium)
+            Text(
+                if (n == 1) "RESULT" else "RESULTS",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = DotGap),
+            )
+        }
+        return
+    }
     RollingCount(n, modifier.semantics { liveRegion = LiveRegionMode.Polite; contentDescription = label }) { count ->
         Text(
             if (count == 1) "1 result" else "${SizeFormat.count(count)} results",
@@ -185,12 +206,18 @@ private fun ResultCount(n: Int, modifier: Modifier = Modifier) {
 private fun OrderButton(order: SearchOrder, onOrder: (SearchOrder) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Order, ${order.label}" }) { Text(order.label) }
+        TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Order, ${order.label}" }) { Text(dotCase(order.label)) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for (o in SearchOrder.entries) {
                 DropdownMenuItem(
                     text = { Text(o.label) },
-                    leadingIcon = { if (o == order) Icon(Icons.Filled.Check, contentDescription = "Selected") else Box(Modifier.size(Spacing.icon)) },
+                    leadingIcon = {
+                        if (o == order) {
+                            Icon(if (LocalUiStyle.current.isDot) Icons.Outlined.Check else Icons.Filled.Check, contentDescription = "Selected")
+                        } else {
+                            Box(Modifier.size(Spacing.icon))
+                        }
+                    },
                     onClick = {
                         open = false
                         onOrder(o)

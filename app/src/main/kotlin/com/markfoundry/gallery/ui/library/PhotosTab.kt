@@ -54,6 +54,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.components.dot.TabTitle
+import com.markfoundry.gallery.ui.components.dot.dotBarHairline
+import com.markfoundry.gallery.ui.components.dot.scrolledBarColor
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.LibraryViewModel
@@ -75,9 +77,11 @@ import com.markfoundry.gallery.ui.components.rememberTrashUndo
 import com.markfoundry.gallery.ui.components.scrollToStart
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -234,11 +238,12 @@ fun PhotosTab(
                     expandedHeight = tokens.topBarHeight + Spacing.xl,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        scrolledContainerColor = scrolledBarColor(MaterialTheme.colorScheme.surfaceContainer),
                     ),
                     windowInsets = barInsets,
                     scrollBehavior = scrollBehavior,
-                    modifier = Modifier.onSizeChanged { barHeight = it.height },
+                    // Dot: the canvas colour with a hairline along the bottom once the title has collapsed.
+                    modifier = Modifier.onSizeChanged { barHeight = it.height }.dotBarHairline { scrollBehavior.state.collapsedFraction },
                 )
                 // Same height as the title bar under it, so nothing below moves when selection starts.
                 AnimatedVisibility(
@@ -251,7 +256,7 @@ fun PhotosTab(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(with(density) { barHeight.toDp() })
-                            .background(MaterialTheme.colorScheme.surfaceContainer),
+                            .background(scrolledBarColor(MaterialTheme.colorScheme.surfaceContainer)),
                     ) {
                         SelectionTopBar(selection, shown, windowInsets = barInsets)
                     }
@@ -295,7 +300,8 @@ fun PhotosTab(
                 exit = fadeOut(motion.effectsSlow()),
                 modifier = Modifier.padding(top = padding.calculateTopPadding()),
             ) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().height(Spacing.xs / 2))
+                // Dot: no fixed height, it would clip the 7 dp dots.
+                LinearProgressIndicator(Modifier.fillMaxWidth().then(if (LocalUiStyle.current.isDot) Modifier else Modifier.height(Spacing.xs / 2)))
             }
         }
     }
