@@ -26,6 +26,12 @@ class ConvertRunTest {
         var crashPhoto: Long = -1
         var free = 100_000_000_000L
         val kept = HashMap<Long, SkipReason>()
+
+        /** What the decoder would say about a photo (width, height, has a gain map): the choices of the run's options are judged on it as the converter does. */
+        val decoded = HashMap<Long, Triple<Int, Int, Boolean>>()
+
+        /** The frame size each converted photo was encoded at. */
+        val encodedAt = HashMap<Long, Pair<Int, Int>>()
         val refusePublish = HashSet<Long>()
         val badVerify = HashSet<Long>()
         var throwOn: Long = -1
@@ -66,9 +72,17 @@ class ConvertRunTest {
             converts++
             if (p.sourceId == notReadyFrom) notReady = listOf("tags")
             kept[p.sourceId]?.let { return PhotoConverter.Outcome.Kept(it) }
+            var (w, h) = p.width to p.height
+            decoded[p.sourceId]?.let { (dw, dh, gain) ->
+                when (val plan = PreparePlan.frame(dw, dh, gain, allow, exif = null)) {
+                    is PreparePlan.Frame.Kept -> return PhotoConverter.Outcome.Kept(plan.reason)
+                    is PreparePlan.Frame.Go -> { w = plan.width; h = plan.height }
+                }
+            }
+            encodedAt[p.sourceId] = w to h
             out.writeBytes(ByteArray((p.file.size / 2000).toInt()))
             point("converted", p.sourceId)
-            return PhotoConverter.Outcome.Ready(out, quality, 0.99, p.width, p.height, portrait = false)
+            return PhotoConverter.Outcome.Ready(out, quality, 0.99, w, h, portrait = false)
         }
 
         override fun publish(p: Planned, heic: File, onInserted: (Long) -> Unit): HeicLibrary.Published? {
@@ -276,6 +290,51 @@ class ConvertRunTest {
         assertEquals(ConvertRun.End.NO_SPACE, runOf(j, port).run({ false }))
         assertEquals(2, j.load()!!.todo().size)
         assertTrue(port.rows.values.none { it.file.name.endsWith(".heic") })
+    }
+
+    @Test
+    fun aPhotoThatNeedsAChoiceIsKeptUnlessTheRunWasStartedWithIt() {
+        val port = FakePort()
+        val planned = listOf(1L, 2L, 3L, 4L).map { port.addJpg(it) }
+        port.decoded[1] = Triple(4001, 3000, false) // odd
+        port.decoded[2] = Triple(4000, 3000, false) // plain
+        port.decoded[3] = Triple(4000, 3000, true) // gain map
+        port.decoded[4] = Triple(4001, 3001, true) // both
+        // Trim off, Ultra HDR off: only the plain photo goes.
+        val off = journal()
+        off.begin("r1", 1L, options.copy(trimOddSizes = false, includeUltraHdr = false), planned)
+        off.quality(70)
+        assertEquals(ConvertRun.End.DONE, runOf(off, port).run({ false }))
+        val offKept = off.load()!!.kept().associate { it.sourceId to it.reason }
+        assertEquals(mapOf(1L to SkipReason.ODD_SIZE, 3L to SkipReason.ULTRA_HDR, 4L to SkipReason.ULTRA_HDR), offKept)
+        assertEquals(mapOf(2L to (4000 to 3000)), port.encodedAt)
+    }
+
+    @Test
+    fun theOptionsOfTheRunReachTheConverterAsTheyWere() {
+        val port = FakePort()
+        val planned = listOf(1L, 3L, 4L).map { port.addJpg(it) }
+        port.decoded[1] = Triple(4001, 3000, false)
+        port.decoded[3] = Triple(4000, 3000, true)
+        port.decoded[4] = Triple(4001, 3001, true)
+        val on = journal()
+        on.begin("r1", 1L, options.copy(trimOddSizes = true, includeUltraHdr = true), planned)
+        on.quality(70)
+        assertEquals(ConvertRun.End.DONE, runOf(on, port).run({ false }))
+        assertTrue(on.load()!!.kept().isEmpty())
+        // The odd ones went in as their even region (one pixel row or column), the rest untouched.
+        assertEquals(mapOf(1L to (4000 to 3000), 3L to (4000 to 3000), 4L to (4000 to 3000)), port.encodedAt)
+        // Trim on but Ultra HDR off: the gain map photos stay, the odd one goes.
+        val port2 = FakePort()
+        val planned2 = listOf(1L, 3L).map { port2.addJpg(it) }
+        port2.decoded[1] = Triple(4001, 3000, false)
+        port2.decoded[3] = Triple(4000, 3000, true)
+        val j2 = ConvertJournal(File(tmp.newFolder(), "journal.jsonl"))
+        j2.begin("r2", 1L, options.copy(trimOddSizes = true, includeUltraHdr = false), planned2)
+        j2.quality(70)
+        assertEquals(ConvertRun.End.DONE, runOf(j2, port2).run({ false }))
+        assertEquals(mapOf(3L to SkipReason.ULTRA_HDR), j2.load()!!.kept().associate { it.sourceId to it.reason })
+        assertEquals(mapOf(1L to (4000 to 3000)), port2.encodedAt)
     }
 
     @Test

@@ -31,9 +31,51 @@ class RotateTextTest {
     }
 
     @Test
+    fun aJpegCopyThatWillBeSmallerSaysItsSizeInsteadOfPromisingThePicture() {
+        val plain = RotateText.offer("AVIF", "x")
+        assertTrue(plain.body.contains("keeps the picture"))
+        assertFalse(plain.body.contains("smaller"))
+        val shrunk = RotateText.offer("HEIC", "x", RotateText.Shrink(7000, 5000, 3500, 2500))
+        assertTrue(shrunk.body, shrunk.body.contains("smaller"))
+        assertTrue(shrunk.body, shrunk.body.contains("3500 x 2500"))
+        assertTrue(shrunk.body, shrunk.body.contains("7000 x 5000"))
+        assertFalse("it must not promise the whole picture", shrunk.body.contains("keeps the picture"))
+        assertTrue(shrunk.body.contains("original stays"))
+    }
+
+    @Test
     fun aPngOfferWarnsThatTransparencyGoes() {
         assertTrue(RotateText.offer("PNG", "x").body.contains("transparent"))
         assertFalse(RotateText.offer("AVIF", "x").body.contains("transparent"))
+    }
+
+    @Test
+    fun theHeicOfferNamesWhatTheCopyLosesAndAsksFirst() {
+        val o = RotateText.heicOffer(canReadLocation = true)
+        assertEquals(RotateText.OfferKind.HEIC_COPY, o.kind)
+        assertEquals("Save as HEIC copy", o.confirm)
+        assertEquals("Cancel", o.dismiss)
+        for (lost in listOf("gain map", "thumbnail", "8-bit", "new photo", "favorites", "original stays")) {
+            assertTrue("the offer must say: $lost\n${o.body}", o.body.contains(lost))
+        }
+        assertFalse(o.body.contains("  "))
+        assertFalse(o.body.contains("location"))
+        assertTrue(RotateText.heicOffer(canReadLocation = false).body.contains("location"))
+        assertEquals(RotateText.OfferKind.JPEG_COPY, RotateText.offer("HEIC", "x").kind)
+    }
+
+    @Test
+    fun aCopyMadeWithoutLocationAccessSaysTheLocationWasNotCopied() {
+        assertEquals(
+            "Saved a rotated copy as PNG. Location could not be copied: the app is not allowed to read it.",
+            RotateText.copySaved("PNG", locationReadable = false),
+        )
+        assertEquals("Saved a rotated copy as PNG", RotateText.copySaved("PNG", locationReadable = true))
+    }
+
+    @Test
+    fun aTapWhileAnotherRotateRunsIsToldWhy() {
+        assertEquals("Still rotating the last photo", RotateText.stillRotating())
     }
 
     @Test

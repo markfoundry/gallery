@@ -4,9 +4,10 @@ import kotlin.math.roundToLong
 
 /**
  * One sample photo converted at one quality for the estimate: its JPG size and, when a HEIC came back that decodes
- * to the right size and colour, the luma SSIM against the JPG and the HEIC's size. Both null: the photo stayed a JPG.
+ * to the right size and colour, the luma SSIM against the JPG and the HEIC's size. Both null: the photo stayed a JPG,
+ * and [reason] says why (the file rules, the decode, or the encoder's output not coming back right).
  */
-data class SampleResult(val jpgBytes: Long, val ssim: Double? = null, val heicBytes: Long? = null, val label: String = "") {
+data class SampleResult(val jpgBytes: Long, val ssim: Double? = null, val heicBytes: Long? = null, val label: String = "", val reason: SkipReason? = null) {
     val madeHeic: Boolean get() = ssim != null && heicBytes != null
 
     /** Looks the same as the JPG to the preset's standard. */
@@ -48,6 +49,13 @@ class Decision private constructor(val preset: QualityPreset, val rounds: List<R
     val quality: Int get() = chosen?.quality ?: preset.start
     val samples: Int get() = chosen?.results?.size ?: 0
 
+    /** Why the samples that made no HEIC stayed JPGs, at the chosen quality. */
+    val stayReasons: Map<SkipReason, Int>
+        get() = results.filter { !it.madeHeic }.mapNotNull { it.reason }.groupingBy { it }.eachCount()
+
+    /** The size of the smallest sample: photos smaller than this are not like any sample, so no saving is claimed for them. */
+    val smallestSample: Long get() = results.minOfOrNull { it.jpgBytes } ?: 0L
+
     private val results: List<SampleResult> get() = chosen?.results.orEmpty()
 
     /** Samples that look the same as their JPG at the chosen quality. */
@@ -79,6 +87,9 @@ class Decision private constructor(val preset: QualityPreset, val rounds: List<R
     val canRun: Boolean get() = verdict == GateVerdict.CAN_RUN
 
     private val minPassed: Int get() = minOf(SpaceEstimate.MIN_PASSED, samples)
+
+    /** How many of [likeSampleCount] photos (those as big as the smallest sample) are expected to convert; bigger libraries round, never past the count. */
+    fun expectedCount(likeSampleCount: Int): Int = if (samples == 0) 0 else (likeSampleCount.toLong() * passed / samples.toDouble()).roundToLong().toInt().coerceIn(0, likeSampleCount)
 
     /** The share of photos a run is expected to convert, as the smallest fraction: 4 of 6 is 2 of 3. */
     fun expectedShare(): Pair<Int, Int> {

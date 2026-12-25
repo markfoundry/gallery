@@ -83,4 +83,38 @@ class JpegOrientationTest {
         assertNotNull(plan)
         return plan!!
     }
+
+    // The three answers of the TIFF reader: no Orientation tag, a readable one, a tag it cannot read (never taken for "none").
+
+    private fun tiffRead(damage: (ByteArray) -> Unit = {}, limitShrink: Int = 0): JpegOrientation.TiffOrientation {
+        val t = MetadataFixtures.tiff(little = false, orientation = 6, gps = false)
+        damage(t)
+        return JpegOrientation.readTiff(ArraySource(t), 0, t.size.toLong() - limitShrink)
+    }
+
+    @Test
+    fun aTiffBlockWithItsOrientationIsRead() {
+        val r = tiffRead() as JpegOrientation.TiffOrientation.Read
+        assertEquals(6, r.found.value)
+    }
+
+    @Test
+    fun aTiffBlockWithoutAnOrientationTagIsAbsent() {
+        assertEquals(JpegOrientation.TiffOrientation.Absent, tiffRead({ t -> t[22] = 0x01; t[23] = 0x31 }))
+    }
+
+    @Test
+    fun aTagOrBlockThatCannotBeReadIsUnreadableNotAbsent() {
+        val faults = mapOf<String, (ByteArray) -> Unit>(
+            "LONG type" to { t -> t[24] = 0; t[25] = 4 },
+            "count 2" to { t -> t[29] = 2 },
+            "IFD past the end" to { t -> t[4] = 0x10 },
+            "byte order" to { t -> t[0] = 'X'.code.toByte() },
+            "magic" to { t -> t[3] = 43 },
+        )
+        for ((name, damage) in faults) assertEquals(name, JpegOrientation.TiffOrientation.Unreadable, tiffRead(damage))
+        // The Orientation entry itself lies beyond the end the caller allows.
+        assertEquals(JpegOrientation.TiffOrientation.Unreadable, tiffRead(limitShrink = 30))
+        assertNull(JpegOrientation.inTiff(ArraySource(ByteArray(4)), 0, 4))
+    }
 }
