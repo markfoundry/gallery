@@ -16,6 +16,9 @@ class StatsMaker(private val file: StatsCacheFile?, private val clock: () -> Lon
     private var unsaved = false
     private var savedAt: Long? = null
 
+    /** The newest result held in memory, without touching the disk: what a screen opened a second time shows at once. */
+    fun peek(): LibraryStats? = last?.stats
+
     /** The result of an earlier run (this process, or the file), for the first frame; null when there is none. */
     @Synchronized
     fun saved(): CachedStats? = last ?: file?.load()?.also { last = it }

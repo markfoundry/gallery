@@ -54,6 +54,15 @@ class StatsMakerTest {
     }
 
     @Test
+    fun peekAnswersFromMemoryOnlyAndNeverReadsTheFile() {
+        maker().make(library, ist, now, 0, details)
+        val fresh = maker()
+        assertNull("a new maker has not read the file yet", fresh.peek())
+        fresh.saved()
+        assertNotNull(fresh.peek())
+    }
+
+    @Test
     fun aMadeResultIsTheStatsOfTheLibraryAndIsSaved() {
         val m = maker()
         val made = m.make(library, ist, now, detailCount = 0, details = details)
