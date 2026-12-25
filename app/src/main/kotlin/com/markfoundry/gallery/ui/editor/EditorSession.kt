@@ -12,6 +12,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.markfoundry.gallery.actions.OriginalWrites
+import com.markfoundry.gallery.actions.ReplaceOutcome
+import com.markfoundry.gallery.actions.ReplaceProblem
+import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.edit.DecodeBudget
 import com.markfoundry.gallery.edit.EditOp
@@ -21,12 +25,15 @@ import com.markfoundry.gallery.edit.EditStack
 import com.markfoundry.gallery.edit.EditState
 import com.markfoundry.gallery.edit.ImageTooLargeException
 import com.markfoundry.gallery.edit.IntRaster
+import com.markfoundry.gallery.edit.ReplaceRules
+import com.markfoundry.gallery.edit.Replacement
 import com.markfoundry.gallery.edit.Resample
 import com.markfoundry.gallery.edit.SaveFailedException
 import com.markfoundry.gallery.edit.SaveNote
 import com.markfoundry.gallery.edit.SaveRules
 import com.markfoundry.gallery.edit.SavedCopy
 import com.markfoundry.gallery.edit.Saver
+import com.markfoundry.gallery.settings.SaveEditMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,12 +60,38 @@ internal sealed interface SaveResult {
     /** The photo does not fit in memory for the export: the edit stays, nothing was written. */
     data object TooLarge : SaveResult
 
+    /** The edit was written over the original ([undoable]: its old bytes are kept for an hour). */
+    class Replaced(val item: MediaItem, val undoable: Boolean) : SaveResult
+
+    /** The system's dialog said no: nothing changed, the edit stays. */
+    data object Declined : SaveResult
+
+    /** The replace (or with [restoring], "Restore original") did not happen or was undone; [problem] says what is true now. */
+    class ReplaceFailed(val problem: ReplaceProblem, val restoring: Boolean = false) : SaveResult
+
+    /** "Restore original" put the bytes from before the last replace back. */
+    data object Restored : SaveResult
+
     companion object {
         /** What a failed save tells the user: out of memory and the decode budget are "too large", the rest "failed". */
         fun of(error: Throwable): SaveResult = when {
             error is OutOfMemoryError || error is ImageTooLargeException -> TooLarge
             error is SaveFailedException && error.tooLarge -> TooLarge
             else -> Failed
+        }
+    }
+}
+
+/** What Save does first (owner request 12-25): save a copy, replace the original, or ask which. */
+internal enum class SaveFlow {
+    COPY, REPLACE, ASK;
+
+    companion object {
+        /** "Always replace" on a photo that cannot be replaced asks, so the reason is seen and the copy is the choice. */
+        fun start(mode: SaveEditMode, replaceBlocked: Boolean): SaveFlow = when (mode) {
+            SaveEditMode.ASK -> ASK
+            SaveEditMode.COPY -> COPY
+            SaveEditMode.REPLACE -> if (replaceBlocked) ASK else REPLACE
         }
     }
 }
@@ -197,6 +230,60 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
         }
     }
 
+    /**
+     * "Replace original": the edit rendered in the photo's own format ([Saver.renderReplacement]), then written over
+     * the original by [writes] (backup, checked write, the old bytes back on any failure). A photo whose date came only
+     * from the file's last change keeps that date in Photos ([ReplaceRules.keepDate]), so it stays where it was.
+     */
+    fun replace(context: Context, item: MediaItem, writes: OriginalWrites) {
+        if (saving != null || load !is EditorLoad.Ready || !stack.state.isEdited) return
+        val app = context.applicationContext
+        val target = stack.state
+        saving = 0f
+        viewModelScope.launch {
+            var rendered: Replacement? = null
+            result = try {
+                val r = Saver.renderReplacement(app, item, target) { p -> saving = (p * RENDER_SHARE).coerceIn(0f, 1f) }
+                rendered = r
+                saving = RENDER_SHARE
+                when (val out = writes.replace(item, r.file)) {
+                    is ReplaceOutcome.Replaced -> {
+                        ReplaceRules.keepDate(item)?.let { ms -> DateOverrideStore.get(app).set(listOf(item to ms), estimated = setOf(item.id)) }
+                        SaveResult.Replaced(item, out.undoable)
+                    }
+                    ReplaceOutcome.Declined, ReplaceOutcome.NeedsAccess -> SaveResult.Declined
+                    is ReplaceOutcome.Failed -> SaveResult.ReplaceFailed(out.problem)
+                }
+            } catch (e: SaveFailedException) {
+                Log.w(TAG, "EditorSession.replace: render failed for ${item.id} (tooLarge=${e.tooLarge})", e)
+                SaveResult.of(e)
+            } catch (e: OutOfMemoryError) {
+                Log.w(TAG, "EditorSession.replace: out of memory for ${item.id}", e)
+                SaveResult.of(e)
+            } finally {
+                withContext(Dispatchers.IO) { rendered?.dir?.deleteRecursively() }
+                saving = null
+            }
+        }
+    }
+
+    /** "Restore original": the bytes kept by the last replace of [item] go back ([OriginalWrites.undoReplace]). */
+    fun restore(item: MediaItem, writes: OriginalWrites) {
+        if (saving != null) return
+        saving = 0f
+        viewModelScope.launch {
+            result = try {
+                when (val out = writes.undoReplace(item)) {
+                    is ReplaceOutcome.Replaced -> SaveResult.Restored
+                    ReplaceOutcome.Declined, ReplaceOutcome.NeedsAccess -> SaveResult.Declined
+                    is ReplaceOutcome.Failed -> SaveResult.ReplaceFailed(out.problem, restoring = true)
+                }
+            } finally {
+                saving = null
+            }
+        }
+    }
+
     fun consumeResult() {
         result = null
     }
@@ -208,6 +295,9 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
 
         /** Saved state shares one ~1 MB binder transaction with the whole app: keep the editor's part well under. */
         const val MAX_SAVED_CHARS = 100_000
+
+        /** The share of the progress ring the render takes in a replace; the checked write takes the rest. */
+        private const val RENDER_SHARE = 0.8f
 
         private fun restore(handle: SavedStateHandle): EditStack =
             EditStack.fromJson(handle.get<Bundle>(KEY)?.getString(JSON)) ?: EditStack()

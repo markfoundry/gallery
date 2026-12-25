@@ -1,0 +1,272 @@
+package com.markfoundry.gallery.actions
+
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.testItem
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** "Replace original" (owner request 12-25): backup first, verified write, never a truncated original. */
+class ReplaceEngineTest {
+    private val dir = Files.createTempDirectory("replace").toFile()
+    private var now = 1_000_000L
+    private val backups = OriginalBackups(File(dir, "originals")) { now }
+    private val item: MediaItem = testItem(7)
+    private val old = ByteArray(5_000) { (it * 7).toByte() }
+    private val new = ByteArray(3_000) { (it * 13 + 1).toByte() }
+    private val newFile = File(dir, "new.jpg").apply { writeBytes(new) }
+
+    @After
+    fun cleanUp() {
+        dir.deleteRecursively()
+    }
+
+    /** The photo in the library, as a file; every way a write can go wrong is a switch. */
+    private inner class Phone : OriginalPort {
+        val original = File(dir, "photo.jpg").apply { writeBytes(old) }
+        override var canManage = true
+        override var canReadLocation = true
+        var granted = false
+        var answer: Boolean? = true
+        var asked = 0
+        val writes = ArrayList<ByteArray>()
+        val copies = ArrayList<Pair<String, ByteArray>>()
+        var changed = 0
+        var free = Long.MAX_VALUE
+
+        /** Writes this many bytes, then throws: a write that dies half way (the file stays truncated). */
+        var dieAfter: Int? = null
+
+        /** Every write after the first dies too (putting the backup back fails). */
+        var everyWriteDies = false
+
+        /** The backup copy comes out different from the original (a read that changed under us). */
+        var badCopy = false
+        var decodesNew = true
+        var readsBackWrong = false
+
+        override fun copyOriginal(item: MediaItem, to: File): Boolean {
+            to.writeBytes(if (badCopy) old.copyOf(old.size - 1) else original.readBytes())
+            return true
+        }
+
+        override fun fingerprint(item: MediaItem): Fingerprint? = if (original.isFile) Fingerprint.of(original) else null
+
+        override fun overwrite(item: MediaItem, from: File) {
+            if (!canManage && !granted) throw SecurityException("needs the system dialog")
+            val bytes = from.readBytes()
+            val cut = dieAfter
+            if (cut != null && (writes.isEmpty() || everyWriteDies)) {
+                original.writeBytes(bytes.copyOf(minOf(cut, bytes.size)))
+                writes += bytes
+                throw IOException("storage went away")
+            }
+            original.writeBytes(if (readsBackWrong && writes.isEmpty()) bytes.copyOf(bytes.size - 1) else bytes)
+            writes += bytes
+        }
+
+        override suspend fun ask(items: List<MediaItem>): Boolean? {
+            asked++
+            if (answer == true) granted = true
+            return answer
+        }
+
+        override fun decodes(file: File, mime: String) = decodesNew
+        override fun originalDecodes(item: MediaItem) = original.length() > 0
+        override fun freeBytes() = free
+
+        override fun saveAsCopy(item: MediaItem, file: File, name: String): Boolean {
+            copies += name to file.readBytes()
+            return true
+        }
+
+        override fun changed(item: MediaItem) {
+            changed++
+        }
+    }
+
+    private val phone = Phone()
+    private val engine = ReplaceEngine(phone, backups)
+
+    private fun replace(keep: Boolean = true, ask: Boolean = true) = runBlocking { engine.replace(item, newFile, keep, ask) }
+
+    @Test
+    fun aReplaceWritesTheNewBytesInTheSameFileAndKeepsTheOldOnesForUndo() {
+        val r = replace()
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = true), r)
+        assertArrayEquals(new, phone.original.readBytes())
+        assertArrayEquals(old, backups.keptFile(item.id).readBytes())
+        assertEquals(BackupState.KEPT, backups.note(item.id)!!.state)
+        assertTrue(engine.canUndo(item.id))
+        assertEquals(1, phone.changed)
+        assertEquals(0, phone.asked)
+    }
+
+    @Test
+    fun aWriteThatDiesHalfWayPutsTheOriginalBackAndNeverLeavesItTruncated() {
+        phone.dieAfter = 1_000
+        val r = replace()
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.RESTORED), r)
+        assertTrue((r as ReplaceOutcome.Failed).untouched)
+        assertArrayEquals(old, phone.original.readBytes())
+        // Nothing is kept: there is nothing to undo.
+        assertFalse(engine.canUndo(item.id))
+        assertFalse(backups.pendingFile(item.id).exists())
+        assertTrue(phone.copies.isEmpty())
+    }
+
+    @Test
+    fun aWriteThatReadsBackWrongIsPutBackToo() {
+        phone.readsBackWrong = true
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.RESTORED), replace())
+        assertArrayEquals(old, phone.original.readBytes())
+    }
+
+    @Test
+    fun whenTheOriginalCannotBePutBackItsBytesAreSavedAsANewItem() {
+        phone.dieAfter = 10
+        phone.everyWriteDies = true
+        val r = replace()
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.SAVED_AS_COPY), r)
+        assertFalse((r as ReplaceOutcome.Failed).untouched)
+        assertEquals("IMG_7_original.jpg", phone.copies.single().first)
+        assertArrayEquals(old, phone.copies.single().second)
+    }
+
+    @Test
+    fun nothingIsTouchedWithoutAGoodBackupRoomOrAnOpeningNewFile() {
+        phone.badCopy = true
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.BACKUP), replace())
+        phone.badCopy = false
+        phone.free = old.size.toLong()
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.NO_SPACE), replace())
+        phone.free = Long.MAX_VALUE
+        phone.decodesNew = false
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.BAD_OUTPUT), replace())
+        phone.decodesNew = true
+        File(dir, "empty.jpg").apply { writeBytes(ByteArray(0)) }.let {
+            assertEquals(ReplaceOutcome.Failed(ReplaceProblem.BAD_OUTPUT), runBlocking { engine.replace(item, it) })
+        }
+        assertTrue(phone.writes.isEmpty())
+        assertArrayEquals(old, phone.original.readBytes())
+        assertFalse(backups.pendingFile(item.id).exists())
+    }
+
+    @Test
+    fun withoutLocationAccessTheOriginalIsNeverRewritten() {
+        phone.canReadLocation = false
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.LOCATION_HIDDEN), replace())
+        assertTrue(phone.writes.isEmpty())
+    }
+
+    @Test
+    fun withoutMediaManagementTheSystemIsAskedOnceAndANoChangesNothing() {
+        phone.canManage = false
+        phone.answer = false
+        assertEquals(ReplaceOutcome.Declined, replace())
+        assertEquals(1, phone.asked)
+        assertArrayEquals(old, phone.original.readBytes())
+        assertNull(backups.note(item.id))
+        phone.answer = null
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.COULD_NOT_ASK), replace())
+        // A batch asks for everything first, so one item never opens a dialog of its own.
+        phone.answer = true
+        assertEquals(ReplaceOutcome.NeedsAccess, replace(ask = false))
+        assertEquals(2, phone.asked)
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = true), replace())
+        assertEquals(3, phone.asked)
+    }
+
+    @Test
+    fun undoPutsTheOriginalBackAndDeletesTheBackup() {
+        replace()
+        val r = runBlocking { engine.undo(item) }
+        assertTrue(r is ReplaceOutcome.Replaced)
+        assertArrayEquals(old, phone.original.readBytes())
+        assertFalse(engine.canUndo(item.id))
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun anUndoThatFailsKeepsTheEditAndCanBeTriedAgain() {
+        replace()
+        phone.dieAfter = 100
+        phone.everyWriteDies = false
+        phone.writes.clear()
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.RESTORED), runBlocking { engine.undo(item) })
+        assertArrayEquals(new, phone.original.readBytes())
+        assertTrue(engine.canUndo(item.id))
+        phone.dieAfter = null
+        assertTrue(runBlocking { engine.undo(item) } is ReplaceOutcome.Replaced)
+        assertArrayEquals(old, phone.original.readBytes())
+    }
+
+    @Test
+    fun aBackupLastsAnHourThenUndoIsGoneAndTheSweepDeletesIt() {
+        replace()
+        now += OriginalBackups.KEEP_MS - 1
+        assertTrue(engine.canUndo(item.id))
+        now += 1
+        assertFalse(engine.canUndo(item.id))
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.GONE), runBlocking { engine.undo(item) })
+        assertArrayEquals(new, phone.original.readBytes())
+        assertTrue(backups.sweep().isEmpty())
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aDamagedBackupIsNeverWrittenOverThePhoto() {
+        replace()
+        backups.keptFile(item.id).writeBytes(byteArrayOf(1, 2, 3))
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.GONE), runBlocking { engine.undo(item) })
+        assertArrayEquals(new, phone.original.readBytes())
+    }
+
+    @Test
+    fun atStartAWriteTheAppDiedInIsPutRight() {
+        // The app died half way through writing: the note says WRITING and the original is cut short.
+        val before = Fingerprint.of(phone.original)
+        backups.prepare(item.id)!!.writeBytes(old)
+        backups.begin(BackupNote(item.id, false, item.mime, item.name, item.relativePath, before, Fingerprint.of(newFile), BackupState.WRITING, 0))
+        phone.original.writeBytes(new.copyOf(100))
+        assertEquals(1, runBlocking { engine.recover(now) })
+        assertArrayEquals(old, phone.original.readBytes())
+        assertNull(backups.note(item.id))
+
+        // It died after the last byte: the new bytes stay, and Undo still has the old ones.
+        backups.prepare(item.id)!!.writeBytes(old)
+        backups.begin(BackupNote(item.id, false, item.mime, item.name, item.relativePath, before, Fingerprint.of(newFile), BackupState.WRITING, 0))
+        phone.original.writeBytes(new)
+        assertEquals(0, runBlocking { engine.recover(now) })
+        assertTrue(engine.canUndo(item.id))
+    }
+
+    @Test
+    fun atStartAWriteThatCannotBeRewrittenIsSavedAsACopyInstead() {
+        phone.canManage = false
+        val before = Fingerprint.of(phone.original)
+        backups.prepare(item.id)!!.writeBytes(old)
+        backups.begin(BackupNote(item.id, false, item.mime, item.name, item.relativePath, before, Fingerprint.of(newFile), BackupState.WRITING, 0))
+        phone.original.writeBytes(new.copyOf(10))
+        runBlocking { engine.recover(now) }
+        assertEquals(0, phone.asked)
+        assertArrayEquals(old, phone.copies.single().second)
+        assertNull(backups.note(item.id))
+    }
+
+    @Test
+    fun copyNamesKeepTheExtension() {
+        assertEquals("IMG_1_original.jpg", CopyNames.original("IMG_1.jpg"))
+        assertEquals("clip_copy.mp4", CopyNames.copy("clip.mp4"))
+        assertEquals("noext_copy", CopyNames.copy("noext"))
+        assertEquals(".hidden_copy", CopyNames.copy(".hidden"))
+    }
+}

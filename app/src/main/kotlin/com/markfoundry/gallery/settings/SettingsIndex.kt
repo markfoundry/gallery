@@ -42,6 +42,7 @@ object SettingsIndex {
             g(null, r.viewerBackground, r.tapToHideUi, r.swipeDownToClose, r.viewerInfoOnSwipeUp, r.doubleTapZoom, r.keepScreenOn),
             g("Video", r.videoAutoplay, r.videoMute, r.videoLoop),
             g("Motion Photos", r.motionPhotoAutoplay),
+            g("Editing", r.saveEditMode),
         ),
         Page.DELETE_SHARE to listOf(
             g(null, c.trashFirst),

@@ -447,7 +447,7 @@ private fun Routes(
                     val target = item?.firstOrNull { it.id == id }
                     if (target != null) {
                         EditorScreen(
-                            target, settings = settings,
+                            target, settings = settings, onSettings = onSettings,
                             onClose = { nav.popBackStack() },
                             onSaved = { copy ->
                                 nav.popBackStack()

@@ -45,7 +45,7 @@ data class MediaItem(
  * The date a new file made from this item may carry (Copy to folder, a rotated copy, an edited save, Vault Move out):
  * a date the user set in Photos, or the camera's own (DATE_TAKEN or EXIF DateTimeOriginal). Never an estimate from the
  * file name or the file's times: a copy must not turn a guess into a capture date (review 1225b, P2 4). 0 when there
- * is none. The original is never changed.
+ * is none. Making the copy does not change the original.
  */
 val MediaItem.fileDateMs: Long get() = if (dateSource == DateSource.TAKEN || dateSource == DateSource.SET) takenMs else 0L
 

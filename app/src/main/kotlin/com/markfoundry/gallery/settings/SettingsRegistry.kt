@@ -506,6 +506,17 @@ object SettingsRegistry {
         { it.motionPhotoAutoplay }, { s, v -> s.copy(motionPhotoAutoplay = v) },
     )
 
+    // Viewer: editing (owner request 12-25)
+    val saveEditMode = ChoiceSetting(
+        "saveEditMode", "When saving an edit", "What Save does in the editor. Date changes start on the same choice", Page.VIEWER, true,
+        listOf("edit", "editor", "save", "copy", "replace", "overwrite", "original", "date", "exif", "metadata", "ask"),
+        listOf(
+            Option(SaveEditMode.ASK, "Ask every time"), Option(SaveEditMode.COPY, "Always save a copy"),
+            Option(SaveEditMode.REPLACE, "Always replace the original"),
+        ),
+        { it.saveEditMode }, { s, v -> s.copy(saveEditMode = v) }, menu = true,
+    )
+
     // Delete and share
     /** Android sets how long Trash keeps an item; this field is kept for old files and has no effect, so it has no row. */
     val trashRetention = IntSetting(
@@ -564,7 +575,7 @@ object SettingsRegistry {
         themeMode, amoled, dynamicColor, accent, neutralSurfaces, textScale, motion, haptics,
         grouping, sortKey, sortDescending, gridDirection, hideScreenshots, pinchToZoom, autoGroupingOnZoom, fastScroller, dragSelect, startTab,
         viewerBackground, tapToHideUi, swipeDownToClose, viewerInfoOnSwipeUp, doubleTapZoom, keepScreenOn,
-        videoAutoplay, videoMute, videoLoop, motionPhotoAutoplay,
+        videoAutoplay, videoMute, videoLoop, motionPhotoAutoplay, saveEditMode,
         trashRetention, confirmPermanentDelete, stripLocation,
         saveRecentSearches,
         peopleEnabled, vaultLockAfter, vaultBiometric,

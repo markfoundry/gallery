@@ -178,6 +178,7 @@ internal fun InfoSheet(
     onMoveToVault: (() -> Unit)? = null, // vault3
     onAddToAlbum: (() -> Unit)? = null, // albums3
     onEditDate: (() -> Unit)? = null, // dates4: "Edit" beside the time opens "Change date and time"
+    onRemoveLocation: (() -> Unit)? = null, // "Remove" on the location row (owner request 12-25)
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -274,7 +275,7 @@ internal fun InfoSheet(
                     if (time != null || onEditDate != null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (time != null) Text(time, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            // Design 5.10: a separate button; the date is kept by Photos only, never written to the file.
+                            // Design 5.10: a separate button; the dialog asks where the date goes (Photos only, the file, a copy).
                             if (onEditDate != null) EditDateButton(onEditDate)
                         }
                     }
@@ -330,7 +331,22 @@ internal fun InfoSheet(
                         )
                         lat != null && lon != null -> {
                             val text = ViewerText.coordinates(lat, lon)
-                            add(InfoRowData(Icons.Outlined.Place, text, null, onCopy = { copy("Location", text) }, modifier = fadeIn))
+                            add(
+                                InfoRowData(
+                                    Icons.Outlined.Place,
+                                    text,
+                                    null,
+                                    onCopy = { copy("Location", text) },
+                                    trailing = onRemoveLocation?.let { remove ->
+                                        {
+                                            TextButton(onClick = remove, modifier = Modifier.semantics { contentDescription = RemoveLocationText.ACTION_LABEL }) {
+                                                Text(dotCase(RemoveLocationText.ACTION))
+                                            }
+                                        }
+                                    },
+                                    modifier = fadeIn,
+                                ),
+                            )
                         }
                         else -> add(InfoRowData(Icons.Outlined.LocationOff, "No location", null, modifier = fadeIn))
                     }

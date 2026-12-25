@@ -28,12 +28,7 @@ class DotKitGuardTest {
     )
 
     /** Justified exceptions: file (relative to the package root) to component to the reason. */
-    private val allowed: Map<String, Map<String, String>> = mapOf(
-        "ui/editor/EditorScreen.kt" to listOf(
-            "AlertDialog", "DropdownMenu", "LinearProgressIndicator", "CircularProgressIndicator", "CircularWavyProgressIndicator", "SnackbarHost",
-        ).associateWith { SAVE_FLOW },
-        "ui/dates/DateEditDialog.kt" to listOf("AlertDialog", "FilterChip", "LinearProgressIndicator").associateWith { DATE_FLOW },
-    )
+    private val allowed: Map<String, Map<String, String>> = emptyMap()
 
     private fun importRule(name: String) = Regex("""^import\s+androidx\.compose\.material3\.$name(\s+as\s+\w+)?\s*$""")
     private val wildcard = Regex("""^import\s+androidx\.compose\.material3\.\*\s*$""")
@@ -89,8 +84,4 @@ class DotKitGuardTest {
         assertEquals(emptySet<String>(), violations("import androidx.compose.material3.SnackbarHostState\nimport androidx.compose.material3.DatePickerDefaults"))
     }
 
-    private companion object {
-        const val SAVE_FLOW = "The editor's top bar and Save flow belong to the save-options work this round; swap these imports when it merges."
-        const val DATE_FLOW = "The date dialog's choose step and option rows belong to the save-options work this round; only its pickers are Dot here."
-    }
 }

@@ -1,8 +1,10 @@
 package com.markfoundry.gallery.ui.editor
 
+import com.markfoundry.gallery.actions.ReplaceProblem
 import com.markfoundry.gallery.edit.AdjustParam
 import com.markfoundry.gallery.edit.FilterSpec
 import com.markfoundry.gallery.edit.InkTool
+import com.markfoundry.gallery.edit.ReplaceBlock
 
 /** The editor's tools, in tab order (5.11). */
 enum class EditorTool(val label: String, val resetLabel: String) {
@@ -33,7 +35,7 @@ data class InkColour(val name: String, val argb: Int)
 /** Final English copy for the editor (5.11 to 5.15), in one place. Sentence case, no exclamation marks. */
 object EditorCopy {
     const val CANCEL = "Cancel"
-    const val SAVE_COPY = "Save copy"
+    const val SAVE = "Save"
     const val SAVING = "Saving..."
     const val UNDO = "Undo"
     const val REDO = "Redo"
@@ -55,6 +57,32 @@ object EditorCopy {
     const val SAVE_TOO_LARGE = "Could not save. This photo is too large to edit on this phone."
     const val CLOSE = "Close"
     const val TOOLS = "Editing tools"
+
+    // Save choice (owner request 12-25)
+    const val SAVE_TITLE = "Save edit"
+    const val SAVE_AS_COPY = "Save as copy"
+    const val SAVE_AS_COPY_LINE = "A new photo next to the original. The original stays as it is."
+    const val REPLACE = "Replace original"
+    const val REPLACE_LINE = "The edit is written over this photo, same name and folder. Undo works for an hour."
+    const val ALWAYS = "Always do this"
+    const val ALWAYS_LINE = "Change it later in Settings, Viewer, When saving an edit."
+    const val REPLACED = "Replaced original"
+    const val ORIGINAL_BACK = "Original put back"
+    const val RESTORE_ORIGINAL = "Restore original"
+    const val REPLACE_DECLINED = "Nothing changed. Android was not allowed to change this photo."
+    const val UNDO_GONE = "The original is no longer kept. Nothing changed."
+
+    /** What a failed replace or restore did, in one line (5.46: what happened, then what is true now). */
+    fun replaceFailed(problem: ReplaceProblem): String = when (problem) {
+        ReplaceProblem.RESTORED -> "Could not replace the original. It is as it was."
+        ReplaceProblem.SAVED_AS_COPY -> "Could not replace the original. Its old version was saved as a copy next to it."
+        ReplaceProblem.KEPT_IN_APP -> "Could not replace the original. Its old version is kept in Photos for an hour: try Restore original."
+        ReplaceProblem.NO_SPACE -> "Not enough free space for a backup of the original. Nothing changed."
+        ReplaceProblem.LOCATION_HIDDEN -> ReplaceBlock.LOCATION_HIDDEN.text
+        ReplaceProblem.COULD_NOT_ASK -> "Android could not ask to change this photo. Nothing changed."
+        ReplaceProblem.GONE -> "The original could not be read. Nothing changed."
+        ReplaceProblem.BAD_OUTPUT, ReplaceProblem.BACKUP -> "Could not replace the original. Nothing changed."
+    }
 
     // Crop (5.12)
     const val ROTATE_LEFT = "Rotate left"

@@ -13,9 +13,21 @@ class AppSettingsTest {
             manageMediaPrompted = true, gridEdgeDp = 12, headerStyle = HeaderStyle.OVERLINE, badgeStyle = BadgeStyle.PLAIN,
             density = UiDensity.COMPACT, navBarStyle = NavBarStyle.DOCKED, navLabels = NavLabels.NEVER, motion = MotionPref.REDUCED,
             tileShape = TileShape.TALL, lookBase = Look.MINIMAL, vaultLockAfterSec = 60, onboardingDone = true, peopleEnabled = true,
-            gridDirection = GridDirection.BOTTOM_UP, uiStyle = UiStyle.DOT,
+            gridDirection = GridDirection.BOTTOM_UP, uiStyle = UiStyle.DOT, saveEditMode = SaveEditMode.REPLACE,
         )
         assertEquals(s, AppSettings.fromJson(s.toJson()))
+    }
+
+    @Test
+    fun theSaveChoiceIsAdditiveWithoutASchemaBump() {
+        // Owner request 12-25: a schema-4 file from before the key reads "Ask every time"; nothing else moves.
+        assertEquals(4, AppSettings.SCHEMA_VERSION)
+        val before = JSONObject(AppSettings(themeMode = ThemeMode.DARK).toJson()).apply { remove("saveEditMode") }.toString()
+        assertEquals(AppSettings(themeMode = ThemeMode.DARK), AppSettings.fromJson(before))
+        assertEquals(SaveEditMode.ASK, AppSettings().saveEditMode)
+        assertEquals(SaveEditMode.ASK, AppSettings.fromJson("""{"saveEditMode":"SOMETIMES"}""").saveEditMode)
+        assertEquals(SaveEditMode.COPY, AppSettings.fromJson("""{"schemaVersion":3,"saveEditMode":"COPY"}""").saveEditMode)
+        assertEquals(SaveEditMode.ASK, load(v2Defaults).saveEditMode)
     }
 
     @Test

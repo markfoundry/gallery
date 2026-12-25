@@ -8,7 +8,7 @@ A fast, private, offline gallery for Android. It takes the best of Google Photos
 
 Principles
 1. **Private by construction.** No INTERNET permission, ever. Everything runs on the device.
-2. **Never lose a photo.** Originals are never overwritten, deletes go to trash first, edits save a copy, the vault has an export.
+2. **Never lose a photo.** An original is changed only when the user picks Replace original or Write to the file, and then only after an exact backup, a verified write and with Undo for an hour; deletes go to trash first, edits save a copy unless told otherwise, the vault has an export.
 3. **Fast first.** Grid at 60 fps on 50k items; open a photo in one frame.
 4. **Yours to shape.** Every visual and behavioural choice is a setting, with presets ("looks").
 5. **Honest claims.** No "military-grade", no "screenshot-proof". Say what is true and checkable.
@@ -44,7 +44,7 @@ Test library: the owner's S24, 15,312 items (78.5 GB), 6,306 with no date taken.
 
 **P1 (v0.2 to v0.4)**
 - Virtual albums (one photo, many albums, nothing copied), smart albums (saved filters), pinned Collections shortcuts, Recent Days, ratings and Pick/Reject, swipe-cull triage.
-- Editor: crop/rotate/straighten, auto, light and colour, Looks with intensity, sharpen/vignette/markup; non-destructive stack with Revert; saves a copy and keeps EXIF.
+- Editor: crop/rotate/straighten, auto, light and colour, Looks with intensity, sharpen/vignette/markup; non-destructive stack with Revert; Save asks Save as copy (first) or Replace original, keeps EXIF.
 - Private vault (see section 5), uninstall warning, encrypted export.
 - Duplicates and similar (hash + dHash/pHash), blur and screenshot/receipt classification, storage cleanup.
 - Customization: 30 settings, Simple/Advanced, Looks presets (Classic, Compact, Magazine, Minimal), per-folder looks, gesture map, settings backup/restore.
