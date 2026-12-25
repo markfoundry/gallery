@@ -7,9 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.ImageDecoder
-import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
@@ -34,15 +31,11 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
 import com.markfoundry.gallery.data.fileDateMs
 import com.markfoundry.gallery.data.OrganizeStores
-import com.markfoundry.gallery.edit.DecodeBudget
-import com.markfoundry.gallery.edit.Saver
 import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.VaultInbox
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.nio.ByteBuffer
-import kotlin.math.max
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -137,18 +130,25 @@ class MediaActions internal constructor(
     }
 
     /**
-     * Rotates by a quarter turn ([degrees] = 90 right, -90 left). A JPEG keeps its pixels: only the EXIF orientation
-     * of the original changes, verified on a temp copy first ([RotateEngine]). Anything else is saved as a rotated
-     * JPEG copy next to it ([WriteResult.COPIED]).
+     * Rotates by a quarter turn ([degrees] = 90 right, -90 left) and keeps the file's format and size class
+     * ([RotateEngine]): a JPEG changes its EXIF orientation, a HEIC its `irot` property, both in place after a check on
+     * a temp copy; PNG, WebP and a HEIC the reader cannot take are saved as a rotated copy in the same format. Never
+     * a JPEG unless the user asks for one ([rotateAsJpegCopy]).
      */
-    suspend fun rotate(item: MediaItem, degrees: Int): WriteResult = withContext(Dispatchers.IO) { RotateEngine(Rotating()).rotate(item, degrees) }
+    suspend fun rotate(item: MediaItem, degrees: Int): WriteResult = rotateOutcome(item, degrees).result
 
-    /** [rotate] that also says where a rotated copy landed ([RotatedAt.copyPath], null unless the result is [WriteResult.COPIED]). */
-    suspend fun rotateNoting(item: MediaItem, degrees: Int): RotatedAt = withContext(Dispatchers.IO) {
-        val port = Rotating()
-        val result = RotateEngine(port).rotate(item, degrees)
-        RotatedAt(result, port.landed.takeIf { result == WriteResult.COPIED })
-    }
+    /**
+     * [rotate] with the words the screen says, and the offer of a JPEG copy when nothing that keeps the format worked.
+     * One rotate runs at a time: a second tap while one is working is ignored (a double tap is one turn). Never throws.
+     */
+    suspend fun rotateOutcome(item: MediaItem, degrees: Int): RotateOutcome =
+        ROTATE_FLIGHT.runOrSkip { withContext(Dispatchers.IO) { Rotating().let { port -> rotateEngine(port).rotateOutcome(item, degrees).landedIn(port.landed) } } } ?: RotateOutcome(WriteResult.CANCELLED, "")
+
+    /** The JPEG copy of a rotate, after the user said yes to [RotateOutcome.offer]. */
+    suspend fun rotateAsJpegCopy(item: MediaItem, degrees: Int): RotateOutcome =
+        ROTATE_FLIGHT.runOrSkip { withContext(Dispatchers.IO) { Rotating().let { port -> rotateEngine(port).rotateAsJpegCopy(item, degrees).landedIn(port.landed) } } } ?: RotateOutcome(WriteResult.CANCELLED, "")
+
+    private fun rotateEngine(port: Rotating = Rotating()) = RotateEngine(port) { where, e -> Log.w(TAG, "rotate: $where: ${e.javaClass.simpleName}: ${e.message}") }
 
     /**
      * Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. The
@@ -386,14 +386,14 @@ class MediaActions internal constructor(
         override fun freeBytes(): Long = app.cacheDir.usableSpace
     }
 
-    /** MediaStore, the cache and ExifInterface for [RotateEngine]. */
+    /** MediaStore, the cache, ExifInterface and the decoders for [RotateEngine]. */
     private inner class Rotating : RotatePort {
         override val canReadLocation: Boolean get() = this@MediaActions.canReadLocation
 
         override fun open(item: MediaItem): OpenSource? = runCatching { resolver.openFileDescriptor(readUri(item), "r")?.let(::PfdSource) }.getOrNull()
 
         override fun copyToTemp(item: MediaItem): File? {
-            val temp = File(app.cacheDir, "rotate-${System.nanoTime()}.jpg")
+            val temp = File(app.cacheDir, "rotate-${System.nanoTime()}.${item.name.substringAfterLast('.', "tmp").take(8)}")
             val ok = runCatching { resolver.openInputStream(readUri(item))?.use { input -> temp.outputStream().use { input.copyTo(it) } } != null }.getOrDefault(false)
             return if (ok) temp else temp.delete().let { null }
         }
@@ -401,16 +401,18 @@ class MediaActions internal constructor(
         override fun platformOrientation(file: File): Int? =
             runCatching { ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }.getOrNull()
 
-        override suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult = withWriteAccess(item) {
+        override suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult =
+            writeStrictly(item, listOf(HeifRotate.Patch(offset, expected, bytes)), null)
+
+        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult =
+            writeStrictly(item, patches, snapshotSize)
+
+        /** [PatchWrite] on the original: it checks what it reads whole before writing, and puts back what it wrote if a write fails. */
+        private suspend fun writeStrictly(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long?): WriteResult = withWriteAccess(item) {
             resolver.openFileDescriptor(item.uri, "rw")?.use { pfd ->
-                val now = ByteBuffer.allocate(expected.size)
-                FileInputStream(pfd.fileDescriptor).channel.use { it.read(now, offset) }
-                // The file changed since it was checked: write nothing.
-                if (!now.array().contentEquals(expected)) return@use WriteResult.FAILED
-                val wrote = FileOutputStream(pfd.fileDescriptor).channel.use { it.write(ByteBuffer.wrap(bytes), offset) }
-                if (wrote != bytes.size) return@use WriteResult.FAILED
-                pfd.fileDescriptor.sync()
-                WriteResult.DONE
+                val input = FileInputStream(pfd.fileDescriptor).channel
+                val output = FileOutputStream(pfd.fileDescriptor).channel
+                PatchWrite.apply(ChannelIo(input, output), patches, snapshotSize)
             } ?: WriteResult.FAILED
         }
 
@@ -422,48 +424,42 @@ class MediaActions internal constructor(
             true
         }.getOrDefault(false)
 
+        override fun saveCopy(item: MediaItem, file: File): Boolean = saveCopyAs(item, file, "image/jpeg", "jpg")
+
         /** Where the last rotated copy landed (the folder MediaStore stored). */
         var landed: String? = null
 
-        override fun saveCopy(item: MediaItem, file: File): Boolean = insertRotated(item, file)
-
-        private fun insertRotated(item: MediaItem, file: File): Boolean {
-            val copy = LibraryCopies.insertAt(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.fileDateMs, file) ?: return false
+        override fun saveCopyAs(item: MediaItem, file: File, mime: String, extension: String): Boolean {
+            val copy = LibraryCopies.insertAt(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "${item.name.substringBeforeLast('.')}_rotated.$extension", mime, listOf(item.relativePath, "Pictures/"), item.fileDateMs, file) ?: return false
             landed = copy.path
             return true
         }
 
+        override fun decodeProbe(file: File): DecodeProbe? = RotateEncoders.probe(file)
+
+        override fun encoder(item: MediaItem, degrees: Int, format: ReencodeFormat): RotateEncoder? =
+            RotateEncoders.create(app, item, degrees, format, canReadLocation)
+
         override fun reencodedCopy(item: MediaItem, degrees: Int): Boolean {
-            val temp = File(app.cacheDir, "rotate-${System.nanoTime()}.jpg")
-            return try {
-                val budget = DecodeBudget.forTotalMemory(Saver.totalMemory(app))
-                val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, item.uri)) { decoder, info, _ ->
-                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    val long = max(info.size.width, info.size.height)
-                    var sample = if (long > MAX_COPY_PX) (long + MAX_COPY_PX - 1) / MAX_COPY_PX else 1
-                    // The decode plus the turned copy must fit the budget too (review P1 #9).
-                    while (2L * (info.size.width / sample) * (info.size.height / sample) > budget) sample++
-                    decoder.setTargetSampleSize(sample)
+            val encoder = encoder(item, degrees, ReencodeFormat.JPEG) ?: return false
+            return encoder.use {
+                val file = it.encode(JPEG_COPY_QUALITY) ?: return@use false
+                try {
+                    saveCopyAs(item, file, "image/jpeg", "jpg")
+                } finally {
+                    file.delete()
                 }
-                val turned = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
-                FileOutputStream(temp).use { turned.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-                insertRotated(item, temp)
-            } catch (e: Throwable) {
-                // Out of memory included: the original is untouched, the screen says it could not rotate.
-                Log.w(TAG, "reencodedCopy: ${item.id} (${item.mime})", e)
-                false
-            } finally {
-                temp.delete()
             }
         }
-
-        private fun rotatedName(item: MediaItem) = "${item.name.substringBeforeLast('.')}_rotated.jpg"
     }
 
     private companion object {
         const val TAG = "MediaActions"
         const val SHARE_DIR = "share"
-        const val MAX_COPY_PX = 8192
+        const val JPEG_COPY_QUALITY = 95
+
+        /** One rotate at a time over the whole app (see [rotateOutcome]). */
+        val ROTATE_FLIGHT = SingleFlight()
         val FILES: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
         /** Bulk actions outlive the screen that started them (trash from the viewer, then close it). */

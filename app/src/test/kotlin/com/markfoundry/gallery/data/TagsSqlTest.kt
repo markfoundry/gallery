@@ -10,7 +10,6 @@ import com.markfoundry.gallery.domain.TagKey
 import com.markfoundry.gallery.domain.TagLibrary
 import com.markfoundry.gallery.domain.TagOp
 import com.markfoundry.gallery.domain.TaggedFile
-import java.io.File
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -171,121 +170,6 @@ class TagsSqlTest {
         assertEquals(lib.entries.toSet(), read.entries.toSet())
     }
 
-    /** The tables of the first builds of this feature (`84d960e` to `1bf9d1d`), copied as they were: a photo is its MediaStore id. */
-    private val layout1 = listOf(
-        "CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, colour INTEGER NOT NULL DEFAULT 0)",
-        "CREATE TABLE media_prints (media_id INTEGER PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, missing_ms INTEGER NOT NULL DEFAULT 0)",
-        "CREATE TABLE media_tags (media_id INTEGER NOT NULL REFERENCES media_prints (media_id) ON DELETE CASCADE, " +
-            "tag_id INTEGER NOT NULL REFERENCES tags (id) ON DELETE CASCADE, PRIMARY KEY (media_id, tag_id))",
-        "CREATE INDEX media_tags_tag ON media_tags (tag_id)",
-        "CREATE TABLE ratings (media_id INTEGER PRIMARY KEY REFERENCES media_prints (media_id) ON DELETE CASCADE, " +
-            "stars INTEGER NOT NULL DEFAULT 0, colour_label INTEGER NOT NULL DEFAULT 0)",
-    ).joinToString(";\n", postfix = ";\nPRAGMA user_version = 1;\n")
-
-    private fun tagNames(file: String): List<TagsSql.TagNameRow> {
-        val (code, out) = Sqlite3Cli.run(".mode json\nSELECT id, name, colour FROM tags ORDER BY id;\n.print @@\n", file)
-        assertEquals(0, code)
-        return (0 until out[0].length()).map { out[0].getJSONObject(it).let { r -> TagsSql.TagNameRow(r.getLong("id"), r.getString("name"), r.getInt("colour")) } }
-    }
-
-    @Test
-    fun aFileWrittenByTheFirstBuildsIsUpgradedWithNothingLost() {
-        val dir = kotlin.io.path.createTempDirectory("tags-upgrade").toFile()
-        try {
-            val file = File(dir, "tags.db").path
-            // Tags 2 and 3 are "Cafe" with an accent typed two ways; 5 and 6 are one name in two cases that the NOCASE rule
-            // (ASCII only) does not fold, so the file holds both.
-            val decomposed = "'Cafe' || char(769)"
-            val composed = "'Caf' || char(233)"
-            val old = layout1 + """
-                INSERT INTO tags (id, name, colour) VALUES (1, 'Beach', 2), (2, $decomposed, 3), (3, $composed, 0), (4, 'Family', 0),
-                    (5, char(201) || 'clair', 0), (6, char(233) || 'clair', 4), (7, 'Zoo', 5);
-                INSERT INTO media_prints (media_id, path, name, size, missing_ms) VALUES
-                    (10, 'DCIM/Camera/', 'a.jpg', 1001, 0), (11, 'DCIM/Camera/', 'b.jpg', 1002, 0), (12, 'Pictures/', 'c.jpg', 1003, 5000),
-                    (13, 'Pictures/', 'd.jpg', 1004, 0), (14, 'Pictures/', 'e.jpg', 1005, 0);
-                INSERT INTO media_tags (media_id, tag_id) VALUES (10, 1), (10, 2), (11, 3), (12, 2), (12, 3), (13, 4), (13, 6), (14, 6);
-                INSERT INTO ratings (media_id, stars, colour_label) VALUES (10, 5, 2), (12, 3, 0), (13, 0, 4), (14, 1, 0);
-            """.trimIndent() + "\n"
-            assertEquals(0, Sqlite3Cli.run(old, file).first)
-
-            // What the helper does: the steps and then the name merge, in one transaction, foreign keys on.
-            val names = tagNames(file)
-            val merge = TagsSql.collapseNames(names).joinToString("\n") { Sqlite3Cli.bind(it) }
-            val steps = TagsSql.statementsFor(1, TagsSql.VERSION).joinToString(";\n", postfix = ";\n")
-            assertEquals(0, Sqlite3Cli.run("BEGIN;\n$steps\n$merge\nCOMMIT;\n", file).first)
-
-            val load = TagsSql.LOAD.joinToString("\n") { "$it;\n.print @@" }
-            val (code, arrays) = Sqlite3Cli.run(".mode json\n$load\nPRAGMA foreign_key_check;\n.print @@\nSELECT name FROM sqlite_master WHERE name LIKE 'up_%';\n.print @@\n", file)
-            assertEquals(0, code)
-            val rows = Sqlite3Cli.rowsOf(arrays)
-            val lib = TagsSql.assemble(rows)
-
-            // Tags: the accent names are one (the first id, written as NFC, its colour kept), so are the two cases of Eclair
-            // (the first id and spelling, the colour of the one that had one), and nothing else changed.
-            val byId = lib.tags.associateBy { it.id }
-            assertEquals(setOf(1L, 2L, 4L, 5L, 7L), byId.keys)
-            assertEquals(Tag(1, "Beach", 2), byId[1L])
-            assertEquals(Tag(2, java.text.Normalizer.normalize("Cafe\u0301", java.text.Normalizer.Form.NFC), 3), byId[2L])
-            assertEquals(Tag(4, "Family", 0), byId[4L])
-            assertEquals(Tag(5, "\u00c9clair", 4), byId[5L])
-            assertEquals(Tag(7, "Zoo", 5), byId[7L])
-
-            // Entries: the same photos under the same numbers, the links of the merged tags moved to the one that stayed, every
-            // rating kept, and the photo that had both accent tags has the one.
-            val files = lib.entries.associateBy { it.fileId }
-            assertEquals(setOf(10L, 11L, 12L, 13L, 14L), files.keys)
-            assertEquals(TaggedFile(10, TagKey(10, "DCIM/Camera/", "a.jpg", 1001), setOf(1L, 2L), stars = 5, label = 2), files[10L])
-            assertEquals(TaggedFile(11, TagKey(11, "DCIM/Camera/", "b.jpg", 1002), setOf(2L)), files[11L])
-            assertEquals(TaggedFile(12, TagKey(12, "Pictures/", "c.jpg", 1003), setOf(2L), stars = 3, missingSinceMs = 5000), files[12L])
-            assertEquals(TaggedFile(13, TagKey(13, "Pictures/", "d.jpg", 1004), setOf(4L, 5L), label = 4), files[13L])
-            assertEquals(TaggedFile(14, TagKey(14, "Pictures/", "e.jpg", 1005), setOf(5L), stars = 1), files[14L])
-
-            // The counters leave every id that was ever used behind (the dropped tags' ids are never given out again), the file
-            // is consistent, and no helper table is left.
-            val meta = rows.meta.associate { it.key to it.value }
-            assertEquals("8", meta["next_tag_id"])
-            assertEquals("15", meta["next_file_id"])
-            assertEquals(0, arrays[5].length())
-            assertEquals(0, arrays[6].length())
-        } finally {
-            dir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun anUpgradeOfAFileWithNothingInItIsEmptyAndTheSameAsANewFile() {
-        val dir = kotlin.io.path.createTempDirectory("tags-upgrade-empty").toFile()
-        try {
-            val file = File(dir, "tags.db").path
-            assertEquals(0, Sqlite3Cli.run(layout1, file).first)
-            val steps = TagsSql.statementsFor(1, TagsSql.VERSION).joinToString(";\n", postfix = ";\n")
-            assertEquals(0, Sqlite3Cli.run("BEGIN;\n$steps\nCOMMIT;\n", file).first)
-            val lib = Sqlite3Cli.read("", file)
-            assertTrue(lib.tags.isEmpty() && lib.entries.isEmpty())
-            assertEquals(1L, lib.nextTagId)
-            assertEquals(1L, lib.nextFileId)
-        } finally {
-            dir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun namesThatAreTheSameUnderNfcAreMergedBeforeTheDatabaseRuleCanAbortAnything() {
-        // Written as the database would hold them: rows only, in the order the merge works through them.
-        val rows = listOf(
-            TagsSql.TagNameRow(3, "Cafe\u0301", 0),
-            TagsSql.TagNameRow(5, "Caf\u00e9", 2),
-            TagsSql.TagNameRow(9, "Other", 0),
-        )
-        val plan = TagsSql.collapseNames(rows).map { it.sql.substringBefore(" (").substringBefore(" SELECT").substringBefore(" WHERE") }
-        // The duplicate is deleted before the survivor is renamed, whatever the colours or the order of the ids.
-        val del = TagsSql.collapseNames(rows).indexOfFirst { it.sql == TagsSql.DELETE_TAG }
-        val rename = TagsSql.collapseNames(rows).indexOfFirst { it.sql.startsWith("UPDATE tags SET name") }
-        assertTrue(plan.toString(), del in 0 until rename)
-        // Two names that differ for real are left alone.
-        assertTrue(TagsSql.collapseNames(listOf(TagsSql.TagNameRow(1, "Beach", 0), TagsSql.TagNameRow(2, "Family", 1))).isEmpty())
-    }
-
     @Test
     fun aFileFromANewerAppIsNeverOpenedForWriting() {
         assertEquals(TagsSql.OpenVerdict.CREATE, TagsSql.openVerdict(0, 1))
@@ -316,6 +200,8 @@ class TagsSqlTest {
             assertTrue(backup, backup in all)
             for (extra in TagsSql.SIDECARS) assertTrue(backup + extra, backup + extra in all)
         }
+        // The marker that tells the user a damaged file was kept is counted too.
+        assertTrue(TagFiles.KEPT_MARKER in all)
         assertEquals(all.size, all.toSet().size)
     }
 

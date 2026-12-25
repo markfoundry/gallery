@@ -5,12 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
 import com.markfoundry.gallery.data.decodeOrNull
+import com.markfoundry.gallery.domain.LocalUris
 import com.markfoundry.gallery.ui.open.withoutThisApp
 
 /** Fills what MediaStore (or an "Open with" Uri) did not say from the file's own tags. */
 internal object AudioDetails {
     fun complete(context: Context, t: AudioTrack): AudioTrack {
         if (t.durationMs > 0 && t.bitrate > 0 && (t.artist != null || t.source == null)) return t
+        // MediaMetadataRetriever fetches an http address by itself: only a local one is ever handed to it.
+        if (!LocalUris.isLocal(t.uri.scheme)) return t
         val tags = decodeOrNull {
             val r = MediaMetadataRetriever()
             try {

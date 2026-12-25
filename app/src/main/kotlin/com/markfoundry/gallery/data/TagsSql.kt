@@ -7,8 +7,11 @@ import com.markfoundry.gallery.domain.TagNames
 import com.markfoundry.gallery.domain.TagOp
 import com.markfoundry.gallery.domain.TaggedFile
 
-/** One statement and what its question marks stand for (numbers as [Long] or [Int], text as [String]). */
-class Stmt(val sql: String, val args: List<Any> = emptyList())
+/**
+ * One statement and what its question marks stand for (numbers as [Long] or [Int], text as [String]). [skippableOnConstraint]:
+ * the upgrade may go on without this one when the database refuses it for a constraint (and for no other reason).
+ */
+class Stmt(val sql: String, val args: List<Any> = emptyList(), val skippableOnConstraint: Boolean = false)
 
 /** One row of `media_prints`: an entry's own [fileId], the MediaStore id last seen for it and its print. */
 class PrintRow(val fileId: Long, val mediaId: Long, val path: String, val name: String, val size: Long, val missingMs: Long)
@@ -94,11 +97,39 @@ object TagsSql {
     )
 
     /**
+     * Version 1 came in TWO layouts, both stamped version 1: [STEP_1] (the first builds, `media_id`) and the one the next
+     * builds wrote (`bb96b37` to `d16dfb2`: a `file_id` on `media_prints`, `media_tags` and `ratings`, and `meta`). A file
+     * of the second layout already has what [STEP_2] builds, so it only needs the counters ([upgradeStatements] picks the
+     * way from the columns the file really has, never from its version number).
+     */
+    private val STEP_2_FROM_FILE_ID = listOf(
+        "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        raiseCounter("next_tag_id", "id", "tags"),
+        raiseCounter("next_file_id", "file_id", "media_prints"),
+    )
+
+    /** A counter put past every id in use, and never lowered if it is higher already. */
+    private fun raiseCounter(key: String, column: String, table: String) =
+        "INSERT INTO meta (key, value) SELECT '$key', CAST(COALESCE(MAX($column), 0) + 1 AS TEXT) FROM $table WHERE true " +
+            "ON CONFLICT (key) DO UPDATE SET value = CASE WHEN CAST(excluded.value AS INTEGER) > CAST(meta.value AS INTEGER) THEN excluded.value ELSE meta.value END"
+
+    /**
      * `STEPS[v - 1]` brings a file from version v - 1 to v; the first creates version 1. A step never loses what is stored
      * (a table, a column or an index added, or, as in version 2, a table rebuilt with every row copied across). A file from a
      * NEWER app is never opened for writing: see [openVerdict].
      */
     val STEPS: List<List<String>> = listOf(STEP_1, STEP_2)
+
+    /**
+     * The statements that upgrade a file that has [oldVersion] stamped, given the columns its `media_tags` table really has
+     * ([mediaTagsColumns], from `PRAGMA table_info`): a version 1 file that already has `file_id` is of the second layout and
+     * needs only the counters; anything else runs the steps as they are.
+     */
+    fun upgradeStatements(oldVersion: Int, newVersion: Int, mediaTagsColumns: Set<String>): List<String> {
+        val from = oldVersion.coerceAtLeast(0)
+        if (from == 1 && newVersion >= 2 && "file_id" in mediaTagsColumns) return STEP_2_FROM_FILE_ID + statementsFor(2, newVersion)
+        return statementsFor(from, newVersion)
+    }
 
     /** A tag as the `tags` table holds it, for [collapseNames]. */
     class TagNameRow(val id: Long, val name: String, val colour: Int)
@@ -108,8 +139,8 @@ object TagsSql {
      * before it did: tags whose names are the same by that rule become one (the lowest id stays, its first spelling
      * is kept as NFC, it takes the dropped tags' photos and a colour if it had none). The database's own rule (unique without
      * regard to ASCII case) is checked only when the survivor's name is rewritten, after the others are gone, so the merge
-     * can never abort the upgrade. Runs after [STEP_2], on the current layout; the helper skips a statement that fails
-     * rather than fail the whole upgrade.
+     * can never abort the upgrade. Runs after the steps, on the current layout, in the helper's transaction: a refused rename
+     * is skipped, any other failure rolls the whole upgrade back ([TagsUpgrade]).
      */
     fun collapseNames(rows: List<TagNameRow>): List<Stmt> = buildList {
         for (group in rows.sortedBy { it.id }.groupBy { TagNames.key(it.name) }.values) {
@@ -121,7 +152,8 @@ object TagsSql {
             val colour = group.firstOrNull { it.colour != 0 }?.colour ?: 0
             if (colour != keep.colour) add(Stmt("UPDATE tags SET colour = ? WHERE id = ?", listOf(colour, keep.id)))
             val name = TagNames.clean(keep.name).ifEmpty { keep.name }
-            if (name != keep.name) add(Stmt("UPDATE tags SET name = ? WHERE id = ?", listOf(name, keep.id)))
+            // The only statement that may be refused for a constraint (a name that is taken): the tag then keeps its spelling.
+            if (name != keep.name) add(Stmt("UPDATE tags SET name = ? WHERE id = ?", listOf(name, keep.id), skippableOnConstraint = true))
         }
     }
 
@@ -162,7 +194,7 @@ object TagsSql {
     val SIDECARS = listOf("-journal", "-wal", "-shm")
 
     /** Every name that can be beside tags.db (settings/PrivacyReport.kt counts them in its size). */
-    val companionSuffixes: List<String> = SIDECARS + BACKUP_SUFFIXES.flatMap { b -> listOf(b) + SIDECARS.map { b + it } }
+    val companionSuffixes: List<String> = SIDECARS + BACKUP_SUFFIXES.flatMap { b -> listOf(b) + SIDECARS.map { b + it } } + TagFiles.KEPT_MARKER
 
     /** What a start reads, as [TagRows]. */
     val LOAD = listOf(

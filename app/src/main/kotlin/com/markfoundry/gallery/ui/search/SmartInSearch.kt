@@ -80,7 +80,7 @@ internal object SmartInSearch {
     fun hint(enabled: Boolean, ready: Boolean, progress: SmartProgress, dismissed: Boolean): SmartHint? = when {
         dismissed -> null
         !enabled -> SmartHint("Find photos by what is in them", "Set up")
-        !ready -> SmartHint("Smart search needs its model files", "Add files")
+        !ready -> SmartHint("Smart search needs its model files", "Get files")
         progress.total > 0 && !progress.complete ->
             SmartHint("Smart search: indexed ${SizeFormat.count(progress.done.coerceIn(0, progress.total))} of ${SizeFormat.count(progress.total)}", "Details")
         else -> null

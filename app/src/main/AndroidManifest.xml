@@ -23,24 +23,34 @@
     <!-- Fingerprint or face unlock for the Vault (a normal permission: no prompt, no network). -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
-    <!-- People "Scan now" (owner decision 10): a scan the user starts runs as a foreground service with a progress
-         notification. WorkManager holds a wake lock while its worker is in the foreground (Processor.startForeground),
-         so WAKE_LOCK is needed too. None of these touches the network; all are listed on the Privacy page. -->
+    <!-- People "Scan now" (owner decision 10) and model downloads (owner decision 12-25): a scan the user starts, and a download
+         the user allowed, run as a foreground service with a progress notification. WorkManager holds a wake lock while its
+         worker is in the foreground (Processor.startForeground), so WAKE_LOCK is needed too. These permissions open no
+         connection by themselves (a download does, through net/ModelGateway: see the INTERNET entry below); all are listed on
+         the Privacy page. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <!-- The app is offline by design: make sure no dependency can merge INTERNET back in. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <!-- Libraries (the video player, WorkManager) add these; the app needs neither, so they are removed from the merged
-         manifest. Work after a reboot is rescheduled on the next app start instead. -->
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <!-- Model downloads (owner decision 12-25): the app downloads model files itself. INTERNET is an install-time permission:
+         Android cannot ask for it later. The ask is the in-app consent. No model file is fetched until the user says yes for that
+         model (or turns on Allow model downloads in Settings), every connection goes through net/ModelGateway, only over https
+         and only to the hosts of the model catalogue and the download servers they hand the files to (net/HostPolicy).
+         ACCESS_NETWORK_STATE lets WorkManager wait for Wi-Fi first (or for any network that is not roaming, when the user allowed
+         mobile data). Nothing else uses the network: no analytics, no crash reports, no update checks, and no photo, face, name
+         or identifier is ever sent. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- A library adds this; the app does not need it (work after a reboot is rescheduled on the next app start instead), so it
+         is removed from the merged manifest. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
 
     <application
         android:name=".GalleryApp"
         android:allowBackup="false"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
         android:fullBackupContent="@xml/backup_rules"
@@ -106,7 +116,7 @@
             </intent-filter>
         </activity>
 
-        <!-- WorkManager's foreground service, used by People "Scan now" and (heicconv) the JPG to HEIC run. Android 14+ needs the type declared. -->
+        <!-- WorkManager's foreground service, used by People "Scan now", the JPG to HEIC run and model downloads. Android 14+ needs the type declared. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"

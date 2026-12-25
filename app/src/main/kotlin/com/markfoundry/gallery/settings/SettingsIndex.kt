@@ -52,7 +52,9 @@ object SettingsIndex {
             g(null, c.mediaManagement),
         ),
         Page.PRIVACY to listOf(
-            g(null, c.noInternet),
+            g(null, c.internetUse),
+            g("Model downloads", c.allowDownloads, c.downloadOnMobile),
+            g("Downloaded models", c.downloadedModels),
             g("Permissions Photos asks for", c.permissions),
             g("On this phone only", c.onDevice),
             g("Search", r.saveRecentSearches, c.clearRecentSearches),
@@ -159,9 +161,10 @@ object SettingsIndex {
 
     /**
      * The live summary under a page's row on the home screen (design 5.38: generated from values, never static).
-     * [offline] is whether the installed app lacks the internet permission.
+     * [privacy] is the Privacy line, which follows the installed app's permissions and the download consent
+     * ([PrivacyReport.summary]); it is "Model downloads off" until the user allows one.
      */
-    fun summary(page: Page, s: AppSettings, env: Env, offline: Boolean = true): String = when (page) {
+    fun summary(page: Page, s: AppSettings, env: Env, privacy: String = "Model downloads off"): String = when (page) {
         Page.LOOK -> lookName(s)
         Page.THEME -> buildString {
             append(r.themeMode.label(s)).append(", ").append(colourName(s, env))
@@ -179,7 +182,7 @@ object SettingsIndex {
             VideoAutoplay.WITH_SOUND -> ", videos play with sound"
         }
         Page.DELETE_SHARE -> "Trash first, location " + if (s.stripLocationOnShare) "removed when sharing" else "kept when sharing"
-        Page.PRIVACY -> if (offline) "No internet permission" else "Has the internet permission"
+        Page.PRIVACY -> privacy
         Page.BACKUP -> "Save or restore a settings file"
         Page.SMART_SEARCH -> if (s.smartSearchEnabled) "On, finds photos by what is in them" else "Off"
         Page.HOME, Page.PEOPLE, Page.VAULT, Page.ABOUT, Page.LICENCES -> ""

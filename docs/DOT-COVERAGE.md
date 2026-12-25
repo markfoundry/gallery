@@ -49,6 +49,9 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Library: Stats row in the tools group, "folders are blurred" row | Yes | Emulator, light and dark |
 | Album options: "Blur thumbnails" entry; Settings > Privacy: Blurred folders card and the two switches | Yes | Emulator, Standard (Privacy card); Dot code only |
 | Settings: Smart search page (paragraph, model files, index, indexing switches), Privacy row | Yes | Emulator, dark |
+| Model download consent sheet (kit `ModalBottomSheet`, three-dot handle, icon well, file lines, Download / Not now) | Yes | Emulator, Dot dark and light, Standard light and dark, and at font scale 1.5 in Dot dark and Standard light (the facts scroll, Download and Not now stay in reach) |
+| Settings: Privacy, model downloads (statement card, Allow model downloads with its confirm dialog, Download on mobile data, Downloaded models row, On this phone only row) | Yes | Emulator, same combinations. The delete dialogs and the "Delete all models" row need a downloaded model: Code |
+| Settings: Smart search, Model files with Download (about 150 MB) next to Choose folder and Choose files | Yes | Emulator, same combinations. Progress bar, Cancel, Download now on mobile data and the failure texts need a running download: Code, and the words are unit tested (`ModelsTextTest`) |
 | Onboarding: welcome, manage-media sheet, library loading | Yes | Code (needs a fresh install) |
 | Partial-access banner (shared `Banner`) | Yes, already Dot | Code |
 | Library "Map" row (`SegmentedListItem`, mini dot world in the ink colour) | Yes | Emulator (Standard look, light); Dot and dark are code |

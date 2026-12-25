@@ -42,8 +42,40 @@ object I420 {
         }
     }
 
+    /**
+     * The I420 frame of a [w] x [h] picture (both even), two rows at a time: [readRow] fills `into` (exactly [w] ARGB
+     * pixels) with row `y`. Only rows 0 until [h] are asked for and only [w] pixels of each, so a photo with an odd side
+     * is encoded as its even region (see [OddSize]) and the comparison afterwards is of that region too.
+     */
+    fun frame(w: Int, h: Int, readRow: (y: Int, into: IntArray) -> Unit): ByteArray {
+        val out = allocate(w, h)
+        val r0 = IntArray(w)
+        val r1 = IntArray(w)
+        for (y in 0 until h step 2) {
+            readRow(y, r0)
+            readRow(y + 1, r1)
+            putRows(out, w, h, y, r0, r1)
+        }
+        return out
+    }
+
     /** The luma of one ARGB pixel, as [putRows] writes it. */
     fun luma(p: Int): Int = (19595 * ((p shr 16) and 0xFF) + 38470 * ((p shr 8) and 0xFF) + 7471 * (p and 0xFF) + 32768) shr 16
+}
+
+/**
+ * The encoder takes only even sides (4:2:0 chroma, and HeifWriter's buffer input throws on odd ones). A photo with an
+ * odd width and/or height is encoded without its last column and/or row: one pixel, never more.
+ */
+object OddSize {
+    fun isOdd(w: Int, h: Int): Boolean = w % 2 != 0 || h % 2 != 0
+
+    /** The even frame of a [w] x [h] photo, or null when a side would be trimmed to nothing. */
+    fun frame(w: Int, h: Int): Pair<Int, Int>? {
+        val fw = w - (w and 1)
+        val fh = h - (h and 1)
+        return if (fw < 2 || fh < 2) null else fw to fh
+    }
 }
 
 /** How close a HEIC is to the JPG it came from, on the planes the encoder was given. */

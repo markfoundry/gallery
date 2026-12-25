@@ -112,6 +112,7 @@ import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.MediaFolders
+import com.markfoundry.gallery.actions.RotateOutcome
 import com.markfoundry.gallery.actions.WriteResult
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
@@ -301,6 +302,8 @@ private fun ViewerContent(
     // cutout: the item "Cut out subject" is open for (a screen over the viewer; not kept across a restart).
     var cutoutId by remember { mutableStateOf<Long?>(null) }
     val cutoutItem = cutoutId?.let { liveById[it] } // gone from the library: the tool is gone and so must be the hidden toolbar
+    // rotatefix: a rotate that could not keep the photo's format, waiting for a yes to a JPEG copy.
+    var rotateAsk by remember { mutableStateOf<RotateAsk?>(null) }
     val autoHide = settings.tapToHideUi && !touchExploration
     val toggleChrome = { if (autoHide) chrome = !chrome }
 
@@ -476,13 +479,28 @@ private fun ViewerContent(
         }
     }
 
+    // rotatefix: the outcome says what happened in plain words; a JPEG copy is made only after the user says yes.
+    suspend fun reportRotate(out: RotateOutcome, item: MediaItem) {
+        if (out.result == WriteResult.FAILED) {
+            haptics.perform(HapticFeedbackType.Reject)
+            say(out.message)
+            return
+        }
+        if (out.result == WriteResult.DONE) forgetCachedImages(context, item)
+        // A rotated copy that landed where nothing is blurred says so instead (blurfix2).
+        report(out.result, out.message, "rotate", BlurredCopies.note(item, out.copyPath, PrivateBlur.current))
+    }
+
     fun rotate(item: MediaItem, degrees: Int) {
         scope.launch {
-            val rotated = actions.rotateNoting(item, degrees)
-            val r = rotated.result
-            if (r == WriteResult.DONE) forgetCachedImages(context, item)
-            val note = BlurredCopies.note(item, rotated.copyPath, PrivateBlur.current)
-            report(r, if (r == WriteResult.COPIED) "Saved a rotated copy" else "Rotated", "rotate", note)
+            val out = actions.rotateOutcome(item, degrees)
+            val offer = out.offer
+            if (offer != null) {
+                haptics.perform(HapticFeedbackType.Reject)
+                rotateAsk = RotateAsk(item, degrees, offer)
+            } else {
+                reportRotate(out, item)
+            }
         }
     }
 
@@ -880,6 +898,17 @@ private fun ViewerContent(
                 locationEditId = null
                 scope.launch { removeLocationAndSay(item, mode, actions.originals, snackbars) }
             },
+        )
+    }
+
+    rotateAsk?.let { ask ->
+        RotateOfferDialog(
+            ask,
+            onConfirm = {
+                rotateAsk = null
+                scope.launch { reportRotate(actions.rotateAsJpegCopy(ask.item, ask.degrees), ask.item) }
+            },
+            onDismiss = { rotateAsk = null },
         )
     }
 

@@ -105,4 +105,34 @@ class ExifBlockTest {
         assertTrue(f.hasGps)
         assertNotNull(f)
     }
+
+    @Test
+    fun aTrimmedUprightPhotoGetsItsNewPixelSizeAndKeepsEverythingElse() {
+        for (little in listOf(false, true)) {
+            val original = block(TiffBuilder(little).camera(orientation = 1, width = 4001, height = 3000, thumbnail = true))
+            // Without the trim flag nothing is patched, as before.
+            assertArrayEquals(original, ExifBlock.forUpright(original, 4000, 3000)!!)
+            val trimmed = ExifBlock.forUpright(original, 4000, 3000, resized = true)!!
+            assertEquals(original.size, trimmed.size)
+            val f = ExifBlock.facts(trimmed)!!
+            assertEquals(4000, f.pixelWidth)
+            assertEquals(3000, f.pixelHeight)
+            assertEquals(1, f.orientation)
+            // One pixel off does not turn the thumbnail sideways.
+            assertTrue(f.hasThumbnail)
+            assertTrue(f.hasGps)
+        }
+    }
+
+    @Test
+    fun aTurnedAndTrimmedPhotoIsBothUprightAndTheNewSize() {
+        // Sensor 4001 x 3000, orientation 6: upright 3000 x 4001, encoded as 3000 x 4000.
+        val original = block(TiffBuilder(false).camera(orientation = 6, width = 4001, height = 3000, thumbnail = true))
+        val out = ExifBlock.forUpright(original, 3000, 4000, resized = true)!!
+        val f = ExifBlock.facts(out)!!
+        assertEquals(1, f.orientation)
+        assertEquals(3000, f.pixelWidth)
+        assertEquals(4000, f.pixelHeight)
+        assertFalse(f.hasThumbnail)
+    }
 }

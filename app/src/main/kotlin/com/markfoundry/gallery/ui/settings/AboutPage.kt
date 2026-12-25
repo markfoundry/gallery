@@ -19,7 +19,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,7 +49,7 @@ import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Version, the working name, the licence and the offline promise. Nothing here opens a link. */
+/** Version, the working name, the licence and the network promise. Nothing here opens a link. */
 @Composable
 fun AboutCard(facts: PackageFacts, shape: Shape, flash: Boolean) {
     val name = stringResource(R.string.app_name)
@@ -68,7 +68,10 @@ fun AboutCard(facts: PackageFacts, shape: Shape, flash: Boolean) {
                 "PolyForm Strict 1.0.0. Free for personal and other noncommercial use. Sharing copies and making changed versions are not allowed.",
             )
             AboutLine(Icons.Outlined.Copyright, "Copyright", "Copyright (c) 2026 Priyanshu Garg")
-            AboutLine(Icons.Outlined.WifiOff, "Offline", "No links, no update checks, no account. Everything here works without a connection.")
+            AboutLine(
+                Icons.Outlined.CloudDownload, "Network",
+                "No links, no update checks, no account. The only connection Photos makes is a model download you allowed.",
+            )
         }
     }
 }
@@ -122,7 +125,7 @@ fun LicenceTexts(flash: Boolean) {
                 LicenceText(licence, segmentShape(rows - 1, rows))
             }
         }
-        // Smart search's model: not in the app, added by the user, listed with its own licence.
+        // Smart search's model: not in the app (downloaded after the user agrees, or added from a folder), listed with its own licence.
         for ((licence, models) in OpenSourceLicences.models.groupBy { it.licence }) {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
                 GroupLabel("Models")
