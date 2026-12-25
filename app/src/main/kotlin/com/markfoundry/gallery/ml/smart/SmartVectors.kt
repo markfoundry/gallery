@@ -5,18 +5,18 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Every Smart search constant that decides what a search returns or how a scan runs, in one place. The thresholds are
- * conservative first guesses: they were checked only on synthetic images and the emulator's 14 sample photos, never on
- * a real library (docs/SMART-SEARCH.md, "Tuning"). Change them here and the tests that pin them on purpose.
+ * Every Smart search constant that decides what a search returns or how a scan runs, in one place. The thresholds were
+ * set from the emulator runs in docs/SMART-SEARCH.md ("Tuning"): synthetic drawings and the emulator's sample photos,
+ * never a real library. Change them here and the tests that pin them on purpose.
  */
 object SmartTuning {
     /**
      * A photo is a result when its cosine to the query is at least the best photo's minus [DELTA], and never below
-     * [FLOOR]. CLIP ViT-B/32 puts a matching photo and its caption at about 0.25 to 0.35 and unrelated pairs at about
-     * 0.10 to 0.20 (typical figures for this model, not measured on the owner's photos). [FLOOR] keeps a query with no
-     * real match (or gibberish) from listing the least bad photos; [DELTA] keeps only the cluster near the best match.
+     * [FLOOR]. Measured with this int8 model: queries that matched scored 0.26 to 0.32 at the top, queries with nothing
+     * to find ("bike" over app icons, "juice", "christmas") topped out at 0.21 to 0.23. [FLOOR] sits between the two so
+     * a query with no real match lists nothing; [DELTA] keeps only the cluster near the best match when there is one.
      */
-    const val FLOOR = 0.21f
+    const val FLOOR = 0.25f
     const val DELTA = 0.06f
 
     /** At most this many results. */
@@ -28,14 +28,28 @@ object SmartTuning {
     /** The text model stays loaded this long after the last search, then its memory is given back. */
     const val TEXT_SESSION_KEEP_MS = 60_000L
 
-    /** Photos per model run in a scan (one checkpoint each). */
+    /** Photos per scan step: each step is written to the index before the next starts (the resume point). */
     const val BATCH = 8
 
-    /** ONNX Runtime threads for the image model. */
+    /**
+     * Images per model run. One: the model quantises activations over the whole run, so batching made each vector depend
+     * on its neighbours (cosine 0.988 to the single-image vector) for only 20% more speed on the emulator.
+     */
+    const val MODEL_BATCH = 1
+
+    /** ONNX Runtime threads (emulator, 4 cores: 2 threads 43 images/s, 4 threads 46, 6 threads 32). */
     const val THREADS = 4
 
     /** A photo that could not be read is tried again after this long (or at once when its file changes). */
     const val RETRY_UNREADABLE_MS = 30L * 24 * 60 * 60 * 1000
+
+    /**
+     * The first-scan estimate on the Smart search page, in photos a second. [SCAN_RATE_FAST] is the emulator's measured
+     * speed (docs/SMART-SEARCH.md, "Speed"); [SCAN_RATE_SLOW] allows for a phone that has to make most thumbnails first,
+     * a guess only a real phone can confirm.
+     */
+    const val SCAN_RATE_SLOW = 10f
+    const val SCAN_RATE_FAST = 40f
 
     /** Typed text shorter than this is never sent to the model. */
     const val MIN_QUERY_CHARS = 2

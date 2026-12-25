@@ -49,7 +49,7 @@ class SmartScanner(
     private val now: () -> Long = System::currentTimeMillis,
     private val nanos: () -> Long = System::nanoTime,
     private val checkpoint: Int = SmartTuning.BATCH,
-    private val modelBatch: Int = 1,
+    private val modelBatch: Int = SmartTuning.MODEL_BATCH,
 ) {
     fun run(manual: Boolean = false, shouldStop: () -> Boolean = { false }, onProgress: (SmartProgress) -> Unit = {}): SmartOutcome {
         if (!enabled()) return end(onProgress, SmartPhase.NOT_ENABLED, SmartOutcome.NOT_ENABLED)
@@ -197,7 +197,8 @@ object SmartNotices {
             photos <= 0 -> "no time"
             b <= 1 -> "about a minute"
             a == b -> "about $a minutes"
-            b >= 120 -> "about ${(a + 30) / 60} to ${(b + 30) / 60} hours"
+            b >= 120 && a >= 60 -> "about ${(a + 30) / 60} to ${(b + 30) / 60} hours"
+            b >= 120 -> "about $a minutes to ${(b + 30) / 60} hours"
             else -> "about $a to $b minutes"
         }
     }

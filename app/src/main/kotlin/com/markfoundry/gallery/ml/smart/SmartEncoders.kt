@@ -20,7 +20,7 @@ interface TextModel : AutoCloseable {
  * (`DynamicQuantizeLinear` over the whole batch), so an image's vector depends slightly on what it shares a run with;
  * docs/SMART-SEARCH.md has the measured difference and why the scan runs one image at a time.
  */
-class ImageEncoder(private val model: ImageModel, private val modelBatch: Int = 1) : AutoCloseable {
+class ImageEncoder(private val model: ImageModel, private val modelBatch: Int = SmartTuning.MODEL_BATCH) : AutoCloseable {
     fun encode(images: List<ArgbImage>): List<FloatArray?> {
         val out = ArrayList<FloatArray?>(images.size)
         for (chunk in images.chunked(modelBatch.coerceAtLeast(1))) {

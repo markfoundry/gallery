@@ -188,5 +188,7 @@ class SmartScannerTest {
         assertEquals("Getting ready", SmartNotices.notice(SmartProgress(SmartPhase.RUNNING)).text)
         assertEquals("about 17 to 52 minutes", SmartNotices.estimate(6252, slow = 2f, fast = 6f))
         assertEquals("about a minute", SmartNotices.estimate(30, slow = 2f, fast = 6f))
+        assertEquals("about 25 minutes to 2 hours", SmartNotices.estimate(60_000, slow = 8f, fast = 40f))
+        assertEquals("about 3 to 8 hours", SmartNotices.estimate(60_000, slow = 2f, fast = 6f))
     }
 }

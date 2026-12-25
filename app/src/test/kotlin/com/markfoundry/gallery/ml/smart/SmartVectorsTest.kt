@@ -65,9 +65,22 @@ class SmartVectorsTest {
     }
 
     @Test
+    fun theDefaultsOnScoresMeasuredOnTheEmulator() {
+        // "car" over the emulator's app-icon photos: no car anywhere, so nothing is listed.
+        val car = listOf(SmartHit(1, 0.2332f), SmartHit(2, 0.2325f), SmartHit(3, 0.2278f), SmartHit(4, 0.2040f))
+        assertTrue(SmartVectors.select(car).isEmpty())
+        // "a red image" over synthetic drawings: the red one first, then the two that are mostly red.
+        val red = listOf(SmartHit(1, 0.2803f), SmartHit(2, 0.2579f), SmartHit(3, 0.2563f), SmartHit(4, 0.2260f))
+        assertEquals(listOf(1L, 2L, 3L), SmartVectors.select(red).map { it.id })
+        // "christmas tree": the tree only; the plain green square (0.239) is not a Christmas tree.
+        val tree = listOf(SmartHit(1, 0.3012f), SmartHit(2, 0.2390f), SmartHit(3, 0.2168f))
+        assertEquals(listOf(1L), SmartVectors.select(tree).map { it.id })
+    }
+
+    @Test
     fun theDefaultsAreTheDocumentedOnes() {
         // Changing a tuning constant is a decision: update docs/SMART-SEARCH.md ("Tuning") with it.
-        assertEquals(0.21f, SmartTuning.FLOOR)
+        assertEquals(0.25f, SmartTuning.FLOOR)
         assertEquals(0.06f, SmartTuning.DELTA)
         assertEquals(300, SmartTuning.MAX_RESULTS)
         assertEquals("a photo of %s", SmartTuning.PROMPT)
