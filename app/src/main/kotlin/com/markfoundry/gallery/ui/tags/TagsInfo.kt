@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Sell
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChipDefaults
@@ -119,7 +118,8 @@ fun TagsInfoRow(item: MediaItem, modifier: Modifier = Modifier) {
                 }
             }
         }
-        InfoLine(Icons.Outlined.StarBorder) {
+        // No icon here: a star in the gutter reads as a sixth star of the rating.
+        InfoLine(null) {
             Column {
                 StarRating(stars, { n -> store.update { it.setStars(listOf(item), n) } }, Modifier.semantics { contentDescription = TagText.ratingSpoken(stars) })
                 LabelPicker(label, { n -> store.update { it.setLabel(listOf(item), n) } })
@@ -129,9 +129,9 @@ fun TagsInfoRow(item: MediaItem, modifier: Modifier = Modifier) {
     if (sheet) TagSheet(listOf(item)) { sheet = false }
 }
 
-/** One row of the Info sheet: a 24 dp icon, then [content] (the same gutter as the details rows). */
+/** One row of the Info sheet: a 24 dp icon (or an empty gutter), then [content] (the same gutter as the details rows). */
 @Composable
-private fun InfoLine(icon: androidx.compose.ui.graphics.vector.ImageVector, content: @Composable () -> Unit) {
+private fun InfoLine(icon: androidx.compose.ui.graphics.vector.ImageVector?, content: @Composable () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -139,7 +139,11 @@ private fun InfoLine(icon: androidx.compose.ui.graphics.vector.ImageVector, cont
             .padding(horizontal = Spacing.l - Spacing.xs, vertical = Spacing.xs),
         verticalAlignment = Alignment.Top,
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Spacing.sm).size(Spacing.icon))
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Spacing.sm).size(Spacing.icon))
+        } else {
+            Spacer(Modifier.size(Spacing.icon))
+        }
         Spacer(Modifier.width(Spacing.listItemHorizontal))
         Column(Modifier.weight(1f)) { content() }
     }

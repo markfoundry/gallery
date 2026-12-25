@@ -132,3 +132,16 @@ uses `MaterialTheme.colorScheme`. Every label also has a name read by TalkBack, 
 `TagStoreTest` (ordering, healing, restore), `TagSearchTest` (parser, filters, suggestions, 50k index overlay),
 `TagSuggestTest` (ranking with synthetic vectors, cache file), `TagTextTest` (copy), plus the existing lint tests
 (`DotKitGuardTest`, `DpLiteralLintTest`, `StoredDataTest`, `RouteTest`, `SmartPurityTest`).
+
+## 11. How it was checked (25 Dec, emulator stax_test, arm64)
+
+- **Release build, real Smart search model files:** installed the R8-shrunk release APK, installed the CLIP files with
+  the folder picker, let the scan index part of the library, opened a photo's Info sheet. The vocabulary was embedded
+  by the text model, the stored vector was read, and three chips appeared ("sunset" first for a drawn sunset). Then
+  Add tag, create two tags, rename dialog, colour dot, options sheet, Library > Tags card, Tags list, a tag's grid.
+  `adb logcat -b crash -d` held nothing for the app.
+- **Seen in Classic, light, font scale 1.0 only.** Dot, other Looks, dark and font scale 1.5 were NOT seen: the
+  emulator's System UI stopped responding while the Smart search scan ran next to it, and the session was ended. They
+  are code-checked (kit wrappers, 48 dp targets, no raw dp, the lint tests) and listed as "Code" in `DOT-COVERAGE.md`.
+- **Not exercised on a device:** the selection "Tag..." sheet with a mixed state, `#tag` and the filter groups in
+  Search (all unit-tested), merge and delete with Undo.
