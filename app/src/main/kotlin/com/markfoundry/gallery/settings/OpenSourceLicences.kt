@@ -26,6 +26,7 @@ object OpenSourceLicences {
                 "androidx.collection", "androidx.arch.core", "androidx.concurrent", "androidx.startup", "androidx.tracing", "androidx.profileinstaller",
                 "androidx.emoji2", "androidx.autofill", "androidx.appcompat", "androidx.customview", "androidx.interpolator", "androidx.recyclerview",
                 "androidx.vectordrawable", "androidx.versionedparcelable", "androidx.graphics", "androidx.window",
+                "androidx.heifwriter", // heicconv: Cleanup "Save space: JPG to HEIC"
             ),
         ),
         Library("Media3 (video playback)", "The Android Open Source Project", Licence.APACHE_2, listOf("androidx.media3")),

@@ -19,6 +19,7 @@ androidx.customview
 androidx.emoji2
 androidx.exifinterface
 androidx.graphics
+androidx.heifwriter
 androidx.interpolator
 androidx.lifecycle
 androidx.media3
