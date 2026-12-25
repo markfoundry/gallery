@@ -2,12 +2,13 @@
 
 Written 25 Dec 2026 (branch `feat/cutout`). The viewer's More menu has **Cut out subject** for still photos. It lifts the main subject out of its background on the phone, shows it on see-through, white, black or an accent colour, and then shares it as a transparent PNG, saves a new PNG copy, or copies it. The original is never changed.
 
-Nothing here uses the network. The model is 4.5 MB and ships inside the app.
+The model is a 4.6 MB file that is **downloaded on request, not shipped in the app** (owner decision 25 Dec 2026, section "The model" below). Nothing else here uses the network; once the file is on the phone the cut-out runs offline.
 
 ## What the person sees
 
 - Where: viewer > More > **Cut out subject**. Shown for JPEG, PNG, WebP, HEIC, HEIF, AVIF (Android 12+) and BMP photos. Not shown for videos, GIFs, vectors, icons, RAW files, formats the phone cannot decode, or items in the Trash (`CutoutSupport.canCutOut`). An animated WebP, AVIF or HEIF is refused on opening ("Animated pictures can't be cut out").
 - A full-screen tool over the viewer, always dark like the editor (the dark scheme of the user's accent, or the Dot dark scheme).
+- **Without the model file** (a fresh install, or after Delete under Settings > Privacy > Downloaded models) the menu entry is still there. Opening it asks for the file: the consent sheet of the other models (the file, its exact size, `github.com` and its release servers, what is sent, what is checked, Download or Not now), or the download at once when Allow model downloads is on. The stage then shows "Cut out needs a model" with its size, and the download's state in the words of the Settings rows: Downloading with a bar and Cancel; "Waiting for Wi-Fi" with "Download now on mobile data" (downloads use Wi-Fi unless mobile data is allowed, and wait while the battery is low); "Waiting for a connection"; and for a failure the plain reason (no connection, no space, the server busy or no longer having the file, a file that did not match its fingerprint) with Try again where another try can help. After "Not now" it does not ask again in that opening: its Download button does. When the file is ready the cut-out starts by itself; closing the screen leaves the download running, and opening Cut out subject later runs at once (`CutoutModelGate`, `CutoutText.modelBody`).
 - While it works: the photo, dimmed, with the loader of the current look (the Dot loader under Dot) and "Finding the subject".
 - Then the subject settles in over a checkerboard (`Checkerboard`), with these controls:
   - **Background:** see-through, white, black, or the accent colour. Preview only; the files are always see-through (a line under the choices says so).
@@ -25,7 +26,7 @@ All pure Kotlin except the four Android classes noted below, unit tested on the 
 
 1. **Decode** the photo for the screen: `ImageDecoder`, software bitmap, sRGB, at most 1600 px along the long side (`CutoutDecoder`, `CutoutSizing.PREVIEW_MAX_SIDE`). EXIF rotation is applied by the decoder.
 2. **Model input** (`BoxDownsampler`, `ModelInput`), the way rembg feeds U-2-Net small: area-average to 320 x 320, RGB, divide by the largest value in the picture, subtract the mean (0.485, 0.456, 0.406), divide by the std (0.229, 0.224, 0.225), planar NCHW. The photo is read a band of rows at a time, so no full-size array is ever made.
-3. **Model** (`OrtMatteModel`): ONNX Runtime CPU, 2 to 4 threads, only the first output (the fused answer, `d0`) is requested.
+3. **Model** (`OrtMatteModel`): ONNX Runtime CPU, 2 to 4 threads, only the first output (the fused answer, `d0`) is requested. Its bytes come from `CutoutModelSource` (the downloaded file, size and SHA-256 checked again at every load).
 4. **Matte** (`Matte`): min-max normalise to 0..1; the 320 x 320 matte is kept. Any size of alpha is one bilinear resize away (half-pixel centres, edges clamped), so the full-size alpha only exists while a file is written.
 5. **Verdict** (`CutoutVerdict`): "no subject" when the model's strongest answer is below 0.1 or the subject covers under 0.5% of the picture.
 6. **Preview** (`CutoutRender`): alpha at the preview size, soften edge, optional sticker border; drawn into a bitmap off the main thread. A slider drag redraws after a 40 ms pause; redraws run one at a time on a single background thread, and a newer value stops an older one at its next row (the resize, the blur and the distance transform look for cancellation in their loops and before the bitmap is made), so a drag never leaves two sets of working arrays alive. The first picture is not drawn twice.
@@ -49,14 +50,14 @@ A saved cut-out (Save) is a separate, ordinary file in `Pictures/Cutouts/`: any 
 | | |
 |---|---|
 | Model | U-2-Net small (`u2netp`), 4.5 MB |
-| File | `app/src/main/assets/models/cutout_u2netp.onnx` (the owner's copy of rembg's `u2netp.onnx`), 4,574,861 bytes |
-| SHA-256 | `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8` (`CutoutModelFile`, checked on every load and by `CutoutModelFileTest`) |
+| File | `u2netp.onnx`, 4,574,861 bytes (4.6 MB), **downloaded on request** into the app's `no_backup/models/u2netp/` (`ModelCatalog.CUTOUT`). It is not in the APK, not in `assets/` and not in git |
+| SHA-256 | `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8` (pinned once, in the catalogue; `CutoutModelFile` reads it from there, checks it on every load, and `CutoutModelFileTest` and `ModelCatalogTest` pin the values) |
 | Licence | Apache-2.0, U-2-Net by Xuebin Qin and the authors (https://github.com/xuebinqin/U-2-Net). The LICENSE file there (fetched 25 Dec 2026) is the standard Apache 2.0 text; `licenses/Apache-2.0.txt` has the same terms without the unfilled appendix |
-| Hosting | rembg's release assets (https://github.com/danielgatis/rembg), credited in `NOTICE`. The exact download URL was not recorded: the owner supplied the file and it is pinned by its checksum |
+| Hosting | rembg's release assets: `https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx` (GitHub answers 302 to `release-assets.githubusercontent.com`, checked with a HEAD request on 25 Dec 2026, nothing downloaded), credited in `NOTICE`. The file is pinned by its checksum, so a changed file on the server only makes a download fail |
 | Input | `input.1`, 1 x 3 x 320 x 320 float32 |
 | Outputs | `1959` to `1965` (seven, side outputs and the fused one); the first is used |
 
-The file sits in the same folder as People's two models. Its size and checksum are pinned in `ModelFiles` (`CUTOUT_BYTES`, `CUTOUT_SHA256`, tested in `ModelIoTest`) but it is not one of `ModelFiles.pins()`, so People's status checks are unchanged (section 10 of `models.md`). It is stored uncompressed (`noCompress onnx`). Only the model's bytes are read at run time; the session is opened for one cut-out and closed again.
+The file is not People's: it has no entry in `ModelFiles`, so People's status checks never see it (sections 10 and 11 of `models.md`). Only the model's bytes are read at run time; the session is opened for one cut-out and closed again. Where it is listed for the user: Settings > Privacy > Downloaded models always shows "Cutout model" (Cutout has no settings page of its own), with its state and size (4.6 MB), Download (about 5 MB) and Delete; Delete switches Cut out off until the file is downloaded again.
 
 ## What is stored on the phone
 
@@ -73,9 +74,12 @@ The model is small (4.5 MB against 176 MB for the full U-2-Net). Expect:
 - **Subjects cut by the frame, tiny subjects, shadows and reflections:** a shadow or reflection under the subject is often kept as part of it.
 - **Flat graphics and screenshots:** treated as one object.
 
-If real photos show these too often, the way forward is the larger model as an optional install, like Smart search's files (the user adds the file; nothing is downloaded by the app). Candidates, all for the owner to approve and none downloaded: U-2-Net full (176 MB, Apache-2.0), IS-Net general use (about 170 MB, Apache-2.0), `silueta` (43 MB, a compressed U-2-Net; licence not checked). The code would only need another file name, input size and pin: `CutoutEngine`, `Matte` and the screen do not depend on the model.
+If real photos show these too often, the way forward is the larger model as an optional install, like Smart search's files (another catalogue entry, downloaded after the same consent). Candidates, all for the owner to approve and none downloaded: U-2-Net full (176 MB, Apache-2.0), IS-Net general use (about 170 MB, Apache-2.0), `silueta` (43 MB, a compressed U-2-Net; licence not checked). The code would only need another file name, input size and pin: `CutoutEngine`, `Matte` and the screen do not depend on the model.
 
 ## UNVERIFIED until the owner's phone runs real photos
+
+- **The real download** (feat/cutoutdl): never run against GitHub, from this app or anywhere in this work. Not seen: the 302 from `github.com` to `release-assets.githubusercontent.com` followed by the gateway, the resume with `Range` and `If-Range` through GitHub's CDN, the WorkManager foreground download on a real phone. Everything else about it is the other models' code (docs/models.md 10.9), which a local fake server exercised on the emulator.
+- **The new rows in the Dot look and in dark**: the model panel of the Cut out screen and the Cutout row under Downloaded models use the same components as the Live Text rows (`EmptyState`, `ModelProgress`, `ModelActions`); `DotKitGuardTest` passes, but the Dot look (light and dark) was not seen.
 
 - Preprocessing is rembg's recipe written from memory of `rembg/sessions/u2net.py` (resize 320, divide by the maximum, mean and std, RGB). Check: run rembg on one photo and compare its matte with the app's.
 - Which output is the best: the first one declared by the file is used. The emulator log prints the output names (`1959` to `1965`).
@@ -92,6 +96,17 @@ If real photos show these too often, the way forward is the larger model as an o
 
 ## Tests
 
-`app/src/test/kotlin/com/markfoundry/gallery/ml/cutout/`: sizing caps, the box downsampler (area average, up and down, bands), rembg input, matte (min-max, bilinear, feather, radius, coverage), compositing and the checkerboard, sticker outline (distance transform), the PNG writer (read back with a small CRC-checking reader in `PngReader`: alpha and colours survive, several IDAT chunks, one pixel and one row), the engine on a fake model (size, coverage, cancel, stages, wrong-size answer), the renderer (colour kept under transparency, sticker border, soften edge, PNG round trip), eligibility and file names, failure kinds, the model pin. Also `ui/viewer/cutout/` (texts, share folder clean-up) and `LibraryLeftoversTest` (cut-out folders go with the photo).
+`app/src/test/kotlin/com/markfoundry/gallery/ml/cutout/`: sizing caps, the box downsampler (area average, up and down, bands), rembg input, matte (min-max, bilinear, feather, radius, coverage), compositing and the checkerboard, sticker outline (distance transform), the PNG writer (read back with a small CRC-checking reader in `PngReader`: alpha and colours survive, several IDAT chunks, one pixel and one row), the engine on a fake model (size, coverage, cancel, stages, wrong-size answer), the renderer (colour kept under transparency, sticker border, soften edge, PNG round trip), eligibility and file names, failure kinds, the model pin (`CutoutModelFileTest`), the download source (`CutoutModelSourceTest`: nothing downloaded, the right file, a wrong file refused, a half download ignored, delete switches it off, and no cut-out file in `assets/`). Also `ui/viewer/cutout/` (texts including the model panel's, `CutoutModelGateTest` for when the screen asks, shows the panel and starts, share folder clean-up) and `LibraryLeftoversTest` (cut-out folders go with the photo).
 
 Run on the emulator (debug build): More menu entry, working then ready state, the four backgrounds, Sticker, Soften edge, Save (a 538 x 538 sticker PNG appeared in the grid), Copy (Android's clipboard preview showed the image), Share (the system chooser opened and a second action reused the cached file). The release build was not run: see UNVERIFIED. ONNX Runtime has its keep rule (`-keep class ai.onnxruntime.** { *; }` in `proguard-rules.pro`), the same one People's models rely on.
+
+## Moving from bundled to downloaded (what changed, 25 Dec 2026, `feat/cutoutdl`)
+
+1. `assets/models/cutout_u2netp.onnx` removed from the tree (`git rm`); `ModelFiles.CUTOUT`, `CUTOUT_BYTES` and `CUTOUT_SHA256` removed; `CutoutModelFile` reads the catalogue's pin (name `u2netp.onnx`, not the old asset name).
+2. `OrtMatteModel.open` reads through `CutoutModelSource` (`BundledOrDownloaded(store) { null }`) and fails with a `ModelLoadException` without the file.
+3. `CutoutScreen` follows `ModelRuntime.ui(ModelCatalog.CUTOUT)`: asks once when the file is missing, shows the model panel, starts the cut-out when the file is ready (`CutoutModelGate`). Settings > Privacy > Downloaded models always lists the Cutout model.
+4. Words: NOTICE, PRIVACY.md, README (size and a Cut out line), `PrivacyReport`, docs/models.md section 11, docs/play findings F1.
+
+Release build: `app-release.apk` went from **42,264,334** bytes (main, 8d26e3b) to **37,689,332** bytes, and `unzip -l` shows only People's two files under `assets/models/` (no `u2netp`, no `cutout_u2netp`).
+
+Run on `emulator-5556` (the release build of this branch, nothing downloaded: Download was never tapped, no real host was reached): with no model on the phone, viewer > More > Cut out subject opened the screen and raised the consent sheet at once ("Download the Cutout model?", 4.6 MB in 1 file, `u2netp.onnx: 4,574,861 bytes, SHA-256 309c8469258d`, Source github.com with its two release servers, Download / Not now). "Not now" allowed nothing, left no consent file and showed "Cut out needs a model" with its size and "Download (about 5 MB)". With the pinned file pushed into the app's `no_backup/models/u2netp/` by adb (emulator only, from the owner's local copy in `tmp/models/dl`), reopening it ran: `CutoutRunner` logged the model opened in 139 ms and the subject found in 1,100 ms (1600 x 1200 sample), the same screen as before. Settings > Privacy > Downloaded models showed "Cutout model, Downloaded. 4.6 MB on this phone" with Delete; Delete and its confirm removed the folder and the row went back to "Not downloaded. 4.6 MB" with "Download (about 5 MB)". No crash lines for the app in `logcat -b crash`. Not seen: the download bar, Waiting for Wi-Fi, a failure, and the Dot look (they need a real download or another look).

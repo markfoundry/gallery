@@ -61,7 +61,7 @@ object OpenSourceLicences {
 
     /**
      * Model files, not libraries. Smart search's is not in the APK (downloaded after the user agrees, or added by the user, docs/models.md section 10); People's two
-     * face models are in the APK (`assets/models/`, docs/models.md); Live Text's two OCR models are downloaded like Smart search's (docs/LIVE-TEXT.md). Their licences are listed with the app's notices too,
+     * face models are in the APK (`assets/models/`, docs/models.md); Live Text's two OCR models and the cut-out's U-2-Net are downloaded like Smart search's (docs/LIVE-TEXT.md, docs/CUTOUT.md). Their licences are listed with the app's notices too,
      * in a group of their own.
      */
     val models = listOf(

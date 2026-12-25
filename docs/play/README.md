@@ -74,7 +74,7 @@ Best case about six weeks from the day the account is created and verified, and 
 | 2 | **Licence: option A.** Reword About, keep PolyForm Strict for the code | Exact replacement sentences for the About rows | `LEGAL.md` section 5.3 |
 | 3 | **Account type: personal** | The 12 testers for 14 days gate applies. Recruit, run, top-up and week-by-week plan | `ACCOUNT-AND-RELEASE.md` section 3b |
 | 4 | **Store name: not yet.** A names agent is choosing (`docs/brand/NAMES.md` will land on main) | Placeholder `<app name>` stays. The exact files to change are listed below | "When the name is decided", below |
-| 5 | **Cutout and Live Text models are downloaded on request** through the catalogue, same consent flow as Smart search. Only the two People face models are inside the APK | Docs updated: `DATA-SAFETY.md`, `PERMISSIONS.md`, `PRIVACY-POLICY.md`, `site/privacy.html`, `LEGAL.md`, `LISTING.md`. The app code and `PRIVACY.md` still need the builders (findings F1, F2, F3) | Findings |
+| 5 | **Cutout and Live Text models are downloaded on request** through the catalogue, same consent flow as Smart search. Only the two People face models are inside the APK | Docs updated: `DATA-SAFETY.md`, `PERMISSIONS.md`, `PRIVACY-POLICY.md`, `site/privacy.html`, `LEGAL.md`, `LISTING.md`. The app code follows: Cutout on `feat/cutoutdl` (finding F1 fixed), Live Text is already downloaded on main (F2 fixed) | Findings |
 
 ### Still open (owner)
 
@@ -82,7 +82,7 @@ Best case about six weeks from the day the account is created and verified, and 
 2. **Where the privacy policy lives:** a public URL, not a PDF, not editable (CONFIRMED, answer/10144311). The repository is private and nothing has been published.
 3. **Public support email.**
 4. **When to book the lawyer check for People** (condition 6): before the production release at the latest.
-5. For the builders: take the Cutout file out of the APK, make Live Text read the downloaded files, and name the OCR dictionary file (findings F1, F2; `LEGAL.md` section 2, gap 8).
+5. Done by the builders: the Cutout file is out of the APK (`feat/cutoutdl`, finding F1) and Live Text reads the downloaded files (F2). Still open: name the OCR dictionary file (`LEGAL.md` section 2, gap 8).
 
 ## When the name is decided: exactly what changes
 
@@ -113,7 +113,7 @@ The docs were written against main b309490 and updated for aa92dc7 (the pack mer
 | `feat/usbbackup` merged | `PRIVACY-POLICY.md` and `site/privacy.html` (the permission table says "a backup" in the background row: remove the word if the branch is not in the build). `PERMISSIONS.md` section 5 use case 5 and script F. `LISTING.md` section 4 (add the drive line). `DATA-SAFETY.md` section 6 (user-initiated copies). It adds no permission; only the foreground service comment changes |
 | `feat/icon3d` merged | `LISTING.md` section 7 (feature graphic uses the final icon). `TARGET-AUDIENCE.md` section 4 (the icon must not look child-directed). The listing icon is a 512 by 512 32-bit PNG up to 1024 KB (CONFIRMED) |
 | `feat/playtech` merged | `ACCOUNT-AND-RELEASE.md` sections 5 and 6 (script names, the check). The merged-manifest allow-list must still equal the table in `PERMISSIONS.md` section 1. Whether conversion uses `mediaProcessing` |
-| Cutout reads the downloaded file (finding F1 fixed) | `assets/models/cutout_u2netp.onnx` is gone, `ml/cutout/CutoutAndroid.kt` reads the download, the first use shows the consent sheet. `DATA-SAFETY.md` section 9 F1 can be removed |
+| Cutout reads the downloaded file (finding F1 fixed on `feat/cutoutdl`) | `assets/models/cutout_u2netp.onnx` is gone, `ml/cutout/CutoutAndroid.kt` reads the download through `CutoutModelSource`, the first use shows the consent sheet. `DATA-SAFETY.md` section 9 F1 can be removed once merged |
 | Any change to the model downloads, the hosts or the headers | `PRIVACY-POLICY.md` section "The one network use", `DATA-SAFETY.md` sections 4 and 5, the in-app consent sheet |
 | Store name chosen | Replace `<app name>` in every file; re-run the Play search, domain and trademark checks on the exact string |
 
@@ -121,9 +121,9 @@ The docs were written against main b309490 and updated for aa92dc7 (the pack mer
 
 | # | Where | What | Effect |
 |---|---|---|---|
-| F1 | `PRIVACY.md` and `docs/models.md` section 10 vs the code | Say Cutout is downloaded, and since 25 Dec 2026 that is the decision. On main aa92dc7 the file is still in `app/src/main/assets/models/cutout_u2netp.onnx`, `ml/cutout/CutoutAndroid.kt` reads it from the assets, and `CutoutModelFile.kt` says "bundled" | Builders: remove the file, read the download, show the consent sheet on first use. The Play docs already say "downloaded" |
+| F1 | `PRIVACY.md` and `docs/models.md` section 10 vs the code | Say Cutout is downloaded, and since 25 Dec 2026 that is the decision | **Fixed on `feat/cutoutdl`:** the file is out of `app/src/main/assets/models/`, `ml/cutout/CutoutAndroid.kt` reads the download and `CutoutModelFile.kt` says so. The Play docs already said "downloaded" |
 | F2 | `PRIVACY.md` and `docs/models.md` section 10 vs `feat/livetext` | Say Live Text is downloaded (the decision). The branch bundles the two OCR files in the APK and its `NOTICE` says "bundled in the app" | Builders: change the branch to read the files from the catalogue before it merges |
-| F3 | `app/build.gradle.kts` line 198 | Comment says "Models are not bundled". The two People models are bundled (and Cutout, until F1 is fixed) | Comment only: "the two People models are bundled, the others are downloaded" |
+| F3 | `app/build.gradle.kts` line 198 | Comment says "Models are not bundled". The two People models are bundled | Comment only: "the two People models are bundled, the others are downloaded" |
 | F4 | `ui/onboarding/OnboardingCopy.kt` | The welcome says "Four Looks"; README and site say five | Check which is right before screenshots |
 | F5 | `settings/OpenSourceLicences.kt` vs `NOTICE` | ONNX Runtime is "(People, on the phone)" in the app and "(People and Smart search, on the phone)" in NOTICE | Wording only |
 | F6 | `NOTICE` (CLIP block) | Says the CLIP licence text "has not yet been compared with the LICENSE file in the CLIP repository". I compared it on 25 Dec 2026: the app's text matches upstream | Update the `NOTICE` sentence (`LEGAL.md` section 2) |

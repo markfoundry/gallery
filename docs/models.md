@@ -11,7 +11,8 @@ nothing else.
 
 Live Text (copy text from a photo, search the text in photos; two PP-OCRv4 files, downloaded on request) is in
 [LIVE-TEXT.md](LIVE-TEXT.md). Its files are `ModelCatalog.OCR` (section 10 below) and are not in the APK; they have no
-entry in `ModelFiles`, so People's status check never sees them.
+entry in `ModelFiles`, so People's status check never sees them. Cut out subject's one file is downloaded the same way
+(`ModelCatalog.CUTOUT`, [CUTOUT.md](CUTOUT.md), section 11 below).
 
 **Status (25 Dec 2026): the two files are approved, pinned and bundled in `assets/models/` (YuNet `2023mar` 232,589 B, SFace `2021dec_int8` 9,896,933 B; sha256 pins in `ModelFiles`). Face detection and recognition have never run on a real photo until the owner turns People on, on the phone.** Older text below: The model files are not in the
 repository, the pre- and post-processing is tested only against fake tensors, and the screens were checked
@@ -478,18 +479,27 @@ screen: on, every model may be fetched without a sheet; off withdraws it and eve
   is sent, what is checked, the network rule, the licence, and Download / Not now. Dot-styled and right in every Look.
 - **Settings > Privacy:** the statement card (the honest sentence), Allow model downloads, Download on mobile data,
   Downloaded models (each model that is here, with its size, state and Delete after a confirm; Delete all models; Ask first
-  again), the permission rows, and a Downloaded models row under On this phone only.
+  again), the permission rows, and a Downloaded models row under On this phone only. Smart search's model and the cut-out model
+  are always listed, so each has Download (about 150 MB, about 5 MB) there; Live Text is listed once it is asked for, and has its
+  own Model files row on its page. Cutout has no settings page of its own, so this list is where it is downloaded and deleted
+  outside the viewer.
+- **Cut out subject** (viewer > More, `ui/viewer/cutout/CutoutScreen`): the entry is always there. With no model on the phone,
+  opening it asks once (`ModelDownloads.request(ModelCatalog.CUTOUT)`: the consent sheet, or the download at once when allowed),
+  and the stage shows the model panel in place of the photo: what is needed and its size, then the download's state and the
+  buttons of Settings (Download, Download now on mobile data, Cancel, Try again), with plain reasons for Waiting for Wi-Fi and
+  for each failure. When the file is ready the cut-out starts by itself (`CutoutModelGate`). Closing the screen leaves a
+  download running.
 - **Settings > Smart search > Model files:** a primary Download (about 150 MB) with progress, Cancel, Download now on mobile data
   and Try again, next to Choose folder and Choose files, which still work.
 
-### 10.8 For the Live Text and Cutout builders
+### 10.8 For the Live Text and Cutout builders (both done)
 
 - Ask for a model with `ModelDownloads.request(ModelCatalog.OCR)` (from `rememberModelDownloads()`): it shows the sheet when the
   user has not allowed it and queues the download when they have. State: `rememberModelUi(model)`.
 - Read the files with `ModelRuntime.get(context).store.file(model, name)` (null unless the file has its pinned size and SHA-256: the first call for a file hashes it, so call from a background thread).
 - To ship a model inside the app later, use `BundledOrDownloaded(store) { name -> bundledBytes(name) }`: it prefers the downloaded
   file and falls back to the bundled one, and the feature does not change.
-- OCR and Cutout rows appear under Downloaded models once their files or a download exist.
+- The OCR row appears under Downloaded models once its files or a download exist; the Cutout row is always there.
 - Their licence texts and NOTICE entries belong with the feature that uses the model.
 
 ### 10.9 Checked and not checked
@@ -557,11 +567,26 @@ An independent security review found no blocker. What it asked for, and where it
   on any network library. `PrivacyClaimsTest` scans pages and sources for the wording the review found false.
 - **Wording:** every claim the review found too strong is fixed in the app, the manifest comments, README, PRIVACY, the landing page and these docs.
 
-## 11. The cut-out model (not People's)
+## 11. The cut-out model (downloaded, not People's)
 
-"Cut out subject" (viewer > More, [CUTOUT.md](CUTOUT.md)) bundles a third file in the same folder:
-`cutout_u2netp.onnx`, U-2-Net small from rembg's release (4,574,861 bytes, Apache-2.0, approved by the owner
-25 Dec 2026). Its size and SHA-256 are pinned in `ModelFiles` (`CUTOUT_BYTES`, `CUTOUT_SHA256`) and checked at
-every load (`CutoutModelFile.matches`) and by `ModelIoTest`. It is deliberately not in `ModelFiles.pins()`:
-that list is People's, and a damaged cut-out file must not turn People's status BROKEN. Where it comes from,
-its licence and what it gets wrong: CUTOUT.md, `NOTICE` and the open-source licences page.
+"Cut out subject" (viewer > More, [CUTOUT.md](CUTOUT.md)) reads one file, `u2netp.onnx`: U-2-Net small as the rembg project
+hosts it (Apache-2.0, approved by the owner on 25 Dec 2026). Owner decision of 25 Dec 2026: it is **downloaded on request, not
+bundled** (the release APK went from 42,264,334 to 37,689,332 bytes, 4.6 MB smaller; the file is not in git, not in `assets/`, and `CutoutModelFileTest.noCutoutFileIsInTheApp`
+fails if one comes back).
+
+| | |
+|---|---|
+| Catalogue entry | `ModelCatalog.CUTOUT` (id `u2netp`, folder `models/u2netp` under `no_backup`) |
+| File | `u2netp.onnx`, 4,574,861 bytes (4.6 MB) |
+| SHA-256 | `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8` |
+| From | `https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx`, which GitHub hands on to `release-assets.githubusercontent.com` (10.9); both hosts and `objects.githubusercontent.com` are on the host list (10.3), which this change did not widen |
+| Consent | the same sheet as the other models (10.7), then Download; or Settings > Privacy > Allow model downloads |
+
+- **One pin.** The name, size and SHA-256 live in the catalogue only; `CutoutModelFile` reads them from it (`ModelFiles` has no
+  cut-out constants any more, and the cut-out is still not in `ModelFiles.pins()`, so People's status is unchanged).
+- **How it is read.** `CutoutModelSource` (pure) sits on `BundledOrDownloaded(store) { null }`, like `OcrModelSource`: the store's
+  copy (size and SHA-256 checked when it is first looked at), then `CutoutModelFile.matches` again on the bytes before ONNX Runtime
+  gets them. A missing or changed file is a `ModelLoadException`, never a crash (`CutoutModelSourceTest`).
+- **Without the file** the menu entry stays and opening it asks for the download (10.7). Deleting the model (Settings > Privacy >
+  Downloaded models) switches Cut out off until it is downloaded again.
+- Where it comes from, its licence and what it gets wrong: CUTOUT.md, `NOTICE` and the open-source licences page.
