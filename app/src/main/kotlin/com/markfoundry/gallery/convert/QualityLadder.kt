@@ -27,9 +27,10 @@ object QualityLadder {
     fun required(samples: Int): Int = (samples * REQUIRED_SHARE_NUM + REQUIRED_SHARE_DEN - 1) / REQUIRED_SHARE_DEN
 
     /**
-     * From [QualityPreset.start] up in steps of [STEP] to [MAX]: the first quality at which [required] of the samples
-     * ([trial] converts them all at a quality) reach the floor. The ladder stops there, or when no sample made a HEIC
-     * at all (a higher quality will not change that). See [Decision.of] for what is chosen when no quality gets there.
+     * From [QualityPreset.start] up in steps of [STEP] to [MAX]: the first quality that [isGood] for the samples ([trial]
+     * converts them all at a quality): [required] of them reach the floor and enough of them are also smaller. The ladder
+     * stops there, or when no sample made a HEIC at all (a higher quality will not change that). See [Decision.of] for what
+     * is chosen when no quality gets there.
      */
     fun decide(preset: QualityPreset, trial: (Int) -> List<SampleResult>): Decision {
         val rounds = ArrayList<Round>()
@@ -38,11 +39,20 @@ object QualityLadder {
             val results = trial(q)
             rounds += Round(q, results)
             if (results.none { it.madeHeic }) break
-            if (results.count { it.reachedFloor(preset) } >= required(results.size)) break
+            if (isGood(preset, results)) break
             q += STEP
         }
         return Decision.of(preset, rounds)
     }
+
+    /**
+     * A quality is good enough to stop at when [required] samples look the same AND [SpaceEstimate.MIN_PASSED] of them
+     * are smaller too: small, easy photos reach the floor at the first quality but their HEIC is bigger than the JPG,
+     * and the bigger photos may only get smaller from the next quality up.
+     */
+    fun isGood(preset: QualityPreset, results: List<SampleResult>): Boolean =
+        results.count { it.reachedFloor(preset) } >= required(results.size) &&
+            results.count { it.passed(preset) } >= minOf(SpaceEstimate.MIN_PASSED, results.size)
 
     /** One photo's check: good and small enough, worth a second try higher, or not worth replacing. */
     fun judge(preset: QualityPreset, ssim: Double, heicBytes: Long, jpgBytes: Long): Check = when {

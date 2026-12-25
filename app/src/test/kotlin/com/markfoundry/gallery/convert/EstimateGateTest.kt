@@ -32,6 +32,38 @@ class EstimateGateTest {
     }
 
     @Test
+    fun theLadderKeepsGoingWhenTheSamplesLookTheSameButTheHeicIsNotSmaller() {
+        // Seen on the emulator: small, easy photos reach the floor at the first quality but their HEIC is bigger than the JPG;
+        // only the bigger photos get smaller, and only from the next quality up. Stopping at the first would hide that.
+        fun at(q: Int) = when (q) {
+            70 -> List(4) { SampleResult(300_000, 0.9999, 500_000) } + listOf(SampleResult(4 * mb, 0.981, 2 * mb), SampleResult(4 * mb, 0.97, 2 * mb))
+            75 -> List(4) { SampleResult(300_000, 0.9999, 500_000) } + listOf(SampleResult(4 * mb, 0.988, 2 * mb), SampleResult(4 * mb, 0.983, 2 * mb))
+            else -> List(6) { SampleResult(4 * mb, 0.99, 3 * mb) }
+        }
+        val tried = ArrayList<Int>()
+        val d = QualityLadder.decide(QualityPreset.HIGH) { q -> tried += q; at(q) }
+        assertEquals(listOf(70, 75), tried)
+        assertEquals(75, d.quality)
+        assertEquals(2, d.passed)
+        assertEquals(GateVerdict.CAN_RUN, d.verdict)
+    }
+
+    @Test
+    fun withNoQualityThatPassesTheMostPassingRoundIsChosen() {
+        // Four reach the floor at 70 but nothing passes; at 75 one passes; at 80 and up nothing again: the answer is 75, not CAN_RUN.
+        fun at(q: Int) = when (q) {
+            75 -> List(4) { SampleResult(4 * mb, 0.99, 5 * mb) } + listOf(SampleResult(4 * mb, 0.97, 2 * mb), SampleResult(4 * mb, 0.99, 2 * mb))
+            else -> List(6) { SampleResult(4 * mb, 0.99, 5 * mb) }
+        }
+        val tried = ArrayList<Int>()
+        val d = QualityLadder.decide(QualityPreset.HIGH) { q -> tried += q; at(q) }
+        assertEquals(listOf(70, 75, 80, 85, 90), tried)
+        assertEquals(75, d.quality)
+        assertEquals(1, d.passed)
+        assertEquals(GateVerdict.NOT_SMALLER, d.verdict)
+    }
+
+    @Test
     fun anEasyPhoneStaysAtTheStartQuality() {
         val tried = ArrayList<Int>()
         val d = QualityLadder.decide(QualityPreset.HIGH) { q -> tried += q; results(List(6) { 0.99 }) }

@@ -108,12 +108,11 @@ class Decision private constructor(val preset: QualityPreset, val rounds: List<R
 
     companion object {
         /**
-         * The lowest quality at which [QualityLadder.required] of the samples reach the floor; when none does, the
-         * round with the most passing samples, then the most that look the same, then the lowest quality.
+         * The lowest quality that [QualityLadder.isGood] (enough samples look the same and enough are smaller); when none
+         * is, the round with the most passing samples, then the most that look the same, then the lowest quality.
          */
         fun of(preset: QualityPreset, rounds: List<Round>): Decision {
-            val n = rounds.firstOrNull()?.results?.size ?: 0
-            val hit = rounds.firstOrNull { r -> r.results.count { it.reachedFloor(preset) } >= QualityLadder.required(n) }
+            val hit = rounds.firstOrNull { QualityLadder.isGood(preset, it.results) }
             val best = hit ?: rounds.maxWithOrNull(
                 compareBy<Round>({ r -> r.results.count { it.passed(preset) } }, { r -> r.results.count { it.reachedFloor(preset) } }, { -it.quality }),
             )

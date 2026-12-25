@@ -125,10 +125,13 @@ large) is not a choice.
 Every photo is checked again at run time (SSIM floor, at least 10 % smaller, one retry ten higher) and simply stays a
 JPG when it fails, so the estimate only answers "does this phone's encoder mostly work". It converts six sample
 photos (`SpaceEstimate.samplePicks`) at qualities 70, 75 ... 90 (Smaller: from 65) and stops at the first quality where
-at least **4 of 6** (two thirds, rounded up) look the same (SSIM at least the preset's floor); when no quality gets there,
-the one with the most passing samples (lowest on a tie). A sample **passes** when it looks the same and its HEIC is
-at least 10 % smaller. **A run is offered when at least 2 samples pass.** The line under the title then says, with the
-measured numbers:
+at least **4 of 6** (two thirds, rounded up) look the same (SSIM at least the preset's floor) **and at least 2 pass**
+(`QualityLadder.isGood`); when no quality gets there, the one with the most passing samples, then the most that look the
+same (lowest on a tie). A sample **passes** when it looks the same and its HEIC is at least 10 % smaller. The second
+condition matters for small, easy photos: they reach the floor at the first quality while their HEIC is bigger than the
+JPG, and the bigger photos only get smaller from the next quality up (seen on the emulator: stopping at 70 said "not
+smaller", 75 passed 5 of 6). **A run is offered when at least 2 samples pass.** The line under the title then says, with
+the measured numbers:
 
 - offered: "4 of 6 sample photos made a good HEIC: about 2 of 3 photos are expected to convert, about 2.2 GB smaller
   (estimate), once the JPGs leave Trash" (saving and the free space a run needs follow the share that passed, not all
