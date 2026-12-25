@@ -17,12 +17,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -58,6 +55,9 @@ import com.markfoundry.gallery.ui.albums.fadeInOnChange
 import com.markfoundry.gallery.ui.albums.itemMotion
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.MediaGrid
+import com.markfoundry.gallery.ui.components.dot.AssistChip
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.InputChip
 import com.markfoundry.gallery.ui.components.openInGridOrder
 import com.markfoundry.gallery.ui.components.SelectionState
 import com.markfoundry.gallery.ui.theme.GalleryShape

@@ -16,12 +16,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.PhotoAlbum
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,6 +53,8 @@ import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.VirtualAlbums
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.SegmentedListItem
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing

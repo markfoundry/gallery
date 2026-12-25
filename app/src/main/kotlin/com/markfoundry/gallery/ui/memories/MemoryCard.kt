@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,6 +60,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Memory
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.LocalSharedTransitionScope
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.theme.CoverSubtitleSize
 import com.markfoundry.gallery.ui.theme.GalleryShape

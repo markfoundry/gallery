@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,6 +34,7 @@ import com.markfoundry.gallery.domain.MemoryBook
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.aboveBar
 import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
+import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import kotlinx.coroutines.Dispatchers

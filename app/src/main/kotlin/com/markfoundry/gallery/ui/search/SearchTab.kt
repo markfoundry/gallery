@@ -39,7 +39,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
@@ -95,6 +94,7 @@ import com.markfoundry.gallery.ui.albums.aboveBar
 import com.markfoundry.gallery.ui.albums.fadeThrough
 import com.markfoundry.gallery.ui.albums.rememberPeopleOn
 import com.markfoundry.gallery.ui.components.OnTabReselected
+import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.components.scrollToStart
 import com.markfoundry.gallery.ui.components.SettingsButton
 import com.markfoundry.gallery.ui.components.ToolbarAction
