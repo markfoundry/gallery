@@ -68,21 +68,30 @@ internal class MapController(
     /** The map shows [box] in the part of the screen above a sheet that covers [coveredBottom] of its height. */
     fun show(box: GeoBounds, coveredBottom: Float = 0f) {
         if (!state.ready) return
-        val usable = state.height * (1f - coveredBottom)
-        val sized = MapView.fit(box, state.width, usable, metrics.fitPadding, state.maxScale, metrics.fitMaxScale)
-        // Fit in the free part, then slide the view so that part is the top of the screen.
-        val shifted = sized.copy(lat = sized.lat - (state.height - usable) / 2.0 / sized.scale)
-        state.animateTo(scope, shifted, spec, byHand = true)
+        state.animateTo(scope, framing(box, state.width, state.height, coveredBottom, metrics, state.maxScale), spec, byHand = true)
     }
 
     /** Brings the point at [lat], [lon] to [yFraction] of the screen height without changing the zoom. */
     fun centreOn(lat: Double, lon: Double, yFraction: Float) {
         val v = state.view ?: return
-        val shifted = MapView(lat - (0.5f - yFraction) * state.height / v.scale, lon, v.scale)
-        state.animateTo(scope, shifted, spec, byHand = true)
+        state.animateTo(scope, centred(v, lat, lon, yFraction, state.height), spec, byHand = true)
     }
 
     companion object {
+        /** [view] moved so that the point [lat], [lon] sits at [yFraction] of the canvas height (and in the middle across). */
+        fun centred(view: MapView, lat: Double, lon: Double, yFraction: Float, height: Float): MapView =
+            MapView(lat - (0.5f - yFraction) * height / view.scale, lon, view.scale)
+
+        /**
+         * The view that shows [box] in the top part of a canvas whose bottom [coveredBottom] (a share of its height) is
+         * under a sheet: fitted to the free part, then slid down so that part is the top of the screen.
+         */
+        fun framing(box: GeoBounds, width: Float, height: Float, coveredBottom: Float, m: MapMetrics, maxScale: Double): MapView {
+            val usable = height * (1f - coveredBottom)
+            val fitted = MapView.fit(box, width, usable, m.fitPadding, maxScale, m.fitMaxScale)
+            return fitted.copy(lat = fitted.lat - (height - usable) / 2.0 / fitted.scale)
+        }
+
         const val STEPS = 5
         const val MOVE_MS = 320
         const val DOUBLE_TAP_ZOOM = 2.5
