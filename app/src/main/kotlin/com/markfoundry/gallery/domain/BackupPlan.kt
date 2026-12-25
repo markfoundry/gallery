@@ -1,0 +1,119 @@
+package com.markfoundry.gallery.domain
+
+import com.markfoundry.gallery.data.MediaItem
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/**
+ * One file the ledger knows is at the destination: what it was on this phone ([sizeBytes], [modifiedMs]) when it was
+ * copied, and where it went ([destPath], relative to the destination, for example `2026/12/IMG_1.jpg`).
+ */
+data class BackupRecord(val key: String, val sizeBytes: Long, val modifiedMs: Long, val destPath: String, val atMs: Long)
+
+/** How the last backup run ended: [complete] is false when it was stopped, or the drive went away part way. */
+data class BackupRun(val finishedMs: Long, val copied: Int, val bytes: Long, val failed: Int, val complete: Boolean)
+
+/** Which library items a backup takes. Pure Kotlin. */
+object BackupSelection {
+    /** The Camera folder: what a backup takes until the user picks others. */
+    val DEFAULT_ALBUMS: Set<String> = setOf("DCIM/Camera/")
+
+    /** A folder key compared without case or the last slash ("DCIM/Camera/" is "dcim/camera"). */
+    fun normal(album: String): String = album.trim().trimEnd('/').lowercase(Locale.ROOT)
+
+    /**
+     * The files in [albums] (folders, by relative path), newest first as [items] is. Never taken, even from a chosen
+     * folder: anything in the Trash (a trashed item carries its expiry), any id in [excluded] (the Vault's, while an
+     * import is under way) and files that are not in the library at all (a negative id: something another app handed
+     * over). The Vault's own files are not in the library, so they never get here.
+     */
+    fun sources(items: List<MediaItem>, albums: Set<String>, excluded: Set<Long> = emptySet()): List<BackupSource> {
+        if (albums.isEmpty()) return emptyList()
+        val chosen = albums.mapTo(HashSet(), ::normal)
+        val out = ArrayList<BackupSource>()
+        for (item in items) {
+            if (item.id < 0 || item.source != null || item.expiresSec > 0 || item.id in excluded) continue
+            if (normal(Albums.keyOf(item)) !in chosen) continue
+            out += BackupSource(
+                key = item.relativePath + item.name,
+                name = item.name,
+                relativePath = item.relativePath,
+                sizeBytes = item.sizeBytes,
+                modifiedMs = item.modifiedSec * 1000,
+                dateMs = dateOf(item),
+                mediaId = item.id,
+                mime = item.mime,
+            )
+        }
+        return out
+    }
+
+    private fun dateOf(item: MediaItem): Long = when {
+        item.takenMs > 0 -> item.takenMs
+        item.modifiedSec > 0 -> item.modifiedSec * 1000
+        item.addedSec > 0 -> item.addedSec * 1000
+        else -> 0L
+    }
+}
+
+/** What a run still has to copy, from the ledger alone (no look at the destination). */
+data class BackupPlan(val pending: List<BackupSource>, val done: Int) {
+    val pendingBytes: Long get() = pending.sumOf { it.sizeBytes }
+}
+
+object BackupPlanner {
+    /**
+     * A source is done when the ledger has its key with the same size and modified time; a file changed since is
+     * pending again (it is copied next to the old one, never over it). Pending files come newest first, so the photos
+     * taken last are the first to be safe.
+     */
+    fun plan(sources: List<BackupSource>, ledger: Map<String, BackupRecord>): BackupPlan {
+        var done = 0
+        val pending = ArrayList<BackupSource>()
+        for (s in sources) {
+            val r = ledger[s.key]
+            if (r != null && r.sizeBytes == s.sizeBytes && r.modifiedMs == s.modifiedMs) done++ else pending += s
+        }
+        pending.sortByDescending { it.dateMs }
+        return BackupPlan(pending, done)
+    }
+}
+
+/** The free-space check before a run starts. */
+sealed interface BackupSpace {
+    data object Ok : BackupSpace
+    data class Refused(val needed: Long, val free: Long) : BackupSpace
+
+    companion object {
+        /** A drive keeps a little for itself (file tables, its own housekeeping): a run must leave this much free. */
+        const val RESERVE_BYTES = 32L * 1024 * 1024
+
+        /** [free] null: the drive does not say, and the run goes on (a full drive then stops it file by file). */
+        fun check(needed: Long, free: Long?): BackupSpace = when {
+            needed <= 0 || free == null -> Ok
+            needed + RESERVE_BYTES > free -> Refused(needed, free)
+            else -> Ok
+        }
+    }
+}
+
+/** The words of the backup page and the Library card. */
+object BackupText {
+    private val day = DateTimeFormatter.ofPattern("d MMM yyyy")
+
+    /** "Last backup: 24 Dec 2026, 312 files, 1.4 GB", "..., nothing new", or "No backup yet". */
+    fun lastBackup(run: BackupRun?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+        if (run == null) return "No backup yet"
+        val date = day.withLocale(locale).format(Instant.ofEpochMilli(run.finishedMs).atZone(zone))
+        val what = if (run.copied == 0) "nothing new" else "${files(run.copied, locale)}, ${SizeFormat.bytes(run.bytes, locale)}"
+        return "Last backup: $date, $what"
+    }
+
+    fun files(n: Int, locale: Locale = Locale.getDefault()): String = if (n == 1) "1 file" else "${SizeFormat.count(n, locale)} files"
+
+    /** "Not backed up yet: 214", or "Everything is backed up". */
+    fun notBackedUp(n: Int, locale: Locale = Locale.getDefault()): String =
+        if (n <= 0) "Everything is backed up" else "Not backed up yet: ${SizeFormat.count(n, locale)}"
+}
