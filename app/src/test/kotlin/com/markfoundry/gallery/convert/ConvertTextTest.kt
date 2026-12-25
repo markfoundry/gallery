@@ -41,4 +41,31 @@ class ConvertTextTest {
         assertEquals("1,508 JPGs, 6.6 GB", ConvertText.eligible(1508, 6_600_000_000, en))
         assertEquals("1 JPG, 4 MB", ConvertText.eligible(1, 4_000_000, en))
     }
+
+    private fun runOf(vararg entries: Entry): RunState {
+        val options = RunOptions(QualityPreset.HIGH, includePortraits = true, onlyOlderThanWeek = false, onlyWhileCharging = false)
+        return RunState("r", 0, options, 70, entries.associateByTo(LinkedHashMap()) { it.sourceId }, ended = true)
+    }
+
+    private fun entry(id: Long, step: Step, reason: SkipReason? = null) = Entry(
+        Planned(id, FileId("IMG_$id.jpg", "DCIM/Camera/", 4_000_000), 4000, 3000, 0, false), step,
+        newId = if (step == Step.TRASHED || step == Step.REMAPPED) id + 100 else null,
+        target = if (step == Step.TRASHED || step == Step.REMAPPED) FileId("IMG_$id.heic", "DCIM/Camera/", 1_500_000) else null,
+        reason = reason,
+    )
+
+    @Test
+    fun theEndOfARunInOneLine() {
+        val done = runOf(entry(1, Step.TRASHED), entry(2, Step.TRASHED), entry(3, Step.KEPT, SkipReason.MOTION_PHOTO), entry(4, Step.KEPT, SkipReason.NOT_SAVED))
+        assertEquals(
+            "5 MB smaller once Trash empties. 2 converted, 1 skipped: 1 Motion Photo, 1 couldn't be converted.",
+            ConvertText.ended(ConvertRun.End.DONE, done, en),
+        )
+        val waiting = runOf(entry(1, Step.TRASHED), entry(2, Step.REMAPPED), entry(3, Step.REMAPPED))
+        assertEquals("2 HEICs are ready. Open Cleanup to move their JPGs to Trash.", ConvertText.ended(ConvertRun.End.DONE, waiting, en))
+        assertEquals("Stopped: this phone is nearly full. Free some space, then resume in Cleanup.", ConvertText.ended(ConvertRun.End.NO_SPACE, done, en))
+        assertEquals(null, ConvertText.ended(ConvertRun.End.STOPPED, done, en))
+        assertEquals(null, ConvertText.ended(ConvertRun.End.DONE, null, en))
+        assertEquals(mapOf(SkipReason.MOTION_PHOTO to 1) to 1, ConvertText.keptCounts(done))
+    }
 }

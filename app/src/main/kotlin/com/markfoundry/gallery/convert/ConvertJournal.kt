@@ -75,6 +75,7 @@ class RunState(
  * [begin] starts a new file with the run and its photos; [compact] rewrites it as one line per photo at the end.
  */
 class ConvertJournal(val file: File) {
+    @Synchronized
     fun begin(runId: String, atMs: Long, options: RunOptions, items: List<Planned>) {
         file.parentFile?.mkdirs()
         val tmp = File(file.path + ".tmp")
@@ -108,6 +109,7 @@ class ConvertJournal(val file: File) {
     fun ended(atMs: Long, cancelled: Boolean) = append(JSONObject().put("e", "end").put("at", atMs).put("cancelled", cancelled))
 
     /** The run, or null when there is no journal or it has no run line. */
+    @Synchronized
     fun load(): RunState? {
         if (!file.isFile) return null
         var id: String? = null
@@ -161,6 +163,7 @@ class ConvertJournal(val file: File) {
     }
 
     /** Rewrites the journal as the run line, one state line per photo, the quality and the end (atomic rename). */
+    @Synchronized
     fun compact() {
         val run = load() ?: return
         val tmp = File(file.path + ".tmp")
@@ -183,6 +186,8 @@ class ConvertJournal(val file: File) {
         tmp.renameTo(file)
     }
 
+    /** The screen and the worker write to one journal: one line at a time, never during [compact]. */
+    @Synchronized
     private fun append(o: JSONObject) {
         file.parentFile?.mkdirs()
         // A line cut by a crash must not swallow the next one.

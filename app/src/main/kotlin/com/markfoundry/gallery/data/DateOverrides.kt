@@ -184,6 +184,11 @@ class DateOverrideStore internal constructor(private val state: JsonFileState<Da
     /** Drops the dates of [ids] (after Move to Vault, review 1225b, P2 9): nothing about them stays in plain text here. */
     fun forget(ids: Set<Long>) = state.update { it.without(ids) }
 
+    // heicconv: a JPG replaced by its HEIC keeps its date (convert/MediaIdRemap.kt, DateRemap). Written only on a change.
+    internal fun remap(change: (DateOverrides) -> DateOverrides) {
+        if (change(state.flow.value) !== state.flow.value) state.update(change)
+    }
+
     private fun change(changes: List<Pair<DateKey, Long?>>, estimated: Set<Long> = emptySet()): DateChange {
         var out = DateChange(emptyList())
         state.update { current ->

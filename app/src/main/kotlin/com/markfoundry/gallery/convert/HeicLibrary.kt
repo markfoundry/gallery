@@ -3,6 +3,7 @@ package com.markfoundry.gallery.convert
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -33,10 +34,11 @@ class HeicLibrary(context: Context) {
     }.getOrNull() ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
 
     /**
-     * Inserts [heic] as `<base>.heic` in [planned]'s folder, with its DATE_TAKEN when [takenMs] > 0 and its favourite
+     * Inserts [heic] as `<base>.heic` in [planned]'s folder, with the camera's DATE_TAKEN when known and its favourite
      * mark; null when Android refused (the row, if made, is deleted). [onInserted] gets the new id first.
      */
-    fun publish(planned: Planned, takenMs: Long, heic: File, onInserted: (Long) -> Unit): Published? {
+    fun publish(planned: Planned, heic: File, onInserted: (Long) -> Unit): Published? {
+        val takenMs = planned.takenMs
         val name = planned.file.name.substringBeforeLast('.') + ".heic"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -84,6 +86,29 @@ class HeicLibrary(context: Context) {
             Published(c.getLong(0), FileId(c.getString(1).orEmpty(), c.getString(2).orEmpty(), c.getLong(3)), c.getLong(4))
         }
     }.getOrNull()
+
+    /** The JPG as the library lists it now (not in Trash, not hidden), or null when it is gone. */
+    fun current(id: Long): FileId? = runCatching {
+        resolver.query(uriOf(id), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.SIZE), null, null)
+            ?.use { c -> if (c.moveToFirst()) FileId(c.getString(0).orEmpty(), c.getString(1).orEmpty(), c.getLong(2)) else null }
+    }.getOrNull()
+
+    /** People's version of a row (`ScanPlanner.version`: DATE_MODIFIED in seconds, else the size); 0 when unknown. */
+    fun versionOf(id: Long): Long = runCatching {
+        resolver.query(uriOf(id), arrayOf(MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.SIZE), null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getLong(0).takeIf { it > 0 } ?: c.getLong(1) else 0L }
+    }.getOrNull() ?: 0L
+
+    /** The published HEIC opens and has the frame's size (decoded at 1/8, so it is quick). */
+    fun verify(id: Long, width: Int, height: Int): Boolean = runCatching {
+        var size: android.util.Size? = null
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uriOf(id))) { d, info, _ ->
+            size = info.size
+            d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            d.setTargetSampleSize(VERIFY_SAMPLE)
+        }.recycle()
+        size?.width == width && size?.height == height
+    }.getOrDefault(false)
 
     /** Removes a row the app made (pending or not). False when it could not (it is not ours any more). */
     fun delete(id: Long): Boolean {
@@ -140,5 +165,6 @@ class HeicLibrary(context: Context) {
     companion object {
         private const val TAG = "HeicLibrary"
         private const val BUFFER = 256 * 1024
+        private const val VERIFY_SAMPLE = 8
     }
 }

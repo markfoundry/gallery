@@ -38,4 +38,30 @@ object ConvertText {
     /** "1,508 JPGs, 6.6 GB". */
     fun eligible(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String =
         "${CleanupFormat.count(count, "JPG", "JPGs", locale)}, ${CleanupFormat.size(bytes, locale)}"
+
+    /** Kept JPGs of [run]: those skipped by a rule, by reason, and how many failed when tried. */
+    fun keptCounts(run: RunState): Pair<Map<SkipReason, Int>, Int> {
+        val kept = run.kept().mapNotNull { it.reason }
+        val (failed, skipped) = kept.partition { it.failure }
+        return skipped.groupingBy { it }.eachCount() to failed.size
+    }
+
+    /** The notification at the end of a run, or null when there is nothing to say (paused, nothing run). */
+    fun ended(end: ConvertRun.End, run: RunState?, locale: Locale = Locale.getDefault()): String? {
+        if (run == null) return null
+        return when (end) {
+            ConvertRun.End.NO_SPACE -> "Stopped: this phone is nearly full. Free some space, then resume in Cleanup."
+            ConvertRun.End.DONE -> {
+                val waiting = run.waitingForTrash().size
+                if (waiting > 0) {
+                    "${CleanupFormat.count(waiting, "HEIC is", "HEICs are", locale)} ready. Open Cleanup to move their JPGs to Trash."
+                } else {
+                    val (skipped, failed) = keptCounts(run)
+                    summary(run.converted().size, run.savedBytes(), skipped, failed, locale)
+                }
+            }
+            ConvertRun.End.STOPPED, ConvertRun.End.NO_RUN -> null
+        }
+    }
 }
+
