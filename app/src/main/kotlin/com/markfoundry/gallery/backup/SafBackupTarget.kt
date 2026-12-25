@@ -169,12 +169,13 @@ class SafBackupTarget internal constructor(
 
     override fun list(dir: List<String>): List<TargetEntry> {
         val id = resolveDir(BASE + dir, create = false) ?: return emptyList()
-        return children(id).map { TargetEntry(it.name, it.size, it.modified, it.isDir) }
+        return children(id).map { TargetEntry(it.name, it.size, it.modified, it.isDir, it.docId) }
     }
 
-    override fun open(dir: List<String>, name: String): InputStream? {
+    override fun open(dir: List<String>, entry: TargetEntry): InputStream? {
+        entry.ref?.let { docId -> return guarded("open copy") { ops.openRead(docId) } }
         val id = resolveDir(BASE + dir, create = false) ?: return null
-        val child = children(id).firstOrNull { it.name == name && !it.isDir } ?: return null
+        val child = children(id).firstOrNull { it.name == entry.name && !it.isDir } ?: return null
         return guarded("open copy") { ops.openRead(child.docId) }
     }
 

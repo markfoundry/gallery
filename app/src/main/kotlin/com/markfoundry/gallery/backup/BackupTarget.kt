@@ -8,8 +8,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 
-/** One file or folder at the destination. [modifiedMs] 0: the drive does not say. */
-data class TargetEntry(val name: String, val sizeBytes: Long, val modifiedMs: Long, val isDir: Boolean)
+/**
+ * One file or folder at the destination. [modifiedMs] 0: the drive does not say. [ref] is the target's own handle for it
+ * (a document id) when the listing gave one, so a listed file is opened without looking its name up in the folder again.
+ */
+data class TargetEntry(val name: String, val sizeBytes: Long, val modifiedMs: Long, val isDir: Boolean, val ref: String? = null)
 
 /** The destination cannot be reached any more: unplugged, the grant was taken back, the provider is gone. The run stops. */
 class TargetUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -53,8 +56,12 @@ interface BackupTarget {
     /** What is in [dir]; empty when the folder does not exist yet. */
     fun list(dir: List<String>): List<TargetEntry>
 
-    /** A file already at the destination, to read; null when it is not there (or cannot be read). Never changes anything. */
-    fun open(dir: List<String>, name: String): InputStream?
+    /**
+     * A file already at the destination, to read; null when it is not there (or cannot be read). Never changes anything.
+     * An [entry] that [list] returned is opened by its handle: looking a name up lists the folder, which for every file of
+     * a folder of thousands (a lost ledger) would be thousands of listings.
+     */
+    fun open(dir: List<String>, entry: TargetEntry): InputStream?
 
     /** Starts a new file called [tempName] in [dir] (making the folders). It is not a backup until [TargetFile.commit]. */
     fun startFile(dir: List<String>, tempName: String): TargetFile

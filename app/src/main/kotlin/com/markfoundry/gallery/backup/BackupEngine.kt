@@ -116,7 +116,7 @@ class BackupEngine(
      * One file of the run: where it goes. [name] is the free name it will be copied under; a [check] job instead finds a
      * file of the same name and size at the destination with no ledger row, which is it only if the bytes agree.
      */
-    private class Job(val source: BackupSource, val dir: Dir, var name: String, var check: Boolean)
+    private class Job(val source: BackupSource, val dir: Dir, var name: String, var check: Boolean, val candidates: List<TargetEntry> = emptyList())
 
     /** What reading a file and the drive's file of the same name showed. */
     private enum class Compared { Same, Different, Interrupted }
@@ -158,10 +158,14 @@ class BackupEngine(
             val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), DrivePresence(target)::isThere)
             jobs = resolve(plan.pending, records)
             val toCopy = jobs.filterNot { it.check }
-            if (toCopy.isNotEmpty()) target.preflight()
+            var preflighted = toCopy.isNotEmpty()
+            if (preflighted) target.preflight()
             val needed = toCopy.sumOf { it.source.sizeBytes }
             val space = BackupSpace.check(needed, if (toCopy.isEmpty()) null else target.freeBytes())
             if (space is BackupSpace.Refused) return BackupResult(BackupEnd.Refused(space.needed, space.free), 0, 0, 0, 0, jobs.size)
+            // What the plainly new files that are not written yet still need; a file that was taken for a copy already there
+            // and turns out to be another picture needs room too, which the first check could not count.
+            var stillNeeded = needed
 
             var done = 0
             fun report(current: String, partial: Long = 0) =
@@ -176,6 +180,7 @@ class BackupEngine(
                 if (control.hold()) return result(BackupEnd.VaultImportOpen)
                 if (control.stop()) return result(BackupEnd.Stopped)
                 val s = job.source
+                val plain = !job.check
                 if (job.check) {
                     when (compare(job, control)) {
                         Compared.Same -> {
@@ -186,7 +191,14 @@ class BackupEngine(
                             continue
                         }
                         Compared.Interrupted -> return result(if (control.hold()) BackupEnd.VaultImportOpen else BackupEnd.Stopped)
-                        Compared.Different -> giveFreeName(job)
+                        Compared.Different -> {
+                            if (!preflighted) {
+                                target.preflight()
+                                preflighted = true
+                            }
+                            if (BackupSpace.check(s.sizeBytes + stillNeeded, target.freeBytes()) is BackupSpace.Refused) return result(BackupEnd.DriveFull)
+                            giveFreeName(job)
+                        }
                     }
                 }
                 if (s.sizeBytes >= tooBigFrom) {
@@ -206,6 +218,7 @@ class BackupEngine(
                         Attempt.Held -> return result(BackupEnd.VaultImportOpen)
                     }
                 }
+                if (plain) stillNeeded -= s.sizeBytes
                 done++
                 report(s.name)
             }
@@ -233,13 +246,30 @@ class BackupEngine(
             // Only a file the ledger knows nothing about can be one already copied, and only if the bytes agree (see
             // [compare]). One it has a record for was edited since (a rotation or a date fix can keep the size, and the
             // drive keeps no modified time): it is copied again.
-            if (existing != null && !existing.isDir && records[s.key] == null && sameFile(existing, s)) {
-                jobs += Job(s, dir, existing.name, check = true)
+            val candidates = if (existing != null && !existing.isDir && records[s.key] == null) checkCandidates(dir, wanted, existing, s) else emptyList()
+            if (candidates.isNotEmpty()) {
+                jobs += Job(s, dir, candidates.first().name, check = true, candidates)
             } else {
                 jobs += Job(s, dir, claim(dir, wanted, s), check = false)
             }
         }
         return jobs
+    }
+
+    /**
+     * The files at the destination that [s] may already be: the one of its name, and its numbered neighbours ("name (1).ext"
+     * ...) of the same size. Two files that share a name on this phone and a card get a name and a numbered one; when one of
+     * them goes (a card taken out, a rescan that gives new ids) the other has a key no row knows, and its copy may be the
+     * numbered one. The bytes decide, in [compare].
+     */
+    private fun checkCandidates(dir: Dir, wanted: String, existing: TargetEntry, s: BackupSource): List<TargetEntry> {
+        val out = ArrayList<TargetEntry>(2)
+        if (sameFile(existing, s)) out += existing
+        for (n in 1..NEIGHBOURS) {
+            val neighbour = dir.entries[dir.key(BackupLayout.numbered(wanted, n))] ?: break
+            if (!neighbour.isDir && sameFile(neighbour, s)) out += neighbour
+        }
+        return out
     }
 
     /** The first free name for [wanted] in [dir], taken for [s] so no other file of the run gets it. */
@@ -255,42 +285,51 @@ class BackupEngine(
     }
 
     /**
-     * Reads the phone's file and the drive's file of the same name and size and compares their checksums. Anything short
-     * of a certain match ends as [Compared.Different], and the phone's file is copied under a free name: a copy is never
-     * skipped on a doubt, and the file that is there is never touched.
+     * Reads the phone's file once and each drive file it may be (see [checkCandidates]) and compares their checksums. The
+     * first that agrees is the copy ([Job.name] is then its name). Anything short of a certain match ends as
+     * [Compared.Different], and the phone's file is copied under a free name: a copy is never skipped on a doubt, and the
+     * files that are there are never touched.
      */
     private fun compare(job: Job, control: BackupControl): Compared {
-        val mine = openOrNull(job.source) ?: return Compared.Different
-        val there = try {
-            target.open(job.dir.folders, job.name)
-        } catch (e: TargetUnavailable) {
-            mine.close()
-            throw e
-        } catch (e: IOException) {
-            null
+        var mine: Pair<Long, Long>? = null
+        for (entry in job.candidates) {
+            val there = try {
+                target.open(job.dir.folders, entry)
+            } catch (e: TargetUnavailable) {
+                throw e
+            } catch (e: IOException) {
+                null
+            } ?: continue
+            if (mine == null) {
+                val input = openOrNull(job.source)
+                if (input == null) {
+                    there.close()
+                    return Compared.Different
+                }
+                mine = try {
+                    input.use { checksum(it, control) }
+                } catch (e: IOException) {
+                    there.close()
+                    return Compared.Different
+                }
+                if (mine == null) {
+                    there.close()
+                    return Compared.Interrupted
+                }
+            }
+            val theirs = try {
+                there.use { checksum(it, control) }
+            } catch (e: TargetUnavailable) {
+                throw e
+            } catch (e: IOException) {
+                continue
+            } ?: return Compared.Interrupted
+            if (theirs == mine) {
+                job.name = entry.name
+                return Compared.Same
+            }
         }
-        if (there == null) {
-            mine.close()
-            return Compared.Different
-        }
-        val first = try {
-            mine.use { checksum(it, control) }
-        } catch (e: IOException) {
-            there.close()
-            return Compared.Different
-        }
-        if (first == null) {
-            there.close()
-            return Compared.Interrupted
-        }
-        val second = try {
-            there.use { checksum(it, control) }
-        } catch (e: TargetUnavailable) {
-            throw e
-        } catch (e: IOException) {
-            return Compared.Different
-        } ?: return Compared.Interrupted
-        return if (first == second) Compared.Same else Compared.Different
+        return Compared.Different
     }
 
     /** Bytes and CRC32 of [input]; null when the run was asked to stop or hold part way. */
@@ -436,6 +475,9 @@ class BackupEngine(
         const val CHUNK = 256 * 1024
         const val REPORT_EVERY = 8L * 1024 * 1024
         const val ATTEMPTS = 2
+
+        /** How many numbered neighbours ("IMG_1 (1).jpg" ...) of a name are looked at as the copy of a file. */
+        const val NEIGHBOURS = 5
 
         /** FAT and exFAT keep modified times to two seconds. */
         const val TIME_SLACK_MS = 2_000L

@@ -105,15 +105,20 @@ object BackupLayout {
     /** [name], or "name (1).ext", "name (2).ext" ... for the first one [taken] does not know. Never overwrites. */
     fun freeName(name: String, taken: (String) -> Boolean): String {
         if (!taken(name)) return name
-        val dot = name.lastIndexOf('.')
-        val base = if (dot > 0) name.substring(0, dot) else name
-        val ext = if (dot > 0) name.substring(dot) else ""
         var n = 1
         while (true) {
-            val candidate = "$base ($n)$ext"
+            val candidate = numbered(name, n)
             if (!taken(candidate)) return candidate
             n++
         }
+    }
+
+    /** "name (n).ext": the name [freeName] gives the n-th file that wanted [name]. */
+    fun numbered(name: String, n: Int): String {
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0) name.substring(0, dot) else name
+        val ext = if (dot > 0) name.substring(dot) else ""
+        return "$base ($n)$ext"
     }
 
     /** The name a file has while it is copied. */

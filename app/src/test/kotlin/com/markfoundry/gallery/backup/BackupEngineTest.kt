@@ -203,6 +203,87 @@ class BackupEngineTest {
         assertEquals(setOf(phone.content(1).toList(), phone.content(2).toList()), filesAt(root()).map { root().under(*it.split('/').toTypedArray()).readBytes().toList() }.toSet())
     }
 
+    /** Two files with one name in one folder, one on the phone and one on a card, read by the ids given. */
+    private fun twins(first: Long, second: Long) = listOf(
+        testItem(first, takenMs = 1_798_106_400_000L, name = "IMG_1.jpg", sizeBytes = 100, modifiedSec = 1_700_000_001L),
+        testItem(second, takenMs = 1_798_106_400_000L, name = "IMG_1.jpg", sizeBytes = 100, modifiedSec = 1_700_000_050L),
+    )
+
+    private fun twoDifferentPhotos(first: Long, second: Long) {
+        phone.put(first, ByteArray(100) { it.toByte() })
+        phone.put(second, ByteArray(100) { (it + 1).toByte() })
+    }
+
+    @Test
+    fun whenTheCardLeavesThePhoneFileIsFoundUnderItsNumberedNameNotCopiedAgain() {
+        // Both were copied under "IMG_1.jpg" and "IMG_1 (1).jpg" by keys that shared a name ("...#1", "...#2"). With the card
+        // out the phone's file has the plain key, which no row has: the file with its name and size is not it, the numbered one is.
+        twoDifferentPhotos(1, 2)
+        val target = FileBackupTarget(root())
+        assertEquals(2, engine(target).run(BackupSelection.sources(twins(1, 2), BackupSelection.DEFAULT_ALBUMS)).copied)
+        val alone = engine(target).run(BackupSelection.sources(twins(1, 2).drop(1), BackupSelection.DEFAULT_ALBUMS))
+        assertEquals(0, alone.copied)
+        assertEquals(1, alone.alreadyThere)
+        assertEquals(listOf("2026/12/IMG_1 (1).jpg", "2026/12/IMG_1.jpg"), filesAt(root()))
+    }
+
+    @Test
+    fun whenThePhoneFileLeavesTheCardFileIsFoundUnderTheFirstName() {
+        twoDifferentPhotos(1, 2)
+        val target = FileBackupTarget(root())
+        engine(target).run(BackupSelection.sources(twins(1, 2), BackupSelection.DEFAULT_ALBUMS))
+        val alone = engine(target).run(BackupSelection.sources(twins(1, 2).take(1), BackupSelection.DEFAULT_ALBUMS))
+        assertEquals(0, alone.copied)
+        assertEquals(1, alone.alreadyThere)
+        assertEquals(2, filesAt(root()).size)
+    }
+
+    @Test
+    fun newLibraryIdsOnSharedKeysAreMatchedByTheirBytesAndCopyNothingAgain() {
+        // A rescan or a restore gives the same two files new ids, so "...#3" and "...#4" are in no row.
+        twoDifferentPhotos(1, 2)
+        val target = FileBackupTarget(root())
+        engine(target).run(BackupSelection.sources(twins(1, 2), BackupSelection.DEFAULT_ALBUMS))
+        phone.put(3, phone.content(1))
+        phone.put(4, phone.content(2))
+        val r = engine(target).run(BackupSelection.sources(twins(3, 4), BackupSelection.DEFAULT_ALBUMS))
+        assertEquals(0, r.copied)
+        assertEquals(2, r.alreadyThere)
+        assertEquals(2, filesAt(root()).size)
+        // And the ledger knows them now: the next run does not even read them.
+        phone.opens.clear()
+        val again = engine(target).run(BackupSelection.sources(twins(3, 4), BackupSelection.DEFAULT_ALBUMS))
+        assertEquals(0, again.copied + again.alreadyThere)
+        assertTrue(phone.opens.isEmpty())
+    }
+
+    @Test
+    fun aNumberedNeighbourOfAnotherSizeIsNotReadAtAll() {
+        val a = phone.add(1)
+        val target = FileBackupTarget(root())
+        root().under("2026", "12").mkdirs()
+        root().under("2026", "12", "IMG_1.jpg").writeBytes(ByteArray(7))
+        root().under("2026", "12", "IMG_1 (1).jpg").writeBytes(ByteArray(8))
+        val r = engine(target).run(listOf(a))
+        assertEquals(1, r.copied)
+        assertEquals("nothing of the same size, so the phone's file is only read to copy it", listOf(1L), phone.opens)
+        assertEquals(listOf("2026/12/IMG_1 (1).jpg", "2026/12/IMG_1 (2).jpg", "2026/12/IMG_1.jpg"), filesAt(root()))
+    }
+
+    @Test
+    fun aFileThatTurnsOutDifferentIsCheckedForRoomBeforeItIsWritten() {
+        // A lost ledger: the drive has "IMG_1.jpg" of the same size, which is another picture, so the phone's file must be written.
+        // The room that was checked first counted only the files that were plainly new.
+        val a = phone.add(1)
+        engine(FileBackupTarget(root())).run(listOf(a))
+        ledger.clear(FileBackupTarget(root()).id)
+        phone.put(1, ByteArray(100) { (it * 5 + 3).toByte() })
+        val r = engine(FileBackupTarget(root(), free = { 10L })).run(listOf(a))
+        assertEquals(BackupEnd.DriveFull, r.end)
+        assertEquals(0, r.copied)
+        assertEquals(listOf("2026/12/IMG_1.jpg"), filesAt(root()))
+    }
+
     @Test
     fun aFileWithTheSameNameAndSizeButOtherBytesIsNotCalledAlreadyThere() {
         // No ledger row for it (a lost ledger, an old backup): the drive's file is another photo of the same size.
