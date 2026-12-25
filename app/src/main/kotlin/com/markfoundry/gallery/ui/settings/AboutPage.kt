@@ -90,7 +90,7 @@ fun LicencesLink(shape: Shape, flash: Boolean, onOpen: () -> Unit) {
     val groups = remember { OpenSourceLicences.byLicence() }
     NavRow(
         "Open source licences",
-        "${OpenSourceLicences.all.size} libraries under ${groups.size} licences",
+        "${OpenSourceLicences.all.size} libraries under ${groups.size} licences, and the Smart search model",
         shape,
         onClick = onOpen,
         icon = Icons.Outlined.Gavel,
@@ -119,6 +119,15 @@ fun LicenceTexts(flash: Boolean) {
                 libraries.forEachIndexed { i, lib ->
                     RowSurface(segmentShape(i, rows), highlight = flash && gi == 0 && i == 0) { RowContent(lib.name, lib.by) }
                 }
+                LicenceText(licence, segmentShape(rows - 1, rows))
+            }
+        }
+        // Smart search's model: not in the app, added by the user, listed with its own licence.
+        for ((licence, models) in OpenSourceLicences.models.groupBy { it.licence }) {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
+                GroupLabel("Models")
+                val rows = models.size + 1
+                models.forEachIndexed { i, m -> RowSurface(segmentShape(i, rows)) { RowContent(m.name, "${m.by}. ${licence.title}") } }
                 LicenceText(licence, segmentShape(rows - 1, rows))
             }
         }
@@ -171,4 +180,5 @@ private fun OpenSourceLicences.Licence.raw(): Int = when (this) {
     OpenSourceLicences.Licence.MIT -> R.raw.licence_mit_onnxruntime
     OpenSourceLicences.Licence.BSD_3 -> R.raw.licence_bsd_3_protobuf
     OpenSourceLicences.Licence.BOUNCY_CASTLE -> R.raw.licence_bouncy_castle
+    OpenSourceLicences.Licence.MIT_CLIP -> R.raw.licence_mit_clip
 }

@@ -97,7 +97,7 @@ object PrivacyReport {
     enum class Folder { FILES, NO_BACKUP, DATABASES, CACHE }
 
     /** The rows of "On this phone only" (design 5.44). */
-    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY }
+    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY, SMART_SEARCH }
 
     /** One file or folder the app keeps: [path] under [folder] (a trailing `*` is a name made at run time). */
     data class Stored(val group: StoreGroup, val folder: Folder, val path: String, val what: String)
@@ -135,6 +135,10 @@ object PrivacyReport {
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "location-*", "A photo while its location is removed and checked"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "copy-*", "A photo or clip while it is copied into a folder"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "rotate-*", "A photo while its rotation is checked"),
+        // Smart search (owner request 12-25): files the user added, and what was made from them on this phone.
+        Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/models", "The Smart search model files you added (about 150 MB), checked against their fingerprints"),
+        Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/index.bin", "512 numbers for each photo that describe what is in it, made on this phone"),
+        Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/state.json", "Whether Smart search indexing is paused"),
     )
 
     /**
@@ -144,6 +148,8 @@ object PrivacyReport {
     fun companions(path: String): List<String> = when {
         path.endsWith(".json") -> listOf(".tmp", ".bak")
         path.endsWith(".db") || path.endsWith(".workdb") -> listOf("-journal", "-wal", "-shm")
+        // The Smart search index is rewritten through a temporary file when it is compacted.
+        path == "smartsearch/index.bin" -> listOf(".tmp")
         else -> emptyList()
     }
 

@@ -33,7 +33,8 @@ class OpenSourceLicencesTest {
     @Test
     fun eachLicenceHasItsFullText() {
         // Only licences the project allows: Apache-2.0, MIT (and Bouncy Castle's MIT text), BSD-3-Clause.
-        assertEquals(OpenSourceLicences.Licence.entries.toSet(), OpenSourceLicences.all.map { it.licence }.toSet())
+        // Smart search's model (not a library: the user adds its files) is listed under its own licence, in "Models".
+        assertEquals(OpenSourceLicences.Licence.entries.toSet(), (OpenSourceLicences.all + OpenSourceLicences.models).map { it.licence }.toSet())
         for (licence in OpenSourceLicences.Licence.entries) {
             val text = File("src/main/res/raw/${licence.file}.txt")
             assertTrue("${licence.file}.txt is missing", text.isFile)
@@ -63,6 +64,15 @@ class OpenSourceLicencesTest {
             val words = { s: String -> s.split(Regex("\\s+")).filter { it.isNotEmpty() } }
             assertEquals(licence.name, words(raw), words(OpenSourceLicences.reflow(raw)))
         }
+    }
+
+    @Test
+    fun theSmartSearchModelIsListedWithItsLicenceButIsNoLibrary() {
+        val clip = OpenSourceLicences.models.single()
+        assertEquals(OpenSourceLicences.Licence.MIT_CLIP, clip.licence)
+        assertTrue(clip.groups.isEmpty())
+        assertTrue(OpenSourceLicences.all.none { it.licence == OpenSourceLicences.Licence.MIT_CLIP })
+        assertTrue(File("src/main/res/raw/licence_mit_clip.txt").readText().contains("Permission is hereby granted, free of charge"))
     }
 
     @Test
