@@ -32,6 +32,18 @@ class MediaThumbBlurTest {
     }
 
     /**
+     * A request cannot be built here (Android's `Uri` is a stub in unit tests), so the link between a request and its key is
+     * read from the source: the key of a thumbnail is made from its own blurred flag, never left out or defaulted.
+     */
+    @Test
+    fun aThumbnailRequestsCacheKeyIsMadeFromItsOwnBlurredFlag() {
+        val text = SourceScan.code(SourceScan.files().first { it.first == "ui/thumbs/MediaThumb.kt" }.second)
+        val keyCalls = SourceScan.calls(text, "ThumbVersions.key")
+        assertEquals("MediaThumb.cacheKey is the only caller", 1, keyCalls.size)
+        assertEquals(listOf("uri.toString()", "sizePx", "version", "blurred"), keyCalls.single().second)
+    }
+
+    /**
      * The one rule behind every surface: a thumbnail request is made with `MediaThumb.of(item, px)`, which asks the
      * private folders, so no screen decides for itself. A direct `MediaThumb(uri, px)` would skip the rule, so none
      * may exist outside the class itself. Viewer pages use `MediaThumb.revealed` (the viewer is where a photo is
@@ -77,15 +89,17 @@ class MediaThumbBlurTest {
     /**
      * A picture decoded by hand skips the Coil fetcher, so it skips the blur too. Outside the editor and the Vault only
      * these files do it: the fetcher and the face crops draw blurred pictures for blurred folders (their sources say so),
-     * the viewer's print runs for a photo the user opened.
+     * the viewer's print and zoom detail run for a photo the user opened, and the audio screen reads covers of audio files.
      */
     @Test
     fun everyScreenFileThatDecodesAPictureByHandIsOnTheListWithItsReason() {
-        val decode = Regex("""ImageDecoder\.decodeBitmap|BitmapFactory\.decode|loadThumbnail""")
+        val decode = Regex("""ImageDecoder\.(decodeBitmap|decodeDrawable)|BitmapFactory\.decode|BitmapRegionDecoder|loadThumbnail|MediaMetadataRetriever|ThumbnailUtils""")
         val listed = mapOf(
             "ui/thumbs/MediaThumb.kt" to "the fetcher: blurred requests are blurred here",
             "ui/people/FaceCrop.kt" to "face crops: blurred for a blurred folder",
             "ui/viewer/ViewerPrint.kt" to "prints the photo the user opened",
+            "ui/viewer/DetailLayer.kt" to "sharp zoom detail of the photo the user opened (a covered page is never a photo page)",
+            "ui/audio/AudioDetails.kt" to "an audio file's own cover art, not a library photo",
         )
         val found = SourceScan.files()
             .filter { (rel, _) -> listOf("ui/editor/", "ui/vault/").none { rel.startsWith(it) } && rel.startsWith("ui/") }
