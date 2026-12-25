@@ -25,12 +25,20 @@ class ImageEncoder(private val model: ImageModel, private val modelBatch: Int = 
     fun encode(images: List<ArgbImage>): List<FloatArray?> {
         val out = ArrayList<FloatArray?>(images.size)
         for (chunk in images.chunked(modelBatch.coerceAtLeast(1))) {
-            val pixels = FloatArray(chunk.size * ClipPreprocess.FLOATS)
+            val pixels = scratch(chunk.size)
             chunk.forEachIndexed { i, img -> ClipPreprocess.write(img, pixels, i * ClipPreprocess.FLOATS) }
             val raw = model.embed(pixels, chunk.size)
             for (i in chunk.indices) out += SmartVectors.normalized(raw.copyOfRange(i * SmartVectors.DIM, (i + 1) * SmartVectors.DIM))
         }
         return out
+    }
+
+    /** The model's input for one run, kept between runs: 600 KB a photo, and a scan makes one run per photo. */
+    private var pixelBuffer: FloatArray? = null
+
+    private fun scratch(images: Int): FloatArray {
+        val need = images * ClipPreprocess.FLOATS
+        return pixelBuffer?.takeIf { it.size >= need } ?: FloatArray(maxOf(need, modelBatch.coerceAtLeast(1) * ClipPreprocess.FLOATS)).also { pixelBuffer = it }
     }
 
     override fun close() = model.close()

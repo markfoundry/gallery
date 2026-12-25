@@ -11,6 +11,10 @@ import com.markfoundry.gallery.domain.Similar
 import com.markfoundry.gallery.domain.SimilarCandidate
 import com.markfoundry.gallery.domain.SimilarSet
 import com.markfoundry.gallery.edit.Raster
+import com.markfoundry.gallery.perf.Pacing
+import com.markfoundry.gallery.perf.ScanJob
+import com.markfoundry.gallery.perf.ScanRunner
+import com.markfoundry.gallery.perf.ScanYielded
 import java.io.InputStream
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.ensureActive
@@ -104,6 +108,18 @@ data class CleanupReport(
     /** Every category is finished. */
     val complete: Boolean get() = ready.size == CleanupKind.entries.size
 
+    companion object {
+        /**
+         * Screenshots and large files, which need only what MediaStore already says (no file is read): ready the moment the
+         * screen opens, without waiting for the one-heavy-scan-at-a-time gate that the hashing needs.
+         */
+        fun metadataOnly(items: List<MediaItem>) = CleanupReport(
+            screenshots = CleanupLists.screenshots(items),
+            large = CleanupLists.large(items),
+            ready = setOf(CleanupKind.SCREENSHOTS, CleanupKind.LARGE),
+        )
+    }
+
     /**
      * This report as the library is now ([library] by id): items that left it (trashed, deleted, hidden) are dropped,
      * every item is the library's current copy, a set left with one item disappears, and sets whose key is in
@@ -172,7 +188,13 @@ data class CleanupTotal(val bytes: Long, val preselected: Boolean)
  * for photos from their thumbnails. Results are written every [batchSize] items, so a cancelled scan
  * (screen left, app killed) resumes where it stopped. Cancellation is cooperative between items.
  */
-class CleanupScanner(private val source: ScanSource, private val store: HashStore, private val batchSize: Int = 50) {
+class CleanupScanner(
+    private val source: ScanSource,
+    private val store: HashStore,
+    private val batchSize: Int = 50,
+    /** Asked after every file or thumbnail: sleeps as the phone allows, and says stop with [ScanYielded] (docs/EFFICIENCY.md). */
+    private val pacing: Pacing = Pacing.NONE,
+) {
     /** How many files were read or thumbnails decoded in the last [scan] (tests check rescans are cheap). */
     var lastReads = 0
         private set
@@ -188,11 +210,7 @@ class CleanupScanner(private val source: ScanSource, private val store: HashStor
         onProgress: (ScanProgress) -> Unit = {},
     ): CleanupReport {
         lastReads = 0
-        var partial = CleanupReport(
-            screenshots = CleanupLists.screenshots(items),
-            large = CleanupLists.large(items),
-            ready = setOf(CleanupKind.SCREENSHOTS, CleanupKind.LARGE),
-        )
+        var partial = CleanupReport.metadataOnly(items)
         onPartial(partial)
         val gens = source.generations()
         val records = HashMap(store.loadAll())
@@ -217,9 +235,20 @@ class CleanupScanner(private val source: ScanSource, private val store: HashStor
         // Location only matters for choosing a keeper, so it is read for duplicate members only.
         val members = roughSets.flatMap { it.items }.filter { base(it).hasLocation == null }
         if (members.isNotEmpty()) {
-            val updated = members.map { base(it).copy(hasLocation = source.hasLocation(it)) }
-            store.upsert(updated)
-            updated.forEach { records[it.id] = it }
+            val updated = ArrayList<HashRecord>(members.size)
+            try {
+                for (item in members) {
+                    coroutineContext.ensureActive()
+                    updated += base(item).copy(hasLocation = source.hasLocation(item))
+                    if (!pacing.between()) throw ScanYielded()
+                }
+            } finally {
+                // Also when stopped: what was read is kept, and the next scan reads only the rest.
+                if (updated.isNotEmpty()) {
+                    store.upsert(updated)
+                    updated.forEach { records[it.id] = it }
+                }
+            }
         }
         val duplicates = Duplicates.find(sameSize.map { DuplicateCandidate(it, fresh(it)?.sha256, fresh(it)?.hasLocation == true) })
         partial = partial.copy(duplicates = duplicates, ready = partial.ready + CleanupKind.DUPLICATES)
@@ -274,8 +303,10 @@ class CleanupScanner(private val source: ScanSource, private val store: HashStor
                         throw e
                     } catch (_: Exception) {
                         // Unreadable file (deleted while scanning, corrupt): skip it this time.
+                        if (!pacing.between()) throw ScanYielded()
                         continue
                     }
+                    if (!pacing.between()) throw ScanYielded()
                 }
             } finally {
                 // Also on cancellation: whatever was hashed is kept, so the next scan resumes here.
@@ -286,6 +317,27 @@ class CleanupScanner(private val source: ScanSource, private val store: HashStor
             }
             done += chunk.size
             onProgress(ScanProgress(phase, done, total))
+        }
+    }
+}
+
+/**
+ * How the cleanup analysis takes its turn at the one-heavy-scan-at-a-time gate, apart from Android so the lease and status
+ * handling are unit tests: an attempt that yields (a "Scan now" took the gate, a screen scan was told to stop) gives the gate
+ * back, waits for it again and goes on from the records the attempt saved.
+ */
+internal object CleanupPass {
+    /** The finished report. [attempt] returns null, or throws [ScanYielded], when it made way for another scan. */
+    suspend fun untilDone(runner: ScanRunner, job: ScanJob, attempt: suspend (ScanRunner.Run) -> CleanupReport?): CleanupReport {
+        while (true) {
+            val done = runner.gated(job, busy = { null }) { run ->
+                try {
+                    attempt(run)
+                } catch (_: ScanYielded) {
+                    null
+                }
+            }
+            if (done != null) return done
         }
     }
 }

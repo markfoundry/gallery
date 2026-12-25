@@ -14,6 +14,10 @@ import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.edit.Raster
 import com.markfoundry.gallery.edit.toRaster
+import com.markfoundry.gallery.perf.JobPriority
+import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.ScanJob
+import com.markfoundry.gallery.perf.ScanThreads
 import java.io.InputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The cleanup hash index: one SQLite table in app-private storage keyed by media id, holding the
@@ -205,7 +210,7 @@ class CleanupEngine private constructor(context: Context) {
     private val app = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val store = SqliteHashStore(app)
-    private val scanner = CleanupScanner(MediaStoreScanSource(app), store)
+    private val source = MediaStoreScanSource(app)
     private val _state = MutableStateFlow(CleanupState())
     val state: StateFlow<CleanupState> = _state.asStateFlow()
     private val _ignored = MutableStateFlow<Set<String>>(emptySet())
@@ -253,13 +258,24 @@ class CleanupEngine private constructor(context: Context) {
         job?.cancel()
         job = scope.launch {
             _state.update { it.copy(running = true, error = null) }
+            val scan = ScanJob(JOB, JobPriority.USER)
             try {
-                val report = scanner.scan(
-                    items,
-                    onProgress = { p -> _state.update { it.copy(progress = p) } },
-                    // A finished earlier report stays until this one finishes (5.46: keep the previous state).
-                    onPartial = { partial -> _state.update { s -> if (s.report?.complete == true) s else s.copy(report = partial) } },
-                )
+                // Screenshots and large files need no hashing: they show at once, even while another scan holds the gate.
+                _state.update { s -> if (s.report == null) s.copy(report = CleanupReport.metadataOnly(items)) else s }
+                // One heavy scan at a time (Perf.gate). A "Scan now" elsewhere takes the gate: this scan waits for it and
+                // goes on from the records it saved (every 50 files).
+                val report = CleanupPass.untilDone(Perf.runner, scan) { run ->
+                    withContext(ScanThreads.dispatcher) {
+                        val running = coroutineContext[Job]
+                        val pacing = run.pacing { running?.isActive == false || run.shouldYield() }
+                        CleanupScanner(source, store, pacing = pacing).scan(
+                            items,
+                            onProgress = { p -> _state.update { it.copy(progress = p) } },
+                            // A finished earlier report stays until this one finishes (5.46: keep the previous state).
+                            onPartial = { partial -> _state.update { s -> if (s.report?.complete == true) s else s.copy(report = partial) } },
+                        )
+                    }
+                }
                 _state.update { it.copy(report = report, running = false) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -275,6 +291,8 @@ class CleanupEngine private constructor(context: Context) {
     }
 
     companion object {
+        const val JOB = "Cleanup"
+
         @Volatile private var instance: CleanupEngine? = null
 
         fun get(context: Context): CleanupEngine = instance ?: synchronized(this) {

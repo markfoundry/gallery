@@ -325,4 +325,64 @@ class CleanupScannerTest {
         assertFalse(ScanDiff.isFresh(r, item.copy(sizeBytes = 11), 3))
         assertFalse(ScanDiff.isFresh(null, item, 3))
     }
+
+    // --- Pacing (perf/): the phone-friendly layer must never change what the analysis finds ---
+
+    @Test
+    fun aThrottledScanReportsAndStoresExactlyWhatAnUnthrottledScanDoes() = runBlocking {
+        val plainSource = FakeSource()
+        val plainStore = MemoryHashStore()
+        val plain = CleanupScanner(plainSource, plainStore, batchSize = 2).scan(library(plainSource))
+
+        var wall = 0L
+        var cpu = 0L
+        val sleeps = ArrayList<Long>()
+        val pacer = com.markfoundry.gallery.perf.ScanPacer(
+            job = com.markfoundry.gallery.perf.ScanJob("Cleanup", com.markfoundry.gallery.perf.JobPriority.USER),
+            state = { com.markfoundry.gallery.perf.DeviceState() }, now = { wall }, cpuMs = { cpu },
+            sleep = { ms ->
+                sleeps += ms
+                wall += ms
+            },
+        )
+        val source = FakeSource().also { s ->
+            // Reading a file or a thumbnail costs 15 ms of wall time and 15 ms of CPU.
+            s.onOpen = {
+                wall += 15
+                cpu += 15
+            }
+        }
+        val store = MemoryHashStore()
+        val paced = CleanupScanner(source, store, batchSize = 2, pacing = pacer).scan(library(source))
+
+        assertTrue("the pacer never slept", sleeps.isNotEmpty())
+        assertEquals(plain.duplicates.map { it.keeper.id to it.others.map { o -> o.id } }, paced.duplicates.map { it.keeper.id to it.others.map { o -> o.id } })
+        assertEquals(plain.similar.map { s -> s.items.map { it.id } }, paced.similar.map { s -> s.items.map { it.id } })
+        assertEquals(plain.blurry.map { it.item.id to it.level }, paced.blurry.map { it.item.id to it.level })
+        assertEquals(plainStore.records, store.records)
+    }
+
+    @Test
+    fun aScanThatYieldsKeepsWhatItHashedAndTheNextScanOnlyReadsTheRest() = runBlocking {
+        val source = FakeSource()
+        val items = library(source)
+        val store = MemoryHashStore()
+        var asked = 0
+        val yieldAfterTwo = object : com.markfoundry.gallery.perf.Pacing {
+            override fun between(whenPaused: (com.markfoundry.gallery.perf.Reason, Long) -> Unit) = ++asked < 3
+        }
+        try {
+            CleanupScanner(source, store, batchSize = 50, pacing = yieldAfterTwo).scan(items)
+            fail("expected the scan to yield")
+        } catch (_: com.markfoundry.gallery.perf.ScanYielded) {
+        }
+        assertEquals(3, store.records.size)
+        source.opens = 0
+        source.thumbsRead = 0
+        val finished = CleanupScanner(source, store).scan(items)
+        // Four same-size files in all, three already hashed; every photo's thumbnail is still to read.
+        assertEquals(1, source.opens)
+        assertEquals(7, source.thumbsRead)
+        assertEquals(1, finished.duplicates.size)
+    }
 }

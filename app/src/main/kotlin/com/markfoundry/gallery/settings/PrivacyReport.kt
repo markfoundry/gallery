@@ -178,6 +178,8 @@ object PrivacyReport {
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "location-*", "A photo while its location is removed and checked"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "copy-*", "A photo or clip while it is copied into a folder"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "rotate-*", "A photo while its rotation is checked"),
+        // Efficiency (owner request 12-25): a scan that paused for a warm phone or low memory remembers how long it waits.
+        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "perf/scan-state.json", "Why a scan is paused (a warm phone, low memory, battery) and how long it waits before it looks again; gone once the scan runs"),
         Stored(
             StoreGroup.TEMPORARY, Folder.NO_BACKUP, "rotate-journal",
             "A note of the few bytes a Rotate is about to change in a photo, so a rotate the app was stopped in can be put right; " +

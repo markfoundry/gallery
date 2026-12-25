@@ -12,6 +12,8 @@ import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.ml.ArgbImage
+import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.SizedPool
 
 /**
  * Thumbnails from Android's own cache (`ContentResolver.loadThumbnail`): no full-size decode, EXIF rotation applied,
@@ -20,6 +22,8 @@ import com.markfoundry.gallery.ml.ArgbImage
  */
 class MediaStoreThumbs(context: Context) : ThumbSource {
     private val resolver = context.applicationContext.contentResolver
+
+    override fun recycle(image: ArgbImage) = pixels.give(image.pixels)
 
     override fun load(item: MediaItem): ArgbImage? {
         val side = ClipPreprocess.thumbnailSide(item.width, item.height)
@@ -32,7 +36,7 @@ class MediaStoreThumbs(context: Context) : ThumbSource {
         return try {
             val soft = if (bmp.config == Bitmap.Config.ARGB_8888) bmp else bmp.copy(Bitmap.Config.ARGB_8888, false)
             if (soft == null || soft.width <= 0 || soft.height <= 0) return null
-            val px = IntArray(soft.width * soft.height)
+            val px = pixels.take(soft.width * soft.height)
             soft.getPixels(px, 0, soft.width, 0, 0, soft.width, soft.height)
             if (soft !== bmp) soft.recycle()
             ArgbImage(soft.width, soft.height, px)
@@ -43,6 +47,10 @@ class MediaStoreThumbs(context: Context) : ThumbSource {
 
     private companion object {
         const val TAG = "SmartSearch"
+
+        /** A scan loads thumbnails of a few sizes one after another; their pixel arrays are reused, and let go of on a memory trim (docs/EFFICIENCY.md). */
+        val pixels = SizedPool<IntArray>(maxKept = 2, maxBytes = 8L shl 20, bytesPer = 4, create = { IntArray(it) }, size = { it.size })
+            .also { Perf.onShortage(it::clear) }
     }
 }
 

@@ -32,7 +32,7 @@ object SmartTuning {
     const val PROMPT = "a photo of %s"
 
     /** The text model stays loaded this long after the last search, then its memory is given back. */
-    const val TEXT_SESSION_KEEP_MS = 60_000L
+    const val TEXT_SESSION_KEEP_MS = 45_000L
 
     /** Photos per scan step: each step is written to the index before the next starts (the resume point). */
     const val BATCH = 8
@@ -43,19 +43,37 @@ object SmartTuning {
      */
     const val MODEL_BATCH = 1
 
-    /** ONNX Runtime threads (emulator, 4 cores: 2 threads 43 images/s, 4 threads 46, 6 threads 32). */
+    /** ONNX Runtime threads for a search the user typed (emulator, 4 cores: 2 threads 43 images/s, 4 threads 46, 6 threads 32). */
     const val THREADS = 4
+
+    /**
+     * Threads for the scan, which nobody waits for: 2 (7% slower than 4 on the emulator, half the peak CPU). The vectors are
+     * the same (docs/EFFICIENCY.md); ONNX Runtime splits work across rows and channels, never inside a reduction.
+     */
+    const val SCAN_THREADS = 2
+
+    /**
+     * The image model is closed when a pass that waits in the process has been paused this long (checked at the start of each
+     * pause round, 5, 10, 20, 40 s, so in practice at about 75 s), and opened again when it goes on. An automatic pass does
+     * not wait: it ends at once and the model is closed with it.
+     */
+    const val MODEL_IDLE_MS = 45_000L
+
+    /** A model opened less than this long ago is not closed for a memory blip: no close and reopen of ~100 MB every few seconds. */
+    const val MODEL_MIN_OPEN_MS = 60_000L
 
     /** A photo that could not be read is tried again after this long (or at once when its file changes). */
     const val RETRY_UNREADABLE_MS = 30L * 24 * 60 * 60 * 1000
 
     /**
-     * The first-scan estimate on the Smart search page, in photos a second. [SCAN_RATE_FAST] is the emulator's measured
-     * speed (docs/SMART-SEARCH.md, "Speed"); [SCAN_RATE_SLOW] allows for a phone that has to make most thumbnails first,
-     * a guess only a real phone can confirm.
+     * The first-scan estimate on the Smart search page, in photos a second. Passes are paced (perf/ScanBudget: 0.4 core
+     * for an automatic pass, 0.8 for "Scan now"), so the unthrottled 40 photos a second of docs/SMART-SEARCH.md no longer
+     * applies. [SCAN_RATE_FAST] is "Scan now" on the emulator (10.9 a second measured at 0.4 core, doubled for 0.8:
+     * UNVERIFIED); [SCAN_RATE_SLOW] allows for a phone that has to make most thumbnails first, a guess only a real phone
+     * can confirm (docs/EFFICIENCY.md).
      */
-    const val SCAN_RATE_SLOW = 10f
-    const val SCAN_RATE_FAST = 40f
+    const val SCAN_RATE_SLOW = 3f
+    const val SCAN_RATE_FAST = 20f
 
     /** Typed text shorter than this is never sent to the model. */
     const val MIN_QUERY_CHARS = 2

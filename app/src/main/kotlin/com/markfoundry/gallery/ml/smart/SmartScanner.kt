@@ -2,6 +2,9 @@ package com.markfoundry.gallery.ml.smart
 
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ml.ArgbImage
+import com.markfoundry.gallery.perf.LazySession
+import com.markfoundry.gallery.perf.Pacing
+import com.markfoundry.gallery.perf.Reason
 import java.io.IOException
 import java.text.NumberFormat
 import java.util.Locale
@@ -30,13 +33,21 @@ enum class SmartOutcome { NOT_ENABLED, NO_ACCESS, MODEL_MISSING, MODEL_FAILED, I
 /** A photo's thumbnail at about the CLIP size, or null when it cannot be read (corrupt, unsupported, gone). */
 fun interface ThumbSource {
     fun load(item: MediaItem): ArgbImage?
+
+    /** [image] is no longer needed: a source that reuses its pixel arrays takes it back. Never call it twice for one image. */
+    fun recycle(image: ArgbImage) {}
 }
 
 /**
  * One indexing pass, resumable: apply the plan's renames, marks and removals, then embed the photos still to do,
  * newest first, [checkpoint] at a time; each group is appended and fsynced before the next, so a stopped or killed pass
  * loses at most one group. The image model is opened only when there is something to embed and closed when the pass
- * ends (its memory goes back). Pure: the Android parts come in as functions and interfaces, so it runs on the JVM.
+ * ends, or earlier when the pass has been paused for [idleCloseMs] or for lack of memory (never within [minOpenMs] of
+ * opening; it is opened again when the pass goes on): its memory goes back. A model that cannot be opened again after
+ * such a close stops the pass (STOPPED: the next pass goes on from the checkpoint); only a model that never opened is
+ * MODEL_FAILED. [pacing] is asked after every photo and sleeps, pauses or stops the pass as the
+ * phone allows (docs/EFFICIENCY.md); it never changes a vector. Pure: the Android parts come in as functions and
+ * interfaces, so it runs on the JVM.
  */
 class SmartScanner(
     private val enabled: () -> Boolean,
@@ -50,6 +61,9 @@ class SmartScanner(
     private val nanos: () -> Long = System::nanoTime,
     private val checkpoint: Int = SmartTuning.BATCH,
     private val modelBatch: Int = SmartTuning.MODEL_BATCH,
+    private val pacing: Pacing = Pacing.NONE,
+    private val idleCloseMs: Long = SmartTuning.MODEL_IDLE_MS,
+    private val minOpenMs: Long = SmartTuning.MODEL_MIN_OPEN_MS,
 ) {
     fun run(manual: Boolean = false, shouldStop: () -> Boolean = { false }, onProgress: (SmartProgress) -> Unit = {}): SmartOutcome {
         if (!enabled()) return end(onProgress, SmartPhase.NOT_ENABLED, SmartOutcome.NOT_ENABLED)
@@ -76,8 +90,19 @@ class SmartScanner(
             return SmartOutcome.DONE
         }
         onProgress(SmartProgress(SmartPhase.RUNNING, done, plan.total, manual = manual))
-        val encoder = try {
-            ImageEncoder(openModel(), modelBatch)
+        var openedOnce = false
+        var reopenFailed = false
+        val session = LazySession(idleCloseMs, now, minOpenMs) {
+            try {
+                ImageEncoder(openModel(), modelBatch)
+            } catch (e: Exception) {
+                if (openedOnce) reopenFailed = true
+                throw e
+            }
+        }
+        try {
+            session.use { }
+            openedOnce = true
         } catch (_: Exception) {
             onProgress(SmartProgress(SmartPhase.MODEL_FAILED, done, plan.total, manual = manual))
             return SmartOutcome.MODEL_FAILED
@@ -90,28 +115,44 @@ class SmartScanner(
                     return SmartOutcome.STOPPED
                 }
                 val t0 = nanos()
-                val read = ArrayList<Pair<MediaItem, ArgbImage>>(group.size)
+                val paused0 = pacing.pausedMs
+                val good = ArrayList<Pair<PhotoKey, FloatArray>>(group.size)
                 val unreadable = ArrayList<PhotoKey>()
-                for (item in group) {
-                    val img = try {
-                        thumbs.load(item)
-                    } catch (_: Exception) {
-                        null
-                    } catch (_: OutOfMemoryError) {
-                        null
+                var processed = 0
+                var halted = false
+                var failed = false
+                // One model run (modelBatch photos) at a time: the photos are loaded, embedded, and the pass then waits
+                // as long as the phone says before the next, so the CPU average stays under the budget.
+                for (chunk in group.chunked(modelBatch.coerceAtLeast(1))) {
+                    val read = ArrayList<Pair<MediaItem, ArgbImage>>(chunk.size)
+                    for (item in chunk) {
+                        val img = try {
+                            thumbs.load(item)
+                        } catch (_: Exception) {
+                            null
+                        } catch (_: OutOfMemoryError) {
+                            null
+                        }
+                        if (img == null) unreadable += SmartPlanner.key(item) else read += item to img
                     }
-                    if (img == null) unreadable += SmartPlanner.key(item) else read += item to img
-                }
-                val vectors = try {
-                    if (read.isEmpty()) emptyList() else encoder.encode(read.map { it.second })
-                } catch (_: Exception) {
-                    onProgress(SmartProgress(SmartPhase.MODEL_FAILED, done, plan.total, rate, manual))
-                    return SmartOutcome.MODEL_FAILED
-                }
-                val good = ArrayList<Pair<PhotoKey, FloatArray>>(read.size)
-                read.forEachIndexed { i, (item, _) ->
-                    val v = vectors[i]
-                    if (v == null) unreadable += SmartPlanner.key(item) else good += SmartPlanner.key(item) to v
+                    val vectors = try {
+                        if (read.isEmpty()) emptyList() else session.use { it.encode(read.map { r -> r.second }) }
+                    } catch (_: Exception) {
+                        failed = true
+                        emptyList()
+                    } finally {
+                        read.forEach { (_, img) -> thumbs.recycle(img) }
+                    }
+                    if (failed || reopenFailed) break
+                    read.forEachIndexed { i, (item, _) ->
+                        val v = vectors[i]
+                        if (v == null) unreadable += SmartPlanner.key(item) else good += SmartPlanner.key(item) to v
+                    }
+                    processed += chunk.size
+                    if (!pacing.between { reason, pausedMs -> if (reason == Reason.LOW_MEMORY || pausedMs >= idleCloseMs) session.closeIfIdle(0) }) {
+                        halted = true
+                        break
+                    }
                 }
                 try {
                     index.put(good)
@@ -119,16 +160,25 @@ class SmartScanner(
                 } catch (_: IOException) {
                     return SmartOutcome.STOPPED
                 }
-                done += group.size
-                val seconds = (nanos() - t0) / 1e9f
-                if (seconds > 0f) {
-                    val r = group.size / seconds
+                done += processed
+                // Time spent paused is not time spent working: it must not make the speed (and "time left") look slow.
+                val seconds = (nanos() - t0) / 1e9f - (pacing.pausedMs - paused0) / 1000f
+                if (seconds > 0f && processed > 0) {
+                    val r = processed / seconds
                     rate = if (rate == 0f) r else rate * (1 - RATE_WEIGHT) + r * RATE_WEIGHT
+                }
+                if (failed && !reopenFailed) {
+                    onProgress(SmartProgress(SmartPhase.MODEL_FAILED, done, plan.total, rate, manual))
+                    return SmartOutcome.MODEL_FAILED
+                }
+                if (halted || reopenFailed) {
+                    onProgress(SmartProgress(SmartPhase.IDLE, done, plan.total, rate, manual))
+                    return SmartOutcome.STOPPED
                 }
                 onProgress(SmartProgress(SmartPhase.RUNNING, done, plan.total, rate, manual))
             }
         } finally {
-            encoder.close()
+            session.closeNow()
         }
         compact(index)
         onProgress(SmartProgress(SmartPhase.DONE, done, plan.total, rate, manual))

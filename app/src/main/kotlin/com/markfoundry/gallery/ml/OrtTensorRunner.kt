@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtException
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
+import com.markfoundry.gallery.perf.OrtTuning
 import java.nio.FloatBuffer
 
 /**
@@ -16,10 +17,21 @@ class OrtTensorRunner private constructor(private val env: OrtEnvironment, priva
     override val inputShapes: Map<String, LongArray> = shapes(session.inputInfo.mapValues { it.value.info })
     override val outputShapes: Map<String, LongArray> = shapes(session.outputInfo.mapValues { it.value.info })
 
+    /** One direct buffer per input name, grown when a bigger photo comes: ONNX Runtime reads it in place (no copy, no new native allocation per run). */
+    private val buffers = HashMap<String, FloatBuffer>()
+
+    private fun direct(name: String, data: FloatArray): FloatBuffer {
+        val buf = buffers[name]?.takeIf { it.capacity() >= data.size } ?: OrtTuning.directFloats(data.size).also { buffers[name] = it }
+        buf.clear()
+        buf.put(data)
+        buf.flip()
+        return buf
+    }
+
     override fun run(inputs: Map<String, Tensor>): Map<String, Tensor> {
         val ort = LinkedHashMap<String, OnnxTensor>()
         try {
-            for ((name, t) in inputs) ort[name] = OnnxTensor.createTensor(env, FloatBuffer.wrap(t.data), t.shape)
+            for ((name, t) in inputs) ort[name] = OnnxTensor.createTensor(env, direct(name, t.data), t.shape)
             session.run(ort).use { result ->
                 val out = LinkedHashMap<String, Tensor>()
                 for ((name, value) in result) {
@@ -48,12 +60,11 @@ class OrtTensorRunner private constructor(private val env: OrtEnvironment, priva
 
     companion object {
         /** Loads a model from its bytes. Throws [ModelLoadException] for anything that is not a usable model. */
-        fun create(model: ByteArray, threads: Int = 2): OrtTensorRunner {
+        fun create(model: ByteArray, threads: Int = OrtTuning.BACKGROUND_THREADS): OrtTensorRunner {
             try {
                 val env = OrtEnvironment.getEnvironment()
                 val session = OrtSession.SessionOptions().use { opts ->
-                    opts.setIntraOpNumThreads(threads)
-                    opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                    OrtTuning.configure(opts, threads)
                     env.createSession(model, opts)
                 }
                 return OrtTensorRunner(env, session)

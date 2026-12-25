@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ml.smart
 
 import android.content.Context
 import android.util.Log
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -17,6 +18,10 @@ import androidx.work.workDataOf
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ml.NoticeChannel
 import com.markfoundry.gallery.ml.ScanNotifications
+import com.markfoundry.gallery.ml.WorkerPass
+import com.markfoundry.gallery.ml.WorkerVerdict
+import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.ScanRunner
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.SettingsStore
 import java.util.concurrent.TimeUnit
@@ -33,9 +38,16 @@ class SmartScanWorker(context: Context, params: WorkerParameters) : CoroutineWor
     override suspend fun doWork(): Result {
         val manual = inputData.getBoolean(KEY_MANUAL, false)
         val runtime = SmartRuntime.get(applicationContext)
-        val foreground = manual && goForeground()
+        // "Scan now" waits a little for the gate before it shows a notification: a scan that only waits for another says so
+        // in Settings and is tried again soon, instead of a "Indexing photos" notice with nothing happening.
+        var foreground = false
         var last = 0L
-        val outcome = runtime.runScan(manual, isStopped = { isStopped }) { p ->
+        val outcome = runtime.runScan(
+            manual,
+            isStopped = { isStopped },
+            waitMs = if (manual) ScanRunner.MANUAL_WORKER_WAIT_MS else ScanRunner.BY_PRIORITY,
+            onStart = { foreground = manual && goForeground() },
+        ) { p ->
             setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total))
             // The notification follows every group, but at most twice a second.
             val now = System.currentTimeMillis()
@@ -45,7 +57,15 @@ class SmartScanWorker(context: Context, params: WorkerParameters) : CoroutineWor
             }
         }
         if (outcome == SmartOutcome.LIBRARY_UNREADABLE) Log.w(TAG, "doWork: the library could not be read, retrying later")
-        return if (outcome == SmartOutcome.STOPPED || outcome == SmartOutcome.LIBRARY_UNREADABLE) Result.retry() else Result.success()
+        // STOPPED: the gate was busy, the phone said pause, or a higher priority scan took over: from the checkpoint, soon.
+        if (outcome != SmartOutcome.STOPPED && outcome != SmartOutcome.LIBRARY_UNREADABLE) return Result.success()
+        return when (WorkerPass.retrySoon(periodic = SmartScheduler.DAILY in tags)) {
+            WorkerVerdict.CATCH_UP -> {
+                SmartScheduler.catchUp(applicationContext)
+                Result.success()
+            }
+            else -> Result.retry()
+        }
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = info(SmartProgress(SmartPhase.RUNNING, manual = true))
@@ -86,6 +106,13 @@ object SmartScheduler {
     const val DAILY = "smart-scan-daily"
     private const val PERIOD_HOURS = 24L
 
+    /**
+     * A pass that yielded (another scan, a hot or low phone, the system's time limit) is tried again after this long, then 2x,
+     * 3x ... (linear), not WorkManager's default of 30 s doubling toward hours: the checkpoint makes a retry cheap, and a
+     * yield is not a failure to back away from.
+     */
+    private const val RETRY_MINUTES = 2L
+
     /** "Only while charging" holds every pass, "Scan now" too; none runs on a low battery. The daily pass also waits for an idle phone. */
     fun constraints(onlyWhileCharging: Boolean, idle: Boolean = false): Constraints = Constraints.Builder()
         .setRequiresCharging(onlyWhileCharging)
@@ -99,6 +126,7 @@ object SmartScheduler {
         val request = OneTimeWorkRequestBuilder<SmartScanWorker>()
             .setConstraints(constraints(onlyWhileCharging))
             .setInputData(workDataOf(SmartScanWorker.KEY_MANUAL to true))
+            .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_MINUTES, TimeUnit.MINUTES)
             .addTag(NOW)
             .build()
         val wm = WorkManager.getInstance(context)
@@ -124,14 +152,22 @@ object SmartScheduler {
             return
         }
         val daily = PeriodicWorkRequestBuilder<SmartScanWorker>(PERIOD_HOURS, TimeUnit.HOURS)
+            // No back-off here: WorkManager throws on one for work that needs an idle phone; a stopped daily pass starts [catchUp].
             .setConstraints(constraints(s.smartSearchCharging, idle = true))
             .addTag(DAILY)
             .build()
         wm.enqueueUniquePeriodicWork(DAILY, ExistingPeriodicWorkPolicy.UPDATE, daily)
-        if (newPhotos) {
-            val now = OneTimeWorkRequestBuilder<SmartScanWorker>().setConstraints(constraints(s.smartSearchCharging)).addTag(CATCH_UP).build()
-            wm.enqueueUniqueWork(CATCH_UP, ExistingWorkPolicy.KEEP, now)
-        }
+        if (newPhotos) catchUp(context, s)
+    }
+
+    /** A pass for the photos added since the last one, or the rest of a daily pass that stopped early: no idle wait, short linear back-off. */
+    fun catchUp(context: Context, s: AppSettings = settings(context)) {
+        val request = OneTimeWorkRequestBuilder<SmartScanWorker>()
+            .setConstraints(constraints(s.smartSearchCharging))
+            .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_MINUTES, TimeUnit.MINUTES)
+            .addTag(CATCH_UP)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(CATCH_UP, ExistingWorkPolicy.KEEP, request)
     }
 
     /** Pause: stops a running pass (it keeps its checkpoint) and holds automatic ones until Resume or "Scan now". */
@@ -142,8 +178,9 @@ object SmartScheduler {
         wm.cancelUniqueWork(CATCH_UP)
     }
 
-    /** Smart search off, the index deleted or the models removed: nothing may run. */
+    /** Smart search off, the index deleted or the models removed: nothing may run (and no "Paused" line stays behind). */
     fun stopAll(context: Context) {
+        Perf.status.clear(SmartRuntime.JOB)
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(NOW)
         wm.cancelUniqueWork(CATCH_UP)

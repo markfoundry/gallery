@@ -5,6 +5,12 @@ import android.util.Log
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.ml.ModelLoadException
+import com.markfoundry.gallery.perf.JobPriority
+import com.markfoundry.gallery.perf.Pacing
+import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.ScanJob
+import com.markfoundry.gallery.perf.ScanRunner
+import com.markfoundry.gallery.perf.ScanThreads
 import com.markfoundry.gallery.settings.DurableJson
 import com.markfoundry.gallery.settings.SettingsStore
 import java.io.File
@@ -195,9 +201,9 @@ class SmartRuntime private constructor(private val app: Context) {
     /** "Delete the index": stops indexing, removes the file. A newer version's file is removed too (the user asked). */
     suspend fun deleteIndex() = withContext(Dispatchers.IO) {
         // A running pass stops at its next checkpoint (a few seconds) instead of finishing first.
-        halt = true
+        control.halt = true
         scanLock.withLock {
-            halt = false
+            control.halt = false
             synchronized(this@SmartRuntime) {
                 (opened as? EmbeddingStore.Opened.Ready)?.store?.delete()
                 indexFile.delete()
@@ -219,49 +225,75 @@ class SmartRuntime private constructor(private val app: Context) {
 
     // --- Scanning ---
 
+    private val control = SmartPassControl()
+
     /** One pass at a time, so one image model in memory at a time. */
-    val scanLock = Mutex()
-
-    /** Set while a "Scan now" waits for an automatic pass to stop and hand over the lock. */
-    @Volatile private var preempt = false
-
-    /** Set while "Delete the index" waits for any pass to stop. */
-    @Volatile private var halt = false
+    val scanLock get() = control.scanLock
 
     /**
      * One pass. A manual one stops an automatic one that is running and takes over; an automatic one finding another
      * pass running does nothing. [isStopped]: WorkManager stopped the work (constraints, Pause, the system's time limit).
+     * [waitMs]: how long to wait for the one-heavy-scan-at-a-time gate (see [Perf.gated]); [onStart] runs once the gate is
+     * held, before anything is read (the worker goes foreground there, so a scan that only waits never shows a notice).
+     * STOPPED also means "the phone said pause" for an automatic pass, which ends at once and is tried again later.
      */
-    suspend fun runScan(manual: Boolean, isStopped: () -> Boolean, onProgress: (SmartProgress) -> Unit = {}): SmartOutcome {
-        if (manual) {
-            preempt = true
-            scanLock.lock()
-            preempt = false
-            setPaused(false)
-        } else if (paused || !scanLock.tryLock()) {
-            return SmartOutcome.DONE
-        }
+    suspend fun runScan(
+        manual: Boolean,
+        isStopped: () -> Boolean,
+        waitMs: Long? = ScanRunner.BY_PRIORITY,
+        onStart: suspend () -> Unit = {},
+        onProgress: (SmartProgress) -> Unit = {},
+    ): SmartOutcome {
+        enabled = SettingsStore(app).flow.value.smartSearchEnabled
+        val job = ScanJob(JOB, if (manual) JobPriority.MANUAL else JobPriority.AUTOMATIC, onlyWhileCharging = SettingsStore(app).flow.value.smartSearchCharging)
+        var ran = false
         try {
-            enabled = SettingsStore(app).flow.value.smartSearchEnabled
-            val scanner = SmartScanner(
-                enabled = { enabled },
-                hasAccess = { MediaAccess.current(app) != Access.NONE },
-                modelsReady = { readyNow && verify(listOf(SmartModelFiles.VISION, SmartModelFiles.PREPROCESSOR)) },
-                store = ::store,
-                library = { readSmartLibrary(app) },
-                thumbs = MediaStoreThumbs(app),
-                openModel = { OrtImageModel(OrtClipSession.open(File(modelsDir, SmartModelFiles.VISION.name), SmartTuning.THREADS)) },
-            )
-            return withContext(Dispatchers.Default) {
-                scanner.run(manual, shouldStop = { isStopped() || halt || (!manual && (preempt || paused)) || !isActive }) { p ->
-                    _progress.value = p
-                    onProgress(p)
+            // One heavy scan at a time across the app (Perf.gate): People, Cleanup and Places wait for this one, and it for them.
+            return control.pass(
+                Perf.runner, job, manual,
+                paused = { paused },
+                waitMs = waitMs,
+                onManualStart = { setPaused(false) },
+                skipped = { SmartOutcome.DONE },
+                gateBusy = {
+                    Log.i(TAG, "runScan: another scan holds the phone, trying again later")
+                    SmartOutcome.STOPPED
+                },
+            ) { run ->
+                ran = true
+                enabled = SettingsStore(app).flow.value.smartSearchEnabled
+                onStart()
+                val scanner = { pacing: Pacing ->
+                    SmartScanner(
+                        enabled = { enabled },
+                        hasAccess = { MediaAccess.current(app) != Access.NONE },
+                        modelsReady = { readyNow && verify(listOf(SmartModelFiles.VISION, SmartModelFiles.PREPROCESSOR)) },
+                        store = ::store,
+                        library = { readSmartLibrary(app) },
+                        thumbs = MediaStoreThumbs(app),
+                        openModel = { OrtImageModel(OrtClipSession.open(File(modelsDir, SmartModelFiles.VISION.name), SmartTuning.SCAN_THREADS)) },
+                        pacing = pacing,
+                    )
                 }
-            }.also { Log.i(TAG, "runScan: $it") }
+                // On the scan thread (background priority, so ONNX's pool is too).
+                withContext(ScanThreads.dispatcher) {
+                    val stop = { isStopped() || control.shouldStop(manual, paused) || !isActive || run.shouldYield() }
+                    val pacing = run.pacing(stop)
+                    if (!pacing.mayStart()) {
+                        SmartOutcome.STOPPED
+                    } else {
+                        scanner(pacing).run(manual, shouldStop = stop) { p ->
+                            _progress.value = p
+                            onProgress(p)
+                        }
+                    }
+                }.also { Log.i(TAG, "runScan: $it") }
+            }
         } finally {
-            scanLock.unlock()
-            refreshIndex()
-            _version.update { it + 1 }
+            if (ran) {
+                refreshIndex()
+                _version.update { it + 1 }
+            }
         }
     }
 
@@ -281,6 +313,7 @@ class SmartRuntime private constructor(private val app: Context) {
     // --- Searching ---
 
     private val textLock = Mutex()
+    private var registeredRelease = false
     private var text: TextEncoder? = null
     private var textRelease: Job? = null
     /** A query's vector, and whether it had a word the model knows whole (else the stricter floor applies). */
@@ -345,7 +378,13 @@ class SmartRuntime private constructor(private val app: Context) {
     private suspend fun encode(query: String): QueryVector? = textLock.withLock {
         val key = SmartQuery.clean(query).lowercase()
         synchronized(recent) { recent[key] }?.let { return@withLock it }
-        val enc = text ?: openText().also { text = it }
+        val enc = text ?: openText().also {
+            text = it
+            if (!registeredRelease) {
+                registeredRelease = true
+                Perf.memory.onShortage { scope.launch { closeText() } }
+            }
+        }
         textRelease?.cancel()
         textRelease = scope.launch {
             delay(SmartTuning.TEXT_SESSION_KEEP_MS)
@@ -369,6 +408,7 @@ class SmartRuntime private constructor(private val app: Context) {
 
     companion object {
         private const val TAG = "SmartSearch"
+        const val JOB = "Smart search"
         const val MODELS_DIR = "smartsearch/models"
         const val INDEX_FILE = "smartsearch/index.bin"
         const val STATE_FILE = "smartsearch/state.json"

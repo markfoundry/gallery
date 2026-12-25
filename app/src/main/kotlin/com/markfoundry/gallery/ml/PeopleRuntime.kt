@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
+import com.markfoundry.gallery.perf.Pacing
 import java.io.File
 
 /**
@@ -35,7 +36,8 @@ class PeopleRuntime private constructor(private val app: Context) {
         databaseExists = { dbFile.exists() },
     )
 
-    fun scanner() = Scanner({ prefs.value.enabled }, MediaStoreScanLibrary(app), ImageDecoderPhotoDecoder(app), models, engine)
+    fun scanner(pacing: Pacing = Pacing.NONE) =
+        Scanner({ prefs.value.enabled }, MediaStoreScanLibrary(app), ImageDecoderPhotoDecoder(app), models, engine, pacing = pacing)
 
     /** "Turn on People": consent, then the background pass is scheduled. No face code runs before this. */
     fun turnOn() {

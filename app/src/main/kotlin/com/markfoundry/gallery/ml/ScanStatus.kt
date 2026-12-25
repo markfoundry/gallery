@@ -22,8 +22,27 @@ object ScanPolicy {
     /** A merge pass runs after this many batches, and at the end of every pass. */
     const val MERGE_EVERY_BATCHES = 5
     const val PERIOD_HOURS = 24L
+
+    /**
+     * A pass that yielded (another scan, a hot or low phone, the system's time limit) is tried again after this many
+     * minutes, then 2x, 3x ... (linear): the checkpoint makes a retry cheap and a yield is not a failure to back away from.
+     * Not for work that needs an idle phone: WorkManager refuses a back-off on those (it throws when the request is built),
+     * so the daily pass ends normally and a one-time catch-up pass ([UNIQUE_CATCH_UP], no idle constraint) goes on instead.
+     */
+    const val RETRY_MINUTES = 2L
+
+    /**
+     * The two face models are closed when a pass that waits in the process has been paused this long (the check is made at
+     * the start of each pause round, 5, 10, 20, 40 s, so in practice at about 75 s), and opened again when it goes on.
+     * An automatic pass does not wait: it ends at once and its models are closed with it.
+     */
+    const val MODEL_IDLE_MS = 45_000L
+
+    /** Models opened less than this long ago are not closed for a memory blip: no close and reopen every few seconds. */
+    const val MODEL_MIN_OPEN_MS = 60_000L
     const val UNIQUE_BACKGROUND = "people-scan"
     const val UNIQUE_NOW = "people-scan-now"
+    const val UNIQUE_CATCH_UP = "people-scan-catchup"
 
     /** Overnight work: on the charger (unless the user turned that off), battery not low, phone idle. */
     fun background(onlyWhileCharging: Boolean) = ScanConstraints(requiresCharging = onlyWhileCharging, requiresBatteryNotLow = true, requiresDeviceIdle = true)

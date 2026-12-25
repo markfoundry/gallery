@@ -278,4 +278,143 @@ class ScannerTest {
         assertEquals((6L..12L).toSet(), h.tables.photos.keys)
         assertEquals(ScanPhase.MODEL_FAILED, h.engine.progress.value.phase)
     }
+
+    // --- Pacing (perf/): the phone-friendly layer must never change what a scan finds ---
+
+    private fun pacedScanner(
+        h: EngineHarness, lib: FakeLibrary, w: FakeWorld, pacing: com.markfoundry.gallery.perf.Pacing, batch: Int = 4,
+        clock: () -> Long = { 0L }, minOpenMs: Long = 0L,
+    ) = Scanner({ h.enabled }, lib, w, w, h.engine, batchSize = batch, mergeEvery = 2, pacing = pacing, now = clock, minOpenMs = minOpenMs)
+
+    private fun summary(h: EngineHarness) = h.tables.faces.values.map { "${it.photoId}:${it.box.x},${it.box.y}:${it.personId != null}" }.sorted() +
+        h.engine.people().map { "person:${it.name}:${h.engine.photosOfPerson(it.id).sorted()}" }.sorted()
+
+    @Test
+    fun aThrottledScanFindsExactlyWhatAnUnthrottledScanFinds() {
+        val plain = EngineHarness()
+        pacedScanner(plain, FakeLibrary((12L downTo 1L).toList()), world(12), com.markfoundry.gallery.perf.Pacing.NONE).run()
+
+        val paced = EngineHarness()
+        var wall = 0L
+        var cpu = 0L
+        val sleeps = ArrayList<Long>()
+        val pacer = com.markfoundry.gallery.perf.ScanPacer(
+            job = com.markfoundry.gallery.perf.ScanJob("People", com.markfoundry.gallery.perf.JobPriority.AUTOMATIC),
+            state = { com.markfoundry.gallery.perf.DeviceState() }, now = { wall }, cpuMs = { cpu },
+            sleep = { ms ->
+                sleeps += ms
+                wall += ms
+            },
+        )
+        val w = world(12)
+        // Each photo costs 30 ms of wall time and 50 ms of CPU.
+        w.beforeDecode = {
+            wall += 30
+            cpu += 50
+        }
+        assertEquals(ScanOutcome.DONE, pacedScanner(paced, FakeLibrary((12L downTo 1L).toList()), w, pacer).run())
+        assertTrue("the pacer never slept", sleeps.sum() > 12 * 30)
+        assertEquals(summary(plain), summary(paced))
+        assertEquals(12, paced.tables.photos.size)
+    }
+
+    @Test
+    fun aPacerThatStopsTheScanKeepsEveryPhotoDoneAndTheNextScanResumes() {
+        val h = EngineHarness()
+        val w = world(10)
+        val lib = FakeLibrary((10L downTo 1L).toList())
+        var seen = 0
+        val stopAfterSix = object : com.markfoundry.gallery.perf.Pacing {
+            override fun between(whenPaused: (com.markfoundry.gallery.perf.Reason, Long) -> Unit) = ++seen < 6
+        }
+        assertEquals(ScanOutcome.STOPPED, pacedScanner(h, lib, w, stopAfterSix).run())
+        // Four in the first batch, two in the second: all six are in the database.
+        assertEquals((5L..10L).toSet(), h.tables.photos.keys)
+        w.decodes = 0
+        assertEquals(ScanOutcome.DONE, pacedScanner(h, lib, w, com.markfoundry.gallery.perf.Pacing.NONE).run())
+        assertEquals(4, w.decodes)
+        assertEquals(10, h.tables.photos.size)
+    }
+
+    @Test
+    fun theTwoModelsAreLetGoOfAfterALongPauseAndOpenedAgain() {
+        val h = EngineHarness()
+        val w = world(8)
+        var photo = 0
+        val pacing = object : com.markfoundry.gallery.perf.Pacing {
+            override fun between(whenPaused: (com.markfoundry.gallery.perf.Reason, Long) -> Unit): Boolean {
+                photo++
+                if (photo == 2) whenPaused(com.markfoundry.gallery.perf.Reason.THERMAL, 10_000)
+                if (photo == 5) whenPaused(com.markfoundry.gallery.perf.Reason.THERMAL, 90_000)
+                return true
+            }
+        }
+        assertEquals(ScanOutcome.DONE, pacedScanner(h, FakeLibrary((8L downTo 1L).toList()), w, pacing).run())
+        assertEquals(2, w.opened)
+        assertEquals(8, h.tables.photos.size)
+    }
+
+    @Test
+    fun aModelThatCannotBeOpenedAgainStopsTheScanToTryLaterAndKeepsEarlierPhotos() {
+        val h = EngineHarness()
+        val w = world(8)
+        val provider = object : ModelProvider by w {
+            var opens = 0
+            override fun open(): FacePipeline = if (++opens > 1) throw IllegalStateException("ONNX: out of memory") else w.open()
+        }
+        var photo = 0
+        val pacing = object : com.markfoundry.gallery.perf.Pacing {
+            override fun between(whenPaused: (com.markfoundry.gallery.perf.Reason, Long) -> Unit): Boolean {
+                if (++photo == 3) whenPaused(com.markfoundry.gallery.perf.Reason.LOW_MEMORY, 0)
+                return true
+            }
+        }
+        val out = Scanner({ h.enabled }, FakeLibrary((8L downTo 1L).toList()), w, provider, h.engine, batchSize = 4, pacing = pacing, minOpenMs = 0).run()
+        // Memory was short a moment ago: a reopen that fails is a reason to try again later, not a broken model.
+        assertEquals(ScanOutcome.STOPPED, out)
+        assertEquals((6L..8L).toSet(), h.tables.photos.keys)
+        assertTrue(h.engine.progress.value.phase != ScanPhase.MODEL_FAILED)
+        // The next scan opens the models again and finishes.
+        assertEquals(ScanOutcome.DONE, pacedScanner(h, FakeLibrary((8L downTo 1L).toList()), w, com.markfoundry.gallery.perf.Pacing.NONE).run())
+        assertEquals(8, h.tables.photos.size)
+    }
+
+    @Test
+    fun theFirstPausedRoundSavesWhatTheBatchHoldsSoAKillDuringTheWaitLosesNothing() {
+        val h = EngineHarness()
+        val w = world(8)
+        var photo = 0
+        val savedAtPause = ArrayList<Int>()
+        val pacing = object : com.markfoundry.gallery.perf.Pacing {
+            override fun between(whenPaused: (com.markfoundry.gallery.perf.Reason, Long) -> Unit): Boolean {
+                if (++photo == 3) {
+                    whenPaused(com.markfoundry.gallery.perf.Reason.THERMAL, 0)
+                    // The scan waits here, with three photos of a batch of four analysed: they must already be saved.
+                    savedAtPause += h.tables.photos.size
+                    whenPaused(com.markfoundry.gallery.perf.Reason.THERMAL, 5_000)
+                }
+                return true
+            }
+        }
+        assertEquals(ScanOutcome.DONE, pacedScanner(h, FakeLibrary((8L downTo 1L).toList()), w, pacing).run())
+        assertEquals(listOf(3), savedAtPause)
+        assertEquals(8, h.tables.photos.size)
+    }
+
+    @Test
+    fun aMemoryBlipRightAfterTheModelsOpenedDoesNotCloseAndReopenThem() {
+        val h = EngineHarness()
+        val w = world(12)
+        var wall = 0L
+        var photo = 0
+        val pacing = object : com.markfoundry.gallery.perf.Pacing {
+            override fun between(whenPaused: (com.markfoundry.gallery.perf.Reason, Long) -> Unit): Boolean {
+                wall += 3_000
+                if (++photo % 2 == 0) whenPaused(com.markfoundry.gallery.perf.Reason.LOW_MEMORY, 0)
+                return true
+            }
+        }
+        assertEquals(ScanOutcome.DONE, pacedScanner(h, FakeLibrary((12L downTo 1L).toList()), w, pacing, clock = { wall }, minOpenMs = 60_000).run())
+        assertEquals("opened once, not every blip", 1, w.opened)
+    }
 }

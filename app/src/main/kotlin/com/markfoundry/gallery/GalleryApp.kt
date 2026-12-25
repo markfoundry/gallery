@@ -5,6 +5,8 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import com.markfoundry.gallery.perf.MemoryPolicy
+import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.thumbs.MediaThumbFetcher
 import com.markfoundry.gallery.ui.thumbs.MediaThumbKeyer
@@ -12,8 +14,20 @@ import com.markfoundry.gallery.ui.thumbs.MediaThumbKeyer
 class GalleryApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
+        Perf.init(this)
         // statsblur: the blurred folders are known before the first tile asks for its thumbnail.
         PrivateBlur.init(this)
+    }
+
+    /**
+     * Memory short: the scans let go of what they cache. RUNNING_LOW and worse (older Android only) also empty the
+     * thumbnail cache, not just halve it as Coil does by itself; Coil handles UI_HIDDEN and BACKGROUND (the only levels
+     * Android 14 and later send) on its own. The grid reloads what it shows from the system's thumbnail cache.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Perf.onTrim(level)
+        if (MemoryPolicy.rank(level) >= 2) SingletonImageLoader.get(this).memoryCache?.clear()
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
@@ -22,6 +36,13 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
                 add(MediaThumbKeyer())
                 add(MediaThumbFetcher.Factory())
             }
-            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+            // About 18% of the app's memory class (it was 25%): the thumbnails of a few screens, with room for the grid to come
+            // back to after the viewer. The viewer's screen-sized photos are kept out of this cache (ZoomableImage). A larger
+            // cache only keeps bitmaps the grid has scrolled past, and each is also a texture the GPU holds (docs/EFFICIENCY.md).
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, THUMBNAIL_CACHE_SHARE).build() }
             .build()
+
+    private companion object {
+        const val THUMBNAIL_CACHE_SHARE = 0.18
+    }
 }

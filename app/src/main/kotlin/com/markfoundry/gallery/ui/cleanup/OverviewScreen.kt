@@ -81,7 +81,9 @@ import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
+import com.markfoundry.gallery.data.CleanupEngine
 import com.markfoundry.gallery.data.CleanupReport
+import com.markfoundry.gallery.perf.rememberScanStatusLine
 import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.domain.Trash
@@ -279,6 +281,8 @@ private fun SummaryCard(report: CleanupReport?, modifier: Modifier = Modifier) {
                     CountingSize(total)
                 }
             }
+            // Why a check that has not moved is waiting ("Waiting: Smart search is scanning", "Paused: phone is warm").
+            if (checking) rememberScanStatusLine(CleanupEngine.JOB)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
             val segments = CleanupOverview.segments(report)
             val barPad = Modifier.padding(top = Spacing.sm + Spacing.xs / 2, bottom = Spacing.s + Spacing.xs / 2)
             if (LocalUiStyle.current.isDot) DotSegmentRows(segments, barPad) else SegmentBar(segments, barPad)

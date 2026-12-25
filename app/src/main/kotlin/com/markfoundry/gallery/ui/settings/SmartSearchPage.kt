@@ -52,6 +52,7 @@ import com.markfoundry.gallery.ml.smart.ModelPhase
 import com.markfoundry.gallery.ml.smart.SmartLibrary
 import com.markfoundry.gallery.ml.smart.SmartProgress
 import com.markfoundry.gallery.ml.smart.SmartRuntime
+import com.markfoundry.gallery.perf.rememberScanStatusLine
 import com.markfoundry.gallery.ml.smart.SmartScheduler
 import com.markfoundry.gallery.ml.smart.SmartWorkState
 import com.markfoundry.gallery.ml.smart.documentSources
@@ -261,6 +262,15 @@ fun SmartIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
             SmartSearchText.indexLine(s.smartSearchEnabled, ui.ready, index, ui.progress, ui.work, ui.paused, s.smartSearchCharging, locale),
             icon = Icons.Outlined.Storage,
         )
+        // "Paused: phone is warm", "Slowed: low memory", "Waiting: People is scanning" (perf/ScanBudget).
+        rememberScanStatusLine(SmartRuntime.JOB)?.let { line ->
+            Text(
+                line,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Spacing.listItemHorizontal).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         val showBar = s.smartSearchEnabled && ui.ready && ui.progress.total > 0 && !ui.progress.complete
         AnimatedVisibility(
             showBar,

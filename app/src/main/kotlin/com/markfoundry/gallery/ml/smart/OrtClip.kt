@@ -6,6 +6,7 @@ import ai.onnxruntime.OrtException
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
 import com.markfoundry.gallery.ml.ModelLoadException
+import com.markfoundry.gallery.perf.OrtTuning
 import java.io.File
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
@@ -30,8 +31,17 @@ class OrtClipSession private constructor(private val env: OrtEnvironment, privat
         return "inputs: ${info(session.inputInfo)}; outputs: ${info(session.outputInfo)}"
     }
 
-    fun runFloat(data: FloatArray, shape: LongArray): FloatArray =
-        run { OnnxTensor.createTensor(env, FloatBuffer.wrap(data), shape) }
+    /** The input as a direct buffer of its own, reused by every run: ONNX Runtime reads it in place. */
+    private var input: FloatBuffer? = null
+
+    fun runFloat(data: FloatArray, shape: LongArray): FloatArray {
+        val count = shape.fold(1L) { a, b -> a * b }.toInt()
+        val buf = input?.takeIf { it.capacity() >= count } ?: OrtTuning.directFloats(count).also { input = it }
+        buf.clear()
+        buf.put(data, 0, count)
+        buf.flip()
+        return run { OnnxTensor.createTensor(env, buf, shape) }
+    }
 
     fun runLong(data: LongArray, shape: LongArray): FloatArray =
         run { OnnxTensor.createTensor(env, LongBuffer.wrap(data), shape) }
@@ -70,8 +80,7 @@ class OrtClipSession private constructor(private val env: OrtEnvironment, privat
             try {
                 val env = OrtEnvironment.getEnvironment()
                 val session = OrtSession.SessionOptions().use { opts ->
-                    opts.setIntraOpNumThreads(threads)
-                    opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                    OrtTuning.configure(opts, threads)
                     if (xnnpack) opts.addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
                     env.createSession(file.path, opts)
                 }
