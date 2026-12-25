@@ -202,7 +202,7 @@ class ConvertEngine private constructor(private val app: Context) {
      */
     fun estimate(preset: QualityPreset) {
         val scan = _state.value.scan ?: return
-        val pool = scan.candidates.map { it.item }
+        val pool = scan.candidates
         if (pool.isEmpty()) return
         val key = scan.key * 31 + preset.ordinal
         val s = _state.value
@@ -213,7 +213,7 @@ class ConvertEngine private constructor(private val app: Context) {
             val job = coroutineContext.job
             _state.update { it.copy(estimating = true) }
             try {
-                val picks = SpaceEstimate.samplePicks(pool.map { it.sizeBytes }).map { pool[it] }
+                val picks = SpaceEstimate.samplePicks(pool.map { PickCandidate(it.item.sizeBytes, it.portrait, SpaceEstimate.isNight(it.item.takenMs)) }).map { pool[it].item }
                 val out = File(ConvertFiles.temp(app), "sample.heic")
                 val decision = HeicCodec().use { codec ->
                     val converter = PhotoConverter(app, codec)
