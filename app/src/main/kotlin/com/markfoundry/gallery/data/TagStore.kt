@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /** Where tags are kept: read once at start, then each change's [TagOp]s written in order. */
 interface TagPersistence {
-    /** What was saved, or null when the file cannot be read (the app then runs on without saving). */
+    /** What was saved, or null when the file cannot be read (the store then writes NOTHING until a read works: [TagStore.unreadable]). */
     fun load(): TagLibrary?
 
     /** Runs [ops] in one transaction; throws when they cannot all be written. */
@@ -36,24 +36,54 @@ interface TagPersistence {
  * (the screens follow) and written to the database on one background thread, in order. A write that fails does not
  * lose the change on screen: the whole library is written again, and if that fails the app goes on in memory and
  * says so in the log. Tags live only in the app's own database, never in the photo files (docs/TAGS.md).
+ *
+ * When the file cannot be read (after [loadAttempts] tries) the store is [unreadable]: it holds an empty library, accepts
+ * no change and writes NOTHING, so the saved tags can never be renamed, merged or overwritten by a session that did not
+ * see them. [retryLoad] tries again; the screens show a notice with a button for it.
  */
 class TagStore internal constructor(
     private val persistence: TagPersistence,
     private val writer: Executor,
     private val clock: () -> Long = System::currentTimeMillis,
+    loadAttempts: Int = LOAD_ATTEMPTS,
+    retryPauseMs: Long = RETRY_PAUSE_MS,
 ) {
-    private val state = MutableStateFlow(persistence.load() ?: TagLibrary.EMPTY)
+    private val state = MutableStateFlow(TagLibrary.EMPTY)
+    private val unreadableState = MutableStateFlow(false)
+
+    init {
+        var loaded: TagLibrary? = null
+        for (attempt in 1..loadAttempts.coerceAtLeast(1)) {
+            loaded = persistence.load()
+            if (loaded != null) break
+            if (attempt < loadAttempts && retryPauseMs > 0) Thread.sleep(retryPauseMs)
+        }
+        if (loaded != null) state.value = loaded else unreadableState.value = true
+    }
 
     /** Everything, as of the last change. */
     val flow: StateFlow<TagLibrary> = state.asStateFlow()
 
     val library: TagLibrary get() = state.value
 
+    /** True while the saved tags could not be read: nothing is shown, changed or written (see the class comment). */
+    val unreadable: StateFlow<Boolean> = unreadableState.asStateFlow()
+
+    /** Reads the file again after a failed start; true when the tags are on screen (also when they already were). Not on the main thread. */
+    fun retryLoad(): Boolean = synchronized(this) {
+        if (!unreadableState.value) return true
+        val loaded = persistence.load() ?: return false
+        state.value = loaded
+        unreadableState.value = false
+        true
+    }
+
     /**
      * Applies [change] to the library and queues its writes; returns what it did, or null when [change] gave none. A
      * change that changes nothing (the same tags again) writes nothing.
      */
     fun update(change: (TagLibrary) -> TagChange?): TagChange? = synchronized(this) {
+        if (unreadableState.value) return null
         val c = change(state.value) ?: return null
         if (c.library !== state.value) {
             state.value = c.library
@@ -64,6 +94,7 @@ class TagStore internal constructor(
 
     /** Puts back an earlier [previous] library (Undo of a delete or merge) and writes it whole. */
     fun restore(previous: TagLibrary) = synchronized(this) {
+        if (unreadableState.value) return@synchronized
         state.value = previous
         writer.execute {
             try {
@@ -90,6 +121,7 @@ class TagStore internal constructor(
 
     /** Brings the tags in line with one full read of the library and Trash ([TagLibrary.reconcile]); true when something changed. */
     fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, deleted: Set<Long> = emptySet()): Boolean {
+        if (unreadableState.value) return false
         val now = clock()
         val base = state.value
         // Worked out outside the lock; only a change that landed meanwhile makes it run again inside.
@@ -121,6 +153,10 @@ class TagStore internal constructor(
     companion object {
         private const val TAG = "TagStore"
         private const val FLUSH_SECONDS = 10L
+
+        /** A busy or briefly locked file is tried this often, this far apart, before the store gives up and says so. */
+        private const val LOAD_ATTEMPTS = 3
+        private const val RETRY_PAUSE_MS = 300L
 
         @Volatile private var instance: TagStore? = null
 

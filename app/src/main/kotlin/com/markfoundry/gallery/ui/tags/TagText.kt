@@ -12,6 +12,9 @@ object TagText {
     const val EMPTY_BODY = "Tag a photo from its details, or select photos and choose Tag. Find them again with #tag in Search."
     const val NO_PHOTOS_TITLE = "No photos with this tag"
     const val NO_PHOTOS_BODY = "Photos you tag appear here. Deleting a tag never deletes a photo."
+    const val UNREADABLE_TITLE = "Your tags could not be read"
+    const val UNREADABLE_BODY = "Nothing was changed and nothing will be saved until they can be. They are still on this phone."
+    const val TRY_AGAIN = "Try again"
 
     fun photos(count: Int, locale: Locale = Locale.getDefault()): String = when (count) {
         0 -> "No photos"

@@ -79,6 +79,18 @@ import com.markfoundry.gallery.ui.theme.isDot
 @Composable
 fun TagSheet(items: List<MediaItem>, onDismiss: (changed: Boolean) -> Unit) {
     val store = rememberTagStore() ?: return
+    val unreadable by store.unreadable.collectAsStateWithLifecycle()
+    if (unreadable) {
+        ModalBottomSheet(
+            onDismissRequest = { onDismiss(false) },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = GalleryShape.sheet,
+        ) {
+            TagsUnreadable(store, Modifier.navigationBarsPadding().padding(horizontal = Spacing.screenMargin, vertical = Spacing.l))
+        }
+        return
+    }
     val library by store.flow.collectAsStateWithLifecycle()
     val haptics = LocalHaptics.current
     val focus = LocalFocusManager.current

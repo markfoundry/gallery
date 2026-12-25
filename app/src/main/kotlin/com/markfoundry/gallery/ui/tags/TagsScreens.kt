@@ -147,6 +147,7 @@ private sealed interface Ask {
 @Composable
 private fun TagList(vm: LibraryViewModel, store: TagStore, snackbar: SnackbarHostState, onOpenTag: (Long) -> Unit, onBack: () -> Unit) {
     val library by store.flow.collectAsStateWithLifecycle()
+    val unreadable by store.unreadable.collectAsStateWithLifecycle()
     val visible = rememberVisibleItems(vm)
     val summaries by produceState(emptyList<TagSummary>(), library, visible) { value = withContext(Dispatchers.Default) { library.summaries(visible) } }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
@@ -171,7 +172,9 @@ private fun TagList(vm: LibraryViewModel, store: TagStore, snackbar: SnackbarHos
             )
         },
     ) { padding ->
-        if (library.tags.isEmpty()) {
+        if (unreadable) {
+            TagsUnreadable(store, Modifier.padding(padding).padding(horizontal = Spacing.screenMargin))
+        } else if (library.tags.isEmpty()) {
             EmptyState(
                 Icons.Outlined.Sell,
                 TagText.EMPTY_TITLE,

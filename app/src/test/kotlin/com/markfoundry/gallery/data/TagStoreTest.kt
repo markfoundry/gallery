@@ -17,11 +17,19 @@ import org.junit.Test
 
 class TagStoreTest {
     /** Keeps what is written as a library (the way the database would), and can be told to fail. */
-    private class Fake(var stored: TagLibrary? = TagLibrary.EMPTY, var failApply: Boolean = false) : TagPersistence {
+    private class Fake(var stored: TagLibrary? = TagLibrary.EMPTY, var failApply: Boolean = false, var loadFailures: Int = 0) : TagPersistence {
         val applied = ArrayList<List<TagOp>>()
         var rewrites = 0
+        var loads = 0
 
-        override fun load(): TagLibrary? = stored
+        override fun load(): TagLibrary? {
+            loads++
+            if (loadFailures > 0) {
+                loadFailures--
+                return null
+            }
+            return stored
+        }
 
         override fun apply(ops: List<TagOp>) {
             if (failApply) throw IllegalStateException("disk full")
@@ -46,12 +54,80 @@ class TagStoreTest {
     }
 
     @Test
-    fun aFileThatCannotBeReadMeansNoTagsAndTheAppGoesOn() {
-        val store = TagStore(Fake(stored = null), direct)
-        assertTrue(store.flow.value.isEmpty)
-        val tag = store.create("beach")
-        assertEquals("beach", tag!!.name)
-        assertEquals(listOf("beach"), store.flow.value.tags.map { it.name })
+    fun aFileThatCannotBeReadIsNeverWrittenTo() {
+        val fake = Fake(stored = null)
+        val store = TagStore(fake, direct, loadAttempts = 1)
+        assertTrue(store.unreadable.value)
+        assertTrue(store.library.isEmpty)
+        // Nothing the app does in this state may reach the file: the screens say the tags cannot be read.
+        assertNull(store.create("beach"))
+        assertNull(store.update { it.addTags(listOf(a), listOf(1L)) })
+        assertEquals(0, store.remap(listOf(TagIdChange(1, 2, FilePrint("a.jpg", "DCIM/Camera/", 11), FilePrint("a.heic", "DCIM/Camera/", 5)))))
+        assertFalse(store.reconcile(listOf(a), emptyList()))
+        assertTrue(fake.applied.isEmpty())
+        assertEquals(0, fake.rewrites)
+        assertTrue(store.library.isEmpty)
+    }
+
+    @Test
+    fun aSessionOnAFileThatCannotBeReadLeavesTheFileByteForByteAsItWas() {
+        val dir = kotlin.io.path.createTempDirectory("tags-store").toFile()
+        try {
+            val file = java.io.File(dir, "tags.db")
+            val disk = Sqlite3FilePersistence(file)
+            // A file with a tag and a tagged, rated photo in it, as the user left it.
+            var saved = TagLibrary.EMPTY
+            val beach = saved.create("beach")!!.also { saved = it.library }
+            saved = saved.addTags(listOf(a), listOf(beach.tag!!.id)).library.setStars(listOf(a), 4).library
+            disk.rewrite(saved)
+            val before = file.readBytes()
+            disk.rewritten = 0
+            // The next start cannot read it. The user goes on: makes a tag, taps a star on the tagged photo, merges, reconciles.
+            disk.failLoads = true
+            val store = TagStore(disk, direct, loadAttempts = 1)
+            store.create("sea")
+            store.update { it.setStars(listOf(a), 1) }
+            store.update { it.addTags(listOf(b), listOf(1L)) }
+            store.reconcile(listOf(b), emptyList())
+            assertTrue(store.flush())
+            assertEquals(0, disk.applied)
+            assertEquals(0, disk.rewritten)
+            assertTrue("the file must be untouched", before.contentEquals(file.readBytes()))
+            // And it is all still there for the next start that can read it.
+            disk.failLoads = false
+            val later = TagStore(disk, direct, loadAttempts = 1)
+            assertEquals(listOf("beach"), later.library.tagsOf(a).map { it.name })
+            assertEquals(4, later.library.starsOf(a))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aLoadThatFailsOnceIsTriedAgainBeforeTheStoreGivesUp() {
+        val saved = TagLibrary.EMPTY.create("beach")!!.library
+        val fake = Fake(saved, loadFailures = 2)
+        val store = TagStore(fake, direct, loadAttempts = 3, retryPauseMs = 0)
+        assertFalse(store.unreadable.value)
+        assertSame(saved, store.library)
+        assertEquals(3, fake.loads)
+        val failing = Fake(saved, loadFailures = 5)
+        assertTrue(TagStore(failing, direct, loadAttempts = 3, retryPauseMs = 0).unreadable.value)
+        assertEquals(3, failing.loads)
+    }
+
+    @Test
+    fun tryingAgainBringsTheSavedTagsBackAndOnlyThenAllowsChanges() {
+        val saved = TagLibrary.EMPTY.create("beach")!!.library
+        val fake = Fake(saved, loadFailures = 1)
+        val store = TagStore(fake, direct, loadAttempts = 1)
+        assertTrue(store.unreadable.value)
+        assertNull(store.create("sea"))
+        assertTrue(store.retryLoad())
+        assertFalse(store.unreadable.value)
+        assertSame(saved, store.library)
+        assertEquals("sea", store.create("sea")!!.name)
+        assertEquals(listOf("beach", "sea"), store.library.tags.map { it.name })
     }
 
     @Test
@@ -135,7 +211,7 @@ class TagStoreTest {
     fun reconcileUsesTheClockAndWritesOnlyAChange() {
         val fake = Fake()
         var now = 1_000L
-        val store = TagStore(fake, direct) { now }
+        val store = TagStore(fake, direct, clock = { now })
         val beach = store.create("beach")!!
         store.update { it.addTags(listOf(a), listOf(beach.id)) }
         val before = fake.applied.size

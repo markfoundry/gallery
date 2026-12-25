@@ -65,6 +65,11 @@ import kotlinx.coroutines.withContext
 fun TagsInfoRow(item: MediaItem, modifier: Modifier = Modifier) {
     val store = rememberTagStore() ?: return
     val context = LocalContext.current
+    val unreadable by store.unreadable.collectAsStateWithLifecycle()
+    if (unreadable) {
+        InfoLine(Icons.Outlined.Sell) { TagsUnreadable(store) }
+        return
+    }
     val library by store.flow.collectAsStateWithLifecycle()
     val haptics = LocalHaptics.current
     val motion = LocalMotion.current

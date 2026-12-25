@@ -1,22 +1,37 @@
 package com.markfoundry.gallery.ui.tags
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.data.TagStore
 import com.markfoundry.gallery.domain.TagLibrary
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The app's [TagStore]; null for the moment it takes to open the database (off the main thread). */
@@ -27,6 +42,22 @@ fun rememberTagStore(): TagStore? {
         if (value == null) value = withContext(Dispatchers.IO) { TagStore.get(context) }
     }
     return store
+}
+
+/**
+ * What the tag screens show when the saved tags could not be read (the store then changes and writes nothing, so they
+ * cannot be lost): the plain facts and a button that reads the file again.
+ */
+@Composable
+internal fun TagsUnreadable(store: TagStore, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    Column(modifier.fillMaxWidth().padding(horizontal = Spacing.xs, vertical = Spacing.s).semantics { liveRegion = LiveRegionMode.Polite }) {
+        Text(TagText.UNREADABLE_TITLE, style = MaterialTheme.typography.titleMedium)
+        Text(TagText.UNREADABLE_BODY, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = { scope.launch(Dispatchers.IO) { store.retryLoad() } }, modifier = Modifier.heightIn(min = Spacing.touchTarget)) {
+            Text(dotCase(TagText.TRY_AGAIN))
+        }
+    }
 }
 
 /** Every tag, rating and label, following changes; empty until the database is read. */
