@@ -20,8 +20,11 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
@@ -62,6 +65,8 @@ class MediaActions internal constructor(
     private val changed: () -> Unit,
     private val openVault: () -> (() -> Unit)? = { null },
     private val status: () -> ActionStatus? = { ActionStatus.shared },
+    /** True while a write dialog this app opened is up; saved with the screen, so an answer after a restart is known. */
+    private val asking: MutableState<Boolean>? = null,
 ) {
     private val resolver = context.contentResolver
     private val app = context.applicationContext
@@ -199,6 +204,10 @@ class MediaActions internal constructor(
 
     /** Any system dialog this launched answered. */
     internal fun onSystemResult(ok: Boolean) {
+        ActionText.lostAnswer(waiting = waiting != null, asked = asking?.value == true, allowed = ok)?.let { text ->
+            status()?.message(text) ?: Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+        }
+        asking?.value = false
         waiting?.complete(ok)
         waiting = null
         changed()
@@ -226,7 +235,9 @@ class MediaActions internal constructor(
         val shown = withContext(Dispatchers.Main.immediate) {
             waiting?.complete(false)
             waiting = answer
-            runCatching { launch(request.intentSender) }.isSuccess.also { if (!it) waiting = null }
+            runCatching { launch(request.intentSender) }.isSuccess.also { ok ->
+                if (ok) asking?.value = true else waiting = null
+            }
         }
         return if (shown) answer.await() else null
     }
@@ -443,6 +454,7 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
     val own = messages?.let { rememberSharedActionStatus(it) }
     val status = rememberUpdatedState(own)
     val holder = remember { arrayOfNulls<MediaActions>(1) }
+    val asking = rememberSaveable { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         val actions = holder[0]
         if (actions != null) actions.onSystemResult(it.resultCode == Activity.RESULT_OK) else latest.value()
@@ -454,6 +466,7 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             changed = { latest.value() },
             openVault = { openVault.value },
             status = { status.value ?: ActionStatus.shared },
+            asking = asking,
         ).also { holder[0] = it }
     }
 }

@@ -198,6 +198,15 @@ class ActionEngine(
 object ActionText {
     private fun items(n: Int) = if (n == 1) "1 item" else "$n items"
 
+    /**
+     * After a system write dialog answered: what to say when the app asked ([asked], kept across a recreated screen)
+     * and the user [allowed] it, but nothing was [waiting] to make the change any more (the activity was recreated or
+     * the process died while the dialog was up). Null otherwise: Trash, Restore and Favorites dialogs make the change
+     * themselves.
+     */
+    fun lostAnswer(waiting: Boolean, asked: Boolean, allowed: Boolean): String? =
+        if (!waiting && asked && allowed) "Nothing changed: Photos restarted while Android was asking. Try again." else null
+
     fun progress(kind: BulkKind, done: Int, total: Int): String = when (kind) {
         BulkKind.TRASH -> "Moving $done of $total to Trash"
         BulkKind.RESTORE -> "Restoring $done of $total"
