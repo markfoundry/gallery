@@ -67,4 +67,11 @@ class BackupPageTextTest {
         assertTrue(BackupPageText.PLACES_HIDDEN.contains("Photo locations"))
         assertTrue(BackupPageText.PLACES_HIDDEN.contains("copies would have no place"))
     }
+
+    @Test
+    fun filesTheDriveRefusedAreCountedInTheirOwnLine() {
+        assertEquals("", BackupPageText.tooBig(0))
+        assertEquals("1 file is too big for this drive", BackupPageText.tooBig(1))
+        assertEquals("1,204 files are too big for this drive", BackupPageText.tooBig(1_204, java.util.Locale.US))
+    }
 }

@@ -46,6 +46,13 @@ object BackupPageText {
 
     fun pending(n: Int, locale: Locale = Locale.getDefault()): String = BackupText.notBackedUp(n, locale)
 
+    /** The line under the count when the drive refused some files for their size, or "" when none. */
+    fun tooBig(n: Int, locale: Locale = Locale.getDefault()): String = when {
+        n <= 0 -> ""
+        n == 1 -> "1 file is too big for this drive"
+        else -> "${SizeFormat.count(n, locale)} files are too big for this drive"
+    }
+
     fun layout(a: BackupArrangement): String = "Files go in folders like ${a.example}"
 
     /** Shown when the Photo locations permission is off: without it Android blanks the place inside every photo it hands over. */

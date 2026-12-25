@@ -47,6 +47,11 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
                 )""",
             )
             createSkipped(db)
+            createFinish(db)
+        }
+
+        private fun createFinish(db: SQLiteDatabase) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS finish (target TEXT PRIMARY KEY, json TEXT NOT NULL)")
         }
 
         private fun createSkipped(db: SQLiteDatabase) {
@@ -60,7 +65,10 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
 
         // A later change adds a migration here and never drops what was copied.
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            if (oldVersion < 2) createSkipped(db)
+            if (oldVersion < 2) {
+                createSkipped(db)
+                createFinish(db)
+            }
         }
 
         override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
@@ -114,6 +122,22 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
     }
 
     @Synchronized
+    override fun lastFinish(target: String): BackupFinish? = guarded {
+        db().rawQuery("SELECT json FROM finish WHERE target = ?", arrayOf(target)).use { c ->
+            if (c.moveToFirst()) BackupFinishCodec.decode(c.getString(0), target) else null
+        }
+    }
+
+    @Synchronized
+    override fun setFinish(target: String, finish: BackupFinish): Unit = guarded {
+        val values = ContentValues().apply {
+            put("target", target)
+            put("json", BackupFinishCodec.encode(finish))
+        }
+        db().insertWithOnConflict("finish", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
     override fun record(target: String, record: BackupRecord): Unit = guarded {
         val values = ContentValues().apply {
             put("target", target)
@@ -152,6 +176,7 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
         db.delete("copied", "target = ?", arrayOf(target))
         db.delete("runs", "target = ?", arrayOf(target))
         db.delete("skipped", "target = ?", arrayOf(target))
+        db.delete("finish", "target = ?", arrayOf(target))
     }
 
     companion object {

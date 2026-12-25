@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material3.Button
@@ -39,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +67,7 @@ import com.markfoundry.gallery.backup.BackupOverview
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStatus
 import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.backup.SafBackupTarget
 import com.markfoundry.gallery.data.LibraryViewModel
@@ -76,7 +79,6 @@ import com.markfoundry.gallery.data.drive.TreeIds
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupConfig
-import com.markfoundry.gallery.domain.BackupRun
 import com.markfoundry.gallery.domain.BackupText
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.ui.albums.PushedTopBar
@@ -104,9 +106,15 @@ import com.markfoundry.gallery.ui.settings.SettingSwitch
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.drives.rememberOpenedStore
+import com.markfoundry.gallery.ui.drives.valueOr
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** How long the library has to be quiet before the page counts what is not backed up yet. */
+private const val OVERVIEW_SETTLE_MS = 400L
 
 /** Where the chosen destination stands right now, and how much room it has. */
 private data class Dest(val state: DestState, val freeBytes: Long? = null)
@@ -123,16 +131,17 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
-    val configState = BackupStores.config(context)
-    val config by configState.flow.collectAsStateWithLifecycle()
-    val drives by DriveStores.grants(context).flow.collectAsStateWithLifecycle()
+    // The two files are read off the main thread the first time (rememberOpenedStore), so nothing here blocks a frame.
+    val configState = rememberOpenedStore(BackupStores::config)
+    val config = configState.valueOr(BackupConfig())
+    val drives = rememberOpenedStore(DriveStores::grants).valueOr(DriveGrants())
     val items by vm.items.collectAsStateWithLifecycle()
     val allAlbums by vm.albums.collectAsStateWithLifecycle()
     // A backup folder on this phone shows up as albums of its own; they are copies, never a choice to back up.
     val ownFolder = config.folderOnThisPhone
     val albums = remember(allAlbums, ownFolder) { if (ownFolder == null) allAlbums else allAlbums.filterNot { BackupSelection.isInside(it.key, ownFolder) } }
     val work by remember(context) { BackupScheduler.state(context) }.collectAsStateWithLifecycle(BackupWorkState())
-    val finish by BackupOutcomes.last.collectAsStateWithLifecycle()
+    val shown by BackupOutcomes.last.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var chooseFolders by rememberSaveable { mutableStateOf(false) }
     var forget by rememberSaveable { mutableStateOf(false) }
@@ -143,12 +152,17 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
     }
 
     val tree = config.treeUri
+    // The ending of the last run is kept past the app: bring it back for this destination (a different one is not shown).
+    LaunchedEffect(tree) { if (tree != null) withContext(Dispatchers.IO) { BackupOutcomes.restore(context, BackupTargetIds.saf(tree)) } }
+    val finish = shown?.takeIf { tree != null && it.target == BackupTargetIds.saf(tree) }
     val dest by produceState(Dest(if (tree == null) DestState.NONE else DestState.CHECKING), tree, reload, work.active) {
         value = if (tree == null) Dest(DestState.NONE) else withContext(Dispatchers.IO) { destinationOf(context, tree) }
     }
     val overview by produceState<BackupOverview?>(null, items, config, work.active) {
         val list = items
-        value = if (list == null) value else withContext(Dispatchers.Default) { BackupStatus.read(context, config, list) }
+        // The library changes in bursts (a camera roll syncing, a scan): wait for it to settle before planning the whole ledger.
+        if (list != null) delay(OVERVIEW_SETTLE_MS)
+        value = if (list == null) value else withContext(Dispatchers.IO) { BackupStatus.read(context, config, list) }
     }
 
     val placesHidden = remember(reload) {
@@ -164,10 +178,15 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                 return@launch
             }
             val name = withContext(Dispatchers.IO) { DriveGrants.nameFor(chosen, DriveSource.rootName(context, chosen)) }
-            val before = configState.flow.value.treeUri
-            configState.update { it.withDestination(chosen, name) }
-            if (before != null && before != chosen && DriveGrants.canRelease(before, drives, chosen)) SafGrants.release(context, before)
-            BackupOutcomes.consumed()
+            val store = configState ?: return@launch
+            val before = store.flow.value.treeUri
+            // A run going to the old destination ends first: it must not write on while the choice changes under it.
+            if (before != null && before != chosen) withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
+            store.update { it.withDestination(chosen, name) }
+            if (before != null && before != chosen && DriveGrants.canRelease(before, drives, chosen)) {
+                withContext(Dispatchers.IO) { SafGrants.release(context, before) }
+            }
+            BackupOutcomes.consumed(context)
         }
     }
     val start = rememberStartBackup()
@@ -179,6 +198,8 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = { PushedTopBar("Back up photos", onBack, scroll) },
     ) { padding ->
+        // Nothing is drawn until the stores are read (a few milliseconds): no flash of "choose a drive" for someone who has one.
+        if (configState == null) return@Scaffold
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = Spacing.screenMargin, end = Spacing.screenMargin, top = padding.calculateTopPadding(), bottom = Spacing.l),
@@ -188,8 +209,7 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                 StatusCard(
                     config = config,
                     dest = dest,
-                    pending = overview?.pending,
-                    lastRun = overview?.lastRun,
+                    overview = overview,
                     work = work,
                     onChoose = { pick.launch(null) },
                     onBackUp = {
@@ -211,10 +231,21 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                             text = m.title + ". " + m.body,
                             icon = if (m.tone == BackupMessage.Tone.INFO) Icons.Outlined.Info else Icons.Outlined.FolderOff,
                             tone = if (m.tone == BackupMessage.Tone.INFO) BannerTone.INFO else BannerTone.WARNING,
-                            actions = listOf(BannerAction("Dismiss") { BackupOutcomes.consumed() }),
+                            actions = listOf(BannerAction("Dismiss") { BackupOutcomes.consumed(context) }),
                             modifier = Modifier.padding(top = Spacing.s),
                         )
                     }
+                }
+            }
+            if (overview?.heldByVault == true && !work.active) {
+                item(key = "vault-hold") {
+                    val m = BackupMessages.vaultHold()
+                    Banner(
+                        text = m.title + ". " + m.body,
+                        icon = Icons.Outlined.Lock,
+                        tone = BannerTone.WARNING,
+                        modifier = Modifier.padding(top = Spacing.s),
+                    )
                 }
             }
             if (tree != null && TreeIds.isPhoneStorage(tree)) {
@@ -295,7 +326,7 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                         SegmentedChoice(
                             labels = BackupArrangement.entries.map { it.label },
                             selected = config.arrangement.ordinal,
-                            onSelect = { i -> configState.update { it.copy(arrangement = BackupArrangement.entries[i]) } },
+                            onSelect = { i -> configState?.update { it.copy(arrangement = BackupArrangement.entries[i]) } },
                             description = "Folder layout",
                             modifier = Modifier.padding(top = Spacing.s),
                         )
@@ -306,7 +337,7 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
             item(key = "auto") {
                 RowSurface(
                     segmentShape(0, 1),
-                    onClick = { configState.update { it.copy(autoOnOpen = !it.autoOnOpen) } },
+                    onClick = { configState?.update { it.copy(autoOnOpen = !it.autoOnOpen) } },
                     role = Role.Switch,
                     semantics = { toggleableState = ToggleableState(config.autoOnOpen) },
                 ) {
@@ -332,7 +363,7 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
         FoldersSheet(
             albums = albums,
             chosen = config.albums,
-            onToggle = { key -> configState.update { it.toggled(key) } },
+            onToggle = { key -> configState?.update { it.toggled(key) } },
             onDismiss = { chooseFolders = false },
         )
     }
@@ -345,8 +376,14 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                 TextButton(onClick = {
                     forget = false
                     val old = config.treeUri
-                    configState.update { it.withoutDestination() }
-                    if (old != null && DriveGrants.canRelease(old, drives, null)) SafGrants.release(context, old)
+                    scope.launch {
+                        // The run ends first, then the choice goes: a run must not be left writing to a forgotten place.
+                        withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
+                        configState?.update { it.withoutDestination() }
+                        // A drive that is also in "Drives and folders" keeps its permission.
+                        if (old != null && DriveGrants.canRelease(old, drives, null)) withContext(Dispatchers.IO) { SafGrants.release(context, old) }
+                        BackupOutcomes.consumed(context)
+                    }
                 }) { Text("Stop using") }
             },
             dismissButton = { TextButton(onClick = { forget = false }) { Text("Cancel") } },
@@ -375,8 +412,7 @@ private fun destinationOf(context: Context, tree: String): Dest {
 private fun StatusCard(
     config: BackupConfig,
     dest: Dest,
-    pending: Int?,
-    lastRun: BackupRun?,
+    overview: BackupOverview?,
     work: BackupWorkState,
     onChoose: () -> Unit,
     onBackUp: () -> Unit,
@@ -415,16 +451,22 @@ private fun StatusCard(
                     LinearProgressIndicator(progress = { BackupPageText.fraction(work) }, modifier = Modifier.fillMaxWidth())
                     OutlinedButton(onClick = onStop) { Text(dotCase("Stop")) }
                 } else {
+                    val held = overview?.heldByVault == true
                     Text(
-                        if (pending == null) "Counting" else BackupPageText.pending(pending),
+                        when {
+                            overview == null -> "Counting"
+                            held -> BackupMessages.VAULT_FIRST
+                            else -> BackupPageText.pending(overview.pending)
+                        },
                         style = MaterialTheme.typography.titleMedium,
                     )
+                    val tooBig = BackupPageText.tooBig(overview?.skipped ?: 0)
                     Text(
-                        BackupText.lastBackup(lastRun),
+                        BackupText.lastBackup(overview?.lastRun) + if (tooBig.isEmpty()) "" else "\n$tooBig",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Button(onClick = onBackUp, enabled = dest.state == DestState.CONNECTED) { Text(dotCase("Back up now")) }
+                    Button(onClick = onBackUp, enabled = dest.state == DestState.CONNECTED && !held) { Text(dotCase("Back up now")) }
                 }
             }
         }

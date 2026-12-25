@@ -1,0 +1,85 @@
+package com.markfoundry.gallery.backup
+
+import org.json.JSONObject
+
+/**
+ * How a run ended, kept past the process: the page shows it again after the app was closed, and the next automatic start
+ * reads it (it must not start a run that would only end the same way). [freeAtEnd] is the room the drive had when the run
+ * ended, for the "free space grew" rule. [seen]: the user dismissed the message. [target]: the destination it is about.
+ */
+data class BackupFinish(
+    val result: BackupResult,
+    val atMs: Long,
+    val freeAtEnd: Long? = null,
+    val seen: Boolean = false,
+    val target: String = "",
+)
+
+object BackupFinishCodec {
+    fun encode(f: BackupFinish): String {
+        val r = f.result
+        val o = JSONObject()
+            .put("end", kindOf(r.end))
+            .put("copied", r.copied)
+            .put("already", r.alreadyThere)
+            .put("failed", r.failed)
+            .put("bytes", r.bytes)
+            .put("remaining", r.remaining)
+            .put("skipped", r.skipped)
+            .put("at", f.atMs)
+            .put("seen", f.seen)
+        (r.end as? BackupEnd.Refused)?.let { o.put("needed", it.needed).put("free", it.free) }
+        f.freeAtEnd?.let { o.put("freeAtEnd", it) }
+        return o.toString()
+    }
+
+    fun decode(json: String, target: String = ""): BackupFinish? = try {
+        val o = JSONObject(json)
+        val end = endOf(o.getString("end"), o.optLong("needed"), o.optLong("free")) ?: return null
+        BackupFinish(
+            BackupResult(end, o.getInt("copied"), o.getInt("already"), o.getInt("failed"), o.getLong("bytes"), o.getInt("remaining"), o.optInt("skipped")),
+            o.getLong("at"),
+            if (o.has("freeAtEnd")) o.getLong("freeAtEnd") else null,
+            o.optBoolean("seen"),
+            target,
+        )
+    } catch (e: org.json.JSONException) {
+        null
+    }
+
+    private fun kindOf(end: BackupEnd): String = when (end) {
+        BackupEnd.Complete -> "complete"
+        BackupEnd.Stopped -> "stopped"
+        is BackupEnd.Refused -> "refused"
+        BackupEnd.DriveFull -> "drive_full"
+        BackupEnd.Unavailable -> "unavailable"
+        BackupEnd.NoAccess -> "no_access"
+        BackupEnd.VaultImportOpen -> "vault"
+        BackupEnd.PhoneFull -> "phone_full"
+        BackupEnd.ReadOnly -> "read_only"
+        BackupEnd.NoLibraryAccess -> "no_library"
+    }
+
+    private fun endOf(kind: String, needed: Long, free: Long): BackupEnd? = when (kind) {
+        "complete" -> BackupEnd.Complete
+        "stopped" -> BackupEnd.Stopped
+        "refused" -> BackupEnd.Refused(needed, free)
+        "drive_full" -> BackupEnd.DriveFull
+        "unavailable" -> BackupEnd.Unavailable
+        "no_access" -> BackupEnd.NoAccess
+        "vault" -> BackupEnd.VaultImportOpen
+        "phone_full" -> BackupEnd.PhoneFull
+        "read_only" -> BackupEnd.ReadOnly
+        "no_library" -> BackupEnd.NoLibraryAccess
+        else -> null
+    }
+}
+
+object BackupEndings {
+    /**
+     * What the screen is told when a run ends. A run the system stopped (the battery, a time limit, a constraint)
+     * is run again by WorkManager, so it says nothing: "Stopped" is only for a run the user stopped ([cancelledByUser]).
+     */
+    fun toShow(result: BackupResult, cancelledByUser: Boolean): BackupResult? =
+        if (result.end == BackupEnd.Stopped && !cancelledByUser) null else result
+}

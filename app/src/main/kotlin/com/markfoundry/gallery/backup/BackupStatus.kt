@@ -6,6 +6,7 @@ import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupPlanner
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupRun
+import com.markfoundry.gallery.domain.BackupSkip
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.BackupText
 import java.time.ZoneId
@@ -19,14 +20,26 @@ data class BackupOverview(
     val pending: Int = 0,
     val pendingBytes: Long = 0,
     val lastRun: BackupRun? = null,
+    /** Files the drive refused for their size, left alone until they change. */
+    val skipped: Int = 0,
+    /** Adding photos to the Vault is not finished: nothing is backed up until it is. */
+    val heldByVault: Boolean = false,
 )
 
 object BackupStatus {
     /** Works out the overview from the pieces; the Android side below reads them. */
-    fun overview(config: BackupConfig, items: List<MediaItem>, records: Map<String, BackupRecord>, lastRun: BackupRun?): BackupOverview {
+    fun overview(
+        config: BackupConfig,
+        items: List<MediaItem>,
+        records: Map<String, BackupRecord>,
+        lastRun: BackupRun?,
+        skipped: Map<String, BackupSkip> = emptyMap(),
+        held: Boolean = false,
+    ): BackupOverview {
         if (!config.hasDestination) return BackupOverview(configured = false)
-        val plan = BackupPlanner.plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), records)
-        return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun)
+        if (held) return BackupOverview(true, config.destName, lastRun = lastRun, heldByVault = true)
+        val plan = BackupPlanner.plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), records, skipped)
+        return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun, plan.skipped)
     }
 
     /** Blocking (a ledger query): call it off the main thread. */
@@ -34,7 +47,7 @@ object BackupStatus {
         val tree = config.treeUri ?: return BackupOverview(configured = false)
         val ledger = BackupStores.ledger(context)
         val id = BackupTargetIds.saf(tree)
-        return overview(config, items, ledger.records(id), ledger.lastRun(id))
+        return overview(config, items, ledger.records(id), ledger.lastRun(id), ledger.skipped(id), VaultImportHold.isOpen(context))
     }
 
     /** The last backup alone, for Settings, where reading every record would be too much. Blocking. */
@@ -44,8 +57,11 @@ object BackupStatus {
     }
 
     /** The two lines under the Library card's "Back up photos" row. */
-    fun cardLine(o: BackupOverview, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-        if (!o.configured) NOT_SET_UP else BackupText.notBackedUp(o.pending, locale) + "\n" + BackupText.lastBackup(o.lastRun, zone, locale)
+    fun cardLine(o: BackupOverview, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String = when {
+        !o.configured -> NOT_SET_UP
+        o.heldByVault -> BackupMessages.VAULT_FIRST + "\n" + BackupText.lastBackup(o.lastRun, zone, locale)
+        else -> BackupText.notBackedUp(o.pending, locale) + "\n" + BackupText.lastBackup(o.lastRun, zone, locale)
+    }
 
     /** The one line under Settings' "Back up photos" row. */
     fun settingsLine(configured: Boolean, run: BackupRun?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
@@ -62,6 +78,13 @@ data class BackupMessage(val tone: Tone, val title: String, val body: String) {
 object BackupMessages {
     const val VAULT_FIRST = "Finish adding to the Vault first"
     private const val TOO_BIG_BODY = "A drive formatted as FAT32 cannot hold a file over 4 GB. Format it as exFAT, or choose another drive for these."
+
+    /** Shown while an import into the Vault is unfinished, and when a run ended because of it. */
+    fun vaultHold() = BackupMessage(
+        BackupMessage.Tone.WARNING, VAULT_FIRST,
+        "Some photos you chose for the Vault are still in your library. Open the Vault and finish adding them, or leave them there, then back up again. " +
+            "Until then nothing is copied, so no photo is backed up without its protection.",
+    )
 
     private fun tooBig(n: Int) = if (n > 0) " $TOO_BIG_BODY" else ""
 
@@ -111,11 +134,7 @@ object BackupMessages {
                 BackupMessage.Tone.ERROR, "Photos can no longer write to ${if (dest.isBlank()) "the drive" else name}",
                 "Android took the permission back. Choose the folder or drive again.",
             )
-            BackupEnd.VaultImportOpen -> BackupMessage(
-                BackupMessage.Tone.WARNING, VAULT_FIRST,
-                "Some photos you chose for the Vault are still in your library. Open the Vault and finish adding them, or leave them there, then back up again. " +
-                    "Until then nothing is copied, so no photo is backed up without its protection.",
-            )
+            BackupEnd.VaultImportOpen -> vaultHold()
             BackupEnd.PhoneFull -> BackupMessage(
                 BackupMessage.Tone.ERROR, "Not enough room on this phone",
                 "Photos needs a little room on this phone to keep its list of what is copied. " +

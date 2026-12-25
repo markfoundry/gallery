@@ -91,6 +91,11 @@ interface BackupLedger {
 
     fun skip(target: String, skip: BackupSkip)
 
+    /** How the last run ended; null when none did yet. */
+    fun lastFinish(target: String): BackupFinish?
+
+    fun setFinish(target: String, finish: BackupFinish)
+
     /** Whether the phone has room to write to the ledger at all; a run does not start without it. */
     fun hasRoom(): Boolean = true
 

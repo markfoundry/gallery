@@ -19,14 +19,17 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.markfoundry.gallery.R
+import com.markfoundry.gallery.data.Access
+import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.data.drive.DriveSource
 import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.BackupPlanner
-import com.markfoundry.gallery.domain.BackupSelection
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,59 +44,110 @@ import kotlinx.coroutines.withContext
  * foreground service type, and the run does not need the notification to be allowed: without that permission the
  * service still runs, only its notice is hidden. It stops when the work is cancelled ("Stop", the notification's
  * action) and goes on from the ledger the next time.
+ *
+ * Every way a run can end is written down ([BackupOutcomes]) so the page shows it after the app was closed and the
+ * automatic start does not repeat a run that can only end the same way.
  */
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val app = applicationContext
         val config = BackupStores.config(app).flow.value
         val tree = config.treeUri ?: return@withContext Result.success()
+        val targetId = BackupTargetIds.saf(tree)
+        fun ended(result: BackupResult, freeAtEnd: Long? = null) = BackupOutcomes.finished(app, targetId, result, freeAtEnd)
+        fun nothing(end: BackupEnd) = ended(BackupResult(end, 0, 0, 0, 0, 0))
+
         if (!SafGrants.canWrite(app, tree)) {
             Log.w(TAG, "doWork: the grant for the destination is gone")
-            BackupOutcomes.finished(BackupResult(BackupEnd.NoAccess, 0, 0, 0, 0, 0))
+            nothing(BackupEnd.NoAccess)
+            return@withContext Result.success()
+        }
+        if (MediaAccess.current(app) == Access.NONE) {
+            Log.w(TAG, "doWork: no permission to read photos, not trying again")
+            nothing(BackupEnd.NoLibraryAccess)
             return@withContext Result.success()
         }
         val items = (MediaSource.read(app) as? MediaRead.Items)?.items
         if (items == null) {
-            Log.w(TAG, "doWork: the library could not be read, retrying later")
-            return@withContext Result.retry()
+            if (runAttemptCount < MAX_LIBRARY_TRIES) {
+                Log.w(TAG, "doWork: the library could not be read, retrying later, attempt=$runAttemptCount")
+                return@withContext Result.retry()
+            }
+            Log.w(TAG, "doWork: the library could not be read after $runAttemptCount attempts, giving up")
+            nothing(BackupEnd.NoLibraryAccess)
+            return@withContext Result.success()
         }
-        val sources = BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone)
-        val foreground = goForeground()
-        val engine = BackupEngine(SafBackupTarget(app, Uri.parse(tree)), BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)
-        var lastNotice = 0L
+        val vaultDir = VaultImportHold.dir(app)
+        val sources = BackupPreflight.sources(config, items, vaultDir) ?: run {
+            Log.i(TAG, "doWork: an import into the Vault is not finished, nothing is copied")
+            nothing(BackupEnd.VaultImportOpen)
+            return@withContext Result.success()
+        }
+        val target = try {
+            SafBackupTarget(app, Uri.parse(tree))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "doWork: the destination is not a folder tree, ${e.javaClass.simpleName}")
+            nothing(BackupEnd.NoAccess)
+            return@withContext Result.success()
+        }
+
+        val notifier = BackupNotifier(app, id)
+        val foreground = goForeground(notifier)
+        val engine = BackupEngine(target, BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)
+        val vaultOpen = VaultImportHold.watcher(vaultDir)
+        val updates = BackupThrottle(UPDATE_EVERY_MS)
         val result = engine.run(
             sources,
             BackupControl(
-                stop = { isStopped },
+                // Stopped by the user or the system, or the destination was changed or forgotten under the run.
+                stop = { isStopped || BackupStores.config(app).flow.value.treeUri != tree },
                 progress = { p ->
-                    setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total, KEY_BYTES to p.bytesDone, KEY_BYTES_TOTAL to p.bytesTotal))
-                    // The notification follows the run, at most twice a second.
-                    val now = System.currentTimeMillis()
-                    if (foreground && now - lastNotice > NOTICE_EVERY_MS) {
-                        lastNotice = now
-                        setForegroundAsync(BackupNotifications.info(app, id, BackupNotices.of(p)))
+                    // The notification and the page follow the run at the same pace, once a second at most.
+                    if (updates.due()) {
+                        setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total, KEY_BYTES to p.bytesDone, KEY_BYTES_TOTAL to p.bytesTotal))
+                        if (foreground) setForegroundAsync(notifier.info(BackupNotices.of(p)))
                     }
                 },
+                hold = vaultOpen,
             ),
         )
-        Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, failed ${result.failed}, remaining ${result.remaining}")
-        BackupOutcomes.finished(result)
-        // Stopped by the system (not by Stop): try again from the ledger. Every other ending waits for the user or the drive.
-        if (result.end == BackupEnd.Stopped) Result.retry() else Result.success()
+        Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, failed ${result.failed}, too big ${result.skipped}, remaining ${result.remaining}")
+        val free = when (val end = result.end) {
+            is BackupEnd.Refused -> end.free
+            BackupEnd.DriveFull -> target.freeBytes()
+            else -> null
+        }
+        val changed = BackupStores.config(app).flow.value.treeUri != tree
+        if (result.end == BackupEnd.Stopped) {
+            // A cancelled job has the state CANCELLED already; one the system stopped is still running, and WorkManager runs it again.
+            val byUser = changed || cancelledByUser()
+            BackupEndings.toShow(result, byUser)?.let { ended(it) }
+            if (byUser) Result.success() else Result.retry()
+        } else {
+            ended(result, free)
+            Result.success()
+        }
+    }
+
+    private fun cancelledByUser(): Boolean = try {
+        WorkManager.getInstance(applicationContext).getWorkInfoById(id).get()?.state == WorkInfo.State.CANCELLED
+    } catch (e: Exception) {
+        Log.w(TAG, "cancelledByUser: could not read the work's state, ${e.javaClass.simpleName}")
+        false
     }
 
     /** Asked for by WorkManager when it runs this work in the foreground itself (Android 11). */
-    override suspend fun getForegroundInfo(): ForegroundInfo = BackupNotifications.info(applicationContext, id, BackupNotices.of(null))
+    override suspend fun getForegroundInfo(): ForegroundInfo = BackupNotifier(applicationContext, id).info(BackupNotices.of(null))
 
     /** Android may refuse (the work began in the background, or today's dataSync time is used up): it then runs as plain work. */
-    private suspend fun goForeground(): Boolean = try {
-        setForeground(BackupNotifications.info(applicationContext, id, BackupNotices.of(null)))
+    private suspend fun goForeground(notifier: BackupNotifier): Boolean = try {
+        setForeground(notifier.info(BackupNotices.of(null)))
         true
     } catch (e: IllegalStateException) {
-        Log.w(TAG, "goForeground: not allowed now, backing up in the background", e)
+        Log.w(TAG, "goForeground: not allowed now, backing up in the background, ${e.javaClass.simpleName}")
         false
     } catch (e: SecurityException) {
-        Log.w(TAG, "goForeground: refused, backing up in the background", e)
+        Log.w(TAG, "goForeground: refused, backing up in the background, ${e.javaClass.simpleName}")
         false
     }
 
@@ -104,14 +158,31 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         const val KEY_BYTES = "bytes"
         const val KEY_BYTES_TOTAL = "bytesTotal"
         private const val TAG = "PhotoBackup"
-        private const val NOTICE_EVERY_MS = 500L
+        private const val UPDATE_EVERY_MS = 1_000L
+
+        /** The library may fail to answer while MediaProvider restarts: tried this many times, then reported. */
+        private const val MAX_LIBRARY_TRIES = 3
     }
 }
 
-/** A backup's progress notification: its own quiet channel, counts only, a Stop action, and a tap opens the app. */
-internal object BackupNotifications {
-    fun info(context: Context, workId: UUID, n: BackupNotice): ForegroundInfo {
-        ensureChannel(context)
+/**
+ * A backup's progress notification: its own quiet channel, counts only, a Stop action, and a tap opens the app. The
+ * channel and both intents are made once for a run; each update only builds the text and the bar.
+ */
+internal class BackupNotifier(private val context: Context, workId: UUID) {
+    private val open: PendingIntent? = openApp(context)
+    private val stop: PendingIntent = WorkManager.getInstance(context).createCancelPendingIntent(workId)
+
+    init {
+        val channel = NotificationChannelCompat.Builder(BackupNotices.CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_LOW)
+            .setName(BackupNotices.CHANNEL_NAME)
+            .setDescription(BackupNotices.CHANNEL_DESCRIPTION)
+            .setShowBadge(false)
+            .build()
+        NotificationManagerCompat.from(context).createNotificationChannel(channel)
+    }
+
+    fun info(n: BackupNotice): ForegroundInfo {
         val notification = NotificationCompat.Builder(context, BackupNotices.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_backup)
             .setContentTitle(n.title)
@@ -122,19 +193,10 @@ internal object BackupNotifications {
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setContentIntent(openApp(context))
-            .addAction(0, BackupNotices.STOP, WorkManager.getInstance(context).createCancelPendingIntent(workId))
+            .setContentIntent(open)
+            .addAction(0, BackupNotices.STOP, stop)
             .build()
         return ForegroundInfo(BackupNotices.NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-    }
-
-    private fun ensureChannel(context: Context) {
-        val channel = NotificationChannelCompat.Builder(BackupNotices.CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_LOW)
-            .setName(BackupNotices.CHANNEL_NAME)
-            .setDescription(BackupNotices.CHANNEL_DESCRIPTION)
-            .setShowBadge(false)
-            .build()
-        NotificationManagerCompat.from(context).createNotificationChannel(channel)
     }
 
     private fun openApp(context: Context): PendingIntent? {
@@ -145,20 +207,49 @@ internal object BackupNotifications {
     }
 }
 
-/** How the last run in this process ended, for the screen: the numbers alone do not say a drive filled up or was pulled. */
-data class BackupFinish(val result: BackupResult, val atMs: Long)
-
+/**
+ * How the last run of the destination in view ended, for the page. Kept in the ledger too, so it is still there after
+ * the app was closed; [last] is what the screen shows until it is dismissed or a new run starts.
+ */
 object BackupOutcomes {
     private val state = MutableStateFlow<BackupFinish?>(null)
     val last: StateFlow<BackupFinish?> = state.asStateFlow()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun finished(result: BackupResult, atMs: Long = System.currentTimeMillis()) {
-        state.value = BackupFinish(result, atMs)
+    /** Saves how a run ended and shows it. Blocking (a ledger write): off the main thread. */
+    fun finished(context: Context, target: String, result: BackupResult, freeAtEnd: Long? = null, atMs: Long = System.currentTimeMillis()) {
+        val finish = BackupFinish(result, atMs, freeAtEnd, seen = false, target = target)
+        try {
+            BackupStores.ledger(context).setFinish(target, finish)
+        } catch (e: LedgerFull) {
+            Log.w("PhotoBackup", "finished: the phone has no room to save how the run ended")
+        }
+        state.value = finish
     }
 
-    /** The screen showed it; a later visit starts clean. */
-    fun consumed() {
+    /** Brings back an ending the page has not shown yet (the app was closed since). Blocking. */
+    fun restore(context: Context, target: String) {
+        if (state.value?.target == target) return
+        val saved = try {
+            BackupStores.ledger(context).lastFinish(target)
+        } catch (e: LedgerFull) {
+            null
+        }
+        state.value = saved?.takeIf { !it.seen }
+    }
+
+    /** The page showed it, or a new run starts: it is not shown again, here or after a restart. */
+    fun consumed(context: Context) {
+        val finish = state.value ?: return
         state.value = null
+        val app = context.applicationContext
+        scope.launch {
+            try {
+                BackupStores.ledger(app).setFinish(finish.target, finish.copy(seen = true))
+            } catch (e: LedgerFull) {
+                Log.w("PhotoBackup", "consumed: the phone has no room to save that it was shown")
+            }
+        }
     }
 }
 
@@ -184,7 +275,7 @@ object BackupScheduler {
             .setInputData(workDataOf(BackupWorker.KEY_AUTO to auto))
             .addTag(UNIQUE)
             .build()
-        BackupOutcomes.consumed()
+        BackupOutcomes.consumed(context)
         // A run that is going is left alone: a second press does not start a second one.
         WorkManager.getInstance(context).enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.KEEP, request)
     }
@@ -192,6 +283,15 @@ object BackupScheduler {
     /** "Stop": what was copied stays, and the next run goes on from there. */
     fun stop(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(UNIQUE)
+    }
+
+    /**
+     * Stops the run and returns once WorkManager has recorded it, for a change that must not happen under a run (a new
+     * destination, forgetting this one). Blocking: off the main thread. The run itself ends at its next chunk, and it
+     * also stops by itself when the destination in the settings is not the one it started with.
+     */
+    fun stopAndWait(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(UNIQUE).result.get()
     }
 
     fun state(context: Context): Flow<BackupWorkState> = WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(UNIQUE).map { infos ->
@@ -212,7 +312,7 @@ object BackupScheduler {
 /** What the app looks at when it comes to the front, if "Back up when I open the app" is on ([BackupAutoRule]). */
 object BackupAuto {
     @Volatile private var lastLookMs = 0L
-    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun onAppOpened(context: Context, nowMs: Long = System.currentTimeMillis()) {
         val app = context.applicationContext
@@ -224,12 +324,16 @@ object BackupAuto {
             val tree = config.treeUri ?: return@launch
             val reachable = DriveSource.isReachable(app, tree)
             val canWrite = SafGrants.canWrite(app, tree)
-            if (!reachable || !canWrite) return@launch
+            if (!reachable || !canWrite || MediaAccess.current(app) == Access.NONE) return@launch
             val items = (MediaSource.read(app) as? MediaRead.Items)?.items ?: return@launch
-            val records = BackupStores.ledger(app).records(BackupTargetIds.saf(tree))
-            val pending = BackupPlanner.plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), records).pending.size
+            val ledger = BackupStores.ledger(app)
+            val id = BackupTargetIds.saf(tree)
+            val sources = BackupPreflight.sources(config, items, VaultImportHold.dir(app))
+            val pending = if (sources == null) 0 else BackupPlanner.plan(sources, ledger.records(id), ledger.skipped(id)).pending.size
             val running = WorkManager.getInstance(app).getWorkInfosForUniqueWork(BackupScheduler.UNIQUE).get().any { it.state == WorkInfo.State.RUNNING }
-            if (BackupAutoRule.shouldStart(reachable, canWrite, pending, running)) {
+            val last = ledger.lastFinish(id)
+            val free = if (last != null) SafBackupTarget.freeBytesOf(app, tree) else null
+            if (BackupAutoRule.shouldStart(reachable, canWrite, pending, running, held = sources == null, last = last, freeNow = free)) {
                 Log.i("PhotoBackup", "onAppOpened: the drive is here and $pending files are new, starting a backup")
                 BackupScheduler.start(app, auto = true)
             }

@@ -188,6 +188,14 @@ class MemoryLedger : BackupLedger {
 
     override fun hasRoom(): Boolean = room
 
+    private val finishes = HashMap<String, BackupFinish>()
+
+    override fun lastFinish(target: String): BackupFinish? = finishes[target]
+
+    override fun setFinish(target: String, finish: BackupFinish) {
+        finishes[target] = finish
+    }
+
     override fun skipped(target: String): Map<String, BackupSkip> = skips[target].orEmpty().toMap()
 
     override fun skip(target: String, skip: BackupSkip) {
@@ -212,6 +220,7 @@ class MemoryLedger : BackupLedger {
         records.remove(target)
         runs.remove(target)
         skips.remove(target)
+        finishes.remove(target)
     }
 }
 
