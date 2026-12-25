@@ -346,7 +346,8 @@ internal fun SuggestionList(
                 modifier = itemMotion().semantics(mergeDescendants = true) { contentDescription = "${p.name}, person, ${PeopleText.photos(p.photoCount)}" },
             )
         }
-        itemsIndexed(rows, key = { i, r -> r.first?.let { "${it.kind}:${it.label}" } ?: "run$i" }) { j, (s, supporting) ->
+        val keys = uniqueSuggestionKeys(rows.map { it.first })
+        itemsIndexed(rows, key = { i, _ -> keys[i] }) { j, (s, supporting) ->
             val i = j + people.size
             SegmentedListItem(
                 headline = s?.label ?: "Search for “${text.trim()}”",
@@ -364,5 +365,25 @@ internal fun SuggestionList(
                 },
             )
         }
+    }
+}
+
+/**
+ * One key per suggestion row for the lazy list. Two folders can share a name ("Snapchat" in DCIM and in Pictures), so the
+ * label is not a key: the folder's own key is, and a repeat of any key gets a counter so the list can never throw
+ * "Key was already used" while the user types.
+ */
+internal fun uniqueSuggestionKeys(rows: List<Suggestion?>): List<String> {
+    val seen = HashMap<String, Int>()
+    return rows.mapIndexed { i, s ->
+        val base = when (s) {
+            is Suggestion.Folder -> "folder:${s.key}"
+            is Suggestion.Date -> "date:${s.filter.label}"
+            is Suggestion.FileName -> "file:${s.text}"
+            null -> "run"
+        }
+        val n = (seen[base] ?: 0) + 1
+        seen[base] = n
+        if (n == 1) base else "$base#$n@$i"
     }
 }
