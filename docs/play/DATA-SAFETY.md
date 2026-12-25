@@ -8,7 +8,7 @@ Tags used in this file:
 - **UNVERIFIED**: from memory, from a summary of a page, or not on any page I could read. The live Console form can differ from help pages, so the owner re-reads every question in the form before submitting.
 - **OWNER RE-CONFIRMS**: a judgement call or a form wording only the live form shows.
 
-Code state read: main b309490 (model downloads merged). Not yet merged when this was written: Live Text (`feat/livetext`), Drives and Back up (`feat/usbbackup`), the Kaki icon (`feat/icon`). Section 7 says how each changes the answers (none changes "collected"; one needs a wording check).
+Code state read: main aa92dc7 (model downloads merged). Owner decision 25 Dec 2026: the Smart search, Live Text (OCR) and Cutout models are all **downloaded on request** through the model catalogue and the same consent flow; only the two People face models are inside the app. Not yet merged when this was written: the Live Text feature code (`feat/livetext`), Drives and Back up (`feat/usbbackup`), the new icon. Section 7 says how each changes the answers (none changes "collected"; one needs a wording check).
 
 ## 1. The answer in one box
 
@@ -50,7 +50,7 @@ The page describes these questions (tool paraphrase, exact question text UNVERIF
 
 ## 4. The one judgement call: the model download and the IP address
 
-What the app does. After consent it fetches model files with a plain https `GET` from `huggingface.co` (and its download servers under `hf.co`) and `github.com` (and `objects.githubusercontent.com`, `release-assets.githubusercontent.com`). Headers are fixed: user agent `Photos-model-download`, `Accept`, `Accept-Encoding: identity`, and `Range` and `If-Range` when resuming. No cookie, no referrer, no account, no identifier, nothing about photos. Source: `net/JdkTransport.kt`, `net/HostPolicy.kt`, `PRIVACY.md` section "The only network use". The host can see the phone's IP address and the file asked for, as any website can.
+What the app does. After consent it fetches model files (Smart search about 150 MB, Live Text OCR about 15 MB, Cutout about 4.5 MB; the same consent sheet for each) with a plain https `GET` from `huggingface.co` (and its download servers under `hf.co`) and `github.com` (and `objects.githubusercontent.com`, `release-assets.githubusercontent.com`). Headers are fixed: user agent `Photos-model-download`, `Accept`, `Accept-Encoding: identity`, and `Range` and `If-Range` when resuming. No cookie, no referrer, no account, no identifier, nothing about photos. Source: `net/JdkTransport.kt`, `net/HostPolicy.kt`, `PRIVACY.md` section "The only network use". The host can see the phone's IP address and the file asked for, as any website can.
 
 What Google's page says about IP addresses. CONFIRMED (FAQ "How should I treat the collection and use of IP addresses?"): developers should disclose IP addresses "based on their particular usage and practices", and "where developers use IP addresses as a means to determine location, then that data type should be declared". It also says approximate location "inferred, such as via IP address" must be disclosed. **The page does not say that every https request makes the IP address "collected", and it does not say it is exempt. It does not mention file downloads or CDNs at all.** (Read 25 Dec 2026; the tool that read the page reported no match for download, fetch or CDN.)
 
@@ -109,9 +109,9 @@ For each type on the form, what the app touches, and the answer. All are "not co
 
 | Change | Effect on the form |
 |---|---|
-| Live Text merged (`feat/livetext`) | OCR text from photos is made and searched on the phone. Still not collected. Re-read: does it store recognised text in an index file? If so add the file to `PRIVACY.md` and the policy table. The form stays "No" |
+| Live Text feature code merged (`feat/livetext`) | The OCR models are downloaded like the others (same consent flow), so the answer to the form does not change. OCR text from photos is made and searched on the phone. Still not collected. Re-read: does it store recognised text in an index file? If so add the file to `PRIVACY.md` and the policy table. The form stays "No" |
 | Drives and Back up merged (`feat/usbbackup`) | Copies to a folder the user picks (USB, card, any provider the picker offers). User-initiated. Keep the "not a cloud service" wording. Form stays "No" |
-| Cutout switched from the bundled file to the download | Adds a host call for one more file. Same answer |
+| Cutout and Live Text models downloaded on request (decided 25 Dec 2026) | Two more files from the same two hosts, the same headers, the same consent flow. Same answer. The Data safety form needs no separate line for them |
 | Any analytics, crash reporting, ads, update check, remote config, in-app review or in-app update library | Re-answer the whole form. None is present now |
 | A server of the owner's own | Re-answer and rewrite the policy |
 | Photo or face data used to improve a model, or a cloud feature | Not planned. Stop and re-answer |
@@ -130,7 +130,7 @@ For each type on the form, what the app touches, and the answer. All are "not co
 
 | # | Where | What | Effect |
 |---|---|---|---|
-| F1 | `PRIVACY.md`, "Model downloads" table and "Third parties" | Say the Cutout model is downloaded. On main the Cutout file is bundled (`assets/models/cutout_u2netp.onnx`, read by `CutoutModelFile`) and nothing requests the Cutout download yet | Policy text here says "which of these your copy downloads depends on the version". Fix when the integrator decides bundled or downloaded |
-| F2 | `PRIVACY.md` and `docs/models.md` section 10 | Live Text is listed as a downloaded model, but its feature code is only on `feat/livetext` | Same as F1 |
-| F3 | `app/build.gradle.kts` line 198 | Comment says "Models are not bundled", but three models are in `assets/models/` | Comment only |
+| F1 | `PRIVACY.md`, "Model downloads" table and "Third parties" | Say the Cutout model is downloaded. That is now the decision (25 Dec 2026), and the catalogue already lists it. The code has not caught up: main aa92dc7 still holds `assets/models/cutout_u2netp.onnx`, `ml/cutout/CutoutAndroid.kt` reads it from the assets, and `ml/cutout/CutoutModelFile.kt` says "bundled" in its comment | The policy text here is right. A builder removes the bundled file (the APK gets about 4.5 MB smaller) and makes Cutout read the downloaded file, with the consent sheet on first use. Until then the build and the documents disagree |
+| F2 | `PRIVACY.md` and `docs/models.md` section 10 | Live Text is listed as a downloaded model, and now the decision says the same. Its feature code is still only on `feat/livetext`, which bundles the files | A builder changes `feat/livetext` to read the OCR files from the catalogue download instead of bundling them, before it merges |
+| F3 | `app/build.gradle.kts` line 198 | Comment says "Models are not bundled", but the People models are in `assets/models/` (and Cutout, until F1 is fixed) | Comment only: say "the two People models are bundled, the others are downloaded" |
 | F4 | Log calls | 110 calls; release builds keep them. Some carry media ids, sizes and `e.message` (for example `CutoutExport`, `EditorSession`, `RotateEncoders`, `PermissionGate`) | Not collection (the log stays on the phone). Optionally strip `Log.d/i/v` in release with an R8 rule |

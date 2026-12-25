@@ -57,7 +57,7 @@ Options, with counts:
 
 Recommended: the first. "Private" here means what the privacy policy says (nothing leaves the phone except model downloads you choose); do not write "secure" or "safe".
 
-## 4. Full description (4,000 characters or less; this text is 2,168)
+## 4. Full description (4,000 characters or less; this text is 2,183)
 
 Plain text. Play's full description allows only some formatting; which tags are accepted is UNVERIFIED (not read), so this uses short lines and hyphens only. No emoji. No capitals except at sentence starts. Replace `<app name>`.
 
@@ -96,14 +96,14 @@ Make it yours
 - Large text, TalkBack support and reduced motion.
 
 About the internet
-<app name> connects to the internet only to download model files you choose, such as the Smart search model. It asks first, names the files and where they come from, and sends none of your photos or data. Everything else works offline.
+<app name> connects to the internet only to download model files you choose (Smart search, Live Text and Cutout use them). It asks first, names the files and where they come from, and sends none of your photos or data. Everything else works offline.
 
 Needs Android 11 or newer. Photo access is asked for at first start. On Android 14 and newer you can allow only some photos.
 ```
 
 Add these lines only after the branch is merged and checked in the build you submit (each is in a branch that was not merged when this was written):
 
-- Live Text (`feat/livetext`), under Find: `- Live Text reads the words in a photo on the phone, so you can copy them and search them.`
+- Live Text (only once its feature code is merged; its model is downloaded on request, about 15 MB), under Find: `- Live Text reads the words in a photo on the phone, so you can copy them and search them.`
 - Drives and Back up (`feat/usbbackup`), under Tidy up: `- Browse a USB drive or card and copy photos from it. Back up new photos to a folder or drive you choose. It is a copy, not a cloud service, and nothing is deleted from the phone.`
 
 Claims in the text, and what backs each (code read on main b309490, 25 Dec 2026): no account, ads or analytics (shipped-artifacts list, no such library); timeline, fast scroller, albums, memories, Map (README and code); Trash 30 days (`PRIVACY.md`); editor, Replace original with backup and one hour Undo (README); Cut out (`ml/cutout`); Vault with PIN and biometric; blur (`PRIVATE-BLUR.md`); sharing removes location by default (`PRIVACY.md`); Cleanup and JPG to HEIC with Undo (`HEIC-CONVERT.md`); five looks, seven accents (README); Android 11 minimum (`minSdk = 30`). "Smart search ... uses a model that runs on your phone" is true; its results are not tuned on real photos yet (docs/SMART-SEARCH.md), so the text makes no claim about accuracy. Same for People.

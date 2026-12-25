@@ -4,6 +4,7 @@ import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.edit.MediaFeatures
+import java.util.Locale
 
 /**
  * Why a JPG keeps its JPG (docs/HEIC-CONVERT-PLAN.md, d). [one] and [many] name the photos in a count ("14 Motion
@@ -11,7 +12,7 @@ import com.markfoundry.gallery.edit.MediaFeatures
  */
 enum class SkipReason(val one: String, val many: String, val why: String) {
     NOT_JPEG("photo that isn't a JPG", "photos that aren't JPGs", "Only JPGs are converted."),
-    ODD_SIZE("photo with an odd size", "photos with an odd size", "Their width or height is an odd number of pixels, and you chose not to trim the last pixel row or column."),
+    ODD_SIZE("photo with an odd size", "photos with an odd size", "Their width or height is an odd number of pixels. Trimming the last pixel row or column is off (or the photo is too thin to trim)."),
     TOO_LARGE("photo too large", "photos too large", "Too many pixels to convert in this phone's memory."),
     ALREADY_SMALL("already small", "already small", "They would save little: small files barely shrink and lose detail twice."),
     TOO_RECENT("from the last 7 days", "from the last 7 days", "You chose only photos older than 7 days."),
@@ -40,7 +41,7 @@ enum class SkipReason(val one: String, val many: String, val why: String) {
     /** The heading in the reasons list: "Motion Photos", "Already small". */
     val title: String get() = many.replaceFirstChar { it.uppercase() }
 
-    fun count(n: Int): String = CleanupFormat.count(n, one, many)
+    fun count(n: Int, locale: Locale = Locale.getDefault()): String = CleanupFormat.count(n, one, many, locale)
 
     /** Failures at run time (the photo was tried) rather than rules checked before. */
     val failure: Boolean get() = this == FAILED_CHECK || this == NOT_SAVED || this == DATA_NOT_MOVED || this == UNREADABLE
@@ -61,7 +62,6 @@ object SkipRules {
     const val SMALL_BYTES = 100_000L
     const val SMALL_BYTES_PER_PIXEL = 0.1
     const val WEEK_MS = 7L * 24 * 60 * 60 * 1000
-    const val MPF_EXTRA_LIMIT = 64_000L
 
     /** Bytes after the picture that need no explaining (padding some cameras add). */
     const val TRAILING_SLACK = 1024L
@@ -85,9 +85,10 @@ object SkipRules {
 
         /**
          * What the photo needs the user's say on (each flag is a choice in [Allow]): [portrait] (a Samsung portrait whose
-         * depth data goes), [ultraHdr] (only the base picture is kept), [extraImages] (pictures beyond the gain map go).
+         * depth data goes), [ultraHdr] (only the base picture is kept), [extraImages] (pictures beyond the gain map go),
+         * [oddSize] (the last pixel row or column goes: read from the file's own frame size, not from MediaStore's).
          */
-        data class Convert(val portrait: Boolean, val ultraHdr: Boolean = false, val extraImages: Boolean = false) : Verdict
+        data class Convert(val portrait: Boolean, val ultraHdr: Boolean = false, val extraImages: Boolean = false, val oddSize: Boolean = false) : Verdict
     }
 
     /** "dcim/camera/|img_9": a folder and a base name, without case, so IMG_9.jpg finds IMG_9.HEIC. */
@@ -127,30 +128,25 @@ object SkipRules {
         if (f.hasExifBlock && f.exif == null) return Verdict.Skip(SkipReason.DAMAGED_DETAILS)
         if (!canReadLocation && f.exif?.hasGps == true) return Verdict.Skip(SkipReason.LOCATION_HIDDEN)
         val ultraHdr = f.features.ultraHdr
-        // The gain map is the one extra picture an Ultra HDR file has; more than that, or any big one in a plain file, is extra images.
-        val extraImages = info.mpfSecondarySizes.any { it > MPF_EXTRA_LIMIT } && (!ultraHdr || info.mpfSecondarySizes.size > 1)
+        // The gain map and large thumbnails are not "extra images inside"; every other picture the MPF index lists is (MpfImages).
+        val extraImages = MpfImages.hasExtraImages(info, ultraHdr)
         val portrait = samsung == SamsungTrailer.Kind.PORTRAIT
         if (ultraHdr && !allow.ultraHdr) return Verdict.Skip(SkipReason.ULTRA_HDR)
         if (extraImages && !allow.extraImages) return Verdict.Skip(SkipReason.EXTRA_IMAGES)
         if (portrait && !allow.portraits) return Verdict.Skip(SkipReason.PORTRAIT)
-        return Verdict.Convert(portrait, ultraHdr, extraImages)
+        return Verdict.Convert(portrait, ultraHdr, extraImages, oddSize = OddSize.isOdd(info.frame.width, info.frame.height))
     }
 
     /**
-     * Bytes after the primary image that the multi-picture index accounts for: small pictures (a preview the HEIC
-     * simply drops) always, big ones ([includeExtra]) when the photo was let through as Ultra HDR or with extra images.
+     * At run time, with the whole file read: the bytes after the picture's end must be the Samsung trailer the
+     * head-and-tail check already judged, or lie inside a picture the multi-picture index lists and the user allowed
+     * ([covered], from [MpfImages.ranges]); anything else (an unflagged video, a second image, a hole) keeps the JPG.
+     * The check is on position: a picture counts for the bytes it really covers, not for its size.
      */
-    fun mpfBytes(info: JpegStructure.Info, includeExtra: Boolean): Long =
-        info.mpfSecondarySizes.filter { includeExtra || it <= MPF_EXTRA_LIMIT }.sum()
-
-    /**
-     * At run time, with the whole file read: bytes after the picture's end must be the Samsung trailer the head-and-tail
-     * check already judged, or the pictures of the multi-picture index ([explainedExtra], see [mpfBytes]); anything
-     * else (an unflagged video, a second image) keeps the JPG.
-     */
-    fun trailing(fileSize: Long, imageEnd: Long?, trailer: SamsungTrailer.Trailer?, explainedExtra: Long = 0L): SkipReason? {
+    fun trailing(fileSize: Long, imageEnd: Long?, trailer: SamsungTrailer.Trailer?, covered: List<ByteRange> = emptyList()): SkipReason? {
         val end = imageEnd ?: return SkipReason.UNREADABLE
         val explainedFrom = trailer?.takeIf { it.readable }?.start ?: fileSize
-        return if ((explainedFrom - end).coerceAtLeast(0) > TRAILING_SLACK + explainedExtra) SkipReason.EXTRA_DATA else null
+        val after = (explainedFrom - end).coerceAtLeast(0)
+        return if (after - MpfImages.covered(covered, end, explainedFrom) > TRAILING_SLACK) SkipReason.EXTRA_DATA else null
     }
 }

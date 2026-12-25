@@ -194,4 +194,18 @@ class EstimateGateTest {
         assertNotNull(line)
         assertTrue(line, "decision=CAN_RUN" in line && "q=75" in line && "passed=4/6" in line && "preset=HIGH" in line)
     }
+
+    @Test
+    fun theDecisionKnowsWhyTheSamplesThatMadeNoHeicStayedAndHowSmallTheSmallestWas() {
+        val rows = listOf(
+            SampleResult(1_000_000, 0.99, 400_000),
+            SampleResult(3_000_000, 0.99, 1_200_000),
+            SampleResult(2_000_000, reason = SkipReason.UNREADABLE),
+            SampleResult(2_500_000, reason = SkipReason.UNREADABLE),
+            SampleResult(4_000_000, reason = SkipReason.TOO_LARGE),
+        )
+        val d = Decision.of(QualityPreset.HIGH, listOf(Round(70, rows)))
+        assertEquals(mapOf(SkipReason.UNREADABLE to 2, SkipReason.TOO_LARGE to 1), d.stayReasons)
+        assertEquals(1_000_000L, d.smallestSample)
+    }
 }
