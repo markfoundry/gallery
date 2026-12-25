@@ -27,6 +27,7 @@ class MediaStoreScanLibrary(
     override fun view(): LibraryView? {
         val full = MediaAccess.current(context) == Access.FULL
         val hidden = OrganizeStores.albumPrefs(context).flow.value.hidden
+        val volumes = attachedVolumes(context)
         val live = MediaSource.read(context)
         val bin = MediaSource.read(context, trashed = true)
         if (live !is MediaRead.Items || bin !is MediaRead.Items) {
@@ -34,12 +35,23 @@ class MediaStoreScanLibrary(
             Log.w(TAG, "view: library could not be read ($why); nothing is forgotten")
             return null
         }
-        return ScanRules.view(live.items, bin.items, hidden, vaultIds(), full)
+        return ScanRules.view(live.items, bin.items, hidden, vaultIds(), full, volumes)
     }
 
     private companion object {
         const val TAG = "PeopleScan"
     }
+}
+
+/**
+ * The external volumes Android has mounted now (internal storage, a memory card, a USB drive), for [LibraryView.volumes];
+ * null when MediaStore will not say. Read next to the library, so a card that is out holds its photos' faces.
+ */
+fun attachedVolumes(context: Context): Set<String>? = try {
+    MediaStore.getExternalVolumeNames(context).toSet()
+} catch (e: Exception) {
+    Log.w("PeopleScan", "attachedVolumes: MediaStore would not say", e)
+    null
 }
 
 /**

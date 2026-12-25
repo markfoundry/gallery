@@ -107,12 +107,15 @@ object PeopleText {
     /** Settings > Privacy, "People face data" while People is on. */
     const val PRIVACY_AT_REST = "Face vectors and names encrypted; face positions and groups are not"
 
-    /** The grid's banner while [ForgetGuard] holds missing photos (review 25 Dec, P0 3). */
+    /** The grid's banner while [ForgetGuard] holds missing photos (review 25 Dec, P0 3; review 1225b, P1 1). */
     fun missingBanner(m: MissingPhotos, locale: Locale = Locale.getDefault()): String = when {
         m.reason == HoldReason.EMPTY_LIBRARY -> "No photos could be read just now, so People kept the faces from ${photos(m.count, locale)}."
+        m.reason == HoldReason.VOLUME_MISSING -> "${photos(m.count, locale)} with faces have been missing for ${ForgetGuard.PARTIAL_GRACE_MS / DAY_MS} days " +
+            "while a memory card or drive is out. People kept their faces in case they are on it."
         m.partial -> "${photos(m.count, locale)} with faces have been out of sight for ${ForgetGuard.PARTIAL_GRACE_MS / DAY_MS} days. " +
             "People kept their faces in case they are only unselected."
-        else -> "${photos(m.count, locale)} with faces are missing, so People kept their faces in case they did not load."
+        else -> "${photos(m.count, locale)} with faces have been missing for ${ForgetGuard.PARTIAL_GRACE_MS / DAY_MS} days. " +
+            "People kept their faces in case they did not load."
     }
 
     fun forgetMissingTitle(n: Int, locale: Locale = Locale.getDefault()): String = "Forget ${photos(n, locale)}?"
@@ -120,7 +123,11 @@ object PeopleText {
     /** The confirm's body; when nothing could be read it says to wait, because that is usually a read that failed. */
     fun forgetMissingBody(reason: HoldReason): String {
         val what = "Their faces leave People. Anyone found only in them goes too, with their name. Your photos are not touched."
-        return if (reason == HoldReason.EMPTY_LIBRARY) "$what If your photos are only not loading, cancel and try again later." else what
+        return when (reason) {
+            HoldReason.EMPTY_LIBRARY -> "$what If your photos are only not loading, cancel and try again later."
+            HoldReason.VOLUME_MISSING -> "$what If they are on a memory card or drive that is only out for now, cancel and put it back."
+            HoldReason.TOO_MANY -> what
+        }
     }
 
     fun forgotMissing(n: Int, locale: Locale = Locale.getDefault()): String = "Forgot ${photos(n, locale)}"

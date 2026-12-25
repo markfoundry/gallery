@@ -23,6 +23,7 @@ import com.markfoundry.gallery.ml.ScanScheduler
 import com.markfoundry.gallery.ml.ScanWorkState
 import com.markfoundry.gallery.ml.Suggestion
 import com.markfoundry.gallery.ml.UndoToken
+import com.markfoundry.gallery.ml.attachedVolumes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -115,7 +116,7 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
         val models = rt.models.status()
         // Trashed, hidden or vaulted photos leave People now, not at the next charging pass.
         val view = i.library?.takeIf { it.access != Access.NONE }?.let {
-            ScanRules.view(it.items, it.trashed, i.hiddenAlbums, emptySet(), full = it.access == Access.FULL)
+            ScanRules.view(it.items, it.trashed, i.hiddenAlbums, emptySet(), full = it.access == Access.FULL, volumes = attachedVolumes(getApplication<Application>()))
         }
         lastView = view
         // The shell's list is empty after a failed read too: the engine's guard keeps those faces (P0 3, review 25 Dec).

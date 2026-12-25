@@ -71,9 +71,14 @@ class PeopleSafetyTest {
             PeopleText.missingBanner(MissingPhotos(1, HoldReason.EMPTY_LIBRARY, partial = false), us),
         )
         assertEquals(
-            "1,204 photos with faces are missing, so People kept their faces in case they did not load.",
+            "1,204 photos with faces have been missing for 30 days. People kept their faces in case they did not load.",
             PeopleText.missingBanner(MissingPhotos(1204, HoldReason.TOO_MANY, partial = false), us),
         )
+        assertEquals(
+            "3 photos with faces have been missing for 30 days while a memory card or drive is out. People kept their faces in case they are on it.",
+            PeopleText.missingBanner(MissingPhotos(3, HoldReason.VOLUME_MISSING, partial = false), us),
+        )
+        assertTrue(PeopleText.forgetMissingBody(HoldReason.VOLUME_MISSING).contains("put it back"))
         assertEquals(
             "980 photos with faces have been out of sight for 30 days. People kept their faces in case they are only unselected.",
             PeopleText.missingBanner(MissingPhotos(980, HoldReason.TOO_MANY, partial = true), us),
