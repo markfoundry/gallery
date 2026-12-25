@@ -191,7 +191,7 @@ alone", installed over the earlier build; synthetic pictures only). `adb logcat 
 | HEIC, thumbnail, `irot` 1, Exif item **without an Orientation tag**, 7,398 B | left: in place, size unchanged, orientation 270 to 180, the grid thumbnail upside down as the angle says |
 | the same file with its `irot` renamed to an unknown property (so no `irot` at all) | copy `_rotated.heic` 7,306 B (+11), "Saved a rotated copy as HEIC", orientation 90, the grid thumbnail of the copy turned and the original's not |
 | the 2400 x 1600 grid with `irot` renamed `imir` | HeifWriter copy 1,488,623 B (1.04x), 1600 x 2400, "Saved a rotated copy as HEIC" |
-| a 7000 x 5000 (35 MP) HEIC with `imir` | too big for the HEIC encoder: the dialog "Rotate as a JPEG copy?"; "Save as JPEG copy" gave `_rotated.jpg` 2500 x 3500 (decoded at sample size 2), 490,728 B, "Saved a rotated copy" (before the fix this ended in "Could not rotate") |
+| a 7000 x 5000 (35 MP) HEIC with `imir` | too big for the HEIC encoder: the dialog "Rotate as a JPEG copy?"; "Save as JPEG copy" gave `_rotated.jpg` 2500 x 3500 (decoded at sample size 2), 490,728 B, "Saved a rotated copy" (the code before the fix applied the no-down-sample limit to the JPEG copy too and would have refused; not re-run on the old build) |
 | three Rotate taps in about one second on the 1.4 MB grid file | one turn (orientation 90, not 270) |
 | PNG 640 x 400, 373,023 B | `_rotated.png` 400 x 640, 13,695 B |
 
