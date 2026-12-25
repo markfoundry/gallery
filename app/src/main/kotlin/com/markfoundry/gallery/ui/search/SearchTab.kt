@@ -84,6 +84,7 @@ import com.markfoundry.gallery.domain.SearchOrder
 import com.markfoundry.gallery.domain.SearchPrefs
 import com.markfoundry.gallery.domain.Suggestion
 import com.markfoundry.gallery.domain.Suggestions
+import com.markfoundry.gallery.ml.ocr.LiveTextRuntime
 import com.markfoundry.gallery.ml.smart.SmartQuery
 import com.markfoundry.gallery.ml.smart.SmartRuntime
 import com.markfoundry.gallery.settings.AppSettings
@@ -111,7 +112,9 @@ import com.markfoundry.gallery.ui.people.PeopleSearchRow
 import com.markfoundry.gallery.ui.people.personRoute
 import com.markfoundry.gallery.ui.people.photosOfPeople
 import com.markfoundry.gallery.ui.people.rememberVisiblePeople
+import com.markfoundry.gallery.ui.settings.LiveTextSync
 import com.markfoundry.gallery.ui.settings.SmartSearchSync
+import com.markfoundry.gallery.ui.settings.rememberLiveTextUi
 import com.markfoundry.gallery.ui.settings.rememberSmartLibrary
 import com.markfoundry.gallery.ui.settings.rememberSmartUi
 import com.markfoundry.gallery.ui.theme.GalleryShape
@@ -195,6 +198,12 @@ fun SearchTab(
     SmartSearchSync(settings, smartUi)
     val smartUsable = settings.smartSearchEnabled && smartUi.ready
     val smart = remember(context) { SmartRuntime.get(context) }
+    // Live Text: the text found in photos is searched too, and opening Search keeps its index up with new photos.
+    val textSearch = LiveTextInSearch.on(settings)
+    val liveText = remember(context) { LiveTextRuntime.get(context) }
+    LiveTextSync(settings, rememberLiveTextUi(smartLibrary.takeIf { textSearch }))
+    val textVersion by liveText.version.collectAsStateWithLifecycle()
+    LaunchedEffect(textSearch) { if (textSearch) liveText.warm() }
 
     // Hidden albums are not searched at all (design 5.22).
     val index by produceState<SearchIndex?>(null, all, albumPrefs.hidden, ownShown) {
@@ -251,6 +260,25 @@ fun SearchTab(
         value = if (shown == null) Found(normal) else Found(shown, smart = true)
     }
     val results = found?.items
+    // Live Text: photos whose text has every word typed, among the visible ones and inside the chosen filters.
+    val textFound by produceState(emptyList<TextMatch>(), index, text.trim(), filters, textSearch, textVersion, mode == SearchMode.RESULTS) {
+        val idx = index ?: return@produceState
+        val q = text.trim()
+        if (!textSearch || mode != SearchMode.RESULTS || q.isEmpty()) {
+            value = emptyList()
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            val narrow = filters.terms { names[it] ?: it }
+            val pool = if (narrow.isEmpty()) null else Search.run(idx, narrow).mapTo(HashSet()) { it.id }
+            val visible = idx.items.associateBy { it.id }
+            LiveTextInSearch.matches(liveText.search(q) { id -> id in visible && (pool == null || id in pool) }, visible, inGrid = emptySet())
+        }
+    }
+    // A photo already in the name and date results is not listed again.
+    val textMatches = remember(textFound, results) {
+        if (textFound.isEmpty()) textFound else results?.mapTo(HashSet()) { it.id }.orEmpty().let { grid -> textFound.filter { it.item.id !in grid } }
+    }
     val suggestions by produceState(emptyList<Suggestion>(), index, text, folders, mode == SearchMode.TYPING) {
         val idx = index ?: return@produceState
         if (mode == SearchMode.TYPING) value = withContext(Dispatchers.Default) { Suggestions.build(text, idx, folders) }
@@ -424,6 +452,12 @@ fun SearchTab(
                     bestMatch = bestMatch,
                     onBestMatch = { bestMatch = true },
                     smartUsable = smartUsable,
+                    textMatches = textMatches,
+                    textSearch = textSearch,
+                    onOpenText = { list, i ->
+                        if (text.isNotBlank()) record(text)
+                        onOpen(list, i)
+                    },
                     settings = settings,
                     selection = selection,
                     grid = grid,
