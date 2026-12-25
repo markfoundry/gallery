@@ -424,7 +424,7 @@ the CLIP pins are the ones `SmartModelFiles` already checks.
   answer starts again from 0, a `206` is accepted only if its `Content-Range` starts at N, a `416` starts again once. A
   changed validator or address discards the part.
 - The file is kept only when its size and SHA-256 match; it is then renamed into place (atomic move). A mismatch deletes it
-  and fails with a designed error. A finished file of the right size is not fetched again; `ModelStore.verify` hashes it before it is used.
+  and fails with a designed error. A file already at its final name is hashed first: one with the pinned SHA-256 is not fetched again, any other is deleted and fetched. `ModelStore.file` and `diskState` hand a file out only after the same hash check (once per process for each path, size and modification time, then remembered), and `ModelStore.verify` always hashes and deletes what does not match.
 - Free space is checked first (the remaining bytes plus a margin of 5% or 8 MiB, whichever is bigger), with a clear message.
 - Cancel in the app (`ModelRuntime.cancel`) deletes the parts. Pause in the notification (WorkManager's cancel intent) keeps them.
 
@@ -461,7 +461,7 @@ read and never overwritten.
 
 - Ask for a model with `ModelDownloads.request(ModelCatalog.OCR)` (from `rememberModelDownloads()`): it shows the sheet when the
   user has not allowed it and queues the download when they have. State: `rememberModelUi(model)`.
-- Read the files with `ModelRuntime.get(context).store.file(model, name)` (null unless it is READY and verified).
+- Read the files with `ModelRuntime.get(context).store.file(model, name)` (null unless the file has its pinned size and SHA-256: the first call for a file hashes it, so call from a background thread).
 - To ship a model inside the app later, use `BundledOrDownloaded(store) { name -> bundledBytes(name) }`: it prefers the downloaded
   file and falls back to the bundled one, and the feature does not change.
 - OCR and Cutout rows appear under Downloaded models once their files or a download exist.

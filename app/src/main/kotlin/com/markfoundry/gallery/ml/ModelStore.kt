@@ -2,6 +2,8 @@ package com.markfoundry.gallery.ml
 
 import com.markfoundry.gallery.net.ModelDownloader
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /** What is on disk for one model: every file in place, some or none of them, or a file that cannot be the pinned one. */
 sealed interface ModelDisk {
@@ -12,11 +14,20 @@ sealed interface ModelDisk {
 
 /**
  * The one place that answers "is model X there?" and hands out its files. Pure java.io over the app's no-backup folder
- * ([root]): a model's files are in `root/<dir>`. A file counts only at its exact pinned size (the downloader and the install
- * check the SHA-256 before the file gets its final name, and [verify] checks it again before a model is loaded). Features ask
- * for a file through [file] (or [BundledOrDownloaded]), never by path.
+ * ([root]): a model's files are in `root/<dir>`. A file counts, and [file] hands it out, only when it has its exact pinned
+ * size AND its pinned SHA-256: the hash is computed the first time the file is looked at in this process and remembered by
+ * path, size and modification time, so a changed file is hashed again (the first look at 89 MB takes about a second, so call
+ * from a background thread). The downloader and the install also check the hash before a file gets its final name, and
+ * [verify] checks it again on request. Features ask for a file through [file] (or [BundledOrDownloaded]), never by path.
  */
-class ModelStore(private val root: File, private val models: List<CatalogModel> = ModelCatalog.all) {
+class ModelStore(
+    private val root: File,
+    private val models: List<CatalogModel> = ModelCatalog.all,
+    private val hash: (File) -> String = ModelDownloader::sha256,
+) {
+    /** Files already hashed in this process and found to be the pinned ones: path to "size:modified". */
+    private val trusted = ConcurrentHashMap<String, String>()
+
     sealed interface Verdict {
         /** Every file that is there matches its SHA-256. */
         data object Verified : Verdict
@@ -38,7 +49,7 @@ class ModelStore(private val root: File, private val models: List<CatalogModel> 
             val file = File(dir, f.name)
             when {
                 !file.isFile -> Unit
-                file.length() == f.bytes -> have++
+                file.length() == f.bytes && matches(file, f.sha256) -> have++
                 else -> corrupt += f.name
             }
         }
@@ -49,10 +60,24 @@ class ModelStore(private val root: File, private val models: List<CatalogModel> 
         }
     }
 
-    /** The file [name] of [model] when it is in place at its pinned size; null otherwise. */
+    /** The file [name] of [model] when it is in place with its pinned size and SHA-256; null otherwise (missing or not the pinned file). */
     fun file(model: CatalogModel, name: String): File? {
         val pin = model.file(name) ?: return null
-        return File(dir(model), name).takeIf { it.isFile && it.length() == pin.bytes }
+        return File(dir(model), name).takeIf { it.isFile && it.length() == pin.bytes && matches(it, pin.sha256) }
+    }
+
+    /** True when [file] has the SHA-256 [expected]; hashed once per path, size and modification time, then remembered. */
+    private fun matches(file: File, expected: String): Boolean {
+        val stamp = "${file.length()}:${file.lastModified()}"
+        val key = file.path
+        if (trusted[key] == stamp) return true
+        val ok = try {
+            hash(file).equals(expected, ignoreCase = true)
+        } catch (_: IOException) {
+            false
+        }
+        if (ok) trusted[key] = stamp else trusted.remove(key)
+        return ok
     }
 
     /** Everything this model holds on disk: files, unfinished downloads and their records. */
@@ -73,9 +98,13 @@ class ModelStore(private val root: File, private val models: List<CatalogModel> 
             val file = File(dir(model), f.name)
             if (!file.isFile) continue
             seen++
+            // Always hashed (never from the memory above): this is the explicit check, e.g. before a model is loaded.
             if (file.length() != f.bytes || !hash(file).equals(f.sha256, ignoreCase = true)) {
+                trusted.remove(file.path)
                 file.delete()
                 damaged += f.name
+            } else {
+                trusted["${file.path}"] = "${file.length()}:${file.lastModified()}"
             }
         }
         return when {

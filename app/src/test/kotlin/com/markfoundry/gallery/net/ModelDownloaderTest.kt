@@ -59,6 +59,25 @@ class ModelDownloaderTest {
     }
 
     @Test
+    fun aFileAtItsFinalNameWithOtherBytesOfTheRightSizeIsReplacedNotTrusted() {
+        // Review 25 Dec, P2 2: the skip for "already in place" looked at the size only.
+        val body = bytes(50_000)
+        server.serve("/m.onnx", body)
+        File(dir(), "m.onnx").writeBytes(ByteArray(body.size) { 3 })
+        assertEquals(DownloadResult.Done, downloader().downloadFile("clip", remote(body), dir()))
+        assertTrue(File(dir(), "m.onnx").readBytes().contentEquals(body))
+        assertEquals(1, server.requests.size)
+    }
+
+    @Test
+    fun aVerifiedFileAlreadyInPlaceIsNotFetchedAgain() {
+        val body = bytes(50_000)
+        File(dir(), "m.onnx").writeBytes(body)
+        assertEquals(DownloadResult.Done, downloader().downloadFile("clip", remote(body), dir()))
+        assertEquals(0, server.requests.size)
+    }
+
+    @Test
     fun theRequestIsAPlainGetWithNothingAboutTheUser() {
         val body = bytes(40_000)
         server.serve("/m.onnx", body)

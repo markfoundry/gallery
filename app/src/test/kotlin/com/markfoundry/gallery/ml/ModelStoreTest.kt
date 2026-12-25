@@ -136,4 +136,48 @@ class ModelStoreTest {
         assertTrue(source.bytes(model, "b.json")!!.contentEquals(b))
         assertEquals(ModelDisk.Ready, store().diskState(model))
     }
+
+    @Test
+    fun aFileOfTheRightSizeButOtherBytesIsNeitherReadyNorHandedOut() {
+        // Review 25 Dec, P2 2: a file was trusted at its final name on size alone, so a wrong or tampered file of the same size was used.
+        File(dir(), "a.onnx").writeBytes(ByteArray(a.size) { 9 })
+        File(dir(), "b.json").writeBytes(b)
+        assertEquals(ModelDisk.Corrupt(listOf("a.onnx")), store().diskState(model))
+        assertNull(store().file(model, "a.onnx"))
+        assertEquals(File(dir(), "b.json"), store().file(model, "b.json"))
+        val source = BundledOrDownloaded(store()) { null }
+        assertNull(source.bytes(model, "a.onnx"))
+        assertFalse(source.available(model))
+    }
+
+    @Test
+    fun aFileIsHashedOncePerProcessAndAgainWhenItChanges() {
+        File(dir(), "a.onnx").writeBytes(a)
+        var hashed = 0
+        val store = ModelStore(tmp.root, listOf(model), hash = { hashed++; sha(it.readBytes()) })
+        assertEquals(File(dir(), "a.onnx"), store.file(model, "a.onnx"))
+        store.file(model, "a.onnx")
+        store.diskState(model)
+        assertEquals("hashed once, then remembered by path, size and time", 1, hashed)
+        // The same path with other bytes (and a later time) is looked at again and refused.
+        val f = File(dir(), "a.onnx")
+        f.writeBytes(ByteArray(a.size) { 1 })
+        f.setLastModified(f.lastModified() + 5_000)
+        assertNull(store.file(model, "a.onnx"))
+        assertEquals(2, hashed)
+    }
+
+    @Test
+    fun aRememberedFileThatChangesToWrongBytesOfTheSameSizeAndTimeIsStillCaughtByVerify() {
+        File(dir(), "a.onnx").writeBytes(a)
+        val s = store()
+        assertEquals(File(dir(), "a.onnx"), s.file(model, "a.onnx"))
+        val f = File(dir(), "a.onnx")
+        val at = f.lastModified()
+        f.writeBytes(ByteArray(a.size) { 2 })
+        f.setLastModified(at)
+        // verify always hashes (it is the explicit check before a model is loaded) and removes the file.
+        assertEquals(ModelStore.Verdict.Damaged(listOf("a.onnx")), s.verify(model))
+        assertNull(s.file(model, "a.onnx"))
+    }
 }

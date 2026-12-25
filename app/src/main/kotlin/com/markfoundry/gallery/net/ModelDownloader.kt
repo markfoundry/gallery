@@ -109,9 +109,18 @@ class ModelDownloader(
         val dest = File(dir, file.name)
         val part = File(dir, file.name + PART)
         val record = File(dir, file.name + PART_RECORD)
-        if (dest.isFile && dest.length() == file.bytes) {
-            onBytes(file.bytes)
-            return DownloadResult.Done
+        if (dest.isFile) {
+            // In place at the right size is not enough: its SHA-256 must be the pinned one too. Anything else is replaced.
+            val ok = dest.length() == file.bytes && try {
+                sha256(dest).equals(file.sha256, ignoreCase = true)
+            } catch (_: IOException) {
+                false
+            }
+            if (ok) {
+                onBytes(file.bytes)
+                return DownloadResult.Done
+            }
+            if (!dest.delete()) return fail(DownloadFailure.Storage("${file.name} is in the way and could not be removed"))
         }
         var restarted = false
         while (true) {
