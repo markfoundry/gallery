@@ -573,7 +573,8 @@ class TagLibrary private constructor(
      *   tags), or at once when this app deleted it for good: [deleted] has the id AND the print of each file just deleted,
      *   and the entry must be that file (a MediaStore id given to another photo since is no proof).
      * Nothing is dropped, however long it has been missing, while a volume that held tagged photos is not mounted (an SD
-     * card taken out) or when more than half of all would go: an absence is not proof. Otherwise at most [PRUNE_PER_PASS]
+     * card taken out), while the mounted volumes are not known ([mounted] null: MediaStore would not say), or when more than
+     * half of all would go: an absence is not proof. Otherwise at most [PRUNE_PER_PASS]
      * go in one pass, the ones missing longest first, so a backlog drains over a few passes instead of waiting for ever.
      */
     fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, nowMs: Long, deleted: Map<Long, FilePrint> = emptyMap(), mounted: Set<String>? = null): TagChange? {
@@ -650,7 +651,8 @@ class TagLibrary private constructor(
                 else -> Plan(f, f)
             }
         }
-        val volumeMissing = mounted != null && volumes.any { it !in mounted }
+        // A volume that held tagged photos is not mounted, or the read could not say which are (then perhaps one is out): hold.
+        val volumeMissing = mounted == null || volumes.any { it !in mounted }
         val due = plans.filter { it.graceDrop }
         val hold = volumeMissing || due.size > files.size * PRUNE_MAX_FRACTION
         // The ones that go this pass: the longest missing first, at most PRUNE_PER_PASS.

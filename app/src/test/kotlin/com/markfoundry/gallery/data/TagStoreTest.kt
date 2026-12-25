@@ -365,7 +365,10 @@ class TagStoreTest {
         assertTrue(store.reconcile(listOf(b, c), emptyList()))
         assertEquals(1_000L, store.flow.value.entryOf(a)!!.missingSinceMs)
         now += TagLibrary.PRUNE_GRACE_MS
-        assertTrue(store.reconcile(listOf(b, c), emptyList()))
+        // The volumes could not be read: nothing is forgotten, however long it has been.
+        assertFalse(store.reconcile(listOf(b, c), emptyList()))
+        assertNotNull(store.flow.value.entryOf(a))
+        assertTrue(store.reconcile(listOf(b, c), emptyList(), mounted = setOf("external_primary")))
         assertNull(store.flow.value.entryOf(a))
     }
 

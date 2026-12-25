@@ -328,9 +328,11 @@ class TagsTest {
         assertEquals(0L, back.library.entryOf(b)!!.missingSinceMs)
         // Still gone after the grace: dropped, and only then.
         assertNull(first.library.reconcile(listOf(a, c), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS - 1))
-        val dropped = first.library.reconcile(listOf(a, c), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS)!!
+        // (A read that cannot say which volumes are mounted never drops: see the volume tests.)
+        assertNull(first.library.reconcile(listOf(a, c), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS))
+        val dropped = first.library.reconcile(listOf(a, c), emptyList(), nowMs = 1_000 + TagLibrary.PRUNE_GRACE_MS, mounted = setOf("external_primary"))!!
         assertTrue(dropped.library.entriesFor(listOf(b)).all { it == null })
-        assertEquals(listOf<TagOp>(TagOp.DeleteFiles(listOf(lib.entryOf(b)!!.fileId))), dropped.ops)
+        assertEquals(listOf<TagOp>(TagOp.DeleteFiles(listOf(lib.entryOf(b)!!.fileId)), TagOp.SetVolumes(setOf("external_primary"))), dropped.ops)
         assertTrue(day * 30 == TagLibrary.PRUNE_GRACE_MS)
     }
 
@@ -626,7 +628,7 @@ class TagsTest {
     }
 
     /** The library after the first [gone] photos went missing and a read a month later still does not have them. */
-    private fun monthLater(lib: TagLibrary, photos: List<com.markfoundry.gallery.data.MediaItem>, gone: Int, mounted: Set<String>? = null): TagChange? {
+    private fun monthLater(lib: TagLibrary, photos: List<com.markfoundry.gallery.data.MediaItem>, gone: Int, mounted: Set<String>? = setOf("external_primary")): TagChange? {
         val seen = photos.drop(gone) + item(9_999, name = "other.jpg", size = 1)
         val marked = lib.reconcile(seen, emptyList(), nowMs = 1_000, mounted = mounted)?.library ?: lib
         return marked.reconcile(seen, emptyList(), nowMs = 1_000 + grace, mounted = mounted)
@@ -650,7 +652,7 @@ class TagsTest {
         var cur = lib.reconcile(seen, emptyList(), nowMs = 1_000)!!.library
         val perPass = ArrayList<Int>()
         while (true) {
-            val pass = cur.reconcile(seen, emptyList(), nowMs = 1_000 + grace) ?: break
+            val pass = cur.reconcile(seen, emptyList(), nowMs = 1_000 + grace, mounted = setOf("external_primary")) ?: break
             perPass += dropped(pass)
             cur = pass.library
         }
@@ -665,12 +667,22 @@ class TagsTest {
         // The first 30 went missing at t = 1,000, the next 30 at t = 2,000.
         val first = lib.reconcile(photos.drop(30) + item(9_999, name = "other.jpg", size = 1), emptyList(), nowMs = 1_000)!!.library
         val both = first.reconcile(keep, emptyList(), nowMs = 2_000)!!.library
-        val pass = both.reconcile(keep, emptyList(), nowMs = 2_000 + grace)!!
+        val pass = both.reconcile(keep, emptyList(), nowMs = 2_000 + grace, mounted = setOf("external_primary"))!!
         assertEquals(50, dropped(pass))
         val left = pass.library.entries.map { it.key.id }.toSet()
         // All 30 of the older ones are gone, and 20 of the newer; 10 of the newer wait for the next pass.
         assertTrue((1L..30L).none { it in left })
         assertEquals(10, (31L..60L).count { it in left })
+    }
+
+    @Test
+    fun aMassAbsenceOverHalfIsHeldInFrontOfThePassCap() {
+        // A .nomedia in a big folder, or many photos moved into the Vault: most entries "vanish" together. Held, not drained 50 a pass.
+        val (lib, photos) = manyTagged(1_000)
+        assertEquals(0, dropped(monthLater(lib, photos, 501)))
+        assertEquals(0, dropped(monthLater(lib, photos, 900)))
+        // Up to half is an ordinary backlog.
+        assertEquals(50, dropped(monthLater(lib, photos, 500)))
     }
 
     @Test
@@ -697,8 +709,9 @@ class TagsTest {
         assertEquals("a volume once known stays known while photos are missing", both, marked.volumes)
         // The same read with the card mounted and the photos still not there: now they may go.
         assertEquals(3, dropped(monthLater(known.library, photos, 3, mounted = both)))
-        // Unknown volumes (MediaStore would not say) leave the other guards in charge.
-        assertEquals(3, dropped(monthLater(known.library, photos, 3, mounted = null)))
+        // Unknown volumes (MediaStore would not say): that is "perhaps a card is out", never a reason to forget anything.
+        assertEquals(0, dropped(monthLater(known.library, photos, 3, mounted = null)))
+        assertEquals(0, dropped(monthLater(lib, photos, 3, mounted = null)))
     }
 
     @Test
