@@ -148,9 +148,18 @@ copy of such a file was right in the viewer and wrong in the grid; the rule in "
 | Lossy WebP with EXIF, 3,618 B | `_rotated.webp`, 400 x 640, 4,046 B (1.12x), EXIF kept |
 | Lossless WebP (`cwebp -z 9`), 1,620 B | the encoder's lossless output passes 1.3x: the dialog offers the JPEG copy |
 
-The real HEIC re-encode with HeifWriter (the success path, not only the "too big" dialog) was not reached on the emulator:
-the mirrored fixture is too small for HEVC to stay within 1.3x. That path is covered by unit tests with a fake encoder and
-is on the UNVERIFIED list.
+**Release build smoke** (`assembleRelease`, R8 and resource shrinking on, installed with `adb install -r`, after the Exif
+change; the native codecs and HeifWriter run through the shrunk app). `adb logcat -b crash -d` showed nothing for the app.
+
+| Source | Result |
+|---|---|
+| HEIC from macOS `sips`, 2400 x 1600, a grid of 20 tiles, 1,430,669 B | in place, still 1,430,669 B, 3 s, "Rotated, still HEIC, same size", viewer and grid show it turned (the one `irot` of the grid item changed, the 20 tiles did not) |
+| HEIC with thumbnail, no `irot`, Exif 1 (7,387 B) | copy `_rotated.heic` 7,398 B with `irot` 3 and Exif **6**; the grid thumbnail is now turned too (before the fix it was not); MediaStore orientation 90 |
+| the same 2400 x 1600 grid file with its `irot` renamed `imir` (a mirrored HEIC, refused by the lossless turn) | the HeifWriter re-encode: `_rotated.heic` 1,517,385 B (1.06x), 1600 x 2400, 3 s, "Saved a rotated copy as HEIC", shown turned |
+| PNG with transparency, 92,107 B | `_rotated.png` 4,402 B, 400 x 640 |
+
+The HeifWriter run had no EXIF in its source, so the Exif block going through `addExifData` was only checked by unit
+tests (the APP1 form) and not on a phone: see the UNVERIFIED list.
 
 
 ## UNVERIFIED (only the owner's phone can tell)
@@ -173,24 +182,31 @@ Each line: what is assumed, then the check to run on the phone (use a copy of a 
    synthetic patterns and the emulator. A real photo with a very flat or very noisy look could trip the check and give a false
    "could not be changed" (nothing is written then). Check: rotate five different photos, one dark, one night, one a
    screenshot; none may fail.
-5. **Hardware HeifWriter size and quality** differ from the emulator's software encoder. The size search starts at quality 80,
+5. **EXIF through HeifWriter.** The re-encode passes the original's tags as an APP1 block to `addExifData`. Not run on any
+   device with a source that has EXIF. Check: force the re-encode on a camera HEIC (a copy with its `irot` renamed `imir`
+   does it), then read the copy's Details: date taken, place and camera must be there.
+6. **Hardware HeifWriter size and quality** differ from the emulator's software encoder. The size search starts at quality 80,
    slope 0.05, window 0.9x to 1.1x, hard cap 1.3x; on a phone with a hardware HEVC encoder the size-for-quality curve is
    different. Check: force the re-encode (a HEIC with an `imir` mirror is one) and read the size in the info sheet: at most
    1.3x of the old size, mostly 0.9x to 1.1x. If it often falls back to the dialog, the start quality or the slope needs a
    change in `RotateEngine` (`HEIC_QUALITY`).
-6. **10-bit and wide-gamut HEIC** (HDR video stills, Display P3) is converted to 8-bit sRGB by the re-encode only. The lossless
+7. **10-bit and wide-gamut HEIC** (HDR video stills, Display P3) is converted to 8-bit sRGB by the re-encode only. The lossless
    turn keeps everything. Check: rotate a 10-bit HEIC; if the lossless path is refused it is re-encoded, and the colours must
    look the same in the viewer.
-7. **The zoomed (tiled) viewer on a rotated HEIC**: `DetailLayer` uses `BitmapRegionDecoder` and the Exif orientation to place
-   tiles. Whether `BitmapRegionDecoder` applies `irot` was not measured, so a rotated HEIC could show a turned or mis-placed
-   detail layer when zoomed far in. Check: rotate a HEIC, pinch to maximum zoom, compare with the fit view. If it is wrong the
+8. **The zoomed (tiled) viewer on a rotated HEIC**: `DetailLayer` uses `BitmapRegionDecoder` and the Exif orientation to place
+   tiles. Whether `BitmapRegionDecoder` applies `irot` was not measured. A rotated HEIC has `irot` and Exif in step, as every
+   phone file has, so it should behave like an untouched phone HEIC; if that is wrong the detail layer is wrong for those too.
+   It could show a turned or mis-placed detail layer when zoomed far in. Check: rotate a HEIC, pinch to maximum zoom, compare with the fit view. If it is wrong the
    fix is in the viewer (`DetailLayer`), which this branch does not own.
-8. **A PNG that was written by an optimising tool** (zopfli, pngcrush) is much smaller than what `Bitmap.compress` makes, so the
+9. **A PNG that was written by an optimising tool** (zopfli, pngcrush) is much smaller than what `Bitmap.compress` makes, so the
    rotated copy can pass 1.3x and the dialog offers a JPEG copy instead. Check: rotate such a PNG. A deflate level 9 writer
    of our own would close the gap; not built.
-9. **The viewer refreshes** the rotated photo from the cache after an in-place rotate, and the copy shows up in the grid.
+   The same holds for a lossless WebP written by `cwebp -z 9` (the 1.6 KB test file was rejected as too big: Skia's lossless
+   encoder is less thorough), so the dialog offers the JPEG copy.
+
+10. **The viewer refreshes** the rotated photo from the cache after an in-place rotate, and the copy shows up in the grid.
    The grid thumbnail of an in-place HEIC rotation is regenerated by the system; how fast depends on the phone's media
    provider. Check: rotate, go back to the grid, watch the thumbnail turn.
-10. **The editor** (`edit/Saver.kt`, `SaveRules.kt`) was not changed: a rotate done inside the editor of a PNG, WebP or HEIC is
+11. **The editor** (`edit/Saver.kt`, `SaveRules.kt`) was not changed: a rotate done inside the editor of a PNG, WebP or HEIC is
     still saved as a JPEG copy with the existing note "The copy is saved as JPEG." (`SaveRules.OUTPUT_MIME`).
     Routing a pure rotate in the editor to this engine is a follow-up for the owner to decide.
