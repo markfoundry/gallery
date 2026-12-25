@@ -8,6 +8,9 @@ object RotateText {
 
     fun failed(): String = "Could not rotate. The file could not be changed."
 
+    /** A write broke half way and the old bytes could not be put back: the owner must look at the photo. */
+    fun notRestored(): String = "Could not rotate, and the photo may be half turned. Open it and check it."
+
     /** The dialog that offers a JPEG copy, only ever shown when nothing that keeps the format worked. */
     class Offer(val title: String, val body: String, val confirm: String, val dismiss: String)
 

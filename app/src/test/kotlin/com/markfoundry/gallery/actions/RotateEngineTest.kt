@@ -68,7 +68,7 @@ class RotateEngineTest {
             return WriteResult.DONE
         }
 
-        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>): WriteResult {
+        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult {
             if (answer != WriteResult.DONE) return answer
             if (changeBeforeWrite) RandomAccessFile(original, "rw").use { it.seek(patches.first().offset); it.write(byteArrayOf(9)) }
             RandomAccessFile(original, "rw").use { raf ->

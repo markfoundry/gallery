@@ -36,7 +36,6 @@ import com.markfoundry.gallery.vault.VaultInbox
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.nio.ByteBuffer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -138,11 +137,18 @@ class MediaActions internal constructor(
      */
     suspend fun rotate(item: MediaItem, degrees: Int): WriteResult = rotateOutcome(item, degrees).result
 
-    /** [rotate] with the words the screen says, and the offer of a JPEG copy when nothing that keeps the format worked. */
-    suspend fun rotateOutcome(item: MediaItem, degrees: Int): RotateOutcome = withContext(Dispatchers.IO) { RotateEngine(Rotating()).rotateOutcome(item, degrees) }
+    /**
+     * [rotate] with the words the screen says, and the offer of a JPEG copy when nothing that keeps the format worked.
+     * One rotate runs at a time: a second tap while one is working is ignored (a double tap is one turn). Never throws.
+     */
+    suspend fun rotateOutcome(item: MediaItem, degrees: Int): RotateOutcome =
+        ROTATE_FLIGHT.runOrSkip { withContext(Dispatchers.IO) { rotateEngine().rotateOutcome(item, degrees) } } ?: RotateOutcome(WriteResult.CANCELLED, "")
 
     /** The JPEG copy of a rotate, after the user said yes to [RotateOutcome.offer]. */
-    suspend fun rotateAsJpegCopy(item: MediaItem, degrees: Int): RotateOutcome = withContext(Dispatchers.IO) { RotateEngine(Rotating()).rotateAsJpegCopy(item, degrees) }
+    suspend fun rotateAsJpegCopy(item: MediaItem, degrees: Int): RotateOutcome =
+        ROTATE_FLIGHT.runOrSkip { withContext(Dispatchers.IO) { rotateEngine().rotateAsJpegCopy(item, degrees) } } ?: RotateOutcome(WriteResult.CANCELLED, "")
+
+    private fun rotateEngine() = RotateEngine(Rotating()) { where, e -> Log.w(TAG, "rotate: $where: ${e.javaClass.simpleName}: ${e.message}") }
 
     /**
      * Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. The
@@ -395,41 +401,18 @@ class MediaActions internal constructor(
         override fun platformOrientation(file: File): Int? =
             runCatching { ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }.getOrNull()
 
-        override suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult = withWriteAccess(item) {
-            resolver.openFileDescriptor(item.uri, "rw")?.use { pfd ->
-                val now = ByteBuffer.allocate(expected.size)
-                FileInputStream(pfd.fileDescriptor).channel.use { it.read(now, offset) }
-                // The file changed since it was checked: write nothing.
-                if (!now.array().contentEquals(expected)) return@use WriteResult.FAILED
-                val wrote = FileOutputStream(pfd.fileDescriptor).channel.use { it.write(ByteBuffer.wrap(bytes), offset) }
-                if (wrote != bytes.size) return@use WriteResult.FAILED
-                pfd.fileDescriptor.sync()
-                WriteResult.DONE
-            } ?: WriteResult.FAILED
-        }
+        override suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult =
+            writeStrictly(item, listOf(HeifRotate.Patch(offset, expected, bytes)), null)
 
-        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>): WriteResult = withWriteAccess(item) {
+        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult =
+            writeStrictly(item, patches, snapshotSize)
+
+        /** [PatchWrite] on the original: it checks what it reads whole before writing, and puts back what it wrote if a write fails. */
+        private suspend fun writeStrictly(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long?): WriteResult = withWriteAccess(item) {
             resolver.openFileDescriptor(item.uri, "rw")?.use { pfd ->
                 val input = FileInputStream(pfd.fileDescriptor).channel
                 val output = FileOutputStream(pfd.fileDescriptor).channel
-                // Every patch is checked against the file as it is now before the first byte is written.
-                for (p in patches) {
-                    val now = ByteBuffer.allocate(p.old.size)
-                    input.read(now, p.offset)
-                    if (!now.array().contentEquals(p.old)) return@use WriteResult.FAILED
-                }
-                val done = ArrayList<HeifRotate.Patch>()
-                for (p in patches) {
-                    if (output.write(ByteBuffer.wrap(p.bytes), p.offset) != p.bytes.size) {
-                        // Put back what was written, newest first.
-                        for (w in done.asReversed()) output.write(ByteBuffer.wrap(w.old), w.offset)
-                        pfd.fileDescriptor.sync()
-                        return@use WriteResult.FAILED
-                    }
-                    done += p
-                }
-                pfd.fileDescriptor.sync()
-                WriteResult.DONE
+                PatchWrite.apply(ChannelIo(input, output), patches, snapshotSize)
             } ?: WriteResult.FAILED
         }
 
@@ -468,6 +451,9 @@ class MediaActions internal constructor(
         const val TAG = "MediaActions"
         const val SHARE_DIR = "share"
         const val JPEG_COPY_QUALITY = 95
+
+        /** One rotate at a time over the whole app (see [rotateOutcome]). */
+        val ROTATE_FLIGHT = SingleFlight()
         val FILES: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
         /** Bulk actions outlive the screen that started them (trash from the viewer, then close it). */

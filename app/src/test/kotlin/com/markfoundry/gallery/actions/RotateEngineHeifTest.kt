@@ -36,6 +36,19 @@ class RotateEngineHeifTest {
         var reencodedJpeg = 0
         var answer = WriteResult.DONE
         var damageOnWrite = false
+        var patchCalls = 0
+        private var ioWrites = 0
+
+        /** The n-th write of the phone (1-based, over all calls) lands and then throws. */
+        var failWriteNumber = 0
+
+        /** The writes with these numbers throw without landing (a disk that went away). */
+        var failWrites: IntRange = IntRange.EMPTY
+
+        /** Every [writePatches] after the first one fails at once (the engine's own restore cannot write either). */
+        var failRestoreCalls = false
+        var throwInWritePatches = false
+        var throwIn: String? = null
         var changeBeforeWrite = false
         var probeIgnoresIrot = false
         var lieAboutEncoderProbe = false
@@ -44,36 +57,49 @@ class RotateEngineHeifTest {
         private var damaged = false
         private val probes = HashMap<String, DecodeProbe>()
 
-        override fun open(item: MediaItem): OpenSource = FileSource(original)
+        override fun open(item: MediaItem): OpenSource {
+            if (throwIn == "open") throw java.io.IOException("open failed")
+            return FileSource(original)
+        }
 
-        override fun copyToTemp(item: MediaItem): File = File(dir, "temp-${System.nanoTime()}.${original.extension}").also { original.copyTo(it) }
+        override fun copyToTemp(item: MediaItem): File {
+            if (throwIn == "copyToTemp") throw java.io.IOException("no space left")
+            return File(dir, "temp-${System.nanoTime()}.${original.extension}").also { original.copyTo(it) }
+        }
 
         override fun platformOrientation(file: File): Int? = null
 
         override suspend fun writeInPlace(item: MediaItem, offset: Long, expected: ByteArray, bytes: ByteArray): WriteResult = WriteResult.FAILED
 
-        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>): WriteResult {
+        override suspend fun writePatches(item: MediaItem, patches: List<HeifRotate.Patch>, snapshotSize: Long): WriteResult {
+            patchCalls++
             if (answer != WriteResult.DONE) return answer
+            if (failRestoreCalls && patchCalls > 1) return WriteResult.FAILED
+            if (throwInWritePatches) throw IllegalStateException("the port misbehaved")
             if (changeBeforeWrite) RandomAccessFile(original, "rw").use { it.seek(patches.first().offset); it.write(byteArrayOf(9)) }
-            RandomAccessFile(original, "rw").use { raf ->
-                for (p in patches) {
-                    val now = ByteArray(p.old.size)
-                    raf.seek(p.offset)
-                    raf.readFully(now)
-                    if (!now.contentEquals(p.old)) return WriteResult.FAILED
+            val result = RandomAccessFile(original, "rw").use { raf ->
+                // The same strict write the phone uses, over a file that can be made to fail.
+                val inner = ChannelIo(raf.channel, raf.channel)
+                val io = object : PatchIo by inner {
+                    override fun write(offset: Long, bytes: ByteArray): Int {
+                        val number = ++ioWrites
+                        if (number in failWrites) throw java.io.IOException("write $number: disk gone")
+                        val n = inner.write(offset, bytes)
+                        writes += patches.firstOrNull { it.offset == offset } ?: HeifRotate.Patch(offset, ByteArray(0), bytes)
+                        if (number == failWriteNumber) throw java.io.IOException("write $number failed after it landed")
+                        return n
+                    }
                 }
-                for (p in patches) {
-                    raf.seek(p.offset)
-                    raf.write(p.bytes)
-                    writes += p
-                }
-                if (damageOnWrite && !damaged) {
-                    damaged = true
+                PatchWrite.apply(io, patches, snapshotSize)
+            }
+            if (result == WriteResult.DONE && damageOnWrite && !damaged) {
+                damaged = true
+                RandomAccessFile(original, "rw").use { raf ->
                     raf.seek(raf.length() - 10)
                     raf.write(0x42)
                 }
             }
-            return WriteResult.DONE
+            return result
         }
 
         override fun addOrientation(file: File, orientation: Int): Boolean = false
@@ -97,6 +123,7 @@ class RotateEngineHeifTest {
         private fun flat(): DecodeProbe = DecodeProbe.of(60, 40) { x, y -> pattern(x * 10, y * 10) }
 
         override fun decodeProbe(file: File): DecodeProbe? {
+            if (throwIn == "decodeProbe") throw java.io.IOException("decoder failed")
             probes[file.path]?.let { return it }
             val h = try {
                 HeifLayout.read(ArraySource(file.readBytes()))
@@ -198,6 +225,76 @@ class RotateEngineHeifTest {
         assertEquals(angle(before), angle(after))
         assertEquals(1, after.indices.count { after[it] != before[it] })
         assertEquals(RotateText.failed(), out.message)
+    }
+
+    @Test
+    fun anIoErrorMidWriteLeavesTheFileAsItWasAndSaysTheOldLine() {
+        val (p, before) = fresh()
+        p.failWriteNumber = 2
+        val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        assertEquals(RotateText.failed(), out.message)
+        assertTrue("every byte as it was", p.original.readBytes().contentEquals(before))
+    }
+
+    @Test
+    fun aTurnedThumbnailWithAStaleExifValueNeverStaysWhenTheWriteBreaksHalfWay() {
+        // The irot (thumbnail and primary share it) lands, the Exif write breaks, and the phone's own undo cannot write either.
+        val (p, before) = fresh()
+        p.failWriteNumber = 2
+        p.failWrites = 3..4
+        val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        assertTrue("the engine put the turn back by itself", p.original.readBytes().contentEquals(before))
+        assertEquals(RotateText.failed(), out.message)
+    }
+
+    @Test
+    fun aRestoreThatCannotBeDoneIsSaidAndNotPassedOffAsAPlainFailure() {
+        val (p, before) = fresh()
+        p.failWriteNumber = 2
+        p.failWrites = 3..1000
+        val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        assertEquals(RotateText.notRestored(), out.message)
+        assertEquals("the turn is still in the file", angle(p.original.readBytes()) , (angle(before) + 3) % 4)
+    }
+
+    @Test
+    fun aReadBackThatDoesNotMatchWhoseRestoreFailsSaysSoToo() {
+        val (p, _) = fresh()
+        p.damageOnWrite = true
+        p.failRestoreCalls = true
+        val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        assertEquals(RotateText.notRestored(), out.message)
+    }
+
+    @Test
+    fun aPortThatThrowsNeverCrashesTheRotate() {
+        for (where in listOf("open", "copyToTemp", "decodeProbe")) {
+            val (p, before) = fresh()
+            p.throwIn = where
+            val out = run(p)
+            assertEquals(where, WriteResult.FAILED, out.result)
+            assertEquals(where, RotateText.failed(), out.message)
+            assertTrue(where, p.original.readBytes().contentEquals(before))
+        }
+        val (p, before) = fresh()
+        p.throwInWritePatches = true
+        val out = run(p)
+        assertEquals(WriteResult.FAILED, out.result)
+        assertTrue(p.original.readBytes().contentEquals(before))
+    }
+
+    @Test
+    fun aCancelledWriteLeavesNothingToRestore() {
+        val (p, before) = fresh()
+        p.answer = WriteResult.CANCELLED
+        val out = run(p)
+        assertEquals(WriteResult.CANCELLED, out.result)
+        assertEquals("", out.message)
+        assertTrue(p.original.readBytes().contentEquals(before))
     }
 
     @Test
