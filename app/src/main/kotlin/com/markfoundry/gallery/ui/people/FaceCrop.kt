@@ -71,7 +71,9 @@ object FaceCrops {
     private class Entry(val image: ImageBitmap, val mark: Mark)
 
     /** True when a crop of a photo in [folderOf] is the blurred picture under [now]. */
-    internal fun blurredFor(now: PrivateFolders, folderOf: String?): Boolean = folderOf != null && now.isBlurred(folderOf)
+    internal fun blurredFor(now: PrivateFolders, folderOf: String?): Boolean =
+        // A folder nobody could name (the lookup failed, the photo is not in the list) is hidden, not shown: failing open leaks.
+        now.any && !now.revealed && (folderOf.isNullOrEmpty() || now.isBlurred(folderOf))
 
     fun clear() {
         cache.evictAll()
@@ -85,11 +87,12 @@ object FaceCrops {
     suspend fun load(context: Context, face: FaceRef, now: PrivateFolders = PrivateBlur.current, folderNow: String? = null): ImageBitmap? {
         cached(face.faceId, now, folderNow)?.let { return it }
         return withContext(Dispatchers.IO) {
-            // The library did not say where the photo is (People outside the library, a photo not in the list yet) while a
-            // folder is blurred: read it fresh, then look again, the crop in memory may be the right one for that folder.
-            val folder = folderNow ?: if (now.any && !now.revealed) folderKey(context, face.photoId) else null
-            if (folderNow == null && folder != null) cached(face.faceId, now, folder)?.let { return@withContext it }
             decodeOrNull {
+                // The library did not say where the photo is (People outside the library, a photo not in the list yet) while a
+                // folder is blurred: read it fresh, then look again, the crop in memory may be the right one for that folder.
+                // Inside the guard: a lookup that throws gives the silhouette, never a sharp face.
+                val folder = folderNow ?: if (now.any && !now.revealed) folderKey(context, face.photoId) else null
+                if (folderNow == null && folder != null) cached(face.faceId, now, folder)?.let { return@withContext it }
                 val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, face.photoId)
                 val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
                     d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -153,11 +156,15 @@ fun FaceCrop(face: FaceRef?, size: Dp, shape: Shape, modifier: Modifier = Modifi
     val folders = PrivateBlur.current
     val folderNow = face?.let { f -> LocalFacePhotos.current?.get(f.photoId)?.let(Albums::keyOf) }
     val cached = remember(face?.faceId, folders, folderNow) { face?.let { FaceCrops.cached(it.faceId, folders, folderNow) } }
-    // produceState keeps its old value when the key changes (a new cover), so start each face from its own cache entry.
-    val image by produceState(cached, face?.faceId, folders, folderNow) {
-        value = cached
-        if (cached == null) value = face?.let { FaceCrops.load(context, it, folders, folderNow) }
+    // produceState keeps its old value when the key changes (a new cover, a folder just marked) until its producer runs,
+    // which is after the first frame with the new key: the value is stored with the keys it was made for, and a value
+    // made for other keys never draws, so a crop that was sharp is not shown for one frame once its folder is blurred.
+    val keys = listOf(face?.faceId, folders, folderNow)
+    val made by produceState(keys to cached, keys) {
+        value = keys to cached
+        if (cached == null) value = keys to face?.let { FaceCrops.load(context, it, folders, folderNow) }
     }
+    val image = currentOrCached(made, keys, cached)
     val shown = remember(face?.faceId) { Animatable(if (cached != null) 1f else 0f) }
     LaunchedEffect(image) { if (image != null && shown.value < 1f) shown.animateTo(1f, motion.tweenOrFade(FADE_IN_MS)) }
     Box(
@@ -173,3 +180,6 @@ fun FaceCrop(face: FaceRef?, size: Dp, shape: Shape, modifier: Modifier = Modifi
 }
 
 private const val FADE_IN_MS = 120
+
+/** The picture [made] for [keys] while those are the current keys, else [cached]: what was made for other keys never draws. */
+internal fun <K, I> currentOrCached(made: Pair<K, I?>, keys: K, cached: I?): I? = if (made.first == keys) made.second else cached
