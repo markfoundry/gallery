@@ -81,6 +81,23 @@ class StoredDataTest {
     }
 
     @Test
+    fun smartSearchKeepsItsModelFilesIndexAndStateInNoBackup() {
+        val smart = PrivacyReport.stored.filter { it.group == StoreGroup.SMART_SEARCH }
+        // The same paths SmartRuntime writes, so renaming one there fails here.
+        val runtime = listOf(
+            com.markfoundry.gallery.ml.smart.SmartRuntime.MODELS_DIR,
+            com.markfoundry.gallery.ml.smart.SmartRuntime.INDEX_FILE,
+            com.markfoundry.gallery.ml.smart.SmartRuntime.STATE_FILE,
+        )
+        assertEquals(runtime, smart.map { it.path })
+        assertTrue(smart.all { it.folder == Folder.NO_BACKUP })
+        // Compaction writes the index through a temp file next to it; the paused flag is a DurableJson file.
+        assertEquals(listOf(".tmp"), PrivacyReport.companions("smartsearch/index.bin"))
+        assertEquals(listOf(".tmp", ".bak"), PrivacyReport.companions("smartsearch/state.json"))
+        assertTrue(PrivacyReport.companions("smartsearch/models").isEmpty())
+    }
+
+    @Test
     fun sizesCountTheFilesEachStoreKeepsNextToItAndWorkManagerIsInNoBackup() {
         // Review 1225b, P2 13: with minSdk 30 WorkManager keeps its database in no_backup/.
         assertEquals(Folder.NO_BACKUP, PrivacyReport.stored.single { it.path == "androidx.work.workdb" }.folder)
