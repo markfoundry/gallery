@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileMove
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Transform
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,6 +80,12 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.tabular
 import com.markfoundry.gallery.ui.viewer.ViewerIntents
+import com.markfoundry.gallery.ui.viewer.convert.SingleKind
+import com.markfoundry.gallery.ui.viewer.convert.SingleMenu
+import com.markfoundry.gallery.ui.viewer.convert.SingleRequest
+import com.markfoundry.gallery.ui.viewer.convert.SingleSheetHost
+import com.markfoundry.gallery.ui.viewer.convert.SingleSheetText
+import com.markfoundry.gallery.ui.viewer.convert.rememberHeicUnavailable
 import java.text.NumberFormat
 
 @Composable
@@ -208,6 +216,8 @@ fun SelectionChrome(
     var details by remember { mutableStateOf<List<MediaItem>?>(null) }
     // Tags (12-25): the photos the Tag sheet is open for.
     var tagging by remember { mutableStateOf<List<MediaItem>?>(null) }
+    // heicsingle: Convert to HEIC and Compress for the selection (by id, so the sheet outlives the selection it came from).
+    var singleRequest by remember { mutableStateOf<SingleRequest?>(null) }
     // dates4: the items whose date is being changed, by id (a rotation keeps the dialog, up to a size the bundle takes).
     var dateEdit by rememberSaveable(stateSaver = DateEditIdsSaver) { mutableStateOf<LongArray?>(null) }
     LaunchedEffect(active) { if (!active) menu = false }
@@ -284,6 +294,21 @@ fun SelectionChrome(
                             extra.onClick()
                         }
                     }
+                    // heicsingle: for the JPGs (convert) or JPG, PNG and WebP photos (compress) of the selection; before Details and Tag.
+                    val chosenForSingle = selection.selected(items)
+                    val heicUnavailable = rememberHeicUnavailable()
+                    if (!heicUnavailable && chosenForSingle.any(SingleMenu::canConvert)) {
+                        MenuAction(SingleSheetText.CONVERT_MENU, Icons.Outlined.Transform) {
+                            menu = false
+                            singleRequest = SingleRequest(SingleKind.CONVERT, chosenForSingle.map { it.id })
+                        }
+                    }
+                    if (chosenForSingle.any(SingleMenu::canCompress)) {
+                        MenuAction(SingleSheetText.COMPRESS_MENU, Icons.Outlined.Compress) {
+                            menu = false
+                            singleRequest = SingleRequest(SingleKind.COMPRESS, chosenForSingle.map { it.id })
+                        }
+                    }
                     MenuAction("Details", Icons.Outlined.Info) {
                         menu = false
                         details = selection.selected(items)
@@ -332,6 +357,9 @@ fun SelectionChrome(
             tagging = null
             if (changed) selection.clear()
         }
+    }
+    singleRequest?.let { r ->
+        SingleSheetHost(r, items, settings, actions, onStarted = selection::clear, onClose = { singleRequest = null })
     }
     details?.let { chosen ->
         AlertDialog(
