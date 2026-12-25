@@ -52,8 +52,15 @@ object SmartTuning {
      */
     const val SCAN_THREADS = 2
 
-    /** The image model is closed after this long unused (a pass paused for heat or memory), and opened again when it goes on. */
+    /**
+     * The image model is closed when a pass that waits in the process has been paused this long (checked at the start of each
+     * pause round, 5, 10, 20, 40 s, so in practice at about 75 s), and opened again when it goes on. An automatic pass does
+     * not wait: it ends at once and the model is closed with it.
+     */
     const val MODEL_IDLE_MS = 45_000L
+
+    /** A model opened less than this long ago is not closed for a memory blip: no close and reopen of ~100 MB every few seconds. */
+    const val MODEL_MIN_OPEN_MS = 60_000L
 
     /** A photo that could not be read is tried again after this long (or at once when its file changes). */
     const val RETRY_UNREADABLE_MS = 30L * 24 * 60 * 60 * 1000

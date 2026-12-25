@@ -42,8 +42,10 @@ fun interface ThumbSource {
  * One indexing pass, resumable: apply the plan's renames, marks and removals, then embed the photos still to do,
  * newest first, [checkpoint] at a time; each group is appended and fsynced before the next, so a stopped or killed pass
  * loses at most one group. The image model is opened only when there is something to embed and closed when the pass
- * ends, or earlier when the pass has been paused for [idleCloseMs] or for lack of memory (it is opened again when the
- * pass goes on): its memory goes back. [pacing] is asked after every photo and sleeps, pauses or stops the pass as the
+ * ends, or earlier when the pass has been paused for [idleCloseMs] or for lack of memory (never within [minOpenMs] of
+ * opening; it is opened again when the pass goes on): its memory goes back. A model that cannot be opened again after
+ * such a close stops the pass (STOPPED: the next pass goes on from the checkpoint); only a model that never opened is
+ * MODEL_FAILED. [pacing] is asked after every photo and sleeps, pauses or stops the pass as the
  * phone allows (docs/EFFICIENCY.md); it never changes a vector. Pure: the Android parts come in as functions and
  * interfaces, so it runs on the JVM.
  */
@@ -61,6 +63,7 @@ class SmartScanner(
     private val modelBatch: Int = SmartTuning.MODEL_BATCH,
     private val pacing: Pacing = Pacing.NONE,
     private val idleCloseMs: Long = SmartTuning.MODEL_IDLE_MS,
+    private val minOpenMs: Long = SmartTuning.MODEL_MIN_OPEN_MS,
 ) {
     fun run(manual: Boolean = false, shouldStop: () -> Boolean = { false }, onProgress: (SmartProgress) -> Unit = {}): SmartOutcome {
         if (!enabled()) return end(onProgress, SmartPhase.NOT_ENABLED, SmartOutcome.NOT_ENABLED)
@@ -87,9 +90,19 @@ class SmartScanner(
             return SmartOutcome.DONE
         }
         onProgress(SmartProgress(SmartPhase.RUNNING, done, plan.total, manual = manual))
-        val session = LazySession(idleCloseMs, now) { ImageEncoder(openModel(), modelBatch) }
+        var openedOnce = false
+        var reopenFailed = false
+        val session = LazySession(idleCloseMs, now, minOpenMs) {
+            try {
+                ImageEncoder(openModel(), modelBatch)
+            } catch (e: Exception) {
+                if (openedOnce) reopenFailed = true
+                throw e
+            }
+        }
         try {
             session.use { }
+            openedOnce = true
         } catch (_: Exception) {
             onProgress(SmartProgress(SmartPhase.MODEL_FAILED, done, plan.total, manual = manual))
             return SmartOutcome.MODEL_FAILED
@@ -102,6 +115,7 @@ class SmartScanner(
                     return SmartOutcome.STOPPED
                 }
                 val t0 = nanos()
+                val paused0 = pacing.pausedMs
                 val good = ArrayList<Pair<PhotoKey, FloatArray>>(group.size)
                 val unreadable = ArrayList<PhotoKey>()
                 var processed = 0
@@ -129,13 +143,13 @@ class SmartScanner(
                     } finally {
                         read.forEach { (_, img) -> thumbs.recycle(img) }
                     }
-                    if (failed) break
+                    if (failed || reopenFailed) break
                     read.forEachIndexed { i, (item, _) ->
                         val v = vectors[i]
                         if (v == null) unreadable += SmartPlanner.key(item) else good += SmartPlanner.key(item) to v
                     }
                     processed += chunk.size
-                    if (!pacing.between { reason, pausedMs -> if (reason == Reason.LOW_MEMORY || pausedMs >= idleCloseMs) session.closeNow() }) {
+                    if (!pacing.between { reason, pausedMs -> if (reason == Reason.LOW_MEMORY || pausedMs >= idleCloseMs) session.closeIfIdle(0) }) {
                         halted = true
                         break
                     }
@@ -147,16 +161,17 @@ class SmartScanner(
                     return SmartOutcome.STOPPED
                 }
                 done += processed
-                val seconds = (nanos() - t0) / 1e9f
+                // Time spent paused is not time spent working: it must not make the speed (and "time left") look slow.
+                val seconds = (nanos() - t0) / 1e9f - (pacing.pausedMs - paused0) / 1000f
                 if (seconds > 0f && processed > 0) {
                     val r = processed / seconds
                     rate = if (rate == 0f) r else rate * (1 - RATE_WEIGHT) + r * RATE_WEIGHT
                 }
-                if (failed) {
+                if (failed && !reopenFailed) {
                     onProgress(SmartProgress(SmartPhase.MODEL_FAILED, done, plan.total, rate, manual))
                     return SmartOutcome.MODEL_FAILED
                 }
-                if (halted) {
+                if (halted || reopenFailed) {
                     onProgress(SmartProgress(SmartPhase.IDLE, done, plan.total, rate, manual))
                     return SmartOutcome.STOPPED
                 }

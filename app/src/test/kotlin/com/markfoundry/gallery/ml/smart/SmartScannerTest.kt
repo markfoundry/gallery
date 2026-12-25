@@ -202,7 +202,13 @@ class SmartScannerTest {
         model: () -> ImageModel,
         pacing: com.markfoundry.gallery.perf.Pacing,
         thumbs: ThumbSource = ThumbSource { image(if (it.id % 2 == 0L) 0xFFFF0000.toInt() else 0xFF0000FF.toInt()) },
-    ) = SmartScanner({ true }, { true }, { true }, { index }, { SmartLibrary(items) }, thumbs, model, now = { 1_700_000_000_000L }, checkpoint = 3, pacing = pacing)
+        clock: () -> Long = { 1_700_000_000_000L },
+        nanos: () -> Long = System::nanoTime,
+        minOpenMs: Long = 0L,
+    ) = SmartScanner(
+        { true }, { true }, { true }, { index }, { SmartLibrary(items) }, thumbs, model, now = clock, nanos = nanos, checkpoint = 3,
+        pacing = pacing, minOpenMs = minOpenMs,
+    )
 
     @Test
     fun aThrottledPassWritesExactlyTheIndexAnUnthrottledPassWrites() {
@@ -282,7 +288,7 @@ class SmartScannerTest {
     }
 
     @Test
-    fun aModelThatCannotBeOpenedAgainEndsThePassWithTheErrorStateAndKeepsEarlierPhotos() {
+    fun aModelThatCannotBeOpenedAgainStopsThePassToTryLaterAndKeepsEarlierPhotos() {
         val items = (1..6).map { testItem(it.toLong()) }
         var opens = 0
         val index = storeAt("reopen.bin")
@@ -293,8 +299,67 @@ class SmartScannerTest {
                 return true
             }
         }
-        val out = pacedScanner(items, index, { if (++opens > 1) throw IllegalStateException("ONNX: out of memory") else FakeModel() }, pacing).run()
-        assertEquals(SmartOutcome.MODEL_FAILED, out)
+        val seen = ArrayList<SmartProgress>()
+        val out = pacedScanner(items, index, { if (++opens > 1) throw IllegalStateException("ONNX: out of memory") else FakeModel() }, pacing).run(onProgress = { seen += it })
+        // Memory was short a moment ago: a reopen that fails is a reason to try again later, not a broken model.
+        assertEquals(SmartOutcome.STOPPED, out)
         assertEquals(2, index.vectorCount)
+        assertTrue(seen.none { it.phase == SmartPhase.MODEL_FAILED })
+        // The next pass opens the model again and finishes.
+        val model = FakeModel()
+        assertEquals(SmartOutcome.DONE, pacedScanner(items, index, { model }, com.markfoundry.gallery.perf.Pacing.NONE).run())
+        assertEquals(6, index.vectorCount)
+    }
+
+    @Test
+    fun aModelThatCannotBeOpenedTheFirstTimeIsBrokenNotRetried() {
+        val items = (1..4).map { testItem(it.toLong()) }
+        val index = storeAt("first.bin")
+        val out = pacedScanner(items, index, { throw IllegalStateException("ONNX: no such file") }, com.markfoundry.gallery.perf.Pacing.NONE).run()
+        assertEquals(SmartOutcome.MODEL_FAILED, out)
+    }
+
+    @Test
+    fun aMemoryBlipRightAfterTheModelOpenedDoesNotCloseAndReopenIt() {
+        val items = (1..12).map { testItem(it.toLong()) }
+        val models = ArrayList<FakeModel>()
+        var wall = 0L
+        var photo = 0
+        val pacing = object : com.markfoundry.gallery.perf.Pacing {
+            override fun between(whenPaused: (com.markfoundry.gallery.perf.Reason, Long) -> Unit): Boolean {
+                wall += 3_000 // three seconds pass between one memory blip and the next
+                if (++photo % 2 == 0) whenPaused(com.markfoundry.gallery.perf.Reason.LOW_MEMORY, 0)
+                return true
+            }
+        }
+        val index = storeAt("blip.bin")
+        val out = pacedScanner(items, index, { FakeModel().also { models += it } }, pacing, clock = { wall }, minOpenMs = 60_000).run()
+        assertEquals(SmartOutcome.DONE, out)
+        assertEquals("opened once, not every blip", 1, models.size)
+        assertEquals(12, index.vectorCount)
+    }
+
+    @Test
+    fun theSpeedLeavesOutTheTimeThePassWasPausedSoTheTimeLeftIsHonest() {
+        val items = (1..3).map { testItem(it.toLong()) }
+        var t = 0L
+        var pausedMs = 0L
+        val pacing = object : com.markfoundry.gallery.perf.Pacing {
+            override val pausedMs: Long get() = pausedMs
+            override fun between(whenPaused: (com.markfoundry.gallery.perf.Reason, Long) -> Unit): Boolean {
+                t += 30_000_000_000L // a 30 s pause in the process
+                pausedMs += 30_000
+                return true
+            }
+        }
+        val thumbs = ThumbSource {
+            t += 1_000_000_000L // a second of work per photo
+            image(0xFFFF0000.toInt())
+        }
+        val seen = ArrayList<SmartProgress>()
+        pacedScanner(items, storeAt("rate.bin"), { FakeModel() }, pacing, thumbs, nanos = { t }).run(onProgress = { seen += it })
+        // 3 photos in 3 s of work (the 30 s of pause does not count): about 1 a second, not 0.09.
+        val rate = seen.last { it.phase == SmartPhase.RUNNING }.perSecond
+        assertEquals(1f, rate, 0.05f)
     }
 }

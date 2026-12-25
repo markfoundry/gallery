@@ -28,7 +28,10 @@ enum class ScanOutcome { NOT_ENABLED, NO_ACCESS, MODEL_MISSING, MODEL_FAILED, DO
  * batches of [batchSize]. Each batch is one transaction with its markers (the checkpoint), so a stopped or
  * killed worker loses at most the photos of the batch in progress. [pacing] is asked after every photo and sleeps,
  * pauses or stops the pass as the phone allows (docs/EFFICIENCY.md); the two models are closed when it has been
- * paused for [idleCloseMs] or for lack of memory, and opened again when it goes on. Pure: Android parts come in
+ * paused for [idleCloseMs] or for lack of memory (never within [minOpenMs] of opening), and opened again when it goes
+ * on; models that cannot be opened again stop the pass (STOPPED, tried again next time) and only models that never
+ * opened are MODEL_FAILED. When a pass first pauses, the photos analysed in the batch so far are saved, so a pause the
+ * system ends with a kill loses nothing. Pure: Android parts come in
  * through the interfaces, so all of it runs on the JVM against fakes.
  */
 class Scanner(
@@ -41,6 +44,7 @@ class Scanner(
     private val mergeEvery: Int = ScanPolicy.MERGE_EVERY_BATCHES,
     private val pacing: Pacing = Pacing.NONE,
     private val idleCloseMs: Long = ScanPolicy.MODEL_IDLE_MS,
+    private val minOpenMs: Long = ScanPolicy.MODEL_MIN_OPEN_MS,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     fun run(manual: Boolean = false, shouldStop: () -> Boolean = { false }, onProgress: (ScanProgress) -> Unit = {}): ScanOutcome {
@@ -85,17 +89,19 @@ class Scanner(
         }
         report(ScanProgress(ScanPhase.RUNNING, done, plan.total, manual))
         // Both models open now (a bad file shows at once) and again after a long pause; see [idleCloseMs].
-        val session = LazySession(idleCloseMs, now) {
+        var openedOnce = false
+        var reopenFailed = false
+        val session = LazySession(idleCloseMs, now, minOpenMs) {
             try {
                 models.open()
-            } catch (e: ModelLoadException) {
-                throw e
             } catch (e: Exception) {
-                throw ModelLoadException("Scanner: the models could not be opened: ${e.message}", e)
+                if (openedOnce) reopenFailed = true
+                throw e as? ModelLoadException ?: ModelLoadException("Scanner: the models could not be opened: ${e.message}", e)
             }
         }
         try {
             session.use { }
+            openedOnce = true
         } catch (_: Exception) {
             report(ScanProgress(ScanPhase.MODEL_FAILED, done, plan.total, manual))
             return ScanOutcome.MODEL_FAILED
@@ -106,6 +112,7 @@ class Scanner(
                 val results = ArrayList<PhotoOutcome>(batch.size)
                 var stopped = false
                 var failed = false
+                var gone = false
                 for (item in batch) {
                     if (shouldStop() || !enabled()) {
                         stopped = true
@@ -117,7 +124,20 @@ class Scanner(
                         failed = true
                         break
                     }
-                    if (!pacing.between { reason, pausedMs -> if (reason == Reason.LOW_MEMORY || pausedMs >= idleCloseMs) session.closeNow() }) {
+                    val goOn = pacing.between { reason, pausedMs ->
+                        // First round of a pause: what the batch holds is saved now, not when the wait is over.
+                        if (pausedMs == 0L && results.isNotEmpty()) {
+                            if (engine.applyBatch(epoch, results)) {
+                                done += results.size
+                                results.clear()
+                            } else {
+                                gone = true
+                            }
+                        }
+                        if (reason == Reason.LOW_MEMORY || pausedMs >= idleCloseMs) session.closeIfIdle(0)
+                    }
+                    if (gone) return wiped(::report)
+                    if (!goOn) {
                         stopped = true
                         break
                     }
@@ -127,11 +147,11 @@ class Scanner(
                 batches++
                 when {
                     !enabled() -> return wiped(::report)
-                    failed -> {
+                    failed && !reopenFailed -> {
                         report(ScanProgress(ScanPhase.MODEL_FAILED, done, plan.total, manual))
                         return ScanOutcome.MODEL_FAILED
                     }
-                    stopped -> {
+                    stopped || failed -> {
                         report(ScanProgress(ScanPhase.IDLE, done, plan.total, manual))
                         return ScanOutcome.STOPPED
                     }
