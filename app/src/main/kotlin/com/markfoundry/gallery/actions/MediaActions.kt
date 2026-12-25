@@ -179,6 +179,8 @@ class MediaActions internal constructor(
         override fun copy(item: MediaItem, folder: String): Boolean = copyInto(item, folder)
 
         override suspend fun allowWrites(items: List<MediaItem>): Boolean = askWrite(items) == true
+
+        override suspend fun askWrites(items: List<MediaItem>): Boolean? = askWrite(items)
     }
 
     /**
@@ -214,16 +216,19 @@ class MediaActions internal constructor(
         return runCatching { withContext(Dispatchers.IO) { write() } }.getOrDefault(WriteResult.FAILED)
     }
 
-    /** One system write dialog for all of [items]: true when allowed, false when not, null when it could not be asked. */
+    /**
+     * One system write dialog for all of [items]: true when allowed, false when not, null when it could not be asked
+     * (the request could not be made, too many items for one call, or the dialog would not open).
+     */
     private suspend fun askWrite(items: List<MediaItem>): Boolean? {
         val request = runCatching { MediaStore.createWriteRequest(resolver, items.map { it.uri }) }.getOrNull() ?: return null
         val answer = CompletableDeferred<Boolean>()
-        withContext(Dispatchers.Main.immediate) {
+        val shown = withContext(Dispatchers.Main.immediate) {
             waiting?.complete(false)
             waiting = answer
-            if (runCatching { launch(request.intentSender) }.isFailure) answer.complete(false)
+            runCatching { launch(request.intentSender) }.isSuccess.also { if (!it) waiting = null }
         }
-        return answer.await()
+        return if (shown) answer.await() else null
     }
 
     private fun collectionOf(item: MediaItem): Uri =

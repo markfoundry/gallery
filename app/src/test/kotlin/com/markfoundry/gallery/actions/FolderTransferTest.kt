@@ -15,6 +15,12 @@ class FolderTransferTest {
         private val refuse: Set<Long> = emptySet(),
         private val wrongType: Set<Long> = emptySet(),
         private val allow: Boolean = true,
+        /** The most items one system request can hold; a bigger one cannot be made (createWriteRequest throws). */
+        private val maxAsk: Int = Int.MAX_VALUE,
+        /** No request can be shown at all (the screen went). */
+        private val cannotAsk: Boolean = false,
+        /** Declines the request that holds this item. */
+        private val declineWith: Long? = null,
     ) : FolderPort {
         val moved = mutableListOf<Long>()
         val copied = mutableListOf<Long>()
@@ -35,10 +41,14 @@ class FolderTransferTest {
             return true
         }
 
-        override suspend fun allowWrites(items: List<MediaItem>): Boolean {
+        override suspend fun allowWrites(items: List<MediaItem>): Boolean = askWrites(items) == true
+
+        override suspend fun askWrites(items: List<MediaItem>): Boolean? {
+            if (cannotAsk || items.size > maxAsk) return null
             dialogs += items.map { it.id }
-            if (allow) allowed = items.mapTo(HashSet()) { it.id }
-            return allow
+            val yes = allow && items.none { it.id == declineWith }
+            if (yes) allowed = allowed + items.map { it.id }
+            return yes
         }
     }
 
@@ -79,6 +89,35 @@ class FolderTransferTest {
         assertTrue(port.moved.isEmpty())
         assertEquals(5, out.declined)
         assertTrue(out.done.isEmpty())
+    }
+
+    @Test
+    fun aMoveTooBigForOneRequestIsAskedInGroupsAndEverythingMoves() = runBlocking {
+        val many = (1L..1_200L).map { item(it) }
+        val port = FakePort(canManage = false, maxAsk = 500)
+        val out = FolderTransfer(port, Dispatchers.Unconfined).move(many, trips)
+        assertEquals(listOf(500, 500, 200), port.dialogs.map { it.size })
+        assertEquals(1_200, out.done.size)
+        assertEquals(0, out.couldNotAsk)
+    }
+
+    @Test
+    fun aRequestThatCannotBeShownSaysSoInsteadOfLookingDeclined() = runBlocking {
+        val port = FakePort(canManage = false, cannotAsk = true)
+        val out = FolderTransfer(port, Dispatchers.Unconfined).move(items, trips)
+        assertTrue(port.moved.isEmpty())
+        assertEquals(5, out.couldNotAsk)
+        assertEquals(0, out.declined)
+    }
+
+    @Test
+    fun aDeclinedGroupStopsTheAskingAndCountsTheRestAsDeclined() = runBlocking {
+        val many = (1L..1_200L).map { item(it) }
+        val port = FakePort(canManage = false, maxAsk = 500, declineWith = 600L)
+        val out = FolderTransfer(port, Dispatchers.Unconfined).move(many, trips)
+        assertEquals("never asked again after a no", 2, port.dialogs.size)
+        assertEquals(500, out.done.size)
+        assertEquals(700, out.declined)
     }
 
     @Test
