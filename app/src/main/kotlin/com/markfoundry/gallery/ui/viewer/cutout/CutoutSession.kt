@@ -84,6 +84,9 @@ internal class CutoutSession(
     var working: CutoutJob? by mutableStateOf(null)
         private set
 
+    /** Previews are drawn one at a time (and the first one the same way), apart from the model's run. */
+    private val drawing = Dispatchers.Default.limitedParallelism(1)
+
     private var result: CutoutResult? = null
     private var runJob: Job? = null
     private var previewJob: Job? = null
@@ -108,9 +111,11 @@ internal class CutoutSession(
                 }
                 result = found
                 // The first picture is drawn before the screen switches, so the reveal never shows an empty frame.
-                cutout = withContext(Dispatchers.Default) { render(preview, found, softness, sticker, cancelled) }
+                val amount = softness
+                val withBorder = sticker
+                cutout = withContext(drawing) { render(preview, found, amount, withBorder, cancelled) }
                 phase = CutoutPhase.Ready
-                keepPreviewCurrent(preview, found)
+                keepPreviewCurrent(preview, found, amount to withBorder)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -120,15 +125,22 @@ internal class CutoutSession(
         }
     }
 
-    /** Draws the preview again whenever the soft edge or the sticker changes; a newer change replaces an older one. */
-    private fun keepPreviewCurrent(preview: Bitmap, found: CutoutResult) {
+    /**
+     * Draws the preview again whenever the soft edge or the sticker changes; a newer change replaces an older one,
+     * which stops at its next row (the render looks at its job). [shown] is what [cutout] already shows, so the value
+     * the flow starts with is not drawn a second time. Redraws run one at a time: a phone short on memory must not hold
+     * two sets of working arrays.
+     */
+    private fun keepPreviewCurrent(preview: Bitmap, found: CutoutResult, shown: Pair<Float, Boolean>) {
+        var drawn = shown
         previewJob = scope.launch {
-            snapshotFlow { softness to sticker }.collectLatest { (amount, withBorder) ->
+            snapshotFlow { softness to sticker }.collectLatest { want ->
+                if (want == drawn) return@collectLatest
                 // A tiny wait so a dragged slider does not draw every value it passes.
                 delay(PREVIEW_DELAY_MS)
                 val job = currentCoroutineContext()[Job]
                 val next = try {
-                    withContext(Dispatchers.Default) { render(preview, found, amount, withBorder) { job?.isActive != true } }
+                    withContext(drawing) { render(preview, found, want.first, want.second) { job?.isActive != true } }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -136,12 +148,15 @@ internal class CutoutSession(
                     return@collectLatest
                 }
                 cutout = next
+                drawn = want
             }
         }
     }
 
+    /** The picture for one setting. [cancelled] is looked at before any work, through the setup and between rows, and before the bitmap is made. */
     private fun render(preview: Bitmap, found: CutoutResult, amount: Float, withBorder: Boolean, cancelled: () -> Boolean = { false }): Bitmap {
-        val render = CutoutRender(BitmapPixelSource(preview), found, amount, withBorder)
+        val render = CutoutRender(BitmapPixelSource(preview), found, amount, withBorder, cancelled)
+        if (cancelled()) throw CancellationException("Preview cancelled")
         val out = Bitmap.createBitmap(render.width, render.height, Bitmap.Config.ARGB_8888)
         val row = IntArray(render.width)
         for (y in 0 until render.height) {
