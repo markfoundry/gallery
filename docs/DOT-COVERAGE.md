@@ -1,0 +1,75 @@
+# Dot coverage
+
+Which screens and components follow the Dot look (DESIGN-DOT), and how that was checked. "Emulator" means seen on
+the stax_test emulator in Dot (light, and dark where noted) on 25 Dec 2026. "Code" means read and compiled only.
+
+Every Dot change sits behind `LocalUiStyle.current.isDot` or a kit wrapper, so the other looks render as before.
+`DotKitGuardTest` fails when a screen imports a guarded Material component (sheets, dialogs, menus, pickers, sliders,
+switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) instead of the kit wrapper in
+`ui/components/dot/`. Its allow-list names the few files that keep Material on purpose.
+
+## Screens
+
+| Screen | Dot | Verified |
+|---|---|---|
+| Photos grid, date headers | Yes | Emulator |
+| Selection top bar ("1 SELECTED", "SELECT ALL") and selection toolbar | Yes | Emulator |
+| Selection overflow menu | Yes (kit `DropdownMenu`) | Emulator |
+| Viewer info sheet (dot date, mono time, outlined row group, icon wells, three-dot handle) | Yes | Emulator |
+| Viewer video controls (`DotSeekBar`, speed, play button) | Yes | Emulator |
+| Viewer error and loading pills, folder picker, chips | Yes | Code |
+| Edit date: date picker | Yes (mono digits, inverted selection, outline) | Emulator |
+| Edit date: time picker (flat surface, mono dial, inverted selector) | Yes | Emulator |
+| Edit date: option rows and their dialog | Material (allow-listed), owned by the save-options work | Code |
+| Editor: Adjust, Filters, Markup panels | Yes (white actions, capsule chips, outlined tabs, dotted ruler) | Emulator |
+| Editor: Crop panel | Yes | Code |
+| Library tab (LIBRARY, ALBUMS, SORT, captions, tools group, scrolled bar hairline) | Yes | Emulator, light and dark |
+| Album detail, hidden albums, collections, album sheets | Yes | Code |
+| Search tab (outlined field, chips, headings) | Yes | Emulator, dark |
+| Search filter sheet | Yes (kit `ModalBottomSheet`, chips) | Emulator, dark |
+| Search results, suggestions | Yes | Code |
+| Memories, memory detail, hidden memories | Yes | Code |
+| Cleanup overview | Yes | Emulator |
+| Cleanup review list (KEEP pill, inverted "MOVE TO TRASH" capsule) | Yes | Emulator |
+| Cleanup set review, compare pager | Yes | Code |
+| Trash, empty | Yes | Emulator |
+| Trash with items (dot tiles, days-left badge, toolbar) | Yes | Code |
+| People consent | Yes | Emulator |
+| People grid, person page, review, people settings, outside entries | Yes | Code (People off on the emulator; turning it on would scan) |
+| Vault: setup, PIN pad, unlock and lockout counter, home, import, export, viewer, recovery | Yes | Code (the Vault is FLAG_SECURE, screenshots come out black) |
+| Settings main, Grid (switches, direction cards), Theme and colour | Yes | Emulator |
+| Settings: App look, Privacy, Backup, other rows | Yes | Code |
+| Onboarding: welcome, manage-media sheet, library loading | Yes | Code (needs a fresh install) |
+| Partial-access banner (shared `Banner`) | Yes, already Dot | Code |
+
+## Components
+
+| Component | Dot | Verified |
+|---|---|---|
+| `ModalBottomSheet` (surface, outline from the handle, scrim) | Kit wrapper | Emulator |
+| `AlertDialog` (surface, outline, no tonal fill) | Kit wrapper | Code |
+| `DropdownMenu` (surface, outline, mono items) | Kit wrapper | Emulator |
+| Date and time pickers | Kit wrappers | Emulator |
+| `Slider` (visible inactive track) | Kit wrapper | Emulator (Markup) |
+| `Switch` (transparent unchecked track) | Kit wrapper | Emulator |
+| `Checkbox` (round check, dotted ring) | Kit wrapper | Code |
+| `RadioButton` | Kit wrapper (pass-through) | Code |
+| Filter, assist, input chips (capsule, outline) | Kit wrappers | Emulator |
+| Progress (dot row, dot loader, dot ring) | Kit wrappers | Code |
+| Tonal buttons (outlined under Dot) | Kit wrappers | Code |
+| `SnackbarHost` (capsule snackbar; Dot dark scheme over the black viewers) | Kit wrapper | Code |
+| Top bars once scrolled (plain background, 1 dp hairline) | `scrolledBarColor`, `dotBarHairline` | Emulator (Library) |
+| Empty states | Yes | Emulator (Trash) |
+
+## Not Dot yet
+
+| Item | Why |
+|---|---|
+| Main-screen snackbars in `ui/AppRoot.kt` | AppRoot is integrator-owned: swap its `SnackbarHost` import to the kit one and drop its allow-list entry |
+| Editor top bar, Save flow and its dialog; Edit date option rows | Owned by the save-options work; allow-listed until it lands |
+| Date picker mode toggle (filled pencil) | Drawn inside Material's picker, no slot |
+| Editor canvas rounded corners (`EditorCanvas.kt`) | Outside the tool panels this pass could touch |
+| Dialog titles and button labels | Sans and sentence case; would belong in the `AlertDialog` wrapper |
+| People: review overflow menu, name field shape, page transitions under the shutter | Material internals or out of this pass |
+| Vault headlines, About card | Long sentences stay sans |
+| Fast scroller bubble | `FastScroller.kt` is perf-tuned and was left alone |
