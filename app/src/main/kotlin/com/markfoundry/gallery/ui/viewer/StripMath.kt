@@ -1,8 +1,9 @@
 package com.markfoundry.gallery.ui.viewer
 
+import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ui.components.GridGeometry
 import com.markfoundry.gallery.ui.components.GridMath
-import java.text.NumberFormat
+import com.markfoundry.gallery.ui.components.REST_MS
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
@@ -79,19 +80,17 @@ internal object StripMath {
 
 internal object StripText {
     /** The strip's one TalkBack line: "Photo 12 of 340". */
-    fun position(index: Int, count: Int, isVideo: Boolean, locale: Locale = Locale.getDefault()): String {
-        val n = NumberFormat.getIntegerInstance(locale)
-        return "${if (isVideo) "Video" else "Photo"} ${n.format(index + 1)} of ${n.format(count)}"
-    }
+    fun position(index: Int, count: Int, isVideo: Boolean, locale: Locale = Locale.getDefault()): String =
+        "${if (isVideo) "Video" else "Photo"} ${SizeFormat.count(index + 1, locale)} of ${SizeFormat.count(count, locale)}"
 }
 
 /**
  * Who leads while the strip is dragged (PreviewStrip.kt). From [begin] to [end] the strip leads: the big area
  * [preview]s the centred item from its thumbnail and the pager holds still, so no full-size picture is decoded for the
- * items the finger passes. The pager lands on the centred item after [restMs] on it ([rested]) or when the strip
+ * items the finger passes. The pager lands on the centred item after [REST_MS] on it ([rested]) or when the strip
  * stops ([end]), as the grid's fast scroller rests before it loads.
  */
-internal class StripScrub(private val restMs: Long = REST_MS) {
+internal class StripScrub {
     var driving = false
         private set
     private var centred = -1
@@ -110,19 +109,17 @@ internal class StripScrub(private val restMs: Long = REST_MS) {
     }
 
     /** The page to land on now that the strip has rested on one item, or null to hold. */
-    fun rested(page: Int, nowMs: Long): Int? = centred.takeIf { driving && it >= 0 && it != page && nowMs - since >= restMs }
+    fun rested(page: Int, nowMs: Long): Int? = if (driving && nowMs - since >= REST_MS) away(page) else null
 
     /** The strip stopped (finger up, snap done): the page to land on, or null when the pager is there already. */
     fun end(page: Int): Int? {
         driving = false
-        return centred.takeIf { it >= 0 && it != page }
+        return away(page)
     }
 
     /** The item the big area shows while the strip leads, until the pager is on it. */
-    fun preview(page: Int): Int? = centred.takeIf { driving && it >= 0 && it != page }
+    fun preview(page: Int): Int? = if (driving) away(page) else null
 
-    companion object {
-        /** As the fast scroller's pause before it loads the page under the thumb. */
-        const val REST_MS = 150L
-    }
+    /** The centred item, unless the pager is on it already (or nothing was centred yet). */
+    private fun away(page: Int): Int? = centred.takeIf { it >= 0 && it != page }
 }

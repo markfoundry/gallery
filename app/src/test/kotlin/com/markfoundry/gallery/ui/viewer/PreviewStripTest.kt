@@ -118,7 +118,7 @@ class PreviewStripTest {
 
     @Test
     fun aDragPreviewsAndLandsAfterARestOrOnRelease() {
-        val s = StripScrub(restMs = 150)
+        val s = StripScrub()
         assertFalse(s.driving)
         assertNull(s.preview(page = 12))
         s.begin(page = 12, nowMs = 0)
@@ -149,7 +149,7 @@ class PreviewStripTest {
 
     @Test
     fun aReleaseOnThePagerPageLandsNowhere() {
-        val s = StripScrub(restMs = 150)
+        val s = StripScrub()
         s.begin(page = 4, nowMs = 0)
         s.move(5, nowMs = 10)
         s.move(4, nowMs = 20)

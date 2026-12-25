@@ -264,8 +264,9 @@ private fun ViewerContent(
     val page = pager.currentPage.coerceIn(0, items.lastIndex)
     val current = items[page]
     val currentItems by rememberUpdatedState(items)
-    // The preview strip (PreviewStrip.kt): follows the pager, and leads it while it is dragged.
-    val strip = if (settings.previewStrip) rememberPreviewStrip(pager) { currentItems.size } else null
+    // The preview strip (PreviewStrip.kt): follows the pager, and leads it while it is dragged. Shown for two items or more.
+    val strip = if (settings.previewStrip) rememberPreviewStrip(pager) else null
+    val stripSlot = strip?.takeIf { items.size > 1 }
 
     // The shared element: the photo on screen is the one that flies back to its tile.
     val target = LocalSharedMediaTarget.current
@@ -289,12 +290,7 @@ private fun ViewerContent(
     LaunchedEffect(sheet.isOpen) { if (sheet.isOpen) chrome = true }
 
     // The viewer route is leaving (back, or the pop after a swipe down).
-    val navScope = LocalNavAnimatedVisibilityScope.current
-    val exiting = navScope?.transition?.targetState == EnterExitState.PostExit
-    // The strip composes once the open is over, so its thumbnails never cost the hero flight's frames.
-    val entered by remember(navScope) {
-        derivedStateOf { navScope == null || (navScope.transition.currentState == EnterExitState.Visible && !navScope.transition.isRunning) }
-    }
+    val exiting = LocalNavAnimatedVisibilityScope.current?.transition?.targetState == EnterExitState.PostExit
     val leaving = remember { Animatable(0f) }
 
     // Swipe down to close (7.2): the finger offset, and whether it is down or the close is under way.
@@ -330,9 +326,9 @@ private fun ViewerContent(
     val chromeAlpha = { DismissMath.chromeAlpha(pose.drag.value.y, chromeFadePx) }
 
     val chromeShown = (chrome || !autoHide) && !exiting
-    // Inside the bottom chrome (so it fades and hides with it), and also away while zoomed, dragged down or under the
-    // info sheet. A lambda: the strip's slot reads it, so these changes do not recompose the viewer.
-    val stripShown = { entered && !zoomed && !dismissing && !closing && !previewing && !sheet.isOpen }
+    // Inside the bottom chrome (so it hides with it and under the info sheet), and also away while zoomed or dragged
+    // down. A lambda: the strip's slot reads it, so these changes do not recompose the viewer.
+    val stripShown = { !zoomed && !dismissing && !closing && !previewing }
     // The status bar comes back as the viewer leaves, so the screen underneath never jumps when it reappears.
     ViewerSystemBars(visible = chromeShown || sheet.isOpen || exiting, lightIcons = colors.lightIcons && !exiting)
     KeepScreenOnEffect(settings.keepScreenOnInViewer)
@@ -657,7 +653,7 @@ private fun ViewerContent(
                     enter = fadeIn(motion.effects()) + expandVertically(motion.spatial(IntSize.VisibilityThreshold), Alignment.Top),
                     exit = fadeOut(motion.effectsFast()) + shrinkVertically(motion.spatialFast(IntSize.VisibilityThreshold), Alignment.Top),
                 ) { VideoControls(video, colors) }
-                if (strip != null && items.size > 1) PreviewStripSlot(strip, stripShown, items, colors)
+                stripSlot?.let { PreviewStripSlot(it, stripShown, items, colors) }
                 // Room for the toolbar in the shell's bottom slot.
                 Spacer(Modifier.height(inset + Spacing.barHeight + Spacing.barBottom + Spacing.xs))
             }
@@ -694,7 +690,7 @@ private fun ViewerContent(
                     // The bar's clearance is 0 until the shell has measured it (first frame, after a theme change): never negative.
                     .padding(bottom = if (toolbarUp) (barHost.clearance + Spacing.sm - Spacing.m).coerceAtLeast(0.dp) else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + Spacing.sm)
                     // Above the preview strip's room.
-                    .padding(bottom = if (toolbarUp && strip != null && items.size > 1) StripSizes.strip else 0.dp),
+                    .padding(bottom = if (toolbarUp && stripSlot != null) StripSizes.strip else 0.dp),
             )
         }
     }

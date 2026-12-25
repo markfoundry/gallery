@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.viewer
 
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -40,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -49,7 +51,6 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
@@ -73,11 +74,15 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ui.components.GridMath
+import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
+import com.markfoundry.gallery.ui.components.REST_MS
 import com.markfoundry.gallery.ui.components.ThumbLoads
 import com.markfoundry.gallery.ui.components.drawGlyph
+import com.markfoundry.gallery.ui.theme.BadgeSizes
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalThemeFlags
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.LookTokens
 import com.markfoundry.gallery.ui.theme.StripSizes
@@ -134,19 +139,19 @@ internal class PreviewStripState(
      * items, as a finger scroll does (`dispatchRawDelta`: no measure, no scroll in progress, so no scrub); a jump, a list
      * not in the layout or the end of the list asks for the new scroll position instead.
      */
-    internal fun follow(position: Float, count: Int) {
-        val target = StripMath.scrollFor(position, pitchPx, count)
+    internal fun follow(position: Float) {
+        val target = StripMath.scrollFor(position, pitchPx, pager.pageCount)
         val step = StripMath.followStep(target, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, pitchPx)
         if (step == 0) return
         if (step != null && attached && abs(list.dispatchRawDelta(step.toFloat()) - step) < 0.5f) return
         list.requestScrollToItem(target.index, target.offset)
     }
 
-    internal fun centredNow(count: Int): Int =
-        StripMath.centred(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, pitchPx, count)
+    internal fun centredNow(): Int =
+        StripMath.centred(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, pitchPx, pager.pageCount)
 
-    internal fun visibleRange(): IntRange? =
-        list.layoutInfo.visibleItemsInfo.takeIf { it.isNotEmpty() }?.let { it.first().index..it.last().index }
+    /** The strip's own thumbnails load again, the ones on screen first. */
+    internal fun resumeLoads() = loads.resume { list.layoutInfo.visibleItemsInfo.takeIf { it.isNotEmpty() }?.let { it.first().index..it.last().index } }
 
     /** A tap or a TalkBack action on item [to]: a near one animates the pager there, a far one snaps. */
     fun jump(to: Int, reduced: Boolean) {
@@ -161,14 +166,13 @@ internal class PreviewStripState(
     }
 }
 
-/** The strip's state and its two-way sync with [pager]. [count] is the size of the list both page through. */
+/** The strip's state and its two-way sync with [pager], over the same list (the pager's pages). */
 @Composable
-internal fun rememberPreviewStrip(pager: PagerState, count: () -> Int): PreviewStripState {
+internal fun rememberPreviewStrip(pager: PagerState): PreviewStripState {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val itemPx = with(density) { stripItemWidth(LocalLookTokens.current).roundToPx() }
     val pitchPx = StripMath.pitch(itemPx, with(density) { StripSizes.gap.roundToPx() })
-    val size by rememberUpdatedState(count)
     val state = remember(pager) { PreviewStripState(pager, LazyListState(pager.currentPage), ThumbLoads(scope), scope) }
     SideEffect { state.pitchPx = pitchPx }
 
@@ -176,7 +180,7 @@ internal fun rememberPreviewStrip(pager: PagerState, count: () -> Int): PreviewS
     LaunchedEffect(state, pitchPx) {
         snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction }
             .distinctUntilChanged()
-            .collect { position -> if (!state.scrub.driving) state.follow(position, size()) }
+            .collect { position -> if (!state.scrub.driving) state.follow(position) }
     }
     // The strip leads from a drag until its fling and snap stop; the pager lands where it stopped.
     LaunchedEffect(state, pitchPx) {
@@ -184,26 +188,26 @@ internal fun rememberPreviewStrip(pager: PagerState, count: () -> Int): PreviewS
             val now = SystemClock.uptimeMillis()
             if (scrolling) {
                 state.scrub.begin(pager.currentPage, now)
-                state.scrub.move(state.centredNow(size()), now)
+                state.scrub.move(state.centredNow(), now)
             } else if (state.scrub.driving) {
-                state.scrub.move(state.centredNow(size()), now)
+                state.scrub.move(state.centredNow(), now)
                 state.land(state.scrub.end(pager.currentPage))
-                state.loads.resume(visible = state::visibleRange)
+                state.resumeLoads()
             }
         }
     }
     // While it leads: preview the middle item, pause the strip's loads during a fast fling, land after a rest.
     LaunchedEffect(state, pitchPx) {
         var last = -1
-        snapshotFlow { state.centredNow(size()) }.collectLatest { index ->
+        snapshotFlow { state.centredNow() }.collectLatest { index ->
             val step = if (last < 0) 0 else index - last
             last = index
             if (!state.scrub.driving) return@collectLatest
-            if (StripMath.flinging(step)) state.loads.pause() else state.loads.resume(visible = state::visibleRange)
+            if (StripMath.flinging(step)) state.loads.pause() else state.resumeLoads()
             state.scrub.move(index, SystemClock.uptimeMillis())
             state.preview = state.scrub.preview(pager.currentPage)
-            delay(StripScrub.REST_MS)
-            state.loads.resume(visible = state::visibleRange)
+            delay(REST_MS)
+            state.resumeLoads()
             state.scrub.rested(pager.currentPage, SystemClock.uptimeMillis())?.let(state::land)
         }
     }
@@ -212,14 +216,19 @@ internal fun rememberPreviewStrip(pager: PagerState, count: () -> Int): PreviewS
 
 /**
  * The strip's place above the toolbar pill. Its room is kept while it fades in and out (a fade only), so the chrome
- * around it is not laid out again on each frame of the fade.
+ * around it is not laid out again on each frame of the fade. It shows once the viewer's open is over, so its thumbnails
+ * never cost the hero flight's frames, and while [shown].
  */
 @Composable
 internal fun PreviewStripSlot(state: PreviewStripState, shown: () -> Boolean, items: List<MediaItem>, colors: ViewerColors) {
     val motion = LocalMotion.current
+    val nav = LocalNavAnimatedVisibilityScope.current
+    val entered by remember(nav) {
+        derivedStateOf { nav == null || (nav.transition.currentState == EnterExitState.Visible && !nav.transition.isRunning) }
+    }
     Box(Modifier.fillMaxWidth().height(StripSizes.strip)) {
         // Read here, so the strip showing (the end of the open, a zoom) recomposes this slot and not the viewer.
-        AnimatedVisibility(visible = shown(), enter = fadeIn(motion.effects()), exit = fadeOut(motion.effectsFast())) {
+        AnimatedVisibility(visible = entered && shown(), enter = fadeIn(motion.effects()), exit = fadeOut(motion.effectsFast())) {
             PreviewStrip(state, items, colors)
         }
     }
@@ -231,7 +240,7 @@ internal fun PreviewStripSlot(state: PreviewStripState, shown: () -> Boolean, it
  * one node, "Preview strip, Photo 12 of 340", with Previous and Next; the pager stays the main way to move.
  */
 @Composable
-private fun PreviewStrip(state: PreviewStripState, items: List<MediaItem>, colors: ViewerColors, modifier: Modifier = Modifier) {
+private fun PreviewStrip(state: PreviewStripState, items: List<MediaItem>, colors: ViewerColors) {
     val tokens = LocalLookTokens.current
     val dot = LocalUiStyle.current.isDot
     val reduced by rememberUpdatedState(LocalMotion.current.reduced)
@@ -243,12 +252,11 @@ private fun PreviewStrip(state: PreviewStripState, items: List<MediaItem>, color
     val ring = if (dot) Color.White else stripRingColor(colors)
     val placeholder = colors.content.copy(alpha = PLACEHOLDER_ALPHA)
     val play = rememberVectorPainter(Icons.Filled.PlayArrow)
-    val count by rememberUpdatedState(items.size)
     DisposableEffect(state) {
         state.attached = true
         onDispose { state.attached = false }
     }
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
         val widthPx = constraints.maxWidth
         val itemPx = with(density) { itemW.roundToPx() }
         val sidePx = StripMath.sidePadding(widthPx, itemPx)
@@ -263,15 +271,18 @@ private fun PreviewStrip(state: PreviewStripState, items: List<MediaItem>, color
                 .pointerInput(state, widthPx, itemPx, rtl) {
                     detectTapGestures { p ->
                         val x = if (rtl) widthPx - p.x else p.x
-                        StripMath.tapped(x, widthPx, itemPx, state.list.firstVisibleItemIndex, state.list.firstVisibleItemScrollOffset, state.pitchPx, count)
+                        StripMath.tapped(x, widthPx, itemPx, state.list.firstVisibleItemIndex, state.list.firstVisibleItemScrollOffset, state.pitchPx, state.pager.pageCount)
                             ?.let { state.jump(it, reduced) }
                     }
                 }
                 // One ring, still, in the middle: the items slide under it, so a page change redraws nothing else.
-                .drawWithContent {
-                    drawContent()
+                .drawWithCache {
+                    val stroke = Stroke(StripSizes.ring.toPx())
                     val left = if (rtl) size.width - sidePx - itemPx else sidePx.toFloat()
-                    drawRing(left, StripSizes.padding.toPx(), itemPx.toFloat(), StripSizes.item.toPx(), corner.toPx(), ring)
+                    onDrawWithContent {
+                        drawContent()
+                        drawRing(left, StripSizes.padding.toPx(), itemPx.toFloat(), StripSizes.item.toPx(), corner.toPx(), ring, stroke)
+                    }
                 },
         ) {
             LazyRow(
@@ -299,19 +310,18 @@ private fun PreviewStrip(state: PreviewStripState, items: List<MediaItem>, color
 @Composable
 private fun stripRingColor(colors: ViewerColors): Color {
     val cs = MaterialTheme.colorScheme
-    val lightTheme = cs.surface.luminance() > 0.5f
-    return if (colors.lightIcons == lightTheme) cs.inversePrimary else cs.primary
+    return if (colors.lightIcons != LocalThemeFlags.current.dark) cs.inversePrimary else cs.primary
 }
 
 /** The ring around the middle slot: square under Dot ([corner] 0), else the item's corner plus the outset. */
-private fun DrawScope.drawRing(left: Float, top: Float, width: Float, height: Float, corner: Float, color: Color) {
+private fun DrawScope.drawRing(left: Float, top: Float, width: Float, height: Float, corner: Float, color: Color, stroke: Stroke) {
     val o = StripSizes.ringOutset.toPx()
     drawRoundRect(
         color = color,
         topLeft = Offset(left - o, top - o),
         size = Size(width + o * 2, height + o * 2),
         cornerRadius = CornerRadius(if (corner > 0f) corner + o else 0f),
-        style = Stroke(StripSizes.ring.toPx()),
+        style = stroke,
     )
 }
 
@@ -320,16 +330,20 @@ private fun DrawScope.drawRing(left: Float, top: Float, width: Float, height: Fl
 private fun StripA11y(state: PreviewStripState, items: List<MediaItem>, modifier: Modifier) {
     if (items.isEmpty()) return
     val page = state.pager.currentPage.coerceIn(0, items.lastIndex)
-    val reduced = LocalMotion.current.reduced
+    val reduced by rememberUpdatedState(LocalMotion.current.reduced)
     val position = StripText.position(page, items.size, items[page].isVideo)
+    // Built once: they read the page when used, so a page change rebuilds only the position text.
+    val actions = remember(state) {
+        listOf(
+            CustomAccessibilityAction("Previous") { state.jump(state.pager.currentPage - 1, reduced); true },
+            CustomAccessibilityAction("Next") { state.jump(state.pager.currentPage + 1, reduced); true },
+        )
+    }
     Box(
         modifier.semantics {
             contentDescription = "Preview strip"
             stateDescription = position
-            customActions = listOf(
-                CustomAccessibilityAction("Previous") { state.jump(page - 1, reduced); true },
-                CustomAccessibilityAction("Next") { state.jump(page + 1, reduced); true },
-            )
+            customActions = actions
         },
     )
 }
@@ -360,7 +374,7 @@ private fun DrawScope.drawPlayMark(play: Painter) {
     val inset = StripSizes.glyphInset.toPx()
     val c = Offset(inset + disc / 2, size.height - inset - disc / 2)
     drawCircle(PlayDisc, disc / 2, c)
-    val g = StripSizes.glyph.toPx()
+    val g = BadgeSizes.playGlyph.toPx()
     drawGlyph(play, c.x - g / 2, c.y - g / 2, g, Color.White)
 }
 
@@ -369,7 +383,7 @@ private fun DrawScope.drawPlayMark(play: Painter) {
  * stays under the next while it loads, so a fast scrub never flashes black. Decorative for TalkBack.
  */
 @Composable
-internal fun ScrubPreview(state: PreviewStripState, items: List<MediaItem>, background: Color, modifier: Modifier = Modifier) {
+internal fun ScrubPreview(state: PreviewStripState, items: List<MediaItem>, background: Color) {
     val item = state.preview?.let { items.getOrNull(it) } ?: return
     val context = LocalPlatformContext.current
     val bucket = state.bucket
@@ -378,7 +392,7 @@ internal fun ScrubPreview(state: PreviewStripState, items: List<MediaItem>, back
         val thumb = MediaThumb(item.uri, bucket)
         ImageRequest.Builder(context).data(thumb).memoryCacheKey(thumb.cacheKey).placeholderMemoryCacheKey(last[0]).build()
     }
-    Box(modifier.fillMaxSize().background(background).clearAndSetSemantics {}) {
+    Box(Modifier.fillMaxSize().background(background).clearAndSetSemantics {}) {
         AsyncImage(
             model = request,
             contentDescription = null,
@@ -402,4 +416,5 @@ private fun inMemory(context: PlatformContext, request: ImageRequest): Boolean {
 private const val PLACEHOLDER_ALPHA = 0.12f
 /** As the grid's tiles: thumbnails not already in memory fade in this fast. */
 private const val THUMB_FADE_MS = 120
-private val PlayDisc = Color.Black.copy(alpha = 0.5f)
+/** As the grid's badge pill: the lightest backing white may sit on over any photo (design 2.9). */
+private val PlayDisc = Color.Black.copy(alpha = 0.55f)

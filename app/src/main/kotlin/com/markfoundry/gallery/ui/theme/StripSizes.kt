@@ -16,8 +16,7 @@ object StripSizes {
     /** The ring around the middle item: its stroke, and how far its centre line sits outside the item. */
     val ring: Dp = 2.dp
     val ringOutset: Dp = 2.dp
-    /** The play mark on video items, and the dark disc behind it. */
-    val glyph: Dp = 12.dp
+    /** The dark disc behind the play mark on video items (the mark is the badge's, `BadgeSizes.playGlyph`). */
     val glyphDisc: Dp = 18.dp
     val glyphInset: Dp = 3.dp
 }
