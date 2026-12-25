@@ -23,7 +23,7 @@ Code state read: main aa92dc7 (manifest; the model catalogue in `ml/ModelCatalog
 | `FOREGROUND_SERVICE` | Required by Android to run a foreground service | none (declared only) | See section 5 | None. CONFIRMED (https://developer.android.com/about/versions/14/changes/fgs-types-required, "Users cannot revoke these permissions") |
 | `FOREGROUND_SERVICE_DATA_SYNC` | The type permission for the WorkManager service (`foregroundServiceType="dataSync"`) | Manifest line for `androidx.work.impl.foreground.SystemForegroundService` | **Yes**: Foreground service declaration for `dataSync` (section 5) | None |
 | `WAKE_LOCK` | WorkManager holds a wake lock while a worker runs in the foreground | none (library) | No | None |
-| `INTERNET` | Only to download model files after consent: Smart search (about 150 MB), Live Text OCR (about 15 MB) and Cutout (about 4.5 MB), all through the same consent flow. Nothing else uses it | `net/ModelGateway.kt` (the only file that opens a connection) | No declaration. It must match the Data safety form and the privacy policy | None (install-time, normal) |
+| `INTERNET` | Only to download model files after consent: Smart search (about 150 MB), Live Text OCR (about 15 MB) and Cutout (4.6 MB), all through the same consent flow. Nothing else uses it | `net/ModelGateway.kt` (the only file that opens a connection) | No declaration. It must match the Data safety form and the privacy policy | None (install-time, normal) |
 | `ACCESS_NETWORK_STATE` | Lets WorkManager wait for Wi-Fi before a download | WorkManager constraint | No | None |
 | `<package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Added by an androidx library so the app can talk to itself. Other apps cannot hold it | none | No | None |
 | `RECEIVE_BOOT_COMPLETED` | Removed from the merged manifest on purpose (`tools:node="remove"`) | n/a | n/a | n/a |
@@ -136,7 +136,7 @@ The form wants one entry for the type `dataSync`. Choose the use case "Local pro
 
 **Use case 4: model download:**
 
-> After the user taps Download on a sheet that names the files, their sizes and where they come from (or turns on Allow model downloads), the app downloads the AI model files that a feature needs (about 150 MB for Smart search, about 15 MB for Live Text, about 4.5 MB for Cutout) over Wi-Fi, with a progress notification and Pause and Cancel actions. The download resumes where it stopped, and each file is checked against a fixed size and SHA-256 before it is used. Only the file is requested; none of the user's data is sent.
+> After the user taps Download on a sheet that names the files, their sizes and where they come from (or turns on Allow model downloads), the app downloads the AI model files that a feature needs (about 150 MB for Smart search, about 15 MB for Live Text, 4.6 MB for Cutout) over Wi-Fi, with a progress notification and Pause and Cancel actions. The download resumes where it stopped, and each file is checked against a fixed size and SHA-256 before it is used. Only the file is requested; none of the user's data is sent.
 
 **Use case 5: Back up now:**
 

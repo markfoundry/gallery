@@ -467,7 +467,10 @@ sheet) and `mobileData`. A consent key is `CatalogModel.consentKey`: the id plus
 fingerprint and address, so a catalogue change (another address, another pin, a file added) asks again. The gateway allows a model
 when `allowAll` or its key is in `models`. Settings >
 Privacy > Allow model downloads is `allowAll` (default off); turning it off also clears `models`, which the screen says. Tapping
-Download on a sheet adds that one id. A damaged file, and a file from a newer app version (this version cannot tell what that one granted),
+Download on a sheet adds that one id. **Delete withdraws it again** (`ModelConsent.afterDelete`, called from `ModelRuntime.delete` for every catalogue
+model, and so by Delete all models): the permission was given for fetching the files, so with the files gone the next use asks on the sheet again
+instead of quietly downloading them (the Delete dialog says "and Photos asks first"; `ModelConsentTest`). The master switch is not touched: with Allow
+model downloads on, a model downloads without asking, by that switch's own words, and the dialog leaves the sentence out. A damaged file, and a file from a newer app version (this version cannot tell what that one granted),
 is moved to `.bak` and means no consent; writes then work as usual, so turning a switch off sticks after a restart. Only a file that
 can neither be read nor moved aside leaves consent in memory for that run. "Allow model downloads" is one master switch, said so on
 screen: on, every model may be fetched without a sheet; off withdraws it and every sheet permission.
@@ -478,7 +481,7 @@ screen: on, every model may be fetched without a sheet; off withdraws it and eve
   exact bytes and the first 12 characters of each SHA-256, the total, the source host and the hosts it may hand over to, what
   is sent, what is checked, the network rule, the licence, and Download / Not now. Dot-styled and right in every Look.
 - **Settings > Privacy:** the statement card (the honest sentence), Allow model downloads, Download on mobile data,
-  Downloaded models (each model that is here, with its size, state and Delete after a confirm; Delete all models; Ask first
+  Downloaded models (each model that is here, with its size, state and Delete after a confirm, which also withdraws the model's permission; Delete all models; Ask first
   again), the permission rows, and a Downloaded models row under On this phone only. Smart search's model and the cut-out model
   are always listed, so each has Download (about 150 MB, about 5 MB) there; Live Text is listed once it is asked for, and has its
   own Model files row on its page. Cutout has no settings page of its own, so this list is where it is downloaded and deleted
@@ -487,7 +490,9 @@ screen: on, every model may be fetched without a sheet; off withdraws it and eve
   opening it asks once (`ModelDownloads.request(ModelCatalog.CUTOUT)`: the consent sheet, or the download at once when allowed),
   and the stage shows the model panel in place of the photo: what is needed and its size, then the download's state and the
   buttons of Settings (Download, Download now on mobile data, Cancel, Try again), with plain reasons for Waiting for Wi-Fi and
-  for each failure. When the file is ready the cut-out starts by itself (`CutoutModelGate`). Closing the screen leaves a
+  for each failure. Unlike Settings, the panel offers Try again after every failure, also a 404, a 403 or a refused address, because
+  nothing else is left to press (no file on disk, so no Delete): the next request replaces the failed work record, so an app update
+  that fixes the address is not held back by the old failure. When the file is ready the cut-out starts by itself (`CutoutModelGate`). Closing the screen leaves a
   download running.
 - **Settings > Smart search > Model files:** a primary Download (about 150 MB) with progress, Cancel, Download now on mobile data
   and Try again, next to Choose folder and Choose files, which still work.
@@ -580,7 +585,7 @@ fails if one comes back).
 | File | `u2netp.onnx`, 4,574,861 bytes (4.6 MB) |
 | SHA-256 | `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8` |
 | From | `https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx`, which GitHub hands on to `release-assets.githubusercontent.com` (10.9); both hosts and `objects.githubusercontent.com` are on the host list (10.3), which this change did not widen |
-| Consent | the same sheet as the other models (10.7), then Download; or Settings > Privacy > Allow model downloads |
+| Consent | the same sheet as the other models (10.7), then Download; or Settings > Privacy > Allow model downloads. Delete withdraws it again (10.6) |
 
 - **One pin.** The name, size and SHA-256 live in the catalogue only; `CutoutModelFile` reads them from it (`ModelFiles` has no
   cut-out constants any more, and the cut-out is still not in `ModelFiles.pins()`, so People's status is unchanged).
