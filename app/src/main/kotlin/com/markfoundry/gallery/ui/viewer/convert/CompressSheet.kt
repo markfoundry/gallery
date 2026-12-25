@@ -84,7 +84,7 @@ internal fun CompressSheet(items: List<MediaItem>, saveMode: SaveEditMode, engin
     val session = remember(one?.id, facts) { if (one != null) facts?.takeIf { !it.animated }?.let { engine.compressSession(one, it) } else null }
     DisposableEffect(session) { onDispose { session?.close() } }
 
-    val measure by produceState<Measure>(Measure.Working, session, preset, resize, holder) {
+    val measure by produceState<Measure>(Measure.Working, session, preset, resize, bulkRunning, run.active) {
         value = Measure.Working
         if (session == null) return@produceState
         delay(DEBOUNCE_MS)

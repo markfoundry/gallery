@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.convert
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -96,6 +98,25 @@ class SingleGateTest {
         gate.leave(bulk)
         assertTrue(gate.enter(single, maxWaitMs = 5, pauseMs = 1))
         assertEquals(single, gate.heldBy)
+    }
+
+    @Test
+    fun anEstimateWaitsForTheSameSidesStragglerButNeverForTheOtherSide() = runBlocking {
+        val gate = RunGate()
+        // The other side's work: refused at once, the screen says it.
+        gate.tryEnter(bulk)
+        assertEquals(RunGate.Entry.BULK_RUNNING, gate.enterUnlessOtherSide(single, maxWaitMs = 10_000, pauseMs = 1))
+        gate.leave(bulk)
+        // An estimate of an older setting still ending: waited for, then taken.
+        gate.tryEnter(single)
+        launch { delay(20); gate.leave(single) }
+        val entry = gate.enterUnlessOtherSide(single, maxWaitMs = 5_000, pauseMs = 1)
+        assertEquals(RunGate.Entry.ENTERED, entry)
+        assertEquals(single, gate.heldBy)
+        gate.leave(single)
+        // A holder that never lets go: refused after the limit, holding nothing.
+        gate.tryEnter(single)
+        assertEquals(RunGate.Entry.ALREADY_RUNNING, gate.enterUnlessOtherSide(single, maxWaitMs = 5, pauseMs = 1))
     }
 
     @Test

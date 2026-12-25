@@ -220,7 +220,7 @@ class SingleEngine private constructor(private val app: Context) {
 
     /** The size [session] makes at [preset] and [resize], made under the gate like every other encode. */
     suspend fun measure(session: SingleCompressor.CompressSession, preset: CompressPreset, resize: ResizeTo): Measured {
-        val entry = gate.tryEnter(RunGate.Who.SINGLE)
+        val entry = gate.enterUnlessOtherSide(RunGate.Who.SINGLE, MEASURE_WAIT_MS)
         if (entry != RunGate.Entry.ENTERED) return Measured.Refused(entry)
         try {
             return session.estimate(preset, resize)?.let { Measured.Bytes(it) } ?: Measured.TooBig
@@ -350,7 +350,7 @@ class SingleEngine private constructor(private val app: Context) {
         val port = SettlePort()
         val waiting = made.filter { it.step == Step.REMAPPED }
         val outcome = if (request.fate == JpgFate.TRASH && waiting.isNotEmpty()) {
-            val answered = askTrash(waiting).let { it == TrashWait.End.DONE || it == TrashWait.End.ANSWERED }
+            val answered = askTrash(waiting).settlesAsAnswered
             SingleSettle.settle(waiting, answered, port)
         } else {
             // Kept: the stores stayed on the JPG, so a date that only the HEIC lacks is kept for it.
@@ -415,7 +415,7 @@ class SingleEngine private constructor(private val app: Context) {
      * sheet waiting. The counter read is the asking screen's own: another screen's dialogs do not count as the answer.
      */
     private suspend fun askTrash(waiting: List<Entry>): TrashWait.End {
-        val a = actions ?: return TrashWait.End.WAITED_OUT
+        val a = actions ?: return TrashWait.End.NOT_ASKED
         progress(SingleText.Kind.CONVERT, waiting.size, waiting.size, "Waiting for Trash")
         val seen = a.answered
         withContext(Dispatchers.Main) { a.trash(waiting.map { ConvertPlan.itemOf(it.planned) }) }
@@ -743,6 +743,9 @@ class SingleEngine private constructor(private val app: Context) {
         private const val TRASH_POLL_MS = 500L
         private const val WORK_THREADS = 2
         private const val UNDO_WAIT_MS = 60_000L
+
+        /** How long an estimate waits for the one of an older setting that is still ending (one encode, slow on a busy phone). */
+        private const val MEASURE_WAIT_MS = 15_000L
 
         /** From this many photos the run also keeps the process in the foreground ([SingleRunWorker]). */
         const val WORKER_FROM = 3

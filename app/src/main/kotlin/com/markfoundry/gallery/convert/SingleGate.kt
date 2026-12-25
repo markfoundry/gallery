@@ -77,8 +77,25 @@ class RunGate {
         }
     }
 
+    /**
+     * For an estimate: takes the gate for [who], waiting at most [maxWaitMs] while the holder is [who]'s own side (an estimate of an
+     * older setting still ending, which cannot be stopped in the middle of an encode), and refusing at once when the other side holds
+     * it. The answer is [Entry.ENTERED], or the refusal.
+     */
+    suspend fun enterUnlessOtherSide(who: Who, maxWaitMs: Long, pauseMs: Long = SHORT_POLL_MS): Entry {
+        var waited = 0L
+        while (true) {
+            val entry = tryEnter(who)
+            if (entry == Entry.ENTERED) return entry
+            if (heldBy != who || waited >= maxWaitMs) return entry
+            delay(pauseMs)
+            waited += pauseMs
+        }
+    }
+
     companion object {
         const val POLL_MS = 500L
+        const val SHORT_POLL_MS = 100L
     }
 }
 
