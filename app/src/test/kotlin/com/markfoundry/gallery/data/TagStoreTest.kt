@@ -109,6 +109,60 @@ class TagStoreTest {
     }
 
     @Test
+    fun aDamagedFileIsKeptANewOneStartsAndTheUserIsToldUntilTheyDismissIt() {
+        // The real path on a real file: the bytes are not a database, the open fails, the file is moved aside
+        // (TagFiles.keepAside, the app's own code), the retry opens a new file, and the store says so.
+        val dir = kotlin.io.path.createTempDirectory("tags-damaged").toFile()
+        try {
+            val file = java.io.File(dir, "tags.db")
+            val damaged = ByteArray(300) { (it * 7 + 3).toByte() }
+            file.writeBytes(damaged)
+            val store = TagStore(Sqlite3FilePersistence(file), direct, retryPauseMs = 0)
+            assertFalse(store.unreadable.value)
+            assertTrue("the user must be told", store.library.keptCopy)
+            assertTrue(store.library.isEmpty)
+            assertTrue("the damaged file is kept byte for byte", damaged.contentEquals(java.io.File(dir, "tags.db.bak").readBytes()))
+            // The notice is saved with the new file: a restart before it was seen still shows it, and the new file takes writes.
+            val restarted = TagStore(Sqlite3FilePersistence(file), direct)
+            assertTrue(restarted.library.keptCopy)
+            restarted.create("beach")
+            restarted.dismissKeptCopy()
+            assertFalse(restarted.library.keptCopy)
+            val later = TagStore(Sqlite3FilePersistence(file), direct)
+            assertFalse("dismissed for good", later.library.keptCopy)
+            assertEquals(listOf("beach"), later.library.tags.map { it.name })
+            // A second damage is kept beside the first, not over it.
+            file.writeBytes(ByteArray(40) { 5 })
+            val third = TagStore(Sqlite3FilePersistence(file), direct, retryPauseMs = 0)
+            assertTrue(third.library.keptCopy)
+            assertTrue(damaged.contentEquals(java.io.File(dir, "tags.db.bak").readBytes()))
+            assertEquals(40, java.io.File(dir, "tags.db.bak2").length())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aDamagedFileThatCannotBeKeptIsLeftAloneAndTheTagsAreUnreadableNotEmpty() {
+        val dir = kotlin.io.path.createTempDirectory("tags-damaged-full").toFile()
+        try {
+            val file = java.io.File(dir, "tags.db")
+            val damaged = ByteArray(100) { (it + 1).toByte() }
+            file.writeBytes(damaged)
+            for (suffix in TagsSql.BACKUP_SUFFIXES) java.io.File(dir, "tags.db$suffix").writeBytes(byteArrayOf(2))
+            val disk = Sqlite3FilePersistence(file)
+            val store = TagStore(disk, direct, retryPauseMs = 0)
+            assertTrue(store.unreadable.value)
+            assertFalse(store.library.keptCopy)
+            assertNull(store.create("beach"))
+            assertEquals(0, disk.applied)
+            assertTrue(damaged.contentEquals(file.readBytes()))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun aLoadThatFailsOnceIsTriedAgainBeforeTheStoreGivesUp() {
         val saved = TagLibrary.EMPTY.create("beach")!!.library
         val fake = Fake(saved, loadFailures = 2)

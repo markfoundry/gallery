@@ -190,15 +190,17 @@ object TagsSql {
     const val RAISE_COUNTER = "INSERT INTO meta (key, value) VALUES (?, ?) " +
         "ON CONFLICT (key) DO UPDATE SET value = CASE WHEN CAST(excluded.value AS INTEGER) > CAST(meta.value AS INTEGER) THEN excluded.value ELSE meta.value END"
     const val PUT_META = "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value"
+    const val DELETE_META = "DELETE FROM meta WHERE key = ?"
 
     const val NEXT_TAG_ID = "next_tag_id"
     const val NEXT_FILE_ID = "next_file_id"
     const val VOLUMES = "volumes"
+    const val KEPT_COPY = "kept_copy"
 
     /** Every fixed statement, for the schema check. */
     val ALL_STATEMENTS = listOf(
         UPSERT_TAG, DELETE_TAG, DELETE_PRINT, UPSERT_PRINT, INSERT_LINK, DELETE_LINKS, UPSERT_RATING, DELETE_RATING,
-        DELETE_ALL_PRINTS, DELETE_ALL_TAGS, RAISE_COUNTER, PUT_META,
+        DELETE_ALL_PRINTS, DELETE_ALL_TAGS, RAISE_COUNTER, PUT_META, DELETE_META,
     )
 
     /**
@@ -215,6 +217,7 @@ object TagsSql {
             Stmt(RAISE_COUNTER, listOf(NEXT_FILE_ID, op.nextFileId.toString())),
         )
         is TagOp.SetVolumes -> listOf(Stmt(PUT_META, listOf(VOLUMES, encodeVolumes(op.names))))
+        is TagOp.SetKeptCopy -> listOf(if (op.on) Stmt(PUT_META, listOf(KEPT_COPY, "1")) else Stmt(DELETE_META, listOf(KEPT_COPY)))
         is TagOp.PutFile -> buildList {
             val f = op.file
             add(Stmt(UPSERT_PRINT, listOf(f.fileId, f.key.id, f.key.path, f.key.name, f.key.size, f.missingSinceMs)))
@@ -237,6 +240,7 @@ object TagsSql {
         for (f in library.entries) addAll(render(TagOp.PutFile(f)))
         addAll(render(TagOp.SetCounters(library.nextTagId, library.nextFileId)))
         addAll(render(TagOp.SetVolumes(library.volumes)))
+        addAll(render(TagOp.SetKeptCopy(library.keptCopy)))
     }
 
     private fun encodeVolumes(names: Set<String>): String = names.sorted().joinToString("\n")
@@ -264,6 +268,7 @@ object TagsSql {
             nextTagId = meta[NEXT_TAG_ID]?.toLongOrNull() ?: 1,
             nextFileId = meta[NEXT_FILE_ID]?.toLongOrNull() ?: 1,
             volumes = decodeVolumes(meta[VOLUMES]),
+            keptCopy = meta[KEPT_COPY] == "1",
         )
     }
 }

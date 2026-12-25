@@ -50,6 +50,12 @@ interface TagPersistence {
 
     /** Replaces everything stored with [library] (heals the file after a failed write). */
     fun rewrite(library: TagLibrary)
+
+    /**
+     * True once after a damaged file was moved aside and a new one started: the store then keeps the notice "a copy was kept"
+     * (it is written with the tags, so it survives a restart) until the user dismisses it.
+     */
+    fun takeKeptCopy(): Boolean = false
 }
 
 /**
@@ -82,7 +88,15 @@ class TagStore internal constructor(
             if (loaded != null) break
             if (attempt < loadAttempts && retryPauseMs > 0) Thread.sleep(retryPauseMs)
         }
-        if (loaded != null) state.value = loaded.warm() else unreadableState.value = true
+        if (loaded != null) state.value = withKeptCopyNotice(loaded).warm() else unreadableState.value = true
+    }
+
+    /** [loaded], with the notice on when the file just read is a new one started in place of a damaged one (it is written like any change). */
+    private fun withKeptCopyNotice(loaded: TagLibrary): TagLibrary {
+        if (!persistence.takeKeptCopy()) return loaded
+        val change = loaded.setKeptCopy(true) ?: return loaded
+        writer.execute { write(change.ops) }
+        return change.library
     }
 
     /** Everything, as of the last change. */
@@ -97,7 +111,7 @@ class TagStore internal constructor(
     fun retryLoad(): Boolean = synchronized(this) {
         if (!unreadableState.value) return true
         val loaded = persistence.load() ?: return false
-        state.value = loaded.warm()
+        state.value = withKeptCopyNotice(loaded).warm()
         unreadableState.value = false
         true
     }
@@ -128,6 +142,11 @@ class TagStore internal constructor(
      * happened since (a rename, a photo that moved to another id) stays. Null when there was nothing left to undo.
      */
     fun undo(u: TagUndo): TagChange? = update { it.undo(u) }
+
+    /** The user has seen that a damaged tags file was set aside: the notice goes, for good. */
+    fun dismissKeptCopy() {
+        update { it.setKeptCopy(false) }
+    }
 
     /** A tag with this name (the one that has it, when there is one); null when [name] cannot name a tag. */
     fun create(name: String, colour: Int = 0): Tag? = update { it.create(name, colour) }?.tag
@@ -247,23 +266,25 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
     }
 
     /**
-     * Moves a damaged file aside, with its own journal files, under the first free backup name ([TagsSql.backupSuffix]). A
-     * backup is never overwritten and the database is never deleted: when no name is free or the move fails, the file stays
-     * where it is, the open fails again, and the tags show as unreadable with nothing written.
+     * Moves a damaged file aside ([TagFiles.keepAside]): never deleted, a backup never overwritten; when no name is free or the
+     * move fails, the file stays where it is, the open fails again, and the tags show as unreadable with nothing written.
+     * When it is moved, the next open starts a new file and the store tells the user ([takeKeptCopy]).
      */
     private fun keepAside(db: SQLiteDatabase) {
         val path = db.path
         runCatching { db.close() }
-        val file = File(path)
-        val suffix = TagsSql.backupSuffix { File(path + it).exists() }
-        if (suffix == null || !file.renameTo(File(path + suffix))) {
+        val suffix = TagFiles.keepAside(File(path))
+        if (suffix == null) {
             Log.e(TAG, "keepAside: the tags database is damaged and could not be moved aside; it is left as it is")
             return
         }
-        // Its journal files describe the damaged file: they go with it, and must not meet the new one.
-        for (extra in TagsSql.SIDECARS) File(path + extra).takeIf { it.exists() }?.renameTo(File(path + suffix + extra))
+        movedAside = true
         Log.w(TAG, "keepAside: the tags database was damaged; kept as tags.db$suffix and started again")
     }
+
+    @Volatile private var movedAside = false
+
+    override fun takeKeptCopy(): Boolean = movedAside.also { movedAside = false }
 
     @Synchronized
     override fun load(): TagLibrary? = try {

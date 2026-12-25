@@ -407,6 +407,16 @@ class TagsSqlTest {
     }
 
     @Test
+    fun theKeptCopyNoticeRoundTripsAndGoesWhenDismissed() {
+        assertTrue(load(render(TagOp.SetKeptCopy(true))).keptCopy)
+        assertFalse(load(render(TagOp.SetKeptCopy(true)) + "\n" + render(TagOp.SetKeptCopy(false))).keptCopy)
+        assertFalse(load("").keptCopy)
+        // A full rewrite keeps it as it is.
+        val on = TagLibrary.EMPTY.setKeptCopy(true)!!.library
+        assertTrue(load(Sqlite3Cli.render(emptyList()) + TagsSql.rewrite(on).joinToString("\n") { Sqlite3Cli.bind(it) }).keptCopy)
+    }
+
+    @Test
     fun aRemapIsOneEntryUpdatedInPlace() {
         val (lib, _, _) = seeded()
         val a = item(1, name = "a.jpg", size = 11)

@@ -399,6 +399,22 @@ class TagsTest {
         assertEquals(TagNames.key(composed), TagNames.key(decomposed))
     }
 
+    // --- The "a copy was kept" notice ---
+
+    @Test
+    fun theKeptCopyNoticeIsSetOnceAndDismissedOnce() {
+        val shown = TagLibrary.EMPTY.setKeptCopy(true)!!
+        assertTrue(shown.library.keptCopy)
+        assertEquals(listOf<TagOp>(TagOp.SetKeptCopy(true)), shown.ops)
+        assertNull(shown.library.setKeptCopy(true))
+        val gone = shown.library.setKeptCopy(false)!!
+        assertFalse(gone.library.keptCopy)
+        assertNull(gone.library.setKeptCopy(false))
+        // It survives every other change.
+        val (l, beach) = made(shown.library, "beach")
+        assertTrue(tagged(l, beach, a).keptCopy)
+    }
+
     // --- Two photos, one id ---
 
     private fun tagged(lib: TagLibrary, tag: Tag, vararg items: com.markfoundry.gallery.data.MediaItem) = lib.addTags(items.toList(), listOf(tag.id)).library

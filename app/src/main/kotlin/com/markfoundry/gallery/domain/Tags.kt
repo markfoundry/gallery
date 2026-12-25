@@ -67,6 +67,9 @@ sealed interface TagOp {
 
     /** The external volumes that held tagged photos when last looked at (what clean-up checks before it forgets anything). */
     data class SetVolumes(val names: Set<String>) : TagOp
+
+    /** Whether the notice "the saved tags were unreadable and a copy was kept" is still to be shown (kept until it is dismissed). */
+    data class SetKeptCopy(val on: Boolean) : TagOp
 }
 
 /** One entry before and after a change ([before] null: it was made by the change, [after] null: the change forgot it). */
@@ -134,6 +137,8 @@ class TagLibrary private constructor(
     val nextFileId: Long,
     /** The external volumes known to hold tagged photos (see [reconcile]). */
     val volumes: Set<String>,
+    /** The saved tags were damaged and a copy of that file was kept; the screens say so once, until the user dismisses it. */
+    val keptCopy: Boolean = false,
 ) {
     private val byId: Map<Long, Tag> = tags.associateBy { it.id }
     private val byName: Map<String, Tag> = tags.associateBy { TagNames.key(it.name) }
@@ -296,6 +301,10 @@ class TagLibrary private constructor(
     }
 
     // --- Tags ---
+
+    /** Shows or dismisses the notice that a damaged tags file was set aside; null when it already is as asked. */
+    fun setKeptCopy(on: Boolean): TagChange? =
+        if (on == keptCopy) null else TagChange(derive(keptCopy = on), listOf(TagOp.SetKeptCopy(on)))
 
     /** A new tag, or the one that has this name already (nothing changes then). Null when [raw] cannot name a tag. */
     fun create(raw: String, colour: Int = 0): TagChange? {
@@ -672,7 +681,8 @@ class TagLibrary private constructor(
         nextTagId: Long = this.nextTagId,
         nextFileId: Long = this.nextFileId,
         volumes: Set<String> = this.volumes,
-    ) = TagLibrary(if (tags === this.tags) tags else tags.sortedBy { TagNames.key(it.name) }, files, nextTagId, nextFileId, volumes)
+        keptCopy: Boolean = this.keptCopy,
+    ) = TagLibrary(if (tags === this.tags) tags else tags.sortedBy { TagNames.key(it.name) }, files, nextTagId, nextFileId, volumes, keptCopy)
 
     companion object {
         const val MAX_STARS = 5
@@ -702,6 +712,7 @@ class TagLibrary private constructor(
             nextTagId: Long = 1,
             nextFileId: Long = 1,
             volumes: Set<String> = emptySet(),
+            keptCopy: Boolean = false,
         ): TagLibrary {
             val sorted = tags.distinctBy { it.id }.sortedBy { TagNames.key(it.name) }
             val ids = sorted.mapTo(HashSet()) { it.id }
@@ -712,7 +723,7 @@ class TagLibrary private constructor(
             }
             val nt = maxOf(nextTagId, (sorted.maxOfOrNull { it.id } ?: 0L) + 1, 1L)
             val nf = maxOf(nextFileId, (files.maxOfOrNull { it.fileId } ?: 0L) + 1, 1L)
-            return TagLibrary(sorted, kept, nt, nf, volumes)
+            return TagLibrary(sorted, kept, nt, nf, volumes, keptCopy)
         }
     }
 }
