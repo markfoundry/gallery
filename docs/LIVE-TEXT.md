@@ -1,30 +1,45 @@
 # Live Text: copy text from a photo, search the text in photos
 
-Branch `feat/livetext`, 25 Dec 2026. Two PP-OCRv4 files run on the ONNX Runtime the app already has. They are inside the
-app (section 1), Live Text downloads nothing, and nothing leaves the phone. **It has never run on a real photo taken with a camera**: the checks below are
-unit tests against fakes and synthetic maps, plus four rendered images on the emulator (section 9). Every threshold is
-UNVERIFIED until the phone has run it (section 8).
+Branch `feat/livetext`, 25 Dec 2026. Two PP-OCRv4 files run on the ONNX Runtime the app already has. They are **downloaded
+on request** through the model catalogue (section 1), not bundled in the APK and not in git, and nothing leaves the phone.
+**It has never run on a real photo taken with a camera**: the checks below are unit tests against fakes and synthetic maps,
+plus four rendered images on the emulator (sections 9 to 11). Every threshold is UNVERIFIED until the phone has run it
+(section 8).
 
-## 1. The two files (bundled, read through the model store's seam)
+## 1. The two files (downloaded on request, read through the model store's seam)
 
-| File in `assets/models/` | Source | Bytes | SHA-256 |
+Owner decision 25 Dec 2026 (APK size, one story for Play): the Live Text models are downloaded through the model catalogue, never
+bundled. `ModelCatalog.OCR` (docs/models.md section 10.2) holds them:
+
+| File (`no_backup/models/ppocr-v4/`) | Source | Bytes | SHA-256 |
 |---|---|---|---|
-| `ocr_detector.onnx` | RapidOCR `PP-OCRv4/ch_PP-OCRv4_det_infer.onnx`, Apache-2.0 | 4,745,517 | `d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9` |
-| `ocr_recognizer.onnx` | RapidOCR `PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx`, Apache-2.0 | 10,857,958 | `48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b` |
+| `ocr_det.onnx` | RapidOCR `PP-OCRv4/ch_PP-OCRv4_det_infer.onnx`, Apache-2.0 | 4,745,517 | `d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9` |
+| `ocr_rec.onnx` | RapidOCR `PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx`, Apache-2.0 | 10,857,958 | `48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b` |
 
-The same two files are in the downloadable catalogue (`ModelCatalog.OCR`, `ocr_det.onnx` and `ocr_rec.onnx`, same sizes
-and SHA-256; `OcrModelSourceTest` fails if the two lists ever differ). Live Text asks for them through
-`OcrModelSource` (`ml/ocr/OcrModelSource.kt`) on top of `BundledOrDownloaded`: a copy under `Settings > Privacy > Downloaded
-models` wins, else the copy inside the app, and either way the bytes are hashed against the pin before ONNX Runtime sees
-them. Nothing in Live Text starts a download today, because the copy inside the app is always there (section 11).
+Both are at `https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/`. The files stay in `~/markLab/gallery/tmp/models/dl/`
+on the build machine and out of `app/src/main/assets` and out of git (`OcrModelSourceTest.noOcrFileIsInTheApp` fails if one
+comes back; the earlier bundled copies were removed from this branch's history).
 
-Pinned in `ml/Models.kt` (`ModelFiles.OCR_*`). The pins are in `ModelFiles.ocrPins()`, **not** in `pins()`: People's
-status check hashes every pinned file, and these are not People's. `OcrModelFilesTest` hashes the bundled files against
-them; `OcrService` hashes them once per process before it loads them. Licences: `licenses/Apache-2.0-PaddleOCR.txt` and
-`licenses/Apache-2.0-RapidOCR.txt` (fetched from the upstream repositories, not typed), `res/raw/licence_apache_2_*.txt`,
-NOTICE, Settings > About > Open source licences.
+- **Asking for them**: `OcrModelSource` (`ml/ocr/OcrModelSource.kt`) on top of `BundledOrDownloaded(store) { null }`: the
+  downloaded copy, hashed against the pin twice (the store, then here), or a clean `ModelLoadException`. `OcrService.available()`
+  says whether both files are there.
+- **Dictionary**: there is no dictionary file to name or pin. The recogniser's 6,623-character list is the model file's own
+  `character` metadata (below); `OnnxMetadata` reads it when the model loads and it is never copied out, shipped or downloaded
+  by itself. NOTICE says so. RapidOCR's notes on dictionaries were not available offline, so the owner may want to confirm
+  that the embedded list falls under the model's Apache-2.0 grant; if it does not, the way out is a recogniser that does
+  not embed it, which this design cannot use (UNVERIFIED).
+- **Without the files** (a fresh install, a deleted model, a failed download): the viewer reads nothing and shows a "Get Live
+  Text" chip; the index pass is not scheduled (and `runScan` returns `MODEL_FAILED` without touching a photo, so nothing is marked
+  failed); Settings > Live Text shows Model files with Download (about 15 MB), progress, Cancel and Try again; the index row
+  says it waits for the model files and offers no Scan now. Search still finds what an earlier index holds. Nothing crashes.
+- **Ready again**: a finished download flips `ModelUi.Ready`, which restarts the viewer's read and `LiveTextSync` (it
+  schedules the daily and catch-up passes). Deleting the model under Settings > Privacy > Downloaded models switches it off
+  at once (`available()` is not remembered).
+- Licences: `licenses/Apache-2.0-PaddleOCR.txt` and `licenses/Apache-2.0-RapidOCR.txt` (fetched from the upstream
+  repositories, not typed), `res/raw/licence_apache_2_*.txt`, NOTICE, Settings > About > Open source licences. The consent sheet
+  shows the catalogue's own "Apache License 2.0" line.
 
-What the files really contain (read from the bundled bytes with a protobuf parser, not assumed):
+What the files really contain (read from the real bytes with a protobuf parser, not assumed; the check that needs the file runs when `MODEL_FILES_DIR` points at it):
 
 - Detector: input `x` `[N, 3, H, W]` float, output `sigmoid_0.tmp_0` `[N, 1, H, W]`, already a sigmoid. Opset 12.
 - Recogniser: input `x` `[N, 3, ?, W]`, output `softmax_11.tmp_0` `[N, T, 6625]`, already a softmax. Opset 12.
@@ -66,6 +81,10 @@ When a photo settles (the pager stops on it) and stays for 250 ms, it is read of
 Not read: videos, items in the Trash, files another app handed over, items MediaStore left untyped. A Motion Photo is read
 from its still. Results are kept in memory, by photo and modified time, 24 at a time (`OcrCache`); nothing is written.
 
+- Without the model files the chips row shows **Get Live Text** (cloud icon, black 50%, dotted in Dot) on a photo Live Text could
+  read, instead: tapping it asks (`ModelDownloads.request(ModelCatalog.OCR)`: the consent sheet names the files, the host and
+  the size; Not now allows nothing). It is a chip and never a sheet by itself; once tapped it stays away until the next start
+  (kept in memory only, `LiveTextRuntime.offerAsked`), and a failed download shows it again. Turning Live Text off removes it.
 - A **Text** chip joins the chips under the top bar, only if text was found. It is the Motion chip's sibling: black 50% (Dot:
   black and dotted), white with black text while open, with a signal dot in Dot.
 - Tapping it opens the overlay in the zoomed layer, so the lines follow pinch and pan. Strokes keep their screen width
@@ -125,14 +144,16 @@ and the Vault never appear (the search only sees the visible library).
 ## 6. Settings (Settings > Live Text)
 
 `liveTextEnabled` (on), `liveTextIndex` (on, "Search text in photos"), `liveTextCharging` (on, "Only while charging").
-Progress ("Indexed 1,240 of 6,252", time left), Scan now, Pause and Resume, "Delete text index" (stops the pass, removes the
+Model files (state, Download (about 15 MB), progress, Cancel, Try again; Delete is under Privacy > Downloaded models). Progress ("Indexed 1,240 of 6,252", time left), Scan now, Pause and Resume, "Delete text index" (stops the pass, removes the
 file). Honest copy at the top: printed Chinese and English only, no handwriting, no Hindi or other scripts yet, plain text on
 the phone. Privacy page: a Live Text row with the size of the index. Everything is in the settings search.
 
 ## 7. Public API and integrator notes
 
-- `ModelFiles.OCR_DETECTOR`, `OCR_RECOGNIZER`, `OCR_*_SHA256`, `OCR_*_BYTES`, `ocrPins()`.
-- `OcrFiles` (`DETECTOR`, `RECOGNIZER`, `assetName`) and `OcrModelSource(model, BundledOrDownloaded)` with `bytes(name)` and `available()`.
+- No entry in `ModelFiles` any more: the pins are `ModelCatalog.OCR` (main's), the names `OcrFiles.DETECTOR` and `RECOGNIZER`.
+- `OcrFiles` (`DETECTOR`, `RECOGNIZER`) and `OcrModelSource(model, BundledOrDownloaded)` with `bytes(name)` and `available()`;
+  `LiveTextRuntime.offerAsked`; `LiveTextOffer.shows(ModelUi?, askedThisRun)`; `LiveTextText.action(..., modelReady)` and
+  `indexLine(..., modelReady = ...)`.
 - `LiveTextRuntime.get(context)`: `read(id, modifiedSec)` (the viewer), `search(query, allowed)` returns `TextHit(id, snippet)`,
   `warm()`, `runScan`, `coverage`, `deleteIndex`, `progress`, `index`, `version`, `counts()`, `cache`.
 - `TextIndexStore` (interface) and `SqliteTextIndexStore`; `TextScanner`; `OcrEngine(detector, recognizer, alphabet)`.
@@ -171,7 +192,8 @@ only when the box is much taller than wide), vertical Chinese, handwriting, any 
   licence wiring, and the Search merge. The real models cannot load on the JVM (no native ONNX Runtime), so the engine
   tests use `FakeRunner`.
 - Emulator (`emulator-5556`, x86_64, debug harness `LiveTextHarnessActivity`, debug builds only) and a RELEASE build: see
-  section 10.
+  sections 10 and 11. The runs in section 10 were made while the models were still bundled in the APK; section 12 is the
+  same app with the models downloaded on request.
 
 ## 10. Emulator results
 
@@ -243,19 +265,18 @@ default 1.6: raise if the boxes cut letters on camera photos), the missing space
 l in sans-serif type, the overlay look on a real photo, indexing speed on a phone chip (the emulator is x86_64 on a Mac), and
 the memory of a 48 MP photo.
 
-## 11. Going download-only (for the integrator)
+## 11. Moving from bundled to downloaded (what changed, 25 Dec 2026)
 
-`docs/models.md` section 10.8 describes the seam; this is what is left to do for Live Text, if the owner wants the 15 MB out
-of the APK:
+The models were bundled until the owner's decision of 25 Dec 2026 (the section 10 runs). Changes:
 
-1. Delete `app/src/main/assets/models/ocr_detector.onnx` and `ocr_recognizer.onnx`, and the `bundled` lambda in `OcrService`
-   (pass `{ null }`); drop `OcrModelFilesTest.theBundledFilesMatchTheirPins` and the README size line (55 MB back to 40 MB).
-2. Where Live Text finds the models missing (`OcrService.available()` is false), show the download: on the Live Text page,
-   `rememberModelDownloads()` and `downloads.request(ModelCatalog.OCR)` behind a "Download (about 15 MB)" button, with
-   `rememberModelUi(ModelCatalog.OCR)` for the progress. The viewer chip and the index pass already do nothing while the
-   models cannot be read (`LiveTextRuntime.read` returns null; the pass ends as a model failure).
-3. Rewrite the README, PRIVACY.md and `LiveTextText.PRIVACY` lines that say the models are inside the app, and the NOTICE
-   entry ("bundled in the app").
+1. `assets/models/ocr_detector.onnx` and `ocr_recognizer.onnx` removed from the tree and from this branch's history (the branch was
+   never pushed); `ModelFiles.OCR_*`, `ocrPins()` and `OcrModelFilesTest` removed; the catalogue pins replace them.
+2. `OcrService` reads through `OcrModelSource` with nothing bundled. `LiveTextRuntime.read` and `runScan` return early without
+   the files; `LiveTextScheduler.sync` schedules nothing without them.
+3. Screens: the viewer's "Get Live Text" chip (`LiveTextOffer`, `LiveTextOfferChip`), Settings > Live Text > Model files
+   (`LiveTextModelRow`, the registry card `liveTextModel`), the index row waiting line.
+4. Words: NOTICE ("downloaded on request", the dictionary note), PRIVACY.md, README (size 55 MB back to 40 MB, a Live Text line of
+   15 MB), `LiveTextText.PRIVACY`, docs/models.md, the licences comment.
 
-Not done here because it changes first use (the feature would be dead until a 15 MB download is accepted) and the download
-path cannot be run on this machine (no real host may be reached).
+Not changed: the consent, host list, downloader and worker of the model downloads (main's, as merged). The download itself was
+not run against the real host from here (no real host may be reached): UNVERIFIED on a phone, the same list as docs/models.md 10.9.

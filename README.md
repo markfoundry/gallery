@@ -121,10 +121,10 @@ A few features need a model file that is too big to ship inside the app. Photos 
 
 ### Live Text
 
-Open a photo with writing in it and a small Text button appears. Tap it, pick the lines you want, then copy or share them. Search finds photos by the words in them.
+Open a photo with writing in it and a small Text button appears (once the model files below are on the phone). Tap it, pick the lines you want, then copy or share them. Search finds photos by the words in them.
 
 - **On by default.** Settings > Live Text turns it off, and turns off the search side separately.
-- **Nothing leaves the phone.** The two text models (PP-OCRv4 from PaddleOCR, in the ONNX files by RapidOCR) are inside the app, about 15 MB, so Live Text needs no download.
+- **Two model files, downloaded once.** Live Text reads with PP-OCRv4 from PaddleOCR, in the ONNX files by RapidOCR, about 15 MB. They are not inside the app: the first time you want Live Text, a sheet names the files and where they come from, and nothing downloads until you say Download. After that it works offline, and your photos and the words found never leave the phone.
 - **Searching text needs an index.** Photos reads each photo once, while the phone is charging by default, and keeps the text it finds in its own storage as plain text (not encrypted). Settings > Live Text shows the progress and deletes the index.
 - **Printed Chinese and English only.** No handwriting, no upside-down text, and no Hindi or other scripts yet. It is new and is being tuned on real photos.
 
@@ -221,8 +221,9 @@ Not in the app yet:
 
 - Android 11 or newer.
 - A phone with a 64-bit ARM processor (arm64), which most recent phones have.
-- About 55 MB of space for the app (the two Live Text models are 15 MB of it).
+- About 40 MB of space for the app.
 - Smart search: about 150 MB more for its model files, plus the small index. Downloading them needs an internet connection once; searching never does.
+- Live Text: about 15 MB more for its two model files, downloaded once when you ask, plus the small text index.
 
 Some parts need a newer Android: media management and AVIF need Android 12, choosing only some photos needs Android 14.
 

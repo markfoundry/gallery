@@ -75,7 +75,7 @@ Each face vector and each name is encrypted with a key that is itself locked by 
 | `livetext/text-index.db` | no_backup | One row per photo Live Text has looked at: the text it found, as plain text and a lower-case copy for searching, a count of lines, and the photo's modified time. A photo with no text has a row with nothing in it, so it is not read again |
 | `livetext/state.json` | no_backup | Whether Live Text indexing is paused |
 
-The text is not encrypted: the file is private to the app and Android never backs it up, but anyone who can read the app's storage (a rooted phone) can read what your photos say. Turn the search index off, or delete it, if that matters to you. The text you see in the viewer is read from the photo when you open it and kept only in memory. The index is not made at all while Live Text or "Search text in photos" is off. Videos, Trash, hidden albums and the Vault are never read. The two Live Text models are inside the app and are never downloaded.
+The text is not encrypted: the file is private to the app and Android never backs it up, but anyone who can read the app's storage (a rooted phone) can read what your photos say. Turn the search index off, or delete it, if that matters to you. The text you see in the viewer is read from the photo when you open it and kept only in memory. The index is not made at all while Live Text or "Search text in photos" is off. Videos, Trash, hidden albums and the Vault are never read. The two Live Text model files are not inside the app: they are downloaded once, after you say yes (see the model downloads section), and without them Live Text does nothing.
 
 **Vault** (only after you set it up)
 
@@ -204,7 +204,7 @@ Clearing storage or uninstalling removes every file listed above, the Vault and 
 
 ## Third parties
 
-No third party receives any of your data. The code that opens a connection is one file, and tests fail if other code does, or if a networking or analytics library is added. The only parties your phone talks to are the file hosts above, and only when you download a model. They see your IP address and the file you asked for. The two face models for People and the two text models for Live Text are inside the app. The Smart search and Cutout models are downloaded after you say yes, or added by you. Their licences are in [NOTICE](NOTICE).
+No third party receives any of your data. The code that opens a connection is one file, and tests fail if other code does, or if a networking or analytics library is added. The only parties your phone talks to are the file hosts above, and only when you download a model. They see your IP address and the file you asked for. The two face models for People are inside the app. The Smart search, Live Text and Cutout models are downloaded after you say yes, or added by you. Their licences are in [NOTICE](NOTICE).
 
 ## Questions
 

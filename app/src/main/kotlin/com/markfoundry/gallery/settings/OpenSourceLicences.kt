@@ -17,7 +17,7 @@ object OpenSourceLicences {
         MIT_CLIP("MIT License (OpenAI CLIP)", "licence_mit_clip", "Copyright (c) 2021 OpenAI"),
         /** YuNet's own MIT licence (its copyright line): the face detector People ships in the APK. */
         MIT_YUNET("MIT License (YuNet)", "licence_mit_yunet", "Copyright (c) 2020 Shiqi Yu"),
-        /** PaddleOCR's own Apache-2.0 file (its copyright line), from upstream: the PP-OCRv4 models Live Text ships. */
+        /** PaddleOCR's own Apache-2.0 file (its copyright line), from upstream: the PP-OCRv4 models Live Text uses (downloaded on request). */
         APACHE_2_PADDLEOCR("Apache License 2.0 (PaddleOCR)", "licence_apache_2_paddleocr", "Copyright (c) 2016 PaddlePaddle Authors"),
         /** RapidOCR's own Apache-2.0 file (its copyright line), from upstream: the ONNX conversion of those models. */
         APACHE_2_RAPIDOCR("Apache License 2.0 (RapidOCR)", "licence_apache_2_rapidocr", "Copyright (c) 2021 RapidAI"),
@@ -61,7 +61,7 @@ object OpenSourceLicences {
 
     /**
      * Model files, not libraries. Smart search's is not in the APK (downloaded after the user agrees, or added by the user, docs/models.md section 10); People's two
-     * face models and Live Text's two OCR models are in the APK (`assets/models/`, docs/models.md, docs/LIVE-TEXT.md). Their licences are listed with the app's notices too,
+     * face models are in the APK (`assets/models/`, docs/models.md); Live Text's two OCR models are downloaded like Smart search's (docs/LIVE-TEXT.md). Their licences are listed with the app's notices too,
      * in a group of their own.
      */
     val models = listOf(
