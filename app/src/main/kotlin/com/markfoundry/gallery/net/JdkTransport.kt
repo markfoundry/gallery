@@ -6,8 +6,8 @@ import java.net.URL
 
 /**
  * The one place a connection is opened: `HttpsURLConnection` from the JDK, no OkHttp, no new dependency. One GET per
- * call, no redirect following (the gateway checks each hop), no cache (`useCaches = false`, which makes the JDK add a fixed
- * `Cache-Control: no-cache` and `Pragma: no-cache`), and no cookie jar is installed. It sets exactly the
+ * call, no redirect following (the gateway checks each hop), no cache (`useCaches = false`; the JDK then adds a fixed
+ * `Cache-Control: no-cache` and `Pragma: no-cache`, Android's own stack adds nothing), and no cookie jar is installed. It sets exactly the
  * headers it is given, so the default user agent (which names the Android version and the phone) is never sent.
  * Cleartext is refused unless [allowCleartext], which only tests and the debug harness pass.
  */

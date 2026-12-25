@@ -416,8 +416,9 @@ its pinned size and SHA-256. The big files are not in the repository; the check 
 - **Redirects:** at most 5, each target checked again, relative `Location` values resolved against the current address
   (Hugging Face answers small files with one).
 - **No cookies, no cache, no referrer.** Headers: `User-Agent: Photos-model-download`, `Accept: application/octet-stream`,
-  `Accept-Encoding: identity`, and `Range` and `If-Range` when resuming. The platform adds `Host` and `Connection`, and,
-  because `useCaches` is off, `Cache-Control: no-cache` and `Pragma: no-cache` (see 10.9 for what Android really sent).
+  `Accept-Encoding: identity`, and `Range` and `If-Range` when resuming. The platform adds `Host` and `Connection`. `useCaches` is
+  off; the JDK then adds a fixed `Cache-Control: no-cache` and `Pragma: no-cache` (the unit test sees them), but Android's own stack sent
+  neither (10.9).
   `If-Range` is the ETag or Last-Modified the server itself gave for that file, sent back unchanged so the server can tell the
   file has not changed; a value that is not printable ASCII (or longer than 256 characters) is never stored for resuming.
 - **More than one request per file.** Each redirect hop and each resume or retry is another GET (at most 5 hops per attempt).
@@ -503,6 +504,16 @@ Android's own `HttpURLConnection` really sent, read from the server: `User-Agent
 `Accept: application/octet-stream`, `Accept-Encoding: identity`, `Host`, `Connection: Keep-Alive`, and `Range` and
 `If-Range` when resuming. Nothing else (no cookie, no referer, no language header). The same screens were checked on a
 release (shrunk) build with an empty crash log; the downloader itself is not started there (it would reach a real host).
+
+Checked again on the emulator after the review fixes (25 Dec, harness started from adb, the same local server): the same five steps,
+now with `.dl` files (the part was 1,048,576 bytes after the dropped connection, none was left after the second run), the same
+request headers (`Accept`, `Accept-Encoding: identity`, `Connection: Keep-Alive`, `Host`, `User-Agent: Photos-model-download`, and
+`Range: bytes=1048576-` with `If-Range: "v1"` on the resume), and, with `useCaches` off, no `Cache-Control` and no `Pragma` from Android.
+On the release build: a 3 second MP4 played through the file/content-only media source (position and frames advancing), its details
+sheet read the frame rate and codec through the scheme-checked reader, and Settings > Privacy showed the new Internet row ("Downloads
+off"), the reworded notification and background rows, the master-switch text on the Allow dialog (cancelled, nothing allowed) and the
+Smart search page, all in the Dot look. Not done on the device: the audio player (same media source, guard test only), the Standard
+look, and anything with a real host.
 
 UNVERIFIED (nothing was downloaded from a real host by the app):
 - Resume against the real Hugging Face and GitHub servers (`Range` and `If-Range` through their CDNs, including a `206`

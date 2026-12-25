@@ -30,11 +30,12 @@ class JdkTransportTest {
     }
 
     @Test
-    fun cachingIsOffSoNothingIsKeptOrReplayedFromADiskCache() {
+    fun onTheJvmTurningCachingOffAddsOnlyAFixedNoCachePair() {
         server.serve("/x", ByteArray(10))
         JdkTransport(allowCleartext = true).get(server.base + "/x", ModelGateway.FIXED_HEADERS).close()
         val sent = server.requests.single().headers
-        // useCaches = false makes the JDK add a fixed "no-cache" pair; neither names the user or the phone.
+        // On the JVM, useCaches = false makes the JDK add a fixed "no-cache" pair (Android's stack sends neither: checked on the emulator);
+        // neither names the user or the phone.
         assertEquals("no-cache", sent["cache-control"])
         assertEquals("no-cache", sent["pragma"])
     }

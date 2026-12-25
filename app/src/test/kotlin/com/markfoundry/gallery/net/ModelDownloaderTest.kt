@@ -96,7 +96,7 @@ class ModelDownloaderTest {
         assertEquals("GET", req.method)
         assertEquals("Photos-model-download", req.headers["user-agent"])
         assertEquals("identity", req.headers["accept-encoding"])
-        // cache-control and pragma are the fixed "no-cache" the JDK adds because the transport turns caching off.
+        // cache-control and pragma: the fixed "no-cache" pair the JVM (not Android) adds because the transport turns caching off.
         val allowed = setOf("host", "user-agent", "accept", "accept-encoding", "connection", "range", "if-range", "cache-control", "pragma")
         assertEquals(emptySet<String>(), req.headers.keys - allowed)
         assertNull(req.headers["cookie"])
