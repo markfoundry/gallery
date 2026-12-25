@@ -182,22 +182,28 @@ object HeifRotate {
 
     /**
      * The Exif Orientation change (patch, new value, item) for a primary that ends up turned [primaryAngle], or null when
-     * there is nothing to change. With no Orientation tag (no Exif item, or one without the tag) there is nothing to set:
-     * the system thumbnail then follows `irot` (measured, docs/ROTATE.md). A tag that holds a value outside 1..8 is a case
-     * nobody measured, so with a [thumbnail] it refuses the file.
+     * there is nothing to change. With no Orientation tag (no Exif item, or a readable one without the tag) there is
+     * nothing to set: the system thumbnail then follows `irot` (measured, docs/ROTATE.md). An Orientation that exists but
+     * cannot be read (a LONG, a count other than 1, a damaged block) is not "none": with a [thumbnail], whose grid image
+     * follows the Exif value alone, it refuses the file. So does a value outside 1..8, which nobody measured.
      */
     private fun exifPatch(h: HeifLayout, src: ByteSource, primaryAngle: Int, thumbnail: Boolean): Triple<Patch, Int, Long>? {
         val exifItems = h.items.values.filter { it.type == "Exif" }
         if (exifItems.size > 1) unsupported("${exifItems.size} Exif items")
         val item = exifItems.firstOrNull() ?: return null
-        val ranges = h.dataRanges(item.id) ?: return null
+        val unreadable = "the Exif Orientation of this file cannot be read"
+        val ranges = h.dataRanges(item.id) ?: return if (thumbnail) unsupported(unreadable) else null
         if (ranges.size != 1) unsupported("Exif item in ${ranges.size} pieces")
         val r = ranges[0]
         val head = src.read(r.start, 4)
-        if (head.size < 4) return null
+        if (head.size < 4) return if (thumbnail) unsupported(unreadable) else null
         val tiff = r.start + 4 + Isobmff.u32(head, 0)
-        if (tiff + 8 > r.end) return null
-        val found = JpegOrientation.inTiff(src, tiff, r.end) ?: return null
+        if (tiff + 8 > r.end) return if (thumbnail) unsupported(unreadable) else null
+        val found = when (val read = JpegOrientation.readTiff(src, tiff, r.end)) {
+            JpegOrientation.TiffOrientation.Absent -> return null
+            JpegOrientation.TiffOrientation.Unreadable -> return if (thumbnail) unsupported(unreadable) else null
+            is JpegOrientation.TiffOrientation.Read -> read.found
+        }
         val value = found.value
         if (value !in 1..8) {
             if (thumbnail) unsupported("Exif Orientation $value is not one the system thumbnail is known to follow")

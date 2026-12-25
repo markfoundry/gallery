@@ -86,13 +86,14 @@ class HeifBuilder {
     }
 
     /** An Exif item's payload: the 4-byte header offset, "Exif\0\0", a TIFF block with [orientation] (null: no Orientation tag at all). */
-    fun exifItem(id: Int, orientation: Int?, little: Boolean = false, inIdat: Boolean = false) {
+    fun exifItem(id: Int, orientation: Int?, little: Boolean = false, inIdat: Boolean = false, damage: (ByteArray) -> Unit = {}) {
         val tiff = MetadataFixtures.tiff(little = little, orientation = orientation ?: 1, gps = false)
         if (orientation == null) {
             // The Orientation entry is the second of IFD0 (tag id at byte 22): it becomes the Software tag, so none is left.
             tiff[22] = if (little) 0x31 else 0x01
             tiff[23] = if (little) 0x01 else 0x31
         }
+        damage(tiff)
         val data = MetadataFixtures.Out().u32(6).ascii("Exif\u0000\u0000").bytes(tiff).toByteArray()
         item(id, "Exif", data, inIdat = inIdat)
         ref("cdsc", id, primary)
