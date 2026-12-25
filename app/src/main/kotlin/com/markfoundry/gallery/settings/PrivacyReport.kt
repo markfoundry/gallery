@@ -138,6 +138,8 @@ object PrivacyReport {
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "location-*", "A photo while its location is removed and checked"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "copy-*", "A photo or clip while it is copied into a folder"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "rotate-*", "A photo while its rotation is checked"),
+        // Efficiency (owner request 12-25): a scan that paused for a warm phone or low memory remembers how long it waits.
+        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "perf/scan-state.json", "Why a scan is paused (a warm phone, low memory, battery) and how long it waits before it looks again; gone once the scan runs"),
         // Smart search (owner request 12-25): files the user added, and what was made from them on this phone.
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/models", "The Smart search model files you added (about 150 MB), checked against their fingerprints"),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/index.bin", "512 numbers for each photo that describe what is in it, made on this phone"),

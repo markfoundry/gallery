@@ -90,6 +90,7 @@ While Smart search is off and was never set up, none of these files exist.
 | `location-*` | cache | A photo while its location is removed and checked |
 | `copy-*` | cache | A photo or clip while it is copied into a folder |
 | `rotate-*` | cache | A photo while its rotation is checked |
+| `perf/scan-state.json` | no_backup | Why a scan is paused (a warm phone, low memory, battery) and how long it waits before it looks again. Gone once the scan runs |
 
 ## What changes your shared photo library
 

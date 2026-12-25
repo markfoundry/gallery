@@ -5,16 +5,40 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import com.markfoundry.gallery.perf.MemoryPolicy
+import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.ui.thumbs.MediaThumbFetcher
 import com.markfoundry.gallery.ui.thumbs.MediaThumbKeyer
 
 class GalleryApp : Application(), SingletonImageLoader.Factory {
+    override fun onCreate() {
+        super.onCreate()
+        Perf.init(this)
+    }
+
+    /**
+     * Memory short (RUNNING_LOW or worse, or the app is a candidate to be killed): the scans let go of their models, and
+     * the thumbnail cache is emptied, not just halved as Coil does by itself. The grid reloads what it shows from the
+     * system's thumbnail cache.
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        Perf.onTrim(level)
+        if (MemoryPolicy.rank(level) >= 2) SingletonImageLoader.get(this).memoryCache?.clear()
+    }
+
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
                 add(MediaThumbKeyer())
                 add(MediaThumbFetcher.Factory())
             }
-            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+            // About 12% of the app's memory class (it was 25%): the thumbnails of a few screens. A larger cache only
+            // keeps bitmaps the grid has scrolled past, and each of them is also a texture the GPU holds (docs/EFFICIENCY.md).
+            .memoryCache { MemoryCache.Builder().maxSizePercent(context, THUMBNAIL_CACHE_SHARE).build() }
             .build()
+
+    private companion object {
+        const val THUMBNAIL_CACHE_SHARE = 0.12
+    }
 }
