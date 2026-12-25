@@ -35,6 +35,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,6 +57,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import com.markfoundry.gallery.actions.rememberMediaActions
@@ -116,7 +118,8 @@ internal object HeicStatus {
     private fun saving(s: ConvertEngine.State): Long {
         val scan = s.scan ?: return 0L
         val estimate = listOf(QualityPreset.HIGH, QualityPreset.SMALLER).firstNotNullOfOrNull { p -> s.estimates[p]?.takeIf { it.decision.canRun } } ?: return 0L
-        return estimate.savingFor(ConvertPlan.eligible(scan.candidates, scan.skipped, scan.nowMs, Allow(), olderThanWeek = false).bytes)
+        val eligible = ConvertPlan.eligible(scan.candidates, scan.skipped, scan.nowMs, Allow(), olderThanWeek = false)
+        return estimate.savingFor(eligible.bytesAtLeast(estimate.decision.smallestSample))
     }
 
     fun card(s: ConvertEngine.State): String? {
@@ -156,9 +159,16 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
     var older by rememberSaveable { mutableStateOf(false) }
     var charging by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var confirm by rememberSaveable { mutableStateOf(false) }
+    var refusal by remember { mutableStateOf<String?>(null) }
+    var resumes by remember { mutableIntStateOf(0) }
     var confirmUndo by rememberSaveable { mutableStateOf(false) }
     var more by rememberSaveable { mutableStateOf(false) }
 
+    // Free space is read again whenever the screen comes back (the user may have freed some).
+    LifecycleResumeEffect(Unit) {
+        resumes++
+        onPauseOrDispose { }
+    }
     LaunchedEffect(Unit) { engine.reload(recover = true) }
     LaunchedEffect(items) { items?.let { engine.scan(it) } }
     val allow = Allow(portraits, ultraHdr, extraImages, trimOdd)
@@ -234,7 +244,8 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
             )
             // Nothing eligible and no choice that would add photos: the reasons alone. Otherwise the options stay, so a choice
             // that turns an empty list into a full one (all Ultra HDR, say) can be reached.
-            eligible == null || choices == null || (eligible.items.isEmpty() && choices.none) -> NothingBody(eligible, padding, onAllowLocation)
+            // The 7-day option stays reachable too: turning it off may bring photos back.
+            eligible == null || choices == null || (eligible.items.isEmpty() && choices.none && !older) -> NothingBody(eligible, padding, onAllowLocation)
             else -> OptionsBody(
                 eligible = eligible,
                 s = s,
@@ -253,8 +264,10 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
                 onOlder = { older = it },
                 onCharging = { charging = it },
                 onDetails = { detailsOpen = it },
-                freeBytes = remember(estimate) { engine.freeBytes() },
-                onConvert = { confirm = true },
+                freeBytes = remember(estimate, eligible, resumes) { engine.freeBytes() },
+                refusal = refusal,
+                onRetry = { engine.estimate(preset, force = true) },
+                onConvert = { refusal = null; confirm = true },
             )
         }
     }
@@ -262,13 +275,13 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
     if (confirm && eligible != null && choices != null) {
         ConfirmDialog(
             count = eligible.items.size,
-            caveats = ConvertText.caveats(allow, choices),
+            caveats = ConvertText.caveats(allow, eligible.choices),
             replacesUndo = run?.undoable()?.isNotEmpty() == true,
             onConfirm = {
                 confirm = false
                 askNotifications {
-                    more = false
-                    engine.start(RunOptions(preset, portraits, older, onlyCharging, includeUltraHdr = ultraHdr, includeExtraImages = extraImages, trimOddSizes = trimOdd))
+                    refusal = engine.start(RunOptions(preset, portraits, older, onlyCharging, includeUltraHdr = ultraHdr, includeExtraImages = extraImages, trimOddSizes = trimOdd))
+                    if (refusal == null) more = false
                 }
             },
             onDismiss = { confirm = false },
@@ -397,10 +410,16 @@ private fun OptionsBody(
     onCharging: (Boolean) -> Unit,
     onDetails: (Boolean) -> Unit,
     freeBytes: Long,
+    refusal: String?,
+    onRetry: () -> Unit,
     onConvert: () -> Unit,
 ) {
-    val working = estimate == null || s.estimatingPreset == preset
-    val gate = ConvertText.gateLine(estimate?.decision, working, eligible.items.size, eligible.bytes, freeBytes)
+    val failed = estimate == null && s.estimateFailed == preset && s.estimatingPreset != preset
+    val working = (estimate == null && !failed) || s.estimatingPreset == preset
+    // The saving is claimed for photos as big as the samples; the room a run needs is worked out over all of them.
+    val likeSamples = estimate?.decision?.let { eligible.bytesAtLeast(it.smallestSample) } ?: eligible.bytes
+    val gate = ConvertText.gateLine(estimate?.decision, working, eligible.items.size, eligible.bytes, freeBytes, likeSampleBytes = likeSamples, failed = failed)
+    val expected = estimate?.decision?.takeIf { it.canRun }?.let { d -> d.expectedCount(eligible.countAtLeast(d.smallestSample)) }
     val offerSmaller = ConvertText.offersSmaller(estimate?.decision, smaller?.decision)
     val checkingSmaller = preset == QualityPreset.HIGH && estimate?.decision?.canRun == false && !offerSmaller && s.estimatingPreset == QualityPreset.SMALLER
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding(padding).withBar(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -409,12 +428,13 @@ private fun OptionsBody(
                 Text(ConvertText.eligible(eligible.items.size, eligible.bytes), style = MaterialTheme.typography.titleMedium)
                 Text(gate.line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (working) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = Spacing.xs))
+                if (failed) TextButton(onClick = onRetry) { Text(dotCase("Try again")) }
             }
         }
         if (offerSmaller && smaller != null) {
             item(key = "smaller") {
                 Banner(
-                    ConvertText.smallerOffer(smaller.decision, eligible.bytes),
+                    ConvertText.smallerOffer(smaller.decision, eligible.bytesAtLeast(smaller.decision.smallestSample)),
                     icon = Icons.Outlined.Info,
                     actions = listOf(BannerAction("Use Smaller") { onPreset(QualityPreset.SMALLER) }),
                 )
@@ -460,15 +480,29 @@ private fun OptionsBody(
         }
         item(key = "convert") {
             Column(Modifier.padding(top = Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                Button(onClick = onConvert, enabled = gate.canConvert, modifier = Modifier.fillMaxWidth()) {
+                // A disabled button says why for TalkBack too: the same line as under the title.
+                Button(
+                    onClick = onConvert,
+                    enabled = gate.canConvert,
+                    modifier = Modifier.fillMaxWidth().semantics { if (!gate.canConvert) stateDescription = gate.line },
+                ) {
                     Text(dotCase("Convert ${CleanupFormat.count(eligible.items.size, "photo", "photos")}"))
                 }
                 Text(
-                    ConvertText.willConvert(eligible.items.size, eligible.stay),
+                    ConvertText.willConvert(eligible.items.size, eligible.stay, expected),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = Spacing.xs),
                 )
+                // A start the engine refused (the check changed under the dialog, a run is waiting): said, not swallowed.
+                if (refusal != null) {
+                    Text(
+                        refusal,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = Spacing.xs).semantics { liveRegion = LiveRegionMode.Assertive },
+                    )
+                }
             }
         }
         if (eligible.stay > 0) {
@@ -551,7 +585,7 @@ private fun ConfirmDialog(count: Int, caveats: List<String>, replacesUndo: Boole
         title = { Text("Convert ${CleanupFormat.count(count, "photo", "photos")} to HEIC?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                Text("Each photo is saved as a HEIC next to its JPG and checked. Only then does the JPG move to Trash, where it stays for 30 days. Nothing is deleted for good.")
+                Text("Each photo is saved as a HEIC next to its JPG and checked; one whose HEIC would not look the same or be at least 10% smaller stays a JPG. Only then does a JPG move to Trash, where it stays for 30 days. Nothing is deleted for good.")
                 Text(caveats.joinToString(" "))
                 if (MediaManage.isGranted(context)) {
                     Text("The JPGs move to Trash while this screen is open, without asking (media management is on).")

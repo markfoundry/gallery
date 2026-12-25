@@ -5,7 +5,7 @@ import com.markfoundry.gallery.actions.ByteSource
 /**
  * What the converter needs to know about a JPEG's layout, read from its segments without decoding (pure, testable on
  * bytes): the first EXIF APP1, the frame (SOFn: coding, bit depth, size, components), an Adobe colour transform, ICC
- * and XMP presence, the sizes of the extra images an MPF index lists, and where the first scan starts. [imageEnd]
+ * and XMP presence, the extra images an MPF index lists (type, size, where they start), and where the first scan starts. [imageEnd]
  * then follows the entropy-coded data to the primary image's end, so bytes appended after it (a Motion Photo's video,
  * a gain map, a Samsung trailer) can be counted. A damaged or truncated file gives what could be read, never a throw.
  */
@@ -17,16 +17,29 @@ object JpegStructure {
     /** A segment's payload: [offset] of its first byte after the length field, and its [length]. */
     data class Segment(val offset: Long, val length: Int)
 
+    /**
+     * One picture after the first in an MPF index: its MP type code ([MPF_THUMBNAIL_1] and [MPF_THUMBNAIL_2] are large
+     * thumbnails, 0 is "undefined" as the gain map of an Ultra HDR file is listed, others are panorama, disparity ...),
+     * its [size] and the file offset it [start]s at (the index counts it from the start of its own header).
+     */
+    data class MpfEntry(val type: Int, val size: Long, val start: Long)
+
+    const val MPF_THUMBNAIL_1 = 0x010001
+    const val MPF_THUMBNAIL_2 = 0x010002
+
     data class Info(
         val exif: Segment?,
         val frame: Frame?,
         val adobeTransform: Int?,
         val hasIcc: Boolean,
         val xmp: String?,
-        val mpfSecondarySizes: List<Long>,
+        val mpfEntries: List<MpfEntry>,
         /** Offset of the first SOS marker, or null when none was reached. */
         val scanStart: Long?,
     ) {
+        /** The sizes of the pictures after the first in the MPF index. */
+        val mpfSecondarySizes: List<Long> get() = mpfEntries.map { it.size }
+
         /**
          * A JPEG the converter's decode and colour maths are made for: 8-bit, Huffman-coded (baseline, extended or
          * progressive), grey or YCbCr. CMYK / YCCK, 12-bit, arithmetic and lossless files keep their JPG.
@@ -59,7 +72,7 @@ object JpegStructure {
         var adobe: Int? = null
         var icc = false
         val xmp = StringBuilder()
-        var mpf: List<Long> = emptyList()
+        var mpf: List<MpfEntry> = emptyList()
         var scan: Long? = null
         var pos = 2L
         var steps = 0
@@ -91,7 +104,7 @@ object JpegStructure {
                     val id = src.read(payloadAt, minOf(payloadLength, ICC_ID.length))
                     when {
                         starts(id, ICC_ID) -> icc = true
-                        starts(id, MPF_ID) -> mpf = mpfSizes(src.read(payloadAt + MPF_ID.length, payloadLength - MPF_ID.length))
+                        starts(id, MPF_ID) -> mpf = mpfEntries(src.read(payloadAt + MPF_ID.length, payloadLength - MPF_ID.length), base = payloadAt + MPF_ID.length)
                     }
                 }
                 0xEE -> {
@@ -177,8 +190,11 @@ object JpegStructure {
         else -> Coding.OTHER
     }
 
-    /** The sizes of every image after the first in an MPF index (TIFF after "MPF\0"); empty when it cannot be read. */
-    private fun mpfSizes(t: ByteArray): List<Long> {
+    /**
+     * Every image after the first in an MPF index (TIFF after "MPF\0", whose first byte sits at [base] in the file); empty
+     * when it cannot be read. An entry's offset counts from [base], so its [MpfEntry.start] is `base + offset`.
+     */
+    private fun mpfEntries(t: ByteArray, base: Long): List<MpfEntry> {
         val tiff = Tiff.of(t) ?: return emptyList()
         val ifd = tiff.u32(4)?.takeIf { it < t.size }?.toInt() ?: return emptyList()
         val count = tiff.u16(ifd) ?: return emptyList()
@@ -188,7 +204,12 @@ object JpegStructure {
             val bytes = tiff.u32(e + 4)?.takeIf { it < t.size } ?: return emptyList()
             val at = (if (bytes <= 4) e + 8L else tiff.u32(e + 8)?.takeIf { it < t.size } ?: return emptyList()).toInt()
             val n = (bytes / 16).toInt()
-            return (1 until n).mapNotNull { i -> tiff.u32(at + 16 * i + 4) }
+            return (1 until n).mapNotNull { i ->
+                val attribute = tiff.u32(at + 16 * i) ?: return@mapNotNull null
+                val size = tiff.u32(at + 16 * i + 4) ?: return@mapNotNull null
+                val offset = tiff.u32(at + 16 * i + 8) ?: return@mapNotNull null
+                MpfEntry((attribute and 0xFFFFFF).toInt(), size, base + offset)
+            }
         }
         return emptyList()
     }
