@@ -33,10 +33,24 @@ data class MediaItem(
     val expiresSec: Long = 0,
     val addedSec: Long = 0,
     val modifiedSec: Long = 0,
+    /**
+     * MediaStore left the row untyped (MEDIA_TYPE_NONE, docs/FORMATS.md): it is not in the Images or Video
+     * collection, so it is reached through the Files table.
+     */
+    val untyped: Boolean = false,
+    /**
+     * A file another app handed over ("Open with", a share): its own Uri, used as is. Such an item is never in the
+     * library; its [id] is negative so it can never match a MediaStore row.
+     */
+    val source: Uri? = null,
 ) {
     val uri: Uri
-        get() = ContentUris.withAppendedId(
-            if (isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+        get() = source ?: ContentUris.withAppendedId(
+            when {
+                untyped -> MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                isVideo -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            },
             id,
         )
 }

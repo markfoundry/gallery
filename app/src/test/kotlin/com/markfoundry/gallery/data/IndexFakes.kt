@@ -100,7 +100,7 @@ class FakeMediaStore(private val volume: String = "external_primary") : MediaPro
 
     /** What the screens should show: a full read, resolved the way [MediaSource] does. */
     fun truth(nowMs: Long, zone: ZoneId): List<MediaItem> =
-        live.values.map { it.item(nowMs, zone) }.sortedWith(LibraryIndex.NEWEST_FIRST)
+        live.values.filter { !it.hidden }.map { it.item(nowMs, zone) }.sortedWith(LibraryIndex.NEWEST_FIRST)
 
     override fun volumes(): List<VolumeStamp>? = if (failing) null else volumeNames.map { VolumeStamp(it, version, generation) }
 

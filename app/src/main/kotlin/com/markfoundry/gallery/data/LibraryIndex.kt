@@ -153,7 +153,7 @@ class LibraryIndex(
         for (item in list.orEmpty()) {
             if (out.size >= limit) break
             val e = rows[item.id] ?: continue
-            if (needsExif(e)) out += ExifJob(e.row.id, e.row.mime, e.row.modifiedSec, e.row.sizeBytes)
+            if (needsExif(e)) out += ExifJob(e.row.id, e.row.mime, e.row.modifiedSec, e.row.sizeBytes, e.row.untyped)
         }
         out
     }
@@ -301,7 +301,7 @@ class LibraryIndex(
             val old = rows[r.id]
             val row = carryExif(old?.row, r)
             val item = itemOf(row, nowMs, z)
-            if (old == null || item != old.item) changed++
+            if (old == null || item != old.item || old.row.hidden != row.hidden) changed++
             rows[row.id] = Entry(row, if (old != null && item == old.item) old.item else item)
             upserts += row
         }
@@ -351,7 +351,7 @@ class LibraryIndex(
             val old = rows[r.id]
             val row = carryExif(old?.row, r)
             val item = itemOf(row, nowMs, z)
-            if (old == null || item != old.item) changed++
+            if (old == null || item != old.item || old.row.hidden != row.hidden) changed++
             fresh[r.id] = Entry(row, if (old != null && item == old.item) old.item else item)
         }
         for (id in rows.keys) if (id !in fresh) changed++
@@ -374,7 +374,7 @@ class LibraryIndex(
     private fun windowSnapshot(window: List<IndexRow>): IndexSnapshot {
         val nowMs = now()
         val z = zone()
-        val items = window.mapTo(ArrayList(window.size)) { itemOf(it, nowMs, z) }
+        val items = window.filter { !it.hidden }.mapTo(ArrayList(window.size)) { itemOf(it, nowMs, z) }
         items.sortWith(NEWEST_FIRST)
         version++
         return IndexSnapshot(items, version, confirmed = false, complete = false)
@@ -424,14 +424,15 @@ class LibraryIndex(
         if (old != null && old.exif != ExifDate.UNCHECKED && old.sameFile(fresh)) fresh.copy(exif = old.exif) else fresh
 
     private fun needsExif(e: Entry): Boolean =
-        !e.row.isVideo && e.row.exif.state == ExifState.UNCHECKED && e.item.dateSource in FALLBACK &&
+        !e.row.isVideo && !e.row.hidden && e.row.exif.state == ExifState.UNCHECKED && e.item.dateSource in FALLBACK &&
             ExifDates.canHold(e.row.mime) && e.row.id !in exifSkip
 
     private fun maxFetch(): Int = maxOf(FETCH_FLOOR, rows.size / 4)
 
     private fun sortedLocked(): List<MediaItem> {
         val out = ArrayList<MediaItem>(rows.size)
-        for (e in rows.values) out += e.item
+        // Hidden rows stay in the index for the sync but are never shown (IndexRow.hidden).
+        for (e in rows.values) if (!e.row.hidden) out += e.item
         out.sortWith(NEWEST_FIRST)
         return out
     }

@@ -43,24 +43,14 @@ object MediaSource {
     /** The library, or [MediaRead.Failed] when it could not be read. Use this wherever an empty answer would delete something. */
     fun read(context: Context, trashed: Boolean = false): MediaRead {
         val args = Bundle().apply {
-            putString(
-                android.content.ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)",
-            )
-            putStringArray(
-                android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
-                arrayOf(
-                    MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
-                    MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString(),
-                ),
-            )
+            putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, MediaQuery.SELECTION)
             putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
         }
         val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val name = if (trashed) "MediaSource.trashed" else "MediaSource.live"
         // The query section ends when the first window of rows is filled; the rest of the read is the row loop.
         val dates = DateOverrideStore.get(context).flow.value
-        return readCursor(dates) { traced("$name.query") { context.contentResolver.query(uri, projection, args, null)?.filled() } }
+        return readCursor(dates, HiddenFolders.primary()) { traced("$name.query") { context.contentResolver.query(uri, projection, args, null)?.filled() } }
     }
 
     /**
@@ -73,18 +63,23 @@ object MediaSource {
     }
 
     /** The cursor side of [read]: rows, newest first; no cursor or an exception (opening or half way) is a failure. */
-    internal fun readCursor(dates: DateOverrides = DateOverrides.EMPTY, query: () -> Cursor?): MediaRead = try {
+    internal fun readCursor(dates: DateOverrides = DateOverrides.EMPTY, hidden: HiddenFolders = HiddenFolders { false }, query: () -> Cursor?): MediaRead = try {
         val cursor = query() ?: return MediaRead.Failed("no cursor")
-        cursor.use { MediaRead.Items(rows(it, dates)) }
+        cursor.use { MediaRead.Items(rows(it, dates, hidden)) }
     } catch (e: Exception) {
         MediaRead.Failed(e.javaClass.simpleName, e)
     }
 
-    /** The rows of [c] as items, newest first (tests read a fake cursor). */
-    internal fun read(c: Cursor, dates: DateOverrides = DateOverrides.EMPTY): List<MediaItem> = rows(c, dates)
+    /**
+     * The rows of [c] as items, newest first (tests read a fake cursor). Rows that are not photos or videos, and
+     * untyped rows in [hidden] folders, are left out ([RowTyper]).
+     */
+    internal fun read(c: Cursor, dates: DateOverrides = DateOverrides.EMPTY, hidden: HiddenFolders = HiddenFolders { false }): List<MediaItem> =
+        rows(c, dates, hidden)
 
-    private fun rows(c: Cursor, dates: DateOverrides): List<MediaItem> {
+    private fun rows(c: Cursor, dates: DateOverrides, hidden: HiddenFolders): List<MediaItem> {
         val out = ArrayList<MediaItem>()
+        val typer = RowTyper(hidden)
         val iId = c.getColumnIndexOrThrow(C._ID)
         val iType = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
         val iMime = c.getColumnIndexOrThrow(C.MIME_TYPE)
@@ -104,13 +99,15 @@ object MediaSource {
             val id = c.getLong(iId)
             val name = c.getString(iName).orEmpty()
             val path = c.getString(iPath).orEmpty()
+            typer.type(c.getInt(iType), c.getString(iMime), name, path)
+            if (typer.hidden) continue
             val size = c.getLong(iSize)
             val set = if (dates.isEmpty) null else dates.find(id, path, name, size)
             val date = DateResolver.resolve(c.getLong(iTaken), name, c.getLong(iMod), c.getLong(iAdded), setMs = set?.ms, setEstimated = set?.estimated == true)
             out += MediaItem(
                 id = id,
-                isVideo = c.getInt(iType) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO,
-                mime = c.getString(iMime).orEmpty(),
+                isVideo = typer.isVideo,
+                mime = typer.mime,
                 name = name,
                 takenMs = date.millis,
                 dateSource = date.source,
@@ -124,6 +121,7 @@ object MediaSource {
                 expiresSec = c.getLong(iExp),
                 addedSec = c.getLong(iAdded),
                 modifiedSec = c.getLong(iMod),
+                untyped = typer.untyped,
             )
         }
         // Newest first; id breaks ties so the order is stable between reloads.

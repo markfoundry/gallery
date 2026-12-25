@@ -27,7 +27,7 @@ class MediaStoreProvider(context: Context) : MediaProvider {
     override fun readAll(window: Int, onWindow: (List<IndexRow>) -> Unit, onProgress: (read: Int, total: Int) -> Unit): List<IndexRow>? =
         // Newest files first, so a first build's first window holds what the top of the grid shows.
         query(IndexRowReader.PROJECTION, "Index.readAll.query", sort = "${C.DATE_MODIFIED} DESC") { c ->
-            val reader = IndexRowReader(c)
+            val reader = IndexRowReader(c, HiddenFolders.primary())
             val total = c.count
             val out = ArrayList<IndexRow>(total)
             while (c.moveToNext()) {
@@ -57,7 +57,7 @@ class MediaStoreProvider(context: Context) : MediaProvider {
         for (chunk in ids.toList().chunked(FETCH_CHUNK)) {
             val selection = "${C._ID} IN (${chunk.joinToString(",") { "?" }})"
             val got = query(IndexRowReader.PROJECTION, "Index.fetch.query", selection, chunk.map(Long::toString)) { c ->
-                val reader = IndexRowReader(c)
+                val reader = IndexRowReader(c, HiddenFolders.primary())
                 buildList<IndexRow> { while (c.moveToNext()) add(reader.read()) }
             } ?: return null
             out += got
@@ -73,12 +73,8 @@ class MediaStoreProvider(context: Context) : MediaProvider {
     }
 
     private fun args(extra: String?, extraArgs: List<String>, sort: String?) = Bundle().apply {
-        val type = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)"
-        putString(ContentResolver.QUERY_ARG_SQL_SELECTION, if (extra == null) type else "$type AND $extra")
-        putStringArray(
-            ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
-            (listOf(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(), MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()) + extraArgs).toTypedArray(),
-        )
+        putString(ContentResolver.QUERY_ARG_SQL_SELECTION, MediaQuery.selection(extra))
+        if (extraArgs.isNotEmpty()) putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, extraArgs.toTypedArray())
         putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
         if (sort != null) putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sort)
     }
@@ -92,8 +88,12 @@ class MediaStoreProvider(context: Context) : MediaProvider {
     }
 }
 
-/** A MediaStore cursor's rows as [IndexRow]s; columns looked up once. Repeated strings (folders, types) are shared. */
-internal class IndexRowReader(private val c: Cursor) {
+/**
+ * A MediaStore cursor's rows as [IndexRow]s; columns looked up once. Repeated strings (folders, types) are shared.
+ * Every row is read (the id pass lists them all); [hidden] marks the untyped ones in hidden folders ([RowTyper]).
+ */
+internal class IndexRowReader(private val c: Cursor, hidden: HiddenFolders = HiddenFolders { false }) {
+    private val typer = RowTyper(hidden)
     private val iId = c.getColumnIndexOrThrow(C._ID)
     private val iType = c.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MEDIA_TYPE)
     private val iMime = c.getColumnIndexOrThrow(C.MIME_TYPE)
@@ -115,24 +115,31 @@ internal class IndexRowReader(private val c: Cursor) {
     private fun shared(i: Int): String = c.getString(i)?.let { s -> strings.getOrPut(s) { s } }.orEmpty()
 
     /** The row the cursor is on. */
-    fun read(): IndexRow = IndexRow(
-        id = c.getLong(iId),
-        isVideo = c.getInt(iType) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO,
-        mime = shared(iMime),
-        name = c.getString(iName).orEmpty(),
-        takenMs = c.getLong(iTaken),
-        addedSec = c.getLong(iAdded),
-        modifiedSec = c.getLong(iMod),
-        sizeBytes = c.getLong(iSize),
-        width = c.getInt(iW),
-        height = c.getInt(iH),
-        durationMs = c.getLong(iDur),
-        bucket = shared(iBucket),
-        relativePath = shared(iPath),
-        favorite = c.getInt(iFav) == 1,
-        expiresSec = c.getLong(iExp),
-        generation = c.getLong(iGen),
-    )
+    fun read(): IndexRow {
+        val name = c.getString(iName).orEmpty()
+        val path = shared(iPath)
+        typer.type(c.getInt(iType), c.getString(iMime), name, path)
+        return IndexRow(
+            id = c.getLong(iId),
+            isVideo = typer.isVideo,
+            mime = typer.mime,
+            name = name,
+            takenMs = c.getLong(iTaken),
+            addedSec = c.getLong(iAdded),
+            modifiedSec = c.getLong(iMod),
+            sizeBytes = c.getLong(iSize),
+            width = c.getInt(iW),
+            height = c.getInt(iH),
+            durationMs = c.getLong(iDur),
+            bucket = shared(iBucket),
+            relativePath = path,
+            favorite = c.getInt(iFav) == 1,
+            expiresSec = c.getLong(iExp),
+            generation = c.getLong(iGen),
+            untyped = typer.untyped,
+            hidden = typer.hidden,
+        )
+    }
 
     companion object {
         val PROJECTION = arrayOf(

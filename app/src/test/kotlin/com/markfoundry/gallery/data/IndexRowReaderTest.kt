@@ -71,6 +71,30 @@ class IndexRowReaderTest {
     }
 
     @Test
+    fun untypedAndHiddenRowsAreKeptForTheSyncAndShownLikeMediaSourceShowsThem() {
+        val rows = listOf(
+            row(1, type = 0, name = "a.heic", extra = mapOf("mime_type" to "image/heic")),
+            row(2, type = 0, name = "b.webm", extra = mapOf("mime_type" to "video/webm")),
+            row(3, type = 0, name = "c.heic", extra = mapOf("mime_type" to "image/heic", "relative_path" to "Pictures/Private/")),
+            row(4, type = 0, name = "d.mp3", extra = mapOf("mime_type" to "audio/mpeg")),
+            row(5),
+        )
+        val hidden = HiddenFolders { it == "Pictures/Private/.nomedia" }
+        val c = cursor(rows)
+        val reader = IndexRowReader(c, hidden)
+        val read = buildList { while (c.moveToNext()) add(reader.read()) }.associateBy { it.id }
+        // Every row stays in the index (the id pass lists them all), but hidden ones are never shown.
+        assertEquals(setOf(1L, 2L, 3L, 4L, 5L), read.keys)
+        assertEquals(listOf(3L, 4L), read.values.filter { it.hidden }.map { it.id }.sorted())
+        assertEquals(listOf(1L, 2L, 3L, 4L), read.values.filter { it.untyped }.map { it.id }.sorted())
+        assertEquals(true, read.getValue(2).isVideo)
+        val now = System.currentTimeMillis()
+        val shown = read.values.filter { !it.hidden }.map { it.item(now, ZoneId.systemDefault()) }.sortedWith(LibraryIndex.NEWEST_FIRST)
+        assertEquals(MediaSource.read(cursor(rows), hidden = HiddenFolders { it == "Pictures/Private/.nomedia" }), shown)
+        assertEquals(true, shown.first { it.id == 1L }.untyped)
+    }
+
+    @Test
     fun repeatedFolderNamesAreOneString() {
         // Two equal strings that are different objects, as a real cursor returns them.
         fun fresh(s: String) = String(s.toCharArray())

@@ -35,7 +35,7 @@ class SqliteIndexStore(context: Context) : IndexStore {
                     width INTEGER NOT NULL, height INTEGER NOT NULL, duration INTEGER NOT NULL, bucket TEXT NOT NULL,
                     path TEXT NOT NULL, favorite INTEGER NOT NULL, expires INTEGER NOT NULL, gen INTEGER NOT NULL,
                     name_ms INTEGER, name_local INTEGER NOT NULL, exif_state INTEGER NOT NULL, exif_local INTEGER NOT NULL,
-                    exif_offset INTEGER
+                    exif_offset INTEGER, untyped INTEGER NOT NULL, hidden INTEGER NOT NULL
                 )""",
             )
             db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -178,6 +178,8 @@ class SqliteIndexStore(context: Context) : IndexStore {
         s.bindLong(19, r.exif.state.ordinal.toLong())
         s.bindLong(20, r.exif.localMs)
         r.exif.offsetMinutes?.let { s.bindLong(21, it.toLong()) } ?: s.bindNull(21)
+        s.bindLong(22, if (r.untyped) 1 else 0)
+        s.bindLong(23, if (r.hidden) 1 else 0)
         return s
     }
 
@@ -203,16 +205,18 @@ class SqliteIndexStore(context: Context) : IndexStore {
             generation = c.getLong(15),
             nameDate = if (c.isNull(16)) null else NameDate(c.getLong(16), c.getInt(17) == 1),
             exif = if (exifState == ExifState.UNCHECKED) ExifDate.UNCHECKED else ExifDate(exifState, c.getLong(19), if (c.isNull(20)) null else c.getInt(20)),
+            untyped = c.getInt(21) == 1,
+            hidden = c.getInt(22) == 1,
         )
     }
 
     companion object {
-        /** Bump on any change to the tables: the file is then rebuilt from MediaStore. */
-        const val SCHEMA = 1
+        /** Bump on any change to the tables: the file is then rebuilt from MediaStore. 2: untyped and hidden (formats). */
+        const val SCHEMA = 2
         const val FILE_NAME = "library-index.db"
         private const val PAGE = 4_000
         private const val COLUMNS = "id, video, mime, name, taken, added, modified, size, width, height, duration, bucket, path, " +
-            "favorite, expires, gen, name_ms, name_local, exif_state, exif_local, exif_offset"
-        private const val INSERT = "INSERT OR REPLACE INTO media ($COLUMNS) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "favorite, expires, gen, name_ms, name_local, exif_state, exif_local, exif_offset, untyped, hidden"
+        private const val INSERT = "INSERT OR REPLACE INTO media ($COLUMNS) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     }
 }

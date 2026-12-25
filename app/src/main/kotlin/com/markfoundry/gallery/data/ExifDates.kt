@@ -13,7 +13,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** One photo the library index wants the EXIF date of, as the index knew it when it asked. */
-data class ExifJob(val id: Long, val mime: String, val modifiedSec: Long, val sizeBytes: Long)
+/** [untyped]: the row is MEDIA_TYPE_NONE and read through the Files table ([MediaItem.untyped]). */
+data class ExifJob(val id: Long, val mime: String, val modifiedSec: Long, val sizeBytes: Long, val untyped: Boolean = false)
 
 /** What reading [job] gave: the date, NONE (no usable date), or null when the file could not be opened (try later). */
 data class ExifResult(val job: ExifJob, val date: ExifDate?)
@@ -85,7 +86,7 @@ suspend fun ExifDateReader.capturedDates(
     for (item in items) {
         ensureActive()
         if (known[item.id] == ExifState.UNCHECKED || item.id !in known) {
-            val r = read(context, ExifJob(item.id, item.mime, item.modifiedSec, item.sizeBytes))
+            val r = read(context, ExifJob(item.id, item.mime, item.modifiedSec, item.sizeBytes, item.untyped))
             results += r
             r.date?.at(zone)?.takeIf { DateResolver.usable(it, nowMs) }?.let { out[item.id] = it }
         }
@@ -98,7 +99,8 @@ suspend fun ExifDateReader.capturedDates(
 /** Reads DateTimeOriginal from the file (only the EXIF block: ExifInterface seeks in the descriptor). Never throws ([ExifDates.afterFailure]). */
 object ExifDateReader {
     fun read(context: Context, job: ExifJob): ExifResult {
-        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, job.id)
+        val table = if (job.untyped) MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val uri = ContentUris.withAppendedId(table, job.id)
         val date = try {
             context.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
                 val exif = ExifInterface(fd.fileDescriptor)
