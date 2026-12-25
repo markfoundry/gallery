@@ -126,4 +126,22 @@ class RotateRulesTest {
         assertFalse(RotateRules.withinCap(131, 100))
         assertFalse(RotateRules.withinCap(10, 0))
     }
+
+    @Test
+    fun aJpegCopyOfAPhotoAboveTheNoDownsampleLimitIsDownsampledNotRefused() {
+        val budget = 48_000_000L
+        // A 50 MP HEIC (8000 x 6250): the decoded and the turned picture together would be 100 M pixels, so one step down.
+        assertEquals(2, RotateRules.jpegSampleSize(8000, 6250, budget))
+        // 12 MP fits whole.
+        assertEquals(1, RotateRules.jpegSampleSize(4000, 3000, budget))
+        // The long edge is held to 8192 as before, even for a thin panorama that fits the budget.
+        assertEquals(3, RotateRules.jpegSampleSize(20_000, 1_000, budget))
+        // A small budget (a phone with little memory) takes more steps, and never loops for ever.
+        assertEquals(1, RotateRules.jpegSampleSize(0, 0, budget))
+        assertTrue(RotateRules.jpegSampleSize(30_000, 30_000, 16_000_000L) in 2..256)
+        for (size in listOf(6000 to 4000, 8000 to 6000, 12_000 to 9_000)) {
+            val s = RotateRules.jpegSampleSize(size.first, size.second, budget)
+            assertTrue("$size at $s", 2L * (size.first / s) * (size.second / s) <= budget)
+        }
+    }
 }

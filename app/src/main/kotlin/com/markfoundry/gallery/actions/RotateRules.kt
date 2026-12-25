@@ -35,6 +35,20 @@ object RotateRules {
     fun withinCap(bytes: Long, source: Long): Boolean = source > 0 && bytes <= source * MAX_SIZE_RATIO
 
     /**
+     * The decode sample size for the JPEG copy the user asked for: the long edge at most [maxEdge], and the decoded
+     * picture plus the turned one (two pixel buffers) within [budget] pixels. Unlike PNG, WebP and HEIC, which are never
+     * down-sampled and so get no copy when the photo is too big, a JPEG copy is allowed to be smaller than its source:
+     * it is the way on that was offered by name.
+     */
+    fun jpegSampleSize(width: Int, height: Int, budget: Long, maxEdge: Int = 8192): Int {
+        if (width <= 0 || height <= 0) return 1
+        val long = maxOf(width, height)
+        var sample = if (long > maxEdge) (long + maxEdge - 1) / maxEdge else 1
+        while (sample < 256 && 2L * (width / sample) * (height / sample) > budget) sample++
+        return sample
+    }
+
+    /**
      * The strategy for a file whose first bytes are [head] and whose library type is [mime]. The header decides (a HEIC
      * named .jpg is a HEIC); the type only when the header says nothing.
      */

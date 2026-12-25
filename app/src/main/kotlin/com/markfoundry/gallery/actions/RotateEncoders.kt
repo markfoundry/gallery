@@ -27,7 +27,7 @@ import kotlin.math.max
 /**
  * The encoders of the rotate (docs/ROTATE.md): decode the photo once, turn it, and write it in its own format at the
  * quality asked. The decode is never down-sampled: a photo that does not fit the phone's decode budget gets no encoder
- * (the screen then offers a JPEG copy, which is down-sampled only if it must be). EXIF (date taken, GPS, camera, lens)
+ * (the screen then offers a JPEG copy, whose decode is down-sampled to fit, as the old Rotate's was). EXIF (date taken, GPS, camera, lens)
  * is copied from the original through ExifInterface, Orientation 1 and the new size.
  */
 internal object RotateEncoders {
@@ -47,8 +47,13 @@ internal object RotateEncoders {
             val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, item.uri)) { d, info, _ ->
                 val w = info.size.width
                 val h = info.size.height
-                // The decoded picture and the turned one are alive together.
-                if (!DecodeBudget.allows(w, h, budget / 2)) error("$w x $h does not fit the decode budget of $budget")
+                if (format == ReencodeFormat.JPEG) {
+                    // The JPEG copy was asked for by name: it may come out smaller than the photo (decoded and turned together fit the budget).
+                    d.setTargetSampleSize(RotateRules.jpegSampleSize(w, h, budget))
+                } else if (!DecodeBudget.allows(w, h, budget / 2)) {
+                    // PNG, WebP and HEIC are never down-sampled: the decoded picture and the turned one are alive together.
+                    error("$w x $h does not fit the decode budget of $budget")
+                }
                 if (heic) {
                     val heap = (Runtime.getRuntime().maxMemory() * HEAP_SHARE / HEAP_BYTES_PER_PIXEL).toLong()
                     if (w.toLong() * h > minOf(heap, budget)) error("$w x $h does not fit a HEIC encode")
