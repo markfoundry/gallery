@@ -47,6 +47,51 @@ class ModelConsentTest {
         assertFalse(off.allows("clip-vit-b32"))
     }
 
+    /** Delete takes the permission with the files: opening the feature again asks on the sheet (`ModelDownloads.request` raises it when `allows` is false). */
+    @Test
+    fun deletingAModelWithdrawsItsPermissionAndTheNextRequestAsks() {
+        for (m in ModelCatalog.all) {
+            val allowed = ModelConsent().accept(m.consentKey)
+            assertTrue(m.id, allowed.allows(m.consentKey))
+            val after = allowed.afterDelete(m)
+            assertFalse("${m.id}: a request after Delete must ask again", after.allows(m.consentKey))
+        }
+    }
+
+    @Test
+    fun deletingOneModelLeavesTheOthersPermissionsAndTheSwitchesAlone() {
+        val c = ModelConsent().accept(ModelCatalog.CLIP.consentKey).accept(ModelCatalog.OCR.consentKey).accept(ModelCatalog.CUTOUT.consentKey).withMobileData(true)
+        val after = c.afterDelete(ModelCatalog.CUTOUT)
+        assertFalse(after.allows(ModelCatalog.CUTOUT.consentKey))
+        assertTrue(after.allows(ModelCatalog.CLIP.consentKey))
+        assertTrue(after.allows(ModelCatalog.OCR.consentKey))
+        assertTrue(after.mobileData)
+        // "Allow model downloads" is the user's own master switch: Delete does not turn it off.
+        val master = ModelConsent().withAllowAll(true).afterDelete(ModelCatalog.CUTOUT)
+        assertTrue(master.allowAll)
+        assertTrue(master.allows(ModelCatalog.CUTOUT.consentKey))
+    }
+
+    @Test
+    fun theWithdrawalReachesTheDiskSoItSurvivesARestart() {
+        val file = File(tmp.root, "model-consent.json")
+        val store = ModelConsentStore(file)
+        store.update { it.accept(ModelCatalog.CUTOUT.consentKey) }
+        assertTrue(ModelConsentStore(file).flow.value.allows(ModelCatalog.CUTOUT.consentKey))
+        store.update { it.afterDelete(ModelCatalog.CUTOUT) }
+        assertFalse(ModelConsentStore(file).flow.value.allows(ModelCatalog.CUTOUT.consentKey))
+    }
+
+    /** ModelRuntime needs Android, so the one line that matters is read from the source: Delete must withdraw the permission. */
+    @Test
+    fun theRuntimesDeleteWithdrawsThePermission() {
+        val src = File("src/main/kotlin/com/markfoundry/gallery/ml/ModelRuntime.kt").readText()
+        val start = src.indexOf("suspend fun delete(model: CatalogModel)")
+        assertTrue("ModelRuntime.delete not found", start > 0)
+        val body = src.substring(start, src.indexOf("suspend fun deleteAll", start))
+        assertTrue("ModelRuntime.delete must call consent.update { it.afterDelete(model) }", body.contains("consent.update { it.afterDelete(model) }"))
+    }
+
     @Test
     fun mobileDataIsItsOwnSwitchAndOffByDefault() {
         assertTrue(ModelConsent().withMobileData(true).mobileData)

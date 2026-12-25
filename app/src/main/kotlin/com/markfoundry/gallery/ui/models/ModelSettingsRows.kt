@@ -166,9 +166,9 @@ fun DownloadedModelsRows(flash: Boolean) {
         val model = all.firstOrNull { it.id == target }
         val title = if (model != null) ModelsText.deleteTitle(model) else ModelsText.DELETE_ALL_TITLE
         val body = if (model != null) {
-            ModelsText.deleteBody(model, rows.firstOrNull { it.model === model }?.sizes?.total ?: 0, locale)
+            ModelsText.deleteBody(model, rows.firstOrNull { it.model === model }?.sizes?.total ?: 0, locale, consent.allowAll)
         } else {
-            ModelsText.deleteAllBody(here, locale)
+            ModelsText.deleteAllBody(here, locale, consent.allowAll)
         }
         AlertDialog(
             onDismissRequest = { deleting = null },
