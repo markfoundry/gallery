@@ -11,7 +11,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Dates the user set (owner decision 7: kept by the app only, never written to the file). */
+/** Dates the user set ("In Photos only": kept by the app, the file is not changed). */
 class DateOverridesTest {
     /** Writes run on the caller's thread, so the test needs no polling. */
     private val now = Executor { it.run() }

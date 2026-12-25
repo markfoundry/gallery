@@ -39,7 +39,7 @@ data class ExifDate(val state: ExifState, val localMs: Long = 0, val offsetMinut
 /**
  * MediaStore leaves DATE_TAKEN empty for many files (screenshots, downloads, chat apps, and photos copied from another
  * device without an offset in their EXIF: MediaStore then cannot place the camera's wall clock in time).
- * Order: a date the user set in Photos ([DateOverrides], never written to the file), DATE_TAKEN, a date in the file
+ * Order: a date the user set in Photos ([DateOverrides], "In Photos only"), DATE_TAKEN, a date in the file
  * name, EXIF DateTimeOriginal (read later by the library index, only for files with neither: see [LibraryIndex]),
  * DATE_MODIFIED, DATE_ADDED. Dates the file has are ignored before 1990 or more than a day in the future; a date the
  * user set only before 1970 or more than a day ahead ([settable]). A date from EXIF counts as [DateSource.TAKEN]: it is
