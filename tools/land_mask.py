@@ -49,9 +49,11 @@ def rasterise(geojson, cols, rows):
             if y1 == y2:
                 continue
             lo, hi = (y1, y2) if y1 < y2 else (y2, y1)
-            # rows whose centre latitude c satisfies lo <= c < hi; centre of row r is 90 - (r + 0.5) * cell
-            first = max(0, int(math.ceil((90.0 - hi) / cell - 0.5 + 1e-12)))
-            last = min(rows - 1, int(math.ceil((90.0 - lo) / cell - 0.5 - 1e-12)) - 1)
+            # rows whose centre latitude c satisfies lo <= c < hi; the centre of row r is 90 - (r + 0.5) * cell, so
+            # c < hi is r > (90 - hi) / cell - 0.5 and c >= lo is r <= (90 - lo) / cell - 0.5. A value within 1e-9 of a
+            # whole row counts as on it, so a vertex that float error puts a hair off a centre is still counted once.
+            first = max(0, int(math.floor((90.0 - hi) / cell - 0.5 + 1e-9)) + 1)
+            last = min(rows - 1, int(math.floor((90.0 - lo) / cell - 0.5 + 1e-9)))
             slope = (x2 - x1) / (y2 - y1)
             for r in range(first, last + 1):
                 spans[r].append((x1, y1, slope))
