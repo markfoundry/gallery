@@ -102,6 +102,15 @@ class ModelUiStateTest {
         assertEquals(ExistingWork.REPLACE, ModelEnqueue.existing(running = false, replaceRunning = false))
     }
 
+    /** A failed download (a 404 from an address an app update has since fixed) leaves a FAILED record under the same work name: a new request replaces it. */
+    @Test
+    fun aFailedRecordIsReplacedByTheNextRequest() {
+        val failed = DownloadWork(WorkPhase.FAILED, failure = WorkFailure(FailureKind.HTTP, code = 404))
+        assertEquals(ModelUi.Failed(WorkFailure(FailureKind.HTTP, code = 404)), ModelUiStates.of(ModelDisk.Missing(0, 1), failed))
+        // Only RUNNING work is "running" for the scheduler, so a failed one is never kept.
+        assertEquals(ExistingWork.REPLACE, ModelEnqueue.existing(running = false, replaceRunning = false))
+    }
+
     @Test
     fun aChangedNetworkChoiceReplacesWhatRunsSoMobileDataOffStopsIt() {
         // Review 25 Dec, P2 1: "Download on mobile data" turned off must not leave a running mobile-data download running.

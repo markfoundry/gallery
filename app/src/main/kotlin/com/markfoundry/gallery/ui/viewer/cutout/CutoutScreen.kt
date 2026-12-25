@@ -84,6 +84,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -172,14 +173,16 @@ internal fun CutoutScreen(
         var modelUi by remember { mutableStateOf<ModelUi?>(null) }
         var asked by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { ModelRuntime.get(context).ui(ModelCatalog.CUTOUT).collect { modelUi = it } }
-        LaunchedEffect(modelUi) {
-            if (CutoutModelGate.asksOnOpen(modelUi, asked)) {
+        val step = CutoutModelGate.step(modelUi, session.begun, asked)
+        LaunchedEffect(step.ask) {
+            if (step.ask) {
                 asked = true
                 downloads.request(ModelCatalog.CUTOUT)
             }
         }
-        LaunchedEffect(session, modelUi) { if (CutoutModelGate.starts(modelUi, session.begun)) session.start() }
-        val needsModel = CutoutModelGate.needsModel(modelUi, session.begun)
+        // Keyed on the model's state, not on the decision: a run that failed because the file was bad must not start again by itself
+        // until the file's state changes (it would loop).
+        LaunchedEffect(session, modelUi) { if (step.start) session.start() }
         Surface(
             modifier
                 .fillMaxSize()
@@ -195,14 +198,14 @@ internal fun CutoutScreen(
                         Row(Modifier.fillMaxSize()) {
                             Column(Modifier.weight(1f).fillMaxHeight()) {
                                 TopBar(close)
-                                Stage(session, snackbars, modelUi.takeIf { needsModel }, downloads, Modifier.weight(1f).fillMaxWidth())
+                                Stage(session, snackbars, step.stage, modelUi, downloads, Modifier.weight(1f).fillMaxWidth())
                             }
                             Controls(session, Modifier.widthIn(max = ViewerSizes.sheetMaxWidth / 2).fillMaxHeight())
                         }
                     } else {
                         Column(Modifier.fillMaxSize()) {
                             TopBar(close)
-                            Stage(session, snackbars, modelUi.takeIf { needsModel }, downloads, Modifier.weight(1f).fillMaxWidth())
+                            Stage(session, snackbars, step.stage, modelUi, downloads, Modifier.weight(1f).fillMaxWidth())
                             Controls(session, Modifier.fillMaxWidth())
                         }
                     }
@@ -226,19 +229,20 @@ private fun TopBar(onClose: () -> Unit) {
 
 /**
  * The big area: the photo while it works, then the subject on the chosen background, or the reason there is none. The
- * snackbar sits at its foot, above the buttons, so a message never covers what was just tapped. [missingModel] is where the
- * model download stands while the file is not on the phone (null otherwise): the model panel takes the place of the photo.
+ * snackbar sits at its foot, above the buttons, so a message never covers what was just tapped. [stage] says what the model
+ * allows: a plain loader before the first answer, the model panel (where [modelUi], the download's state, is shown) while the file
+ * is not on the phone, else the cut-out itself.
  */
 @Composable
-private fun Stage(session: CutoutSession, snackbars: SnackbarHostState, missingModel: ModelUi?, downloads: ModelDownloads, modifier: Modifier = Modifier) {
+private fun Stage(session: CutoutSession, snackbars: SnackbarHostState, stage: CutoutStage, modelUi: ModelUi?, downloads: ModelDownloads, modifier: Modifier = Modifier) {
     Box(modifier) {
-        StagePicture(session, missingModel, downloads, Modifier.fillMaxSize())
+        StagePicture(session, stage, modelUi, downloads, Modifier.fillMaxSize())
         SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter).padding(Spacing.m))
     }
 }
 
 @Composable
-private fun StagePicture(session: CutoutSession, missingModel: ModelUi?, downloads: ModelDownloads, modifier: Modifier = Modifier) {
+private fun StagePicture(session: CutoutSession, stage: CutoutStage, modelUi: ModelUi?, downloads: ModelDownloads, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val motion = LocalMotion.current
     val phase = session.phase
@@ -290,7 +294,10 @@ private fun StagePicture(session: CutoutSession, missingModel: ModelUi?, downloa
             )
         }
         when {
-            missingModel != null -> Box(Modifier.background(EditorBackground.copy(alpha = SCRIM)).fillMaxSize()) { ModelNeeded(missingModel, downloads) }
+            // Before the first answer about the model: a loader that says nothing (the real "Finding the subject" is announced once the run starts).
+            stage == CutoutStage.CHECKING -> CircularProgressIndicator(Modifier.align(Alignment.Center).clearAndSetSemantics { })
+            stage == CutoutStage.MODEL_PANEL && modelUi != null ->
+                Box(Modifier.background(EditorBackground.copy(alpha = SCRIM)).fillMaxSize()) { ModelNeeded(modelUi, downloads) }
             else -> when (phase) {
                 CutoutPhase.Loading, CutoutPhase.Finding -> Working(Modifier.align(Alignment.Center))
                 CutoutPhase.NoSubject -> Box(Modifier.background(EditorBackground.copy(alpha = SCRIM)).fillMaxSize()) {
@@ -332,7 +339,7 @@ private fun ModelNeeded(ui: ModelUi, downloads: ModelDownloads) {
         tone = tone,
     ) {
         ModelProgress(ui, model, Modifier.widthIn(max = HeaderSizes.emptyBodyMaxWidth))
-        ModelActions(model, ui, downloads, sizes.partial)
+        ModelActions(model, ui, downloads, sizes.partial, retryAnyFailure = true)
     }
 }
 

@@ -11,6 +11,9 @@ import com.markfoundry.gallery.settings.PrivacyReport
 import java.text.NumberFormat
 import java.util.Locale
 
+/** Which button a failed download offers: Download (the permission is gone, so the sheet comes first), Try again, or none. */
+enum class FailureButton { DOWNLOAD, TRY_AGAIN, NONE }
+
 /**
  * Every word of the model download screens, as plain functions of the state, so the copy is unit tested and cannot say more
  * (or less) than the code does: the consent sheet (what is fetched, from where, what is sent, what is checked), the state
@@ -117,6 +120,13 @@ object ModelsText {
         FailureKind.BAD_ANSWER -> "The server's answer could not be used, so the download stopped. Nothing was installed. Try again later."
     }
 
+    /** The button a failed download shows. [retryAny]: a screen with no other way forward (Cut out) offers another try for every failure. */
+    fun failureButton(f: WorkFailure, retryAny: Boolean = false): FailureButton = when {
+        f.kind == FailureKind.NO_CONSENT -> FailureButton.DOWNLOAD
+        retryAny || canRetry(f) -> FailureButton.TRY_AGAIN
+        else -> FailureButton.NONE
+    }
+
     /** Whether the failure is one a second attempt can fix; the others only say what happened. */
     fun canRetry(f: WorkFailure): Boolean = when (f.kind) {
         FailureKind.HTTP -> f.code == 408 || f.code == 429 || f.code in 500..599
@@ -147,15 +157,22 @@ object ModelsText {
 
     fun deleteTitle(model: CatalogModel) = "Delete the ${model.title}?"
 
-    fun deleteBody(model: CatalogModel, bytes: Long, locale: Locale): String {
+    /**
+     * What Delete does. Deleting a model also withdraws the permission given for it, so the next use asks on the sheet again;
+     * [allowAll] ("Allow model downloads" is on) is the exception, by that switch's own words, so the sentence is left out then.
+     */
+    fun deleteBody(model: CatalogModel, bytes: Long, locale: Locale, allowAll: Boolean = false): String {
         val size = SizeFormat.bytes(bytes, locale)
+        val asks = if (allowAll) "" else ", and ${AppInfo.NAME} asks first"
         return if (model.id == ModelCatalog.CLIP.id) {
-            "The $size of this model are deleted. Smart search stops until you download or add the files again. The index is kept."
+            "The $size of this model are deleted. Smart search stops until you download or add the files again$asks. The index is kept."
         } else {
-            "The $size of this model are deleted. ${model.requiredFor.joinToString(" and ") { it.title }} stops until you download it again."
+            "The $size of this model are deleted. ${model.requiredFor.joinToString(" and ") { it.title }} stops until you download it again$asks."
         }
     }
 
-    fun deleteAllBody(bytes: Long, locale: Locale) =
-        "Deletes ${SizeFormat.bytes(bytes, locale)} of model files. Features that need them stop until you download them again. Your photos are not touched."
+    fun deleteAllBody(bytes: Long, locale: Locale, allowAll: Boolean = false): String {
+        val asks = if (allowAll) "" else ", and ${AppInfo.NAME} asks first"
+        return "Deletes ${SizeFormat.bytes(bytes, locale)} of model files. Features that need them stop until you download them again$asks. Your photos are not touched."
+    }
 }

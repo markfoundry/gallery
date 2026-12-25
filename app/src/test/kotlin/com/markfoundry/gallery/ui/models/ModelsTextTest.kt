@@ -154,9 +154,41 @@ class ModelsTextTest {
     @Test
     fun theDeleteDialogsNameWhatGoes() {
         assertEquals("Delete the Smart search model?", ModelsText.deleteTitle(clip))
-        assertEquals("The 155 MB of this model are deleted. Smart search stops until you download or add the files again. The index is kept.", ModelsText.deleteBody(clip, 155_008_975, us))
+        assertEquals(
+            "The 155 MB of this model are deleted. Smart search stops until you download or add the files again, and ${AppInfo.NAME} asks first. The index is kept.",
+            ModelsText.deleteBody(clip, 155_008_975, us),
+        )
         assertEquals("Delete all downloaded models?", ModelsText.DELETE_ALL_TITLE)
-        assertEquals("Deletes 160 MB of model files. Features that need them stop until you download them again. Your photos are not touched.", ModelsText.deleteAllBody(160_000_000, us))
+        assertEquals(
+            "Deletes 160 MB of model files. Features that need them stop until you download them again, and ${AppInfo.NAME} asks first. Your photos are not touched.",
+            ModelsText.deleteAllBody(160_000_000, us),
+        )
+    }
+
+    /** Delete withdraws the permission for the model (ModelConsent.afterDelete), so the dialog says the sheet comes back; with the master switch on it does not. */
+    @Test
+    fun theDeleteDialogsSayThatTheSheetComesBackUnlessEveryDownloadIsAllowed() {
+        assertEquals("The 4.6 MB of this model are deleted. Cutout stops until you download it again, and ${AppInfo.NAME} asks first.", ModelsText.deleteBody(ModelCatalog.CUTOUT, 4_574_861, us))
+        assertEquals("The 4.6 MB of this model are deleted. Cutout stops until you download it again.", ModelsText.deleteBody(ModelCatalog.CUTOUT, 4_574_861, us, allowAll = true))
+        assertFalse(ModelsText.deleteBody(clip, 1, us, allowAll = true).contains("asks"))
+        assertFalse(ModelsText.deleteAllBody(1, us, allowAll = true).contains("asks"))
+    }
+
+    /** A failed download is never a dead end on the Cut out panel: every failure offers another try; Settings keeps its narrower rule. */
+    @Test
+    fun everyFailureHasAWayForwardOnTheCutOutPanel() {
+        for (kind in FailureKind.entries) {
+            val f = WorkFailure(kind, code = if (kind == FailureKind.HTTP) 404 else 0)
+            val button = ModelsText.failureButton(f, retryAny = true)
+            assertEquals("$kind", if (kind == FailureKind.NO_CONSENT) FailureButton.DOWNLOAD else FailureButton.TRY_AGAIN, button)
+        }
+        // Settings (no retryAny): a 404 and a refused address show their reason and no button.
+        assertEquals(FailureButton.NONE, ModelsText.failureButton(WorkFailure(FailureKind.HTTP, code = 404)))
+        assertEquals(FailureButton.NONE, ModelsText.failureButton(WorkFailure(FailureKind.HTTP, code = 403)))
+        assertEquals(FailureButton.NONE, ModelsText.failureButton(WorkFailure(FailureKind.HOST)))
+        assertEquals(FailureButton.TRY_AGAIN, ModelsText.failureButton(WorkFailure(FailureKind.NETWORK)))
+        assertEquals(FailureButton.TRY_AGAIN, ModelsText.failureButton(WorkFailure(FailureKind.HTTP, code = 503)))
+        assertEquals(FailureButton.DOWNLOAD, ModelsText.failureButton(WorkFailure(FailureKind.NO_CONSENT)))
     }
 
     @Test
