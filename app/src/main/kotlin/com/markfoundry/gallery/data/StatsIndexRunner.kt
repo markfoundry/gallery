@@ -20,7 +20,30 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/**
+ * The one-at-a-time rule of the camera details pass. [ifFree] never waits (the charging worker: it is retried later);
+ * [whenFree] waits for the pass that holds the lock, so a Stats screen that restarts its pass (the library changed, the
+ * screen came back) is never turned away by the pass it just cancelled, which has not finished unwinding yet.
+ */
+class PassLock {
+    private val mutex = Mutex()
+
+    /** [block]'s result, or null at once when a pass holds the lock. */
+    suspend fun <T> ifFree(block: suspend () -> T): T? {
+        if (!mutex.tryLock()) return null
+        try {
+            return block()
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    /** Waits for the lock (a cancel while waiting leaves it alone), then [block]'s result. */
+    suspend fun <T> whenFree(block: suspend () -> T): T = mutex.withLock { block() }
+}
 
 /**
  * Runs the camera details pass ([CameraDetailsPass]) for the process: one pass at a time, on one low-priority thread
@@ -30,7 +53,7 @@ import kotlinx.coroutines.withContext
 object CameraDetails {
     private const val PAUSE_MS = 40L
 
-    private val gate = Mutex()
+    private val gate = PassLock()
     private val thread = Executors.newSingleThreadExecutor { r ->
         Thread(r, "stats-details").apply {
             isDaemon = true
@@ -58,8 +81,15 @@ object CameraDetails {
      * [progress] instead. Cancelling the caller stops the pass at the next batch; what was read is kept. Every saved
      * batch goes to the [watch]ers.
      */
-    suspend fun run(context: Context, items: List<MediaItem>): CameraDetailsPass.Outcome? {
-        if (!gate.tryLock()) return null
+    suspend fun run(context: Context, items: List<MediaItem>): CameraDetailsPass.Outcome? = gate.ifFree { pass(context, items) }
+
+    /**
+     * [run] that waits for a pass that is running (the charging worker, or this screen's own pass that was just
+     * cancelled) and then reads what is left, instead of giving up. For the Stats screen, which has nobody to retry it.
+     */
+    suspend fun runWhenFree(context: Context, items: List<MediaItem>): CameraDetailsPass.Outcome = gate.whenFree { pass(context, items) }
+
+    private suspend fun pass(context: Context, items: List<MediaItem>): CameraDetailsPass.Outcome {
         _running.value = true
         try {
             val pass = CameraDetailsPass(store(context), ExifCameraReader(context.applicationContext))
@@ -75,7 +105,6 @@ object CameraDetails {
             }
         } finally {
             _running.value = false
-            gate.unlock()
         }
     }
 

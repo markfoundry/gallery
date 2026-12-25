@@ -106,7 +106,8 @@ internal fun rememberStatsUi(vm: LibraryViewModel, retry: Int): StatsUi {
         readCameraDetailsWhileOpen(
             progress = { withContext(Dispatchers.Default) { CameraDetailsPass.progressOf(library, live.rows()) } },
             queueWorker = { CameraDetailsScheduler.ensure(context) },
-            run = { CameraDetails.run(context, library) },
+            // Waits for a pass that still holds the lock (the charging worker, or this screen's own that was just cancelled).
+            run = { CameraDetails.runWhenFree(context, library) },
             onError = { Log.w(TAG, "rememberStatsUi: the camera details pass failed", it) },
         )
     }
