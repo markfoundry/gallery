@@ -134,4 +134,16 @@ class DateResolverTest {
         assertEquals(ResolvedDate(0, DateSource.UNKNOWN), resolve(taken = 1, modified = 5, added = 7))
         assertEquals(DateSource.UNKNOWN, resolve(taken = now + 10 * 86_400_000L).source)
     }
+
+    @Test
+    fun aPassingReadErrorIsTriedAgainAndAnythingElseIsNeverReadAgain() {
+        // An I/O error (FUSE, a file still being written) or no access: nothing is saved, the next start reads again.
+        assertEquals(null, ExifDates.afterFailure(java.io.IOException("EIO")))
+        assertEquals(null, ExifDates.afterFailure(java.io.FileNotFoundException("gone")))
+        assertEquals(null, ExifDates.afterFailure(SecurityException("revoked")))
+        // Damaged metadata, and an Error on a bad file: "no date" for good, so it can never crash every start.
+        assertEquals(ExifDate.NONE, ExifDates.afterFailure(IllegalArgumentException("bad tag")))
+        assertEquals(ExifDate.NONE, ExifDates.afterFailure(OutOfMemoryError("huge")))
+        assertEquals(ExifDate.NONE, ExifDates.afterFailure(StackOverflowError()))
+    }
 }
