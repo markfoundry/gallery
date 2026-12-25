@@ -475,12 +475,25 @@ GitHub address answers 302 to `release-assets.githubusercontent.com` with an ETa
 Hugging Face revisions at the time: `Xenova/clip-vit-base-patch32` `6b7c523703ae26e39be4b03774966f8571c7f523`, `SWHL/RapidOCR`
 `1cfba2e90fc938db55889873735088de210cc173` (informational: the addresses use `main`).
 
-UNVERIFIED (nothing was downloaded from a real host by the app; the download was tested against a local fake server):
-- Resume against the real Hugging Face and GitHub servers (`Range` and `If-Range` through their CDNs), and that Android's
-  `HttpURLConnection` sends them exactly as the JVM's does.
+Checked on the emulator on 25 Dec 2026 (the debug-only `ModelDownloadHarnessActivity`, a local fake server on
+`10.0.2.2`, a debug-only network config for that one address that the release build does not have): with consent off no
+request reached the server; the production gateway refused the plain-http address without a request; a connection
+dropped after 1 MiB left a 1 MiB part; the second run sent `Range: bytes=1048576-` and `If-Range: "v1"`, got a `206`
+and ended with the right size and SHA-256; a same-size file with other bytes was deleted as a hash mismatch. The headers
+Android's own `HttpURLConnection` really sent, read from the server: `User-Agent: Photos-model-download`,
+`Accept: application/octet-stream`, `Accept-Encoding: identity`, `Host`, `Connection: Keep-Alive`, and `Range` and
+`If-Range` when resuming. Nothing else (no cookie, no referer, no language header). The same screens were checked on a
+release (shrunk) build with an empty crash log; the downloader itself is not started there (it would reach a real host).
+
+UNVERIFIED (nothing was downloaded from a real host by the app):
+- Resume against the real Hugging Face and GitHub servers (`Range` and `If-Range` through their CDNs, including a `206`
+  from `us.aws.cdn.hf.co`).
 - That the `main` addresses keep serving the same bytes (a change only makes a download fail).
 - The foreground-service start from the background on Android 14 and newer, and Play's view of `dataSync` for a download (the
   declaration paragraph in section 6 applies).
+- `ModelDownloadWorker` (WorkManager, the foreground notification, the unmetered constraint) did not run on the emulator,
+  neither on the debug build nor on the release build: it only runs from a real Download tap. R8 keeps WorkManager's
+  `ListenableWorker` subclasses by the library's own rules (UNVERIFIED on a release build).
 - That WorkManager's unmetered constraint behaves on a real phone with Wi-Fi, Wi-Fi with a metered setting and mobile data.
 - A download continuing after the phone restarts (it waits for the next app start, by design).
 - That 155 MB over a poor connection ends well: the part is kept and resumed, but this was not tried at that size.
