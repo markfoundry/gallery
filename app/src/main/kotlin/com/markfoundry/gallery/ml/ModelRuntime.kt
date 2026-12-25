@@ -59,11 +59,11 @@ class ModelRuntime private constructor(private val app: Context) {
     }.flowOn(Dispatchers.IO).distinctUntilChanged()
 
     /** Queues [model]'s download when the user allowed it; false (and nothing queued) when not. [mobileOnce]: this time on mobile data too. */
-    fun download(model: CatalogModel, mobileOnce: Boolean = false): Boolean {
+    fun download(model: CatalogModel, mobileOnce: Boolean = false, replaceRunning: Boolean = false): Boolean {
         val c = consent.flow.value
         if (!c.allows(model.id)) return false
         cancelling.remove(model.id)
-        ModelDownloadScheduler.enqueue(app, model, ModelNetwork.needed(c.mobileData, mobileOnce))
+        ModelDownloadScheduler.enqueue(app, model, ModelNetwork.needed(c.mobileData, mobileOnce), replaceRunning)
         return true
     }
 
@@ -86,10 +86,13 @@ class ModelRuntime private constructor(private val app: Context) {
     /** "Allow model downloads". Off withdraws every permission and stops what is running. */
     fun setAllowAll(on: Boolean) = consent.update { it.withAllowAll(on) }
 
-    /** "Download on mobile data". Queued downloads are queued again on the network the new choice allows. */
+    /**
+     * "Download on mobile data". Every queued or running download is queued again on the network the new choice allows, a
+     * running one included (turning it off must stop a download that is using mobile data; its part is kept and resumes on Wi-Fi).
+     */
     fun setMobileData(on: Boolean) {
         consent.update { it.withMobileData(on) }
-        for (m in ModelCatalog.all) if (ModelDownloadScheduler.isActive(app, m)) download(m)
+        for (m in ModelCatalog.all) if (ModelDownloadScheduler.isActive(app, m)) download(m, replaceRunning = true)
     }
 
     /** Withdraws the permission for one model (it asks again next time) and stops its download. */

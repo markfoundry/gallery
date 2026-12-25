@@ -171,8 +171,11 @@ object ModelDownloadScheduler {
         .setRequiresBatteryNotLow(true)
         .build()
 
-    /** Queues [model]'s download; one at a time per model, and a running one is left alone. */
-    fun enqueue(context: Context, model: CatalogModel, network: NeededNetwork) {
+    /**
+     * Queues [model]'s download; one at a time per model. A running one is left alone unless [replaceRunning] (the network
+     * it may use changed: see [ModelEnqueue.existing]); the part is kept either way.
+     */
+    fun enqueue(context: Context, model: CatalogModel, network: NeededNetwork, replaceRunning: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
             .setConstraints(constraints(network))
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, ModelRetry.backoffSeconds(1), TimeUnit.SECONDS)
@@ -183,7 +186,8 @@ object ModelDownloadScheduler {
         val wm = WorkManager.getInstance(context)
         val name = ModelDownloadWorker.uniqueName(model.id)
         val running = wm.getWorkInfosForUniqueWork(name).get().any { it.state == WorkInfo.State.RUNNING }
-        wm.enqueueUniqueWork(name, if (running) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE, request)
+        val policy = if (ModelEnqueue.existing(running, replaceRunning) == ExistingWork.KEEP) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
+        wm.enqueueUniqueWork(name, policy, request)
     }
 
     fun cancel(context: Context, model: CatalogModel) {

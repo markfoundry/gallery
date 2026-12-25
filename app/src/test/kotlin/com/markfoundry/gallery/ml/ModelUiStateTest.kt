@@ -93,4 +93,24 @@ class ModelUiStateTest {
         assertEquals(NeededNetwork.ANY, ModelNetwork.needed(mobileDataSwitch = false, mobileOnce = true))
         assertFalse(ModelNetwork.needed(false, false) == NeededNetwork.ANY)
     }
+
+    @Test
+    fun aSecondTapDoesNotRestartARunningDownload() {
+        assertEquals(ExistingWork.KEEP, ModelEnqueue.existing(running = true, replaceRunning = false))
+        assertEquals(ExistingWork.REPLACE, ModelEnqueue.existing(running = false, replaceRunning = false))
+    }
+
+    @Test
+    fun aChangedNetworkChoiceReplacesWhatRunsSoMobileDataOffStopsIt() {
+        // Review 25 Dec, P2 1: "Download on mobile data" turned off must not leave a running mobile-data download running.
+        assertEquals(ExistingWork.REPLACE, ModelEnqueue.existing(running = true, replaceRunning = true))
+        assertEquals(ExistingWork.REPLACE, ModelEnqueue.existing(running = false, replaceRunning = true))
+    }
+
+    @Test
+    fun theRuntimeAsksForThatReplacementWhenTheMobileDataSwitchChanges() {
+        val source = java.io.File("src/main/kotlin/com/markfoundry/gallery/ml/ModelRuntime.kt").readText()
+        val body = source.substringAfter("fun setMobileData(").substringBefore("\n    }\n")
+        assertTrue(body, body.contains("replaceRunning = true"))
+    }
 }

@@ -92,6 +92,20 @@ object ModelRetry {
     fun backoffSeconds(attempt: Int): Long = BASE_SECONDS shl (attempt - 1).coerceIn(0, 6)
 }
 
+/** What to do with the work a model already has when it is queued again. */
+enum class ExistingWork { KEEP, REPLACE }
+
+object ModelEnqueue {
+    /**
+     * A running download is left alone when the same thing is asked again (a second tap on Download must not restart it),
+     * but it is replaced when [replaceRunning]: the network it may use changed ("Download on mobile data" turned off while
+     * it runs on mobile data), and the part it has is kept, so the new work resumes it on the network now allowed.
+     * Work that is only queued is always replaced, because its constraints may be the old ones.
+     */
+    fun existing(running: Boolean, replaceRunning: Boolean): ExistingWork =
+        if (running && !replaceRunning) ExistingWork.KEEP else ExistingWork.REPLACE
+}
+
 /** Which network a download may use. */
 enum class NeededNetwork { WIFI, ANY }
 
