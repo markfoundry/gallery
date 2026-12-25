@@ -48,5 +48,8 @@ object BackupPageText {
 
     fun layout(a: BackupArrangement): String = "Files go in folders like ${a.example}"
 
+    /** Shown when the Photo locations permission is off: without it Android blanks the place inside every photo it hands over. */
+    const val PLACES_HIDDEN = "Android hides where a photo was taken unless Photos has the Photo locations permission, so copies would have no place. Allow it in the app's settings to keep it."
+
     private const val CAMERA = "Camera"
 }

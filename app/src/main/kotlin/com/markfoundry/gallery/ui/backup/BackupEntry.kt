@@ -148,6 +148,9 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
         value = if (list == null) value else withContext(Dispatchers.Default) { BackupStatus.read(context, config, list) }
     }
 
+    val placesHidden = remember(reload) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED
+    }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -215,6 +218,16 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                 item(key = "phone") {
                     Banner(
                         text = "This folder is on the phone itself. A copy here does not protect photos if the phone is lost.",
+                        icon = Icons.Outlined.Info,
+                        tone = BannerTone.NEUTRAL,
+                        modifier = Modifier.padding(top = Spacing.s),
+                    )
+                }
+            }
+            if (tree != null && placesHidden) {
+                item(key = "places") {
+                    Banner(
+                        text = BackupPageText.PLACES_HIDDEN,
                         icon = Icons.Outlined.Info,
                         tone = BannerTone.NEUTRAL,
                         modifier = Modifier.padding(top = Spacing.s),

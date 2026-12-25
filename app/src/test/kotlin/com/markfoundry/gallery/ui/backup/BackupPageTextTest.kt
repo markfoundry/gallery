@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.backup
 import com.markfoundry.gallery.backup.BackupWorkState
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupPageTextTest {
@@ -59,5 +60,11 @@ class BackupPageTextTest {
     fun theLayoutExample() {
         assertEquals("Files go in folders like 2026/12/IMG_1.jpg", BackupPageText.layout(com.markfoundry.gallery.domain.BackupArrangement.BY_DATE))
         assertEquals("Files go in folders like DCIM/Camera/IMG_1.jpg", BackupPageText.layout(com.markfoundry.gallery.domain.BackupArrangement.MIRROR))
+    }
+
+    @Test
+    fun thePlacesNoteNamesThePermissionAndTheEffect() {
+        assertTrue(BackupPageText.PLACES_HIDDEN.contains("Photo locations"))
+        assertTrue(BackupPageText.PLACES_HIDDEN.contains("copies would have no place"))
     }
 }
