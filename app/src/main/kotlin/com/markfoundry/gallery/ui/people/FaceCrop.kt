@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.people
 
 import android.content.ContentUris
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.Rect
 import android.provider.MediaStore
@@ -31,7 +32,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import com.markfoundry.gallery.data.decodeOrNull
+import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.ml.FaceRef
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.thumbs.ThumbBlur
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
@@ -47,19 +51,38 @@ import kotlinx.coroutines.withContext
  */
 object FaceCrops {
     private const val SIDE_PX = 256
-    private val cache = LruCache<Long, ImageBitmap>(48)
+    private val cache = LruCache<Long, Entry>(48)
+    private val folders = LruCache<Long, String>(256)
 
-    fun clear() = cache.evictAll()
+    /** What a cached crop was made for: [folderKey] is its photo's folder, [blurred] whether the crop is the blurred one. */
+    internal data class Mark(val folderKey: String?, val blurred: Boolean) {
+        /**
+         * Still the right crop for [now]: a folder blurred (or shown) after the crop was made needs the other picture.
+         * A crop made while nothing was blurred never looked up its folder ([folderKey] null): it stays only until a
+         * folder is blurred.
+         */
+        fun validFor(now: PrivateFolders): Boolean = if (folderKey == null) !now.any else now.isBlurred(folderKey) == blurred
+    }
 
-    /** A crop already in memory, so a page coming back draws it in its first frame. */
-    fun cached(faceId: Long): ImageBitmap? = cache.get(faceId)
+    private class Entry(val image: ImageBitmap, val mark: Mark)
+
+    fun clear() {
+        cache.evictAll()
+        folders.evictAll()
+    }
+
+    /** A crop already in memory that is right for [now] (statsblur: the blurred folders), so a page coming back draws it in its first frame. */
+    fun cached(faceId: Long, now: PrivateFolders = PrivateBlur.current): ImageBitmap? =
+        cache.get(faceId)?.takeIf { it.mark.validFor(now) }?.image
 
     suspend fun load(context: Context, face: FaceRef): ImageBitmap? {
-        cache.get(face.faceId)?.let { return it }
+        val now = PrivateBlur.current
+        cached(face.faceId, now)?.let { return it }
         return withContext(Dispatchers.IO) {
             decodeOrNull {
                 val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, face.photoId)
                 val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
+                    d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                     val w = info.size.width
                     val h = info.size.height
                     // A square 1.6 times the face, scaled so it comes out about SIDE_PX wide.
@@ -75,9 +98,31 @@ object FaceCrops {
                     val t = (cy - s / 2f).roundToInt().coerceIn(0, th - 1)
                     d.crop = Rect(l, t, (l + s.roundToInt()).coerceIn(l + 1, tw), (t + s.roundToInt()).coerceIn(t + 1, th))
                 }
-                bmp.asImageBitmap().also { cache.put(face.faceId, it) }
+                // statsblur: a face from a photo in a blurred folder is only ever kept (and drawn) blurred.
+                val key = if (now.any) folderKey(context, face.photoId) else null
+                val blurred = key != null && now.isBlurred(key)
+                val shown = if (blurred) blurredCopy(bmp) else bmp
+                shown.asImageBitmap().also { cache.put(face.faceId, Entry(it, Mark(key, blurred))) }
             }
         }
+    }
+
+    /** The album key of [photoId]'s folder, the one the library uses ([Albums.keyOf]); "" when it cannot be read. */
+    private fun folderKey(context: Context, photoId: Long): String {
+        folders.get(photoId)?.let { return it }
+        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, photoId)
+        val key = context.contentResolver.query(
+            uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME), null, null, null,
+        )?.use { c -> if (c.moveToFirst()) (c.getString(0).orEmpty()).ifEmpty { c.getString(1).orEmpty() } else "" }.orEmpty()
+        return key.also { folders.put(photoId, it) }
+    }
+
+    private fun blurredCopy(source: Bitmap): Bitmap {
+        val pixels = IntArray(source.width * source.height)
+        source.getPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
+        val soft = ThumbBlur.blurred(pixels, source.width, source.height)
+        source.recycle()
+        return Bitmap.createBitmap(soft.pixels, soft.width, soft.height, Bitmap.Config.ARGB_8888)
     }
 }
 
@@ -92,9 +137,11 @@ fun FaceCrop(face: FaceRef?, size: Dp, shape: Shape, modifier: Modifier = Modifi
     val scheme = MaterialTheme.colorScheme
     // Dot's placeholder role is surfaceContainer (DESIGN-DOT 3.1); Standard keeps the brighter one.
     val placeholder = if (LocalUiStyle.current.isDot) scheme.surfaceContainer else scheme.surfaceContainerHighest
-    val cached = remember(face?.faceId) { face?.let { FaceCrops.cached(it.faceId) } }
+    // statsblur: read here, so marking a folder (or showing the blurred ones) loads the right picture again.
+    val folders = PrivateBlur.current
+    val cached = remember(face?.faceId, folders) { face?.let { FaceCrops.cached(it.faceId, folders) } }
     // produceState keeps its old value when the key changes (a new cover), so start each face from its own cache entry.
-    val image by produceState(cached, face?.faceId) {
+    val image by produceState(cached, face?.faceId, folders) {
         value = cached
         if (cached == null) value = face?.let { FaceCrops.load(context, it) }
     }
