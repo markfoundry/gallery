@@ -205,13 +205,9 @@ class PhotoConverter(context: Context, private val codec: HeicCodec) {
         try {
             if (back.width != w || back.height != h) return null
             val again = HeicDecode.i420(back)
-            val y = w * h
-            val u = PlaneCompare.meanAbsDiff(frame, again, y, y + y / 4)
-            val v = PlaneCompare.meanAbsDiff(frame, again, y + y / 4, frame.size)
-            if (u > MAX_CHROMA_DIFF || v > MAX_CHROMA_DIFF) return null
-            val f = PlaneCompare.fidelity(frame, again, w, h)
-            if (!f.tilesOk(preset)) Log.i(TAG, "check: a tile is off, ssim=${"%.4f".format(f.ssim)} worstTileSsim=${"%.3f".format(f.worstTileSsim)} worstTileChroma=${"%.1f".format(f.worstTileChroma)}")
-            return f.score(preset)
+            return FrameCheck.score(frame, again, w, h, preset) { f ->
+                Log.i(TAG, "check: a tile is off, ssim=${"%.4f".format(f.ssim)} worstTileSsim=${"%.3f".format(f.worstTileSsim)} worstTileChroma=${"%.1f".format(f.worstTileChroma)}")
+            }
         } finally {
             back.recycle()
         }

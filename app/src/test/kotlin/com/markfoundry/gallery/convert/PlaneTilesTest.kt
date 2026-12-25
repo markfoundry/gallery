@@ -120,4 +120,23 @@ class PlaneTilesTest {
         val b = ByteArray(a.size) { i -> ((a[i].toInt() and 255) + r.nextInt(7) - 3).coerceIn(0, 255).toByte() }
         assertEquals(PlaneCompare.ssim(a, b, w, h), PlaneCompare.fidelity(a, b, w, h).ssim, 1e-12)
     }
+
+    @Test
+    fun theDecodedBackFrameIsScoredByTheMeanAndTheTilesAndRefusedWhenTheColourMoved() {
+        val a = frame()
+        assertEquals(1.0, FrameCheck.score(a, a.copyOf(), w, h, QualityPreset.HIGH)!!, 1e-9)
+        // A smeared tile: the score is held under the floor, and the hook hears about it.
+        val smeared = a.copyOf().also { lumaTile(it, 2, 3) { 128 } }
+        var heard: Fidelity? = null
+        val score = FrameCheck.score(a, smeared, w, h, QualityPreset.HIGH) { heard = it }!!
+        assertTrue("$score", score < QualityPreset.HIGH.floor)
+        assertTrue(heard != null && heard!!.worstTileSsim < 0.2)
+        // A fine frame does not call the hook.
+        var called = false
+        FrameCheck.score(a, a.copyOf(), w, h, QualityPreset.HIGH) { called = true }
+        assertFalse(called)
+        // The whole chroma plane moved by 5: the mean difference is over the limit, so there is no score at all.
+        val shifted = a.copyOf().also { for (i in w * h until it.size) it[i] = (128 + 5).toByte() }
+        assertEquals(null, FrameCheck.score(a, shifted, w, h, QualityPreset.HIGH))
+    }
 }

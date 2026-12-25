@@ -231,6 +231,23 @@ object PlaneCompare {
     }
 }
 
+/** What the run and the estimate compare a decoded-back HEIC with its frame by: the part of the check that needs no Android. */
+object FrameCheck {
+    /**
+     * Null when the colour moved (the mean chroma difference of a plane is above [PhotoConverter.MAX_CHROMA_DIFF]);
+     * otherwise [Fidelity.score] for [preset]. [onTileOff] hears the figures when a tile is the reason the score is held under the floor.
+     */
+    fun score(frame: ByteArray, again: ByteArray, w: Int, h: Int, preset: QualityPreset, onTileOff: (Fidelity) -> Unit = {}): Double? {
+        val y = w * h
+        val u = PlaneCompare.meanAbsDiff(frame, again, y, y + y / 4)
+        val v = PlaneCompare.meanAbsDiff(frame, again, y + y / 4, frame.size)
+        if (u > PhotoConverter.MAX_CHROMA_DIFF || v > PhotoConverter.MAX_CHROMA_DIFF) return null
+        val f = PlaneCompare.fidelity(frame, again, w, h)
+        if (!f.tilesOk(preset)) onTileOff(f)
+        return f.score(preset)
+    }
+}
+
 /**
  * Pixels one conversion may have (plan a): HeifWriter's buffer input keeps the frame three times in the Java heap
  * (two pool buffers and ours) at 1.5 bytes a pixel each, so 4.5 bytes a pixel, within 60 % of the heap; and never more
