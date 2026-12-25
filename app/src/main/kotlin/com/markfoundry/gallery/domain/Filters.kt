@@ -31,8 +31,14 @@ data class SearchFilters(
     /** An album key, or null for every folder. */
     val folder: String? = null,
     val fileSize: SizeFilter = SizeFilter.ANY,
+    /** Names of tags that must all be on the photo (tags, 12-25). */
+    val tags: List<String> = emptyList(),
+    /** At least this many stars; 0 for any. */
+    val minRating: Int = 0,
+    /** Only photos that have some tag. */
+    val tagged: Boolean = false,
 ) {
-    val active: Boolean get() = kinds.isNotEmpty() || date != null || folder != null || fileSize != SizeFilter.ANY
+    val active: Boolean get() = kinds.isNotEmpty() || date != null || folder != null || fileSize != SizeFilter.ANY || tags.isNotEmpty() || minRating > 0 || tagged
 
     fun toggle(kind: MediaKind): SearchFilters = copy(kinds = if (kind in kinds) kinds - kind else kinds + kind)
 
@@ -45,6 +51,9 @@ data class SearchFilters(
         date?.let { add(Term.Date(it)) }
         folder?.let { add(Term.Folder(it, folderName(it))) }
         if (fileSize != SizeFilter.ANY) add(Term.MinSize(fileSize.minBytes))
+        tags.forEach { add(Term.Tag(it)) }
+        if (minRating > 0) add(Term.MinRating(minRating))
+        if (tagged) add(Term.AnyTag)
     }
 
     /** The input chips, in a stable order: types, date, folder, size. */
@@ -57,6 +66,9 @@ data class SearchFilters(
             add(ActiveFilter("folder", name, "$name, $kind", copy(folder = null)))
         }
         if (fileSize != SizeFilter.ANY) add(ActiveFilter("size", fileSize.label, "Larger than ${fileSize.label.removePrefix("> ")}", copy(fileSize = SizeFilter.ANY)))
+        for (t in tags) add(ActiveFilter("tag:$t", "#$t", "Tag $t", copy(tags = tags - t)))
+        if (minRating > 0) add(ActiveFilter("rating", Term.MinRating(minRating).label, "Rated $minRating stars or more", copy(minRating = 0)))
+        if (tagged) add(ActiveFilter("tagged", Term.AnyTag.label, "Has a tag", copy(tagged = false)))
     }
 
     /** One line for saved state; [decode] reads it back. */
@@ -65,10 +77,14 @@ data class SearchFilters(
         date?.let(DateQuery::encode).orEmpty(),
         folder.orEmpty(),
         fileSize.name,
+        tags.joinToString(TAG_SEP),
+        minRating.toString(),
+        if (tagged) "1" else "",
     ).joinToString(SEP)
 
     companion object {
         private const val SEP = "\u001f"
+        private const val TAG_SEP = "\u001e"
 
         /** Type chips, in the order the design lists them. Motion and Edited are left out: nothing marks them yet. */
         val typeChips = listOf(MediaKind.PHOTO, MediaKind.VIDEO, MediaKind.SCREENSHOT, MediaKind.FAVORITE)
@@ -81,6 +97,9 @@ data class SearchFilters(
                 date = DateQuery.decode(parts.getOrNull(1)?.ifEmpty { null }),
                 folder = parts.getOrNull(2)?.ifEmpty { null },
                 fileSize = SizeFilter.entries.firstOrNull { it.name == parts.getOrNull(3) } ?: SizeFilter.ANY,
+                tags = parts.getOrNull(4).orEmpty().split(TAG_SEP).filter { it.isNotEmpty() },
+                minRating = parts.getOrNull(5)?.toIntOrNull()?.coerceIn(0, TagLibrary.MAX_STARS) ?: 0,
+                tagged = parts.getOrNull(6) == "1",
             )
         }
     }

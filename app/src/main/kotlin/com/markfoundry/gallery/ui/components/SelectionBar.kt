@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.DropdownMenuItem
@@ -72,6 +73,7 @@ import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.dates.DateEditDialog
 import com.markfoundry.gallery.ui.dates.DateEditText
+import com.markfoundry.gallery.ui.tags.TagSheet
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.tabular
@@ -204,6 +206,8 @@ fun SelectionChrome(
     var menu by remember { mutableStateOf(false) }
     var confirmShare by remember { mutableStateOf<List<MediaItem>?>(null) }
     var details by remember { mutableStateOf<List<MediaItem>?>(null) }
+    // Tags (12-25): the photos the Tag sheet is open for.
+    var tagging by remember { mutableStateOf<List<MediaItem>?>(null) }
     // dates4: the items whose date is being changed, by id (a rotation keeps the dialog, up to a size the bundle takes).
     var dateEdit by rememberSaveable(stateSaver = DateEditIdsSaver) { mutableStateOf<LongArray?>(null) }
     LaunchedEffect(active) { if (!active) menu = false }
@@ -284,6 +288,11 @@ fun SelectionChrome(
                         menu = false
                         details = selection.selected(items)
                     }
+                    // Tags (12-25), last in the menu: add or remove tags for every selected photo, and set a rating or a colour label.
+                    MenuAction("Tag...", Icons.Outlined.Sell) {
+                        menu = false
+                        tagging = selection.selected(items)
+                    }
                 }
             }
         }
@@ -317,6 +326,12 @@ fun SelectionChrome(
                 if (albums != null) albums.notify(result.message, undo?.let { DateEditText.UNDO }) { undo?.invoke() } else onMessage(result.message)
             },
         )
+    }
+    tagging?.let { chosen ->
+        TagSheet(chosen) { changed ->
+            tagging = null
+            if (changed) selection.clear()
+        }
     }
     details?.let { chosen ->
         AlertDialog(

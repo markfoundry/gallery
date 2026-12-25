@@ -18,6 +18,7 @@ class RouteTest {
                 "vault", "vault/setup", "cleanup", "cleanup/{kind}", "albums/hidden",
                 "map", // worldmap
                 "audio", // formats
+                "tags", // tags
             ),
             Route.all,
         )
@@ -29,7 +30,8 @@ class RouteTest {
         val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER, Route.HIDDEN_ALBUMS, Route.SETTINGS_PAGE,
             Route.EDITOR, Route.CLEANUP, Route.CLEANUP_KIND, Route.PEOPLE, Route.PEOPLE_CONSENT, Route.PERSON, Route.PERSON_REVIEW, Route.MEMORIES, Route.MEMORY, Route.VAULT, Route.VAULT_SETUP,
             Route.MAP, // worldmap
-            Route.AUDIO) // formats
+            Route.AUDIO, // formats
+            Route.TAGS) // tags
         assertEquals(Route.all.toSet(), built)
     }
 

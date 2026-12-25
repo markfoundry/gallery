@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.data.TagsSql
+
 /**
  * Turns the permissions Android says this app requested (the merged manifest, read at run time from
  * `PackageInfo.requestedPermissions`) into the rows of the Privacy page (design 5.44). Nothing is hard-coded as
@@ -149,6 +151,9 @@ object PrivacyReport {
                 "and whether this phone can make HEIC",
         ),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "heic-convert", "A photo while its HEIC is made and checked, deleted once it is in your library"),
+        // Tags (12-25): your own work, kept in the app only and never written into the photos.
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "tag-labels.bin", "Numbers for about 60 everyday words (beach, food, receipt...), made on this phone from the Smart search model, to suggest tags"),
+        Stored(StoreGroup.CHOICES, Folder.DATABASES, "tags.db", "Tags, star ratings and colour labels you set on photos (the photo files are not changed)"),
     )
 
     /**
@@ -157,9 +162,11 @@ object PrivacyReport {
      */
     fun companions(path: String): List<String> = when {
         path.endsWith(".json") -> listOf(".tmp", ".bak")
+        // The tags database is moved aside (as .bak, then .bak2, .bak3, with its journal files) if it is ever found damaged, never deleted.
+        path == "tags.db" -> TagsSql.companionSuffixes
         path.endsWith(".db") || path.endsWith(".workdb") -> listOf("-journal", "-wal", "-shm")
         // The Smart search index is rewritten through a temporary file when it is compacted.
-        path == "smartsearch/index.bin" -> listOf(".tmp")
+        path == "smartsearch/index.bin" || path == "tag-labels.bin" -> listOf(".tmp")
         else -> emptyList()
     }
 

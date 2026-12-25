@@ -98,6 +98,7 @@ import com.markfoundry.gallery.ui.components.formatDuration
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.dates.DateEditText
 import com.markfoundry.gallery.ui.people.PeopleInPhotoRow
+import com.markfoundry.gallery.ui.tags.TagsInfoRow
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -369,6 +370,8 @@ internal fun InfoSheet(
             InfoRows(rows, dot)
             // People (people3): who is in this photo, while People is on (design 5.10).
             if (!item.isVideo) PeopleInPhotoRow(item.id)
+            // Tags (12-25): the photo's tags, suggestions, rating and colour label.
+            TagsInfoRow(item)
         }
     }
 }

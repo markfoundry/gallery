@@ -49,6 +49,7 @@ Everything that is not the timeline lives in the Library tab.
 - **Map:** a dot-matrix world map of where your photos were taken, drawn on the phone with no map tiles and nothing downloaded. Pinch to zoom, tap a dot to see its photos. Photos with no place stay one tap away under "No location".
 - **Trash:** deleted items wait here for 30 days, then Android removes them. Restore them or delete them for good.
 - **Tools:** People, Vault and Cleanup.
+- **Tags:** put tags, stars and a colour label on photos, then open them from Library > Tags or type `#beach` in Search. They stay in Photos only: the files are not changed.
 
 You can also move or copy photos to another folder.
 
