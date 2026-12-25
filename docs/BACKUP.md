@@ -212,9 +212,11 @@ as waiting. "Stopped" is only for a run the user stopped (the work's state is CA
 low importance, silent, counts only, "Stop" action, tap opens the app) is a convenience: "Back up now" asks for
 `POST_NOTIFICATIONS` once on Android 13 and newer and starts the run whatever the answer is. The channel and both
 intents are made once per run, and the notification and the page's progress are updated once a second (`BackupThrottle`),
-not at every chunk. `NotificationIdsTest` fails if two notices share an id or a channel (Smart search is 4108, People 4107, model downloads 4121, "Copy to phone"
-4122). Backup moved from 4109 because the HEIC run's end notice already uses 4109 (and its progress notice uses 4108, like
-Smart search: a collision on main that the test cannot see, since it only scans `NOTIFICATION_ID`; not touched here).
+not at every chunk. `NotificationIdsTest` reads every id of the 41xx range declared in the source (whatever its name) and
+every number handed to `ForegroundInfo(` or `notify(`, and fails if two notices share an id or a channel: People 4107,
+Smart search 4108, the HEIC run's end notice 4109, Back up 4120, model downloads 4121, "Copy to phone" 4122, the HEIC
+run's progress notice 4123 (it was 4108, the same as Smart search, which the old test could not see; moved in round 3).
+Backup moved from 4109 because the HEIC run's end notice already uses it.
 If Android refuses the foreground start the run goes on as plain background work.
 
 **Changing or forgetting the destination** stops the run first (`BackupScheduler.stopAndWait`: it cancels the work and then
