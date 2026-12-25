@@ -60,6 +60,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.markfoundry.gallery.backup.BackupAuto // usbbackup
 import com.markfoundry.gallery.ui.components.dot.ShutterRoutes
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.components.dot.dotShutter
@@ -130,6 +131,8 @@ import com.markfoundry.gallery.ui.theme.WidthClass
 import com.markfoundry.gallery.ui.viewer.ViewerScreen
 import kotlinx.coroutines.launch
 import com.markfoundry.gallery.ui.audio.AudioEntry // formats
+import com.markfoundry.gallery.ui.backup.BackupEntry // usbbackup
+import com.markfoundry.gallery.ui.drives.DrivesEntry // usbbackup
 import com.markfoundry.gallery.ui.open.LibraryOpenRequests // formats
 
 /** Every route of design 4.3. Names that existed before stay; `albums` is the Library tab. */
@@ -157,6 +160,8 @@ object Route {
     const val CLEANUP_KIND = "cleanup/{kind}"
     const val HIDDEN_ALBUMS = "albums/hidden"
     const val AUDIO = "audio" // formats: Library > Audio
+    const val DRIVES = "drives" // usbbackup: Library > Drives and folders
+    const val BACKUP = "backup" // usbbackup: Settings > Back up photos
 
     /** The three tab roots, in bar order. */
     val tabs = listOf(PHOTOS, ALBUMS, SEARCH)
@@ -169,6 +174,7 @@ object Route {
         PEOPLE, PEOPLE_CONSENT, PERSON, PERSON_REVIEW, VAULT, VAULT_SETUP,
         CLEANUP, CLEANUP_KIND, HIDDEN_ALBUMS, // polish4: stub routes removed
         AUDIO, // formats
+        DRIVES, BACKUP, // usbbackup
     )
 
     fun startOf(tab: StartTab): String = when (tab) {
@@ -218,6 +224,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
     // Access can change in system settings and photos change while we are away (only then does it load again).
     LifecycleResumeEffect(Unit) {
         vm.refreshIfChanged()
+        BackupAuto.onAppOpened(context) // usbbackup: only does anything when the user turned "when I open the app" on
         onPauseOrDispose {}
     }
     val nav = rememberNavController()
@@ -429,6 +436,9 @@ private fun Routes(
                     CollectionScreen(vm, settings, actions, kind, open, onBack = { nav.popBackStack() }, onSettings = onSettings, onOpenRoute = { nav.navigate(it) })
                 }
                 screen(Route.AUDIO) { AudioEntry(onBack = { nav.popBackStack() }) } // formats
+                // usbbackup
+                screen(Route.DRIVES) { DrivesEntry(vm, onBack = { nav.popBackStack() }, onOpenBackup = { nav.navigate(Route.BACKUP) { launchSingleTop = true } }) }
+                screen(Route.BACKUP) { BackupEntry(vm, onBack = { nav.popBackStack() }, onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } }) }
                 screen(Route.HIDDEN_ALBUMS) {
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
                 }

@@ -136,6 +136,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import com.markfoundry.gallery.ui.audio.AudioLibraryRow // formats
 import com.markfoundry.gallery.ui.audio.rememberAudioSummary // formats
+import com.markfoundry.gallery.ui.drives.DrivesLibraryCard // usbbackup
+import com.markfoundry.gallery.ui.drives.rememberDrivesSummary // usbbackup
 
 /** "Recently added" moves with the clock, so the counts are kept for an hour at most. */
 private const val HOUR_MS = 3_600_000L
@@ -184,6 +186,7 @@ fun AlbumsTab(
     val peopleOn = rememberPeopleOn()
     val vaultSetUp = rememberVaultSetUp()
     val audio = rememberAudioSummary() // formats
+    val drives = rememberDrivesSummary(all) // usbbackup
 
     val tokens = LocalLookTokens.current
     val haptics = LocalHaptics.current
@@ -310,6 +313,8 @@ fun AlbumsTab(
             }
             // formats: Library > Audio, a list rather than tiles; gone when the phone has no audio.
             if (audio.visible) fullSpan("audio") { AudioLibraryRow(audio, onOpen = { onOpenRoute(Route.AUDIO) }, Modifier.padding(top = Spacing.s)) }
+            // usbbackup: Drives and folders, and Back up photos, two rows of one group.
+            fullSpan("drives") { DrivesLibraryCard(drives, onOpenDrives = { onOpenRoute(Route.DRIVES) }, onOpenBackup = { onOpenRoute(Route.BACKUP) }, modifier = Modifier.padding(top = Spacing.s)) }
             if (arranged.hidden.isNotEmpty()) {
                 fullSpan("hidden") {
                     SegmentedListItem(
