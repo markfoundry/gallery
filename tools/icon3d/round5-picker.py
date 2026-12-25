@@ -41,6 +41,7 @@ TEXT = [
     "Nearest known icon: OnePlus Gallery. Apart by a bloom in place of the sun and a curved hill.",
     "Teal sits in the hue family of the Verdigris family mark (playbook K5).",
     "The colour wheel on the leaves leans towards Google Photos colours. Apart by five leaves and a hill.",
+    "Nearest known icons: Google Photos and Apple Photos (many-coloured petals round a centre). Apart by five turning leaves, a hill, and a part of the wheel only: no green, no pure yellow, uneven steps.",
 ]
 
 
@@ -63,6 +64,7 @@ def flags(n, tile, tk, glyph, gk):
         if tile in BLUE: f.append(("close", 8) if glyph in SUNNY else ("note", 9))
         if glyph == "Spectrum": f.append(("close", 2))
         elif glyph == "Candy": f.append(("note", 11))
+        elif glyph in ("Daybreak", "Afterglow"): f.append(("note", 12))
     if tile in ("Teal", "Flat Teal"): f.append(("note", 10))
     return f
 
@@ -88,7 +90,7 @@ CRAFT = {                                                   # tile kind -> glyph
     "neutral": {"soft": 0.8, "flat": 0.8, "tonal": 0.5, "multi": 0.95},
     "dark": {"soft": 0.9, "flat": 0.8, "tonal": 0.5, "multi": 0.95},
 }
-PALETTE = {"Warm": 1.0, "Glow": 1.0, "Dusk": 1.0, "Citrus": 0.9, "Garden": 0.9, "Candy": 0.85, "Spectrum": 0.8}
+PALETTE = {"Warm": 1.0, "Glow": 1.0, "Dusk": 1.0, "Citrus": 0.9, "Garden": 0.9, "Candy": 0.85, "Spectrum": 0.8, "Daybreak": 0.95, "Afterglow": 0.95}
 PALETTE_BLADES = {"Warm": 1.0, "Glow": 1.0, "Citrus": 0.85, "Garden": 0.7, "Dusk": 0.7, "Candy": 0.75, "Spectrum": 0.7}   # icon 2: some orders go muddy where blades cross
 PERSIMMON_GLYPH = {"Ember": 1.0, "Flame": 1.0, "Rosehip": 0.7, "Amber glow": 0.6, "Persimmon": 1.0, "Flat Persimmon": 1.0, "Sunset": 1.0, "Warm": 1.0, "Glow": 1.0, "Dusk": 0.7, "Citrus": 0.7, "Amber": 0.6, "Flat Amber": 0.6}
 PERSIMMON_TILE = {"Persimmon": 1.0, "Flat Persimmon": 1.0, "Ember": 0.9, "Amber": 0.6, "Flat Amber": 0.6, "Coral": 0.6, "Flat Coral": 0.6, "Dusk": 0.6}
@@ -114,6 +116,7 @@ def score(n, tile, glyph, c, fl):
     lt = lum(tile["hex"])
     wall = max(0.0, min(1.0, min(1.05 / (lt + 0.05), (lt + 0.05) / 0.05) - 1))
     dist = max(0.0, min(1.0, AXES[n] + (-0.15 if any(l == "note" for l, _ in fl) else 0.15)))
+    if any(l == "close" for l, _ in fl): dist = 0.25        # flagged pairs are never ranked; the score still shows the cost
     craft = CRAFT[tk][gk] * ((PALETTE_BLADES if n == "2" else PALETTE).get(glyph["name"], 1.0) if gk == "multi" else 1.0)
     if glyph["name"] in ("Ink", "Flat Ink", "Shade"): craft *= 0.8   # a dark glyph on colour is not the look of the reference icons
     hill = 1.0 if n == "6" and (tk in ("neutral", "dark") or tile["name"] in ("Wine", "Flat Wine")) else 0.0
@@ -161,6 +164,15 @@ BLOOM = [
     ("6", "Coal", "Rose glow", "Wine-black tile, wine hill, rose bloom: the one cool-warm option.", "No Persimmon anywhere, so it is the furthest from the app's accent."),
     ("7 light", "Day", "Ember", "The pair, light half: white tile, persimmon hill, deep persimmon bloom.", "Hill and bloom share one hue, so it leans on lightness alone."),
     ("7 dark", "Night", "Amber glow", "The pair, dark half: the same persimmon hill on near black, bloom turned to amber light.", "The bloom changes colour between the halves; the hill is what ties them."),
+]
+
+
+# ---- the two pairs the owner pinned (flagged) and a safer sibling of each on the same tile. Nothing here is applied. ----
+SPECTRUM = [
+    ("A, as pinned", "Ink", "Spectrum", "Full colour wheel on near black, persimmon hill. The loudest of the four.", "Flagged: red, yellow, green, blue, violet in wheel order round a centre is the colour logic of the big photo apps."),
+    ("B, as pinned", "Day", "Spectrum", "Full colour wheel on white, persimmon hill.", "Flagged, and the nearest of the four: full wheel on a white tile is exactly where the two biggest photo icons sit."),
+    ("A2, safer", "Ink", "Afterglow", "Amber, coral, rose, lilac, aqua on near black: still many-coloured, no green, no primary red, yellow or blue.", "The tile has little edge on a black wallpaper; the hill and bloom carry it."),
+    ("B2, safer", "Day", "Daybreak", "Amber, vermilion, magenta, violet, sea blue on white, deep enough to read.", "The amber leaf is the palest part on white, and a white tile has no edge on a white wallpaper."),
 ]
 
 
@@ -221,7 +233,8 @@ def main():
     picks = {"hero": pick(HERO["icon"], HERO["tile"], HERO["glyph"], why=HERO["why"], weak=HERO["weak"]),
              "runners": [pick(r["icon"], r["tile"], r["glyph"], label=r["label"], why=r["why"], weak=r["weak"]) for r in RUNNERS],
              "top": {n: [pick(n, t, g, why=w) for t, g, w in TOP[n]] for n in ORDER},
-             "bloom": [pick("6", t, g, label=l, why=w, weak=k) for l, t, g, w, k in BLOOM]}
+             "bloom": [pick("6", t, g, label=l, why=w, weak=k) for l, t, g, w, k in BLOOM],
+             "spectrum": [dict(icon="6", tile=t, glyph=g, score=byKey[("6", t, g)]["s"], label=l, why=w, weak=k) for l, t, g, w, k in SPECTRUM]}
 
     data = {"icons": icons, "img": img, "flags": flagmap, "flagText": TEXT, "scores": scores, "picks": picks, "defaults": DEFAULTS, "order": ORDER}
     with open(os.path.join(ROOT, "tools", "icon3d", "round5-picker.template.html")) as f:
@@ -257,6 +270,11 @@ def main():
     for p in picks["bloom"]:
         r = byKey[("6", p["tile"], p["glyph"])]
         md.append(f"| {p['label']} | {p['tile']} / {p['glyph']} | {r['c']:.1f} | {r['s']:.1f} | {p['rank']} of {len([x for x in ok if x['n'] == '6'])} | {p['weak']} |")
+    md.append("\n**Icon 6, the pinned full-wheel pairs and their safer siblings (trial)**\n")
+    md.append("| # | Pair | Contrast | Score | Flag | Weakest point |\n| --- | --- | ---: | ---: | --- | --- |")
+    for p in picks["spectrum"]:
+        r = byKey[("6", p["tile"], p["glyph"])]
+        md.append(f"| {p['label']} | {p['tile']} / {p['glyph']} | {r['c']:.1f} | {r['s']:.1f} | {'too close' if r['close'] else 'note' if r['note'] else 'none'} | {p['weak']} |")
     md.append("\n**Ten highest scores per icon (unflagged)**\n")
     for n in ORDER:
         best = sorted((r for r in ok if r["n"] == n), key=lambda r: -r["s"])[:10]
