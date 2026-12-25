@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import com.markfoundry.gallery.convert.CompressPlan
 import com.markfoundry.gallery.ui.components.dot.CircularProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.DotHeading
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
@@ -61,15 +62,17 @@ internal object SingleSheetText {
     const val MEASURING = "Measuring the new size"
     const val NO_HEIC = "This phone can't make HEIC. The JPG stays as it is."
     const val NO_MEMORY = "This picture is too large for this phone's memory at this size. Pick a smaller size."
+    const val NOT_COMPRESSIBLE = "Photos can't compress this file."
     const val NOTHING_TO_SHRINK = "This file has no quality setting and is already smaller than every size here."
     const val REMOVE_LOCATION = "Remove location"
     const val SAVE_COPY = "Save a copy"
     const val REPLACE = "Replace the original"
-    const val REPLACE_LINE = "Undo works for an hour."
     const val COPIES_ONLY = "A selection is always saved as copies next to the originals."
     const val COPY_MODE = "Saved as a copy next to the original (as set in Settings, When saving an edit)."
 
-    fun copyLine(name: String) = "$name next to the original. Date and location are kept."
+    fun copyLine(name: String, stripLocation: Boolean, canReadLocation: Boolean) = CompressPlan.copyLine(name, stripLocation, canReadLocation)
+
+    fun replaceLine(stripLocation: Boolean) = CompressPlan.replaceLine(stripLocation)
     fun smaller(percent: Int) = "$percent% smaller"
 
     /** One line of the sheet for [count] of the selected photos: "1 photo: ...", "3 photos: ...". */

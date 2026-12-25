@@ -22,9 +22,11 @@ import com.markfoundry.gallery.convert.CompressPlan
 import com.markfoundry.gallery.convert.CompressPreset
 import com.markfoundry.gallery.convert.CompressSave
 import com.markfoundry.gallery.convert.ConvertEngine
+import com.markfoundry.gallery.convert.CompressFacts
 import com.markfoundry.gallery.convert.RunGate
 import com.markfoundry.gallery.convert.ResizeTo
 import com.markfoundry.gallery.convert.SingleEngine
+import com.markfoundry.gallery.convert.SingleGate
 import com.markfoundry.gallery.convert.SingleNames
 import com.markfoundry.gallery.convert.SingleSize
 import com.markfoundry.gallery.convert.SingleText
@@ -44,12 +46,17 @@ private sealed interface Measure {
     data class Bytes(val bytes: Long) : Measure
 
     data object TooBig : Measure
+
+    /** Another run, or the bulk tool, is working: the size is made when it is done. */
+    data class Busy(val why: RunGate.Entry) : Measure
 }
 
 /**
  * "Compress..." (owner request 12-25): Medium, Small or Tiny, an optional smaller picture size, and a live size read
  * off the real photo (debounced, the previous measure replaced when a setting moves). The result is a copy next to the
  * original, or the original itself when the editor's setting and the photo allow it; nothing is saved that is not smaller.
+ * For a selection every photo is checked, not the first: what a copy drops is counted and asked once, and what cannot be
+ * compressed (an animated picture) is said.
  */
 @Composable
 internal fun CompressSheet(items: List<MediaItem>, saveMode: SaveEditMode, engine: SingleEngine, onStarted: () -> Unit, onClose: () -> Unit) {
@@ -62,28 +69,50 @@ internal fun CompressSheet(items: List<MediaItem>, saveMode: SaveEditMode, engin
     var started by remember { mutableStateOf(false) }
     val run by engine.state.collectAsStateWithLifecycle()
     val bulk by ConvertEngine.get(app).state.collectAsStateWithLifecycle()
-    val bulkRunning = RunGate.bulkBusy(bulk.running, bulk.estimatingPreset != null, bulk.undoing)
+    val holder by SingleGate.gate.flow.collectAsStateWithLifecycle()
+    val bulkRunning = holder == RunGate.Who.BULK || bulk.undoing
 
-    val facts by produceState<com.markfoundry.gallery.convert.CompressFacts?>(null, items.map { it.id }) {
-        value = if (one != null) engine.compressFacts(one) else items.firstNotNullOfOrNull { engine.compressFacts(it) }
-    }
+    val allFacts by produceState<List<CompressFacts?>?>(null, items.map { it.id }) { value = engine.compressFactsAll(items) }
+    val known = allFacts?.filterNotNull().orEmpty()
+    val facts = if (one != null) allFacts?.firstOrNull() else known.firstOrNull { !it.animated } ?: known.firstOrNull()
     val kind = facts?.kind
+    val animatedN = known.count { it.animated }
+    val hdrN = known.count { it.features.ultraHdr && !it.animated }
+    val motionN = known.count { it.features.motionPhoto && !it.animated }
+    val samsungN = known.count { it.losesSamsungData && !it.animated }
     // The photo, decoded once at the size chosen, for as long as the sheet is open.
-    val session = remember(one?.id, facts) { if (one != null) facts?.let { engine.compressSession(one, it) } else null }
+    val session = remember(one?.id, facts) { if (one != null) facts?.takeIf { !it.animated }?.let { engine.compressSession(one, it) } else null }
     DisposableEffect(session) { onDispose { session?.close() } }
 
-    val measure by produceState<Measure>(Measure.Working, session, preset, resize) {
+    val measure by produceState<Measure>(Measure.Working, session, preset, resize, holder) {
         value = Measure.Working
         if (session == null) return@produceState
         delay(DEBOUNCE_MS)
-        value = session.estimate(preset, resize)?.let { Measure.Bytes(it) } ?: Measure.TooBig
+        value = when (val m = engine.measure(session, preset, resize)) {
+            is SingleEngine.Measured.Bytes -> Measure.Bytes(m.bytes)
+            SingleEngine.Measured.TooBig -> Measure.TooBig
+            is SingleEngine.Measured.Refused -> Measure.Busy(m.why)
+        }
     }
     val hasAlpha = session?.hasAlpha == true
-    val block = if (one != null && facts != null) engine.replaceBlock(one, facts!!, hasAlpha) else null
+    // The decoder is the truth about an Ultra HDR gain map: one the file's XMP did not show counts as much as one it did.
+    val hasGain = session?.hasGainmap == true
+    val canRead = facts?.canReadLocation ?: true
+    val block = if (one != null && facts != null) engine.replaceBlock(one, facts, hasAlpha, hasGain, stripLocation) else null
     val choice = CompressPlan.saveChoice(saveMode, block)
     var save by rememberSaveable { mutableStateOf<CompressSave?>(null) }
     val effectiveSave = if (items.size > 1) CompressSave.COPY else (save ?: choice.start).let { if (it == CompressSave.REPLACE && !choice.replaceAllowed) CompressSave.COPY else it }
-    val warnings = CompressPlan.warnings(facts?.features?.ultraHdr == true, facts?.features?.motionPhoto == true)
+
+    fun counted(n: Int, text: String) = if (items.size > 1) SingleSheetText.counted(n, text) else text
+    val hdrCount = if (one != null) (if (facts?.features?.ultraHdr == true || hasGain) 1 else 0) else hdrN
+    val motionCount = if (one != null) (if (facts?.features?.motionPhoto == true) 1 else 0) else motionN
+    val warnings = buildList {
+        if (hdrCount > 0) add(counted(hdrCount, CompressPlan.HDR_DROPPED))
+        if (motionCount > 0) add(counted(motionCount, CompressPlan.MOTION_DROPPED))
+    }
+    val samsungCount = if (one != null) (if (facts?.losesSamsungData == true) 1 else 0) else samsungN
+    val notes = CompressPlan.notes(samsungCount > 0).map { counted(samsungCount, it) }
+    val animatedOne = one != null && facts?.animated == true
     val needsTick = warnings.isNotEmpty() && effectiveSave == CompressSave.COPY && !accepted
 
     // A run that ended before the sheet saw it start still closes it.
@@ -100,7 +129,8 @@ internal fun CompressSheet(items: List<MediaItem>, saveMode: SaveEditMode, engin
     val bytes = (measure as? Measure.Bytes)?.bytes
     val smaller = one != null && bytes != null && SingleSize.compressVerdict(one.sizeBytes, bytes) is SingleSize.Verdict.Smaller
     val shrinkable = kind != null && (one == null || CompressPlan.canShrink(kind, one.width, one.height))
-    val canGo = !run.active && !started && !bulkRunning && kind != null && shrinkable && !needsTick && (one == null || smaller)
+    val anyToCompress = one != null || known.any { !it.animated }
+    val canGo = !run.active && !started && !bulkRunning && kind != null && shrinkable && !needsTick && !animatedOne && anyToCompress && (one == null || smaller)
 
     SingleSheet(SingleSheetText.COMPRESS_TITLE, subtitle, onDismiss = onClose) {
         if (started || run.active) {
@@ -109,45 +139,52 @@ internal fun CompressSheet(items: List<MediaItem>, saveMode: SaveEditMode, engin
         }
         when {
             bulkRunning -> Note(RunGate.Entry.BULK_RUNNING.text.orEmpty(), error = true)
-            facts == null && one != null -> EstimateRow(SingleSheetText.MEASURING, null)
-            one == null -> EstimateRow(null, "${items.size} photos, ${MediaFormat.fileSize(items.sumOf { it.sizeBytes })}", "Each one is saved only if it gets smaller.")
+            allFacts == null -> EstimateRow(SingleSheetText.MEASURING, null)
+            animatedOne -> EstimateRow(null, CompressPlan.ANIMATED_STAYS, error = true)
+            facts == null && one != null -> EstimateRow(null, SingleSheetText.NOT_COMPRESSIBLE, error = true)
+            one == null && !anyToCompress -> EstimateRow(null, CompressPlan.ANIMATED_STAYS, error = true)
+            one == null -> EstimateRow(null, "${items.size - animatedN} photos, ${MediaFormat.fileSize(items.sumOf { it.sizeBytes })}", "Each one is saved only if it gets smaller.")
             !shrinkable -> EstimateRow(null, SingleSheetText.NOTHING_TO_SHRINK, error = true)
             measure is Measure.Working -> EstimateRow(SingleSheetText.MEASURING, null)
+            measure is Measure.Busy -> EstimateRow(null, (measure as Measure.Busy).why.text.orEmpty(), error = true)
             measure is Measure.TooBig -> EstimateRow(null, SingleSheetText.NO_MEMORY, error = true)
             bytes != null && smaller -> EstimateRow(null, SingleSize.estimate(one.sizeBytes, bytes), SingleSheetText.smaller((SingleSize.compressVerdict(one.sizeBytes, bytes) as SingleSize.Verdict.Smaller).percent))
             bytes != null -> EstimateRow(null, SingleSize.estimate(one.sizeBytes, bytes), SingleSize.NOT_SMALLER_COMPRESS, error = true)
         }
+        if (one == null && animatedN > 0 && anyToCompress) Note(counted(animatedN, CompressPlan.ANIMATED_STAYS))
 
-        if (kind != null && CompressPlan.hasQuality(kind)) {
+        if (kind != null && !animatedOne && known.any { CompressPlan.hasQuality(it.kind) }) {
             Section(SingleSheetText.SIZE) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                     for (p in CompressPreset.entries) FilterChip(selected = preset == p, onClick = { preset = p }, label = { Text(p.label) })
                 }
             }
         }
-        val first = one ?: items.first()
-        val choices = CompressPlan.resizeChoices(first.width, first.height)
-        if (kind != null && choices.size > 1) {
+        // The long side of the biggest photo decides which sizes mean something; a smaller photo keeps its size.
+        val widest = (if (one != null) listOf(one) else items).maxByOrNull { maxOf(it.width, it.height) } ?: items.first()
+        val choices = CompressPlan.resizeChoices(widest.width, widest.height)
+        if (kind != null && !animatedOne && choices.size > 1) {
             Section(SingleSheetText.RESIZE) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                     for (r in choices) FilterChip(selected = resize == r, onClick = { resize = r }, label = { Text(r.label) })
                 }
             }
         }
-        if (kind != null) SwitchRow(SingleSheetText.REMOVE_LOCATION, stripLocation) { stripLocation = it }
+        if (kind != null && !animatedOne) SwitchRow(SingleSheetText.REMOVE_LOCATION, stripLocation) { stripLocation = it }
 
         for (w in warnings) if (effectiveSave == CompressSave.COPY) AcceptRow(accepted, { accepted = it }, w) else Note(w)
+        for (n in notes) Note(n)
 
         if (one == null) {
             Note(SingleSheetText.COPIES_ONLY)
         } else if (saveMode == SaveEditMode.COPY) {
             Note(SingleSheetText.COPY_MODE)
-        } else {
+        } else if (!animatedOne) {
             val copyName = SingleNames.compressed(one.name, kind ?: CompressKind.JPEG, emptyList(), facts?.ext)
             SaveChoiceRows(
                 listOf(
-                    SaveOption(CompressSave.COPY, SingleSheetText.SAVE_COPY, SingleSheetText.copyLine(copyName)),
-                    SaveOption(CompressSave.REPLACE, SingleSheetText.REPLACE, SingleSheetText.REPLACE_LINE, reason = if (choice.replaceAllowed) null else choice.replaceReason ?: "Not available for this photo."),
+                    SaveOption(CompressSave.COPY, SingleSheetText.SAVE_COPY, SingleSheetText.copyLine(copyName, stripLocation, canRead)),
+                    SaveOption(CompressSave.REPLACE, SingleSheetText.REPLACE, SingleSheetText.replaceLine(stripLocation), reason = if (choice.replaceAllowed) null else choice.replaceReason ?: "Not available for this photo."),
                 ),
                 effectiveSave,
                 onSelect = { save = it },
@@ -155,13 +192,14 @@ internal fun CompressSheet(items: List<MediaItem>, saveMode: SaveEditMode, engin
         }
 
         SheetButtons(
-            label = if (effectiveSave == CompressSave.REPLACE) "Replace" else if (items.size > 1) "Compress ${items.size}" else SingleSheetText.SAVE,
+            label = if (effectiveSave == CompressSave.REPLACE) "Replace" else if (items.size > 1) "Compress ${items.size - animatedN}" else SingleSheetText.SAVE,
             enabled = canGo,
             onCancel = onClose,
             onGo = {
+                val job = CompressJob(items, preset, resize, effectiveSave, stripLocation, hasAlpha, hasGain, accepted)
                 // The sheet's own decoded picture goes first: a save decodes again, and two full pictures must not be in memory at once.
-                session?.close()
-                val job = CompressJob(items, preset, resize, effectiveSave, stripLocation, hasAlpha)
+                // It is only let go of, not closed: a start that is refused leaves the sheet working.
+                session?.release()
                 if (engine.startCompress(job)) {
                     started = true
                     onStarted()

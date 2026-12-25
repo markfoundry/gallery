@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
-import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
@@ -14,8 +13,8 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.cameraDateMs
 import com.markfoundry.gallery.data.fileDateMs
 import com.markfoundry.gallery.edit.DecodeBudget
+import com.markfoundry.gallery.actions.PfdSource
 import com.markfoundry.gallery.edit.EditSource
-import com.markfoundry.gallery.edit.ExifCarry
 import com.markfoundry.gallery.edit.MediaFeatures
 import com.markfoundry.gallery.edit.ReplaceBlock
 import com.markfoundry.gallery.edit.ReplaceRules
@@ -35,7 +34,17 @@ class CompressFacts(
     val features: MediaFeatures,
     /** The extension the result keeps (jpg, webp, png). */
     val ext: String,
-)
+    /** An animated WebP or PNG: a smaller file would keep its first frame only, so it is not compressed. */
+    val animated: Boolean = false,
+    /** What Samsung's trailer holds (edit history, camera data, a portrait's blur data), null when there is none. */
+    val samsung: SamsungTrailer.Kind? = null,
+    /** The editor's one-hour backup of this photo exists: a second replace would take its place. */
+    val backupKept: Boolean = false,
+    /** Photos may read photo locations: without it a copy's bytes come without them. */
+    val canReadLocation: Boolean = true,
+) {
+    val losesSamsungData: Boolean get() = CompressPlan.losesSamsungData(samsung)
+}
 
 /**
  * "Compress..." (owner request 12-25): the photo decoded once at the chosen size (ImageDecoder.setTargetSize, so a resize
@@ -55,24 +64,37 @@ class SingleCompressor(context: Context) {
     fun facts(item: MediaItem): CompressFacts? {
         if (item.isVideo || item.source != null || item.expiresSec > 0) return null
         val uri = readUri(item)
-        val head = if (item.mime.equals("image/webp", true)) {
-            runCatching { resolver.openInputStream(uri)?.use { it.readNBytes(WEBP_HEAD) } }.getOrNull() ?: ByteArray(0)
+        val mime = item.mime.lowercase(java.util.Locale.ROOT)
+        val head = if (mime == "image/webp" || mime == "image/png") {
+            runCatching { resolver.openInputStream(uri)?.use { it.readNBytes(HEAD_BYTES) } }.getOrNull() ?: ByteArray(0)
         } else {
             ByteArray(0)
         }
         val kind = CompressPlan.kind(item.mime, lossless = ReplaceRules.isLosslessWebp(head)) ?: return null
+        val animated = (mime == "image/webp" && CompressPlan.isAnimatedWebp(head)) || (mime == "image/png" && CompressPlan.isAnimatedPng(head))
         val features = EditSource.readFeatures(resolver, uri)
         val ext = when (kind) {
             CompressKind.JPEG -> "jpg"
             CompressKind.WEBP_LOSSY -> "webp"
-            CompressKind.RESIZE_ONLY -> if (item.mime.equals("image/png", true)) "png" else "webp"
+            CompressKind.RESIZE_ONLY -> if (mime == "image/png") "png" else "webp"
         }
-        return CompressFacts(kind, features, ext)
+        val samsung = if (kind == CompressKind.JPEG) {
+            runCatching { resolver.openFileDescriptor(uri, "r")?.let(::PfdSource)?.use { SamsungTrailer.read(it)?.let(SamsungTrailer::kindOf) } }.getOrNull()
+        } else {
+            null
+        }
+        return CompressFacts(kind, features, ext, animated, samsung, item.id in KeptBackups.ids(app), canReadLocation)
     }
 
-    /** Whether the original can be replaced by the smaller file in place; [hasAlpha] comes from the decoded picture. */
-    fun replaceBlock(item: MediaItem, facts: CompressFacts, hasAlpha: Boolean): ReplaceBlock? =
-        ReplaceRules.block(item.mime, facts.features, hasAlpha, canReadLocation)
+    /**
+     * Whether the original can be replaced by the smaller file in place. [hasAlpha] and [hasGainmap] come from the decoded picture;
+     * with [stripLocation] on the location is dropped on purpose, so it does not matter that Photos cannot read it.
+     */
+    fun replaceBlock(item: MediaItem, facts: CompressFacts, hasAlpha: Boolean, hasGainmap: Boolean = false, stripLocation: Boolean = false): ReplaceBlock? =
+        ReplaceRules.block(
+            item.mime, facts.features, hasAlpha, CompressPlan.locationReadable(canReadLocation, stripLocation),
+            animated = facts.animated, hasGainmap = hasGainmap, samsungData = facts.losesSamsungData, backupKept = facts.backupKept,
+        )
 
     private fun format(kind: CompressKind, mime: String): Bitmap.CompressFormat = when (kind) {
         CompressKind.JPEG -> Bitmap.CompressFormat.JPEG
@@ -80,11 +102,11 @@ class SingleCompressor(context: Context) {
         CompressKind.RESIZE_ONLY -> if (mime.equals("image/png", true)) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.WEBP_LOSSLESS
     }
 
-    /** The photo at [target] (its own size when null), software pixels, upright; null when it would not fit the phone's memory. */
-    internal fun decode(item: MediaItem, resize: ResizeTo): Bitmap? {
+    /** The photo at [resize]'s size, software pixels, upright, its gain map (if any) noted and let go of; null when it would not fit the phone's memory. */
+    internal fun decode(item: MediaItem, resize: ResizeTo): SingleDecode.Decoded? {
         val budget = DecodeBudget.forTotalMemory(Saver.totalMemory(app))
         var fits = true
-        val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, readUri(item))) { d, info, _ ->
+        val decoded = SingleDecode.decode(ImageDecoder.createSource(resolver, readUri(item))) { d, info, _ ->
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val t = CompressPlan.target(info.size.width, info.size.height, resize)
             if (!DecodeBudget.allows(t.width, t.height, budget)) {
@@ -96,32 +118,31 @@ class SingleCompressor(context: Context) {
             }
         }
         if (!fits) {
-            bitmap.recycle()
+            decoded.bitmap.recycle()
             return null
         }
-        // The smaller file has no gain map: drop it here so the warning is true and nothing writes an Ultra HDR back.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) runCatching { bitmap.gainmap = null }
-        return bitmap
+        return decoded
     }
 
     /** A session over one photo for the sheet: one decoded picture at a time, released by [CompressSession.close]. */
     fun session(item: MediaItem, facts: CompressFacts) = CompressSession(this, item, facts)
 
-    /** What a save wrote: the file, its pixel size, and whether the original's EXIF (dates, camera) went into it. */
-    class Rendered(val file: File, val width: Int, val height: Int, val exifCarried: Boolean)
+    /** What a save wrote: the file, its pixel size, whether the original's EXIF (dates, camera) went into it, and whether a gain map was dropped on the way. */
+    class Rendered(val file: File, val width: Int, val height: Int, val exifCarried: Boolean, val hadGainmap: Boolean)
 
     /**
      * Writes [item] at [preset] and [resize] into [out], carrying its EXIF (dates, camera, and the location unless
-     * [stripLocation]); null when it would not fit the phone's memory. A copy gets the original's date so it sorts beside
-     * it; a replaced original keeps what it had ([forReplace]).
+     * [stripLocation], which holds for a replaced original too); null when it would not fit the phone's memory. A copy gets the
+     * original's date so it sorts beside it; a replaced original keeps what it had ([forReplace]).
      */
     fun render(item: MediaItem, facts: CompressFacts, preset: CompressPreset, resize: ResizeTo, stripLocation: Boolean, forReplace: Boolean, out: File): Rendered? {
-        val bitmap = decode(item, resize) ?: return null
+        val decoded = decode(item, resize) ?: return null
+        val bitmap = decoded.bitmap
         try {
             val quality = CompressPlan.quality(facts.kind, preset) ?: FULL_QUALITY
             FileOutputStream(out).use { check(bitmap.compress(format(facts.kind, item.mime), quality, it)) { "SingleCompressor.render: the encoder refused" } }
-            val carried = carryExif(item, facts, out, bitmap.width, bitmap.height, stripLocation && !forReplace, forReplace)
-            return Rendered(out, bitmap.width, bitmap.height, carried)
+            val carried = carryExif(item, facts, out, bitmap.width, bitmap.height, stripLocation, forReplace)
+            return Rendered(out, bitmap.width, bitmap.height, carried, decoded.gainmap)
         } finally {
             bitmap.recycle()
         }
@@ -131,7 +152,7 @@ class SingleCompressor(context: Context) {
     private fun carryExif(item: MediaItem, facts: CompressFacts, out: File, w: Int, h: Int, stripLocation: Boolean, forReplace: Boolean): Boolean {
         val source = EditSource.readExif(resolver, readUri(item))
         if (source.isEmpty() && facts.kind != CompressKind.JPEG) return false
-        val tags = ExifCarry.plan(source, stripLocation, if (forReplace) 0L else item.fileDateMs, ZoneId.systemDefault(), w, h, item.cameraDateMs)
+        val tags = CompressPlan.exifTags(source, stripLocation, forReplace, item.fileDateMs, ZoneId.systemDefault(), w, h, item.cameraDateMs)
         return try {
             ExifInterface(out).apply {
                 for ((tag, value) in tags) setAttribute(tag, value)
@@ -170,6 +191,10 @@ class SingleCompressor(context: Context) {
         @Volatile var hasAlpha: Boolean = false
             private set
 
+        /** Whether the decoder found an Ultra HDR gain map on the picture, whatever the file's XMP says (known after the first estimate). */
+        @Volatile var hasGainmap: Boolean = false
+            private set
+
         /**
          * The bytes of the file [preset] and [resize] would make (the EXIF the copy carries included, about), or null when the
          * picture would not fit the phone's memory. One at a time; the picture is decoded again only when [resize] changes.
@@ -182,7 +207,9 @@ class SingleCompressor(context: Context) {
                     if (bitmap == null || forResize != resize) {
                         bitmap?.recycle()
                         bitmap = null
-                        bitmap = owner.decode(item, resize)
+                        val decoded = owner.decode(item, resize)
+                        bitmap = decoded?.bitmap
+                        hasGainmap = decoded?.gainmap == true
                         forResize = resize
                     }
                     val b = bitmap ?: return@withContext null
@@ -193,29 +220,35 @@ class SingleCompressor(context: Context) {
                     counting.bytes + EXIF_ALLOWANCE
                 }
             } finally {
-                if (closed) release()
+                if (closed) drop()
                 mutex.unlock()
             }
         }
 
-        private fun release() {
+        private fun drop() {
             bitmap?.recycle()
             bitmap = null
+            forResize = null
         }
 
-        /** Releases the picture now, or as soon as the estimate that is running ends. */
-        override fun close() {
-            closed = true
+        /** Lets go of the decoded picture now (a run is about to decode its own); the next estimate decodes it again. */
+        fun release() {
             if (mutex.tryLock()) {
-                release()
+                drop()
                 mutex.unlock()
             }
+        }
+
+        /** Releases the picture now, or as soon as the estimate that is running ends, for good. */
+        override fun close() {
+            closed = true
+            release()
         }
     }
 
     private companion object {
         const val TAG = "SingleCompress"
-        const val WEBP_HEAD = 64 * 1024
+        const val HEAD_BYTES = 64 * 1024
         const val FULL_QUALITY = 100
         const val MAX_SAMPLE = 32
 

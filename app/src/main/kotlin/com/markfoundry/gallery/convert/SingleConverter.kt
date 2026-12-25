@@ -69,10 +69,14 @@ class SingleInspector(context: Context) {
         }.getOrNull() ?: false
     }
 
-    /** Photos replaced in the editor within the hour (read only: the editor's own store deletes the expired ones). */
-    private fun keptBackups(): Set<Long> {
+    private fun keptBackups(): Set<Long> = KeptBackups.ids(app)
+}
+
+/** Photos replaced within the hour, whose original the editor's Undo still needs (read only: its own store deletes the expired ones). */
+object KeptBackups {
+    fun ids(context: Context): Set<Long> {
         val now = System.currentTimeMillis()
-        val backups = OriginalBackups(File(app.noBackupFilesDir, OriginalBackups.DIR))
+        val backups = OriginalBackups(File(context.applicationContext.noBackupFilesDir, OriginalBackups.DIR))
         return backups.dir.listFiles()?.mapNotNull { f -> f.name.removeSuffix(".orig").takeIf { f.name.endsWith(".orig") }?.toLongOrNull() }
             ?.filterTo(HashSet()) { id -> backups.note(id)?.let { it.state == BackupState.KEPT && now - it.atMs in 0 until OriginalBackups.KEEP_MS } == true }
             ?: emptySet()
@@ -90,8 +94,11 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
     private val converter = PhotoConverter(app, codec)
 
     sealed interface Result {
-        /** [vivid]: colours outside sRGB were toned down (more than 1 % of the photo). */
-        class Ready(val file: File, val quality: Int, val ssim: Double, val width: Int, val height: Int, val vivid: Boolean) : Result
+        /**
+         * [vivid]: colours outside sRGB were toned down (more than 1 % of the photo). [gainmap]: the decoder found an Ultra HDR gain map
+         * the HEIC does not carry, whether or not the file's XMP said so.
+         */
+        class Ready(val file: File, val quality: Int, val ssim: Double, val width: Int, val height: Int, val vivid: Boolean, val gainmap: Boolean = false) : Result
 
         /** The JPG stays; [heicBytes] is what the HEIC would have been when it was made (the "would not get smaller" number). */
         class Stays(val reason: SkipReason, val heicBytes: Long? = null) : Result
@@ -103,8 +110,9 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
 
     /**
      * Converts [id] at [preset]'s start quality into [out]. [accepted]: the warnings the owner ticked (they decide
-     * whether bytes after the picture are explained). A photo whose colours need toning down is converted and reported
-     * as [Result.Ready.vivid]; [requireVividAccepted] turns that into a stay when the owner did not accept it.
+     * whether bytes after the picture are explained). A photo whose colours need toning down, or whose decoder finds a gain map the
+     * detector missed, is converted and reported as [Result.Ready.vivid] / [Result.Ready.gainmap]; [requireVividAccepted] turns
+     * either into a stay when the owner did not accept it.
      */
     fun convert(id: Long, jpgBytes: Long, preset: QualityPreset, accepted: Set<SkipReason>, requireVividAccepted: Boolean, out: File): Result {
         val src = runCatching { app.contentResolver.openFileDescriptor(readUri(id), "r")?.let(::PfdSource) }.getOrNull() ?: return Result.Stays(SkipReason.UNREADABLE)
@@ -121,8 +129,11 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
         val gamut = runCatching { HeicDecode.outOfGamut { ImageDecoder.createSource(app.contentResolver, readUri(id)) } }.getOrElse { return Result.Stays(SkipReason.UNREADABLE) }
         val vivid = gamut > HeicDecode.GAMUT_LIMIT
         if (vivid && requireVividAccepted && SkipReason.VIVID_COLOURS !in accepted) return Result.Stays(SkipReason.VIVID_COLOURS)
+        var gainmap = false
         val frame = try {
-            when (val p = prepared(id, exif, trimOdd = SkipReason.ODD_SIZE in accepted)) {
+            val prep = prepared(id, exif, trimOdd = SkipReason.ODD_SIZE in accepted)
+            gainmap = prep.gainmap
+            when (val p = prep.outcome) {
                 is PhotoConverter.Prepared.Kept -> return Result.Stays(p.reason)
                 is PhotoConverter.Prepared.Ready -> p.frame
             }
@@ -132,6 +143,7 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
             Log.w(TAG, "convert: $id could not be decoded", e)
             return Result.Stays(SkipReason.UNREADABLE)
         }
+        SingleRules.gainMapVerdict(gainmap, requireVividAccepted, accepted)?.let { return Result.Stays(it) }
         var q = preset.start
         var tries = 0
         while (true) {
@@ -151,7 +163,7 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
                 return Result.Stays(SkipReason.FAILED_CHECK)
             }
             when (QualityLadder.judge(preset, ssim, out.length(), jpgBytes)) {
-                QualityLadder.Check.KEEP_HEIC -> return Result.Ready(out, q, ssim, frame.width, frame.height, vivid)
+                QualityLadder.Check.KEEP_HEIC -> return Result.Ready(out, q, ssim, frame.width, frame.height, vivid, gainmap)
                 QualityLadder.Check.TOO_LITTLE_GAIN -> {
                     val bytes = out.length()
                     out.delete()
@@ -173,15 +185,18 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
      * The upright sRGB frame of the JPG, an odd side trimmed by one pixel row or column as the bulk tool does ([OddSize]) when
      * [trimOdd] (the owner's tick), with its EXIF patched for it; or why the JPG stays.
      */
-    private fun prepared(id: Long, exif: ByteArray?, trimOdd: Boolean): PhotoConverter.Prepared {
-        val bitmap = HeicDecode.srgb(ImageDecoder.createSource(app.contentResolver, readUri(id)))
+    private class Prep(val outcome: PhotoConverter.Prepared, val gainmap: Boolean)
+
+    private fun prepared(id: Long, exif: ByteArray?, trimOdd: Boolean): Prep {
+        val decoded = SingleDecode.srgb(ImageDecoder.createSource(app.contentResolver, readUri(id)))
+        val bitmap = decoded.bitmap
         try {
             val odd = OddSize.isOdd(bitmap.width, bitmap.height)
-            if (odd && !trimOdd) return PhotoConverter.Prepared.Kept(SkipReason.ODD_SIZE)
-            val (w, h) = OddSize.frame(bitmap.width, bitmap.height) ?: return PhotoConverter.Prepared.Kept(SkipReason.ODD_SIZE)
+            if (odd && !trimOdd) return Prep(PhotoConverter.Prepared.Kept(SkipReason.ODD_SIZE), decoded.gainmap)
+            val (w, h) = OddSize.frame(bitmap.width, bitmap.height) ?: return Prep(PhotoConverter.Prepared.Kept(SkipReason.ODD_SIZE), decoded.gainmap)
             val pixels = i420(bitmap, w, h)
-            val upright = exif?.let { ExifBlock.forUpright(it, w, h, resized = odd) ?: return PhotoConverter.Prepared.Kept(SkipReason.DAMAGED_DETAILS) }
-            return PhotoConverter.Prepared.Ready(PhotoConverter.Frame(pixels, w, h, upright, portrait = false))
+            val upright = exif?.let { ExifBlock.forUpright(it, w, h, resized = odd) ?: return Prep(PhotoConverter.Prepared.Kept(SkipReason.DAMAGED_DETAILS), decoded.gainmap) }
+            return Prep(PhotoConverter.Prepared.Ready(PhotoConverter.Frame(pixels, w, h, upright, portrait = false)), decoded.gainmap)
         } finally {
             bitmap.recycle()
         }

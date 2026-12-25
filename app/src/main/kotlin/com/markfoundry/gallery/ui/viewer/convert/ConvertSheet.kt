@@ -21,6 +21,7 @@ import com.markfoundry.gallery.convert.JpgFate
 import com.markfoundry.gallery.convert.QualityPreset
 import com.markfoundry.gallery.convert.RunGate
 import com.markfoundry.gallery.convert.SingleEngine
+import com.markfoundry.gallery.convert.SingleGate
 import com.markfoundry.gallery.convert.SingleRules
 import com.markfoundry.gallery.convert.SingleSize
 import com.markfoundry.gallery.convert.SingleSummary
@@ -59,8 +60,12 @@ internal fun ConvertSheet(items: List<MediaItem>, engine: SingleEngine, onStarte
     val accepted = remember(acceptedNames) { acceptedNames.mapNotNullTo(HashSet()) { n -> SkipReason.entries.firstOrNull { it.name == n } } }
     val run by engine.state.collectAsStateWithLifecycle()
     val bulk by ConvertEngine.get(app).state.collectAsStateWithLifecycle()
-    val bulkRunning = RunGate.bulkBusy(bulk.running, bulk.estimatingPreset != null, bulk.undoing)
+    val holder by SingleGate.gate.flow.collectAsStateWithLifecycle()
+    // The bulk tool holds the gate while it estimates, runs or works through its worker; its Undo all also waits for a system dialog.
+    val bulkRunning = holder == RunGate.Who.BULK || bulk.undoing
     val noHeic = bulk.support == ConvertEngine.Support.NONE
+    // The self-test of this phone's HEIC encoder runs once per app version: the estimate waits for it so the two never encode together.
+    val supportKnown = bulk.support == ConvertEngine.Support.OK
 
     val ids = remember(items) { items.map { it.id } }
     val assessments by produceState<Map<Long, SingleRules.Assessment>?>(null, ids, fate) { value = engine.assess(items, fate) }
@@ -68,14 +73,16 @@ internal fun ConvertSheet(items: List<MediaItem>, engine: SingleEngine, onStarte
 
     // One photo: the HEIC really made. Its warnings count as accepted for the estimate only; Convert still needs the ticks.
     val own = one?.let { assessments?.get(it.id) }
-    val canEstimate = own != null && own.blocks.isEmpty() && !noHeic && !bulkRunning
-    val estimate by produceState<Estimate>(Estimate.Idle, one?.id, preset, canEstimate, started) {
+    val canEstimate = own != null && own.blocks.isEmpty() && !noHeic && supportKnown && !bulkRunning
+    // The estimate depends on the photo, the quality and the warnings of the photo; Keep or Trash does not change it.
+    val ownWarnings: Set<SkipReason> = own?.accepts.orEmpty().mapTo(HashSet()) { it.reason }
+    val estimate by produceState<Estimate>(Estimate.Idle, one?.id, preset, canEstimate, started, ownWarnings) {
         if (one == null || !canEstimate || started) {
             value = Estimate.Idle
             return@produceState
         }
         value = Estimate.Working
-        value = Estimate.Done(engine.preview(one, preset, own?.accepts.orEmpty().mapTo(HashSet()) { it.reason }))
+        value = Estimate.Done(engine.preview(one, preset, ownWarnings))
     }
     DisposableEffect(Unit) { onDispose { engine.discardPreview() } }
     // The sheet closes when its run ends; a run that was over before the sheet saw it start closes it after a moment.
@@ -91,10 +98,14 @@ internal fun ConvertSheet(items: List<MediaItem>, engine: SingleEngine, onStarte
     }
 
     val preview = (estimate as? Estimate.Done)?.preview
-    val vividAsk = (preview as? SingleEngine.Preview.Ready)?.takeIf { it.vivid }?.let { SingleRules.decide(SkipReason.VIVID_COLOURS, fate) }
+    val ready = preview as? SingleEngine.Preview.Ready
+    val vividAsk = ready?.takeIf { it.vivid }?.let { SingleRules.decide(SkipReason.VIVID_COLOURS, fate) }
     val vividOk = vividAsk == null || SkipReason.VIVID_COLOURS in accepted
-    val canGo = !run.active && !started && !noHeic && !bulkRunning && (summary?.ready ?: 0) > 0 && vividOk &&
-        (one == null || preview is SingleEngine.Preview.Ready)
+    // The decoder found a gain map the file's XMP did not show: the same Ultra HDR warning, asked now.
+    val gainAsk = ready?.takeIf { it.gainmap && SkipReason.ULTRA_HDR !in ownWarnings }?.let { SingleRules.decide(SkipReason.ULTRA_HDR, fate) }
+    val gainOk = gainAsk == null || SkipReason.ULTRA_HDR in accepted
+    val canGo = !run.active && !started && !noHeic && !bulkRunning && (summary?.ready ?: 0) > 0 && vividOk && gainOk &&
+        (one == null || (ready != null && ready.hasRoom))
     val subtitle = if (one != null) "${one.name} · ${MediaFormat.fileSize(one.sizeBytes)}" else "${items.size} photos · ${MediaFormat.fileSize(items.sumOf { it.sizeBytes })}"
 
     SingleSheet(SingleSheetText.CONVERT_TITLE, subtitle, onDismiss = onClose) {
@@ -120,8 +131,8 @@ internal fun ConvertSheet(items: List<MediaItem>, engine: SingleEngine, onStarte
         val summaryNow = summary
         val notes = summaryNow?.notes.orEmpty()
         val asks = summaryNow?.toAccept.orEmpty()
-        if (notes.isNotEmpty() || asks.isNotEmpty() || vividAsk != null) {
-            val unticked = asks.any { it.reason.name !in acceptedNames } || (vividAsk != null && SkipReason.VIVID_COLOURS !in accepted)
+        if (notes.isNotEmpty() || asks.isNotEmpty() || vividAsk != null || gainAsk != null) {
+            val unticked = asks.any { it.reason.name !in acceptedNames } || !vividOk || !gainOk
             Section(if (unticked) SingleSheetText.TICK_TO_GO_ON else SingleSheetText.GOOD_TO_KNOW) {
                 for (n in notes) Note(if (items.size > 1) SingleSheetText.counted(n.count, n.text) else n.text)
                 for (g in asks) {
@@ -129,6 +140,9 @@ internal fun ConvertSheet(items: List<MediaItem>, engine: SingleEngine, onStarte
                 }
                 vividAsk?.let { v ->
                     AcceptRow(SkipReason.VIVID_COLOURS.name in acceptedNames, { on -> acceptedNames = if (on) acceptedNames + SkipReason.VIVID_COLOURS.name else acceptedNames - SkipReason.VIVID_COLOURS.name }, v.text)
+                }
+                gainAsk?.let { g ->
+                    AcceptRow(SkipReason.ULTRA_HDR.name in acceptedNames, { on -> acceptedNames = if (on) acceptedNames + SkipReason.ULTRA_HDR.name else acceptedNames - SkipReason.ULTRA_HDR.name }, g.text)
                 }
             }
         }
@@ -165,6 +179,7 @@ private fun OneEstimate(item: MediaItem, own: SingleRules.Assessment?, estimate:
         own == null -> EstimateRow(SingleSheetText.MEASURING, null)
         own.blocks.isNotEmpty() -> EstimateRow(null, own.blocks.first().text, error = true)
         estimate is Estimate.Working || estimate is Estimate.Idle -> EstimateRow(SingleSheetText.MAKING, null)
+        preview is SingleEngine.Preview.Ready && !preview.hasRoom -> EstimateRow(null, SingleSize.estimate(item.sizeBytes, preview.heicBytes), SingleSize.NO_ROOM, error = true)
         preview is SingleEngine.Preview.Ready -> {
             val v = SingleSize.convertVerdict(item.sizeBytes, preview.heicBytes) as SingleSize.Verdict.Smaller
             EstimateRow(null, SingleSize.estimate(item.sizeBytes, preview.heicBytes), SingleSheetText.smaller(v.percent))

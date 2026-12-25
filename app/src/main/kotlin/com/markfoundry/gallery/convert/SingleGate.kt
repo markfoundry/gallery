@@ -1,43 +1,84 @@
 package com.markfoundry.gallery.convert
 
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * One single-photo (or selection) conversion or compression at a time, and never beside a bulk run: the owner's phone
- * is short on memory and processor, and two encoders at once would cost both. The bulk tool's own lock is private to
- * [ConvertEngine], so this reads its public state ([bulkBusy]); the bulk side needs one line to read [SingleGate.busy]
- * back (see docs/HEIC-CONVERT.md, "One photo").
+ * The one lock of heavy conversion work in the process: a single-photo (or selection) run, its estimate and its Undo
+ * on one side, the bulk tool's estimate, run and Undo all on the other. The owner's phone is short on memory and
+ * processor (a 12 MP frame is about 85 MB), and two encoders at once would cost both, or convert the same JPG twice.
+ * Whoever holds it is known ([heldBy]), so the side that is refused can say who is working. The bulk tool's own jobs
+ * may overlap each other (they always could); what they never do is overlap a single-photo run.
  */
 class RunGate {
+    enum class Who { SINGLE, BULK }
+
     enum class Entry(val text: String?) {
         ENTERED(null),
         BULK_RUNNING("A bulk conversion is running."),
         ALREADY_RUNNING("Another conversion is running."),
     }
 
-    private val held = AtomicBoolean(false)
-    private val _busy = MutableStateFlow(false)
-    val busy: Boolean get() = held.get()
-    val flow: StateFlow<Boolean> get() = _busy
+    private var holder: Who? = null
+    private var holds = 0
+    private val _flow = MutableStateFlow<Who?>(null)
 
-    /** Takes the gate unless a bulk run is on or another run holds it. A refused try holds nothing. */
-    fun tryEnter(bulkBusy: Boolean): Entry {
-        if (bulkBusy) return Entry.BULK_RUNNING
-        if (!held.compareAndSet(false, true)) return Entry.ALREADY_RUNNING
-        _busy.value = true
-        return Entry.ENTERED
+    val heldBy: Who? @Synchronized get() = holder
+    val busy: Boolean get() = heldBy != null
+
+    /** Who holds the gate, for a screen that shows it. */
+    val flow: StateFlow<Who?> get() = _flow
+
+    /**
+     * Takes the gate for [who] unless the other side holds it. A refused try holds nothing and says who does. The bulk tool's
+     * own jobs (its estimate, its run, its Undo all) share it among themselves as they always did; one single-photo run at a time.
+     */
+    @Synchronized
+    fun tryEnter(who: Who): Entry {
+        val now = holder
+        if (now == null || (now == Who.BULK && who == Who.BULK)) {
+            holder = who
+            holds++
+            _flow.value = who
+            return Entry.ENTERED
+        }
+        return if (now == Who.BULK) Entry.BULK_RUNNING else Entry.ALREADY_RUNNING
     }
 
-    fun leave() {
-        held.set(false)
-        _busy.value = false
+    /** Lets go of one hold of [who]; only a holder can, so a side that never entered cannot free the other's. */
+    @Synchronized
+    fun leave(who: Who) {
+        if (holder != who || holds == 0) return
+        holds--
+        if (holds == 0) {
+            holder = null
+            _flow.value = null
+        }
+    }
+
+    /** Waits (blocking, on a worker thread) until [who] has the gate; false when [shouldStop] says to give up first. */
+    fun enterBlocking(who: Who, shouldStop: () -> Boolean = { false }, pauseMs: Long = POLL_MS, pause: (Long) -> Unit = Thread::sleep): Boolean {
+        while (true) {
+            if (tryEnter(who) == Entry.ENTERED) return true
+            if (shouldStop()) return false
+            pause(pauseMs)
+        }
+    }
+
+    /** Waits (suspending) until [who] has the gate, at most [maxWaitMs]; false when it never got it. */
+    suspend fun enter(who: Who, maxWaitMs: Long = Long.MAX_VALUE, pauseMs: Long = POLL_MS): Boolean {
+        var waited = 0L
+        while (true) {
+            if (tryEnter(who) == Entry.ENTERED) return true
+            if (waited >= maxWaitMs) return false
+            delay(pauseMs)
+            waited += pauseMs
+        }
     }
 
     companion object {
-        /** The bulk tool is working: its worker converts, its samples are being made, or Undo all is on. */
-        fun bulkBusy(running: Boolean, estimating: Boolean, undoing: Boolean): Boolean = running || estimating || undoing
+        const val POLL_MS = 500L
     }
 }
 

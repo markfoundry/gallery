@@ -3,14 +3,17 @@ package com.markfoundry.gallery.ui.viewer.convert
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
 import com.markfoundry.gallery.actions.MediaActions
-import com.markfoundry.gallery.convert.ConvertEngine
+import com.markfoundry.gallery.convert.HeicSupport
+import com.markfoundry.gallery.convert.SingleRules
 import com.markfoundry.gallery.convert.SingleEngine
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.settings.AppSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Which single-photo tool a screen opens, for which photos (by id: a rotation or a reload keeps them). */
 enum class SingleKind { CONVERT, COMPRESS }
@@ -23,7 +26,7 @@ object SingleMenu {
 
     private fun still(item: MediaItem) = !item.isVideo && item.source == null && item.expiresSec == 0L
 
-    fun canConvert(item: MediaItem) = still(item) && (item.mime.equals("image/jpeg", true) || item.mime.equals("image/jpg", true))
+    fun canConvert(item: MediaItem) = still(item) && SingleRules.isJpeg(item.mime)
 
     fun canCompress(item: MediaItem) = still(item) && item.mime.lowercase() in compressible
 }
@@ -36,6 +39,7 @@ object SingleMenu {
 fun SingleSheetHost(request: SingleRequest, items: List<MediaItem>, settings: AppSettings, actions: MediaActions, onStarted: () -> Unit = {}, onClose: () -> Unit) {
     val context = LocalContext.current
     val engine = SingleEngine.get(context)
+    // Held weakly by the engine: a screen that is gone is not kept alive, and a run started from this one still finds it when the sheet is closed.
     SideEffect { engine.bind(actions) }
     val wanted = request.ids.toHashSet()
     val chosen = items.filter { it.id in wanted }
@@ -48,10 +52,13 @@ fun SingleSheetHost(request: SingleRequest, items: List<MediaItem>, settings: Ap
     }
 }
 
-/** Whether this phone is known unable to make HEIC (the menu then leaves "Convert to HEIC..." out). */
+/**
+ * Whether this phone is known unable to make HEIC (the menu then leaves "Convert to HEIC..." out). Read from the answer kept per
+ * app version, off the main thread; the self-test itself runs when a sheet is opened, never as the viewer opens.
+ */
 @Composable
 fun rememberHeicUnavailable(): Boolean {
-    val context = LocalContext.current
-    val state by ConvertEngine.get(context).state.collectAsStateWithLifecycle()
-    return state.support == ConvertEngine.Support.NONE
+    val context = LocalContext.current.applicationContext
+    val unavailable by produceState(false) { value = withContext(Dispatchers.IO) { HeicSupport.cached(context) == false } }
+    return unavailable
 }
