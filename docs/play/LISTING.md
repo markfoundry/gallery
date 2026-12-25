@@ -33,14 +33,18 @@ Never write in the listing: the name of a competitor's app or brand, "better tha
 
 ## 2. Store name candidates
 
-Not final. The owner chooses. Collision research and recommendation are in LEGAL.md section 5. Candidates and the rules above:
+Not final. The owner chooses. Collision results, risks and the manual searches still to do are in `LEGAL.md` section 6. In short: none of the six is clear, Shoebox and Keepsake have direct photo-app collisions, and "Photos" alone cannot be used.
 
-| Candidate | Length | Notes |
-|---|---|---|
-| Kaki | 4 | One of the candidates, not the recommendation. The persimmon icon concept was dropped, so the name no longer has the picture behind it |
-| (others: see LEGAL.md section 5) | | |
+| Candidate | Characters | Fits the 30-character limit | One line from LEGAL.md |
+|---|---|---|---|
+| Kaki | 4 | Yes | A candidate, not a recommendation. No photo app of that name found; .com and .app taken; a childish word for faeces in Hungarian |
+| Kaki Gallery | 12 | Yes | No app of that name; kakigallery.com and .app not registered at this moment; inherits Kaki's issues |
+| Shoebox | 7 | Yes | Two iOS photo apps with the name; a possible pending US filing |
+| Keepsake | 8 | Yes | Several Play gallery, album and vault apps with the name |
+| Loupe | 5 | Yes | GNOME's image viewer has the same name; several class 9 and 42 marks |
+| Folio | 5 | Yes | Crowded; an iOS photo camera named Folio Cam |
 
-Whatever is chosen: 30 characters or less, no "Photos" alone, no Google, Apple or Microsoft product words, no "Gallery" prefix that copies a phone maker's gallery app name. Check the exact string in a Play search before paying for a domain.
+Whatever is chosen: 30 characters or less (CONFIRMED, answer/9859152), no emoji, no ranking or price words, no "Photos" alone, no Google, Apple or Microsoft product words. Check the exact string in a Play search the day before paying for anything.
 
 ## 3. Short description (80 characters or less)
 
