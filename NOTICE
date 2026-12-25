@@ -25,13 +25,13 @@ AndroidX and Jetpack Compose
             activity-compose 1.13.1, core-ktx 1.20.0,
             lifecycle-runtime-compose and lifecycle-viewmodel-compose 2.11.1,
             navigation-compose 2.10.2, exifinterface 1.4.2,
-            work-runtime-ktx 2.11.2
+            work-runtime-ktx 2.11.2, heifwriter 1.2.0
   Covers:   androidx.compose, activity, core, lifecycle, navigation,
             navigationevent, exifinterface, work, room, sqlite, savedstate,
             annotation, collection, arch.core, concurrent, startup, tracing,
             profileinstaller, emoji2, autofill, appcompat, customview,
             interpolator, recyclerview, vectordrawable, versionedparcelable,
-            graphics, window
+            graphics, window, heifwriter
 
 Media3 (video playback)
   By:       The Android Open Source Project
