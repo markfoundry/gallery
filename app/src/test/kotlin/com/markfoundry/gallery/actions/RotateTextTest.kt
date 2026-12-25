@@ -31,6 +31,19 @@ class RotateTextTest {
     }
 
     @Test
+    fun aJpegCopyThatWillBeSmallerSaysItsSizeInsteadOfPromisingThePicture() {
+        val plain = RotateText.offer("AVIF", "x")
+        assertTrue(plain.body.contains("keeps the picture"))
+        assertFalse(plain.body.contains("smaller"))
+        val shrunk = RotateText.offer("HEIC", "x", RotateText.Shrink(7000, 5000, 3500, 2500))
+        assertTrue(shrunk.body, shrunk.body.contains("smaller"))
+        assertTrue(shrunk.body, shrunk.body.contains("3500 x 2500"))
+        assertTrue(shrunk.body, shrunk.body.contains("7000 x 5000"))
+        assertFalse("it must not promise the whole picture", shrunk.body.contains("keeps the picture"))
+        assertTrue(shrunk.body.contains("original stays"))
+    }
+
+    @Test
     fun aPngOfferWarnsThatTransparencyGoes() {
         assertTrue(RotateText.offer("PNG", "x").body.contains("transparent"))
         assertFalse(RotateText.offer("AVIF", "x").body.contains("transparent"))

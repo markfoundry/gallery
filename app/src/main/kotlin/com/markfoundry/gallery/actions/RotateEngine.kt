@@ -72,6 +72,9 @@ interface RotatePort {
     /** The note of a write on [item] that never ended, or null. */
     fun journalPending(item: MediaItem): RotateJournal.Entry?
 
+    /** The phone's decode budget in pixels ([com.markfoundry.gallery.edit.DecodeBudget]): the size a JPEG copy of a big photo is shrunk to fit. */
+    fun decodeBudget(): Long
+
     /** Sets Orientation [orientation] on [file] (ExifInterface), for a JPEG that has no Orientation entry yet. */
     fun addOrientation(file: File, orientation: Int): Boolean
 
@@ -133,7 +136,7 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
             RotateStrategy.Png -> reencode(item, degrees, strategy, ReencodeFormat.PNG)
             is RotateStrategy.Webp -> reencode(item, degrees, strategy, if (strategy.lossless) ReencodeFormat.WEBP_LOSSLESS else ReencodeFormat.WEBP_LOSSY)
             is RotateStrategy.Blocked -> RotateOutcome(WriteResult.FAILED, strategy.reason)
-            is RotateStrategy.JpegOnRequest -> RotateOutcome(WriteResult.FAILED, strategy.why, RotateText.offer(strategy.format, strategy.why))
+            is RotateStrategy.JpegOnRequest -> offer(item, strategy.format, strategy.why)
         }
     }
 
@@ -151,7 +154,13 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
 
     private fun failed() = RotateOutcome(WriteResult.FAILED, RotateText.failed())
 
-    private fun offer(format: String, why: String) = RotateOutcome(WriteResult.FAILED, why, RotateText.offer(format, why))
+    /** The JPEG copy offered by name, with the smaller size it will have when the photo is too big to decode whole. */
+    private fun offer(item: MediaItem, format: String, why: String): RotateOutcome {
+        val (w, h) = item.width to item.height
+        val sample = if (w > 0 && h > 0) RotateRules.jpegSampleSize(w, h, port.decodeBudget()) else 1
+        val shrink = if (sample > 1) RotateText.Shrink(w, h, w / sample, h / sample) else null
+        return RotateOutcome(WriteResult.FAILED, why, RotateText.offer(format, why, shrink))
+    }
 
     // JPEG ---------------------------------------------------------------------------------------------------
 
@@ -408,7 +417,7 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
             temp.delete()
         } ?: return failed()
         val expected = shown.turned(degrees)
-        val encoder = port.encoder(item, degrees, format) ?: return offer(name, "Photos could not turn this $name photo without changing its format.")
+        val encoder = port.encoder(item, degrees, format) ?: return offer(item, name, "Photos could not turn this $name photo without changing its format.")
         encoder.use {
             val lossy = format == ReencodeFormat.WEBP_LOSSY || format == ReencodeFormat.HEIC
             val found: File? = if (lossy) {
@@ -421,10 +430,10 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
             } else {
                 encoder.encode(LOSSLESS_QUALITY)?.takeIf { f -> RotateRules.withinCap(f.length(), source).also { if (!it) f.delete() } }
             }
-            if (found == null) return offer(name, "A rotated $name copy would come out much bigger than this photo.")
+            if (found == null) return offer(item, name, "A rotated $name copy would come out much bigger than this photo.")
             try {
                 val tolerance = if (lossy) TOLERANCE_LOSSY else TOLERANCE_LOSSLESS
-                if (port.decodeProbe(found)?.agrees(expected, tolerance) != true) return offer(name, "The rotated $name copy did not come out right.")
+                if (port.decodeProbe(found)?.agrees(expected, tolerance) != true) return offer(item, name, "The rotated $name copy did not come out right.")
                 val (extension, mime) = if (format == ReencodeFormat.HEIC) RotateRules.heifCopyKind(item.name) else format.extension to format.mime
                 val saved = port.saveCopyAs(item, found, mime, extension)
                 return if (saved) RotateOutcome(WriteResult.COPIED, copySaved(name)) else failed()

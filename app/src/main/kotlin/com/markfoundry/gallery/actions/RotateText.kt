@@ -26,13 +26,21 @@ object RotateText {
     /** A dialog that asks before a copy that is not a plain turn of the file is made. Cancel leaves everything as it was. */
     class Offer(val kind: OfferKind, val title: String, val body: String, val confirm: String, val dismiss: String)
 
-    /** The JPEG copy, only ever shown when nothing that keeps the format worked. */
-    fun offer(format: String, why: String): Offer {
+    /** The JPEG copy will have [toWidth] x [toHeight] pixels, fewer than the photo's [fromWidth] x [fromHeight]. */
+    class Shrink(val fromWidth: Int, val fromHeight: Int, val toWidth: Int, val toHeight: Int)
+
+    /** The JPEG copy, only ever shown when nothing that keeps the format worked. [shrink] is set when the copy will have fewer pixels. */
+    fun offer(format: String, why: String, shrink: Shrink? = null): Offer {
         val loss = if (format == "PNG") " and transparent areas turn white" else ""
+        val what = if (shrink == null) {
+            "A JPEG copy keeps the picture but is a different format$loss."
+        } else {
+            "A JPEG copy is a different format$loss and smaller: about ${shrink.toWidth} x ${shrink.toHeight} pixels instead of ${shrink.fromWidth} x ${shrink.fromHeight}."
+        }
         return Offer(
             kind = OfferKind.JPEG_COPY,
             title = "Rotate as a JPEG copy?",
-            body = "$why A JPEG copy keeps the picture but is a different format$loss. The original stays as it is.",
+            body = "$why $what The original stays as it is.",
             confirm = "Save as JPEG copy",
             dismiss = "Cancel",
         )

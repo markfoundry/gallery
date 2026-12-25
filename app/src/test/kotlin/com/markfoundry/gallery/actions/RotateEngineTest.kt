@@ -49,6 +49,8 @@ class RotateEngineTest {
         var noEncoder = false
         val probes = HashMap<String, DecodeProbe>()
 
+        override fun decodeBudget(): Long = 48_000_000L
+
         /** The next [open] runs out of memory (once). */
         var oomOnNextOpen = false
 

@@ -142,10 +142,37 @@ class RotateRulesTest {
         // A small budget (a phone with little memory) takes more steps, and never loops for ever.
         assertEquals(1, RotateRules.jpegSampleSize(0, 0, budget))
         assertTrue(RotateRules.jpegSampleSize(30_000, 30_000, 16_000_000L) in 2..256)
-        for (size in listOf(6000 to 4000, 8000 to 6000, 12_000 to 9_000)) {
-            val s = RotateRules.jpegSampleSize(size.first, size.second, budget)
-            assertTrue("$size at $s", 2L * (size.first / s) * (size.second / s) <= budget)
+        // Worked by hand: 6000 x 4000 is 2 x 24 M = 48 M, exactly the budget; 8000 x 6000 at 2 is 2 x 12 M; 12000 x 9000 needs 3 (at 2 it is 54 M).
+        assertEquals(1, RotateRules.jpegSampleSize(6000, 4000, budget))
+        assertEquals(2, RotateRules.jpegSampleSize(8000, 6000, budget))
+        assertEquals(3, RotateRules.jpegSampleSize(12_000, 9_000, budget))
+    }
+
+    @Test
+    fun theJpegCopyIsDecodedDownSampledButPngWebpAndHeicAreRefusedAboveTheBudgetNeverShrunk() {
+        val budget = 48_000_000L
+        // The 35 MP photo from the emulator run: too big for a whole decode plus its turned copy (70 M > 48 M)...
+        assertEquals(RotateRules.DecodePlan.Sample(2), RotateRules.decodePlan(ReencodeFormat.JPEG, 7000, 5000, budget))
+        // ...so the formats that are never down-sampled are refused, and only the JPEG copy goes on.
+        for (format in listOf(ReencodeFormat.PNG, ReencodeFormat.WEBP_LOSSLESS, ReencodeFormat.WEBP_LOSSY, ReencodeFormat.HEIC)) {
+            assertTrue(format.name, RotateRules.decodePlan(format, 7000, 5000, budget) is RotateRules.DecodePlan.Refuse)
         }
+        // A photo that fits whole (24 M pixels is half the budget) is decoded whole by all of them.
+        for (format in ReencodeFormat.entries) {
+            assertEquals(format.name, RotateRules.DecodePlan.Sample(1), RotateRules.decodePlan(format, 6000, 4000, budget))
+        }
+    }
+
+    @Test
+    fun aHeicEncodeNeedsEvenSidesAndRoomInTheHeapAndAJpegCopyDoesNot() {
+        val budget = 48_000_000L
+        val odd = RotateRules.decodePlan(ReencodeFormat.HEIC, 1001, 800, budget)
+        assertTrue(odd is RotateRules.DecodePlan.Refuse)
+        assertTrue((odd as RotateRules.DecodePlan.Refuse).why.contains("odd"))
+        val tightHeap = RotateRules.decodePlan(ReencodeFormat.HEIC, 4000, 3000, budget, heapPixels = 8_000_000L)
+        assertTrue((tightHeap as RotateRules.DecodePlan.Refuse).why.contains("HEIC encode"))
+        assertEquals(RotateRules.DecodePlan.Sample(1), RotateRules.decodePlan(ReencodeFormat.JPEG, 1001, 801, budget, heapPixels = 1L))
+        assertEquals(RotateRules.DecodePlan.Sample(1), RotateRules.decodePlan(ReencodeFormat.HEIC, 4000, 3000, budget, heapPixels = 12_000_000L))
     }
 
     @Test
@@ -155,7 +182,6 @@ class RotateRulesTest {
         assertEquals("hif" to "image/heif", RotateRules.heifCopyKind("DSC0001.HIF"))
         // The type follows the extension that was chosen, whatever the library listed: a pair that disagrees
         // makes MediaStore append the type's own extension (x_rotated.heif.heic).
-        assertEquals("heif" to "image/heif", RotateRules.heifCopyKind("x.heif"))
         assertEquals("heif" to "image/heif", RotateRules.heifCopyKind("x.heif"))
         assertEquals("heic" to "image/heic", RotateRules.heifCopyKind("x.heic"))
         assertEquals("hif" to "image/heif", RotateRules.heifCopyKind("x.hif"))

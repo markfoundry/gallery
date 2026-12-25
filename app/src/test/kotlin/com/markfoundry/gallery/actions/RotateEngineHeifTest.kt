@@ -55,6 +55,11 @@ class RotateEngineHeifTest {
         /** Called once, after the first write has landed (a test cancels the caller or runs the phone out of memory here). */
         var onLanded: (() -> Unit)? = null
         var oomOnNextOpen = false
+
+        /** The phone's decode budget in pixels. */
+        var budget = 48_000_000L
+
+        override fun decodeBudget(): Long = budget
         var throwIn: String? = null
 
         /** The decoder shows [KnownPixels] turned by the raw irot byte of the primary, per the standard's words, not per HeifRotate. */
@@ -759,6 +764,19 @@ class RotateEngineHeifTest {
         assertEquals(WriteResult.FAILED, g.result)
         assertTrue(g.message.contains("GIF"))
         assertEquals(0, p.encoderCalls.size)
+    }
+
+    @Test
+    fun theJpegOfferStatesTheSmallerSizeOfAPhotoThatWillBeDownSampled() {
+        val avif = heic.copy(name = "IMG_9.avif", mime = "image/avif", width = 7000, height = 5000)
+        val head = Isobmff.box("ftyp", "avif".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(100)
+        val p = phone(head, ext = "avif")
+        p.budget = 48_000_000L
+        val big = runBlocking { RotateEngine(p).rotateOutcome(avif, 90) }
+        assertTrue(big.offer!!.body, big.offer!!.body.contains("3500 x 2500"))
+        assertTrue(big.offer!!.body, big.offer!!.body.contains("7000 x 5000"))
+        val small = runBlocking { RotateEngine(p).rotateOutcome(avif.copy(width = 4000, height = 3000), 90) }
+        assertTrue(!small.offer!!.body.contains("smaller"))
     }
 
     @Test

@@ -32,6 +32,8 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
 import com.markfoundry.gallery.data.fileDateMs
 import com.markfoundry.gallery.data.OrganizeStores
+import com.markfoundry.gallery.edit.DecodeBudget
+import com.markfoundry.gallery.edit.Saver
 import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.VaultInbox
 import java.io.File
@@ -442,6 +444,8 @@ class MediaActions internal constructor(
 
         override fun saveCopyAs(item: MediaItem, file: File, mime: String, extension: String): Boolean =
             LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "${item.name.substringBeforeLast('.')}_rotated.$extension", mime, listOf(item.relativePath, "Pictures/"), item.fileDateMs, file) != null
+
+        override fun decodeBudget(): Long = DecodeBudget.forTotalMemory(Saver.totalMemory(app))
 
         override fun decodeProbe(file: File): DecodeProbe? = RotateEncoders.probe(file)
 
