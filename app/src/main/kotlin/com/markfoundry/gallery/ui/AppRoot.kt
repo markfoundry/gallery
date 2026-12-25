@@ -61,6 +61,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.markfoundry.gallery.backup.BackupAuto // usbbackup
+import com.markfoundry.gallery.backup.BackupLibrary // usbbackup
 import com.markfoundry.gallery.ui.components.dot.ShutterRoutes
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.components.dot.dotShutter
@@ -237,7 +238,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
     // Access can change in system settings and photos change while we are away (only then does it load again).
     LifecycleResumeEffect(Unit) {
         vm.refreshIfChanged()
-        BackupAuto.onAppOpened(context, vm.items) // usbbackup: only does anything when the user turned "when I open the app" on
+        BackupAuto.onAppOpened(context, BackupLibrary.of(vm)) // usbbackup: only does anything when the user turned "when I open the app" on
         onPauseOrDispose {}
     }
     val nav = rememberNavController()
