@@ -303,6 +303,35 @@ class SmartRuntime private constructor(private val app: Context) {
         SmartVectors.select(s.search(q.vector, SmartTuning.MAX_RESULTS, allowed, SmartTuning.THREADS), floor = floor)
     }
 
+    // --- Suggested tags (domain/TagSuggest.kt): read what the index already holds, never an image ---
+
+    /** The stored unit vector of photo [id], or null (no index, or none for it yet). Reads the index only. */
+    fun vectorOf(id: Long): FloatArray? = store(create = false)?.vector(id)
+
+    /**
+     * The vectors of [texts], each made the way a query is (both prompts, averaged, unit length), in order. Null while the
+     * text model cannot run. Opens the text model like a search does and keeps it open the same short time.
+     */
+    suspend fun embedTexts(texts: List<String>): List<FloatArray?>? = withContext(Dispatchers.Default) {
+        if (!readyNow) return@withContext null
+        try {
+            textLock.withLock {
+                val enc = text ?: openText().also { text = it }
+                textRelease?.cancel()
+                textRelease = scope.launch {
+                    delay(SmartTuning.TEXT_SESSION_KEEP_MS)
+                    closeText()
+                }
+                texts.map { enc.encode(it) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "embedTexts: the text model could not run", e)
+            null
+        }
+    }
+
     private suspend fun encode(query: String): QueryVector? = textLock.withLock {
         val key = SmartQuery.clean(query).lowercase()
         synchronized(recent) { recent[key] }?.let { return@withLock it }
