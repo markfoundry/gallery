@@ -169,7 +169,7 @@ fun CoverThumb(item: MediaItem?, sizePx: Int, shape: Shape, modifier: Modifier =
     val cut = photoShape(shape)
     Box(modifier.graphicsLayer { clip = true; this.shape = cut }.background(MaterialTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
         if (item != null) {
-            AsyncImage(model = MediaThumb(item.uri, sizePx), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            AsyncImage(model = MediaThumb.of(item, sizePx), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else if (empty != null) {
             Icon(empty, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) // albums3
         }

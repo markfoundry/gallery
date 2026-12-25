@@ -56,6 +56,17 @@ class SqliteFaceTables(context: Context, file: File) : FaceTables {
 
     override fun deletePhotos(ids: Collection<Long>) = deleteIn("photos", ids)
 
+    // heicconv
+    override fun moveFaces(moves: Map<Long, Long>) {
+        val st = db.compileStatement("UPDATE faces SET photo_id = ? WHERE photo_id = ?")
+        for ((from, to) in moves) {
+            st.bindLong(1, to)
+            st.bindLong(2, from)
+            st.executeUpdateDelete()
+        }
+        st.close()
+    }
+
     override fun faces(): List<FaceRow> = db.rawQuery(FaceSql.SELECT_FACES, null).use { c ->
         c.rows {
             FaceRow(

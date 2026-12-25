@@ -7,6 +7,7 @@ import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
 import com.markfoundry.gallery.perf.MemoryPolicy
 import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.thumbs.MediaThumbFetcher
 import com.markfoundry.gallery.ui.thumbs.MediaThumbKeyer
 
@@ -14,6 +15,8 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
     override fun onCreate() {
         super.onCreate()
         Perf.init(this)
+        // statsblur: the blurred folders are known before the first tile asks for its thumbnail.
+        PrivateBlur.init(this)
     }
 
     /**

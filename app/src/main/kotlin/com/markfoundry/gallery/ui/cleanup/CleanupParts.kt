@@ -229,7 +229,7 @@ internal fun CleanupThumb(item: MediaItem, size: Dp, shape: Shape, modifier: Mod
     val placeholder = if (dot) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerHighest
     Box(modifier.size(size).graphicsLayer { clip = true; this.shape = thumbShape }.background(placeholder)) {
         AsyncImage(
-            model = MediaThumb(item.uri, px.coerceAtLeast(MIN_THUMB_PX)),
+            model = MediaThumb.of(item, px.coerceAtLeast(MIN_THUMB_PX)),
             contentDescription = null,
             contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),

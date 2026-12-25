@@ -32,6 +32,17 @@ class LibraryLeftoversTest {
     }
 
     @Test
+    fun aCutOutsShareFolderGoesWithItsFile() {
+        // "Cut out subject" writes cache/share/<id>-<stamp>/<name>.png; a folder of another photo stays.
+        val share = files("share", "9-IMG_9.jpg")
+        File(share, "12-1700000000000").apply { mkdirs() }.also { File(it, "IMG_12_cutout.png").writeText("plain") }
+        File(share, "13-1700000000001").apply { mkdirs() }.also { File(it, "IMG_13_cutout.png").writeText("plain") }
+        assertEquals(1, LibraryLeftovers.deleteCached(listOf(share), setOf(12L)))
+        assertEquals(setOf("9-IMG_9.jpg", "13-1700000000001"), share.list()!!.toSet())
+        assertEquals(1, File(share, "13-1700000000001").list()!!.size)
+    }
+
+    @Test
     fun nothingIsDeletedForNoIds() {
         val share = files("share", "12-IMG_12.jpg")
         assertEquals(0, LibraryLeftovers.deleteCached(listOf(share), emptySet()))

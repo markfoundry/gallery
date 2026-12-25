@@ -155,6 +155,11 @@ data class AppSettings(
     val videoAutoplayMode: VideoAutoplay = VideoAutoplay.MUTED,
     /** The row of thumbnails in the viewer, above the toolbar. */
     val previewStrip: Boolean = true,
+    // Private blur (statsblur, 12-25), additive. The blurred folders themselves are in private_folders.json.
+    /** Recent apps shows a blank card for Photos (FLAG_SECURE; screenshots and screen recording are blocked too). */
+    val hideRecentsPreview: Boolean = false,
+    /** The viewer shows a photo of a blurred folder blurred until it is tapped. */
+    val blurInViewer: Boolean = false,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -223,6 +228,8 @@ data class AppSettings(
         .put("smartSearchAuto", smartSearchAuto)
         .put("videoAutoplayMode", videoAutoplayMode.name)
         .put("previewStrip", previewStrip)
+        .put("hideRecentsPreview", hideRecentsPreview)
+        .put("blurInViewer", blurInViewer)
         .toString()
 
     companion object {
@@ -325,6 +332,8 @@ data class AppSettings(
             smartSearchAuto = o.optBoolean("smartSearchAuto", d.smartSearchAuto),
             videoAutoplayMode = SettingsMigration.autoplayMode(o),
             previewStrip = o.optBoolean("previewStrip", d.previewStrip),
+            hideRecentsPreview = o.optBoolean("hideRecentsPreview", d.hideRecentsPreview),
+            blurInViewer = o.optBoolean("blurInViewer", d.blurInViewer),
         )
 
         internal inline fun <reified E : Enum<E>> enumOr(name: String, fallback: E): E =

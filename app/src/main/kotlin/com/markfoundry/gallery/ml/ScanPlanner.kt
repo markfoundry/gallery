@@ -6,6 +6,9 @@ import com.markfoundry.gallery.domain.Albums
 /** A photo to scan, with the version that decides whether a stored scan is still current. */
 data class ScanItem(val photoId: Long, val version: Long)
 
+/** heicconv: photo [from] is now the file [to] (a converted copy), whose [ScanPlanner.version] is [toVersion]. */
+data class PhotoMove(val from: Long, val to: Long, val toVersion: Long)
+
 /**
  * The library as People sees it now. [seen]: every id the app can see, scannable or not (hidden albums,
  * the Trash, videos, Vault imports). [full]: the app can see the whole library. A stored photo missing from [seen]

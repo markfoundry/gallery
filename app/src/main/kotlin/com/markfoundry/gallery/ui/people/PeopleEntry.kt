@@ -66,6 +66,8 @@ fun PeopleEntry(
     val confirmed by library.confirmedLibrary.collectAsStateWithLifecycle()
     val trashed by library.trashed.collectAsStateWithLifecycle()
     val access by library.access.collectAsStateWithLifecycle()
+    // statsblur: where each photo is now, for the face crops of photos that moved into or out of a blurred folder.
+    val photosById by library.itemsById.collectAsStateWithLifecycle()
     LaunchedEffect(confirmed, trashed, access) { controller.setLibrary(confirmed?.let { LibraryInput(it.items, trashed, access, it.volumes) }) }
     val state by controller.state.collectAsStateWithLifecycle()
     val notice by controller.notice.collectAsStateWithLifecycle()
@@ -123,7 +125,7 @@ fun PeopleEntry(
         containerColor = MaterialTheme.colorScheme.background,
     ) { pad ->
         SharedTransitionLayout(Modifier.fillMaxSize().padding(pad)) {
-            CompositionLocalProvider(LocalPeopleShared provides this) {
+            CompositionLocalProvider(LocalPeopleShared provides this, LocalFacePhotos provides photosById) {
                 AnimatedContent(
                     targetState = shown,
                     contentKey = { it.key },

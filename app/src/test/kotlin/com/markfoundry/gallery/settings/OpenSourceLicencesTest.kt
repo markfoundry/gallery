@@ -68,7 +68,9 @@ class OpenSourceLicencesTest {
 
     @Test
     fun theModelsAreListedWithTheirLicencesButAreNoLibraries() {
-        assertEquals(3, OpenSourceLicences.models.size)
+        // People's two, Smart search's one, and the cut-out's U-2-Net (more may follow: only the shape is pinned).
+        assertTrue(OpenSourceLicences.models.size >= 4)
+        assertTrue(OpenSourceLicences.models.any { it.name.contains("U-2-Net") && it.licence == OpenSourceLicences.Licence.APACHE_2 })
         assertTrue(OpenSourceLicences.models.all { it.groups.isEmpty() })
         val yunet = OpenSourceLicences.models.single { it.licence == OpenSourceLicences.Licence.MIT_YUNET }
         assertTrue(yunet.name.contains("YuNet"))

@@ -174,6 +174,8 @@ internal fun MediaTile(
     lead: LeadText?,
     shared: TileShared,
     modifier: Modifier = Modifier,
+    // statsblur: the item's folder is blurred (docs/PRIVATE-BLUR.md), so its thumbnail is the blurred tile.
+    blurred: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     val dot = shared.dot
@@ -265,7 +267,7 @@ internal fun MediaTile(
             val h = heart.value
             drawTileBadges(full, badges, item.isVideo, h, heartPop(h, reduced), duration, gif = item.mime == "image/gif") // formats
         }
-    Thumb(item, row, thumbPx, shared, tile)
+    Thumb(item, row, thumbPx, shared, tile, blurred)
 }
 
 /** The photo's rectangle after scaling about its centre. */
@@ -314,17 +316,18 @@ private fun Modifier.sharedTile(id: Long, corner: State<Dp>): Modifier {
  * placeholder.
  */
 @Composable
-private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, tile: Modifier) {
+private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, tile: Modifier, blurred: Boolean) {
     val context = LocalPlatformContext.current
     val source = shared.source
-    val last = remember { arrayOfNulls<MemoryCache.Key>(1) }
-    val request = remember(item.id, item.isVideo, sizePx, source) {
+    // A new blur state starts from no placeholder: the previous picture may be the sharp (or the blurred) one.
+    val last = remember(blurred) { arrayOfNulls<MemoryCache.Key>(1) }
+    val request = remember(item.id, item.isVideo, sizePx, source, blurred) {
         ImageRequest.Builder(context)
             .let { b ->
                 if (source != null) {
                     source.image(b, item, sizePx)
                 } else {
-                    val thumb = MediaThumb(item.uri, sizePx)
+                    val thumb = MediaThumb.of(item, sizePx, blurred)
                     // No .size(sizePx): with it Coil starts the request in onRemembered, which moved the work into
                     // the node's first apply without saving any (docs/PERFORMANCE.md, round 4). The key lets a paused
                     // tile look the thumbnail up.

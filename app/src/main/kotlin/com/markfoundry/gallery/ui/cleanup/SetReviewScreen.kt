@@ -451,7 +451,7 @@ private fun SetTile(
                     },
             ) {
                 Placeholder(Modifier.fillMaxSize(), RoundedCornerShape(corner))
-                AsyncImage(model = MediaThumb(item.uri, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                AsyncImage(model = MediaThumb.of(item, px), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 TilePill(keeper && !selected, if (kind == CleanupKind.DUPLICATES) "Keep" else "Best", Modifier.align(Alignment.BottomStart).padding(CleanupSpec.pillInset))
             }
             if (!dot) PhotoCheck(selected, Modifier.align(Alignment.TopStart).padding(Spacing.s))

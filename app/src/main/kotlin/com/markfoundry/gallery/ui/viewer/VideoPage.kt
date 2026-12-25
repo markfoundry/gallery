@@ -486,7 +486,7 @@ internal fun VideoPage(
                 // The poster also stands in once the video has ended: the surface may not keep its last frame.
                 if (!loaded || video.renderedId != item.id || video.ended) {
                     AsyncImage(
-                        model = MediaThumb(item.uri, POSTER_PX),
+                        model = MediaThumb.revealed(item, POSTER_PX),
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
