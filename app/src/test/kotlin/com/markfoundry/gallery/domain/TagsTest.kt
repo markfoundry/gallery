@@ -700,6 +700,34 @@ class TagsTest {
     }
 
     @Test
+    fun anEntryIsDroppedAtOnceOnlyWhenTheFileThisAppDeletedIsReallyIt() {
+        val y = item(7, name = "y.jpg", size = 500)
+        val (l, beach) = made(TagLibrary.EMPTY, "beach")
+        val lib = tagged(l, beach, y, a)
+        val read = listOf(c)
+        // Photo y is gone and this app deleted a photo with y's id and y's print: forgotten now.
+        val dropsY = lib.reconcile(read, emptyList(), nowMs = 1_000, deleted = mapOf(7L to FilePrint("y.jpg", y.relativePath, 500)))!!
+        assertEquals(setOf(a.id), dropsY.library.entries.map { it.key.id }.toSet())
+        // The same id for a DIFFERENT file (MediaStore gave 7 to another photo after a rebuild): y's entry is only marked missing.
+        val other = lib.reconcile(read, emptyList(), nowMs = 1_000, deleted = mapOf(7L to FilePrint("z.png", "Pictures/", 12)))!!
+        assertEquals(setOf(7L, a.id), other.library.entries.map { it.key.id }.toSet())
+        assertEquals(1_000L, other.library.entryOf(y)!!.missingSinceMs)
+        // No print known for the deleted id (it was not in the read before): the usual grace applies.
+        val none = lib.reconcile(read, emptyList(), nowMs = 1_000, deleted = emptyMap())!!
+        assertEquals(2, none.library.entries.size)
+    }
+
+    @Test
+    fun theDeletedFilesPrintsAreTakenFromTheReadBeforeTheyWereDeleted() {
+        val before = listOf(a, b, c)
+        assertEquals(
+            mapOf(2L to FilePrint(b.name, b.relativePath, b.sizeBytes)),
+            TagLibrary.printsOf(setOf(2L, 99L), before),
+        )
+        assertTrue(TagLibrary.printsOf(emptySet(), before).isEmpty())
+    }
+
+    @Test
     fun aReadWithTrashButNoLibraryIsAFailedReadAndStartsNoTimers() {
         val (l, beach) = made(TagLibrary.EMPTY, "beach")
         val lib = tagged(l, beach, a, b)

@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Log
+import com.markfoundry.gallery.domain.FilePrint
 import com.markfoundry.gallery.domain.Tag
 import com.markfoundry.gallery.domain.TagChange
 import com.markfoundry.gallery.domain.TagIdChange
@@ -128,7 +129,7 @@ class TagStore internal constructor(
      * Brings the tags in line with one full read of the library and Trash ([TagLibrary.reconcile]); true when something
      * changed. [mounted]: the external volumes that read saw (null when unknown).
      */
-    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, deleted: Set<Long> = emptySet(), mounted: Set<String>? = null): Boolean {
+    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, deleted: Map<Long, FilePrint> = emptyMap(), mounted: Set<String>? = null): Boolean {
         if (unreadableState.value) return false
         val now = clock()
         val base = state.value

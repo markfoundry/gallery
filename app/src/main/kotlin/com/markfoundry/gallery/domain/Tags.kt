@@ -560,12 +560,13 @@ class TagLibrary private constructor(
      *   missing mark cleared;
      * - in Trash (by id): kept as it is, mark cleared (the photo comes back with its tags when restored);
      * - in neither: marked missing at [nowMs]; dropped after [PRUNE_GRACE_MS] (a removed SD card must not cost the
-     *   tags), or at once when this app deleted it for good ([deleted]).
+     *   tags), or at once when this app deleted it for good: [deleted] has the id AND the print of each file just deleted,
+     *   and the entry must be that file (a MediaStore id given to another photo since is no proof).
      * Nothing is dropped, however long it has been missing, while a volume that held tagged photos is not mounted (an SD
      * card taken out), when more than [PRUNE_FLOOR] photos would go, or when more than half of all would: an absence is
      * not proof.
      */
-    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, nowMs: Long, deleted: Set<Long> = emptySet(), mounted: Set<String>? = null): TagChange? {
+    fun reconcile(live: List<MediaItem>, trashed: List<MediaItem>, nowMs: Long, deleted: Map<Long, FilePrint> = emptyMap(), mounted: Set<String>? = null): TagChange? {
         if (live.isEmpty()) return null
         // With nothing tagged yet there is nothing to match, but the volumes are still noted: photos tagged on a card after this
         // read, and the card pulled before the next one, must still find the card known.
@@ -632,7 +633,7 @@ class TagLibrary private constructor(
             when {
                 item != null -> Plan(f, f.copy(key = TagKey.of(item), missingSinceMs = 0))
                 f.fileId in inTrash -> Plan(f, f.copy(missingSinceMs = 0))
-                f.key.id in deleted -> Plan(f, null)
+                deleted[f.key.id]?.let { SameFile.byPrint(f.key.name, f.key.path, f.key.size, it.name, it.path, it.size) } == true -> Plan(f, null)
                 f.missingSinceMs == 0L -> Plan(f, f.copy(missingSinceMs = nowMs))
                 nowMs - f.missingSinceMs >= PRUNE_GRACE_MS -> Plan(f, null, graceDrop = true).also { dropping++ }
                 else -> Plan(f, f)
@@ -680,6 +681,14 @@ class TagLibrary private constructor(
         const val PRUNE_MAX_FRACTION = 0.5
 
         val EMPTY = TagLibrary(emptyList(), emptyMap(), 1, 1, emptySet())
+
+        /** The print of each of [ids] that [items] (a read from before they were deleted) has: what [reconcile] needs as `deleted`. */
+        fun printsOf(ids: Set<Long>, items: List<MediaItem>): Map<Long, FilePrint> {
+            if (ids.isEmpty()) return emptyMap()
+            val out = HashMap<Long, FilePrint>()
+            for (item in items) if (item.id in ids) out[item.id] = FilePrint(item.name, item.relativePath, item.sizeBytes)
+            return out
+        }
 
         /**
          * From what was saved: tags by name, entries by fileId (the last of two with one fileId wins). The counters are

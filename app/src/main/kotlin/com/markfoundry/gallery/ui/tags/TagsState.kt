@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.LibraryViewModel
+import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.data.TagStore
 import com.markfoundry.gallery.domain.TagLibrary
@@ -80,11 +81,20 @@ fun rememberTagReconcile(vm: LibraryViewModel) {
     val store = rememberTagStore() ?: return
     LaunchedEffect(store, vm) {
         // The list and the volumes it was read with come as one value (like People): the guard below compares the two.
+        // The read before the current one: a photo this app just deleted for good is in it, with its name, folder and size,
+        // which is how clean-up knows an entry really is that photo and not another one that got its MediaStore id.
+        var current: List<MediaItem>? = null
+        var before: List<MediaItem> = emptyList()
         combine(vm.confirmedLibrary, vm.trashed, vm.access) { confirmed, bin, access -> Triple(confirmed, bin, access) }.collectLatest { (confirmed, bin, access) ->
             if (confirmed == null || access != Access.FULL) return@collectLatest
+            if (confirmed.items !== current) {
+                before = current.orEmpty()
+                current = confirmed.items
+            }
+            val deleted = TagLibrary.printsOf(OrganizeStores.recentlyDeleted.ids(), before)
             // Lets a reload settle: the library and Trash lists arrive one after the other.
             delay(RECONCILE_AFTER_MS)
-            withContext(Dispatchers.Default) { store.reconcile(confirmed.items, bin, OrganizeStores.recentlyDeleted.ids(), confirmed.volumes) }
+            withContext(Dispatchers.Default) { store.reconcile(confirmed.items, bin, deleted, confirmed.volumes) }
         }
     }
 }
