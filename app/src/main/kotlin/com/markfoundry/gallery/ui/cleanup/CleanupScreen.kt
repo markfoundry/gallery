@@ -62,7 +62,10 @@ fun CleanupScreen(
     var openName by rememberSaveable { mutableStateOf(startKind?.name) }
     val open = openName?.let { name -> CleanupKind.entries.firstOrNull { it.name == name } }
     val leave = startKind != null
-    BackHandler(enabled = open != null && !leave) { openName = null }
+    // heicconv: "Save space: JPG to HEIC", opened from its card on the overview.
+    var heicOpen by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = heicOpen) { heicOpen = false }
+    BackHandler(enabled = open != null && !leave && !heicOpen) { openName = null }
     fun back() {
         if (open != null && !leave) openName = null else onBack()
     }
@@ -71,7 +74,7 @@ fun CleanupScreen(
     val motion = LocalMotion.current
 
     AnimatedContent(
-        targetState = open,
+        targetState = if (heicOpen) HeicTarget else open,
         transitionSpec = {
             // Into a review: fades in growing slightly; back out: the review shrinks towards 0.9 (as pushed screens do, 4.4).
             when {
@@ -82,8 +85,12 @@ fun CleanupScreen(
         },
         modifier = Modifier.fillMaxSize(),
         label = "cleanup",
-    ) { kind ->
-        when (kind) {
+    ) { target ->
+        if (target === HeicTarget) {
+            HeicConvertScreen(items, onBack = { heicOpen = false })
+            return@AnimatedContent
+        }
+        when (val kind = target as CleanupKind?) {
             null -> CleanupOverviewScreen(
                 report = report,
                 rows = remember(report, state.progress) { CleanupOverview.rows(report, state.progress) },
@@ -92,6 +99,7 @@ fun CleanupScreen(
                 onOpen = { openName = it.name },
                 onRetry = { items?.let { engine.start(it, force = true) } },
                 onBack = onBack,
+                tools = { HeicToolCard(items, onOpen = { heicOpen = true }) },
             )
             CleanupKind.DUPLICATES, CleanupKind.SIMILAR -> SetReviewScreen(
                 kind = kind,
@@ -106,6 +114,9 @@ fun CleanupScreen(
         }
     }
 }
+
+/** heicconv: the converter's place in this screen's back stack, next to the five reviews. */
+private object HeicTarget
 
 private const val ENTER_FROM = 0.96f
 private const val LEAVE_TO = 0.9f
