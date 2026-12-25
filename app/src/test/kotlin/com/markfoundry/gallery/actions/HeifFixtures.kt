@@ -37,6 +37,17 @@ class HeifBuilder {
     var extraTopBoxes = ArrayList<ByteArray>()
     var infeVersion = 2
 
+    /** The boxes written with the 16-byte header (a 64-bit size), as some writers do. */
+    var largeMeta = false
+    var largeIprp = false
+    var largeIpma = false
+
+    /** The `ipma` entry of this item is written twice. */
+    var duplicateIpmaFor: Int? = null
+
+    /** The last `infe` has no item id (the box ends after its version and flags). */
+    var truncatedInfe = false
+
     /** Written into every `iloc` entry instead of the real construction method / data reference index. */
     var methodOverride: Int? = null
     var dataRefOverride: Int = 0
@@ -45,6 +56,12 @@ class HeifBuilder {
 
     private fun full(type: String, version: Int, flags: Int, vararg parts: ByteArray) =
         box(type, byteArrayOf(version.toByte(), (flags shr 16).toByte(), (flags shr 8).toByte(), flags.toByte()), *parts)
+
+    /** [b] (a box with an 8-byte header) rewritten with the 16-byte header: size 1, the type, the 64-bit size. */
+    private fun large(b: ByteArray): ByteArray {
+        val size = b.size.toLong() + 8
+        return Isobmff.be32(1) + b.copyOfRange(4, 8) + Isobmff.be32(size ushr 32) + Isobmff.be32(size and 0xFFFFFFFFL) + b.copyOfRange(8, b.size)
+    }
 
     private fun be(value: Long, width: Int): ByteArray = ByteArray(width) { (value ushr (8 * (width - 1 - it))).toByte() }
 
@@ -136,8 +153,10 @@ class HeifBuilder {
     private fun meta(mdat: Int, offsets: Map<Int, Int>): Pair<ByteArray, Map<Int, Int>> {
         val hdlr = full("hdlr", 0, 0, ByteArray(4), "pict".toByteArray(), ByteArray(12), byteArrayOf(0))
         val pitm = full("pitm", pitmVersion, 0, be(primary.toLong(), if (pitmVersion == 0) 2 else 4))
-        val infes = items.map { i ->
-            if (infeVersion == 3) {
+        val infes = items.mapIndexed { n, i ->
+            if (truncatedInfe && n == items.size - 1) {
+                full("infe", 2, 0)
+            } else if (infeVersion == 3) {
                 full("infe", 3, 0, be(i.id.toLong(), 4), be(0, 2), i.type.toByteArray(), byteArrayOf(0))
             } else {
                 full("infe", 2, 0, be(i.id.toLong(), 2), be(0, 2), i.type.toByteArray(), byteArrayOf(0))
@@ -156,8 +175,11 @@ class HeifBuilder {
             }
             MetadataFixtures.Out().bytes(idBytes).u8(i.props.size).apply { assoc.forEach { bytes(it) } }.toByteArray()
         }
-        val ipma = full("ipma", ipmaVersion, if (ipmaWide) 1 else 0, be(entries.size.toLong(), 4), *entries.toTypedArray())
-        val iprp = box("iprp", ipco, ipma)
+        val allEntries = duplicateIpmaFor?.let { id -> entries + entries[items.filter { it.props.isNotEmpty() }.indexOfFirst { it.id == id }] } ?: entries
+        val ipmaPlain = full("ipma", ipmaVersion, if (ipmaWide) 1 else 0, be(allEntries.size.toLong(), 4), *allEntries.toTypedArray())
+        val ipma = if (largeIpma) large(ipmaPlain) else ipmaPlain
+        val iprpPlain = box("iprp", ipco, ipma)
+        val iprp = if (largeIprp) large(iprpPlain) else iprpPlain
         val idatItems = items.filter { it.inIdat }
         val idat = if (idatItems.isEmpty()) null else box("idat", *idatItems.map { it.data }.toTypedArray())
         val ilocItems = items.map { i ->
@@ -201,7 +223,8 @@ class HeifBuilder {
         children += iloc
         idat?.let { children += it }
         children += extraMetaChildren
-        val meta = full("meta", 0, 0, *children.toTypedArray())
+        val metaPlain = full("meta", 0, 0, *children.toTypedArray())
+        val meta = if (largeMeta) large(metaPlain) else metaPlain
         // Where each ipco property starts (for tests that patch or read one byte).
         val propAt = HashMap<Int, Int>()
         val ipcoStart = indexOf(meta, "ipco")

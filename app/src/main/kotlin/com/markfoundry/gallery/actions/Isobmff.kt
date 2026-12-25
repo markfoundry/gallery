@@ -97,10 +97,16 @@ internal object Isobmff {
     fun be32(value: Long): ByteArray = ByteArray(4) { (value ushr (8 * (3 - it))).toByte() }
 
     /** A complete box: the 8-byte header ([type] and size), or the 16-byte one when the body is over 4 GB. */
-    fun box(type: String, vararg parts: ByteArray): ByteArray {
+    fun box(type: String, vararg parts: ByteArray): ByteArray = boxWith(8, type, *parts)
+
+    /**
+     * Like [box], but with the header length of a box this one replaces ([headerLen] 16 keeps the 64-bit size form), so a
+     * rebuilt box has the length the planner counted on.
+     */
+    fun boxWith(headerLen: Int, type: String, vararg parts: ByteArray): ByteArray {
         require(type.length == 4) { "Isobmff.box: type '$type'" }
         val body = parts.sumOf { it.size.toLong() }
-        val large = body + 8 > 0xFFFFFFFFL
+        val large = headerLen == 16 || body + 8 > 0xFFFFFFFFL
         val out = java.io.ByteArrayOutputStream((body + 16).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
         if (large) {
             out.write(be32(1))

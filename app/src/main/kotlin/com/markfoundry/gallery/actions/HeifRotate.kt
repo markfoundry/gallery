@@ -81,6 +81,8 @@ object HeifRotate {
         Plan.Refused(e.message ?: "not understood")
     } catch (e: RuntimeException) {
         Plan.Refused("unexpected ${e.javaClass.simpleName}: ${e.message}")
+    } catch (_: OutOfMemoryError) {
+        Plan.Refused("not enough memory to read it")
     }
 
     /** True when [src] reads as a HEIF still this code understands (the rotation of its primary is then [angleOf]). */
@@ -88,6 +90,8 @@ object HeifRotate {
         HeifLayout.read(src)
         true
     } catch (_: HeifUnsupported) {
+        false
+    } catch (_: OutOfMemoryError) {
         false
     }
 
@@ -122,6 +126,11 @@ object HeifRotate {
         if (steps == 0) unsupported("$degrees degrees is not a quarter turn")
         val h = HeifLayout.read(src)
         val family = family(h)
+        // Pictures tied together by a group box, or derived from the ones that turn, would be left half-turned.
+        if (h.children.any { it.type == "grpl" }) unsupported("the file has a group (grpl) box that ties pictures together")
+        h.items.values.firstOrNull { it.type == "tmap" }?.let { unsupported("item ${it.id} is a tone-mapped (tmap) image, derived from other pictures") }
+        h.refs.firstOrNull { it.type == "dimg" && it.to.any { t -> t in family } }
+            ?.let { unsupported("item ${it.from} is derived (dimg) from a picture that turns") }
         val old = HashMap<Long, Int>()
         val irotIndex = HashMap<Long, Int>()
         for (id in family) {
@@ -139,6 +148,9 @@ object HeifRotate {
             }
             old[id] = angleOf(h, id)
         }
+        // One angle for the whole family: an item that already turns differently is not given an irot of ours to make it match.
+        old.entries.firstOrNull { it.value != old.getValue(h.primary) }
+            ?.let { unsupported("item ${it.key} is turned differently from the primary (${it.value} against ${old.getValue(h.primary)})") }
         val next = old.mapValues { (it.value + steps) and 3 }
         val hasThumbnail = h.refs.any { it.type == "thmb" && h.primary in it.to }
         val exif = exifPatch(h, src, next.getValue(h.primary), hasThumbnail)
@@ -158,7 +170,9 @@ object HeifRotate {
                 val turned = (((was.toInt() and 3) + steps) and 3)
                 Triple(users, at, Patch(at, byteArrayOf(was), byteArrayOf(((was.toInt() and 0xFC) or turned).toByte())))
             }
-            // The thumbnails and auxiliary images first, the primary last: a write that stops half way leaves the picture as it was.
+            // Written in this order: the thumbnails and auxiliary images, then the primary, then the Exif value. PatchWrite undoes
+            // all of it when a write fails. If the app is killed between two of these 1 or 2 byte writes nothing undoes them
+            // (there is no journal): the order only makes a thumbnail, not the picture, the likelier part to be left behind.
             val ordered = byProp.sortedBy { h.primary in it.first }.map { it.third }
             return Plan.InPlace(ordered + listOfNotNull(exifPatch), expect, h.primary)
         }
@@ -238,8 +252,10 @@ object HeifRotate {
 
         val ipma = writeIpma(h, family, irotIndex, next, indexFor)
         val newIrots = added.map { Isobmff.box("irot", byteArrayOf(it.toByte())) }
-        val ipco = Isobmff.box("ipco", h.meta.copyOfRange(h.ipco.body.toInt(), h.ipco.end.toInt()), *newIrots.toTypedArray())
-        val iprp = Isobmff.box(
+        // Rebuilt boxes keep the header length (8, or 16 for a 64-bit size) of the box they replace: the planned growth stays exact.
+        val ipco = Isobmff.boxWith(h.ipco.headerLen, "ipco", h.meta.copyOfRange(h.ipco.body.toInt(), h.ipco.end.toInt()), *newIrots.toTypedArray())
+        val iprp = Isobmff.boxWith(
+            h.iprp.headerLen,
             "iprp",
             *Isobmff.boxes(ArraySource(h.meta), h.iprp.body, h.iprp.end).map { b ->
                 when (b.type) {
@@ -251,7 +267,7 @@ object HeifRotate {
         )
         val versionFlags = h.meta.copyOfRange(h.childrenStart - 4, h.childrenStart)
         val children = h.children.map { c -> if (c.start == h.iprp.start) iprp else meta.copyOfRange(c.start.toInt(), c.end.toInt()) }
-        val newMeta = Isobmff.box("meta", versionFlags, *children.toTypedArray())
+        val newMeta = Isobmff.boxWith(h.childrenStart - 4, "meta", versionFlags, *children.toTypedArray())
         val shift = newMeta.size - h.meta.size.toLong()
         if (shift != grow) unsupported("meta grew by $shift, planned $grow")
         return Plan.Copy(h.metaStart, h.metaEnd, newMeta, head, inside, tail, expect, h.primary)
@@ -294,7 +310,7 @@ object HeifRotate {
                 }
             }
         }
-        return Isobmff.box("ipma", out.toByteArray())
+        return Isobmff.boxWith(ipma.box.headerLen, "ipma", out.toByteArray())
     }
 
     /** Moves every `iloc` offset that points after the meta box by [grow]; offsets before it stay. */
@@ -353,6 +369,10 @@ object HeifRotate {
             for (id in a.items.keys - plan.expect.angles.keys) {
                 if (describe(a, id) != describe(b, id)) return "item $id changed its properties"
             }
+            // A turned item changes its irot and nothing else: the other properties, their essential bits and their order stay.
+            for (id in plan.expect.angles.keys) {
+                if (describe(a, id, skipIrot = true) != describe(b, id, skipIrot = true)) return "item $id changed its properties besides irot"
+            }
             for (id in a.items.keys) {
                 if (a.iloc.items.none { it.id == id } != b.iloc.items.none { it.id == id }) return "item $id lost its data"
                 if (id == plan.expect.exifItem) continue
@@ -371,7 +391,7 @@ object HeifRotate {
     }
 
     /** Each property of [id], by type and bytes, for "did this item change". */
-    private fun describe(h: HeifLayout, id: Long): List<String> = h.propsOf(id).map { (a, p) ->
+    private fun describe(h: HeifLayout, id: Long, skipIrot: Boolean = false): List<String> = h.propsOf(id).filter { !skipIrot || it.second.type != "irot" }.map { (a, p) ->
         "${a.essential}:${p.type}:" + h.meta.copyOfRange(p.box.start.toInt(), p.box.end.toInt()).joinToString("") { "%02x".format(it) }
     }
 

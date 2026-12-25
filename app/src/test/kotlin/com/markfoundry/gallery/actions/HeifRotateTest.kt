@@ -275,20 +275,20 @@ class HeifRotateTest {
     }
 
     @Test
-    fun anAuxiliaryImageTurnsWithThePrimary() {
+    fun anAuxiliaryImageThatTurnsLikeThePrimaryTurnsWithIt() {
         val b = HeifBuilder().apply {
             val ispe = ispe(64, 48)
             val irot = irot(3)
             val ispeG = ispe(32, 24)
             item(1, "hvc1", ByteArray(200), listOf(ispe, irot))
-            item(2, "hvc1", ByteArray(80), listOf(ispeG)) // a gain map with no irot of its own
+            item(2, "hvc1", ByteArray(80), listOf(ispeG, irot)) // a gain map with the same turn
             ref("auxl", 2, 1)
         }
         val built = b.build()
-        assertTrue(ok(built.bytes, 90) is HeifRotate.Plan.Copy)
+        assertTrue(ok(built.bytes, 90) is HeifRotate.Plan.InPlace)
         val out = rotated(built.bytes, 90)
         assertEquals(2, angle(out, 1))
-        assertEquals("the gain map turns with the picture it belongs to", 3, angle(out, 2))
+        assertEquals("the gain map turns with the picture it belongs to", 2, angle(out, 2))
     }
 
     @Test
@@ -497,5 +497,172 @@ class HeifRotateTest {
         Isobmff.putUint(bytes, h.metaStart.toInt() + e.offsetAt, 4, 0xFFFFFFF8L)
         // The iloc now points past the file: refused at the read.
         assertTrue(plan(bytes, 90) is HeifRotate.Plan.Refused)
+    }
+
+    // ---- review fixes: boxes with a 16-byte header, derived and grouped items, items that do not turn alike, bounds ----
+
+    private fun metaHeaderLen(b: ByteArray): Int = Isobmff.boxes(ArraySource(b), 0, b.size.toLong(), lenient = true).first { it.type == "meta" }.headerLen
+
+    @Test
+    fun aMetaIprpAndIpmaWithA16ByteHeaderArePatchedInPlace() {
+        val b = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply { largeMeta = true; largeIprp = true; largeIpma = true }
+        val built = b.build().bytes
+        assertEquals(16, metaHeaderLen(built))
+        assertTrue(ok(built, 90) is HeifRotate.Plan.InPlace)
+        val out = rotated(built, 90)
+        assertEquals(2, angle(out, 1))
+        assertEquals(2, angle(out, 2))
+        assertEquals(3, exifOrientation(out))
+        assertEquals(built.size, out.size)
+    }
+
+    @Test
+    fun aRebuiltMetaKeepsTheSixteenByteHeadersSoTheOffsetsAreRight() {
+        // No irot yet: the meta box is rebuilt. Meta, iprp and ipma each keep their 16-byte header, so meta grows by exactly 9 + 2.
+        val b = HeifBuilder().apply {
+            largeMeta = true; largeIprp = true; largeIpma = true
+            val ispe = ispe(4000, 3000)
+            val hvc = hvcC()
+            val ispeT = ispe(320, 240)
+            item(1, "hvc1", ByteArray(500) { (it * 7).toByte() }, listOf(hvc, ispe))
+            item(2, "hvc1", ByteArray(120) { (it * 3).toByte() }, listOf(hvc, ispeT))
+            ref("thmb", 2, 1)
+            exifItem(3, 1)
+        }
+        val built = b.build()
+        assertTrue(ok(built.bytes, 90) is HeifRotate.Plan.Copy)
+        val out = rotated(built.bytes, 90)
+        assertEquals(built.bytes.size + 9 + 2, out.size)
+        assertEquals(16, metaHeaderLen(out))
+        assertEquals(3, angle(out, 1))
+        assertEquals(3, angle(out, 2))
+        assertDataIntact(b, out, except = setOf(3))
+    }
+
+    @Test
+    fun aToneMappedDerivedItemOrAnyItemMadeFromTheFamilyIsRefused() {
+        // tmap (an Ultra HDR style derived item) built from the primary and a gain map: turning only the primary would half-turn it.
+        val b = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply {
+            item(4, "hvc1", ByteArray(60) { 5 }, listOf(1, 2, 3))
+            item(5, "tmap", ByteArray(20) { 6 })
+            ref("dimg", 5, 1, 4)
+        }
+        assertTrue(refusal(b.build().bytes).contains("derived"))
+        // An overlay or an identity item over a family member too.
+        val iden = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply {
+            item(5, "iden", ByteArray(1))
+            ref("dimg", 5, 2)
+        }
+        assertTrue(refusal(iden.build().bytes).contains("derived"))
+    }
+
+    @Test
+    fun aGroupBoxMakesTheFileRefused() {
+        val b = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply {
+            extraMetaChildren += Isobmff.box("grpl", Isobmff.box("altr", ByteArray(4), Isobmff.be32(1), Isobmff.be32(1), Isobmff.be32(2)))
+        }
+        assertTrue(refusal(b.build().bytes).contains("group"))
+    }
+
+    @Test
+    fun aGridPrimaryWhoseTilesAreNotTheFamilyStillTurns() {
+        // The grid is the primary; its tiles are the target of its own dimg reference and are not turned.
+        val b = HeifBuilder().apply {
+            val i = ispe(128, 64)
+            val r = irot(0)
+            item(1, "grid", ByteArray(8), listOf(i, r))
+            item(2, "hvc1", ByteArray(100), listOf(hvcC(), ispe(64, 64)))
+            item(3, "hvc1", ByteArray(100) { 1 }, listOf(hvcC(), ispe(64, 64)))
+            ref("dimg", 1, 2, 3)
+        }
+        val out = rotated(b.build().bytes, 90)
+        assertEquals(3, angle(out, 1))
+        assertEquals(0, angle(out, 2))
+    }
+
+    @Test
+    fun aFamilyItemThatDoesNotTurnLikeThePrimaryIsRefusedNotGivenAnIrot() {
+        val b = HeifBuilder().apply {
+            val i = ispe(64, 48)
+            item(1, "hvc1", ByteArray(200), listOf(i, irot(3)))
+            item(2, "hvc1", ByteArray(80), listOf(i))
+            ref("thmb", 2, 1)
+            exifItem(3, 6)
+        }
+        assertTrue(refusal(b.build().bytes).contains("turned differently"))
+        val other = HeifBuilder().apply {
+            val i = ispe(64, 48)
+            item(1, "hvc1", ByteArray(200), listOf(i, irot(3)))
+            item(2, "hvc1", ByteArray(80), listOf(i, irot(1)))
+            ref("auxl", 2, 1)
+            exifItem(3, 6)
+        }
+        assertTrue(refusal(other.build().bytes).contains("turned differently"))
+    }
+
+    @Test
+    fun verifyNoticesWhenAFamilyItemLosesOrReordersAPropertyOtherThanIrot() {
+        val before = HeifBuilder.phone(angle = 3, exifOrientation = 6).build().bytes
+        val plan = ok(before, 90)
+        // The expected result but for the thumbnail's own properties swapped (hvcC and ispe): a writer bug the angles alone do not show.
+        val after = HeifBuilder().apply {
+            val ispe = ispe(4000, 3000)
+            val hvc = hvcC()
+            val irot = irot(2)
+            val ispeT = ispe(320, 240)
+            item(1, "hvc1", ByteArray(500) { (it * 7).toByte() }, listOf(hvc, ispe, irot))
+            item(2, "hvc1", ByteArray(120) { (it * 3).toByte() }, listOf(ispeT, hvc, irot))
+            ref("thmb", 2, 1)
+            exifItem(3, 3)
+        }.build().bytes
+        val why = HeifRotate.verify(ArraySource(before), ArraySource(after), plan)
+        assertNotNull(why)
+        assertTrue(why!!, why.contains("properties"))
+        // The same file with the properties in order is fine as far as the family goes (only the layout of the file differs).
+        val fine = HeifBuilder().apply {
+            val ispe = ispe(4000, 3000)
+            val hvc = hvcC()
+            val irot = irot(2)
+            val ispeT = ispe(320, 240)
+            item(1, "hvc1", ByteArray(500) { (it * 7).toByte() }, listOf(hvc, ispe, irot))
+            item(2, "hvc1", ByteArray(120) { (it * 3).toByte() }, listOf(hvc, ispeT, irot))
+            ref("thmb", 2, 1)
+            exifItem(3, 3)
+        }.build().bytes
+        val whyNot = HeifRotate.verify(ArraySource(before), ArraySource(fine), plan)
+        assertTrue(whyNot, whyNot == null || !whyNot.contains("properties"))
+    }
+
+    @Test
+    fun anIpmaThatListsAnItemTwiceIsRefused() {
+        val b = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply { duplicateIpmaFor = 1 }
+        assertTrue(refusal(b.build().bytes).contains("twice"))
+    }
+
+    @Test
+    fun anIlocWithNoLengthFieldIsRefusedBeforeItsExtentsAreCounted() {
+        val b = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply { lengthSize = 0 }
+        assertTrue(refusal(b.build().bytes).contains("no length field"))
+        // Nor with no offset field either: zero-width entries are what a hostile count could multiply for free.
+        val none = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply { lengthSize = 0; offsetSize = 0; baseSize = 4 }
+        assertTrue(refusal(none.build().bytes).contains("no length field"))
+    }
+
+    @Test
+    fun anIlocThatClaimsMoreExtentsThanItsBoxCanHoldIsRefusedWithoutAllocatingThem() {
+        val built = HeifBuilder.phone(angle = 3, exifOrientation = 6).build().bytes
+        val h = HeifLayout.read(ArraySource(built))
+        // The extent count of the first item (a u16 before its first extent) becomes 65535.
+        val countAt = h.metaStart.toInt() + h.iloc.items[0].extents[0].offsetAt - 2
+        val bad = built.copyOf()
+        bad[countAt] = 0xFF.toByte()
+        bad[countAt + 1] = 0xFF.toByte()
+        assertTrue(refusal(bad).isNotEmpty())
+    }
+
+    @Test
+    fun anInfeThatEndsBeforeItsItemIdIsRefusedNotReadIntoTheNextBox() {
+        val b = HeifBuilder.phone(angle = 3, exifOrientation = 6).apply { truncatedInfe = true }
+        assertTrue(refusal(b.build().bytes).contains("before its item id"))
     }
 }

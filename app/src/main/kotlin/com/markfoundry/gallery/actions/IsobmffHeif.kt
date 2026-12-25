@@ -200,11 +200,17 @@ internal class HeifLayout(
             for (infe in infes) {
                 val (v, _) = fullBox(meta, infe)
                 val at = infe.body.toInt() + 4
+                // The id must lie inside this box: reading on would take the next box's bytes for it.
+                val idWidth = when (v) {
+                    0, 1, 2 -> 2
+                    3 -> 4
+                    else -> unsupported("infe version $v")
+                }
+                if (at + idWidth > infe.end) unsupported("infe is cut short before its item id")
                 val item = when (v) {
                     0, 1 -> HeifItem(Isobmff.u16(meta, at).toLong(), "")
                     2 -> HeifItem(Isobmff.u16(meta, at).toLong(), fourcc(meta, at + 4, infe))
-                    3 -> HeifItem(Isobmff.u32(meta, at), fourcc(meta, at + 6, infe))
-                    else -> unsupported("infe version $v")
+                    else -> HeifItem(Isobmff.u32(meta, at), fourcc(meta, at + 6, infe))
                 }
                 if (out.put(item.id, item) != null) unsupported("item ${item.id} is listed twice")
             }
@@ -244,6 +250,7 @@ internal class HeifLayout(
             val wide = flags and 1 != 0
             val idWidth = if (version < 1) 2 else 4
             val entries = ArrayList<IpmaEntry>()
+            val seen = HashSet<Long>()
             repeat(count.toInt()) {
                 val id = Isobmff.uint(meta, at, idWidth)
                 at += idWidth
@@ -256,6 +263,7 @@ internal class HeifLayout(
                     if (wide) IpmaAssoc(v and 0x8000 != 0, v and 0x7FFF) else IpmaAssoc(v and 0x80 != 0, v and 0x7F)
                 }
                 at += n * width
+                if (!seen.add(id)) unsupported("ipma lists item $id twice")
                 entries += IpmaEntry(id, assoc)
             }
             if (at != box.end.toInt()) unsupported("ipma has ${box.end - at} bytes it does not describe")
@@ -273,6 +281,10 @@ internal class HeifLayout(
             val baseSize = (sizes shr 4) and 0xF
             val indexSize = if (version >= 1) sizes and 0xF else 0
             for (w in intArrayOf(offsetSize, lengthSize, baseSize, indexSize)) if (w != 0 && w != 4 && w != 8) unsupported("iloc field width $w")
+            // Without a length field every extent is "to the end": not something a rotate can check or move, and every entry
+            // could then be zero bytes wide, so a hostile count would allocate millions of empty extents.
+            if (lengthSize == 0) unsupported("iloc has no length field")
+            val entryBytes = indexSize + offsetSize + lengthSize
             val itemWidth = if (version < 2) 2 else 4
             val declared = Isobmff.uint(meta, at, itemWidth)
             at += itemWidth
@@ -294,7 +306,8 @@ internal class HeifLayout(
                 at += baseSize
                 val extentCount = Isobmff.u16(meta, at)
                 at += 2
-                val extents = ArrayList<IlocExtent>()
+                if (extentCount.toLong() * entryBytes > box.end - at) unsupported("iloc item $id claims $extentCount extents past the end of its box")
+                val extents = ArrayList<IlocExtent>(extentCount)
                 repeat(extentCount) {
                     if (++extentsSeen > MAX_EXTENTS) unsupported("iloc lists more than $MAX_EXTENTS extents")
                     at += indexSize
