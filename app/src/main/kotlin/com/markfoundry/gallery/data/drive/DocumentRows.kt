@@ -3,8 +3,6 @@ package com.markfoundry.gallery.data.drive
 import android.database.Cursor
 import com.markfoundry.gallery.domain.FormatKind
 import com.markfoundry.gallery.domain.FormatSupport
-import java.io.IOException
-import java.util.Locale
 
 /**
  * The rows of a DocumentsContract children query as a [DriveFolder]. Reads columns by name (a provider may leave the
@@ -99,7 +97,4 @@ object DriveErrors {
         }
         return DriveProblem.NOT_CONNECTED
     }
-
-    /** True for the failures a reader may meet while a drive is pulled mid-read. */
-    fun isDriveFailure(t: Throwable): Boolean = t is IOException || t is SecurityException || t is IllegalStateException || t is IllegalArgumentException
 }
