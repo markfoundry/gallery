@@ -3,6 +3,7 @@ package com.markfoundry.gallery
 import com.markfoundry.gallery.backup.BackupNotices
 import com.markfoundry.gallery.ml.ScanNotifications
 import com.markfoundry.gallery.ml.smart.SmartNotices
+import com.markfoundry.gallery.ui.drives.DriveCopyNotices
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -17,6 +18,7 @@ class NotificationIdsTest {
         "ScanNotifications" to ScanNotifications.NOTIFICATION_ID,
         "SmartNotices" to SmartNotices.NOTIFICATION_ID,
         "BackupNotices" to BackupNotices.NOTIFICATION_ID,
+        "DriveCopyNotices" to DriveCopyNotices.NOTIFICATION_ID,
     )
 
     @Test
@@ -27,7 +29,7 @@ class NotificationIdsTest {
 
     @Test
     fun everyNoticeHasItsOwnChannel() {
-        val channels = listOf(ScanNotifications.CHANNEL_ID, SmartNotices.CHANNEL_ID, BackupNotices.CHANNEL_ID)
+        val channels = listOf(ScanNotifications.CHANNEL_ID, SmartNotices.CHANNEL_ID, BackupNotices.CHANNEL_ID, DriveCopyNotices.CHANNEL_ID)
         assertEquals(channels.toSet().size, channels.size)
     }
 
