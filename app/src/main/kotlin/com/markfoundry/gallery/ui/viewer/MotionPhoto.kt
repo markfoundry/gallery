@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.ui.viewer
 
-import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -36,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.markfoundry.gallery.actions.LibraryCopies
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MotionPhotoReader
 import com.markfoundry.gallery.ui.components.dot.SignalDot
@@ -242,8 +242,9 @@ internal object MotionFiles {
     }
 
     /**
-     * A new MediaStore item written in place (pending until done). Tries the original's folder first; the system only
-     * accepts some folders per media type, so [fallbackPath] is used when that one is refused.
+     * A new MediaStore item, hidden until complete ([LibraryCopies.insert]: a publish that changes no row removes it).
+     * Tries the original's folder first; the system only accepts some folders per media type, so [fallbackPath] is used
+     * when that one is refused. False when it could not; never throws (the viewer reports false as a failed save).
      */
     internal fun insertCopy(
         context: Context,
@@ -254,29 +255,10 @@ internal object MotionFiles {
         fallbackPath: String,
         write: (File) -> Boolean,
     ): Boolean {
-        val resolver = context.contentResolver
         val tmp = File(context.cacheDir, "copy-${System.nanoTime()}")
         try {
-            if (!write(tmp)) return false
-            for (folder in listOf(path, fallbackPath).filter { it.isNotEmpty() }.distinct()) {
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }
-                val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: continue
-                val ok = runCatching {
-                    resolver.openOutputStream(uri)?.use { out -> tmp.inputStream().use { it.copyTo(out) } } != null
-                }.getOrDefault(false)
-                if (!ok) {
-                    runCatching { resolver.delete(uri, null, null) }
-                    return false
-                }
-                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-                return true
-            }
-            return false
+            if (!runCatching { write(tmp) }.getOrDefault(false)) return false
+            return LibraryCopies.insert(context, collection, name, mime, listOf(path, fallbackPath), takenMs = 0, from = tmp) != null
         } finally {
             tmp.delete()
         }
