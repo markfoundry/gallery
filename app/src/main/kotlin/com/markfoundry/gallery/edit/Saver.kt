@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.cameraDateMs
+import com.markfoundry.gallery.data.fileDateMs
 import java.io.File
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +34,8 @@ class SaveFailedException(message: String, cause: Throwable? = null, val tooLarg
  * 2. Render with the same [Renderer] as the preview, 32 output rows at a time, into [JpegEncoder].
  * 3. Write EXIF on the temporary JPEG ([ExifCarry]: date, GPS unless stripped, Orientation = 1).
  * 4. Insert a MediaStore row with IS_PENDING = 1 in the original's folder (or [SaveRules.FALLBACK_FOLDER])
- *    and DATE_TAKEN of the original, copy the bytes, then clear IS_PENDING. Any failure deletes the row.
+ *    and the original's date when it is one the user set or the camera recorded (`MediaItem.fileDateMs`, never an
+ *    estimate), copy the bytes, then clear IS_PENDING. Any failure deletes the row.
  *
  * Memory bound (JPEG, PNG, WebP), independent of the height:
  * - decode pass: one band of about 4 MP, i.e. a 16 MB Bitmap (native) plus a 16 MB IntArray (heap);
@@ -79,16 +82,18 @@ object Saver {
                 }
                 plan.width to plan.height
             }
+            // Only a date the user set or the camera recorded goes into the copy (review 1225b, P2 4).
+            val fileDate = item.fileDateMs
             ExifInterface(out).apply {
-                for ((tag, value) in ExifCarry.plan(exif, options.stripLocation, item.takenMs, ZoneId.systemDefault(), width, height)) {
+                for ((tag, value) in ExifCarry.plan(exif, options.stripLocation, fileDate, ZoneId.systemDefault(), width, height, item.cameraDateMs)) {
                     setAttribute(tag, value)
                 }
                 saveAttributes()
             }
             val folder = SaveRules.targetFolder(item.relativePath)
             val name = SaveRules.copyName(item.name, existingNames(context, folder, item.name))
-            val pending = MediaStorePending(context, insertPending(context, name, folder, item.takenMs))
-            publish(pending, out, item.takenMs)
+            val pending = MediaStorePending(context, insertPending(context, name, folder, fileDate))
+            publish(pending, out, fileDate)
             val uri = pending.uri
             // Transparency is known from the preview; the editor shows that note before saving.
             val notes = SaveRules.notes(item.mime, features, state, hasAlpha = false, canReadLocation = canLocate)

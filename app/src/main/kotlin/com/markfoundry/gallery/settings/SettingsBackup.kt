@@ -146,6 +146,9 @@ object SettingsBackup {
             }
             result = setting.copy(parsed, result)
         }
+        // Before schema 4 there was no style: every such file is in the Standard one, whatever the phone uses now
+        // (review 1225b, P2 10: restoring onto Dot otherwise kept Dot and read as Custom).
+        if (version < 4 && !o.has(SettingsRegistry.uiStyle.key)) result = result.copy(uiStyle = UiStyle.STANDARD)
         // A file from before schema 3 on a named look gets all of that look (it has no values for the newer keys).
         if (version < 3 && o.has("look") && parsed.look != Look.CUSTOM) result = LookPresets.apply(result, parsed.look)
         // A look the values do not match is recorded as Custom.

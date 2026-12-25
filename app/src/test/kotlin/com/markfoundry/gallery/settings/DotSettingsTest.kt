@@ -85,6 +85,21 @@ class DotSettingsTest {
     }
 
     @Test
+    fun aV3BackupRestoredWhileDotIsOnGivesTheBackupsLookNotCustom() {
+        // Review 1225b, P2 10: a v3 file has no uiStyle, so the phone's DOT used to stay and the look read Custom.
+        val onDot = LookPresets.apply(defaults, Look.DOT)
+        val restored = SettingsBackup.parse("""{"settings":${v3File(Look.COMPACT)}}""", onDot) as SettingsBackup.Result.Ok
+        assertEquals(Look.COMPACT, restored.settings.look)
+        assertEquals(UiStyle.STANDARD, restored.settings.uiStyle)
+        assertTrue(restored.notes.joinToString(), restored.notes.isEmpty())
+        assertEquals("Look", SettingsBackup.changes(onDot, restored.settings).first { it.key == "look" }.title)
+        assertEquals("Compact", SettingsBackup.changes(onDot, restored.settings).first { it.key == "look" }.to)
+        // A v4 file that leaves uiStyle out on purpose keeps what the phone has.
+        val v4 = """{"settings":{"schemaVersion":4,"amoled":true}}"""
+        assertEquals(UiStyle.DOT, (SettingsBackup.parse(v4, onDot) as SettingsBackup.Result.Ok).settings.uiStyle)
+    }
+
+    @Test
     fun theStyleIsAPinnedSettingSoEditingItByHandMakesTheLookCustom() {
         assertTrue("uiStyle" in SettingsIndex.lookKeys)
         val dotStyle = SettingsIndex.change(r.uiStyle, UiStyle.DOT)(defaults)

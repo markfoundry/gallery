@@ -136,6 +136,8 @@ class MediaFormatTest {
         assertEquals("24 dec 2026, 2:05 pm", MediaFormat.title(ms, DateSource.TAKEN, zone, Locale.UK, is24Hour = false).lowercase(Locale.UK))
         assertEquals("24 Dec 2026, 14:05 · estimated", MediaFormat.title(ms, DateSource.FILENAME, zone, Locale.UK, is24Hour = true))
         assertEquals("24 Dec 2026, 14:05 · estimated", MediaFormat.title(ms, DateSource.MODIFIED, zone, Locale.UK, is24Hour = true))
+        assertEquals("24 Dec 2026, 14:05", MediaFormat.title(ms, DateSource.SET, zone, Locale.UK, is24Hour = true))
+        assertEquals("shifted from an estimate", "24 Dec 2026, 14:05 · estimated", MediaFormat.title(ms, DateSource.SET_ESTIMATE, zone, Locale.UK, is24Hour = true))
         assertEquals("Date unknown", MediaFormat.title(0, DateSource.UNKNOWN, zone, Locale.UK, is24Hour = true))
         assertEquals("Thursday, 24 December 2026 · 14:05", MediaFormat.longDate(ms, zone, Locale.UK, is24Hour = true))
         assertNull(MediaFormat.longDate(0, zone, Locale.UK, is24Hour = true))

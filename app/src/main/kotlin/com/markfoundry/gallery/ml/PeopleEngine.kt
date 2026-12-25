@@ -24,7 +24,7 @@ class UndoToken internal constructor(internal val undo: Undo, internal val epoch
  * Scan writes carry the [epoch] they started in: after [wipe] the epoch moves on and late batches are
  * refused, so a worker still finishing a photo cannot recreate the database.
  *
- * [clock] times the partial-access grace ([ForgetGuard]); [log] gets one line when a pass starts or stops holding
+ * [clock] times the grace ([ForgetGuard]); [log] gets one line when a pass starts or stops holding
  * back photos it would have forgotten (counts only, never a name or an id).
  */
 class PeopleEngine(
@@ -39,6 +39,7 @@ class PeopleEngine(
     private var clusterer: Clusterer? = null
     private var markers = HashMap<Long, PhotoMarker>()
     private var missing: Map<Long, Long> = emptyMap()
+    private var volumes: Set<String> = emptySet()
     private var lastHold: Pair<HoldReason, Int>? = null
 
     @Volatile
@@ -72,8 +73,10 @@ class PeopleEngine(
             c.drainChanges()
             s.clear()
             s.missingSince = emptyMap()
+            s.knownVolumes = emptySet()
             markers.clear()
             missing = emptyMap()
+            volumes = emptySet()
             changed = true
         }
         if (stored != fingerprint) s.modelFingerprint = fingerprint
@@ -94,11 +97,15 @@ class PeopleEngine(
             // People off or models not ready: nothing is stored, so there is nothing to forget either.
             val c = state() ?: return ScanPlanner.plan(view, emptyMap())
             val s = store!!
-            val plan = ScanPlanner.plan(view, markers, missing, clock(), forgetHeld)
+            val plan = ScanPlanner.plan(view, markers, missing, clock(), forgetHeld, volumes)
             noteHold(plan, forgetHeld)
             if (plan.missingSince != missing) {
                 s.missingSince = plan.missingSince
                 missing = plan.missingSince
+            }
+            if (plan.volumes != volumes) {
+                s.knownVolumes = plan.volumes
+                volumes = plan.volumes
             }
             if (plan.toForget.isNotEmpty()) {
                 c.forgetPhotos(plan.toForget)
@@ -233,6 +240,7 @@ class PeopleEngine(
         clusterer = null
         markers = HashMap()
         missing = emptyMap()
+        volumes = emptySet()
         lastHold = null
         deleteFiles()
         _progress.value = ScanProgress(ScanPhase.NOT_ENABLED)
@@ -256,6 +264,7 @@ class PeopleEngine(
         clusterer = c
         markers = HashMap(loaded.markers)
         missing = s.missingSince
+        volumes = s.knownVolumes
         return c
     }
 

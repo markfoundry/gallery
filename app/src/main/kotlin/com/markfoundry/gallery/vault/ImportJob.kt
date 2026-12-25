@@ -2,6 +2,7 @@ package com.markfoundry.gallery.vault
 
 import com.google.crypto.tink.Aead
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.fileDateMs
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -9,7 +10,11 @@ import kotlin.coroutines.cancellation.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One library item to move into the vault, as the library described it when it was picked. */
+/**
+ * One library item to move into the vault, as the library described it when it was picked. [takenMs] is the date the
+ * library showed (the vault grid sorts by it); [fileDateMs] is the date a file made from it may carry (Move out): set in
+ * Photos or recorded by the camera, 0 for an estimate (`MediaItem.fileDateMs`).
+ */
 data class ImportCandidate(
     val sourceId: Long,
     val name: String,
@@ -24,24 +29,27 @@ data class ImportCandidate(
     val relativePath: String = "",
     val favorite: Boolean = false,
     val modifiedSec: Long = 0,
+    val fileDateMs: Long = 0,
 ) {
     internal fun toJson(): JSONObject = JSONObject()
         .put("id", sourceId).put("name", name).put("mime", mime).put("video", isVideo).put("size", sizeBytes)
         .put("taken", takenMs).put("w", width).put("h", height).put("duration", durationMs)
         .put("album", album).put("path", relativePath).put("favorite", favorite).put("modified", modifiedSec)
+        .put("fileDate", fileDateMs)
 
     companion object {
         fun from(item: MediaItem) = ImportCandidate(
             sourceId = item.id, name = item.name, mime = item.mime, isVideo = item.isVideo, sizeBytes = item.sizeBytes,
             takenMs = item.takenMs, width = item.width, height = item.height, durationMs = item.durationMs,
             album = item.bucket, relativePath = item.relativePath, favorite = item.favorite, modifiedSec = item.modifiedSec,
+            fileDateMs = item.fileDateMs,
         )
 
         internal fun fromJson(o: JSONObject) = ImportCandidate(
             sourceId = o.getLong("id"), name = o.getString("name"), mime = o.getString("mime"), isVideo = o.getBoolean("video"),
             sizeBytes = o.getLong("size"), takenMs = o.optLong("taken"), width = o.optInt("w"), height = o.optInt("h"),
             durationMs = o.optLong("duration"), album = o.optString("album"), relativePath = o.optString("path"),
-            favorite = o.optBoolean("favorite"), modifiedSec = o.optLong("modified"),
+            favorite = o.optBoolean("favorite"), modifiedSec = o.optLong("modified"), fileDateMs = o.optLong("fileDate"),
         )
     }
 }
@@ -310,7 +318,7 @@ class ImportJob internal constructor(
                 uuid = uuid, name = c.name, mime = c.mime, isVideo = c.isVideo, sizeBytes = size, sha256 = sha,
                 takenMs = c.takenMs, width = c.width, height = c.height, durationMs = c.durationMs, album = c.album,
                 relativePath = c.relativePath, favorite = c.favorite, importedMs = clock.wallMs(), hasThumb = thumb != null,
-                sourceId = c.sourceId, sourceModifiedSec = before.modifiedSec,
+                sourceId = c.sourceId, sourceModifiedSec = before.modifiedSec, fileDateMs = c.fileDateMs,
             ),
             flush = false,
         )

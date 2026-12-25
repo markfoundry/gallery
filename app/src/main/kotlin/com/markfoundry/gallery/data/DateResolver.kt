@@ -75,11 +75,13 @@ object DateResolver {
         nowMs: Long = System.currentTimeMillis(),
         zone: ZoneId = ZoneId.systemDefault(),
         setMs: Long? = null,
-    ): ResolvedDate = resolve(takenMs, nameDate(name), null, modifiedSec, addedSec, nowMs, zone, setMs)
+        setEstimated: Boolean = false,
+    ): ResolvedDate = resolve(takenMs, nameDate(name), null, modifiedSec, addedSec, nowMs, zone, setMs, setEstimated)
 
     /**
      * As [resolve], from a name already parsed with [nameDate] and, when read, the photo's EXIF date. [setMs]: the date
-     * the user set in Photos for this file, if any.
+     * the user set in Photos for this file, if any; [setEstimated]: it was shifted from an estimate
+     * ([DateSource.SET_ESTIMATE]).
      */
     fun resolve(
         takenMs: Long,
@@ -90,8 +92,9 @@ object DateResolver {
         nowMs: Long,
         zone: ZoneId,
         setMs: Long? = null,
+        setEstimated: Boolean = false,
     ): ResolvedDate {
-        if (setMs != null && settable(setMs, nowMs)) return ResolvedDate(setMs, DateSource.SET)
+        if (setMs != null && settable(setMs, nowMs)) return ResolvedDate(setMs, if (setEstimated) DateSource.SET_ESTIMATE else DateSource.SET)
         if (usable(takenMs, nowMs)) return ResolvedDate(takenMs, DateSource.TAKEN)
         name?.at(zone)?.takeIf { usable(it, nowMs) }?.let { return ResolvedDate(it, DateSource.FILENAME) }
         exif?.at(zone)?.takeIf { usable(it, nowMs) }?.let { return ResolvedDate(it, DateSource.TAKEN) }

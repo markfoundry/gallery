@@ -76,6 +76,33 @@ class ImportJobTest {
     }
 
     @Test
+    fun theVaultKeepsTheShownDateAndSeparatelyTheDateMoveOutMayWrite() = runBlocking {
+        // Review 1225b, P2 4: an estimated date sorts the vault grid but never goes into the file Move out makes.
+        val s = setup(10, 20)
+        val estimated = s.picks[0].copy(fileDateMs = 0)
+        val recorded = s.picks[1].copy(fileDateMs = 2_000)
+        s.job().start(listOf(estimated, recorded))
+        val items = s.store().items.value.associateBy { it.sourceId }
+        assertEquals(listOf(1_000L, 0L), listOf(items.getValue(1).takenMs, items.getValue(1).fileDateMs))
+        assertEquals(listOf(2_000L, 2_000L), listOf(items.getValue(2).takenMs, items.getValue(2).fileDateMs))
+        assertEquals(items.getValue(2), VaultItem.fromJson(items.getValue(2).toJson()))
+        // An item stored before the field existed writes no date on Move out.
+        assertEquals(0L, VaultItem.fromJson(items.getValue(2).toJson().apply { remove("fileDate") }).fileDateMs)
+    }
+
+    @Test
+    fun aCandidateCarriesOnlyASetOrRecordedDateForNewFiles() {
+        val item = com.markfoundry.gallery.testItem(7, takenMs = 5_000_000_000_000L)
+        assertEquals(5_000_000_000_000L, ImportCandidate.from(item).fileDateMs)
+        val guessed = ImportCandidate.from(item.copy(dateSource = com.markfoundry.gallery.data.DateSource.MODIFIED))
+        assertEquals(5_000_000_000_000L, guessed.takenMs)
+        assertEquals(0L, guessed.fileDateMs)
+        val c = ImportCandidate.from(item)
+        assertEquals(c, ImportCandidate.fromJson(c.toJson()))
+        assertEquals(0L, ImportCandidate.fromJson(c.toJson().apply { remove("fileDate") }).fileDateMs)
+    }
+
+    @Test
     fun progressFillsTheChecklistAndEndsAtOneHundredPercent() = runBlocking {
         val s = setup()
         val seen = mutableListOf<ImportProgress>()

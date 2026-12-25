@@ -45,12 +45,14 @@ class ScanRulesTest {
         val markers = mapOf(
             4L to PhotoMarker(4, 1, 1), // edited since
             3L to PhotoMarker(3, 1, 0), // current
-            2L to PhotoMarker(2, 1, 2), // trashed, hidden or deleted since
+            2L to PhotoMarker(2, 1, 2), // trashed or hidden since: still seen
             1L to PhotoMarker(1, 1, 0, failed = true), // unreadable, same version: not retried
+            6L to PhotoMarker(6, 1, 1), // deleted since: kept for the grace
         )
-        val plan = ScanPlanner.plan(LibraryView(eligible, eligible.map { it.photoId }.toSet(), full = true), markers)
+        val plan = ScanPlanner.plan(LibraryView(eligible, eligible.map { it.photoId }.toSet() + 2L, full = true), markers, nowMs = 7)
         assertEquals(listOf(5L, 4L), plan.toScan.map { it.photoId })
         assertEquals(setOf(2L), plan.toForget)
+        assertEquals(mapOf(6L to 7L), plan.missingSince)
         assertEquals(4, plan.total)
         assertEquals(2, plan.done)
     }
@@ -61,7 +63,9 @@ class ScanRulesTest {
         // Photo 2 is visible but now in a hidden album; photo 3 is simply not selected.
         val view = LibraryView(listOf(ScanItem(1, 1)), seen = setOf(1L, 2L), full = false)
         assertEquals(setOf(2L), ScanPlanner.plan(view, markers).toForget)
-        assertEquals(setOf(2L, 3L), ScanPlanner.plan(view.copy(full = true), markers).toForget)
+        // With full access too, photo 3 (in no list) goes only after the grace (owner decision 25 Dec).
+        assertEquals(setOf(2L), ScanPlanner.plan(view.copy(full = true), markers).toForget)
+        assertEquals(setOf(2L, 3L), ScanPlanner.plan(view.copy(full = true), markers, mapOf(3L to 0L), nowMs = ForgetGuard.PARTIAL_GRACE_MS).toForget)
     }
 
     @Test

@@ -5,8 +5,12 @@ import android.content.Context
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.data.DateResolver.wallClockMs
-import java.io.FileNotFoundException
+import java.io.IOException
 import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /** One photo the library index wants the EXIF date of, as the index knew it when it asked. */
 data class ExifJob(val id: Long, val mime: String, val modifiedSec: Long, val sizeBytes: Long)
@@ -39,6 +43,17 @@ object ExifDates {
         return ExifDate(ExifState.FOUND, wall + millis, offsetMinutes(offsetText))
     }
 
+    /**
+     * What a read that threw leaves (review 1225b, P2 8): null for a passing failure (an I/O error while the file is
+     * written or the storage hiccups, no access), tried again at the next start; [ExifDate.NONE] for anything else
+     * (damaged metadata, or an `Error` such as running out of memory on a bad file), so the same file is never read
+     * again and can never crash every start.
+     */
+    fun afterFailure(t: Throwable): ExifDate? = when (t) {
+        is IOException, is SecurityException -> null
+        else -> ExifDate.NONE
+    }
+
     /** "+05:30" as 330, "-0800" as -480; null when absent or not an offset. */
     fun offsetMinutes(text: String?): Int? {
         val m = text?.let(offset::find) ?: return null
@@ -49,7 +64,38 @@ object ExifDates {
     }
 }
 
-/** Reads DateTimeOriginal from the file (only the EXIF block: ExifInterface seeks in the descriptor). Never throws. */
+/**
+ * The capture dates of [items] read now, by id, for a date change that must not start from a guess (review 1225b,
+ * P2 5): only usable dates, placed in [zone] as the library index places them. Photos the index already read (no date,
+ * or one it shows) are skipped. What was read is also handed to the index, so its EXIF step never reads them again.
+ * Off the main thread; cancellable between files; [progress] gets the count read so far.
+ */
+suspend fun ExifDateReader.capturedDates(
+    context: Context,
+    items: List<MediaItem>,
+    zone: ZoneId,
+    nowMs: Long,
+    progress: (Int) -> Unit = {},
+): Map<Long, Long> = withContext(Dispatchers.IO) {
+    val index = AppLibraryIndex.get(context)
+    val known = index.exifStates(items.map { it.id })
+    val out = HashMap<Long, Long>()
+    val results = ArrayList<ExifResult>()
+    var n = 0
+    for (item in items) {
+        ensureActive()
+        if (known[item.id] == ExifState.UNCHECKED || item.id !in known) {
+            val r = read(context, ExifJob(item.id, item.mime, item.modifiedSec, item.sizeBytes))
+            results += r
+            r.date?.at(zone)?.takeIf { DateResolver.usable(it, nowMs) }?.let { out[item.id] = it }
+        }
+        progress(++n)
+    }
+    if (results.isNotEmpty()) index.applyExif(results)
+    out
+}
+
+/** Reads DateTimeOriginal from the file (only the EXIF block: ExifInterface seeks in the descriptor). Never throws ([ExifDates.afterFailure]). */
 object ExifDateReader {
     fun read(context: Context, job: ExifJob): ExifResult {
         val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, job.id)
@@ -62,13 +108,8 @@ object ExifDateReader {
                     exif.getAttribute(ExifInterface.TAG_SUBSEC_TIME_ORIGINAL),
                 )
             }
-        } catch (_: FileNotFoundException) {
-            null
-        } catch (_: SecurityException) {
-            null
-        } catch (_: Exception) {
-            // Damaged or unsupported metadata: there is no date to find in it.
-            ExifDate.NONE
+        } catch (t: Throwable) {
+            ExifDates.afterFailure(t)
         }
         return ExifResult(job, date)
     }

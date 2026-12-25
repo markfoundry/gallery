@@ -73,6 +73,14 @@ class AlbumTargetsTest {
         assertEquals("Already in Trips", AlbumText.transfer(FolderOutcome(emptyList(), 2, skipped = 2), move = true, folder = "Trips"))
         assertNull("a declined dialog is its own answer", AlbumText.transfer(FolderOutcome(emptyList(), 5, declined = 5), move = true, folder = "Trips"))
         assertEquals(
+            "Could not ask Android to move 5 items. Try fewer at once.",
+            AlbumText.transfer(FolderOutcome(emptyList(), 5, couldNotAsk = 5), move = true, folder = "Trips"),
+        )
+        assertEquals(
+            "Moved 3 of 5 items to Trips. Could not ask about the other 2. Try fewer at once.",
+            AlbumText.transfer(FolderOutcome(five.take(3), 5, couldNotAsk = 2), move = true, folder = "Trips"),
+        )
+        assertEquals(
             "Could not move to Movies. That folder does not take these files.",
             AlbumText.transfer(FolderOutcome(emptyList(), 2, failed = 2), move = true, folder = "Movies"),
         )

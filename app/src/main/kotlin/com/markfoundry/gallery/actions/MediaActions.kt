@@ -20,13 +20,17 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
+import com.markfoundry.gallery.data.fileDateMs
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.edit.DecodeBudget
 import com.markfoundry.gallery.edit.Saver
@@ -61,6 +65,8 @@ class MediaActions internal constructor(
     private val changed: () -> Unit,
     private val openVault: () -> (() -> Unit)? = { null },
     private val status: () -> ActionStatus? = { ActionStatus.shared },
+    /** True while a write dialog this app opened is up; saved with the screen, so an answer after a restart is known. */
+    private val asking: MutableState<Boolean>? = null,
 ) {
     private val resolver = context.contentResolver
     private val app = context.applicationContext
@@ -135,7 +141,10 @@ class MediaActions internal constructor(
      */
     suspend fun rotate(item: MediaItem, degrees: Int): WriteResult = withContext(Dispatchers.IO) { RotateEngine(Rotating()).rotate(item, degrees) }
 
-    /** Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. */
+    /**
+     * Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. The
+     * copy carries only a date the user set or the camera recorded ([fileDateMs]), never an estimate.
+     */
     suspend fun copyTo(item: MediaItem, folder: String): WriteResult = withContext(Dispatchers.IO) {
         if (copyInto(item, folder)) WriteResult.DONE else WriteResult.FAILED
     }
@@ -145,7 +154,7 @@ class MediaActions internal constructor(
         try {
             val copied = runCatching { resolver.openInputStream(readUri(item))?.use { input -> temp.outputStream().use { input.copyTo(it) } } != null }.getOrDefault(false)
             val into = if (MediaFolders.anyType(folder)) FILES else collectionOf(item)
-            return copied && LibraryCopies.insert(app, into, item.name, item.mime, listOf(folder), item.takenMs, temp) != null
+            return copied && LibraryCopies.insert(app, into, item.name, item.mime, listOf(folder), item.fileDateMs, temp) != null
         } finally {
             temp.delete()
         }
@@ -175,6 +184,8 @@ class MediaActions internal constructor(
         override fun copy(item: MediaItem, folder: String): Boolean = copyInto(item, folder)
 
         override suspend fun allowWrites(items: List<MediaItem>): Boolean = askWrite(items) == true
+
+        override suspend fun askWrites(items: List<MediaItem>): Boolean? = askWrite(items)
     }
 
     /**
@@ -193,6 +204,10 @@ class MediaActions internal constructor(
 
     /** Any system dialog this launched answered. */
     internal fun onSystemResult(ok: Boolean) {
+        ActionText.lostAnswer(waiting = waiting != null, asked = asking?.value == true, allowed = ok)?.let { text ->
+            status()?.message(text) ?: Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+        }
+        asking?.value = false
         waiting?.complete(ok)
         waiting = null
         changed()
@@ -210,16 +225,21 @@ class MediaActions internal constructor(
         return runCatching { withContext(Dispatchers.IO) { write() } }.getOrDefault(WriteResult.FAILED)
     }
 
-    /** One system write dialog for all of [items]: true when allowed, false when not, null when it could not be asked. */
+    /**
+     * One system write dialog for all of [items]: true when allowed, false when not, null when it could not be asked
+     * (the request could not be made, too many items for one call, or the dialog would not open).
+     */
     private suspend fun askWrite(items: List<MediaItem>): Boolean? {
         val request = runCatching { MediaStore.createWriteRequest(resolver, items.map { it.uri }) }.getOrNull() ?: return null
         val answer = CompletableDeferred<Boolean>()
-        withContext(Dispatchers.Main.immediate) {
+        val shown = withContext(Dispatchers.Main.immediate) {
             waiting?.complete(false)
             waiting = answer
-            if (runCatching { launch(request.intentSender) }.isFailure) answer.complete(false)
+            runCatching { launch(request.intentSender) }.isSuccess.also { ok ->
+                if (ok) asking?.value = true else waiting = null
+            }
         }
-        return answer.await()
+        return if (shown) answer.await() else null
     }
 
     private fun collectionOf(item: MediaItem): Uri =
@@ -378,7 +398,7 @@ class MediaActions internal constructor(
         }.getOrDefault(false)
 
         override fun saveCopy(item: MediaItem, file: File): Boolean =
-            LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.takenMs, file) != null
+            LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.fileDateMs, file) != null
 
         override fun reencodedCopy(item: MediaItem, degrees: Int): Boolean {
             val temp = File(app.cacheDir, "rotate-${System.nanoTime()}.jpg")
@@ -394,7 +414,7 @@ class MediaActions internal constructor(
                 }
                 val turned = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
                 FileOutputStream(temp).use { turned.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-                LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.takenMs, temp) != null
+                LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.fileDateMs, temp) != null
             } catch (e: Throwable) {
                 // Out of memory included: the original is untouched, the screen says it could not rotate.
                 Log.w(TAG, "reencodedCopy: ${item.id} (${item.mime})", e)
@@ -434,6 +454,7 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
     val own = messages?.let { rememberSharedActionStatus(it) }
     val status = rememberUpdatedState(own)
     val holder = remember { arrayOfNulls<MediaActions>(1) }
+    val asking = rememberSaveable { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         val actions = holder[0]
         if (actions != null) actions.onSystemResult(it.resultCode == Activity.RESULT_OK) else latest.value()
@@ -445,6 +466,7 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             changed = { latest.value() },
             openVault = { openVault.value },
             status = { status.value ?: ActionStatus.shared },
+            asking = asking,
         ).also { holder[0] = it }
     }
 }

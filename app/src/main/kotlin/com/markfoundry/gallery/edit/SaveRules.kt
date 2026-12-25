@@ -118,10 +118,20 @@ object ExifCarry {
 
     /**
      * The tags to write on the copy. [source] holds what the original had (missing tags absent). When the
-     * original has no capture time, [takenMs] (the date the library shows) becomes DateTimeOriginal, so
-     * the copy sorts next to its original after the media scanner reads it.
+     * original has no capture time, [takenMs] becomes DateTimeOriginal, so the copy sorts next to its original
+     * after the media scanner reads it: pass only a date the user set or the camera recorded, 0 for an estimate
+     * (`MediaItem.fileDateMs`). [offsetFromMs]: the camera's own instant for the original, which places an
+     * original DateTimeOriginal that has no offset (`MediaItem.cameraDateMs`; 0 uses the zone).
      */
-    fun plan(source: Map<String, String>, stripLocation: Boolean, takenMs: Long, zone: ZoneId, width: Int, height: Int): Map<String, String> {
+    fun plan(
+        source: Map<String, String>,
+        stripLocation: Boolean,
+        takenMs: Long,
+        zone: ZoneId,
+        width: Int,
+        height: Int,
+        offsetFromMs: Long = takenMs,
+    ): Map<String, String> {
         val out = LinkedHashMap<String, String>()
         for (tag in COPIED) source[tag]?.takeIf { it.isNotBlank() }?.let { out[tag] = it }
         if (!stripLocation) for (tag in GPS) source[tag]?.takeIf { it.isNotBlank() }?.let { out[tag] = it }
@@ -133,7 +143,7 @@ object ExifCarry {
         // Without an offset the media scanner only trusts DateTimeOriginal when the file's modified time is
         // within a day of it, which a fresh copy never is: it then clears DATE_TAKEN. So always write one.
         val dto = out["DateTimeOriginal"]
-        if (dto != null && "OffsetTimeOriginal" !in out) offsetFor(dto, takenMs, zone)?.let { out["OffsetTimeOriginal"] = it }
+        if (dto != null && "OffsetTimeOriginal" !in out) offsetFor(dto, offsetFromMs, zone)?.let { out["OffsetTimeOriginal"] = it }
         out["Orientation"] = "1"
         out["PixelXDimension"] = width.toString()
         out["PixelYDimension"] = height.toString()

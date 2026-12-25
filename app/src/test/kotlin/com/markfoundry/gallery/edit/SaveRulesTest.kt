@@ -92,6 +92,17 @@ class SaveRulesTest {
     }
 
     @Test
+    fun aDateSetInPhotosNeverMakesUpAnOffsetForTheCamerasOwnDate() {
+        // The original says 19:02:10 with no offset; the user set the photo to 3 hours earlier in Photos. The copy keeps
+        // the camera's DateTimeOriginal, placed in the zone, not shifted by the set date (review 1225b, P2 4).
+        val set = java.time.Instant.parse("2026-08-11T16:02:10Z").toEpochMilli()
+        val source = mapOf("DateTimeOriginal" to "2026:08:11 19:02:10")
+        val p = ExifCarry.plan(source, false, takenMs = set, zone = ZoneId.of("UTC"), width = 1, height = 1, offsetFromMs = 0)
+        assertEquals("2026:08:11 19:02:10", p["DateTimeOriginal"])
+        assertEquals("+00:00", p["OffsetTimeOriginal"])
+    }
+
+    @Test
     fun aDateWithoutOffsetGetsTheOneThatMatchesTheLibrary() {
         // 19:02:10 wall clock that the library shows as 13:32:10 UTC: the photo was taken at +05:30.
         val taken = java.time.Instant.parse("2026-08-11T13:32:10Z").toEpochMilli()

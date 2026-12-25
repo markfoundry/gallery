@@ -29,9 +29,12 @@ data class IndexRow(
     val nameDate: NameDate? = DateResolver.nameDate(name),
     val exif: ExifDate = ExifDate.UNCHECKED,
 ) {
-    /** [setMs]: the date the user set in Photos for this file ([DateOverrides]), ranked first. */
-    fun item(nowMs: Long, zone: ZoneId, setMs: Long? = null): MediaItem {
-        val date = DateResolver.resolve(takenMs, nameDate, exif, modifiedSec, addedSec, nowMs, zone, setMs)
+    /**
+     * [setMs]: the date the user set in Photos for this file ([DateOverrides]), ranked first; [setEstimated]: it was
+     * shifted from an estimate ([DateSource.SET_ESTIMATE]).
+     */
+    fun item(nowMs: Long, zone: ZoneId, setMs: Long? = null, setEstimated: Boolean = false): MediaItem {
+        val date = DateResolver.resolve(takenMs, nameDate, exif, modifiedSec, addedSec, nowMs, zone, setMs, setEstimated)
         return MediaItem(
             id = id, isVideo = isVideo, mime = mime, name = name, takenMs = date.millis, dateSource = date.source,
             sizeBytes = sizeBytes, width = width, height = height, durationMs = durationMs, bucket = bucket,

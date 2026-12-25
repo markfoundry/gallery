@@ -42,6 +42,17 @@ class LibraryIndexExifTest {
     }
 
     @Test
+    fun theIndexSaysWhichPhotosItsExifStepHasReadSoADateChangeNeedNotReadThemAgain() {
+        val ms = FakeMediaStore()
+        val read = ms.copied()
+        val waiting = ms.copied()
+        val index = index(FakeIndexStore(), ms)
+        index.sync(Access.FULL)
+        index.applyExif(listOf(ExifResult(index.exifJobs(10).single { it.id == read }, ExifDate.NONE)))
+        assertEquals(mapOf(read to ExifState.NONE, waiting to ExifState.UNCHECKED), index.exifStates(listOf(read, waiting, 999L)))
+    }
+
+    @Test
     fun aFoundDateMovesThePhotoAndCountsAsTaken() {
         val ms = FakeMediaStore()
         val id = ms.copied()

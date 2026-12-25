@@ -77,6 +77,9 @@ object AlbumText {
         val asked = outcome.total - outcome.skipped
         return when {
             asked == 0 -> "Already in $folder"
+            done == 0 && outcome.couldNotAsk > 0 && outcome.failed == 0 ->
+                "Could not ask Android to ${if (move) "move" else "copy"} ${items(outcome.couldNotAsk)}. Try fewer at once."
+            outcome.couldNotAsk > 0 -> "$verb $done of ${items(asked)} to $folder. Could not ask about the other ${outcome.couldNotAsk}. Try fewer at once."
             done == 0 && outcome.declined > 0 && outcome.failed == 0 -> null
             done == 0 && !outcome.stopped -> "Could not ${if (move) "move" else "copy"} to $folder. That folder does not take these files."
             outcome.stopped || outcome.declined > 0 -> "$verb $done of ${items(asked)} to $folder"

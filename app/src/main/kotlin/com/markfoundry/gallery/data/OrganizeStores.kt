@@ -32,14 +32,12 @@ class JsonFileState<T>(
     val flow: StateFlow<T> = state.asStateFlow()
 
     fun update(change: (T) -> T) {
-        val next = synchronized(this) {
-            val v = change(state.value)
-            state.value = v
-            v
-        }
+        synchronized(this) { state.value = change(state.value) }
         if (loaded.readOnly) return
-        // Full or read-only storage: the in-memory value stays; the next change tries again.
-        writer.execute { DurableJson.write(file, encode(next)) }
+        // Each write saves the value as it is when the write runs, not when it was queued: two threads updating at
+        // once may queue their writes in the other order, and the file must still end with the last value (review
+        // 1225b, P2 3). Full or read-only storage: the in-memory value stays; the next change tries again.
+        writer.execute { DurableJson.write(file, encode(state.value)) }
     }
 
     internal companion object {

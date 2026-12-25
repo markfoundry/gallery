@@ -32,6 +32,25 @@ class JsonFileStateTest {
     }
 
     @Test
+    fun writesThatRunOutOfOrderStillLeaveTheLatestValueOnDisk() {
+        // Review 1225b, P2 3: reconcile (Default) and Add to album (Main) update at once; the write queued second may
+        // run first. Whichever order the queued writes run in, the file must end up with the last value.
+        val dir = Files.createTempDirectory("organize-store").toFile()
+        try {
+            val file = File(dir, "album_prefs.json")
+            val queued = ArrayList<Runnable>()
+            val store = JsonFileState(file, AlbumPrefs::fromJson, AlbumPrefs::toJson, writer = Executor { queued += it })
+            store.update { it.pin("DCIM/Camera/") }
+            store.update { it.hide("Download/") }
+            queued.reversed().forEach(Runnable::run)
+            val onDisk = JsonFileState(file, AlbumPrefs::fromJson, AlbumPrefs::toJson, writer = now).flow.value
+            assertEquals(store.flow.value, onDisk)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun aBrokenFileStartsFromDefaults() {
         val dir = Files.createTempDirectory("organize-store").toFile()
         try {

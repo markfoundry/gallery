@@ -2,7 +2,9 @@ package com.markfoundry.gallery.vault.android
 
 import android.content.Context
 import android.util.Log
+import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.data.PlaceIndex
 import com.markfoundry.gallery.ml.PeopleRuntime
 import java.io.File
@@ -19,7 +21,9 @@ import kotlinx.coroutines.launch
  *   (`cache/motion`, made by the viewer), both named `<MediaStore id>-...`;
  * - their faces in People (`PeopleEngine.forget`; nothing happens while People is off);
  * - their rows in the location index (`PlaceIndex.sync` with the library minus them; only when an index already
- *   holds rows, so this never starts one).
+ *   holds rows, so this never starts one);
+ * - dates set in Photos for them (`date_overrides.json`) and their places in albums of the user's own
+ *   (`virtual_albums.json`): the Vault keeps the date itself, and the move takes them out of albums (review 1225b, P2 9).
  * Best effort and off the import's path: a failure here leaves what the next reconcile of each owner removes anyway.
  */
 internal object LibraryLeftovers {
@@ -54,6 +58,10 @@ internal object LibraryLeftovers {
                 .onFailure { Log.w(TAG, "purge: faces not forgotten", it) }
             runCatching { forgetPlaces(app, trashed, library) }
                 .onFailure { Log.w(TAG, "purge: places not forgotten", it) }
+            runCatching { DateOverrideStore.get(app).forget(trashed) }
+                .onFailure { Log.w(TAG, "purge: set dates not forgotten", it) }
+            runCatching { OrganizeStores.virtualAlbums(app).update { it.without(trashed) } }
+                .onFailure { Log.w(TAG, "purge: album places not forgotten", it) }
         }
     }
 

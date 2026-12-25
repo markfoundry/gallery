@@ -164,11 +164,28 @@ class ScannerTest {
         val lib = FakeLibrary((9L downTo 1L).toList())
         scanner(h, lib, w).run()
         assertEquals(listOf(9, 3), h.engine.people().map { it.photoCount })
-        // Trashed, hidden or vaulted photos are simply no longer scannable.
+        // Trashed, hidden or vaulted photos are still seen but no longer scannable: they go at once.
         lib.ids = (9L downTo 4L).toList()
+        lib.excluded = setOf(1L, 2L, 3L)
         assertEquals(ScanOutcome.DONE, scanner(h, lib, w).run())
         assertEquals(6, h.engine.people().first().photoCount)
         assertTrue(h.tables.faces.values.none { it.photoId <= 3L })
+        assertFalse(3L in h.tables.photos)
+    }
+
+    @Test
+    fun photosDeletedElsewhereKeepTheirFacesForTheGrace() {
+        val h = EngineHarness(now = 1_000 * 86_400_000L)
+        val w = world(9)
+        val lib = FakeLibrary((9L downTo 1L).toList())
+        scanner(h, lib, w).run()
+        // Gone from every list (deleted by another app, or on a card that is out): owner decision 25 Dec, never at once.
+        lib.ids = (9L downTo 4L).toList()
+        scanner(h, lib, w).run()
+        assertEquals(9, h.tables.photos.size)
+        h.now += ForgetGuard.PARTIAL_GRACE_MS
+        scanner(h, lib, w).run()
+        assertEquals(6, h.tables.photos.size)
         assertFalse(3L in h.tables.photos)
     }
 

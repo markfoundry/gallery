@@ -120,12 +120,20 @@ class FaceStore(private val tables: FaceTables, private val cipher: FaceCipher) 
         set(value) = tables.setMeta(META_MODEL, value)
 
     /**
-     * Partial access: since when (epoch ms) each stored photo has been out of sight ([ScanPlan.missingSince]). Kept in
+     * Since when (epoch ms) each stored photo has been out of sight ([ScanPlan.missingSince]). Kept in
      * one meta row, so it needs no schema change (a schema change drops every table, names included).
      */
     var missingSince: Map<Long, Long>
         get() = decodeMissing(tables.meta(META_MISSING))
         set(value) = tables.setMeta(META_MISSING, if (value.isEmpty()) null else encodeMissing(value))
+
+    /**
+     * The external volumes People has seen photos on ([ScanPlan.volumes]): one of them not mounted holds every missing
+     * photo (a memory card that is out). One meta row, like [missingSince]; volume names hold no line breaks.
+     */
+    var knownVolumes: Set<String>
+        get() = tables.meta(META_VOLUMES)?.split('\n')?.filter { it.isNotEmpty() }?.toSet().orEmpty()
+        set(value) = tables.setMeta(META_VOLUMES, if (value.isEmpty()) null else value.sorted().joinToString("\n"))
 
     /** Empties every table (another model). Delete-all removes the files instead. */
     fun clear() = tables.transaction { tables.clear() }
@@ -150,6 +158,7 @@ class FaceStore(private val tables: FaceTables, private val cipher: FaceCipher) 
     companion object {
         const val META_MODEL = "model"
         const val META_MISSING = "partial_missing"
+        const val META_VOLUMES = "volumes"
         fun templateAad(faceId: Long) = "face/$faceId/template"
         fun nameAad(personId: Long) = "person/$personId/name"
 

@@ -47,7 +47,9 @@ internal object MediaFolders {
 internal object LibraryCopies {
     /**
      * Inserts [from] as a new item named [name] in the first of [folders] the system accepts (it refuses folders
-     * that do not suit the media type). On any failure the half-made row is removed. Null when it could not.
+     * that do not suit the media type), with [takenMs] as its DATE_TAKEN when above 0: pass only a date the user set
+     * or the camera recorded (`MediaItem.fileDateMs`). On any failure the half-made row is removed. Null when it could
+     * not; never throws.
      */
     fun insert(context: Context, collection: Uri, name: String, mime: String, folders: List<String>, takenMs: Long, from: File): Uri? {
         val resolver = context.contentResolver
@@ -63,11 +65,15 @@ internal object LibraryCopies {
             val ok = runCatching {
                 resolver.openOutputStream(uri, "wt")?.use { out -> from.inputStream().use { it.copyTo(out, 256 * 1024) } } != null
             }.getOrDefault(false)
-            if (!ok) {
+            // Shown only once complete; a publish that throws or changes no row (the volume went away) removes the row,
+            // so the screen never says "Copied" for a row MediaStore will expire (review 1225b, P2 14).
+            val shown = ok && runCatching {
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) > 0
+            }.getOrDefault(false)
+            if (!shown) {
                 runCatching { resolver.delete(uri, null, null) }
                 return null
             }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             return uri
         }
         return null

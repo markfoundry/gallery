@@ -71,29 +71,58 @@ class EngineTest {
         // The shell's library came back empty (a null cursor reads as no photos), with full access.
         val plan = h.engine.reconcile(h.engine.epoch, LibraryView(emptyList(), emptySet(), full = true))!!
         assertTrue(plan.toForget.isEmpty())
-        assertEquals(HoldReason.EMPTY_LIBRARY, plan.hold)
-        assertEquals(6, plan.held.size)
+        assertNull("nothing is due, so nothing needs holding", plan.hold)
         assertEquals(6, h.tables.photos.size)
         assertEquals("Asha", h.engine.person(a)!!.summary.name)
         assertEquals(links, h.tables.links)
-        assertEquals(1, h.logs.size)
-        assertTrue(h.logs.single(), h.logs.single().startsWith("reconcile: "))
-        // The same view again (every library tick re-reconciles) logs nothing new.
-        h.engine.reconcile(h.engine.epoch, LibraryView(emptyList(), emptySet(), full = true))
-        assertEquals(1, h.logs.size)
+        assertTrue("a failed read starts no timer", FaceStore(h.tables, h.cipher).missingSince.isEmpty())
     }
 
     @Test
     fun heldPhotosAreForgottenOnlyWhenAsked() {
-        val h = EngineHarness()
+        val day = 86_400_000L
+        val h = EngineHarness(now = 1_000 * day)
         filled(h)
-        val empty = LibraryView(emptyList(), emptySet(), full = true)
-        h.engine.reconcile(h.engine.epoch, empty)
+        // Deleted elsewhere (full access): kept for the grace, not forgotten at once.
+        val other = LibraryView(listOf(ScanItem(99, 1)), setOf(99L), full = true)
+        assertTrue(h.engine.reconcile(h.engine.epoch, other)!!.toForget.isEmpty())
         assertEquals(6, h.tables.photos.size)
+        // 30 days on, a read comes back empty: what is due is held, with one log line.
+        h.now += ForgetGuard.PARTIAL_GRACE_MS
+        val empty = LibraryView(emptyList(), emptySet(), full = true)
+        val held = h.engine.reconcile(h.engine.epoch, empty)!!
+        assertEquals(HoldReason.EMPTY_LIBRARY, held.hold)
+        assertEquals(6, held.held.size)
+        assertEquals(6, h.tables.photos.size)
+        assertEquals(1, h.logs.size)
+        assertTrue(h.logs.single(), h.logs.single().startsWith("reconcile: "))
+        // The same view again (every library tick re-reconciles) logs nothing new.
+        h.engine.reconcile(h.engine.epoch, empty)
+        assertEquals(1, h.logs.size)
         val plan = h.engine.reconcile(h.engine.epoch, empty, forgetHeld = true)!!
         assertEquals((1L..6L).toSet(), plan.toForget)
         assertTrue(h.tables.photos.isEmpty())
         assertTrue(h.engine.people().isEmpty())
+    }
+
+    @Test
+    fun aMemoryCardThatIsOutKeepsItsFacesAcrossRestartsAndLongPastTheGrace() {
+        val day = 86_400_000L
+        val both = setOf("external_primary", "1234-5678")
+        val h = EngineHarness(now = 1_000 * day)
+        filled(h)
+        h.engine.reconcile(h.engine.epoch, LibraryView((6L downTo 1L).map { ScanItem(it, 1) }, (1L..6L).toSet(), full = true, volumes = both))
+        // Photos 5 and 6 live on the card; it is out from now on.
+        val out = LibraryView((4L downTo 1L).map { ScanItem(it, 1) }, (1L..4L).toSet(), full = true, volumes = setOf("external_primary"))
+        assertTrue(h.engine.reconcile(h.engine.epoch, out)!!.toForget.isEmpty())
+        // A new process 90 days later: the card is still remembered, so the faces stay.
+        val h2 = EngineHarness(tables = h.tables, cipher = h.cipher, now = h.now + 90 * day)
+        val plan = h2.engine.reconcile(h2.engine.epoch, out)!!
+        assertTrue(plan.toForget.isEmpty())
+        assertEquals(HoldReason.VOLUME_MISSING, plan.hold)
+        assertEquals(setOf(5L, 6L), plan.held)
+        assertEquals(6, h2.tables.photos.size)
+        assertEquals(both, FaceStore(h2.tables, h2.cipher).knownVolumes)
     }
 
     @Test

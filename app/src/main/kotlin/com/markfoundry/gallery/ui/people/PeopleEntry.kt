@@ -62,10 +62,11 @@ fun PeopleEntry(
 ) {
     val controller: PeopleController = viewModel()
     // index3: People forgets faces of photos that are gone, so it waits for a read checked against MediaStore.
-    val items by library.confirmedItems.collectAsStateWithLifecycle()
+    // The list and the volumes it was read with come as one value (review 1225b, P1 1).
+    val confirmed by library.confirmedLibrary.collectAsStateWithLifecycle()
     val trashed by library.trashed.collectAsStateWithLifecycle()
     val access by library.access.collectAsStateWithLifecycle()
-    LaunchedEffect(items, trashed, access) { controller.setLibrary(items?.let { LibraryInput(it, trashed, access) }) }
+    LaunchedEffect(confirmed, trashed, access) { controller.setLibrary(confirmed?.let { LibraryInput(it.items, trashed, access, it.volumes) }) }
     val state by controller.state.collectAsStateWithLifecycle()
     val notice by controller.notice.collectAsStateWithLifecycle()
     var stack by rememberSaveable { mutableStateOf(PeopleStack.initial(initialPersonId, openReview)) }
@@ -76,7 +77,7 @@ fun PeopleEntry(
     val seen = remember { HashSet<Long>() }
     val actions = rememberMediaActions(onChanged = library::refresh)
     val motion = LocalMotion.current
-    val photos = items.orEmpty()
+    val photos = confirmed?.items.orEmpty()
 
     fun push(route: String) {
         stack = stack + route

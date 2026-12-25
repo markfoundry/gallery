@@ -152,6 +152,7 @@ object MediaFormat {
         DateSource.ADDED -> "Estimated from when the file was added"
         DateSource.UNKNOWN -> "No date recorded"
         DateSource.SET -> "Set in Photos"
+        DateSource.SET_ESTIMATE -> "Estimated, then shifted in Photos"
     }
 
     /** "JPEG image", "MP4 video", from a MIME type. */

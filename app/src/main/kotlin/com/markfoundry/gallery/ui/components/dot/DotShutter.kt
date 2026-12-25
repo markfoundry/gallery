@@ -33,6 +33,29 @@ fun shutterApplies(from: String?, to: String?): Boolean =
     from != null && to != null && from != to && from != Route.VIEWER && to != Route.VIEWER && !(Route.isTab(from) && Route.isTab(to))
 
 /**
+ * Which route changes play the shutter: [shutterApplies], except the one a predictive back gesture made (review 1225b,
+ * P2 11). The gesture runs the normal pop animation and the screen has already changed when the route does, so blades
+ * then would close over the new screen. The shell calls [gesturePop] from the NavHost's predictive pop transition and
+ * [changed] on every route change. A gesture the user cancels leaves its target noted until the next route change: a
+ * pop to that same route right after plays no blades (the cost is one missing shutter).
+ */
+class ShutterRoutes {
+    private var gestureTo: String? = null
+
+    /** A predictive back gesture is popping to [target]. */
+    fun gesturePop(target: String?) {
+        gestureTo = target
+    }
+
+    /** The route went from [from] to [to]: true when the blades should play. */
+    fun changed(from: String?, to: String?): Boolean {
+        val byGesture = gestureTo != null && gestureTo == to
+        gestureTo = null
+        return !byGesture && shutterApplies(from, to)
+    }
+}
+
+/**
  * The Dot screen shutter (DESIGN-DOT 7.D7): two black blades close from the top and the bottom, the content swaps
  * behind them ([dotShutterEnter], [dotShutterExit]) and they open again. Drawn by [dotShutter] over the nav host with
  * no pointer input, so the new screen takes touches from its first frame. A new [play] restarts it. Reduced motion:

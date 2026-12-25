@@ -4,8 +4,15 @@ import android.content.ContentUris
 import android.net.Uri
 import android.provider.MediaStore
 
-/** Where an item's date came from. [SET]: the user set it in Photos ([DateOverrides]); the file has another or none. */
-enum class DateSource { TAKEN, FILENAME, MODIFIED, ADDED, UNKNOWN, SET }
+/**
+ * Where an item's date came from. [SET]: the user set it in Photos ([DateOverrides]); the file has another or none.
+ * [SET_ESTIMATE]: the user shifted it in Photos from a date that was only an estimate (the file name or the file's
+ * times, with no EXIF date to start from): set, but still shown as an estimate (review 1225b, P2 5).
+ */
+enum class DateSource { TAKEN, FILENAME, MODIFIED, ADDED, UNKNOWN, SET, SET_ESTIMATE }
+
+/** A date the user set in Photos, from a real date or as a shifted estimate: "Reset to original" applies. */
+val DateSource.isSet: Boolean get() = this == DateSource.SET || this == DateSource.SET_ESTIMATE
 
 data class MediaItem(
     val id: Long,
@@ -33,3 +40,14 @@ data class MediaItem(
             id,
         )
 }
+
+/**
+ * The date a new file made from this item may carry (Copy to folder, a rotated copy, an edited save, Vault Move out):
+ * a date the user set in Photos, or the camera's own (DATE_TAKEN or EXIF DateTimeOriginal). Never an estimate from the
+ * file name or the file's times: a copy must not turn a guess into a capture date (review 1225b, P2 4). 0 when there
+ * is none. The original is never changed.
+ */
+val MediaItem.fileDateMs: Long get() = if (dateSource == DateSource.TAKEN || dateSource == DateSource.SET) takenMs else 0L
+
+/** The camera's own capture time (DATE_TAKEN or EXIF), 0 when the date shown is set in Photos or only estimated. */
+val MediaItem.cameraDateMs: Long get() = if (dateSource == DateSource.TAKEN) takenMs else 0L
