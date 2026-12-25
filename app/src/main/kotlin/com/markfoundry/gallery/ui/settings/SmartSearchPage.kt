@@ -109,13 +109,12 @@ fun rememberSmartUi(library: SmartLibrary?): SmartUi {
 
 /**
  * Keeps WorkManager in step with the settings and the library: Smart search off stops everything; on with "Keep up
- * automatically" schedules the daily pass, and a catch-up pass when photos are not indexed yet.
+ * automatically" schedules the daily pass, and a catch-up pass when photos are not indexed yet. [ui] comes from
+ * [rememberSmartUi] with the library only while Smart search is on (off, nothing is planned at all).
  */
 @Composable
-fun SmartSearchSync(settings: AppSettings, library: SmartLibrary?) {
+fun SmartSearchSync(settings: AppSettings, ui: SmartUi) {
     val context = LocalContext.current
-    // While Smart search is off there is nothing to count: the library is not planned at all.
-    val ui = rememberSmartUi(library.takeIf { settings.smartSearchEnabled })
     val behind = ui.progress.total > 0 && !ui.progress.complete
     LaunchedEffect(settings.smartSearchEnabled, settings.smartSearchAuto, settings.smartSearchCharging, ui.ready, behind) {
         withContext(Dispatchers.IO) {

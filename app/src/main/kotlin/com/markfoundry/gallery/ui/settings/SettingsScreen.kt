@@ -204,7 +204,7 @@ fun SettingsScreen(
     val current by rememberUpdatedState(settings)
     // Smart search: its counts read the confirmed library; switches changed here reach WorkManager.
     val smartLibrary = rememberSmartLibrary(vm)
-    SmartSearchSync(settings, smartLibrary)
+    SmartSearchSync(settings, rememberSmartUi(smartLibrary.takeIf { settings.smartSearchEnabled }))
 
     val first = Page.of(startPage)?.takeIf { it in SettingsIndex.layout }?.key ?: Page.HOME.key
     var stack by rememberSaveable { mutableStateOf(listOf(first)) }

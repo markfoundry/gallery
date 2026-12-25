@@ -572,7 +572,7 @@ object SettingsRegistry {
         { it.smartSearchCharging }, { s, v -> s.copy(smartSearchCharging = v) }, unlessSmartOn,
     )
     val smartSearchAuto = ToggleSetting(
-        "smartSearchAuto", "Keep up automatically", "New photos are added while the app is open and overnight",
+        "smartSearchAuto", "Keep up automatically", "New photos are added when you open Search, and once a day while the phone is idle",
         Page.SMART_SEARCH, true, listOf("automatic", "auto", "new photos", "background", "index", "keep up", "smart search"),
         { it.smartSearchAuto }, { s, v -> s.copy(smartSearchAuto = v) }, unlessSmartOn,
     )

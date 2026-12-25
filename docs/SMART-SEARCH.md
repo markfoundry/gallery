@@ -86,7 +86,7 @@ that saw too little). A file that could not be read is tried again after 30 days
 
 - WorkManager, the same pattern as People: `smart-scan-now` ("Scan now", foreground, the shared `dataSync`
   notice builder with its own quiet channel "Smart search indexing" and a Pause action), `smart-scan-catchup`
-  (new photos, while the app is open) and `smart-scan-daily` (every 24 hours, phone idle).
+  (photos not indexed yet, checked when Search or Settings opens) and `smart-scan-daily` (every 24 hours, phone idle).
 - "Only while charging" (default **on**, and the switch says so) holds every pass, "Scan now" too. No pass runs on a
   low battery. "Keep up automatically" (default on) schedules the catch-up and daily passes.
 - Every 8 photos are written before the next 8 start, so a pass killed, paused or stopped resumes where it was.

@@ -191,8 +191,8 @@ fun SearchTab(
     // Smart search (ml/smart): photos found by what they show, once it is on and its model files are in. Opening Search
     // also keeps its index up with new photos.
     val smartLibrary = rememberSmartLibrary(vm)
-    SmartSearchSync(settings, smartLibrary)
     val smartUi = rememberSmartUi(smartLibrary.takeIf { settings.smartSearchEnabled })
+    SmartSearchSync(settings, smartUi)
     val smartUsable = settings.smartSearchEnabled && smartUi.ready
     val smart = remember(context) { SmartRuntime.get(context) }
 
