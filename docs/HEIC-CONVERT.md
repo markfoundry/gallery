@@ -256,14 +256,17 @@ spinner) at the chosen quality and shown as "about 3.1 MB to 1.4 MB, 53% smaller
 the preset's SSIM floor, one retry 10 higher, and "This photo would not get smaller, so it stays a JPG" when the HEIC is not
 at least 10 % smaller. That checked file is kept in `cache/heic-convert/single-preview` and published as it is when Convert
 is tapped at the same setting (one encode, not two). The bulk skip reasons become findings (`SingleRules`): warnings the
-owner ticks (Motion Photo as a still, Ultra HDR, extra images, Portrait, vivid colours), notes (odd size trimmed by one
-pixel row or column, already small, dated by its file only: the HEIC keeps that date through a date set in Photos), and
+owner ticks (Motion Photo as a still, Ultra HDR, extra images, Portrait, vivid colours, and an odd size, which loses one pixel
+row or column through the bulk tool's `OddSize` and starts ticked, like its "Trim odd-size photos"), notes (already small, dated
+by its file only: the HEIC keeps that date through a date set in Photos), and
 blocks (not a JPG, too large for memory, a HEIC of that name already there, unusual JPEG, Samsung edit history or data the
 app cannot read, data after the picture nothing explains, location access off, damaged EXIF, unreadable, no gain). "Keep the
 JPG" (default) saves `<name>.heic` beside it and touches nothing else. "Move the JPG to Trash" remaps favourites, albums,
-People, tags, dates and memory covers to the HEIC (`MediaIdRemap`, now with tags), then asks the system for Trash; a JPG
+People, tags, dates and memory covers to the HEIC (`MediaIdRemap`; a store that does not take a photo over, such as tags that
+cannot be saved, leaves the JPG alone and not in Trash, as in the bulk run), then asks the system for Trash; a JPG
 that Android then did not trash (declined: three seconds after the dialog is answered, `MediaActions.answered`; or no answer in two minutes) gets its stores back and both files stay, and the
-line says "The JPG stayed". Undo (the shell's snackbar) restores the JPG, confirms it is out of Trash, reverses the remap, and
+line says "The JPG stayed". Undo (the shell's snackbar) restores the JPG, confirms it is out of Trash, reverses the remap (the
+HEIC stays when a store does not take its data back), and
 only then deletes the HEIC (`SingleUndo`).
 
 **Compress...** Medium (quality 80), Small (65), Tiny (50), and Resize: keep, 2048, 1600 or 1080 px on the long side (only
