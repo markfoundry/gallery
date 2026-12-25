@@ -34,14 +34,17 @@ internal object LibraryLeftovers {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** Deletes the files in [dirs] named for one of [ids] ("<id>-..."). Returns how many went. */
+    /**
+     * Deletes the files in [dirs] named for one of [ids] ("<id>-..."), and the folders so named with what is in them
+     * (the cut-out's share copies are `share/<id>-<stamp>/<name>.png`). Returns how many went.
+     */
     fun deleteCached(dirs: List<File>, ids: Set<Long>): Int {
         if (ids.isEmpty()) return 0
         var n = 0
         for (dir in dirs) {
             for (f in dir.listFiles().orEmpty()) {
                 val id = f.name.substringBefore('-', "").toLongOrNull() ?: continue
-                if (id in ids && f.delete()) n++
+                if (id in ids && f.deleteRecursively()) n++
             }
         }
         return n
