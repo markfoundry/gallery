@@ -121,10 +121,10 @@ internal fun ConvertSheet(items: List<MediaItem>, engine: SingleEngine, onStarte
         val notes = summaryNow?.notes.orEmpty()
         val asks = summaryNow?.toAccept.orEmpty()
         if (notes.isNotEmpty() || asks.isNotEmpty() || vividAsk != null) {
-            Section("Good to know") {
-                for (n in notes) Note(if (items.size > 1) "${n.count} photos: ${n.text}" else n.text)
+            Section(if (asks.isNotEmpty() || vividAsk != null) SingleSheetText.TICK_TO_GO_ON else SingleSheetText.GOOD_TO_KNOW) {
+                for (n in notes) Note(if (items.size > 1) SingleSheetText.counted(n.count, n.text) else n.text)
                 for (g in asks) {
-                    AcceptRow(g.reason.name in acceptedNames, { on -> acceptedNames = if (on) acceptedNames + g.reason.name else acceptedNames - g.reason.name }, if (items.size > 1) "${g.count} photos: ${g.text}" else g.text)
+                    AcceptRow(g.reason.name in acceptedNames, { on -> acceptedNames = if (on) acceptedNames + g.reason.name else acceptedNames - g.reason.name }, if (items.size > 1) SingleSheetText.counted(g.count, g.text) else g.text)
                 }
                 vividAsk?.let { v ->
                     AcceptRow(SkipReason.VIVID_COLOURS.name in acceptedNames, { on -> acceptedNames = if (on) acceptedNames + SkipReason.VIVID_COLOURS.name else acceptedNames - SkipReason.VIVID_COLOURS.name }, v.text)

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.convert
 
+import com.markfoundry.gallery.ui.viewer.convert.SingleSheetText
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -59,5 +60,11 @@ class SingleTextTest {
         assertEquals("Converting...", SingleText.progress(SingleText.Kind.CONVERT, 0, 1))
         assertEquals("Converting 3 of 8", SingleText.progress(SingleText.Kind.CONVERT, 3, 8))
         assertEquals("Compressing 1 of 4", SingleText.progress(SingleText.Kind.COMPRESS, 1, 4))
+    }
+
+    @Test
+    fun theSheetCountsOnePhotoInTheSingular() {
+        assertEquals("1 photo: Odd size.", SingleSheetText.counted(1, "Odd size."))
+        assertEquals("3 photos: Odd size.", SingleSheetText.counted(3, "Odd size."))
     }
 }

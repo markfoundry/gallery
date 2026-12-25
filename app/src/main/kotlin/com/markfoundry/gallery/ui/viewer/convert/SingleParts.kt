@@ -50,6 +50,8 @@ internal object SingleSheetText {
     const val SMALLER = "Smaller"
     const val SIZE = "Size"
     const val RESIZE = "Resize"
+    const val GOOD_TO_KNOW = "Good to know"
+    const val TICK_TO_GO_ON = "Tick to go on"
     const val JPG_FATE = "What happens to the JPG"
     const val KEEP_JPG = "Keep the JPG"
     const val KEEP_JPG_LINE = "The HEIC is saved next to it with the same name."
@@ -69,6 +71,9 @@ internal object SingleSheetText {
 
     fun copyLine(name: String) = "$name next to the original. Date and location are kept."
     fun smaller(percent: Int) = "$percent% smaller"
+
+    /** One line of the sheet for [count] of the selected photos: "1 photo: ...", "3 photos: ...". */
+    fun counted(count: Int, text: String) = "$count ${if (count == 1) "photo" else "photos"}: $text"
 }
 
 /** The sheet around both tools: Dot heading and mono line, a scrolling column with the sheet's margins. */
