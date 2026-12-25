@@ -75,6 +75,8 @@ import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ml.BannerAction
 import com.markfoundry.gallery.ml.FaceRef
 import com.markfoundry.gallery.ml.ScanBannerModel
+import com.markfoundry.gallery.ml.ScanWorker
+import com.markfoundry.gallery.perf.rememberScanStatusLine
 import com.markfoundry.gallery.ui.albums.RollingCount
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerAction as UiBannerAction
@@ -240,6 +242,8 @@ internal fun ScanProgressBanner(b: ScanBannerModel, live: Boolean, onAction: (Ba
                 Column(Modifier.weight(1f).padding(end = Spacing.s)) {
                     RollingCount(b.titleKey()) { Text(dotCase(b.title), style = MaterialTheme.typography.titleSmall) }
                     Text(b.body, style = MaterialTheme.typography.bodyMedium)
+                    // "Paused: phone is warm", "Waiting: Smart search is scanning" (perf/ScanBudget).
+                    rememberScanStatusLine(ScanWorker.JOB)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 }
             }
             val bar = Modifier.fillMaxWidth().padding(start = Spacing.xl + Spacing.xs, end = Spacing.s, top = Spacing.sm)
