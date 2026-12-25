@@ -9,6 +9,7 @@ import com.markfoundry.gallery.settings.DurableJson
 import com.markfoundry.gallery.settings.SettingsStore
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -283,7 +284,10 @@ class SmartRuntime private constructor(private val app: Context) {
         val s = store() ?: return@withContext null
         val q = try {
             encode(query)
-        } catch (e: ModelLoadException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A model that will not load or run (ModelLoadException, OrtException) leaves the normal search working.
             Log.w(TAG, "query: the text model could not run", e)
             return@withContext null
         } ?: return@withContext emptyList()

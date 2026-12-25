@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ml.smart
 
+import com.markfoundry.gallery.domain.MediaKind
 import com.markfoundry.gallery.domain.QueryParser
 import com.markfoundry.gallery.domain.Term
 import com.markfoundry.gallery.ml.ArgbImage
@@ -84,6 +85,16 @@ object SmartQuery {
     /** True when [text] has letters outside the Latin script (Smart search understands English only). */
     fun nonLatin(text: String): Boolean = text.any { it.isLetter() && Character.UnicodeScript.of(it.code) != Character.UnicodeScript.LATIN }
 
-    /** The non-word terms of the typed text (kinds and dates) that still filter Smart results ("bike videos"). */
-    fun filterTerms(text: String): List<Term> = QueryParser.parse(text).filterNot { it is Term.Word }
+    /**
+     * The non-word terms of the typed text (kinds and dates) that still filter Smart results ("bike videos"). "Big",
+     * "large" and "huge" describe what is in the photo here ("big wave"), not the file size, so they go to the model.
+     */
+    fun filterTerms(text: String): List<Term> = QueryParser.parse(text).filterNot { it is Term.Word || it.isSize() }
+
+    /** What the model is given: the typed words without the kinds and dates [filterTerms] keeps ("bike videos" is "bike"). */
+    fun modelText(text: String): String = QueryParser.parse(text)
+        .mapNotNull { if (it is Term.Word) it.text else if (it.isSize()) "big" else null }
+        .joinToString(" ")
+
+    private fun Term.isSize() = this is Term.Kind && kind == MediaKind.LARGE
 }

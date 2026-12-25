@@ -47,5 +47,17 @@ class SmartQueryTest {
         assertEquals(listOf<Term>(Term.Kind(MediaKind.VIDEO)), SmartQuery.filterTerms("bike videos"))
         assertTrue(SmartQuery.filterTerms("dog").isEmpty())
         assertTrue(SmartQuery.filterTerms("snow 2023").any { it is Term.Year && it.year == 2023 })
+        // A big wave is not a file over 5 MB.
+        assertTrue(SmartQuery.filterTerms("huge wave").isEmpty())
+    }
+
+    @Test
+    fun theModelGetsTheWordsWithoutTheFilters() {
+        assertEquals("bike", SmartQuery.modelText("bike videos"))
+        assertEquals("snow", SmartQuery.modelText("snow 2023"))
+        assertEquals("cat", SmartQuery.modelText("a photo of a cat"))
+        assertEquals("big wave", SmartQuery.modelText("huge wave"))
+        assertEquals("christmas tree", SmartQuery.modelText("Christmas tree"))
+        assertEquals("", SmartQuery.modelText("videos from december"))
     }
 }
