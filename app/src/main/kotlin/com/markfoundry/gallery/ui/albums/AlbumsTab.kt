@@ -77,6 +77,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -426,18 +427,20 @@ private fun EmptyCollectionCard(title: String, icon: ImageVector, onClick: () ->
             .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick, onLongClick = onLongClick)
             .semantics(mergeDescendants = true) { contentDescription = "$title, 0" },
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.Center).padding(bottom = Spacing.m),
-        )
-        Column(Modifier.align(Alignment.BottomStart).padding(Spacing.sm)) {
+        // The icon takes what the label leaves; at very large font sizes the label needs the card, so the icon goes
+        // (design 8: nothing overlaps).
+        Column(Modifier.fillMaxSize().padding(Spacing.sm)) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (LocalDensity.current.fontScale <= LARGE_FONT) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("0", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
+
+/** Above this font scale an empty card shows only its label (design 8: 1.5 is the size every layout is drawn for). */
+private const val LARGE_FONT = 1.5f
 
 /** People, Vault, Cleanup and Trash in a 2 x 2 grid, 8 dp apart (design 5.16). Each card is one button. */
 @Composable
