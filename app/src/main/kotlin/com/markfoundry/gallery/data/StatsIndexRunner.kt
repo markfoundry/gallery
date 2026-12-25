@@ -7,7 +7,11 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.markfoundry.gallery.domain.CameraDetail
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
@@ -51,7 +55,8 @@ object CameraDetails {
 
     /**
      * One pass over [items] (the confirmed library). Returns null when a pass is running already: the caller watches
-     * [progress] instead. Cancelling the caller stops the pass at the next batch; what was read is kept.
+     * [progress] instead. Cancelling the caller stops the pass at the next batch; what was read is kept. Every saved
+     * batch goes to the [watch]ers.
      */
     suspend fun run(context: Context, items: List<MediaItem>): CameraDetailsPass.Outcome? {
         if (!gate.tryLock()) return null
@@ -60,7 +65,13 @@ object CameraDetails {
             val pass = CameraDetailsPass(store(context), ExifCameraReader(context.applicationContext))
             return withContext(thread) {
                 val job = currentCoroutineContext()[Job]
-                pass.run(items, onProgress = { _progress.value = it }, active = { job?.isActive != false }, pause = { delay(PAUSE_MS) })
+                pass.run(
+                    items,
+                    onProgress = { _progress.value = it },
+                    active = { job?.isActive != false },
+                    pause = { delay(PAUSE_MS) },
+                    onRows = { rows -> for (w in watchers) w(rows) },
+                )
             }
         } finally {
             _running.value = false
@@ -68,10 +79,40 @@ object CameraDetails {
         }
     }
 
-    /** What a pass over [items] would still read; cheap (one read of the store). */
-    suspend fun progressOf(context: Context, items: List<MediaItem>): CameraDetailsPass.Progress = withContext(thread) {
-        CameraDetailsPass(store(context), ExifCameraReader(context.applicationContext)).progress(items, store(context).load())
+    private val watchers = CopyOnWriteArrayList<(Map<Long, CameraDetail>) -> Unit>()
+
+    /** [listener] gets every batch any pass saves from now on, the worker's too. Call the result to stop. */
+    fun watch(listener: (Map<Long, CameraDetail>) -> Unit): () -> Unit {
+        watchers += listener
+        return { watchers -= listener }
     }
+}
+
+/**
+ * The camera details the Stats screen counts with: read from the store the first time they are asked for, then grown by
+ * every batch a pass saves ([add], fed by [CameraDetails.watch]), so a count while the pass runs never reads the table
+ * again. A row from a batch is newer than any the store held when it was read, so a late first read never overwrites one.
+ */
+class LiveCameraDetails(private val load: () -> Map<Long, CameraDetail>) {
+    private val rows = ConcurrentHashMap<Long, CameraDetail>()
+    private var loaded = false
+
+    /** Everything known now. The first call reads the store: call it off the main thread. */
+    @Synchronized
+    fun rows(): Map<Long, CameraDetail> {
+        if (!loaded) {
+            for ((id, d) in load()) rows.putIfAbsent(id, d)
+            loaded = true
+        }
+        return rows
+    }
+
+    fun add(batch: Map<Long, CameraDetail>) {
+        rows.putAll(batch)
+    }
+
+    /** The [CameraFingerprint] of [rows]: the part of a Stats key that says which camera details were counted. */
+    fun key(): Long = CameraFingerprint.of(rows())
 }
 
 /** The pass in the background, while the phone charges ([CameraDetailsScheduler]). It goes on where the last one stopped. */
@@ -79,10 +120,35 @@ class CameraDetailsWorker(context: Context, params: WorkerParameters) : Coroutin
     override suspend fun doWork(): Result {
         // Read from MediaStore directly: the app may not be open, so there is no view model to ask.
         val items = (MediaSource.read(applicationContext) as? MediaRead.Items)?.items ?: return Result.retry()
-        return when (CameraDetails.run(applicationContext, items)) {
-            CameraDetailsPass.Outcome.STOPPED -> Result.retry()
-            else -> Result.success()
-        }
+        // null: the Stats screen runs the pass right now. Not done: come back (the work is still wanted).
+        return if (CameraDetails.run(applicationContext, items).finished()) Result.success() else Result.retry()
+    }
+}
+
+/** The pass read everything it could. A stopped pass, or none because another one holds the lock ([CameraDetails.run] null), is not. */
+internal fun CameraDetailsPass.Outcome?.finished(): Boolean = this == CameraDetailsPass.Outcome.DONE
+
+/**
+ * The camera details pass while the Stats screen is open. When something is left to read, the charging worker is queued
+ * FIRST: the screen may be left at any moment, which cancels this and would otherwise leave the rest to nobody (the
+ * queue keeps one request, so asking again is harmless). Nothing a store throws (a full disk) leaves here, only a
+ * cancel: Stats keeps what it has.
+ */
+internal suspend fun readCameraDetailsWhileOpen(
+    progress: suspend () -> CameraDetailsPass.Progress,
+    queueWorker: () -> Unit,
+    run: suspend () -> CameraDetailsPass.Outcome?,
+    onError: (Exception) -> Unit,
+) {
+    try {
+        val left = progress()
+        if (left.done >= left.total) return
+        queueWorker()
+        run()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        onError(e)
     }
 }
 

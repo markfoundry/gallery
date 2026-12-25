@@ -154,4 +154,42 @@ class CameraDetailsPassTest {
         assertEquals(0.5f, CameraDetailsPass.Progress(50, 100).fraction, 0.001f)
         assertEquals(1f, CameraDetailsPass.Progress(0, 0).fraction, 0.001f)
     }
+
+    @Test
+    fun thePassOnlyStartsAgainWhenThePhotosItReadsChange() {
+        val base = CameraDetailsPass.workKey(library)
+        assertEquals("order", base, CameraDetailsPass.workKey(library.reversed()))
+        assertEquals("a heart", base, CameraDetailsPass.workKey(library.map { it.copy(favorite = !it.favorite) }))
+        assertEquals("a rename", base, CameraDetailsPass.workKey(library.map { it.copy(name = "x_${it.id}") }))
+        assertEquals("a move", base, CameraDetailsPass.workKey(library.map { it.copy(bucket = "Other", relativePath = "Pictures/") }))
+        assertEquals("a new video or gif holds no camera", base, CameraDetailsPass.workKey(library + photo(200, "video/mp4") + photo(201, "image/gif")))
+        assertTrue("a new photo", base != CameraDetailsPass.workKey(library + photo(200)))
+        assertTrue("a photo gone", base != CameraDetailsPass.workKey(library.drop(1)))
+        assertTrue("an edited photo", base != CameraDetailsPass.workKey(library.map { if (it.id == 5L) it.copy(modifiedSec = 2_000) else it }))
+        assertTrue("a resized photo", base != CameraDetailsPass.workKey(library.map { if (it.id == 5L) it.copy(sizeBytes = 9_999) else it }))
+    }
+
+    @Test
+    fun theKeyOfStoredDetailsChangesWhenAnEditedPhotoIsReadAgainEvenThoughTheRowCountDoesNot() {
+        val before = mapOf(5L to CameraDetail("Google", "Pixel 8", null, modifiedSec = 1_000, sizeBytes = 5_000), 6L to CameraDetail("Google", "Pixel 8", null, 1_000, 5_000))
+        val after = before + (5L to CameraDetail("Google", "Pixel 8", null, modifiedSec = 2_000, sizeBytes = 6_000))
+        assertEquals(before.size, after.size)
+        assertTrue(CameraFingerprint.of(before) != CameraFingerprint.of(after))
+        assertEquals("the same rows in any order", CameraFingerprint.of(before), CameraFingerprint.of(before.entries.reversed().associate { it.key to it.value }))
+        assertTrue("one row more", CameraFingerprint.of(before) != CameraFingerprint.of(before + (7L to before.getValue(6L))))
+        assertEquals("nothing stored", CameraFingerprint.of(emptyMap()), CameraFingerprint.of(emptyMap()))
+    }
+
+    @Test
+    fun everyBatchIsHandedOverAfterItIsSavedSoALiveCountNeverRunsAheadOfTheStore() {
+        val store = MemoryStore()
+        val handed = ArrayList<Map<Long, CameraDetail>>()
+        val inStoreWhenHanded = ArrayList<Int>()
+        runBlocking {
+            CameraDetailsPass(store, Reader(), batch = 25).run(library, onRows = { rows -> handed += rows; inStoreWhenHanded += store.rows.size })
+        }
+        assertEquals(listOf(25, 25, 10), handed.map { it.size })
+        assertEquals("each batch was already in the store", listOf(25, 50, 60), inStoreWhenHanded)
+        assertEquals(store.rows, handed.fold(emptyMap<Long, CameraDetail>()) { all, rows -> all + rows })
+    }
 }

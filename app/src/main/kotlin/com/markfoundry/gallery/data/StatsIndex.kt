@@ -22,10 +22,17 @@ import org.json.JSONObject
  * zone, another version of the numbers or more camera details read gives another. Favourites and names are left out:
  * they show nowhere in the numbers, so toggling a heart does not make them again.
  */
-data class StatsKey(val version: Int, val zone: String, val count: Int, val idSum: Long, val dataSum: Long, val details: Int) {
+data class StatsKey(val version: Int, val zone: String, val count: Int, val idSum: Long, val dataSum: Long, val details: Long) {
+    /** Made from the same library, whatever camera details were read since: only the cameras part of the numbers differs. */
+    fun sameLibrary(other: StatsKey): Boolean =
+        version == other.version && zone == other.zone && count == other.count && idSum == other.idSum && dataSum == other.dataSum
+
     companion object {
-        /** One pass over [items]; [details] is how many camera details were read ([CameraDetailStore.count]). */
-        fun of(items: List<MediaItem>, zone: ZoneId, details: Int): StatsKey {
+        /**
+         * One pass over [items]; [details] is the [CameraFingerprint] of the camera details read. The number of rows is not
+         * enough: a photo edited and read again keeps its one row but has other details.
+         */
+        fun of(items: List<MediaItem>, zone: ZoneId, details: Long): StatsKey {
             var ids = 0L
             var data = 0L
             for (item in items) {
@@ -105,7 +112,7 @@ internal object StatsCodec {
             null
         } else {
             val k = o.getJSONObject("key")
-            val key = StatsKey(StatsCompute.VERSION, k.getString("zone"), k.getInt("count"), k.getLong("idSum"), k.getLong("dataSum"), k.getInt("details"))
+            val key = StatsKey(StatsCompute.VERSION, k.getString("zone"), k.getInt("count"), k.getLong("idSum"), k.getLong("dataSum"), k.getLong("details"))
             val t = o.getJSONArray("totals")
             val days = o.getJSONArray("days")
             val cam = o.getJSONObject("cameras")

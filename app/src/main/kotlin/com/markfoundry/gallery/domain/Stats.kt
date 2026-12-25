@@ -142,10 +142,6 @@ object StatsCompute {
         val folders = HashMap<String, FolderAcc>()
         val formats = HashMap<String, LongArray>() // count, bytes
         val formatOfMime = HashMap<String, String>()
-        var eligible = 0
-        var read = 0
-        val devices = HashMap<String, NameAcc>()
-        val lenses = HashMap<String, NameAcc>()
 
         for (item in items) {
             if (item.isVideo) {
@@ -171,16 +167,6 @@ object StatsCompute {
             } else {
                 undated++
             }
-
-            if (!item.isVideo && ExifDates.canHold(item.mime)) {
-                eligible++
-                val d = details[item.id]
-                if (d != null && d.sameFileAs(item)) {
-                    read++
-                    MediaFormatNames.device(d.make, d.model)?.let { devices.getOrPut(it.lowercase(Locale.ROOT)) { NameAcc(it) }.count++ }
-                    MediaFormatNames.lens(d.lens)?.let { lenses.getOrPut(it.lowercase(Locale.ROOT)) { NameAcc(it) }.count++ }
-                }
-            }
         }
 
         val days = dayCounts.entries.map { DayStat(it.key, it.value) }.sortedBy { it.epochDay }
@@ -198,8 +184,27 @@ object StatsCompute {
                 .sortedWith(compareByDescending<FolderStat> { it.bytes }.thenByDescending { it.count }.thenBy { it.key })
                 .take(FOLDERS),
             formats = formatList(formats),
-            cameras = CameraStats(read, eligible, top(devices, DEVICES), top(lenses, LENSES)),
+            cameras = cameras(items, details),
         )
+    }
+
+    /** The camera part of [of] alone: what the details pass has read of [items] ([details] by item id) and what it found. */
+    fun cameras(items: List<MediaItem>, details: Map<Long, CameraDetail>): CameraStats {
+        var eligible = 0
+        var read = 0
+        val devices = HashMap<String, NameAcc>()
+        val lenses = HashMap<String, NameAcc>()
+        for (item in items) {
+            if (item.isVideo || !ExifDates.canHold(item.mime)) continue
+            eligible++
+            val d = details[item.id]
+            if (d != null && d.sameFileAs(item)) {
+                read++
+                MediaFormatNames.device(d.make, d.model)?.let { devices.getOrPut(it.lowercase(Locale.ROOT)) { NameAcc(it) }.count++ }
+                MediaFormatNames.lens(d.lens)?.let { lenses.getOrPut(it.lowercase(Locale.ROOT)) { NameAcc(it) }.count++ }
+            }
+        }
+        return CameraStats(read, eligible, top(devices, DEVICES), top(lenses, LENSES))
     }
 
     /** The format's name as the info sheet writes it; "Image" or "Video" when the type says nothing. */
@@ -271,5 +276,7 @@ internal object MediaFormatNames {
 
     fun lens(lens: String?): String? = lens?.squish()?.takeIf { it.isNotEmpty() }
 
-    private fun String.squish() = trim().replace(Regex("\\s+"), " ")
+    private val SPACES = Regex("\\s+")
+
+    private fun String.squish() = trim().replace(SPACES, " ")
 }

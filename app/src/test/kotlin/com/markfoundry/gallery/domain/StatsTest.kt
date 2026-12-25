@@ -276,4 +276,11 @@ class StatsTest {
         assertTrue("levels never go down as the count goes up", (0..25).map(t::level).zipWithNext().all { (a, b) -> b >= a })
         assertEquals("without data the steps are 1, 2, 3 and more", listOf(0, 1, 2, 3, 4, 4), listOf(0, 1, 2, 3, 4, 9).map(HeatLevels.of(emptyList())::level))
     }
+
+    @Test
+    fun theCamerasPartAloneIsTheSameAsTheOneInTheWholeCount() {
+        val items = (1..12).map { item(at(ist, 2026, 5, it), mime = if (it % 5 == 0) "image/gif" else "image/jpeg") }
+        val details = items.take(7).associate { it.id to CameraDetail("Google", "Pixel ${it.id % 2}", "Lens ${it.id % 3}", it.modifiedSec, it.sizeBytes) }
+        assertEquals(StatsCompute.of(items, ist, now, details).cameras, StatsCompute.cameras(items, details))
+    }
 }

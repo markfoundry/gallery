@@ -65,7 +65,7 @@ class StatsMakerTest {
     @Test
     fun aMadeResultIsTheStatsOfTheLibraryAndIsSaved() {
         val m = maker()
-        val made = m.make(library, ist, now, detailCount = 0, details = details)
+        val made = m.make(library, ist, now, detailKey = 0, details = details)
         assertEquals(StatsCompute.of(library, ist, now), made)
         val saved = maker().saved()
         assertNotNull(saved)
@@ -122,16 +122,17 @@ class StatsMakerTest {
     }
 
     @Test
-    fun whileCameraDetailsAreBeingReadASaveWaitsFiveSeconds() {
+    fun whileCameraDetailsAreBeingReadAFullCountIsSavedAtMostEveryFiveSeconds() {
+        // A library that changes while the pass runs is counted in full each time; the saves are spaced out.
         val m = maker()
         m.make(library, ist, now, 0, details, final = false)
-        assertEquals("the first result is saved at once", 0, savedDetailCount())
+        assertEquals("the first result is saved at once", 0L, savedDetailCount())
         clock += 1_000
-        m.make(library, ist, now, 25, { emptyMap() }, final = false)
-        assertEquals("a second later it is not", 0, savedDetailCount())
+        m.make(library + item(90), ist, now, 25, { emptyMap() }, final = false)
+        assertEquals("a second later it is not", 0L, savedDetailCount())
         clock += 5_000
-        m.make(library, ist, now, 50, { emptyMap() }, final = false)
-        assertEquals("five seconds on it is", 50, savedDetailCount())
+        m.make(library + item(90) + item(91), ist, now, 50, { emptyMap() }, final = false)
+        assertEquals("five seconds on it is", 50L, savedDetailCount())
     }
 
     @Test
@@ -140,10 +141,10 @@ class StatsMakerTest {
         m.make(library, ist, now, 0, details, final = false)
         clock += 100
         m.make(library, ist, now, 25, { emptyMap() }, final = false)
-        assertEquals(0, savedDetailCount())
+        assertEquals(0L, savedDetailCount())
         clock += 100
         m.make(library, ist, now, 25, { emptyMap() }, final = true)
-        assertEquals("the same numbers, now final: saved", 25, savedDetailCount())
+        assertEquals("the same numbers, now final: saved", 25L, savedDetailCount())
     }
 
     @Test
@@ -157,5 +158,58 @@ class StatsMakerTest {
         assertEquals(0, first.currentStreakAt(StatsCompute.epochDayOf(tomorrow + 86_400_000L, ist)))
     }
 
-    private fun savedDetailCount(): Int? = StatsCacheFile(file).load()?.key?.details
+
+    private fun detail(index: Int, modifiedSec: Long = library[index].modifiedSec) =
+        CameraDetail("Google", "Pixel 9", null, modifiedSec, library[index].sizeBytes)
+
+    @Test
+    fun whileCameraDetailsAreReadOnlyTheCamerasPartIsMadeAgainAndNothingIsSaved() {
+        val m = maker()
+        val first = m.make(library, ist, now, 0, details, final = false)
+        val saved = file.readText()
+        clock += 60_000
+        val rows = mapOf(library[0].id to detail(0), library[1].id to detail(1))
+        val next = m.make(library, ist, now, CameraFingerprint.of(rows), { rows }, final = false)
+        assertEquals(2, next.cameras.read)
+        assertSame("the other numbers are the very ones already counted", first.folders, next.folders)
+        assertSame(first.days, next.days)
+        assertEquals("nothing is written for a part of the numbers", saved, file.readText())
+    }
+
+    @Test
+    fun theResultWhenTheWorkEndsIsExactlyTheOneMadeFromScratchAndIsSaved() {
+        val m = maker()
+        m.make(library, ist, now, 0, details, final = false)
+        var rows = emptyMap<Long, CameraDetail>()
+        for (i in 0 until 5) {
+            rows = rows + (library[i].id to detail(i))
+            clock += 100
+            m.make(library, ist, now, CameraFingerprint.of(rows), { rows }, final = false)
+        }
+        val done = m.make(library, ist, now, CameraFingerprint.of(rows), { rows }, final = true)
+        assertEquals(StatsCompute.of(library, ist, now, rows), done)
+        assertEquals(CameraFingerprint.of(rows), savedDetailCount())
+    }
+
+    @Test
+    fun aLibraryThatChangedWhileDetailsAreReadIsCountedInFull() {
+        val m = maker()
+        val first = m.make(library, ist, now, 0, details, final = false)
+        val next = m.make(library + item(99), ist, now, 0, details, final = false)
+        assertEquals(first.totals.count + 1, next.totals.count)
+    }
+
+    @Test
+    fun aPhotoReadAgainAfterAnEditIsMadeAgainEvenThoughTheNumberOfRowsIsTheSame() {
+        val m = maker()
+        val stale = mapOf(library[0].id to detail(0, modifiedSec = library[0].modifiedSec - 500))
+        val before = m.make(library, ist, now, CameraFingerprint.of(stale), { stale }, final = true)
+        assertEquals("the stored row is for the file as it was", 0, before.cameras.read)
+        val fresh = mapOf(library[0].id to detail(0))
+        assertEquals(stale.size, fresh.size)
+        val after = m.make(library, ist, now, CameraFingerprint.of(fresh), { fresh }, final = true)
+        assertEquals(1, after.cameras.read)
+    }
+
+    private fun savedDetailCount(): Long? = StatsCacheFile(file).load()?.key?.details
 }

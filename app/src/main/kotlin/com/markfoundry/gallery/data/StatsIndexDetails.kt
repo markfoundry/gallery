@@ -63,23 +63,15 @@ class CameraDetailsPass(private val store: CameraDetailStore, private val reader
     enum class Outcome { DONE, STOPPED }
 
     /** A photo ExifInterface can read the camera from. Videos, GIFs and the rest have none. */
-    private fun eligible(item: MediaItem) = !item.isVideo && ExifDates.canHold(item.mime)
+    private fun eligible(item: MediaItem) = isEligible(item)
 
-    fun progress(items: List<MediaItem>, known: Map<Long, CameraDetail>): Progress {
-        var total = 0
-        var done = 0
-        for (item in items) {
-            if (!eligible(item)) continue
-            total++
-            if (known[item.id]?.sameFileAs(item) == true) done++
-        }
-        return Progress(done, total)
-    }
+    fun progress(items: List<MediaItem>, known: Map<Long, CameraDetail>): Progress = progressOf(items, known)
 
     /**
      * Reads what is missing from [items] (the whole confirmed library when [prune] is on: rows of photos that are gone
      * are dropped). [active] is asked before every batch; false stops the pass. [pause] runs between batches, so the
      * caller can slow it down. A photo that cannot be opened now is skipped for this pass and tried at the next.
+     * [onRows] gets each batch once it is saved, so a live count can follow the store without reading it again.
      */
     suspend fun run(
         items: List<MediaItem>,
@@ -87,6 +79,7 @@ class CameraDetailsPass(private val store: CameraDetailStore, private val reader
         active: () -> Boolean = { true },
         prune: Boolean = true,
         pause: suspend () -> Unit = { yield() },
+        onRows: (Map<Long, CameraDetail>) -> Unit = {},
     ): Outcome {
         if (prune) store.prune(items.mapTo(HashSet(items.size)) { it.id })
         val known = HashMap(store.load())
@@ -104,7 +97,10 @@ class CameraDetailsPass(private val store: CameraDetailStore, private val reader
                 val read = reader.read(item) ?: continue
                 rows[item.id] = CameraDetail(read.make, read.model, read.lens, item.modifiedSec, item.sizeBytes)
             }
-            if (rows.isNotEmpty()) store.put(rows)
+            if (rows.isNotEmpty()) {
+                store.put(rows)
+                onRows(rows)
+            }
             known += rows
             done += rows.size
             onProgress(Progress(done, total.total))
@@ -115,6 +111,51 @@ class CameraDetailsPass(private val store: CameraDetailStore, private val reader
 
     companion object {
         const val BATCH = 25
+
+        /** A photo ExifInterface can read the camera from. */
+        fun isEligible(item: MediaItem): Boolean = !item.isVideo && ExifDates.canHold(item.mime)
+
+        /** What a pass over [items] still has to read, given the [known] details: pure, so a screen can ask without a pass. */
+        fun progressOf(items: List<MediaItem>, known: Map<Long, CameraDetail>): Progress {
+            var total = 0
+            var done = 0
+            for (item in items) {
+                if (!isEligible(item)) continue
+                total++
+                if (known[item.id]?.sameFileAs(item) == true) done++
+            }
+            return Progress(done, total)
+        }
+
+        /**
+         * A fingerprint of the work a pass over [items] would do: the photos it can read, each with the file it is now
+         * (id, modified time, size). It does not move for a heart, a rename, a move or a video, so a library sync that
+         * changes only those does not start the pass again (a start loads the whole camera table).
+         */
+        fun workKey(items: List<MediaItem>): Long {
+            var sum = 0L
+            var count = 0
+            for (item in items) {
+                if (!isEligible(item)) continue
+                count++
+                sum += IndexCheck.mix(CameraFingerprint.row(item.id, item.modifiedSec, item.sizeBytes))
+            }
+            return sum * 31 + count
+        }
+    }
+}
+
+/**
+ * A fingerprint of the stored camera details (id, modified time and size of each row): it moves when a photo is read
+ * again after an edit, which the number of rows never does. The same rows give the same number in any order.
+ */
+object CameraFingerprint {
+    internal fun row(id: Long, modifiedSec: Long, sizeBytes: Long): Long = (id * 31 + modifiedSec) * 31 + sizeBytes
+
+    fun of(rows: Map<Long, CameraDetail>): Long {
+        var sum = 0L
+        for ((id, d) in rows) sum += IndexCheck.mix(row(id, d.modifiedSec, d.sizeBytes))
+        return sum * 31 + rows.size
     }
 }
 

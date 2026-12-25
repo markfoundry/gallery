@@ -7,9 +7,10 @@ import java.time.ZoneId
 
 /**
  * Makes the Stats result and decides when it has to be made again (docs/STATS.md). The saved result is shown at once;
- * a new one is made only when the [StatsKey] of the library differs from the one it was made for, and saved to disk
- * at most every [SAVE_EVERY_MS] while camera details are still being read (every few seconds would rewrite 100 KB
- * for nothing), and once more when that work ends. Call it off the main thread: it reads the file and counts.
+ * a new one is made only when the [StatsKey] of the library differs from the one it was made for. While camera details
+ * are still being read ([make] with `final` false) and only they changed, just the cameras part is made again and
+ * nothing is written: the rest of the numbers cannot have moved, and a save would rewrite 100 KB for nothing. The whole
+ * result is saved when the work ends. Call it off the main thread: it reads the file and counts.
  */
 class StatsMaker(private val file: StatsCacheFile?, private val clock: () -> Long = System::currentTimeMillis) {
     @Volatile private var last: CachedStats? = null
@@ -24,25 +25,32 @@ class StatsMaker(private val file: StatsCacheFile?, private val clock: () -> Lon
     fun saved(): CachedStats? = last ?: file?.load()?.also { last = it }
 
     /**
-     * The stats of [items] (the library the screen counts). [detailCount] is how many camera details are stored: the
-     * cheap part of the key. [details] reads them all and is called only when the numbers have to be made.
-     * [final] false while the details pass is still running (saves are spaced out); true for a result that will stand.
+     * The stats of [items] (the library the screen counts). [detailKey] is the [CameraFingerprint] of the camera details
+     * read: the cheap part of the key. [details] gives them and is called only when the numbers have to be made.
+     * [final] false while the details pass is still running; true for a result that will stand.
      */
     @Synchronized
     fun make(
         items: List<MediaItem>,
         zone: ZoneId,
         nowMs: Long,
-        detailCount: Int,
+        detailKey: Long,
         details: () -> Map<Long, CameraDetail>,
         final: Boolean = true,
     ): LibraryStats {
-        val key = StatsKey.of(items, zone, detailCount)
+        val key = StatsKey.of(items, zone, detailKey)
         val kept = last ?: file?.load()
         if (kept != null && kept.matches(key)) {
             last = kept
             if (unsaved && final) save(kept)
             return kept.stats
+        }
+        if (!final && kept != null && kept.key.sameLibrary(key)) {
+            // Only camera details were read since: the rest of the numbers stand, and nothing is written until the end.
+            val stats = kept.stats.copy(cameras = StatsCompute.cameras(items, details()))
+            last = CachedStats(key, stats)
+            unsaved = true
+            return stats
         }
         val stats = StatsCompute.of(items, zone, nowMs, details())
         val made = CachedStats(key, stats)

@@ -25,7 +25,7 @@ class StatsIndexTest {
 
     private val library = (1L..20L).map { item(it) }
 
-    private fun key(items: List<MediaItem> = library, zone: ZoneId = ist, details: Int = 0) = StatsKey.of(items, zone, details)
+    private fun key(items: List<MediaItem> = library, zone: ZoneId = ist, details: Long = 0) = StatsKey.of(items, zone, details)
 
     @Test
     fun theSameLibraryInAnyOrderHasTheSameKey() {
@@ -44,7 +44,7 @@ class StatsIndexTest {
         assertNotEquals("a moved folder", base, key(library.map { if (it.id == 5L) it.copy(relativePath = "Pictures/", bucket = "Pictures") else it }))
         assertNotEquals("a video made of a photo", base, key(library.map { if (it.id == 5L) it.copy(isVideo = true, mime = "video/mp4") else it }))
         assertNotEquals("another time zone", base, key(zone = ZoneId.of("America/Los_Angeles")))
-        assertNotEquals("camera details read since", base, key(details = 25))
+        assertNotEquals("camera details read since", base, key(details = 25L))
     }
 
     @Test
