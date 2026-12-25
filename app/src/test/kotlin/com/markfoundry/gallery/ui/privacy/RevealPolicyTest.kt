@@ -1,7 +1,10 @@
 package com.markfoundry.gallery.ui.privacy
 
+import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.vault.VaultState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RevealPolicyTest {
@@ -31,5 +34,19 @@ class RevealPolicyTest {
     @Test
     fun anUnknownVaultStateNeverSkipsTheCheck() {
         assertEquals(RevealPath.UNLOCK_VAULT, RevealPolicy.pathFor(null))
+    }
+
+    @Test
+    fun liftingTheBlurOfAFolderThatIsBlurredNowAsksTheSameLockAsShowingIt() {
+        val folders = PrivateFolders().blur("Pictures/Diary/")
+        assertTrue(RevealPolicy.unblurNeedsGate(folders, "Pictures/Diary/"))
+    }
+
+    @Test
+    fun aFolderAlreadyShownThisSessionOrNotBlurredNeedsNoNewProof() {
+        val folders = PrivateFolders().blur("Pictures/Diary/")
+        assertFalse("shown already: the lock was passed", RevealPolicy.unblurNeedsGate(folders.reveal(true), "Pictures/Diary/"))
+        assertFalse("not blurred at all", RevealPolicy.unblurNeedsGate(folders, "DCIM/Camera/"))
+        assertFalse(RevealPolicy.unblurNeedsGate(PrivateFolders(), "Pictures/Diary/"))
     }
 }

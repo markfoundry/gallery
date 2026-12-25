@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
+import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.vault.BiometricStart
 import com.markfoundry.gallery.vault.VaultState
 import com.markfoundry.gallery.vault.android.BiometricOutcome
@@ -42,12 +43,26 @@ object RevealPolicy {
         state is VaultState.Locked && state.biometricOn -> RevealPath.BIOMETRIC
         else -> RevealPath.UNLOCK_VAULT
     }
+
+    /**
+     * Lifting the blur of [folderKey] is "show it for good", so it asks what showing it for now asks. A folder that is
+     * not blurred now (shown already, which passed the lock, or not blurred at all) needs no new proof.
+     */
+    fun unblurNeedsGate(folders: PrivateFolders, folderKey: String): Boolean = folders.isBlurred(folderKey)
 }
 
 /** Asks the Vault's lock, then runs what the user wanted. */
 @Stable
 class RevealGate internal constructor(private val ask: (onGranted: () -> Unit) -> Unit) {
     fun request(onGranted: () -> Unit) = ask(onGranted)
+}
+
+/**
+ * Unblurs [folderKey] behind the same lock as "Show blurred folders" ([RevealPolicy.unblurNeedsGate]). Use a gate that
+ * outlives the sheet or dialog the tap came from: closing it must not cancel a prompt that is still up.
+ */
+fun RevealGate.unblur(folderKey: String, blur: PrivateBlur = PrivateBlur.global) {
+    if (RevealPolicy.unblurNeedsGate(blur.current, folderKey)) request { blur.setBlurred(folderKey, false) } else blur.setBlurred(folderKey, false)
 }
 
 /**

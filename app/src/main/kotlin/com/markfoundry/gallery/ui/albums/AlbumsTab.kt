@@ -359,6 +359,7 @@ fun AlbumsTab(
                 actions.trash(sheetAlbum.items)
                 undoTrash.onTrashed(sheetAlbum.items)
             },
+            revealGate = revealGate,
             onMoveToVault = hub?.let { h -> { h.moveToVault(sheetAlbum.items, prefs.nameOf(sheetAlbum), sheetAlbum.virtual) } },
             own = if (hub != null && ownAlbum != null) ownAlbumOptions(hub, ownAlbum, own, ::notify) else null,
         )

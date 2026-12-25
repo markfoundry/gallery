@@ -97,7 +97,7 @@ fun PrivateFoldersRows(ctx: PageContext, flash: Boolean, onOpenVault: (() -> Uni
                     shape = segmentShape(i, rows),
                     supporting = key.trimEnd('/').ifEmpty { null },
                     icon = Icons.Outlined.BlurOn,
-                    trailing = { TextButton(onClick = { PrivateBlur.global.setBlurred(key, false) }) { Text(dotCase("Unblur")) } },
+                    trailing = { TextButton(onClick = { note = null; gate.unblur(key) }) { Text(dotCase("Unblur")) } },
                 )
             }
             val shown = folders.revealed

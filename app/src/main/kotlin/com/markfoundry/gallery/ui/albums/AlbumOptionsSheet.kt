@@ -68,6 +68,8 @@ import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.privacy.PrivateText
+import com.markfoundry.gallery.ui.privacy.RevealGate
+import com.markfoundry.gallery.ui.privacy.unblur
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
@@ -109,6 +111,7 @@ internal fun AlbumOptionsSheet(
     onChange: ((AlbumPrefs) -> AlbumPrefs) -> Unit,
     onHidden: (before: AlbumPrefs) -> Unit,
     onTrashAll: (() -> Unit)?,
+    revealGate: RevealGate,
     onMoveToVault: (() -> Unit)? = null,
     own: OwnAlbumOptions? = null,
 ) {
@@ -167,7 +170,8 @@ internal fun AlbumOptionsSheet(
                 if (PrivateFolders.canBlur(album.key)) {
                     val blurred = PrivateBlur.current.isMarked(album.key)
                     add(SheetEntry(Icons.Outlined.BlurOn, if (blurred) PrivateText.ALBUM_ACTION_OFF else PrivateText.ALBUM_ACTION, supporting = PrivateText.ALBUM_SUPPORT) {
-                        PrivateBlur.global.setBlurred(album.key, !blurred)
+                        // Lifting the blur asks the Vault's lock, from a gate that outlives this sheet.
+                        if (blurred) revealGate.unblur(album.key) else PrivateBlur.global.setBlurred(album.key, true)
                         close()
                     })
                 }
