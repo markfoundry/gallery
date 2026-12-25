@@ -1,7 +1,8 @@
 package com.markfoundry.gallery.domain
 
 import com.markfoundry.gallery.data.MediaItem
-import java.time.Instant
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -17,6 +18,48 @@ sealed interface StatsSlice {
 
     /** The heading of the screen that shows the slice. */
     fun title(zone: ZoneId, locale: Locale = Locale.getDefault()): String
+
+    /** Plain text that [decode] turns back into this slice: the screen keeps it across a rotation or the process being recreated. */
+    fun encode(): String = when (this) {
+        is Day -> "day:$epochDay"
+        is Days -> "days:$first:$last"
+        is Year -> "year:$year"
+        is Folder -> if (name == null) "folder:${enc(key)}" else "folder:${enc(key)}:${enc(name)}"
+        is Format -> "format:${enc(label)}"
+        is Hour -> "hour:$hour"
+        Photos -> "photos"
+        Videos -> "videos"
+    }
+
+    companion object {
+        /** The slice [encode] wrote, null for anything else (an old or damaged value). */
+        fun decode(text: String): StatsSlice? = try {
+            read(text.split(':'))
+        } catch (_: IllegalArgumentException) {
+            null // a broken %-escape in a folder or format name
+        }
+
+        private fun read(p: List<String>): StatsSlice? {
+            return when (p[0]) {
+                "day" -> p.getOrNull(1)?.toLongOrNull()?.let(::Day)
+                "days" -> {
+                    val a = p.getOrNull(1)?.toLongOrNull()
+                    val b = p.getOrNull(2)?.toLongOrNull()
+                    if (a != null && b != null && a <= b) Days(a, b) else null
+                }
+                "year" -> p.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..9999 }?.let(::Year)
+                "folder" -> p.getOrNull(1)?.let(::dec)?.takeIf { it.isNotEmpty() }?.let { Folder(it, p.getOrNull(2)?.let(::dec)) }
+                "format" -> p.getOrNull(1)?.let(::dec)?.takeIf { it.isNotEmpty() }?.let(::Format)
+                "hour" -> p.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..23 }?.let(::Hour)
+                "photos" -> Photos
+                "videos" -> Videos
+                else -> null
+            }
+        }
+
+        private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+        private fun dec(s: String) = URLDecoder.decode(s, "UTF-8")
+    }
 
     /** One day of the calendar (its [epochDay] on the clock of the zone). */
     data class Day(val epochDay: Long) : StatsSlice {
