@@ -40,6 +40,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -49,6 +50,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.Modifier
@@ -66,6 +68,11 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.ui.components.dot.FilterChip
 import com.markfoundry.gallery.ui.components.dot.PushedTitle
+import com.markfoundry.gallery.ui.components.dot.dotBarHairline
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
+import com.markfoundry.gallery.ui.components.dot.photoShape
+import com.markfoundry.gallery.ui.components.dot.scrolledBarColor
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ml.PeopleRuntime
@@ -77,12 +84,16 @@ import com.markfoundry.gallery.ui.components.SelectionTopBar
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
+import com.markfoundry.gallery.ui.components.dotSegmentOutline
+import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import com.markfoundry.gallery.vault.VaultState
 import com.markfoundry.gallery.vault.android.VaultHolder
@@ -149,10 +160,14 @@ object OrganizeNotices {
     }
 }
 
-/** The system thumbnail of [item] filling its box, on the tonal placeholder (design 2.9); [empty] shows when there is none. */
+/**
+ * The system thumbnail of [item] filling its box, on the tonal placeholder (design 2.9); [empty] shows when there is none.
+ * Dot cuts every photo square, whatever [shape] a list row asks for (DESIGN-DOT 3.3).
+ */
 @Composable
 fun CoverThumb(item: MediaItem?, sizePx: Int, shape: Shape, modifier: Modifier = Modifier, empty: ImageVector? = null) {
-    Box(modifier.graphicsLayer { clip = true; this.shape = shape }.background(MaterialTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
+    val cut = photoShape(shape)
+    Box(modifier.graphicsLayer { clip = true; this.shape = cut }.background(MaterialTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center) {
         if (item != null) {
             AsyncImage(model = MediaThumb(item.uri, sizePx), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else if (empty != null) {
@@ -201,7 +216,7 @@ fun PushedTopBar(
                     if (subtitle != null) {
                         Text(
                             subtitle,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.monoIfDot(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -219,18 +234,28 @@ fun PushedTopBar(
     }
 }
 
-/** The canvas colour, or `surfaceContainer` once content scrolls under it (design 2.7), for a bar and what hangs under it. */
+/**
+ * The canvas colour, or `surfaceContainer` once content scrolls under it (design 2.7), for a bar and what hangs under
+ * it. Dot keeps the canvas colour and marks the scrolled edge with a hairline instead (DESIGN-DOT 5).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScrolledSurface(scroll: TopAppBarScrollBehavior, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val scrolled by remember(scroll) { derivedStateOf { scroll.state.overlappedFraction > 0.01f } }
     val color by animateColorAsState(
-        if (scrolled) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.background,
+        if (scrolled) scrolledBarColor(MaterialTheme.colorScheme.surfaceContainer) else MaterialTheme.colorScheme.background,
         LocalMotion.current.effects(),
         label = "barContainer",
     )
-    Column(modifier.fillMaxWidth().background(color)) { content() }
+    // Surfaces nest (a bar and its chip row inside a bar surface): only the outermost draws the Dot hairline.
+    val nested = LocalInScrolledSurface.current
+    val edge = if (nested) Modifier else Modifier.dotBarHairline { if (scroll.state.overlappedFraction > 0.01f) 1f else 0f }
+    Column(modifier.fillMaxWidth().background(color).then(edge)) {
+        CompositionLocalProvider(LocalInScrolledSurface provides true) { content() }
+    }
 }
+
+private val LocalInScrolledSurface = staticCompositionLocalOf { false }
 
 /** The screen's own bar, or the selection bar while anything is selected, with the design's 150 ms cross-fade. */
 @Composable
@@ -286,7 +311,8 @@ fun Modifier.aboveBar(): Modifier = padding(bottom = (barClearance() - Spacing.x
 
 /**
  * A segmented-list row (design 6.5) with a picture at the start instead of an icon well: hidden albums, folder
- * pickers. Same container, corners, padding and minimum height as `SegmentedListItem`.
+ * pickers. Same container, corners, padding and minimum height as `SegmentedListItem`, and under Dot the same part
+ * of an outlined group (no fill, the group's outline, a dotted divider above every row but the first).
  */
 @Composable
 fun ThumbRow(
@@ -299,7 +325,14 @@ fun ThumbRow(
     leading: @Composable () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    Surface(onClick = onClick, enabled = enabled, shape = shape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.fillMaxWidth()) {
+    val dot = LocalUiStyle.current.isDot
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = if (dot) shape.forDot() else shape,
+        color = if (dot) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier.fillMaxWidth().then(if (dot) Modifier.dotSegmentOutline(shape) else Modifier),
+    ) {
         Row(
             Modifier
                 .heightIn(min = LocalLookTokens.current.listItemMinHeight)
@@ -407,7 +440,8 @@ fun LazyItemScope.itemMotion(): Modifier {
 
 /**
  * A filter chip with a check while selected (design 5.19, 5.21, 5.22): the width eases as the check comes and goes,
- * and the check pops in.
+ * and the check pops in. Dot: the kit chip is a capsule that shows the selection by inversion, without the check, and
+ * the label is mono capitals.
  */
 @Composable
 fun CheckChip(selected: Boolean, onClick: () -> Unit, label: String, modifier: Modifier = Modifier) {
@@ -415,7 +449,7 @@ fun CheckChip(selected: Boolean, onClick: () -> Unit, label: String, modifier: M
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        label = { Text(dotCase(label), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         leadingIcon = if (selected) {
             { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize).appear(CHECK_FROM_SCALE, small = true)) }
         } else {

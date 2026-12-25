@@ -34,6 +34,7 @@ import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.launch
@@ -107,7 +108,7 @@ fun HiddenAlbumsScreen(vm: LibraryViewModel, onOpenAlbum: (key: String) -> Unit,
                                 }
                             },
                             modifier = Modifier.semantics { contentDescription = "Unhide $name" },
-                        ) { Text("Unhide") }
+                        ) { Text(dotCase("Unhide")) }
                     },
                     modifier = itemMotion(),
                 )

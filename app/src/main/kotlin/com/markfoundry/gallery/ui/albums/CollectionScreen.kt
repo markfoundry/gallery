@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FilterAltOff
 import androidx.compose.material.icons.outlined.MoreVert
@@ -61,7 +62,9 @@ import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 /** How a collection is ordered and headed (design 5.19): its sort, and the header grouping (null = no headers). */
 internal fun collectionLayout(kind: CollectionKind): Pair<SortKey, Granularity?> = when (kind) {
@@ -217,7 +220,8 @@ private fun CollectionMenu(
             if (screenshots && hideScreenshots != null) {
                 DropdownMenuItem(
                     text = { Text("Hide screenshots in timeline") },
-                    trailingIcon = { if (hideScreenshots) Icon(Icons.Filled.Check, contentDescription = "On") },
+                    // Dot never fills an icon for "on" (DESIGN-DOT 3.4).
+                    trailingIcon = { if (hideScreenshots) Icon(if (LocalUiStyle.current.isDot) Icons.Outlined.Check else Icons.Filled.Check, contentDescription = "On") },
                     onClick = { open = false; onToggleHide() },
                 )
             }
