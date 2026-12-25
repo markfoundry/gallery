@@ -24,15 +24,12 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -59,6 +56,9 @@ import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.SegmentedList
 import com.markfoundry.gallery.ui.components.WellTone
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.CircularProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.Switch
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion

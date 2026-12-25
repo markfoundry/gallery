@@ -39,14 +39,10 @@ import androidx.compose.material.icons.outlined.PersonSearch
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wallpaper
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,6 +93,10 @@ import com.markfoundry.gallery.ui.components.MediaGrid
 import com.markfoundry.gallery.ui.components.SelectionToolbar
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.AssistChip
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
+import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.GalleryShape
