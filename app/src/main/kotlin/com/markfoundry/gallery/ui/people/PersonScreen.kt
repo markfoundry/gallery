@@ -9,9 +9,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,7 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,6 +46,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -66,6 +69,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -95,13 +99,26 @@ import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.AssistChip
+import com.markfoundry.gallery.ui.components.dot.DotHeading
+import com.markfoundry.gallery.ui.components.dot.DotText
+import com.markfoundry.gallery.ui.components.dot.DotType
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
+import com.markfoundry.gallery.ui.components.dot.PushedTitle
+import com.markfoundry.gallery.ui.components.dot.dotBarHairline
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
+import com.markfoundry.gallery.ui.components.dot.scrolledBarColor
+import com.markfoundry.gallery.ui.components.dotSegmentOutline
+import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.rememberSelectionState
+import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlinx.coroutines.launch
 
 /**
@@ -164,11 +181,12 @@ fun PersonScreen(
                 SelectionTopBar(selection, photos)
             } else {
                 TopAppBar(
+                    modifier = Modifier.dotBarHairline { if (pastHeader) 1f else 0f },
                     windowInsets = topBarInsets(),
                     title = {
                         // The name joins the bar once the header has scrolled away.
                         AnimatedVisibility(pastHeader, enter = fadeIn(motion.effects()), exit = fadeOut(motion.effects())) {
-                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (LocalUiStyle.current.isDot) PushedTitle(title) else Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     },
                     navigationIcon = { ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack)) },
@@ -187,7 +205,7 @@ fun PersonScreen(
                         )
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = if (pastHeader) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent,
+                        containerColor = if (pastHeader) scrolledBarColor(MaterialTheme.colorScheme.surfaceContainer) else Color.Transparent,
                     ),
                 )
             }
@@ -248,9 +266,9 @@ fun PersonScreen(
                     confirmRemove = false
                     controller.removePerson(personId)
                     onBack()
-                }) { Text("Remove") }
+                }) { Text(dotCase("Remove")) }
             },
-            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text(dotCase("Cancel")) } },
         )
     }
 
@@ -298,6 +316,7 @@ private fun PersonHeader(
     onReview: () -> Unit,
 ) {
     val motion = LocalMotion.current
+    val dot = LocalUiStyle.current.isDot
     val s = detail?.summary
     val face by produceState<FaceRef?>(null, s?.coverFaceId) { value = s?.coverFaceId?.let { controller.face(it) } }
     val years = remember(photos) { PeopleText.years(photos.map { it.takenMs }) }
@@ -321,6 +340,17 @@ private fun PersonHeader(
                     AnimatedContent(editing, transitionSpec = { motion.fadeThrough() }, label = "name") { edit ->
                         if (edit) {
                             NameField(controller, s, autoFocus = autoFocus, onDone = onEdited, onCancel = onCancelEdit)
+                        } else if (dot) {
+                            // The 48 dp Rename target is the Box; the dots inside it carry the heading and the spoken name.
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClickLabel = "Rename", role = Role.Button, onClick = onRename)
+                                    .heightIn(min = Spacing.touchTarget)
+                                    .wrapContentHeight(),
+                            ) {
+                                DotText(s.name.orEmpty(), DotType.title, spoken = s.name.orEmpty(), heading = true, fallback = MaterialTheme.typography.headlineSmall)
+                            }
                         } else {
                             Text(
                                 s.name.orEmpty(),
@@ -337,9 +367,9 @@ private fun PersonHeader(
                         }
                     }
                     RollingCount(s.photoCount) { n ->
-                        Text(PeopleText.photos(n), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+                        Text(dotCase(PeopleText.photos(n)), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum").monoIfDot())
                     }
-                    years?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    years?.let { Text(dotCase(it), style = MaterialTheme.typography.bodyMedium.monoIfDot(), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
         }
@@ -347,7 +377,7 @@ private fun PersonHeader(
         AnimatedVisibility(reviews > 0, enter = fadeIn(motion.effects()) + expandVertically(motion.spatial()), exit = fadeOut(motion.effects()) + shrinkVertically(motion.spatial())) {
             FilledTonalButton(onClick = onReview, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
                 Icon(Icons.Outlined.PersonSearch, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                Text(PeopleText.review(reviews), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+                Text(dotCase(PeopleText.review(reviews)), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
             }
         }
         AnimatedVisibility(coverMode, enter = fadeIn(motion.effects()) + expandVertically(motion.spatial()), exit = fadeOut(motion.effects()) + shrinkVertically(motion.spatial())) {
@@ -437,26 +467,35 @@ fun PersonPicker(
 ) {
     val state by controller.state.collectAsState()
     val people = state.people.orEmpty().filter { it.id != excluding }
+    val dot = LocalUiStyle.current.isDot
+    // The rows are one group: "New person" first when offered, then everyone (Dot outlines them as a group).
+    val first = if (offerNew) 1 else 0
+    val rows = people.size + first
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = people.size < PICKER_SCROLLS_FROM),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = GalleryShape.sheet,
     ) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.s).semantics { heading() },
-        )
-        LazyColumn(Modifier.navigationBarsPadding().padding(bottom = Spacing.m)) {
+        val titleModifier = Modifier.padding(horizontal = Spacing.l, vertical = Spacing.s)
+        if (dot) {
+            DotHeading(title, titleModifier)
+        } else {
+            Text(title, style = MaterialTheme.typography.titleLarge, modifier = titleModifier.semantics { heading() })
+        }
+        LazyColumn(
+            Modifier.navigationBarsPadding().padding(bottom = Spacing.m),
+            contentPadding = if (dot) PaddingValues(horizontal = Spacing.screenMargin) else PaddingValues(),
+            verticalArrangement = if (dot) Arrangement.spacedBy(Spacing.groupItemGap) else Arrangement.Top,
+        ) {
             if (offerNew) {
                 item(key = "new") {
-                    PickerRow(null, "New person", null, Icons.Outlined.PersonAdd) { onPick(null) }
+                    PickerRow(null, "New person", null, Icons.Outlined.PersonAdd, segmentShape(0, rows)) { onPick(null) }
                 }
             }
-            items(people, key = { it.id }) { p ->
+            itemsIndexed(people, key = { _, p -> p.id }) { i, p ->
                 val face by produceState<FaceRef?>(null, p.coverFaceId) { value = p.coverFaceId?.let { controller.face(it) } }
-                PickerRow(face, PeopleText.displayName(p.name), PeopleText.photos(p.photoCount), null) { onPick(p) }
+                PickerRow(face, PeopleText.displayName(p.name), PeopleText.photos(p.photoCount), null, segmentShape(i + first, rows)) { onPick(p) }
             }
         }
     }
@@ -464,24 +503,34 @@ fun PersonPicker(
 
 private const val PICKER_SCROLLS_FROM = 6
 
+/** One row of the picker: a face (or the "New person" well), a name and a count. Dot: a row of an outlined group ([shape] places it). */
 @Composable
-private fun PickerRow(face: FaceRef?, title: String, subtitle: String?, icon: ImageVector?, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = Spacing.l, vertical = Spacing.s),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.m),
-    ) {
+private fun PickerRow(face: FaceRef?, title: String, subtitle: String?, icon: ImageVector?, shape: Shape, onClick: () -> Unit) {
+    if (LocalUiStyle.current.isDot) {
+        Surface(onClick = onClick, shape = shape.forDot(), color = Color.Transparent, modifier = Modifier.fillMaxWidth().dotSegmentOutline(shape)) {
+            PickerRowContent(face, title, subtitle, icon, Modifier.fillMaxWidth().padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical))
+        }
+    } else {
+        PickerRowContent(face, title, subtitle, icon, Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Spacing.l, vertical = Spacing.s))
+    }
+}
+
+@Composable
+private fun PickerRowContent(face: FaceRef?, title: String, subtitle: String?, icon: ImageVector?, modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
         if (icon != null) {
             IconWell(icon)
         } else {
             FaceCrop(face, PeopleSizes.listFace, CircleShape)
         }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (icon != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (icon != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = if (icon != null) Modifier.dotCue() else Modifier,
+            )
+            if (subtitle != null) Text(dotCase(subtitle), style = MaterialTheme.typography.bodyMedium.monoIfDot(), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

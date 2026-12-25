@@ -33,6 +33,7 @@ import com.markfoundry.gallery.ui.components.EmptyTone
 import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.SegmentedList
 import com.markfoundry.gallery.ui.components.WellSize
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.Spacing
 
 /**
@@ -78,7 +79,7 @@ fun ModelsMissingScreen(onBack: () -> Unit, onSettings: () -> Unit, onTurnOff: (
                 modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm, start = Spacing.xs, end = Spacing.xs),
             )
             OutlinedButton(onClick = onTurnOff, modifier = Modifier.padding(vertical = Spacing.l).heightIn(min = Spacing.touchTarget)) {
-                Text("Turn off People")
+                Text(dotCase("Turn off People"))
             }
         }
     }
@@ -86,7 +87,7 @@ fun ModelsMissingScreen(onBack: () -> Unit, onSettings: () -> Unit, onTurnOff: (
 
 @Composable
 private fun NotInstalled() {
-    Text("Not installed", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(dotCase("Not installed"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /**
@@ -113,7 +114,7 @@ fun PeopleNotWorkingScreen(onBack: () -> Unit, onSettings: () -> Unit, onTryAgai
         TextButton(
             onClick = onTurnOff,
             modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = Spacing.l).heightIn(min = Spacing.touchTarget),
-        ) { Text("Turn off People") }
+        ) { Text(dotCase("Turn off People")) }
     }
 }
 

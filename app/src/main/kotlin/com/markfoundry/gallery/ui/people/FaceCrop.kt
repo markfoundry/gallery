@@ -32,6 +32,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import com.markfoundry.gallery.ml.FaceRef
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -88,6 +90,9 @@ object FaceCrops {
 fun FaceCrop(face: FaceRef?, size: Dp, shape: Shape, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val motion = LocalMotion.current
+    val scheme = MaterialTheme.colorScheme
+    // Dot's placeholder role is surfaceContainer (DESIGN-DOT 3.1); Standard keeps the brighter one.
+    val placeholder = if (LocalUiStyle.current.isDot) scheme.surfaceContainer else scheme.surfaceContainerHighest
     val cached = remember(face?.faceId) { face?.let { FaceCrops.cached(it.faceId) } }
     // produceState keeps its old value when the key changes (a new cover), so start each face from its own cache entry.
     val image by produceState(cached, face?.faceId) {
@@ -97,7 +102,7 @@ fun FaceCrop(face: FaceRef?, size: Dp, shape: Shape, modifier: Modifier = Modifi
     val shown = remember(face?.faceId) { Animatable(if (cached != null) 1f else 0f) }
     LaunchedEffect(image) { if (image != null && shown.value < 1f) shown.animateTo(1f, motion.tweenOrFade(FADE_IN_MS)) }
     Box(
-        modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+        modifier.size(size).clip(shape).background(placeholder),
         contentAlignment = Alignment.Center,
     ) {
         Icon(Icons.Outlined.Face, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(size / 2))

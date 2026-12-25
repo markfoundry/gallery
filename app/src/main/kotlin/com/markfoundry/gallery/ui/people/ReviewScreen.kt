@@ -68,10 +68,16 @@ import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.PushedTitle
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
+import com.markfoundry.gallery.ui.components.dot.photoShape
 import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -113,12 +119,13 @@ fun ReviewScreen(
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             windowInsets = topBarInsets(),
-            title = { Text(PeopleText.reviewTitle(name)) },
+            // PushedTitle keeps one line; the Standard title may wrap ("Is this the same person?"), so only Dot takes it.
+            title = { if (LocalUiStyle.current.isDot) PushedTitle(PeopleText.reviewTitle(name)) else Text(PeopleText.reviewTitle(name)) },
             navigationIcon = { ToolbarIconButton(ToolbarAction("Close", Icons.Outlined.Close, onDone)) },
             actions = {
                 if (all != null && index < all.size) {
                     RollingCount(index + 1, Modifier.padding(end = Spacing.m)) { n ->
-                        Text("$n of ${all.size}", style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(dotCase("$n of ${all.size}"), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             },
@@ -188,7 +195,7 @@ private fun ReviewCard(
     val drag = rememberDraggableState { d -> scope.launch { offset.snapTo(offset.value + d) } }
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         FaceCrop(
-            face, PeopleSizes.reviewCard, RoundedCornerShape(Corners.xl),
+            face, PeopleSizes.reviewCard, photoShape(RoundedCornerShape(Corners.xl)),
             Modifier
                 .onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
                 .graphicsLayer {
@@ -212,8 +219,8 @@ private fun ReviewCard(
         )
         date?.let {
             Text(
-                "from ${it.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))}",
-                style = MaterialTheme.typography.bodyMedium,
+                dotCase("from ${it.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))}"),
+                style = MaterialTheme.typography.bodyMedium.monoIfDot(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -253,7 +260,7 @@ private fun Answers(onAnswer: (Boolean?) -> Unit, modifier: Modifier = Modifier)
                     onClick = { onAnswer(false) },
                     interactionSource = press,
                     modifier = Modifier.weight(1f).animateWidth(press).heightIn(min = Spacing.touchTarget),
-                ) { Text("No") }
+                ) { Text(dotCase("No")) }
             },
             menuContent = { menu -> DropdownMenuItem(text = { Text("No") }, onClick = { menu.dismiss(); onAnswer(false) }) },
         )
@@ -264,7 +271,7 @@ private fun Answers(onAnswer: (Boolean?) -> Unit, modifier: Modifier = Modifier)
                     onClick = { onAnswer(null) },
                     interactionSource = press,
                     modifier = Modifier.weight(1f).animateWidth(press).heightIn(min = Spacing.touchTarget),
-                ) { Text("Not sure") }
+                ) { Text(dotCase("Not sure")) }
             },
             menuContent = { menu -> DropdownMenuItem(text = { Text("Not sure") }, onClick = { menu.dismiss(); onAnswer(null) }) },
         )
@@ -275,7 +282,7 @@ private fun Answers(onAnswer: (Boolean?) -> Unit, modifier: Modifier = Modifier)
                     onClick = { onAnswer(true) },
                     interactionSource = press,
                     modifier = Modifier.weight(1f).animateWidth(press).heightIn(min = Spacing.touchTarget),
-                ) { Text("Yes") }
+                ) { Text(dotCase("Yes")) }
             },
             menuContent = { menu -> DropdownMenuItem(text = { Text("Yes") }, onClick = { menu.dismiss(); onAnswer(true) }) },
         )

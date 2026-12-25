@@ -12,6 +12,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,17 +48,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.Checkbox
 import com.markfoundry.gallery.ui.components.dot.DotContainerShape
+import com.markfoundry.gallery.ui.components.dot.DotCounter
+import com.markfoundry.gallery.ui.components.dot.DotGap
 import com.markfoundry.gallery.ui.components.dot.DotProgress
+import com.markfoundry.gallery.ui.components.dot.DotType
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.LinearWavyProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.SignalDot
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotInsetStep
+import com.markfoundry.gallery.ui.components.dot.dotCheckStep
 import com.markfoundry.gallery.ui.components.dot.dotOutline
+import com.markfoundry.gallery.ui.components.dot.dotPickSpec
 import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
@@ -72,10 +83,12 @@ import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.WellSize
 import com.markfoundry.gallery.ui.components.colors
+import com.markfoundry.gallery.ui.theme.DotTileSizes
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
+import java.text.NumberFormat
 
 /** The People sizes of design 5.21 to 5.26, built from the spacing grid and the well sizes (no raw dp in screens). */
 internal object PeopleSizes {
@@ -153,10 +166,14 @@ private const val POP_TO = 0.9f
 
 /**
  * A face crop in a circle, shrinking with a primary ring while [selected] (design 2.9's selection, for people).
- * The ring and scale move on the fast spatial spring.
+ * The ring and scale move on the fast spatial spring. Dot: [DotFaceAvatar].
  */
 @Composable
 internal fun FaceAvatar(face: FaceRef?, size: Dp, modifier: Modifier = Modifier, selected: Boolean = false, selectable: Boolean = false) {
+    if (LocalUiStyle.current.isDot) {
+        DotFaceAvatar(face, size, modifier, selected, selectable)
+        return
+    }
     val motion = LocalMotion.current
     val scale by animateFloatAsState(if (selected) SELECTED_FACE_SCALE else 1f, motion.spatialFast(), label = "faceScale")
     val ring by animateFloatAsState(if (selected) 1f else 0f, motion.spatialFast(), label = "faceRing")
@@ -177,11 +194,31 @@ internal fun FaceAvatar(face: FaceRef?, size: Dp, modifier: Modifier = Modifier,
 }
 
 /**
- * The People scan banner (design 5.24): the info tone of the shared `Banner`, plus the count that rolls and a wavy
- * progress line (flat under reduced motion, design 7.10). Kept here because `Banner` has no progress slot yet.
+ * [FaceAvatar] under Dot (DESIGN-DOT 5, "Tile selection", for a circle): no scale; the face steps inward by the tile's
+ * inset inside a 2 dp `onSurface` ring, and the kit's round check (a filled `onSurface` circle with a surface tick,
+ * an 18 dp dotted ring while it could be ticked) sits at the top end. Steps, not a spring, like the grid's tiles.
  */
 @Composable
-internal fun ScanProgressBanner(b: ScanBannerModel, onAction: (BannerAction) -> Unit, modifier: Modifier = Modifier) {
+private fun DotFaceAvatar(face: FaceRef?, size: Dp, modifier: Modifier, selected: Boolean, selectable: Boolean) {
+    val pick by animateFloatAsState(if (selected) 1f else 0f, dotPickSpec(LocalMotion.current.reduced), label = "facePick")
+    val inset = DotTileSizes.inset * dotInsetStep(pick)
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        if (pick > 0f) Box(Modifier.size(size).border(DotTileSizes.frame, MaterialTheme.colorScheme.onSurface, CircleShape))
+        FaceCrop(face, size - inset * 2, CircleShape)
+        if (selectable || pick > 0f) Checkbox(checked = dotCheckStep(pick) >= DOT_CHECK_DONE, onCheckedChange = null, modifier = Modifier.align(Alignment.TopEnd))
+    }
+}
+
+/** [dotCheckStep] of a finished check: the solid circle with its tick. */
+private const val DOT_CHECK_DONE = 3
+
+/**
+ * The People scan banner (design 5.24): the info tone of the shared `Banner`, plus the count that rolls and a wavy
+ * progress line (flat under reduced motion, design 7.10). Kept here because `Banner` has no progress slot yet.
+ * [live] (a scan is running) decides, under Dot, between the signal dot and the face icon: paused or queued is not live.
+ */
+@Composable
+internal fun ScanProgressBanner(b: ScanBannerModel, live: Boolean, onAction: (BannerAction) -> Unit, modifier: Modifier = Modifier) {
     // Dot (DESIGN-DOT 5, "Banner"): outlined, a leading signal dot while the scan runs, a dot progress row.
     val dot = LocalUiStyle.current.isDot
     val (container, content) = if (dot) Color.Transparent to MaterialTheme.colorScheme.onSurface else BannerTone.INFO.colors(MaterialTheme.colorScheme)
@@ -195,19 +232,20 @@ internal fun ScanProgressBanner(b: ScanBannerModel, onAction: (BannerAction) -> 
     ) {
         Column(Modifier.padding(start = Spacing.m, end = Spacing.s, top = Spacing.sm, bottom = Spacing.xs)) {
             Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                if (dot) {
+                if (dot && live) {
                     SignalDot(Modifier.padding(top = Spacing.s))
                 } else {
                     Icon(Icons.Outlined.Face, contentDescription = null, modifier = Modifier.padding(top = Spacing.xs / 2).size(Spacing.icon))
                 }
                 Column(Modifier.weight(1f).padding(end = Spacing.s)) {
-                    RollingCount(b.titleKey()) { Text(b.title, style = MaterialTheme.typography.titleSmall) }
+                    RollingCount(b.titleKey()) { Text(dotCase(b.title), style = MaterialTheme.typography.titleSmall) }
                     Text(b.body, style = MaterialTheme.typography.bodyMedium)
                 }
             }
             val bar = Modifier.fillMaxWidth().padding(start = Spacing.xl + Spacing.xs, end = Spacing.s, top = Spacing.sm)
             if (dot) {
-                DotProgress({ progress }, bar)
+                // One live dot per screen (DESIGN-DOT 3.1): the banner's signal dot leads, so the row's head stays plain.
+                DotProgress({ progress }, bar, head = content)
             } else if (motion.reduced) {
                 LinearProgressIndicator(progress = { progress }, modifier = bar, color = MaterialTheme.colorScheme.tertiary, trackColor = content.copy(alpha = TRACK_ALPHA))
             } else {
@@ -219,11 +257,13 @@ internal fun ScanProgressBanner(b: ScanBannerModel, onAction: (BannerAction) -> 
                 modifier = Modifier.align(Alignment.End),
             ) {
                 Text(
-                    when (b.action) {
-                        BannerAction.SCAN_NOW -> "Scan now"
-                        BannerAction.PAUSE -> "Pause"
-                        BannerAction.CANCEL -> "Cancel"
-                    },
+                    dotCase(
+                        when (b.action) {
+                            BannerAction.SCAN_NOW -> "Scan now"
+                            BannerAction.PAUSE -> "Pause"
+                            BannerAction.CANCEL -> "Cancel"
+                        },
+                    ),
                 )
             }
         }
@@ -256,9 +296,9 @@ internal fun ForgetMissingDialog(m: MissingPhotos, onDismiss: () -> Unit, onForg
             Button(
                 onClick = onForget,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
-            ) { Text("Forget") }
+            ) { Text(dotCase("Forget")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(dotCase("Cancel")) } },
     )
 }
 
@@ -269,22 +309,49 @@ private const val TRACK_ALPHA = 0.18f
 
 /**
  * People's selection bar (design 6.1 `SelectionTopBar`, for people rather than photos): close, a rolling "{n} selected"
- * that TalkBack hears change, and an optional text action.
+ * that TalkBack hears change, and an optional text action. Dot: no fill, the count in dot type and a mono "SELECTED".
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PeopleSelectionBar(count: Int, onClose: () -> Unit, action: String? = null, onAction: () -> Unit = {}) {
+    val dot = LocalUiStyle.current.isDot
     TopAppBar(
         windowInsets = topBarInsets(),
         title = {
-            RollingCount(count, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { n ->
-                Text(if (n == 0) "Select people" else "$n selected")
+            if (dot) {
+                DotSelectedCount(count)
+            } else {
+                RollingCount(count, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { n ->
+                    Text(if (n == 0) "Select people" else "$n selected")
+                }
             }
         },
         navigationIcon = { ToolbarIconButton(ToolbarAction("Clear selection", Icons.Outlined.Close, onClose)) },
-        actions = { if (action != null) TextButton(onClick = onAction) { Text(action) } },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        actions = { if (action != null) TextButton(onClick = onAction) { Text(dotCase(action)) } },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = if (dot) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer),
     )
+}
+
+/** The selection bar's title under Dot: the count in dot type swapping column by column, then a mono "SELECTED" (DESIGN-DOT 5). */
+@Composable
+private fun DotSelectedCount(count: Int) {
+    val format = remember { NumberFormat.getIntegerInstance() }
+    val spoken = if (count == 0) "Select people" else "$count selected"
+    // One node for both states, so TalkBack hears the change as a change.
+    Row(
+        Modifier.clearAndSetSemantics {
+            contentDescription = spoken
+            liveRegion = LiveRegionMode.Polite
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (count == 0) {
+            Text(dotCase("Select people"), style = MaterialTheme.typography.labelLarge)
+        } else {
+            DotCounter(format.format(count), DotType.title, fallback = MaterialTheme.typography.titleLarge)
+            Text("SELECTED", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = DotGap))
+        }
+    }
 }
 
 /** A grey stand-in for text while a page loads (design 5.46: placeholders in the final layout, no shimmer). */

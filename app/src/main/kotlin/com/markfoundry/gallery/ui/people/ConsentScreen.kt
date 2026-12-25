@@ -44,8 +44,13 @@ import com.markfoundry.gallery.ui.albums.appear
 import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.DotDivider
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotOutline
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlinx.coroutines.delay
 
 /**
@@ -70,11 +75,7 @@ fun ConsentScreen(onTurnOn: () -> Unit, onNotNow: () -> Unit) {
                 style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.semantics { heading() }.appear(),
             )
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                Fact(Icons.Outlined.PhoneAndroid, "Stays on this phone", PeopleText.CONSENT_STAYS_BODY, 0)
-                Fact(Icons.Outlined.BatteryChargingFull, "Works while charging", PeopleText.CONSENT_SCAN_BODY, 1)
-                Fact(Icons.Outlined.DeleteOutline, "You can delete it any time", "Turning People off removes all face data.", 2)
-            }
+            Facts()
             Text(
                 "It will not guess age, gender or mood, and it skips the Vault, hidden albums and Trash.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -87,9 +88,9 @@ fun ConsentScreen(onTurnOn: () -> Unit, onNotNow: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(Spacing.xs),
         ) {
             Button(onClick = onTurnOn, modifier = Modifier.fillMaxWidth().heightIn(min = Spacing.xxl + Spacing.s)) {
-                Text("Turn on People")
+                Text(dotCase("Turn on People"))
             }
-            TextButton(onClick = onNotNow, modifier = Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget)) { Text("Not now") }
+            TextButton(onClick = onNotNow, modifier = Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget)) { Text(dotCase("Not now")) }
         }
     }
 }
@@ -101,6 +102,7 @@ fun ConsentScreen(onTurnOn: () -> Unit, onNotNow: () -> Unit) {
 @Composable
 private fun ConsentFaces(modifier: Modifier = Modifier) {
     val motion = LocalMotion.current
+    val dot = LocalUiStyle.current.isDot
     val circles = 3
     Box(modifier.size(width = PeopleSizes.bigFace + PeopleSizes.consentStep * (circles - 1), height = PeopleSizes.bigFace)) {
         for (i in 0 until circles) {
@@ -124,9 +126,16 @@ private fun ConsentFaces(modifier: Modifier = Modifier) {
                     }
                     .border(PeopleSizes.circleGap, MaterialTheme.colorScheme.background, CircleShape)
                     .padding(PeopleSizes.circleGap)
-                    .background(
-                        if (i == 1) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        CircleShape,
+                    .then(
+                        if (dot) {
+                            // Outlined, no tonal fill; the canvas colour inside hides the circle behind it.
+                            Modifier.background(MaterialTheme.colorScheme.background, CircleShape).dotOutline(CircleShape)
+                        } else {
+                            Modifier.background(
+                                if (i == 1) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                CircleShape,
+                            )
+                        },
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -136,10 +145,36 @@ private fun ConsentFaces(modifier: Modifier = Modifier) {
     }
 }
 
+private class FactText(val icon: ImageVector, val title: String, val body: String)
+
+private val FACTS = listOf(
+    FactText(Icons.Outlined.PhoneAndroid, "Stays on this phone", PeopleText.CONSENT_STAYS_BODY),
+    FactText(Icons.Outlined.BatteryChargingFull, "Works while charging", PeopleText.CONSENT_SCAN_BODY),
+    FactText(Icons.Outlined.DeleteOutline, "You can delete it any time", "Turning People off removes all face data."),
+)
+
+/** The three facts: loose rows in Standard; under Dot one outlined group split by dotted dividers (DESIGN-DOT 5, "Onboarding"). */
+@Composable
+private fun Facts() {
+    if (LocalUiStyle.current.isDot) {
+        Column(Modifier.fillMaxWidth().dotOutline()) {
+            FACTS.forEachIndexed { i, f ->
+                if (i > 0) DotDivider(Modifier.padding(horizontal = Spacing.m))
+                Fact(f, i, Modifier.padding(horizontal = Spacing.m, vertical = Spacing.sm))
+            }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
+            FACTS.forEachIndexed { i, f -> Fact(f, i) }
+        }
+    }
+}
+
 /** One fact: an icon well, a short title and one sentence; they fade in one after another. */
 @Composable
-private fun Fact(icon: ImageVector, title: String, body: String, index: Int) {
+private fun Fact(fact: FactText, index: Int, modifier: Modifier = Modifier) {
     val motion = LocalMotion.current
+    val dot = LocalUiStyle.current.isDot
     val p = remember { Animatable(if (motion.reduced) 1f else 0f) }
     LaunchedEffect(Unit) {
         if (p.value < 1f) {
@@ -149,15 +184,16 @@ private fun Fact(icon: ImageVector, title: String, body: String, index: Int) {
     }
     Row(
         horizontalArrangement = Arrangement.spacedBy(Spacing.m),
-        modifier = Modifier.graphicsLayer {
+        modifier = modifier.graphicsLayer {
             alpha = p.value
             translationY = (1f - p.value) * Spacing.s.toPx()
         },
     ) {
-        IconWell(icon)
+        IconWell(fact.icon)
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // titleSmall is mono under Dot, and this title is a sentence: it stays sans there.
+            Text(fact.title, style = if (dot) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall)
+            Text(fact.body, style = if (dot) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
