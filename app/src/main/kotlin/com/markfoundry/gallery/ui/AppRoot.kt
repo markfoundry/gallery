@@ -134,6 +134,7 @@ import com.markfoundry.gallery.ui.audio.AudioEntry // formats
 import com.markfoundry.gallery.ui.tags.TagsEntry // tags
 import com.markfoundry.gallery.ui.tags.rememberTagReconcile // tags
 import com.markfoundry.gallery.ui.open.LibraryOpenRequests // formats
+import com.markfoundry.gallery.ui.stats.StatsEntry // statsblur
 
 /** Every route of design 4.3. Names that existed before stay; `albums` is the Library tab. */
 object Route {
@@ -162,6 +163,7 @@ object Route {
     const val MAP = "map" // worldmap: Library > Map
     const val AUDIO = "audio" // formats: Library > Audio
     const val TAGS = "tags" // tags: Library > Tags
+    const val STATS = "stats" // statsblur: Library > Stats
 
     /** The three tab roots, in bar order. */
     val tabs = listOf(PHOTOS, ALBUMS, SEARCH)
@@ -176,6 +178,7 @@ object Route {
         MAP, // worldmap
         AUDIO, // formats
         TAGS, // tags
+        STATS, // statsblur
     )
 
     fun startOf(tab: StartTab): String = when (tab) {
@@ -206,7 +209,7 @@ private val navItems = listOf(
  * floating bar. Every other non-full-screen route is padded by the shell. A builder adds its route here when its
  * screen applies the clearance.
  */
-private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY, Route.TAGS)
+private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY, Route.TAGS, Route.STATS)
 
 /**
  * The shell (design 4): three tabs in the floating bar (or a rail on wide windows), Settings behind the gear, the
@@ -442,6 +445,7 @@ private fun Routes(
                 screen(Route.MAP) { MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // worldmap
                 screen(Route.AUDIO) { AudioEntry(onBack = { nav.popBackStack() }) } // formats
                 screen(Route.TAGS) { TagsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // tags
+                screen(Route.STATS) { StatsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // statsblur
                 screen(Route.HIDDEN_ALBUMS) {
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
                 }
