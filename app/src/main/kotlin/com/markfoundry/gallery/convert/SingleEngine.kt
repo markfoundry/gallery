@@ -10,6 +10,7 @@ import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.ActionStatus
 import com.markfoundry.gallery.actions.OriginalWrites
 import com.markfoundry.gallery.actions.ReplaceOutcome
+import com.markfoundry.gallery.data.DateKey
 import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
@@ -161,6 +162,13 @@ class SingleEngine private constructor(private val app: Context) {
         }
     }
 
+    /** How [item] can be compressed, or null when "Compress..." is not offered for it. */
+    suspend fun compressFacts(item: MediaItem): CompressFacts? = withContext(Dispatchers.IO) { compressor.facts(item) }
+
+    fun compressSession(item: MediaItem, facts: CompressFacts) = compressor.session(item, facts)
+
+    fun replaceBlock(item: MediaItem, facts: CompressFacts, hasAlpha: Boolean) = compressor.replaceBlock(item, facts, hasAlpha)
+
     /** Deletes the kept estimate file (the sheet closed, or the setting changed). */
     fun discardPreview() {
         cached = null
@@ -289,8 +297,7 @@ class SingleEngine private constructor(private val app: Context) {
         val id = e.newId ?: return
         val t = e.target ?: return
         if (ms <= 0) return
-        val item = MediaItem(id, false, "image/heic", t.name, ms, DateSource.SET, t.size, e.planned.width, e.planned.height, 0, "", t.path, e.planned.favorite)
-        DateOverrideStore.get(app).set(listOf(item to ms), estimated = if (estimated) setOf(id) else emptySet())
+        DateOverrideStore.get(app).setKeys(listOf(DateKey(id, t.path, t.name, t.size) to ms), estimated = if (estimated) setOf(id) else emptySet())
     }
 
     /** Asks the system to move the JPGs to Trash and waits (the owner may take a while to answer) until each is there; those that are not stay. */
