@@ -1,10 +1,10 @@
-# Round 5: icons in the grammar of the shipped gallery icons
+# Round 5: decision record
 
-Written 2026-12-25. Rounds 1 to 4 were rejected; round 4 for looking like glossy stock renders. The owner asked for what the large phone makers ship. This round drops the scene renders and the round-3 ban on blooms and landscapes, and draws six flat, soft-gradient marks from exact geometry.
+Written 2026-12-25. Rounds 1 to 4 were rejected; round 4 for looking like glossy stock renders. The owner asked for what the large phone makers ship. Round 5 dropped the scene renders and the round-3 ban on blooms and landscapes, and drew flat, soft-gradient marks from exact geometry.
 
-Pick sheet: `docs/brand/round5-pick-sheet.png`. Sets: `docs/brand/round5/<1-6>/`. Nothing is applied to the app. After the owner picks: `tools/icon3d/apply.sh <n>`.
+**Final icon: icon 1, Leaf bloom, tile Persimmon, glyph White.** It is applied to the app. The other picks stay reachable: open `docs/brand/round5-colour-picker.html` and run `tools/icon3d/apply.sh <n> round5 <tile> <glyph>`.
 
-Update, same day: the owner kept icons 1, 2, 4 and 6 (numbers unchanged) and dropped 3 and 5. Colour options for the four are in section 7, and the picker is `docs/brand/round5-colour-picker.html` (open it by double click; it needs no network).
+What happened, in order: six marks were drawn (sections 1 to 4); the owner kept icons 1, 2, 4 and 6 and dropped 3 and 5 (numbers were kept); the four were opened up to five colour systems and every pair was scored and checked for distance (section 5); the choice was made (5.5). The files of icons 3 and 5 and of the earlier rounds were removed from the repository; git history has them.
 
 The names of other products appear in this file only as references. They must not appear in app files or store text.
 
@@ -33,7 +33,7 @@ Corrections to the first read of the references:
 
 ## 2. Ten ideas, four killed
 
-Sketch sheet (untracked): `tmp/r5/ideas.png`, written by the renderer.
+Sketch sheet (untracked, rebuilt by `tools/icon3d/round5.sh`): `tmp/r5/ideas.png`.
 
 | # | Idea | Genre | Kept | Why |
 | --- | --- | --- | --- | --- |
@@ -94,154 +94,13 @@ Axes: shape, motif, colour logic, composition. "n of 4" counts the axes that dif
 
 Not used anywhere: a magenta to orange tile with a white six-petal flower, an eight-petal rainbow multiply bloom, a four-colour pinwheel or its colours, a blue or violet tile with white mountains and a dot, a blue sun on a horizon.
 
-## 5. Files and pipeline
+## 5. Colour systems, scores and the picks
 
-- `tools/icon3d/round5.swift`: the renderer. CoreGraphics only, system font only (the numbers on the pick sheet). Every glyph is built from circular arcs and straight lines in the 108 dp canvas; the themed layer is written from the same paths as an Android vector, not traced from pixels.
-- `tools/icon3d/round5.sh`: compiles, renders into `tmp/r5/` (untracked) and builds `docs/brand/round5/<n>/` and the pick sheet. Needs `swiftc` and `cwebp`.
-- `tools/icon3d/apply.sh <n> [round]`: copies a set into the app. Round defaults to `round5`; `round4` still works.
-- Each set: `background.webp` and `foreground.webp` (432 px, lossless), `monochrome.xml`, `icon-512.png` (RGBA, alpha 255, no rounding), `masks.png`, `concept.txt`.
-- `masks.png`: seven masks (circle, squircle, rounded square, square, teardrop, flower, cookie) on white, black and a busy wallpaper; then 192, 96, 48 and 24 px; then the themed layer in three tint pairs.
-- Pick sheet: the six, numbered; each on a light home screen (squircle mask) and a dark one (circle mask) among eight neutral placeholders.
+After the first pick sheet the owner asked for colour options, then for a much wider range (solids, gradients, multicolour like the big photo apps) and for a decision. Picker: `docs/brand/round5-colour-picker.html`, which opens on the picks.
 
-## 6. Not verified
+### 5.1 Five systems
 
-- Real launcher masks, parallax and themed icons on a device. No phone or emulator was used.
-- No blind-viewer naming test and no `bt.py` measurements.
-- The store listing was not searched for look-alikes beyond the four reference screenshots.
-
-## 7. Colour options for icons 1, 2, 4 and 6
-
-Superseded in part by section 8 (same day): the tile and glyph lists grew, the White and Ink glyphs of icon 2 are now called Tint and Shade, and contrast is now measured pixel by pixel, so the numbers in 7.3 are the earlier ones. The method and the distance notes still hold.
-
-Icons 3 and 5 are dropped. Their files stay in `docs/brand/round5/3` and `/5` but nothing new is built from them.
-
-The adaptive icon is two layers, so a colour option is a pair: one tile (background layer) and one glyph (foreground layer). Any tile goes with any glyph. Each palette was set by hand (gradient stops, glyph ends, overlap blend); none is a hue rotation of another.
-
-Picker: `docs/brand/round5-colour-picker.html`. One file, images embedded, no network. It stacks the two layers under a mask the way a launcher does (centre 72 dp of 108 dp), and shows a home screen, 192 / 96 / 48 / 24 px, the themed layer, the contrast number, distance notes, a compare strip and a "Copy my pick" line such as `icon 1 / tile Amber / glyph Cream`.
-
-Apply a pair after the pick: `tools/icon3d/apply.sh 1 round5 Amber Cream`.
-
-### 7.1 Tiles (nine, shared by all four icons)
-
-Stops are top left, middle, bottom right. Icon 6 also draws its hill on the tile, so each tile carries a hill colour.
-
-| Tile | Stops | Hill on icon 6 | Note |
-| --- | --- | --- | --- |
-| Persimmon | F58B45, D9531F, AE3610 | dark ember | the accent; round-5 tile of icon 1 |
-| Amber | FFC860, F59C26, D87210 | persimmon | light, so pale glyphs fade on it |
-| Coral | FF9C7C, EE6248, C53D2C | deep red | red-orange, no pink or magenta stop |
-| Wine | 7A2E44, 4C1B2C, 2A1019 | persimmon | round-5 tile of icon 6 |
-| Cocoa | 8C5C46, 643C2B, 402319 | apricot | the ninth, a calm brown |
-| Forest | 417C58, 25593E, 123524 | amber | the one green |
-| Teal | 2FA39A, 127A76, 07524F | pale mint | the one cool tile, see 7.4 |
-| Ink | 3C3533, 201C1B, 0F0D0C | persimmon | warm near black |
-| Cream | FFFEFB, FBF1E6, F4E1CF | persimmon | round-5 tile of icon 2 |
-
-Left out on purpose: any pink, magenta, blue or violet tile.
-
-### 7.2 Glyphs
-
-- Icons 1, 4 and 6: White, Cream, Amber, Persimmon, Ink, Sunset. The first five are one colour with a deep end and a light end. Sunset is three warm tones: on icons 1 and 6 each leaf runs persimmon, orange, pale gold from root to tip; on icon 4 the peak is cream, the hill amber, the sun gold.
-- Icon 2: Warm, Glow, White, Amber, Persimmon, Ink. Warm is the round-5 set of seven warm blades, multiplied, so overlaps go deeper (made for light tiles, holds on dark). Glow uses the same seven hues a step deeper with screen blending, so overlaps go lighter (made for dark tiles). White and Ink are 50% blades that stack. Amber and Persimmon are one hue, multiplied.
-- No glyph uses green, blue or violet, so no pair is a rainbow.
-
-### 7.3 Contrast of every pair
-
-WCAG-style ratio between the mean colour of the glyph as seen and the mean colour of the tile under it, inside the visible 72 dp. "low" is under 3:1 and gets a warning in the picker. "x" marks a pair that must not ship (7.4). The number is a guide: for the many-coloured blades of icon 2 a mean colour understates how well the mark reads, so Cream with Warm (2.5) is the round-5 look and reads fine at 48 px.
-
-**Icon 1, Leaf bloom** (glyph across, tile down)
-
-| Tile | White | Cream | Amber | Persimmon | Ink | Sunset |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Persimmon | 3.6 | 3.3 | 2.4 low | 1.1 low | 4.1 | 1.7 low |
-| Amber | 2.0 low | 1.8 low | 1.3 low | 1.6 low | 7.2 | 1.1 low |
-| Coral | x 3.0 low | x 2.7 low | 1.9 low | 1.1 low | 5.0 | 1.4 low |
-| Wine | 12.2 | 11.0 | 7.9 | 3.7 | 1.2 low | 5.6 |
-| Cocoa | 8.2 | 7.5 | 5.4 | 2.5 low | 1.8 low | 3.8 |
-| Forest | 7.2 | 6.5 | 4.7 | 2.2 low | 2.0 low | 3.3 |
-| Teal | 4.6 | 4.2 | 3.0 | 1.4 low | 3.2 | 2.1 low |
-| Ink | 14.8 | 13.4 | 9.7 | 4.5 | 1.0 low | 6.8 |
-| Cream | 1.1 low | 1.0 low | 1.4 low | 3.0 | 13.6 | 2.0 low |
-
-**Icon 2, Aperture bloom** (glyph across, tile down)
-
-| Tile | Warm | Glow | White | Amber | Persimmon | Ink |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Persimmon | 1.3 low | 1.8 low | 2.4 low | 2.3 low | 1.4 low | 2.7 low |
-| Amber | 1.3 low | 1.0 low | 1.6 low | 1.3 low | 1.3 low | 3.6 |
-| Coral | 1.1 low | 1.5 low | 2.1 low | 1.9 low | 1.1 low | 3.0 low |
-| Wine | 4.5 | 6.0 | 6.1 | 7.8 | 4.7 | 1.2 low |
-| Cocoa | 3.1 | 4.1 | 4.6 | 5.3 | 3.1 | 1.6 low |
-| Forest | 2.7 low | 3.6 | 4.2 | 4.6 | 2.7 low | 1.8 low |
-| Teal | 1.7 low | 2.3 low | 2.9 low | 2.9 low | 1.8 low | 2.4 low |
-| Ink | 5.5 | 7.4 | 7.2 | 9.5 | 5.7 | 1.1 low |
-| Cream | 2.5 low | 1.9 low | 1.1 low | 1.5 low | 2.5 low | 4.8 |
-
-**Icon 4, Peak and hill** (glyph across, tile down)
-
-| Tile | White | Cream | Amber | Persimmon | Ink | Sunset |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Persimmon | 3.5 | 3.2 | 2.3 low | 1.1 low | 3.8 | 2.9 low |
-| Amber | 2.0 low | 1.8 low | 1.3 low | 1.5 low | 6.5 | 1.6 low |
-| Coral | 2.9 low | 2.6 low | 1.9 low | 1.1 low | 4.6 | 2.4 low |
-| Wine | 11.5 | 10.5 | 7.6 | 3.6 | 1.2 low | 9.6 |
-| Cocoa | 7.9 | 7.2 | 5.2 | 2.5 low | 1.7 low | 6.6 |
-| Forest | 7.0 | 6.3 | 4.6 | 2.2 low | 1.9 low | 5.7 |
-| Teal | 4.5 | 4.1 | 3.0 low | 1.4 low | 3.0 | 3.7 |
-| Ink | 13.9 | 12.6 | 9.1 | 4.3 | 1.0 low | 11.6 |
-| Cream | 1.1 low | 1.0 low | 1.4 low | 2.9 low | 12.0 | 1.2 low |
-
-**Icon 6, Bloom sunrise** (glyph across, tile down)
-
-| Tile | White | Cream | Amber | Persimmon | Ink | Sunset |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Persimmon | 3.6 | 3.2 | 2.3 low | 1.1 low | 4.1 | 1.6 low |
-| Amber | 2.0 low | 1.8 low | 1.3 low | 1.6 low | 7.2 | 1.1 low |
-| Coral | 2.9 low | 2.7 low | 1.9 low | 1.1 low | 5.0 | 1.3 low |
-| Wine | 12.1 | 10.9 | 7.8 | 3.7 | 1.2 low | 5.5 |
-| Cocoa | 8.2 | 7.4 | 5.3 | 2.5 low | 1.8 low | 3.7 |
-| Forest | 7.1 | 6.5 | 4.6 | 2.2 low | 2.0 low | 3.2 |
-| Teal | 4.6 | 4.1 | 3.0 low | 1.4 low | 3.2 | 2.1 low |
-| Ink | 14.7 | 13.3 | 9.5 | 4.5 | 1.0 low | 6.7 |
-| Cream | 1.1 low | 1.0 low | 1.4 low | 3.0 | 13.6 | 2.0 low |
-
-### 7.4 Distance, per tile
-
-| Tile | Icon 1 | Icon 2 | Icon 4 | Icon 6 |
-| --- | --- | --- | --- | --- |
-| Persimmon, Amber | With White or Cream: nearest is the Samsung flower. Apart by five turning leaves, open centre, no magenta. Note in the picker. | clear | clear | clear |
-| Coral | With White or Cream: FLAGGED, do not ship. A pale flower on a red to orange tile is the Samsung flower's look (its flat red variant most of all). Other glyphs are clear but low in contrast. | clear | clear (red tile, not blue) | clear |
-| Wine, Cocoa, Forest, Ink | clear | clear; on Ink it is a warm bloom on black, three hues short of the Apple dark icon and with an open centre | clear | clear |
-| Teal | clear of the references. Same hue family as the Verdigris family mark (K5). | same K5 note | With White or Cream: pale peaks on a cool tile. Teal (hue about 177) is about 50 degrees from the OPPO and Xiaomi blues and violets, and the mark is one peak and a cut hill. Note in the picker, not flagged. Same K5 note. | same K5 note |
-| Cream | clear | With Warm or Glow: nearest is Apple Photos. Apart by seven tilted blades, open centre, warm colours only. Note in the picker. | clear | clear |
-
-Flagged pairs (do not ship): icon 1 on Coral with White, and icon 1 on Coral with Cream. The picker shows them with a red badge and adds "(flagged: too close)" to the copied text.
-
-### 7.5 Weakest pairs
-
-- Same-family pairs vanish: Persimmon or Sunset glyphs on Persimmon, Amber and Coral tiles (1.1 to 1.7), Ink on Ink or Wine (1.0 to 1.2), White or Cream on Cream (1.0 to 1.1).
-- Amber tile: only the Ink glyph passes 3:1.
-- Icon 2 on the warm tiles (Persimmon, Amber, Coral): every blade set is under 3:1 except Ink.
-- Teal with Persimmon or Sunset glyphs: red-orange on blue-green of the same lightness vibrates (1.4 to 2.1).
-
-### 7.6 Files
-
-- `tools/icon3d/round5.swift`: `combos [px] <outDir>` writes every tile and glyph layer, `combos.json` (contrast of every pair) and one look sheet per icon; `pair <n> <tile> <glyph> <outDir>` writes one pair.
-- `tools/icon3d/round5-picker.py` and `round5-picker.template.html`: build the picker. `python3 tools/icon3d/round5-picker.py`.
-- `tools/icon3d/apply.sh <n> round5 <tile> <glyph>`: renders the pair and copies it into the app. Names are not case sensitive. The themed layer does not change with colour.
-
-### 7.7 Not verified
-
-- Real launcher masks and parallax. With parallax the two layers shift against each other; on icon 6 the cut between bloom and hill can open or close by about 1 dp.
-- The picker was rendered in headless Chrome from a file URL with the network blocked (two states, no console errors). Its dark page theme, Safari and Firefox were not rendered. The clipboard button was not clicked in a real browser; the pick text is always shown on screen as well.
-
-## 8. Colour systems, scores and the picks
-
-The owner asked for a much wider colour range (solids, gradients, multicolour like the big photo apps) and for a decision. Picker: `docs/brand/round5-colour-picker.html`, which now opens on the picks.
-
-### 8.1 Five systems
-
-A pair is still one tile (background layer) and one glyph (foreground layer), and any tile goes with any glyph. The style of a pair follows from the two:
+A colour option is a pair: one tile (background layer) and one glyph (foreground layer), and any tile goes with any glyph. The style of a pair follows from the two:
 
 | Style | Tile | Glyph |
 | --- | --- | --- |
@@ -265,11 +124,11 @@ Glyphs: 19 for icons 1, 4 and 6; 16 for icon 2.
 
 Every palette was set by hand. Nothing is a hue rotation.
 
-### 8.2 Contrast
+### 5.2 Contrast
 
 Mean WCAG-style ratio, pixel by pixel, between the glyph as seen and the tile under it. "Low" is under 3:1 for one-hue glyphs and under 2:1 for multicolour glyphs (a many-coloured glyph is also told apart by hue; a yellow leaf on white is pale in any multicolour icon).
 
-### 8.3 Distance, judged per pair
+### 5.3 Distance, judged per pair
 
 Rule for this round: a pair may ship if at least 2 of the 4 axes (shape, motif, colour logic, composition) differ from the nearest known icon. Pairs that fail are flagged "too close": they stay selectable in the picker with a red badge, they are never in the picks, and "Surprise me" never lands on them.
 
@@ -286,7 +145,7 @@ Notes (allowed, shown as a grey badge): icon 1 pale on the persimmon and amber t
 
 `apply.sh` does not block a flagged pair. Do not apply one.
 
-### 8.4 Scoring
+### 5.4 Scoring
 
 Every pair gets 0 to 100 from seven criteria (weights in `tools/icon3d/round5-picker.py`):
 
@@ -347,26 +206,22 @@ Pairs: 2555 in all (icon 1: 665, icon 2: 560, icon 4: 665, icon 6: 665). Flagged
 - 35 pairs: Too close to known icons: Xiaomi Gallery and OPPO Photos (pale or tone-on-tone peaks on a blue or violet tile). Not in the picks.
 - 24 pairs: Too close to a known icon: OnePlus Gallery (a yellow sun on a blue horizon). Not in the picks.
 
-### 8.5 The decision
+### 5.5 The decision
 
-**Designer's choice: icon 1, tile Persimmon, glyph White.** The tile is the app's own accent, so the icon and the UI are one colour. Five turning leaves stay clear at 24 px (3.6:1), the themed icon is the same shape, and the tile holds on light, dark and busy wallpapers. Weakest point: of all the picks it is the nearest to a known icon, the Samsung white flower. Shape and colour differ; motif and layout do not. It is not the highest raw score: the solid runner-up is.
+**Final: icon 1, tile Persimmon, glyph White.** It was the designer's choice and the coordinator confirmed it on the owner's behalf; the owner may still override with one line. The tile is the app's own accent, so the icon and the UI are one colour. Five turning leaves stay clear at 24 px (3.6:1), the themed icon is the same shape, and the tile holds on light, dark and busy wallpapers. Weakest point: of all the picks it is the nearest to a known icon, the Samsung white flower. Shape and colour differ; motif and layout do not. It is not the highest raw score: the solid alternate is.
 
-**Runner-up, solid: icon 2, tile Flat Persimmon, glyph Flat Cream.** Flat on flat, the most ownable shape of the four, themed icon identical. Weakest point: it can read as a shutter or a settings cog before it reads as photos.
+Alternates, kept in the picker:
+- Solid: icon 2, tile Flat Persimmon, glyph Flat Cream. Flat on flat, the most ownable shape of the four, themed icon identical. Weakest point: it can read as a shutter or a settings cog before it reads as photos.
+- Multicolour: icon 1, tile White, glyph Dusk. Five leaves from amber through rose to blue on white. Weakest point: no tile edge on a white wallpaper, and the amber leaf is pale at 24 px.
+- Top three per icon. Icon 1: Persimmon / White; White / Dusk; Wine / Sunset. Icon 2: Flat Persimmon / Flat Cream; Cream / Warm; Ink / Glow. Icon 4: Persimmon / White; Forest / Sunset; Black / Warm. Icon 6: Wine / Amber; Ink / Warm; Flat Persimmon / Flat Cream.
 
-**Runner-up, multicolour: icon 1, tile White, glyph Dusk.** Five leaves from amber through rose to blue on white. Weakest point: no tile edge on a white wallpaper, and the amber leaf is pale at 24 px. It scores low for those reasons and is still the truest answer to "multicolour like the big photo apps".
-
-Top three per icon:
-- Icon 1: Persimmon / White; White / Dusk; Wine / Sunset.
-- Icon 2: Flat Persimmon / Flat Cream; Cream / Warm; Ink / Glow.
-- Icon 4: Persimmon / White; Forest / Sunset; Black / Warm.
-- Icon 6: Wine / Amber; Ink / Warm; Flat Persimmon / Flat Cream.
-
-### 8.6 Picker
+### 5.6 Picker
 
 Opens on Picks (designer's choice, two runners-up, top three per icon, each with style, contrast, score and distance tags; click one to open it). Explore has the icon tabs, style chips (All, Solid, Gradient, Multicolour, Tonal, Dark) that filter the tile and glyph swatches, masks, wallpapers, home screen, sizes, themed icon, badges, Surprise me (unflagged and not low only), pin and compare, Copy my pick, and the keyboard. A page theme switch (Auto, Light, Dark) was added.
 
-### 8.7 Not verified
+### 5.7 Not verified
 
-- Real launcher masks and parallax.
+- Real launcher masks, parallax and themed icons on a device. No phone or emulator was used in this round.
+- No blind-viewer naming test and no `bt.py` measurements; the store listing was not searched for look-alikes beyond the four reference screenshots.
 - The picker was rendered in headless Chrome from a file URL with the network blocked: Picks in light and dark, Explore in light and dark, no page errors. A scripted run clicked a pick, Pin, the Solid chip, Surprise me 500 times (never a flagged or low pair), the arrow and number keys, a pin's remove button, mask, wallpaper, theme and Copy. In headless Chrome the clipboard is not reachable, so Copy took its fallback and showed the text; a real clipboard write was not seen. Safari and Firefox were not run.
 - Scores: the four judgement criteria were set by one person and not checked by a second viewer.
