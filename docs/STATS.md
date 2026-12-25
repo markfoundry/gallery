@@ -28,7 +28,7 @@ Back returns to the numbers at the same scroll and calendar year.
 - Only what the library shows: items in hidden albums are left out (`Albums.visibleItems`).
 - A date counts by day only when it is real: `dateSource` TAKEN, FILENAME or SET. Items whose date is an estimate from
   file times (MODIFIED, ADDED, UNKNOWN, SET_ESTIMATE) are in the totals and in `undated`, and the card says how many
-  ("6,306 items have no capture date, so they are left out of the charts by date").
+  ("6,306 items have no usable capture date, so they are left out of the charts by date").
 - The hour of day uses only TAKEN or SET (a file name with a date gives noon, which would be a lie).
 - Days and hours are on the clock of the phone's time zone (`StatsCompute.epochDayOf`, `hourOf`: DST and offsets are
   the zone's own). Tests: IST against Los Angeles, the DST spring-forward day, midnight edges.

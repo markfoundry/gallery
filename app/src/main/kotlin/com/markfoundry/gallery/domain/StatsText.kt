@@ -71,8 +71,8 @@ object StatsText {
     fun undatedLine(count: Int, locale: Locale = Locale.getDefault()): String? {
         if (count <= 0) return null
         val f = NumberFormat.getIntegerInstance(locale).format(count)
-        return if (count == 1) "1 item has no capture date, so it is left out of the charts by date."
-        else "$f items have no capture date, so they are left out of the charts by date."
+        return if (count == 1) "1 item has no usable capture date, so it is left out of the charts by date."
+        else "$f items have no usable capture date, so they are left out of the charts by date."
     }
 
     private const val WITH_YEAR = "d MMM yyyy"

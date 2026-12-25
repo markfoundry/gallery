@@ -71,8 +71,8 @@ class StatsTextTest {
 
     @Test
     fun theUndatedLineIsPlain() {
-        assertEquals("6,306 items have no capture date, so they are left out of the charts by date.", StatsText.undatedLine(6306, us))
-        assertEquals("1 item has no capture date, so it is left out of the charts by date.", StatsText.undatedLine(1, us))
+        assertEquals("6,306 items have no usable capture date, so they are left out of the charts by date.", StatsText.undatedLine(6306, us))
+        assertEquals("1 item has no usable capture date, so it is left out of the charts by date.", StatsText.undatedLine(1, us))
         assertNull(StatsText.undatedLine(0, us))
     }
 
