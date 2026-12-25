@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.ui.editor
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.RestartAlt
+import androidx.compose.material.icons.outlined.SettingsBackupRestore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,6 +77,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.markfoundry.gallery.actions.ReplaceProblem
+import com.markfoundry.gallery.actions.ShellActions
+import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.edit.AdjustParam
 import com.markfoundry.gallery.edit.EditOp
@@ -81,9 +87,12 @@ import com.markfoundry.gallery.edit.EditState
 import com.markfoundry.gallery.edit.FilterChoice
 import com.markfoundry.gallery.edit.Filters
 import com.markfoundry.gallery.edit.Geometry
+import com.markfoundry.gallery.edit.ReplaceBlock
+import com.markfoundry.gallery.edit.ReplaceRules
 import com.markfoundry.gallery.edit.ResetScope
 import com.markfoundry.gallery.edit.SavedCopy
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.settings.SaveEditMode
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.EmptyTone
 import com.markfoundry.gallery.ui.components.LocalHaptics
@@ -94,21 +103,26 @@ import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
 import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * The photo editor (5.11 to 5.15): non-destructive edits that always save a copy.
+ * The photo editor (5.11 to 5.15): non-destructive edits. Save (owner request 12-25) saves a copy or replaces the
+ * original, as Settings says ("When saving an edit": ask, the default, with Save as copy picked; or always one of them).
  *
  * Entry point: `EditorScreen(item, onClose, onSaved)`.
  * - [item]: a photo from the library (not a video).
- * - [onClose]: leave without saving. Back with changes asks "Discard changes?" first.
- * - [onSaved]: the copy was written ([SavedCopy.id] is its MediaStore id); the shell goes back to the viewer and shows
- *   "Saved as a copy" with "View" ([showSavedCopy]). The original file is never written.
- * - [settings]: when passed, the editor's dark scheme is exactly the user's accent or wallpaper colours; without it
- *   the scheme is read from the app's current one.
+ * - [onClose]: leave without saving. Back with changes asks "Discard changes?" first. Also called after "Replace
+ *   original": the editor closes and the shell's snackbar says "Replaced original" with Undo ([ReplaceMessages]).
+ * - [onSaved]: a copy was written ([SavedCopy.id] is its MediaStore id); the shell goes back to the viewer and shows
+ *   "Saved as a copy" with "View" ([showSavedCopy]). The original is not touched.
+ * - [settings]: when passed, the editor's dark scheme is exactly the user's accent or wallpaper colours, and Save follows
+ *   its "When saving an edit"; without it the scheme is read from the app's current one and Save asks.
+ * - [onSettings]: when passed, the save choice offers "Always do this".
  *
  * The edit history survives rotation (and process death while it is small enough for saved state).
  */
@@ -119,17 +133,28 @@ fun EditorScreen(
     onSaved: (SavedCopy) -> Unit,
     modifier: Modifier = Modifier,
     settings: AppSettings? = null,
+    onSettings: (((AppSettings) -> AppSettings) -> Unit)? = null,
 ) {
     EditorTheme(settings) { handBack ->
         Surface(modifier.fillMaxSize(), color = EditorBackground, contentColor = MaterialTheme.colorScheme.onSurface) {
             val session: EditorSession = viewModel(key = "editor-${item.id}") { EditorSession(createSavedStateHandle()) }
-            EditorContent(item, session, onClose = { handBack(); onClose() }, onSaved = { handBack(); onSaved(it) })
+            EditorContent(
+                item, session, settings?.saveEditMode ?: SaveEditMode.ASK, onSettings,
+                onClose = { handBack(); onClose() }, onSaved = { handBack(); onSaved(it) },
+            )
         }
     }
 }
 
 @Composable
-private fun EditorContent(item: MediaItem, session: EditorSession, onClose: () -> Unit, onSaved: (SavedCopy) -> Unit) {
+private fun EditorContent(
+    item: MediaItem,
+    session: EditorSession,
+    saveMode: SaveEditMode,
+    onSettings: (((AppSettings) -> AppSettings) -> Unit)?,
+    onClose: () -> Unit,
+    onSaved: (SavedCopy) -> Unit,
+) {
     val context = LocalContext.current
     val haptics = LocalHaptics.current
     val motion = LocalMotion.current
@@ -138,6 +163,12 @@ private fun EditorContent(item: MediaItem, session: EditorSession, onClose: () -
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(item.id) { session.load(context, item) }
+    // Writes go through the shell's actions (its system dialog and library refresh outlive this screen); this one is the fallback.
+    val local = rememberMediaActions(onChanged = {})
+    fun writes() = ShellActions.current?.originals ?: local.originals
+    var askSave by rememberSaveable { mutableStateOf(false) }
+    var canRestore by remember { mutableStateOf(false) }
+    LaunchedEffect(item.id, session.saving == null) { canRestore = withContext(Dispatchers.IO) { writes().canUndo(item.id) } }
 
     val ready = session.load as? EditorLoad.Ready
     val stack = session.stack
@@ -222,6 +253,29 @@ private fun EditorContent(item: MediaItem, session: EditorSession, onClose: () -
                 val message = if (r == SaveResult.TooLarge) EditorCopy.SAVE_TOO_LARGE else EditorCopy.SAVE_FAILED
                 scope.launch { snackbar.showSnackbar(message) }
             }
+            is SaveResult.Replaced -> {
+                haptics.perform(HapticFeedbackType.Confirm)
+                session.consumeResult()
+                val fallback = writes()
+                onClose()
+                ReplaceMessages.replaced(context.applicationContext, r.item, r.undoable, fallback)
+            }
+            SaveResult.Restored -> {
+                haptics.perform(HapticFeedbackType.Confirm)
+                session.consumeResult()
+                onClose()
+                ReplaceMessages.say(context.applicationContext, EditorCopy.ORIGINAL_BACK)
+            }
+            SaveResult.Declined, is SaveResult.ReplaceFailed -> {
+                haptics.perform(HapticFeedbackType.Reject)
+                session.consumeResult()
+                val message = when {
+                    r !is SaveResult.ReplaceFailed -> EditorCopy.REPLACE_DECLINED
+                    r.restoring && r.problem == ReplaceProblem.GONE -> EditorCopy.UNDO_GONE
+                    else -> EditorCopy.replaceFailed(r.problem)
+                }
+                scope.launch { snackbar.showSnackbar(message) }
+            }
             null -> Unit
         }
     }
@@ -244,9 +298,20 @@ private fun EditorContent(item: MediaItem, session: EditorSession, onClose: () -
         tool = next
     }
 
+    /** Why this photo cannot be replaced (5.11's notes decide it: motion, HDR, see-through), or null. */
+    fun replaceBlock(): ReplaceBlock? {
+        val r = ready ?: return null
+        val canLocate = context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return ReplaceRules.block(item.mime, r.preview.features, r.preview.hasAlpha, canLocate)
+    }
+
     fun save() {
         markup.settle()
-        session.save(context, item)
+        when (SaveFlow.start(saveMode, replaceBlock() != null)) {
+            SaveFlow.COPY -> session.save(context, item)
+            SaveFlow.REPLACE -> session.replace(context, item, writes())
+            SaveFlow.ASK -> askSave = true
+        }
     }
 
     fun stepFilter(by: Int) {
@@ -300,6 +365,7 @@ private fun EditorContent(item: MediaItem, session: EditorSession, onClose: () -
                 onToggleOriginal = { showOriginal = !showOriginal },
                 onReset = { session.push(EditOp.Reset(tool.scope)) },
                 onSave = ::save,
+                onRestore = if (canRestore && enabled) ({ session.restore(item, writes()) }) else null,
             )
         }
         val canvas: @Composable (Modifier) -> Unit = { m ->
@@ -398,6 +464,19 @@ private fun EditorContent(item: MediaItem, session: EditorSession, onClose: () -
         )
     }
 
+    if (askSave) {
+        SaveChoiceSheet(
+            block = replaceBlock(),
+            canRemember = onSettings != null,
+            onDismiss = { askSave = false },
+            onSave = { choice, always ->
+                askSave = false
+                if (always) onSettings?.invoke { it.copy(saveEditMode = if (choice == SaveChoice.REPLACE) SaveEditMode.REPLACE else SaveEditMode.COPY) }
+                if (choice == SaveChoice.REPLACE) session.replace(context, item, writes()) else session.save(context, item)
+            },
+        )
+    }
+
     if (askDiscard) {
         AlertDialog(
             onDismissRequest = { askDiscard = false },
@@ -415,9 +494,9 @@ private fun EditorContent(item: MediaItem, session: EditorSession, onClose: () -
 }
 
 /**
- * Cancel at the start, Undo and Redo in the middle once there is history, the overflow (Show original, Reset {tool})
- * and Save copy at the end. While saving, the button shows a wavy progress ring and "Saving..." (a flat ring with
- * reduced motion, 7.10).
+ * Cancel at the start, Undo and Redo in the middle once there is history, the overflow (Show original, Reset {tool},
+ * and Restore original while a replace of this photo can be undone) and Save at the end. While saving, the button
+ * shows a wavy progress ring and "Saving..." (a flat ring with reduced motion, 7.10).
  */
 @Composable
 private fun TopBar(
@@ -435,6 +514,7 @@ private fun TopBar(
     onToggleOriginal: () -> Unit,
     onReset: () -> Unit,
     onSave: () -> Unit,
+    onRestore: (() -> Unit)? = null,
 ) {
     val motion = LocalMotion.current
     Box(Modifier.fillMaxWidth().height(EditorMetrics.topBarHeight).padding(horizontal = Spacing.s)) {
@@ -473,6 +553,16 @@ private fun TopBar(
                             onReset()
                         },
                     )
+                    if (onRestore != null) {
+                        DropdownMenuItem(
+                            text = { Text(EditorCopy.RESTORE_ORIGINAL) },
+                            leadingIcon = { Icon(Icons.Outlined.SettingsBackupRestore, contentDescription = null) },
+                            onClick = {
+                                menu = false
+                                onRestore()
+                            },
+                        )
+                    }
                 }
             }
             Button(onClick = onSave, enabled = canSave, modifier = Modifier.height(Spacing.xl + Spacing.s)) {
@@ -493,7 +583,7 @@ private fun TopBar(
                             Text(EditorCopy.SAVING)
                         }
                     } else {
-                        Text(EditorCopy.SAVE_COPY)
+                        Text(EditorCopy.SAVE)
                     }
                 }
             }

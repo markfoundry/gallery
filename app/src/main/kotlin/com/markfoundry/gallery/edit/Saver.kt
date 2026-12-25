@@ -25,11 +25,15 @@ data class SaveOptions(val quality: Int = SaveRules.DEFAULT_QUALITY, val stripLo
 /** The new file. [notes] are the facts the editor shows once (format change, dropped HDR or motion). */
 data class SavedCopy(val id: Long, val uri: Uri, val name: String, val relativePath: String, val notes: List<SaveNote>)
 
+/** The edit rendered for "Replace original" ([Saver.renderReplacement]): [file] in the original's own format. Delete [dir] after. */
+class Replacement(val file: File, val dir: File, val width: Int, val height: Int)
+
 /** [tooLarge]: the photo does not fit in this phone's memory ([DecodeBudget], or an [OutOfMemoryError]). */
 class SaveFailedException(message: String, cause: Throwable? = null, val tooLarge: Boolean = false) : Exception(message, cause)
 
 /**
- * Saves an edit as a new photo. Never writes to the original: it is only opened for reading.
+ * Saves an edit as a new photo ([saveCopy]; the original is only opened for reading), or renders it for "Replace
+ * original" ([renderReplacement]; the replace itself is `OriginalWrites`').
  *
  * 1. Decode the original band by band into a temporary [SpillRaster] (cache dir, 4 bytes a pixel).
  * 2. Render with the same [Renderer] as the preview, 32 output rows at a time, into [JpegEncoder].
@@ -119,6 +123,89 @@ object Saver {
     }
 
     /**
+     * The edit of [item] rendered at full size into a temporary file in the original's own format ([ReplaceRules.format]:
+     * JPEG through [JpegEncoder] band by band, PNG and WebP encoded whole within the decode budget), carrying the
+     * original's EXIF (camera, date, location; Orientation 1 as the pixels are upright) when it had any. Nothing is
+     * written to the library here. Throws [SaveFailedException] (with `tooLarge` for memory) like [saveCopy].
+     */
+    suspend fun renderReplacement(context: Context, item: MediaItem, state: EditState, onProgress: (Float) -> Unit = {}): Replacement =
+        withContext(Dispatchers.IO) {
+            val resolver = context.contentResolver
+            val budget = DecodeBudget.forTotalMemory(totalMemory(context))
+            if (context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                throw SaveFailedException("Saver.renderReplacement: the location cannot be read, the original would lose it")
+            }
+            val readUri = MediaStore.setRequireOriginal(item.uri)
+            val work = File(context.cacheDir, "edit-save-${System.nanoTime()}").apply { mkdirs() }
+            try {
+                DecodeBudget.checkBefore(item.mime, item.width, item.height, budget)
+                val head = resolver.openInputStream(readUri)?.use { input -> readHead(input, HEAD_BYTES) } ?: ByteArray(0)
+                val format = ReplaceRules.format(item.mime, head) ?: throw SaveFailedException("Saver.renderReplacement: ${item.mime} cannot be written back")
+                val exif = EditSource.readExif(resolver, readUri)
+                val out = File(work, "replace")
+                val job = coroutineContext[Job]
+                val (frame, spill) = EditSource.spill(resolver, readUri, item.mime, File(work, "source.px"), budget)
+                val (width, height) = spill.use {
+                    val plan = Renderer.plan(state, frame, spill.width, spill.height, labels = TextLabels)
+                    if (format == ReplaceFormat.JPEG) {
+                        out.outputStream().buffered(256 * 1024).use { os ->
+                            val encoder = JpegEncoder(os, plan.width, plan.height, ReplaceRules.QUALITY)
+                            Renderer.renderBands(spill, plan, EXPORT_BAND_ROWS) { px, y0, count ->
+                                job?.ensureActive()
+                                encoder.writeRows(px, 0, count)
+                                onProgress((y0 + count).toFloat() / plan.height)
+                            }
+                            encoder.finish()
+                        }
+                    } else {
+                        // PNG and WebP have no band encoder here: the picture is built whole, within the same budget as a whole decode.
+                        DecodeBudget.check(plan.width, plan.height, budget)
+                        val bitmap = android.graphics.Bitmap.createBitmap(plan.width, plan.height, android.graphics.Bitmap.Config.ARGB_8888)
+                        try {
+                            Renderer.renderBands(spill, plan, EXPORT_BAND_ROWS) { px, y0, count ->
+                                job?.ensureActive()
+                                bitmap.setPixels(px, 0, plan.width, 0, y0, plan.width, count)
+                                onProgress((y0 + count).toFloat() / plan.height * 0.9f)
+                            }
+                            // The editor works on opaque pixels (see-through photos are copy-only): write no alpha channel.
+                            bitmap.setHasAlpha(false)
+                            val (how, quality) = when (format) {
+                                ReplaceFormat.PNG -> android.graphics.Bitmap.CompressFormat.PNG to 100
+                                ReplaceFormat.WEBP_LOSSLESS -> android.graphics.Bitmap.CompressFormat.WEBP_LOSSLESS to 100
+                                else -> android.graphics.Bitmap.CompressFormat.WEBP_LOSSY to ReplaceRules.QUALITY
+                            }
+                            val ok = out.outputStream().buffered(256 * 1024).use { bitmap.compress(how, quality, it) }
+                            if (!ok) throw SaveFailedException("Saver.renderReplacement: the $format encoder refused")
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    }
+                    plan.width to plan.height
+                }
+                // The original's own metadata, never a date it did not have: a replace is not a new photo.
+                if (exif.isNotEmpty() || format == ReplaceFormat.JPEG) {
+                    ExifInterface(out).apply {
+                        for ((tag, value) in ExifCarry.plan(exif, false, 0L, ZoneId.systemDefault(), width, height, item.cameraDateMs)) {
+                            setAttribute(tag, value)
+                        }
+                        saveAttributes()
+                    }
+                }
+                onProgress(1f)
+                Replacement(out, work, width, height)
+            } catch (e: Throwable) {
+                work.deleteRecursively()
+                throw when (e) {
+                    is SaveFailedException, is kotlinx.coroutines.CancellationException -> e
+                    is ImageTooLargeException -> SaveFailedException("Saver.renderReplacement: ${e.message}", e, tooLarge = true)
+                    is OutOfMemoryError -> SaveFailedException("Saver.renderReplacement: out of memory for ${item.width} x ${item.height}", e, tooLarge = true)
+                    is Exception -> SaveFailedException("Saver.renderReplacement: ${e.javaClass.simpleName}: ${e.message}", e)
+                    else -> e
+                }
+            }
+        }
+
+    /**
      * Writes [from] into the hidden new row and shows it, or removes the row: a failed save never leaves a half-written
      * or empty photo in the library, and a row that never became visible is a failed save, not "Saved". Never touches
      * the original.
@@ -135,6 +222,18 @@ object Saver {
             }
             throw e
         }
+    }
+
+    /** Up to [max] bytes from the start of [input]. */
+    private fun readHead(input: java.io.InputStream, max: Int): ByteArray {
+        val b = ByteArray(max)
+        var n = 0
+        while (n < max) {
+            val r = input.read(b, n, max - n)
+            if (r < 0) break
+            n += r
+        }
+        return b.copyOf(n)
     }
 
     /** The phone's memory, for [DecodeBudget.forTotalMemory]; 0 when unknown. */
@@ -175,6 +274,9 @@ object Saver {
 
     /** Output rows per render band during export (a multiple of the encoder's 16-row strip). */
     private const val EXPORT_BAND_ROWS = 32
+
+    /** Bytes read from the start of a WebP to tell lossless from lossy. */
+    private const val HEAD_BYTES = 64 * 1024
 }
 
 /** A new library row being written; other apps do not see it until [publish]. */
