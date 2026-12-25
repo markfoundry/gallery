@@ -18,7 +18,7 @@ object BackupNotices {
 
     /**
      * One id each, or two notices replace each other (NotificationIdsTest): People's scan is 4107, Smart search 4108, the
-     * HEIC run 4108 and 4109 (its end notice), and "Copy to phone" 4121.
+     * HEIC run 4108 and 4109 (its end notice), model downloads 4121 and "Copy to phone" 4122.
      */
     const val NOTIFICATION_ID = 4120
     const val TITLE = "Backing up photos"
