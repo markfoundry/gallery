@@ -2,6 +2,7 @@ package com.markfoundry.gallery.convert
 
 import android.content.Context
 import android.util.Log
+import com.markfoundry.gallery.actions.BackupState
 import com.markfoundry.gallery.actions.OriginalBackups
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
@@ -14,6 +15,7 @@ import java.util.EnumMap
 import java.util.UUID
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,7 +41,11 @@ class ConvertEngine private constructor(private val app: Context) {
     class Scan(val candidates: List<Candidate>, val skipped: Map<SkipReason, Int>, val nowMs: Long, val key: Long, val jpgCount: Int)
 
     /** [quality] is HeifWriter's for this phone; [ratio] null when too few samples passed to say. */
-    data class Estimate(val preset: QualityPreset, val key: Long, val quality: Int, val ratio: Double?, val savingBytes: Long, val neededFree: Long)
+    data class Estimate(val preset: QualityPreset, val key: Long, val quality: Int, val ratio: Double?) {
+        fun savingFor(bytes: Long): Long = ratio?.let { SpaceEstimate.saving(bytes, it) } ?: 0L
+
+        fun neededFor(bytes: Long): Long = SpaceEstimate.neededFree(bytes, ratio ?: 1.0)
+    }
 
     data class State(
         val support: Support = Support.CHECKING,
@@ -59,7 +65,7 @@ class ConvertEngine private constructor(private val app: Context) {
         val undoing: Boolean = false,
     )
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.e(TAG, "scope: failed", e) })
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -76,7 +82,7 @@ class ConvertEngine private constructor(private val app: Context) {
             val ok = runCatching { HeicSupport.check(app) }.getOrDefault(false)
             _state.update { it.copy(support = if (ok) Support.OK else Support.NONE) }
         }
-        scope.launch { reload(recover = true) }
+        reload(recover = true)
     }
 
     private fun port(converter: PhotoConverter?) = AndroidRunPort(app, converter, library)
@@ -87,8 +93,12 @@ class ConvertEngine private constructor(private val app: Context) {
         return ConvertRun(journal, port(converter), ConvertFiles.temp(app), log = { Log.i(TAG, it) })
     }
 
-    /** Re-reads the journal; with [recover], first puts right what a crash left (only when no run is going). */
+    /** Re-reads the journal off the main thread; with [recover], first puts right what a crash left (only when no run is going). */
     fun reload(recover: Boolean = false) {
+        scope.launch { reloadNow(recover) }
+    }
+
+    private fun reloadNow(recover: Boolean = false) {
         if (recover && runLock.tryLock()) {
             try {
                 journal.load()?.let { newRun().recover(it) }
@@ -110,8 +120,11 @@ class ConvertEngine private constructor(private val app: Context) {
     private fun quickContext(all: List<MediaItem>, nowMs: Long): QuickContext {
         val budget = HeicBudget.pixels(Runtime.getRuntime().maxMemory(), DecodeBudget.forTotalMemory(Saver.totalMemory(app)))
         val backups = OriginalBackups(File(app.noBackupFilesDir, OriginalBackups.DIR))
+        // Read only: the editor's own OriginalBackups deletes expired ones.
         val kept = backups.dir.listFiles()?.mapNotNull { f -> f.name.removeSuffix(".orig").takeIf { f.name.endsWith(".orig") }?.toLongOrNull() }
-            ?.filterTo(HashSet()) { backups.kept(it) != null } ?: emptySet()
+            ?.filterTo(HashSet()) { id ->
+                backups.note(id)?.let { it.state == BackupState.KEPT && nowMs - it.atMs in 0 until OriginalBackups.KEEP_MS } == true
+            } ?: emptySet()
         val heics = all.filter { it.mime.equals("image/heic", true) || it.mime.equals("image/heif", true) }
             .mapTo(HashSet()) { SkipRules.heicKey(it.relativePath, it.name) }
         return QuickContext(nowMs, onlyOlderThanWeek = false, pixelBudget = budget, keptBackups = kept, heicNames = heics)
@@ -148,16 +161,26 @@ class ConvertEngine private constructor(private val app: Context) {
             _state.update { it.copy(checking = 0 to pass.size) }
             HeicCodec().use { codec ->
                 val converter = PhotoConverter(app, codec)
-                pass.forEachIndexed { i, item ->
-                    job.ensureActive()
-                    when (val v = converter.inspect(item.id, includePortraits = true)) {
-                        is SkipRules.Verdict.Skip -> skip(v.reason)
-                        is SkipRules.Verdict.Convert -> candidates += Candidate(item, v.portrait)
+                try {
+                    pass.forEachIndexed { i, item ->
+                        job.ensureActive()
+                        val v = try {
+                            converter.inspect(item.id, includePortraits = true)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "scan: ${item.id} unreadable", e)
+                            SkipRules.Verdict.Skip(SkipReason.UNREADABLE)
+                        }
+                        when (v) {
+                            is SkipRules.Verdict.Skip -> skip(v.reason)
+                            is SkipRules.Verdict.Convert -> candidates += Candidate(item, v.portrait)
+                        }
+                        if (i % PROGRESS_EVERY == 0) _state.update { it.copy(checking = i to pass.size) }
                     }
-                    if (i % PROGRESS_EVERY == 0) _state.update { it.copy(checking = i to pass.size) }
+                    _state.update { it.copy(scan = Scan(candidates, skipped, now, key, jpgs.size)) }
+                } finally {
+                    if (scanKey == key) _state.update { it.copy(checking = null) }
                 }
             }
-            _state.update { it.copy(scan = Scan(candidates, skipped, now, key, jpgs.size), checking = null) }
         }
     }
 
@@ -168,14 +191,16 @@ class ConvertEngine private constructor(private val app: Context) {
     }
 
     /**
-     * The estimate (plan e, f): [SpaceEstimate.SAMPLES] eligible photos spread over the size range are really converted
-     * into the cache, from the preset's start quality up until every sample reaches its floor; that quality is the
-     * run's, and the samples' size ratio gives the saving.
+     * The estimate (plan e, f): [SpaceEstimate.SAMPLES] photos of the file check, spread over the size range, are really
+     * converted into the cache, from the preset's start quality up until every sample reaches its floor; that quality
+     * is the run's, and the samples' size ratio gives the saving. The options only filter the photos, so the ratio is
+     * kept when they change ([Estimate.savingFor]).
      */
-    fun estimate(preset: QualityPreset, portraits: Boolean, olderThanWeek: Boolean) {
-        val el = eligible(portraits, olderThanWeek) ?: return
-        if (el.items.isEmpty()) return
-        val key = ConvertPlan.fingerprint(el.items) * 31 + preset.ordinal
+    fun estimate(preset: QualityPreset) {
+        val scan = _state.value.scan ?: return
+        val pool = scan.candidates.map { it.item }
+        if (pool.isEmpty()) return
+        val key = scan.key * 31 + preset.ordinal
         val s = _state.value
         if (s.estimate?.key == key || (s.estimating && estimateKey == key)) return
         estimateKey = key
@@ -183,27 +208,28 @@ class ConvertEngine private constructor(private val app: Context) {
         estimateJob = scope.launch {
             val job = coroutineContext.job
             _state.update { it.copy(estimating = true) }
-            val picks = SpaceEstimate.samplePicks(el.items.map { it.sizeBytes }).map { el.items[it] }
-            val trials = HashMap<Int, List<SpaceEstimate.Sample>>()
-            val out = File(ConvertFiles.temp(app), "sample.heic")
-            val quality = HeicCodec().use { codec ->
-                val converter = PhotoConverter(app, codec)
-                QualityLadder.choose(preset) { q ->
-                    job.ensureActive()
-                    val results = picks.map { item -> item to converter.trial(item.id, q, portraits, out) }
-                    trials[q] = results.map { (item, r) ->
-                        val ok = r != null && r.first >= preset.floor && r.second <= item.sizeBytes * QualityLadder.MAX_RATIO
-                        SpaceEstimate.Sample(item.sizeBytes, if (ok) r!!.second else null)
-                    }
-                    Log.i(TAG, "estimate: q=$q ssim=${results.map { it.second?.first?.let { v -> "%.4f".format(v) } }}")
-                    results.mapNotNull { it.second?.first }
-                } ?: QualityLadder.MAX
+            try {
+                val picks = SpaceEstimate.samplePicks(pool.map { it.sizeBytes }).map { pool[it] }
+                val trials = HashMap<Int, List<SpaceEstimate.Sample>>()
+                val out = File(ConvertFiles.temp(app), "sample.heic")
+                val quality = HeicCodec().use { codec ->
+                    val converter = PhotoConverter(app, codec)
+                    QualityLadder.choose(preset) { q ->
+                        job.ensureActive()
+                        val results = picks.map { item -> item to converter.trial(item.id, q, includePortraits = true, out = out) }
+                        trials[q] = results.map { (item, r) ->
+                            val ok = r != null && r.first >= preset.floor && r.second <= item.sizeBytes * QualityLadder.MAX_RATIO
+                            SpaceEstimate.Sample(item.sizeBytes, if (ok) r!!.second else null)
+                        }
+                        Log.i(TAG, "estimate: q=$q ssim=${results.map { it.second?.first?.let { v -> "%.4f".format(v) } }} bytes=${results.map { "${it.second?.second}/${it.first.sizeBytes}" }}")
+                        results.mapNotNull { it.second?.first }
+                    } ?: QualityLadder.MAX
+                }
+                val ratio = SpaceEstimate.ratio(trials[quality].orEmpty())
+                _state.update { it.copy(estimate = Estimate(preset, key, quality, ratio)) }
+            } finally {
+                if (estimateKey == key) _state.update { it.copy(estimating = false) }
             }
-            val samples = trials[quality] ?: emptyList()
-            val ratio = SpaceEstimate.ratio(samples)
-            val saving = ratio?.let { SpaceEstimate.saving(el.bytes, it) } ?: 0L
-            val needed = SpaceEstimate.neededFree(el.bytes, ratio ?: 1.0)
-            _state.update { it.copy(estimate = Estimate(preset, key, quality, ratio, saving, needed), estimating = false) }
         }
     }
 
@@ -214,7 +240,7 @@ class ConvertEngine private constructor(private val app: Context) {
     /** Starts a run of what is eligible now with [options] at the estimate's quality. False when it cannot start. */
     fun start(options: RunOptions): Boolean {
         val s = _state.value
-        val estimate = s.estimate ?: return false
+        val estimate = s.estimate?.takeIf { it.preset == options.preset } ?: return false
         val el = eligible(options.includePortraits, options.onlyOlderThanWeek) ?: return false
         if (el.items.isEmpty() || s.running || s.run?.let { !it.ended || it.waitingForTrash().isNotEmpty() } == true) return false
         scope.launch {
@@ -224,7 +250,7 @@ class ConvertEngine private constructor(private val app: Context) {
             }
             cancelRequested = false
             _state.update { it.copy(lastEnd = null, progress = null) }
-            reload()
+            reloadNow()
             ConvertWork.enqueue(app, options.onlyWhileCharging)
         }
         return true
@@ -232,7 +258,8 @@ class ConvertEngine private constructor(private val app: Context) {
 
     /** The worker's body: the run under the lock, its progress mirrored here. */
     fun runWork(shouldStop: () -> Boolean, onProgress: (ConvertRun.Progress) -> Unit): ConvertRun.End {
-        if (!runLock.tryLock()) return ConvertRun.End.STOPPED
+        // Recovery at start or a Cancel may hold the lock for a moment; never give up the run for it.
+        runLock.lock()
         var end = ConvertRun.End.STOPPED
         try {
             BuiltInRemaps.register(app)
@@ -248,7 +275,7 @@ class ConvertEngine private constructor(private val app: Context) {
         } finally {
             _state.update { it.copy(running = false, lastEnd = end) }
             runLock.unlock()
-            reload()
+            reloadNow()
         }
     }
 
@@ -280,7 +307,7 @@ class ConvertEngine private constructor(private val app: Context) {
                     runLock.unlock()
                 }
             }
-            reload()
+            reloadNow()
         }
     }
 
@@ -312,7 +339,7 @@ class ConvertEngine private constructor(private val app: Context) {
     private fun confirmNow() {
         val run = journal.load() ?: return
         for (e in run.waitingForTrash()) if (library.state(e.sourceId) != false) journal.trashed(e.sourceId)
-        reload()
+        reloadNow()
     }
 
     /**
@@ -345,7 +372,7 @@ class ConvertEngine private constructor(private val app: Context) {
             val left = run.converted().filter { e -> e !in back && library.state(e.sourceId) == true }.map { it.sourceId }
             _state.update { it.copy(toRestore = left, undoing = left.isNotEmpty()) }
         }
-        reload()
+        reloadNow()
     }
 
     /** The JPGs of [toRestore] for the system Restore dialog, up to [ConvertPlan.DIALOG_CHUNK]. */

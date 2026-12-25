@@ -100,13 +100,19 @@ internal fun HeicToolCard(items: List<MediaItem>?, onOpen: () -> Unit, modifier:
 internal object HeicStatus {
     const val TITLE = "Save space: JPG to HEIC"
 
+    /** The estimate over every photo the file check passed (the options only narrow it down). */
+    private fun saving(s: ConvertEngine.State): Long {
+        val scan = s.scan ?: return 0L
+        return s.estimate?.savingFor(scan.candidates.sumOf { it.item.sizeBytes }) ?: 0L
+    }
+
     fun card(s: ConvertEngine.State): String? {
         val run = s.run
         return when {
             s.running -> s.progress?.let { ConvertText.progress(it.done, it.total, it.savedBytes) } ?: "Converting"
             run != null && !run.ended -> "Paused at ${CleanupFormat.count(run.total - run.todo().size)} of ${CleanupFormat.count(run.total)}"
             run != null && run.waitingForTrash().isNotEmpty() -> "${CleanupFormat.count(run.waitingForTrash().size, "JPG", "JPGs")} ready for Trash"
-            s.estimate?.ratio != null && s.estimate.savingBytes > 0 -> "${ConvertText.estimate(s.estimate.savingBytes)} smaller"
+            saving(s) > 0 -> "${ConvertText.estimate(saving(s))} smaller"
             s.card != null && s.card.first > 0 -> ConvertText.eligible(s.card.first, s.card.second)
             run != null && run.undoable().isNotEmpty() -> "${CleanupFormat.count(run.converted().size)} converted, Undo all available"
             else -> null
@@ -142,9 +148,14 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
     val run = s.run
     // A run still needing something (or its result) is shown instead of the options; "Convert more" goes back to them.
     val showRun = run != null && (!run.ended || run.waitingForTrash().isNotEmpty() || s.toRestore.isNotEmpty() || s.undoing || !more)
-    LaunchedEffect(s.support, eligible, preset, showRun) {
-        if (s.support == ConvertEngine.Support.OK && !showRun && eligible != null) engine.estimate(preset, portraits, older)
+    LaunchedEffect(s.support, s.scan, preset, showRun) {
+        if (s.support == ConvertEngine.Support.OK && !showRun && s.scan != null) engine.estimate(preset)
     }
+    val estimate = s.estimate?.takeIf { it.preset == preset }
+    val allowLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) items?.let { engine.scan(it, force = true) }
+    }
+    val onAllowLocation = { allowLocation.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) }
     val onlyCharging = charging ?: ((eligible?.items?.size ?: 0) > ConvertPlan.CHARGING_DEFAULT_OVER)
     val askNotifications = rememberNotificationAsk()
 
@@ -182,10 +193,12 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
                 s.checking?.let { (done, total) -> if (total > 0) done.toFloat() / total else 0f },
                 Modifier.padding(padding),
             )
-            eligible == null || eligible.items.isEmpty() -> NothingBody(eligible, padding)
+            eligible == null || eligible.items.isEmpty() -> NothingBody(eligible, padding, onAllowLocation)
             else -> OptionsBody(
                 eligible = eligible,
                 s = s,
+                estimate = estimate,
+                onAllowLocation = onAllowLocation,
                 preset = preset,
                 portraits = portraits,
                 older = older,
@@ -195,7 +208,7 @@ internal fun HeicConvertScreen(items: List<MediaItem>?, onBack: () -> Unit) {
                 onPortraits = { portraits = it },
                 onOlder = { older = it },
                 onCharging = { charging = it },
-                freeBytes = remember(s.estimate) { engine.freeBytes() },
+                freeBytes = remember(estimate) { engine.freeBytes() },
                 onConvert = { confirm = true },
             )
         }
@@ -280,7 +293,7 @@ private fun contentPadding(padding: PaddingValues) = PaddingValues(
 )
 
 @Composable
-private fun NothingBody(eligible: Eligible?, padding: PaddingValues) {
+private fun NothingBody(eligible: Eligible?, padding: PaddingValues, onAllowLocation: () -> Unit) {
     val skipped = eligible?.skipped.orEmpty()
     if (skipped.values.sum() == 0) {
         EmptyState(Icons.Outlined.Info, "No JPGs to convert", Modifier.padding(padding), body = "There are no JPG photos in your library outside hidden folders.")
@@ -289,7 +302,7 @@ private fun NothingBody(eligible: Eligible?, padding: PaddingValues) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding(padding).withBar(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         item { Text("Nothing to convert", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }) }
         item { Text("Every JPG here stays as it is, for these reasons:", style = MaterialTheme.typography.bodyMedium) }
-        reasons(skipped)
+        reasons(skipped, onAllowLocation)
     }
 }
 
@@ -301,12 +314,20 @@ private fun PaddingValues.withBar(): PaddingValues = PaddingValues(
     bottom = barClearance() + Spacing.m,
 )
 
-private fun LazyListScope.reasons(skipped: Map<SkipReason, Int>) {
+/** Why JPGs stay, most first. Photo location access can be allowed from its row (those photos are then checked again). */
+private fun LazyListScope.reasons(skipped: Map<SkipReason, Int>, onAllowLocation: (() -> Unit)? = null) {
     val rows = skipped.entries.filter { it.value > 0 }.sortedByDescending { it.value }
     if (rows.isEmpty()) return
     item(key = "reasons") {
         SegmentedList {
-            for ((reason, n) in rows) item(headline = reason.count(n).replaceFirstChar { it.uppercase() }, supporting = reason.why)
+            for ((reason, n) in rows) {
+                val allow = onAllowLocation?.takeIf { reason == SkipReason.LOCATION_HIDDEN }
+                item(
+                    headline = reason.count(n).replaceFirstChar { it.uppercase() },
+                    supporting = reason.why,
+                    trailing = allow?.let { a -> { TextButton(onClick = a) { Text(dotCase("Allow")) } } },
+                )
+            }
         }
     }
 }
@@ -315,6 +336,8 @@ private fun LazyListScope.reasons(skipped: Map<SkipReason, Int>) {
 private fun OptionsBody(
     eligible: Eligible,
     s: ConvertEngine.State,
+    estimate: ConvertEngine.Estimate?,
+    onAllowLocation: () -> Unit,
     preset: QualityPreset,
     portraits: Boolean,
     older: Boolean,
@@ -327,8 +350,7 @@ private fun OptionsBody(
     freeBytes: Long,
     onConvert: () -> Unit,
 ) {
-    val estimate = s.estimate
-    val needed = estimate?.neededFree ?: 0L
+    val needed = estimate?.neededFor(eligible.bytes) ?: 0L
     val tooFull = estimate != null && freeBytes in 0 until needed
     LazyColumn(Modifier.fillMaxSize(), contentPadding = contentPadding(padding).withBar(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         item(key = "summary") {
@@ -337,7 +359,7 @@ private fun OptionsBody(
                 val line = when {
                     s.estimating || estimate == null -> "Working out the saving on a few photos"
                     estimate.ratio == null -> "Couldn't estimate the saving: most sample photos would stay JPG"
-                    else -> "${ConvertText.estimate(estimate.savingBytes)} smaller (estimate), once the JPGs leave Trash"
+                    else -> "${ConvertText.estimate(estimate.savingFor(eligible.bytes))} smaller (estimate), once the JPGs leave Trash"
                 }
                 Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 if (s.estimating) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = Spacing.xs))
@@ -385,7 +407,7 @@ private fun OptionsBody(
         }
         if (eligible.skipped.values.sum() > 0) {
             item(key = "kept") { GroupTitle("Staying as JPG") }
-            reasons(eligible.skipped)
+            reasons(eligible.skipped, onAllowLocation)
         }
     }
 }

@@ -22,8 +22,10 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.markfoundry.gallery.R
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 /**
  * Runs the journal's run (plan h): in the foreground with a progress notification and a Pause action, one photo at a
@@ -34,8 +36,10 @@ class ConvertWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val engine = ConvertEngine.get(applicationContext)
         val foreground = goForeground()
-        val end = engine.runWork(shouldStop = { isStopped }) { p ->
-            if (foreground) setForegroundAsync(ConvertNotifications.progress(applicationContext, id, p))
+        val end = withContext(Dispatchers.IO) {
+            engine.runWork(shouldStop = { isStopped }) { p ->
+                if (foreground) setForegroundAsync(ConvertNotifications.progress(applicationContext, id, p))
+            }
         }
         if (!isStopped) ConvertNotifications.finished(applicationContext, end, engine.journal.load())
         Log.i(TAG, "doWork: $end")
