@@ -109,22 +109,40 @@ class PhotoConverter(context: Context, private val codec: HeicCodec) {
         }
     }
 
-    /** Encodes [frame] at [quality] into [out] and checks it: the luma SSIM, or null when it did not come back right. */
-    fun encodeChecked(frame: Frame, quality: Int, out: File): Double? {
+    /**
+     * Encodes [frame] at [quality] into [out] and checks it against [preset]: the SSIM score ([Fidelity.score]: the luma
+     * SSIM, held under the floor when a tile is bad), or null when it did not come back right.
+     */
+    fun encodeChecked(frame: Frame, quality: Int, out: File, preset: QualityPreset): Double? {
         codec.encode(frame.pixels, frame.width, frame.height, quality, frame.exif, out)
-        return check(out, frame.pixels, frame.width, frame.height)
+        return check(out, frame.pixels, frame.width, frame.height, preset)
     }
 
-    /** One sample of the estimate: the HEIC's SSIM and size at [quality], or null when the photo stays a JPG. */
-    fun trial(id: Long, quality: Int, allow: Allow, out: File): Pair<Double, Long>? {
-        val f = (prepare(id, allow) as? Prepared.Ready)?.frame ?: return null
+    /** One sample of the estimate at one quality: the HEIC it made, or why the photo stays a JPG. */
+    sealed interface Trial {
+        data class Made(val ssim: Double, val heicBytes: Long) : Trial
+
+        data class Stayed(val reason: SkipReason) : Trial
+    }
+
+    /** One sample of the estimate: the HEIC's SSIM and size at [quality], or the reason the photo stays a JPG. Never throws for a photo that cannot be read. */
+    fun trial(id: Long, preset: QualityPreset, quality: Int, allow: Allow, out: File): Trial {
+        val f = try {
+            when (val p = prepare(id, allow)) {
+                is Prepared.Kept -> return Trial.Stayed(p.reason)
+                is Prepared.Ready -> p.frame
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "trial: $id could not be read", e)
+            return Trial.Stayed(SkipReason.UNREADABLE)
+        }
         return try {
-            encodeChecked(f, quality, out)?.let { it to out.length() }
+            encodeChecked(f, quality, out, preset)?.let { Trial.Made(it, out.length()) } ?: Trial.Stayed(SkipReason.FAILED_CHECK)
         } catch (e: OutOfMemoryError) {
-            null
+            Trial.Stayed(SkipReason.TOO_LARGE)
         } catch (e: Exception) {
             Log.w(TAG, "trial: $id failed at quality $quality", e)
-            null
+            Trial.Stayed(SkipReason.FAILED_CHECK)
         } finally {
             out.delete()
         }
@@ -145,7 +163,7 @@ class PhotoConverter(context: Context, private val codec: HeicCodec) {
         while (true) {
             tries++
             val check = try {
-                encodeChecked(frame, q, out)
+                encodeChecked(frame, q, out, preset)
             } catch (e: OutOfMemoryError) {
                 out.delete()
                 return Outcome.Kept(SkipReason.TOO_LARGE)
@@ -180,9 +198,9 @@ class PhotoConverter(context: Context, private val codec: HeicCodec) {
 
     /**
      * Decodes the HEIC and compares it with [frame]: null when the size differs or the colour moved (chroma mean
-     * difference above [MAX_CHROMA_DIFF]); otherwise the luma SSIM.
+     * difference above [MAX_CHROMA_DIFF]); otherwise the score of [Fidelity] for [preset]. A bad tile is logged.
      */
-    private fun check(heic: File, frame: ByteArray, w: Int, h: Int): Double? {
+    private fun check(heic: File, frame: ByteArray, w: Int, h: Int, preset: QualityPreset): Double? {
         val back = HeicDecode.srgb(ImageDecoder.createSource(heic))
         try {
             if (back.width != w || back.height != h) return null
@@ -191,7 +209,9 @@ class PhotoConverter(context: Context, private val codec: HeicCodec) {
             val u = PlaneCompare.meanAbsDiff(frame, again, y, y + y / 4)
             val v = PlaneCompare.meanAbsDiff(frame, again, y + y / 4, frame.size)
             if (u > MAX_CHROMA_DIFF || v > MAX_CHROMA_DIFF) return null
-            return PlaneCompare.ssim(frame, again, w, h)
+            val f = PlaneCompare.fidelity(frame, again, w, h)
+            if (!f.tilesOk(preset)) Log.i(TAG, "check: a tile is off, ssim=${"%.4f".format(f.ssim)} worstTileSsim=${"%.3f".format(f.worstTileSsim)} worstTileChroma=${"%.1f".format(f.worstTileChroma)}")
+            return f.score(preset)
         } finally {
             back.recycle()
         }

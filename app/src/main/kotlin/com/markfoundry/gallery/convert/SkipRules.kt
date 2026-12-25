@@ -4,6 +4,7 @@ import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.edit.MediaFeatures
+import java.util.Locale
 
 /**
  * Why a JPG keeps its JPG (docs/HEIC-CONVERT-PLAN.md, d). [one] and [many] name the photos in a count ("14 Motion
@@ -11,7 +12,7 @@ import com.markfoundry.gallery.edit.MediaFeatures
  */
 enum class SkipReason(val one: String, val many: String, val why: String) {
     NOT_JPEG("photo that isn't a JPG", "photos that aren't JPGs", "Only JPGs are converted."),
-    ODD_SIZE("photo with an odd size", "photos with an odd size", "Their width or height is an odd number of pixels, and you chose not to trim the last pixel row or column."),
+    ODD_SIZE("photo with an odd size", "photos with an odd size", "Their width or height is an odd number of pixels. Trimming the last pixel row or column is off (or the photo is too thin to trim)."),
     TOO_LARGE("photo too large", "photos too large", "Too many pixels to convert in this phone's memory."),
     ALREADY_SMALL("already small", "already small", "They would save little: small files barely shrink and lose detail twice."),
     TOO_RECENT("from the last 7 days", "from the last 7 days", "You chose only photos older than 7 days."),
@@ -39,7 +40,7 @@ enum class SkipReason(val one: String, val many: String, val why: String) {
     /** The heading in the reasons list: "Motion Photos", "Already small". */
     val title: String get() = many.replaceFirstChar { it.uppercase() }
 
-    fun count(n: Int): String = CleanupFormat.count(n, one, many)
+    fun count(n: Int, locale: Locale = Locale.getDefault()): String = CleanupFormat.count(n, one, many, locale)
 
     /** Failures at run time (the photo was tried) rather than rules checked before. */
     val failure: Boolean get() = this == FAILED_CHECK || this == NOT_SAVED || this == UNREADABLE
@@ -83,9 +84,10 @@ object SkipRules {
 
         /**
          * What the photo needs the user's say on (each flag is a choice in [Allow]): [portrait] (a Samsung portrait whose
-         * depth data goes), [ultraHdr] (only the base picture is kept), [extraImages] (pictures beyond the gain map go).
+         * depth data goes), [ultraHdr] (only the base picture is kept), [extraImages] (pictures beyond the gain map go),
+         * [oddSize] (the last pixel row or column goes: read from the file's own frame size, not from MediaStore's).
          */
-        data class Convert(val portrait: Boolean, val ultraHdr: Boolean = false, val extraImages: Boolean = false) : Verdict
+        data class Convert(val portrait: Boolean, val ultraHdr: Boolean = false, val extraImages: Boolean = false, val oddSize: Boolean = false) : Verdict
     }
 
     /** "dcim/camera/|img_9": a folder and a base name, without case, so IMG_9.jpg finds IMG_9.HEIC. */
@@ -131,7 +133,7 @@ object SkipRules {
         if (ultraHdr && !allow.ultraHdr) return Verdict.Skip(SkipReason.ULTRA_HDR)
         if (extraImages && !allow.extraImages) return Verdict.Skip(SkipReason.EXTRA_IMAGES)
         if (portrait && !allow.portraits) return Verdict.Skip(SkipReason.PORTRAIT)
-        return Verdict.Convert(portrait, ultraHdr, extraImages)
+        return Verdict.Convert(portrait, ultraHdr, extraImages, oddSize = OddSize.isOdd(info.frame.width, info.frame.height))
     }
 
     /**

@@ -191,8 +191,17 @@ class SkipRulesTest {
     }
 
     @Test
-    fun theCountInAReasonRowHasThousandsSeparatorsLikeTheTotals() {
-        assertEquals("${CleanupFormat.count(4017)} already small", SkipReason.ALREADY_SMALL.count(4017))
-        assertEquals("1 photo with extra images inside", SkipReason.EXTRA_IMAGES.count(1))
+    fun theCountInAReasonRowHasThousandsSeparatorsInTheLocale() {
+        assertEquals("4,017 already small", SkipReason.ALREADY_SMALL.count(4017, java.util.Locale.US))
+        assertEquals("4.017 already small", SkipReason.ALREADY_SMALL.count(4017, java.util.Locale.GERMANY))
+        assertEquals("1 photo with extra images inside", SkipReason.EXTRA_IMAGES.count(1, java.util.Locale.US))
+    }
+
+    @Test
+    fun anOddSizeIsReadFromTheFilesOwnFrameNotFromMediaStore() {
+        fun verdict(w: Int, h: Int) = SkipRules.fromFile(facts(Jpeg.file(Jpeg.exif(TiffBuilder(false).camera()), Jpeg.sof(w = w, h = h), Jpeg.scan())), Allow(), true)
+        assertEquals(SkipRules.Verdict.Convert(portrait = false, oddSize = true), verdict(4001, 3000))
+        assertEquals(SkipRules.Verdict.Convert(portrait = false, oddSize = true), verdict(4000, 3001))
+        assertEquals(SkipRules.Verdict.Convert(portrait = false, oddSize = false), verdict(4000, 3000))
     }
 }
