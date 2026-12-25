@@ -2,6 +2,8 @@
 
 The icon is the **Leaf bloom**: five white leaves, all turned the same way, around an open centre, on a Persimmon tile. Persimmon `#CC4A1E` is the app's accent, so the icon and the UI share one colour.
 
+**Trial (26 Dec 2026):** the app currently carries **Bloom sunrise, Ink / Afterglow** (`tools/icon3d/apply.sh 6 round5 Ink Afterglow`): a five-leaf bloom in five hues over a persimmon hill on an ink tile. The Leaf bloom below is the previous icon and the brand kit in `docs/brand/` still draws it until the choice is final. To go back: `tools/icon3d/apply.sh 1 round5 Persimmon White`.
+
 Full decision record, with every score and every alternative: `docs/brand/ROUND5.md`. Brand kit: `docs/brand/README.md`.
 
 ## Why it looks like this
