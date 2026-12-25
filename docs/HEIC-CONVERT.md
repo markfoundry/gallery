@@ -142,6 +142,65 @@ camera JPGs and how many fall under "vivid colours", real time per photo and bat
 foreground service under One UI's battery rules, the system Trash dialog for 200 photos and Samsung Gallery's view
 of the HEICs and of the JPGs in Trash, and whether DATE_TAKEN and the favourite mark show in Samsung Gallery.
 
+## From the photo's own menu: Convert to HEIC... and Compress... (owner request 12-25)
+
+In the viewer's More menu (a JPG gets both, a PNG or WebP gets Compress; not videos, GIF, HEIC, AVIF or Trash items) and in
+the selection menu (before Details). Code: `convert/Single*.kt`, `convert/CompressPlan.kt`, `ui/viewer/convert/*`.
+
+**Convert to HEIC...** A Dot sheet. For one photo the HEIC is really made (off the main thread, background priority, with a
+spinner) at the chosen quality and shown as "about 3.1 MB to 1.4 MB, 53% smaller"; High starts at 70 and Smaller at 65 with
+the preset's SSIM floor, one retry 10 higher, and "This photo would not get smaller, so it stays a JPG" when the HEIC is not
+at least 10 % smaller. That checked file is kept in `cache/heic-convert/single-preview` and published as it is when Convert
+is tapped at the same setting (one encode, not two). The bulk skip reasons become findings (`SingleRules`): warnings the
+owner ticks (Motion Photo as a still, Ultra HDR, extra images, Portrait, vivid colours), notes (odd size trimmed by one
+pixel row or column, already small, dated by its file only: the HEIC keeps that date through a date set in Photos), and
+blocks (not a JPG, too large for memory, a HEIC of that name already there, unusual JPEG, Samsung edit history or data the
+app cannot read, data after the picture nothing explains, location access off, damaged EXIF, unreadable, no gain). "Keep the
+JPG" (default) saves `<name>.heic` beside it and touches nothing else. "Move the JPG to Trash" remaps favourites, albums,
+People, tags, dates and memory covers to the HEIC (`MediaIdRemap`, now with tags), then asks the system for Trash; a JPG
+that Android then did not trash (declined, or no answer in two minutes) gets its stores back and both files stay, and the
+line says "The JPG stayed". Undo (the shell's snackbar) restores the JPG, confirms it is out of Trash, reverses the remap, and
+only then deletes the HEIC (`SingleUndo`).
+
+**Compress...** Medium (quality 80), Small (65), Tiny (50), and Resize: keep, 2048, 1600 or 1080 px on the long side (only
+the ones that shrink this photo). The size is read off the real photo: decoded once at the target size
+(`ImageDecoder.setTargetSize`, held only while the sheet is open), compressed into a stream that only counts, debounced 250
+ms and replaced when a chip moves. PNG and lossless WebP have no quality, so only Resize is offered. Saved as
+`<name>_compressed.jpg` (numbered when taken) with its EXIF, date and location unless "Remove location" is on, or over the
+original through `OriginalWrites.replace` (backup, checked write, Undo for an hour) when Settings > When saving an edit and
+the photo (`ReplaceRules`) allow it; Ask offers both, Copy offers a copy only, Replace starts on replacing. Nothing is saved
+that is not smaller. Ultra HDR and Motion Photos ask for a tick (the gain map and the moving part are dropped) and are
+copy-only. A selection is always saved as copies.
+
+**Runs.** `SingleEngine` is the app's, not the sheet's: a run continues when the viewer closes or the phone turns, and its
+result (and Undo) comes in the shell's snackbar. Conversion is the bulk tool's own `ConvertRun` loop over its own journal
+(`no_backup/heic-convert/single.jsonl`, deleted at the end, recovered at the next start like the bulk run) and its own temp
+folders; the bulk journal is never touched. One run at a time (`SingleGate`), never beside a bulk run ("A bulk conversion
+is running.").
+
+**For the integrator.**
+- `ConvertEngine`'s run lock is private and that file is heicmax's, so a single run only reads the bulk state. The other
+  direction needs one line each in `ConvertEngine.start` and `runWork`: refuse while `SingleGate.gate.busy`.
+- "A selection of more than about 10 photos uses the bulk worker" is not done: the worker's journal has no "keep the JPG"
+  mode and no item list. Selections of any size run in the app's process with progress and Cancel in the sheet.
+- `DateOverrideStore.setKeys` got an `estimated` parameter; `BuiltInRemaps` registers tags.
+
+**UNVERIFIED (nothing here was tuned on real photos).** Check each on the S24.
+1. Start qualities 70 and 65 and their floors 0.98 and 0.96 were tuned on the emulator's software encoder; the S24's hardware
+   encoder maps quality its own way and a single photo has no per-phone ladder. Convert five camera JPGs, read the sizes (the
+   emulator gave 0.5 to 0.6) and look at one at 100 %.
+2. "At least 10 % smaller" for one photo you chose: it may be too strict for an owner who only wants the HEIC.
+3. Compress qualities 80, 65 and 50 and the 2,000 byte allowance for the carried EXIF in the estimate: compare the estimate
+   with the saved size on five photos (expect within a few percent).
+4. Vivid colours (more than 1 % of the photo outside sRGB by more than 3/255) is a warning here; Samsung edit history and
+   other Samsung data are blocks even with the JPG kept: they could be warnings when the JPG stays.
+5. Two minutes to answer the system's Trash dialog; an answer after that leaves the JPG in Trash with its stores on the
+   HEIC reversed (restore it from Trash and nothing is lost).
+6. A photo dated only by its file keeps its date through a date set in Photos (shown as an estimate): check where the HEIC sorts.
+7. The sizes of 12 MP and larger photos: peak memory is the decoded picture plus the I420 frame plus the encoder's two
+   buffers (about 4.5 bytes a pixel); the same budget as the bulk tool decides "too large".
+8. The encode runs at background priority on the app's thread; HeifWriter's own handler thread keeps its default priority.
+
 ## Code
 
 `convert/`: `JpegStructure`, `ExifBlock`, `SamsungTrailer`, `SkipRules`, `SpaceEstimate`, `QualityLadder`, `I420`

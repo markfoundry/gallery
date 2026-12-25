@@ -73,6 +73,7 @@ Change one of a look's settings and it becomes Custom, so your tweaks are kept. 
 - Videos start muted. Choose Off, Muted or With sound.
 - GIFs and animated WebP play. Motion Photos play their moving part.
 - **Cut out subject** (More menu): lifts the person, pet or object out of the background on the phone. Preview it on see-through, white, black or colour, soften the edge, add a white sticker border, then share it as a PNG, save it as a new PNG copy or copy it. The original is never changed.
+- **Convert to HEIC** and **Compress** (More menu, and the selection menu for several photos): turn a JPG into a smaller HEIC, or shrink a JPG, PNG or WebP by quality and size, and see the new size before you save. The JPG is kept unless you choose to move it to Trash; a compressed photo is saved as a copy or replaces the original, as you set for edits. Both have Undo.
 
 ### Editing
 

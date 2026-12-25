@@ -151,6 +151,16 @@ object PrivacyReport {
                 "and whether this phone can make HEIC",
         ),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "heic-convert", "A photo while its HEIC is made and checked, deleted once it is in your library"),
+        // heicsingle: "Convert to HEIC..." and "Compress..." on one photo or a selection.
+        Stored(
+            StoreGroup.TEMPORARY, Folder.NO_BACKUP, "heic-convert/single.jsonl",
+            "The one-photo or selection conversion that is running (which photos, and how far each got), so a restart after a crash puts it right; deleted when it ends",
+        ),
+        Stored(
+            StoreGroup.TEMPORARY, Folder.CACHE, "heic-convert/single-preview",
+            "The test HEIC the Convert sheet makes to show its true size, deleted when the sheet closes or the conversion uses it",
+        ),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "heic-convert/single", "A photo while its HEIC or its smaller copy is made and checked, deleted once it is in your library"),
         // Tags (12-25): your own work, kept in the app only and never written into the photos.
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "tag-labels.bin", "Numbers for about 60 everyday words (beach, food, receipt...), made on this phone from the Smart search model, to suggest tags"),
         Stored(StoreGroup.CHOICES, Folder.DATABASES, "tags.db", "Tags, star ratings and colour labels you set on photos (the photo files are not changed)"),

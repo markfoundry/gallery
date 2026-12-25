@@ -51,6 +51,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Map screen (land dots, photo dots in the theme colours, zoom and recenter buttons, "no location" chip) | Yes (kit chip and buttons, canvas reads the look's colours) | Emulator (Standard look, light); Dot and dark are code |
 | Map cluster sheet and the "Open all" photo list | Yes (kit `ModalBottomSheet`, `MediaGrid`) | Emulator (Standard look, light); Dot and dark are code |
 | Map empty states (reading, no permission, no GPS) | Yes (shared `EmptyState`) | Code |
+| Convert to HEIC... and Compress... sheets (viewer > More, selection menu): kit sheet, chips, checkbox, switch, loader, progress, outlined choice rows, dot heading | Yes | Code (kit guard test); emulator in Dot noted in HEIC-CONVERT.md |
 | Tags: Library card, Tags list, a tag's grid, tag options sheet | Yes (dot heading, mono counts, outlined groups) | Code |
 | Tags: tag sheet from the selection menu, Info sheet tags row (chips, stars, colour dots) | Yes (kit sheet, chips, dot heading) | Code |
 | Tags: "Tags could not be read" notice (Info row, Tag sheet, Tags list) with Try again | Yes (text and a kit text button, scheme colours) | Code |
