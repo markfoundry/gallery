@@ -14,6 +14,7 @@ import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.Albums
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -109,6 +110,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     val indexStatus: StateFlow<IndexStatus> = _status.asStateFlow()
 
     private val gate = RefreshGate()
+    private val trashGate = TrashGate()
     private val rebuildAsked = AtomicBoolean(false)
     private val publishLock = Any()
     private var publishedVersion = preloaded?.version ?: -1L
@@ -179,7 +181,13 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
             _access.value = access
             _canManage.value = MediaManage.isGranted(app)
             val stamp = if (access == Access.NONE) null else withContext(Dispatchers.IO) { LibraryStamp.read(app, access) }
-            if (!gate.covers(stamp)) refresh()
+            if (!gate.covers(stamp)) {
+                refresh()
+            } else if (access != Access.NONE) {
+                // Nothing changed in the store, but the zone or the day may have: file-name and offset-less EXIF dates
+                // are worked out again (review 1225b, P2 14).
+                withContext(Dispatchers.IO) { index.refreshDates()?.let(::publish) }
+            }
         }
     }
 
@@ -212,6 +220,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
             return null
         }
         gate.started(access)
+        trashGate.loading()
         val rebuild = rebuildAsked.getAndSet(false)
         val synced = withContext(Dispatchers.IO) {
             // The saved index first (a cold start): the grid draws it while MediaStore is read.
@@ -235,9 +244,11 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
             if (synced is SyncResult.Done) {
                 val trash = (binRead as? MediaRead.Items)?.items
                 if (trash != null) _trashed.value = trash
-                // Without the trash read, the live list shows but is not confirmed: People would take trashed photos
-                // for gone.
-                publish(synced.snapshot, confirm = trash != null)
+                // Without the trash read, the live list shows but is not confirmed (nor is any later publish until a
+                // load reads the Trash): People would take trashed photos for gone.
+                trashGate.trashRead(trash != null)
+                // The newest state: the EXIF step may have published past this sync's meanwhile.
+                publish(index.snapshot() ?: synced.snapshot)
                 if (trash == null) return@withContext null
             }
             synced
@@ -267,7 +278,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
      * Shows [snap] unless something newer is on screen already. Called from the load's IO thread and the EXIF thread;
      * setting a StateFlow compares the old and new values (a whole-library equals), so not on the main thread.
      */
-    private fun publish(snap: IndexSnapshot, confirm: Boolean = snap.confirmed) {
+    private fun publish(snap: IndexSnapshot) {
         synchronized(publishLock) {
             if (snap.version < publishedVersion) return
             publishedVersion = snap.version
@@ -279,7 +290,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
                 }
                 byIdOf = list
             }
-            if (confirm && snap.confirmed && snap.complete) _confirmed.value = list
+            if (trashGate.allows(snap)) _confirmed.value = list
         }
     }
 
@@ -290,7 +301,10 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
      */
     private fun startExifDates() {
         if (exifJob?.isActive == true) return
-        exifJob = viewModelScope.launch(exifThread) {
+        // A file that makes the reader throw must not take the app down (review 1225b, P2 8): the loop ends, and the next
+        // load starts it again past what was saved.
+        val failed = CoroutineExceptionHandler { _, e -> Log.e(TAG, "startExifDates: the EXIF step stopped", e) }
+        exifJob = viewModelScope.launch(exifThread + failed) {
             var waiting: IndexSnapshot? = null
             var lastPublish = 0L
             var inPass = 0

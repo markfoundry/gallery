@@ -67,4 +67,24 @@ class RefreshGateTest {
         assertFalse(gate.covers(stamp(1)))
         assertTrue(gate.request())
     }
+
+    @Test
+    fun aStateIsConfirmedOnlyWhileTheLatestTrashReadSucceeded() {
+        val trash = TrashGate()
+        val synced = IndexSnapshot(emptyList(), 3, confirmed = true, complete = true)
+        assertFalse("nothing read yet", trash.allows(synced))
+        trash.loading()
+        trash.trashRead(ok = true)
+        assertTrue(trash.allows(synced))
+        assertFalse("the saved copy at start", trash.allows(IndexSnapshot(emptyList(), 4, confirmed = false, complete = true)))
+        assertFalse("a first build's first rows", trash.allows(IndexSnapshot(emptyList(), 5, confirmed = true, complete = false)))
+        // The next load's Trash read fails: later publishes (EXIF, date edits, verify) confirm nothing until one succeeds.
+        trash.loading()
+        assertFalse(trash.allows(synced))
+        trash.trashRead(ok = false)
+        assertFalse(trash.allows(IndexSnapshot(emptyList(), 6, confirmed = true, complete = true)))
+        trash.loading()
+        trash.trashRead(ok = true)
+        assertTrue(trash.allows(IndexSnapshot(emptyList(), 7, confirmed = true, complete = true)))
+    }
 }

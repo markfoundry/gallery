@@ -93,3 +93,26 @@ internal class RefreshGate {
         return running && runningAccess == stamp.access && (runningStamp == null || runningStamp == stamp)
     }
 }
+
+/**
+ * Whether a library state may be confirmed, that is handed to what forgets photos missing from it (People, Cleanup,
+ * album reconcile): only a whole, synced state ([IndexSnapshot.confirmed], [IndexSnapshot.complete]) while the Trash
+ * read of the latest load succeeded (review 1225b, P2 2). Without that read a photo trashed elsewhere is in neither
+ * list and would read as deleted, whichever publish (a load, the EXIF step, a date change) came next.
+ */
+internal class TrashGate {
+    @Volatile
+    private var trashRead = false
+
+    /** A load starts: nothing is confirmed until its Trash read is in. */
+    fun loading() {
+        trashRead = false
+    }
+
+    /** The load's Trash read: [ok] when it answered (and the Trash list on screen is its answer). */
+    fun trashRead(ok: Boolean) {
+        trashRead = ok
+    }
+
+    fun allows(snap: IndexSnapshot): Boolean = trashRead && snap.confirmed && snap.complete
+}
