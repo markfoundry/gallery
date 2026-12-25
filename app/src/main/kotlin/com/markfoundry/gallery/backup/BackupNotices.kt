@@ -15,7 +15,9 @@ object BackupNotices {
     const val CHANNEL_ID = "photo_backup"
     const val CHANNEL_NAME = "Back up photos"
     const val CHANNEL_DESCRIPTION = "Progress of a backup you started. Shown only while it runs."
-    const val NOTIFICATION_ID = 4108
+
+    /** People's scan is 4107 and Smart search 4108: one id each, or two running notices replace each other (NotificationIdsTest). */
+    const val NOTIFICATION_ID = 4109
     const val TITLE = "Backing up photos"
     const val STOP = "Stop"
 
