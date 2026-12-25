@@ -36,6 +36,7 @@ class NetworkOnlyInNetTest {
     /** file (relative to the package root) to the names it may use, with the reason. */
     private val allowed: Map<String, Map<String, String>> = mapOf(
         "domain/StatsSlice.kt" to mapOf("java.net." to "URLEncoder and URLDecoder only turn a folder name into a route argument and back; they open no connection"),
+        "data/drive/TreeIds.kt" to mapOf("java.net." to "URLDecoder only turns the percent-encoded id of a folder picked in Android's file picker back into text; it opens no connection"),
     )
 
     /** Calls that hand an address or a file to a platform reader which would fetch an http address on its own: only these files, each with its reason. */
@@ -45,6 +46,7 @@ class NetworkOnlyInNetTest {
         "actions/OriginalWrites.kt" to "a file in the app's own cache, and a file descriptor of a local file",
         "actions/MediaActions.kt" to "a copy in the app's own cache",
         "vault/android/VaultImages.kt" to "a decrypting channel over the vault file",
+        "ui/drives/DriveThumb.kt" to "guarded: only after LocalUris.isLocal (a drive tile's address is a content address from the file picker)",
     )
 
     /** Web addresses that are not connections: identifiers inside file formats. */

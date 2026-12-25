@@ -38,9 +38,17 @@ import com.markfoundry.gallery.ui.thumbs.MediaThumb
 /**
  * A viewer page that is still covered (`ViewerVeil`, "Blur also in the viewer until tapped"): the blurred tile of the
  * photo or video fills the page and a tap shows it. Nothing of the real file is loaded or played until then.
+ * [picture] draws the blurred tile; the library's own by default (a drive's files draw theirs).
  */
 @Composable
-fun BlurredViewerPage(item: MediaItem, onReveal: () -> Unit, modifier: Modifier = Modifier) {
+fun BlurredViewerPage(
+    item: MediaItem,
+    onReveal: () -> Unit,
+    modifier: Modifier = Modifier,
+    picture: @Composable (Modifier) -> Unit = { m ->
+        AsyncImage(model = MediaThumb.of(item, VEIL_PX), contentDescription = null, contentScale = ContentScale.Fit, modifier = m)
+    },
+) {
     val kind = if (item.isVideo) "video" else "photo"
     val none = remember { MutableInteractionSource() }
     Box(
@@ -53,12 +61,7 @@ fun BlurredViewerPage(item: MediaItem, onReveal: () -> Unit, modifier: Modifier 
                 onClick(label = "Show $kind") { onReveal(); true }
             },
     ) {
-        AsyncImage(
-            model = MediaThumb.of(item, VEIL_PX),
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize(),
-        )
+        picture(Modifier.fillMaxSize())
         // White over a photo, on a dark pill: the same as the badges on a tile.
         Row(
             Modifier
@@ -78,6 +81,6 @@ fun BlurredViewerPage(item: MediaItem, onReveal: () -> Unit, modifier: Modifier 
 }
 
 /** Only the key of the blurred tile depends on it; the fetcher makes the small picture whatever the size. */
-private const val VEIL_PX = 256
+const val VEIL_PX = 256
 private const val PILL_ALPHA = 0.6f
 private val PILL_MAX = Spacing.xxl * 6

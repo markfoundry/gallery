@@ -40,7 +40,9 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.QueryStats
+import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Folder
@@ -145,6 +147,7 @@ import com.markfoundry.gallery.ui.audio.AudioLibraryRow // formats
 import com.markfoundry.gallery.ui.audio.rememberAudioSummary // formats
 import com.markfoundry.gallery.ui.map.MapLibraryCard // worldmap
 import com.markfoundry.gallery.ui.map.rememberMapData // worldmap
+import com.markfoundry.gallery.ui.drives.rememberDrivesSummary // usbbackup
 
 /** "Recently added" moves with the clock, so the counts are kept for an hour at most. */
 private const val HOUR_MS = 3_600_000L
@@ -195,6 +198,7 @@ fun AlbumsTab(
     val audio = rememberAudioSummary() // formats
     val mapData = rememberMapData(vm, read = false) // worldmap: the Map row's line and preview; the scan starts on the Map screen
     val tagCount = rememberTagLibrary().tags.size // tags
+    val drives = rememberDrivesSummary(all) // usbbackup
 
     val tokens = LocalLookTokens.current
     val haptics = LocalHaptics.current
@@ -297,6 +301,10 @@ fun AlbumsTab(
                     tags = TagText.libraryStatus(tagCount), // tags
                     onTags = { onOpenRoute(Route.TAGS) },
                     onStats = { onOpenRoute(Route.STATS) }, // statsblur
+                    drives = drives.drives, // usbbackup
+                    backup = drives.backup,
+                    onDrives = { onOpenRoute(Route.DRIVES) },
+                    onBackup = { onOpenRoute(Route.BACKUP) },
                 )
             }
             // statsblur: only while some folder is blurred.
@@ -503,6 +511,10 @@ private fun Tools(
     tags: String,
     onTags: () -> Unit,
     onStats: () -> Unit, // statsblur
+    drives: String, // usbbackup: "Drives" and "Back up", a third row of two cards
+    backup: String,
+    onDrives: () -> Unit,
+    onBackup: () -> Unit,
 ) {
     // Dot style: one outlined group of rows instead of the 2 x 2 grid (DESIGN-DOT 5).
     if (LocalUiStyle.current.isDot) {
@@ -513,6 +525,8 @@ private fun Tools(
             Tool(Icons.Outlined.Delete, "Trash", trash, onTrash),
             Tool(Icons.Outlined.Sell, "Tags", tags, onTags), // tags
             Tool(Icons.Outlined.QueryStats, "Stats", null, onStats), // statsblur
+            Tool(Icons.Outlined.Usb, "Drives", drives, onDrives), // usbbackup
+            Tool(Icons.Outlined.Backup, "Back up", backup, onBackup),
         )
         ToolGroup(tools, Modifier.hiddenHeading("Tools"))
         return
@@ -530,6 +544,11 @@ private fun Tools(
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
             ToolCard(Icons.Outlined.Sell, "Tags", onTags, Modifier.weight(1f).fillMaxHeight(), status = tags)
             ToolCard(Icons.Outlined.QueryStats, "Stats", onStats, Modifier.weight(1f).fillMaxHeight())
+        }
+        // usbbackup: a row of two more under them.
+        Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+            ToolCard(Icons.Outlined.Usb, "Drives", onDrives, Modifier.weight(1f).fillMaxHeight(), status = drives)
+            ToolCard(Icons.Outlined.Backup, "Back up", onBackup, Modifier.weight(1f).fillMaxHeight(), status = backup)
         }
     }
 }
