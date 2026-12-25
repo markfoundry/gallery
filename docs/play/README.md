@@ -62,7 +62,7 @@ Estimated five to seven weeks from paying the fee to production (UNVERIFIED esti
 2. **"No internet" is no longer true, and the answers must say so.** The app declares INTERNET for optional model downloads. The privacy policy, Data safety form and listing say "downloads only; nothing of yours is sent". The Data safety answer I recommend is "no data collected", with one judgement call that the owner must confirm in the live form (`DATA-SAFETY.md` section 4).
 3. **The foreground service declaration is the likeliest review stumbling block.** Play wants a user-started action and a video per use case, and no Play page lists "analyse or index photos" as a use case (CONFIRMED, answer/13392821). The app only goes foreground when the user taps a button. Whether conversion should be `mediaProcessing` instead of `dataSync` is a decision for playtech (`PERMISSIONS.md` section 5).
 4. **The in-app privacy policy and the April 2027 rules.** Play requires the policy "link or text within the app itself" (CONFIRMED, answer/10144311) but the app has no web link by design, and a test forbids one. From April 2027, new apps and updates need 3 foldable screenshots and Tier 3 adaptive quality (CONFIRMED, a blog post, 18 Nov 2026); nobody has tested the app on a foldable.
-5. **Two choices need the owner:** the store name ("Photos" collides with Google, Apple and Microsoft apps) and whether People ships (its face model's training data is not cleared). See `LEGAL.md`.
+5. **Two choices need the owner:** the store name ("Photos" collides with Google, Apple and Microsoft apps; none of six candidates is clear) and whether People ships. The face model's training data is not stated anywhere I could read, and no court or regulator has ruled on the weights. Two US court rulings (Barnett v. Apple, G.T. v. Samsung) side with on-device face grouping where the maker never holds the data, but they are early-stage rulings and the other laws are unsettled. I recommend shipping opt-in with seven conditions after a lawyer's check, or leaving People out of release one. See `LEGAL.md` sections 3 and 6.
 
 ## Decisions needed from the owner
 
@@ -121,4 +121,9 @@ The full list, file by file, is in the "UNVERIFIED" tags. The ones that matter m
 - Review times for a new account (no page gives one).
 - Whether an organization account is exempt from the closed-testing gate (the page covers personal accounts only).
 - 2-step verification as a current requirement (only a 2021 blog post says it).
-- Everything in `LEGAL.md` marked UNVERIFIED (see there).
+- Whether ONNX Runtime's `ThirdPartyNotices.txt` must ship with the app, whether the Apache NOTICE files of Kotlin libraries must, and which licence JSR 305 is under (`LEGAL.md` section 2).
+- Who holds the copyright on the SFace weights, and the training data of the zoo's YuNet and SFace files (`LEGAL.md` section 3.1).
+- Anything about the Illinois, Texas, California and India statutes from the official text (the official sites did not load; secondary copies were used), and the Seventh Circuit opinion in G.T. v. Samsung (read only through quotations).
+- Whether Play has any rule on face or biometric data in photo apps (the User Data page read had none), and any rule on repository licences beyond the IP policy.
+- Trademark status of all six name candidates (the registers were blocked or JavaScript-only; the owner must search).
+- Everything else in `LEGAL.md` marked UNVERIFIED (see there).
