@@ -158,7 +158,7 @@ class SmartSearchHarnessActivity : Activity() {
         val vecs = enc.encode(loaded.map { it.second })
         enc.close()
         val text = TextEncoder(tokenizer, OrtTextModel(OrtClipSession.open(File(dir, SmartModelFiles.TEXT.name), 4)))
-        for (q in listOf("a blue app icon", "a green icon", "a black icon", "a white square", "bike", "christmas", "juice", "car")) {
+        for (q in listOf("a blue app icon", "a green icon", "a black icon", "a white square", "bike", "christmas", "juice", "car", "qwzx vbnm", "asdfgh", "blorp zint")) {
             val v = text.encode(q)!!
             val ranked = loaded.indices.map { it to SmartVectors.dot(v, vecs[it]!!) }.sortedByDescending { it.second }
             val kept = SmartVectors.select(ranked.map { SmartHit(it.first.toLong(), it.second) })
