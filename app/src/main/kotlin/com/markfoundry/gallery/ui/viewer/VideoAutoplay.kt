@@ -7,6 +7,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -103,29 +104,15 @@ internal class AutoplaySession(sessionMuted: Boolean? = null, resume: Resume? = 
     }
 
     /** For `rememberSaveable`: the session mute choice and the resume point. */
-    fun save(): LongArray = longArrayOf(
-        when (sessionMuted) {
-            null -> NONE
-            true -> 1L
-            false -> 0L
-        },
-        resume?.id ?: NONE,
-        resume?.positionMs ?: 0L,
-    )
+    fun save(): List<Any?> = listOf(sessionMuted, resume?.id, resume?.positionMs)
 
     companion object {
-        private const val NONE = -1L
-
-        fun restore(saved: LongArray): AutoplaySession = AutoplaySession(
-            sessionMuted = when (saved.getOrNull(0)) {
-                1L -> true
-                0L -> false
-                else -> null
-            },
-            resume = saved.getOrNull(1)?.takeIf { it != NONE }?.let { Resume(it, saved.getOrElse(2) { 0L }) },
+        fun restore(saved: List<Any?>): AutoplaySession = AutoplaySession(
+            sessionMuted = saved[0] as Boolean?,
+            resume = (saved[1] as Long?)?.let { Resume(it, saved[2] as Long) },
         )
 
-        val Saver: Saver<AutoplaySession, LongArray> = Saver(save = { it.save() }, restore = { restore(it) })
+        val Saver: Saver<AutoplaySession, Any> = listSaver(save = { it.save() }, restore = { restore(it) })
     }
 }
 
@@ -140,8 +127,7 @@ internal class VideoAutoplayController(private val video: ViewerVideo, private v
     internal var env = AutoplayEnv(touchExploration = false, reducedMotion = false)
 
     /** The settled video's id, or null on a photo. */
-    var settledVideoId: Long? = null
-        private set
+    private var settledVideoId: Long? = null
 
     fun bind(settled: MediaItem?) {
         val item = settled?.takeIf { it.isVideo }
@@ -175,8 +161,6 @@ internal class VideoAutoplayController(private val video: ViewerVideo, private v
         session.onFailed(id)
         video.pause()
     }
-
-    internal fun onUserMute(muted: Boolean) = session.onUserMute(muted)
 }
 
 /**
@@ -194,8 +178,8 @@ internal fun rememberVideoAutoplay(video: ViewerVideo, mode: VideoAutoplay, touc
         controller.mode = mode
         controller.env = AutoplayEnv(touchExploration, reduced)
     }
-    DisposableEffect(video, controller) {
-        video.onUserMute = controller::onUserMute
+    DisposableEffect(video, session) {
+        video.onUserMute = session::onUserMute
         onDispose { video.onUserMute = null }
     }
     LaunchedEffect(video, controller) {

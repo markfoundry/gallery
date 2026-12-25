@@ -311,6 +311,8 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
 
     /** Sound off also gives up audio focus, so another app's music keeps playing; sound on asks for it. */
     fun applyMute(value: Boolean) {
+        // The player is built and loaded with [muted] already applied, so an unchanged value has nothing to do.
+        if (value == muted) return
         muted = value
         player?.run {
             volume = if (value) 0f else 1f
