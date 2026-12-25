@@ -81,6 +81,9 @@ class DateSaveChoicesTest {
         val copies = DateWriteOutcome(DateSaveMode.COPY, total = 3, copies = List(3) { NewCopy(it.toLong(), false, "c", "DCIM/", 1) })
         assertEquals("Saved 3 copies with this date", DateEditText.written(copies))
         assertEquals("Nothing written. 4 kept in Photos only", DateEditText.written(DateWriteOutcome(DateSaveMode.WRITE_FILE, total = 0), guesses = 4))
+        // A copy leaves the original's date alone: a guess is not copied, and not moved in Photos either.
+        assertEquals("Saved 3 copies with this date. 2 not copied, their date is only an estimate", DateEditText.written(copies, guesses = 2))
+        assertEquals("No copies saved. 4 not copied, their date is only an estimate", DateEditText.written(DateWriteOutcome(DateSaveMode.COPY, total = 0), guesses = 4))
     }
 
     @Test

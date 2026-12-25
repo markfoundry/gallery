@@ -139,9 +139,10 @@ fun DateEditDialog(
             val change = store.set(plan.dates, plan.estimated)
             return finish(DateEditText.changed(change.count, plan.skipped), change)
         }
-        val (toWrite, guesses) = DateSaveChoices.split(plan)
-        val guessed = if (guesses.isEmpty()) DateChange.NONE else store.set(guesses, plan.estimated)
         val writeMode = mode
+        val (toWrite, guesses) = DateSaveChoices.split(plan)
+        // Written to the file: a guess moves in Photos only. As a copy: the original keeps its date, so a guess is left.
+        val guessed = if (guesses.isEmpty() || writeMode == DateSaveMode.COPY) DateChange.NONE else store.set(guesses, plan.estimated)
         stop.set(false)
         stopping = false
         written = 0

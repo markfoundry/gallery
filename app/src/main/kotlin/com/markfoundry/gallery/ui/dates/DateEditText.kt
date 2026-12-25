@@ -100,7 +100,8 @@ internal object DateEditText {
 
     /**
      * The snackbar after "Write to the file" or "Save a copy with this date". [guesses]: items whose new date was only
-     * shifted from an estimate, kept in Photos only so a guess never becomes a capture date in a file.
+     * shifted from an estimate, so a guess never becomes a capture date in a file: kept in Photos only when writing,
+     * not copied when copying (the original keeps its date).
      */
     fun written(o: DateWriteOutcome, guesses: Int = 0): String {
         val copy = o.mode == DateSaveMode.COPY
@@ -121,13 +122,14 @@ internal object DateEditText {
         val done = if (copy) o.copies.size else o.written.size
         val parts = ArrayList<String>()
         parts += when {
-            done == 0 -> "Nothing written"
+            done == 0 -> if (copy) "No copies saved" else "Nothing written"
             copy -> if (done == 1) "Saved 1 copy with this date" else "Saved $done copies with this date"
             else -> if (done == 1) "Wrote the date of 1 item" else "Wrote the date of $done items"
         }
         if (!copy && o.libraryOnly > 0) parts += "${o.libraryOnly} only in Android's library"
-        val photos = o.kept.size + guesses
+        val photos = o.kept.size + if (copy) 0 else guesses
         if (photos > 0) parts += "$photos kept in Photos only"
+        if (copy && guesses > 0) parts += "$guesses not copied, their date is only an estimate"
         if (o.failed > 0) parts += "${o.failed} could not be ${if (copy) "copied" else "written"}"
         if (o.declined > 0) parts += "${o.declined} not allowed"
         if (o.couldNotAsk > 0) parts += "${o.couldNotAsk} could not be asked for"

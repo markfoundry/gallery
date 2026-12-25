@@ -79,6 +79,10 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
     private val engine = ReplaceEngine(phone, backups)
     private val dates = FileDates(Dates(), Dispatchers.IO)
 
+    /** While a selection's dates are written or undone: thumbnails move per file, the library reloads once at the end. */
+    @Volatile
+    private var batch = false
+
     val canReadLocation: Boolean
         get() = app.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
 
@@ -102,7 +106,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
      * would not take the date for keeps it in Photos; a copy of a type that keeps no date here gets it in Photos.
      */
     suspend fun writeDates(plan: List<Pair<MediaItem, Long>>, mode: DateSaveMode, zone: ZoneId, stop: () -> Boolean, progress: (Int) -> Unit): DateWriteResult {
-        val outcome = dates.write(plan, mode, zone, stop, progress)
+        val outcome = batched { dates.write(plan, mode, zone, stop, progress) }
         val store = DateOverrideStore.get(app)
         val cleared = if (mode == DateSaveMode.WRITE_FILE) store.reset(outcome.written) else DateChange.NONE
         val kept = if (outcome.kept.isEmpty()) DateChange.NONE else store.set(outcome.kept)
@@ -113,7 +117,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
 
     /** Puts a date write back: the old values into the files, the old dates in Photos, the copies to Trash. */
     suspend fun undoDates(result: DateWriteResult, zone: ZoneId): DateUndoOutcome {
-        val back = dates.undo(result.outcome.undo, zone)
+        val back = batched { dates.undo(result.outcome.undo, zone) }
         val store = DateOverrideStore.get(app)
         store.undo(result.cleared)
         store.undo(result.kept)
@@ -121,6 +125,15 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         withContext(Dispatchers.IO) { trashCopies(back.copies) }
         withContext(Dispatchers.Main.immediate) { gate.changed() }
         return back
+    }
+
+    private inline fun <T> batched(block: () -> T): T {
+        batch = true
+        try {
+            return block()
+        } finally {
+            batch = false
+        }
     }
 
     /**
@@ -258,10 +271,12 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         override fun saveAsCopy(item: MediaItem, file: File, name: String): Boolean = insert(item, file, name, 0L) != null
 
         override fun changed(item: MediaItem) {
-            // The uri stays: new thumbnail keys, and the old pictures leave memory. Then the library reads the row again.
+            // The uri stays: new thumbnail keys, and the old pictures leave memory. Then the library reads the row again
+            // (once at the end of a selection's date write).
+            val reload = !batch
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 ThumbVersions.replaced(SingletonImageLoader.get(app).memoryCache, item.uri.toString())
-                gate.changed()
+                if (reload) gate.changed()
             }
         }
     }
