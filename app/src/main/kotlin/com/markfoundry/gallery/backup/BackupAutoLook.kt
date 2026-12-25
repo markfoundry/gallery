@@ -1,0 +1,122 @@
+package com.markfoundry.gallery.backup
+
+import android.content.Context
+import android.database.sqlite.SQLiteException
+import android.util.Log
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import com.markfoundry.gallery.data.Access
+import com.markfoundry.gallery.data.MediaAccess
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.drive.DriveSource
+import com.markfoundry.gallery.data.drive.SafGrants
+import com.markfoundry.gallery.domain.BackupConfig
+import com.markfoundry.gallery.domain.BackupPlanner
+import com.markfoundry.gallery.domain.BackupSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** What the look at the drive reads from the phone, one to one: the seam where tests stand in for the phone. */
+internal interface AutoEnv {
+    fun config(): BackupConfig
+    fun reachable(tree: String): Boolean
+    fun canWrite(tree: String): Boolean
+    fun libraryAllowed(): Boolean
+
+    /** The files a run would take now, or null while a Vault import holds the backup ([BackupPreflight.sources]). */
+    fun sources(config: BackupConfig, items: List<MediaItem>): List<BackupSource>?
+    fun ledger(): BackupLedger
+    fun running(): Boolean
+    fun freeBytes(tree: String): Long?
+    fun startAuto()
+}
+
+/**
+ * The look the app takes at the destination when it comes to the front, if "Back up when I open the app" is on
+ * ([BackupAutoRule]): the library comes from the screen that already has it, never read a second time, and nothing the
+ * ledger or the system says can end the app: a look that fails is no look.
+ */
+internal class BackupAutoLook(private val env: AutoEnv, private val libraryWaitMs: Long = LIBRARY_WAIT_MS) {
+    @Volatile private var lastLookMs = 0L
+
+    /** True when it started a run. [library]: the screen's list, null until it is read. */
+    suspend fun look(nowMs: Long, library: Flow<List<MediaItem>?>): Boolean {
+        try {
+            val config = env.config()
+            if (!BackupAutoRule.shouldLook(config.autoOnOpen, config.hasDestination, lastLookMs, nowMs)) return false
+            lastLookMs = nowMs
+            val tree = config.treeUri ?: return false
+            val reachable = env.reachable(tree)
+            val canWrite = env.canWrite(tree)
+            if (!reachable || !canWrite || !env.libraryAllowed()) return false
+            val items = withTimeoutOrNull(libraryWaitMs) { library.filterNotNull().first() }
+            if (items == null) {
+                // Not read yet: the next opening looks again, instead of waiting a quarter of an hour for nothing.
+                lastLookMs = 0L
+                return false
+            }
+            val ledger = env.ledger()
+            val id = BackupTargetIds.saf(tree)
+            val sources = env.sources(config, items)
+            val pending = if (sources == null) 0 else BackupPlanner.plan(sources, ledger.records(id), ledger.skipped(id)).pending.size
+            val last = ledger.lastFinish(id)
+            val free = if (last != null) env.freeBytes(tree) else null
+            if (BackupAutoRule.shouldStart(reachable, canWrite, pending, env.running(), held = sources == null, last = last, freeNow = free, nowMs = nowMs)) {
+                Log.i(TAG, "look: the drive is here and $pending files are new, starting a backup")
+                env.startAuto()
+                return true
+            }
+        } catch (e: LedgerFull) {
+            Log.w(TAG, "look: the backup's list could not be read, no look this time")
+        } catch (e: SQLiteException) {
+            Log.w(TAG, "look: the backup's list could not be read, ${e.javaClass.simpleName}")
+        }
+        return false
+    }
+
+    companion object {
+        private const val TAG = "PhotoBackup"
+
+        /** The library is read once at the start; a look that finds it still unread this long after gives up. */
+        const val LIBRARY_WAIT_MS = 30_000L
+    }
+}
+
+/** What the app looks at when it comes to the front, if "Back up when I open the app" is on. */
+object BackupAuto {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var look: BackupAutoLook? = null
+
+    /**
+     * Off the main thread, everything, even reading the choices: this runs each time the app comes to the front.
+     * [library] is the screen's own list (null until it is read): the look does not read the library again.
+     */
+    fun onAppOpened(context: Context, library: Flow<List<MediaItem>?>, nowMs: Long = System.currentTimeMillis()) {
+        val app = context.applicationContext
+        val taking = synchronized(this) { look ?: BackupAutoLook(DeviceAutoEnv(app)).also { look = it } }
+        scope.launch { taking.look(nowMs, library) }
+    }
+}
+
+/** [AutoEnv] on this phone. */
+private class DeviceAutoEnv(private val app: Context) : AutoEnv {
+    override fun config(): BackupConfig = BackupStores.config(app).flow.value
+    override fun reachable(tree: String): Boolean = DriveSource.isReachable(app, tree)
+    override fun canWrite(tree: String): Boolean = SafGrants.canWrite(app, tree)
+    override fun libraryAllowed(): Boolean = MediaAccess.current(app) != Access.NONE
+    override fun sources(config: BackupConfig, items: List<MediaItem>): List<BackupSource>? =
+        BackupPreflight.sources(config, items, VaultImportHold.dir(app))
+
+    override fun ledger(): BackupLedger = BackupStores.ledger(app)
+    override fun running(): Boolean =
+        WorkManager.getInstance(app).getWorkInfosForUniqueWork(BackupScheduler.UNIQUE).get().any { it.state == WorkInfo.State.RUNNING }
+
+    override fun freeBytes(tree: String): Long? = SafBackupTarget.freeBytesOf(app, tree)
+    override fun startAuto() = BackupScheduler.start(app, auto = true)
+}

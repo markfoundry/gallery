@@ -237,7 +237,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
     // Access can change in system settings and photos change while we are away (only then does it load again).
     LifecycleResumeEffect(Unit) {
         vm.refreshIfChanged()
-        BackupAuto.onAppOpened(context) // usbbackup: only does anything when the user turned "when I open the app" on
+        BackupAuto.onAppOpened(context, vm.items) // usbbackup: only does anything when the user turned "when I open the app" on
         onPauseOrDispose {}
     }
     val nav = rememberNavController()

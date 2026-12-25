@@ -23,9 +23,7 @@ import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
-import com.markfoundry.gallery.data.drive.DriveSource
 import com.markfoundry.gallery.data.drive.SafGrants
-import com.markfoundry.gallery.domain.BackupPlanner
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -279,16 +277,36 @@ data class BackupWorkState(
 object BackupScheduler {
     const val UNIQUE = "photo-backup-now"
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * What to do with a run that is queued or going when another is asked for. One going is left alone (a second press does
+     * not start a second one). One only queued (an automatic run waiting for the battery) is replaced by "Back up now",
+     * which has no such wait; an automatic start never replaces what the user queued.
+     */
+    fun policy(running: Boolean, auto: Boolean): ExistingWorkPolicy =
+        if (running || auto) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
+
     /** "Back up now", or a run started by opening the app with the drive in ([auto]: not on a low battery). */
     fun start(context: Context, auto: Boolean = false) {
+        val app = context.applicationContext
         val request = OneTimeWorkRequestBuilder<BackupWorker>()
             .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(auto).build())
             .setInputData(workDataOf(BackupWorker.KEY_AUTO to auto))
             .addTag(UNIQUE)
             .build()
-        BackupOutcomes.consumed(context)
-        // A run that is going is left alone: a second press does not start a second one.
-        WorkManager.getInstance(context).enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.KEEP, request)
+        BackupOutcomes.consumed(app)
+        // Off the main thread: it asks WorkManager what is going before it decides.
+        scope.launch {
+            val work = WorkManager.getInstance(app)
+            val running = try {
+                work.getWorkInfosForUniqueWork(UNIQUE).get().any { it.state == WorkInfo.State.RUNNING }
+            } catch (e: Exception) {
+                Log.w("PhotoBackup", "start: could not ask what is running, ${e.javaClass.simpleName}")
+                true
+            }
+            work.enqueueUniqueWork(UNIQUE, policy(running, auto), request)
+        }
     }
 
     /** "Stop": what was copied stays, and the next run goes on from there. */
@@ -322,37 +340,5 @@ object BackupScheduler {
             bytesDone = p?.getLong(BackupWorker.KEY_BYTES, 0) ?: 0,
             bytesTotal = p?.getLong(BackupWorker.KEY_BYTES_TOTAL, 0) ?: 0,
         )
-    }
-}
-
-/** What the app looks at when it comes to the front, if "Back up when I open the app" is on ([BackupAutoRule]). */
-object BackupAuto {
-    @Volatile private var lastLookMs = 0L
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    fun onAppOpened(context: Context, nowMs: Long = System.currentTimeMillis()) {
-        val app = context.applicationContext
-        // Everything, even reading the choices, off the main thread: this runs each time the app comes to the front.
-        scope.launch {
-            val config = BackupStores.config(app).flow.value
-            if (!BackupAutoRule.shouldLook(config.autoOnOpen, config.hasDestination, lastLookMs, nowMs)) return@launch
-            lastLookMs = nowMs
-            val tree = config.treeUri ?: return@launch
-            val reachable = DriveSource.isReachable(app, tree)
-            val canWrite = SafGrants.canWrite(app, tree)
-            if (!reachable || !canWrite || MediaAccess.current(app) == Access.NONE) return@launch
-            val items = (MediaSource.read(app) as? MediaRead.Items)?.items ?: return@launch
-            val ledger = BackupStores.ledger(app)
-            val id = BackupTargetIds.saf(tree)
-            val sources = BackupPreflight.sources(config, items, VaultImportHold.dir(app))
-            val pending = if (sources == null) 0 else BackupPlanner.plan(sources, ledger.records(id), ledger.skipped(id)).pending.size
-            val running = WorkManager.getInstance(app).getWorkInfosForUniqueWork(BackupScheduler.UNIQUE).get().any { it.state == WorkInfo.State.RUNNING }
-            val last = ledger.lastFinish(id)
-            val free = if (last != null) SafBackupTarget.freeBytesOf(app, tree) else null
-            if (BackupAutoRule.shouldStart(reachable, canWrite, pending, running, held = sources == null, last = last, freeNow = free)) {
-                Log.i("PhotoBackup", "onAppOpened: the drive is here and $pending files are new, starting a backup")
-                BackupScheduler.start(app, auto = true)
-            }
-        }
     }
 }
