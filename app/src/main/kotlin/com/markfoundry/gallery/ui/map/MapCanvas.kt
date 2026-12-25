@@ -26,9 +26,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import com.markfoundry.gallery.domain.ClusterLevel
@@ -77,7 +74,7 @@ internal fun MapCanvas(
     val decay = rememberSplineBasedDecay<Offset>()
     val measurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = labelColor)
-    val labels = remember(measurer, labelStyle) { LabelCache(measurer, labelStyle) }
+    val labels = remember(measurer, labelStyle) { LabelCache(measure = { measurer.measure(it, labelStyle, maxLines = 1, softWrap = false) }) }
 
     // The cluster zoom follows the scale; only a change of level recomposes. The old level stays up until the new one is built.
     val clusters = data?.clusters
@@ -195,21 +192,8 @@ private class LandBuffer {
     }
 }
 
-/** Measured count labels, kept: a map has a few hundred distinct counts at most, and measuring text is the costly part of a frame. */
-private class LabelCache(private val measurer: TextMeasurer, private val style: TextStyle) {
-    private val cache = HashMap<Int, TextLayoutResult>()
-
-    fun of(count: Int): TextLayoutResult? {
-        val text = MapDots.label(count)
-        if (text.isEmpty()) return null
-        if (cache.size > MAX_LABELS) cache.clear()
-        return cache.getOrPut(count) { measurer.measure(text, style, maxLines = 1, softWrap = false) }
-    }
-}
-
 private const val LAND_ALPHA = 0.55f
 private const val LAND_DOT_SHARE = 0.55f
 private const val BACKDROP = 0.45f
 private const val LABEL_FROM_POP = 0.85f
 private const val FLING_MIN_PX_S = 250f
-private const val MAX_LABELS = 400
