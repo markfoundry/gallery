@@ -285,7 +285,8 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
                 is HeifRotate.Plan.Copy -> FileOutputStream(out).use { os -> FileSource(snapshot).use { plan.write(it, os) } }
             }
             if (!checked(snapshot, out, plan, expected, TOLERANCE_LOSSLESS)) return failed()
-            return if (port.saveCopyAs(item, out, ReencodeFormat.HEIC.mime, ReencodeFormat.HEIC.extension)) {
+            val (extension, mime) = RotateRules.heifCopyKind(item.name, item.mime)
+            return if (port.saveCopyAs(item, out, mime, extension)) {
                 RotateOutcome(WriteResult.COPIED, RotateText.copySaved("HEIC"))
             } else {
                 failed()
@@ -344,7 +345,8 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
             try {
                 val tolerance = if (lossy) TOLERANCE_LOSSY else TOLERANCE_LOSSLESS
                 if (port.decodeProbe(found)?.agrees(expected, tolerance) != true) return offer(name, "The rotated $name copy did not come out right.")
-                val saved = port.saveCopyAs(item, found, format.mime, format.extension)
+                val (extension, mime) = if (format == ReencodeFormat.HEIC) RotateRules.heifCopyKind(item.name, item.mime) else format.extension to format.mime
+                val saved = port.saveCopyAs(item, found, mime, extension)
                 return if (saved) RotateOutcome(WriteResult.COPIED, RotateText.copySaved(name)) else failed()
             } finally {
                 found.delete()

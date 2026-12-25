@@ -77,6 +77,18 @@ object RotateRules {
         }
     }
 
+    /**
+     * The extension and type of a rotated copy of the HEIF file [name] listed as [mime]: a .heif or .hif original gives a
+     * .heif / .hif copy (image/heif), a .heic one a .heic copy; a HEIF named anything else is saved as .heic.
+     */
+    fun heifCopyKind(name: String, mime: String): Pair<String, String> {
+        val ext = name.substringAfterLast('.', "").lowercase().takeIf { it in HEIF_EXTENSIONS } ?: "heic"
+        val type = mime.lowercase().takeIf { it == "image/heic" || it == "image/heif" } ?: if (ext == "heic") "image/heic" else "image/heif"
+        return ext to type
+    }
+
+    private val HEIF_EXTENSIONS = setOf("heic", "heif", "hif")
+
     fun extensionOf(strategy: RotateStrategy): String = when (strategy) {
         RotateStrategy.Heif -> "heic"
         RotateStrategy.Png -> "png"

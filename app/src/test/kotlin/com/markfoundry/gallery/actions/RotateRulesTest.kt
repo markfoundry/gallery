@@ -144,4 +144,17 @@ class RotateRulesTest {
             assertTrue("$size at $s", 2L * (size.first / s) * (size.second / s) <= budget)
         }
     }
+
+    @Test
+    fun aHeifCopyKeepsTheOriginalExtensionAndMime() {
+        assertEquals("heic" to "image/heic", RotateRules.heifCopyKind("IMG_1.heic", "image/heic"))
+        assertEquals("heif" to "image/heif", RotateRules.heifCopyKind("IMG_1.heif", "image/heif"))
+        assertEquals("hif" to "image/heif", RotateRules.heifCopyKind("DSC0001.HIF", "image/heif"))
+        // The library's type wins when it is one of the two; the extension when it is not.
+        assertEquals("heif" to "image/heic", RotateRules.heifCopyKind("x.heif", "image/heic"))
+        assertEquals("heif" to "image/heif", RotateRules.heifCopyKind("x.heif", "application/octet-stream"))
+        // A HEIC named .jpg is saved as .heic.
+        assertEquals("heic" to "image/heic", RotateRules.heifCopyKind("photo.jpg", "image/jpeg"))
+        assertEquals("heic" to "image/heic", RotateRules.heifCopyKind("noextension", ""))
+    }
 }

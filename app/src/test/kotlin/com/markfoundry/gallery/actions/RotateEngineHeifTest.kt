@@ -215,6 +215,22 @@ class RotateEngineHeifTest {
     }
 
     @Test
+    fun aHeifCopyKeepsTheHeifNameAndType() {
+        val heif = heic.copy(name = "IMG_1.heif", mime = "image/heif")
+        val (p, _) = fresh(canRead = false)
+        val out = runBlocking { RotateEngine(p).rotateOutcome(heif, 90) }
+        assertEquals(WriteResult.COPIED, out.result)
+        assertEquals(listOf("IMG_1_rotated.heif" to "image/heif"), p.saved)
+        // The re-encode of a file the reader does not understand does too.
+        val junk = Isobmff.box("ftyp", "heic".toByteArray(), ByteArray(4), "mif1".toByteArray()) + ByteArray(5_000) { 7 }
+        val q = phone(junk)
+        q.encoderSize = nearSource(q)
+        val again = runBlocking { RotateEngine(q).rotateOutcome(heif, 90) }
+        assertEquals(WriteResult.COPIED, again.result)
+        assertEquals(listOf("IMG_1_rotated.heif" to "image/heif"), q.saved)
+    }
+
+    @Test
     fun aWriteThatDoesNotReadBackIsUndoneToTheLastByte() {
         val (p, before) = fresh()
         p.damageOnWrite = true
