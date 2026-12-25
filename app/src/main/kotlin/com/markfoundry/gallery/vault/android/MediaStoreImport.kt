@@ -170,7 +170,8 @@ class MediaStoreWriter(context: Context) : LibraryWriter {
             put(MediaStore.MediaColumns.MIME_TYPE, item.mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, restorePath(item))
             put(MediaStore.MediaColumns.IS_PENDING, 1)
-            if (item.takenMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, item.takenMs)
+            // Never an estimate (review 1225b, P2 4): only a date set in Photos or recorded by the camera.
+            if (item.fileDateMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, item.fileDateMs)
         }
         val uri = resolver.insert(collection, values) ?: throw IOException("cannot create ${item.name}")
         return object : LibraryWrite {

@@ -40,6 +40,11 @@ data class VaultItem(
     /** The library item it came from and that item's modified time when copied (to check before trashing). */
     val sourceId: Long = 0,
     val sourceModifiedSec: Long = 0,
+    /**
+     * The date Move out writes into the new file: set in Photos or recorded by the camera, 0 for an estimate. Items
+     * moved in before this was kept have 0, so Move out writes no date for them ([takenMs] may be an estimate).
+     */
+    val fileDateMs: Long = 0,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("uuid", uuid).put("name", name).put("mime", mime).put("video", isVideo)
@@ -47,7 +52,7 @@ data class VaultItem(
         .put("w", width).put("h", height).put("duration", durationMs)
         .put("album", album).put("path", relativePath).put("favorite", favorite)
         .put("imported", importedMs).put("thumb", hasThumb)
-        .put("sourceId", sourceId).put("sourceModified", sourceModifiedSec)
+        .put("sourceId", sourceId).put("sourceModified", sourceModifiedSec).put("fileDate", fileDateMs)
 
     companion object {
         fun fromJson(o: JSONObject) = VaultItem(
@@ -56,7 +61,7 @@ data class VaultItem(
             width = o.optInt("w"), height = o.optInt("h"), durationMs = o.optLong("duration"),
             album = o.optString("album"), relativePath = o.optString("path"), favorite = o.optBoolean("favorite"),
             importedMs = o.getLong("imported"), hasThumb = o.optBoolean("thumb"),
-            sourceId = o.optLong("sourceId"), sourceModifiedSec = o.optLong("sourceModified"),
+            sourceId = o.optLong("sourceId"), sourceModifiedSec = o.optLong("sourceModified"), fileDateMs = o.optLong("fileDate"),
         )
     }
 }

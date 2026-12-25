@@ -27,6 +27,7 @@ import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
+import com.markfoundry.gallery.data.fileDateMs
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.edit.DecodeBudget
 import com.markfoundry.gallery.edit.Saver
@@ -135,7 +136,10 @@ class MediaActions internal constructor(
      */
     suspend fun rotate(item: MediaItem, degrees: Int): WriteResult = withContext(Dispatchers.IO) { RotateEngine(Rotating()).rotate(item, degrees) }
 
-    /** Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. */
+    /**
+     * Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. The
+     * copy carries only a date the user set or the camera recorded ([fileDateMs]), never an estimate.
+     */
     suspend fun copyTo(item: MediaItem, folder: String): WriteResult = withContext(Dispatchers.IO) {
         if (copyInto(item, folder)) WriteResult.DONE else WriteResult.FAILED
     }
@@ -145,7 +149,7 @@ class MediaActions internal constructor(
         try {
             val copied = runCatching { resolver.openInputStream(readUri(item))?.use { input -> temp.outputStream().use { input.copyTo(it) } } != null }.getOrDefault(false)
             val into = if (MediaFolders.anyType(folder)) FILES else collectionOf(item)
-            return copied && LibraryCopies.insert(app, into, item.name, item.mime, listOf(folder), item.takenMs, temp) != null
+            return copied && LibraryCopies.insert(app, into, item.name, item.mime, listOf(folder), item.fileDateMs, temp) != null
         } finally {
             temp.delete()
         }
@@ -378,7 +382,7 @@ class MediaActions internal constructor(
         }.getOrDefault(false)
 
         override fun saveCopy(item: MediaItem, file: File): Boolean =
-            LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.takenMs, file) != null
+            LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.fileDateMs, file) != null
 
         override fun reencodedCopy(item: MediaItem, degrees: Int): Boolean {
             val temp = File(app.cacheDir, "rotate-${System.nanoTime()}.jpg")
@@ -394,7 +398,7 @@ class MediaActions internal constructor(
                 }
                 val turned = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
                 FileOutputStream(temp).use { turned.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-                LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.takenMs, temp) != null
+                LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.fileDateMs, temp) != null
             } catch (e: Throwable) {
                 // Out of memory included: the original is untouched, the screen says it could not rotate.
                 Log.w(TAG, "reencodedCopy: ${item.id} (${item.mime})", e)

@@ -47,7 +47,8 @@ internal object MediaFolders {
 internal object LibraryCopies {
     /**
      * Inserts [from] as a new item named [name] in the first of [folders] the system accepts (it refuses folders
-     * that do not suit the media type). On any failure the half-made row is removed. Null when it could not.
+     * that do not suit the media type), with [takenMs] as its DATE_TAKEN when above 0: pass only a date the user set
+     * or the camera recorded (`MediaItem.fileDateMs`). On any failure the half-made row is removed. Null when it could not.
      */
     fun insert(context: Context, collection: Uri, name: String, mime: String, folders: List<String>, takenMs: Long, from: File): Uri? {
         val resolver = context.contentResolver
