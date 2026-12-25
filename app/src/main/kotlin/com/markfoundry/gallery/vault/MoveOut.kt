@@ -16,11 +16,18 @@ interface LibraryWrite {
 
     fun readBack(): InputStream
 
+    /**
+     * Shows the item in the library. Must throw (for example [NotPublishedException]) unless it really became visible:
+     * [moveOut] deletes the vault copy after a normal return.
+     */
     fun publish()
 
     /** Removes the unfinished item. */
     fun discard()
 }
+
+/** [LibraryWrite.publish] did not show the item: MediaStore changed no row (the row went away, access was lost) or refused. */
+class NotPublishedException(name: String) : IOException("$name did not become visible in the library")
 
 data class MoveOutResult(val moved: Int, val failed: List<String>, val stopped: Boolean = false)
 

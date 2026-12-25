@@ -14,6 +14,7 @@ import android.util.Size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import com.markfoundry.gallery.actions.LibraryCopies
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.DateSource
@@ -22,6 +23,7 @@ import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.ImportSource
 import com.markfoundry.gallery.vault.LibraryWrite
 import com.markfoundry.gallery.vault.LibraryWriter
+import com.markfoundry.gallery.vault.NotPublishedException
 import com.markfoundry.gallery.vault.OriginalsTrasher
 import com.markfoundry.gallery.vault.SourceFingerprint
 import com.markfoundry.gallery.vault.SpaceProbe
@@ -155,6 +157,15 @@ class VaultSpace(context: Context) : SpaceProbe {
     }
 }
 
+/**
+ * [MediaStoreWriter]'s publish: throws [NotPublishedException] unless [clearPending] (the update that clears IS_PENDING)
+ * changed the row. A publish that changes no row or throws leaves the item out of the library; throwing makes Move out
+ * keep the vault copy.
+ */
+internal fun requirePublished(name: String, clearPending: () -> Int) {
+    if (!LibraryCopies.published(clearPending)) throw NotPublishedException(name)
+}
+
 /** Writes moved-out items back into MediaStore, hidden (IS_PENDING) until verified. */
 class MediaStoreWriter(context: Context) : LibraryWriter {
     private val resolver = context.applicationContext.contentResolver
@@ -191,12 +202,12 @@ class MediaStoreWriter(context: Context) : LibraryWriter {
 
             override fun readBack(): InputStream = resolver.openInputStream(uri) ?: throw IOException("cannot read back ${item.name}")
 
-            override fun publish() {
+            override fun publish() = requirePublished(item.name) {
                 resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             }
 
             override fun discard() {
-                resolver.delete(uri, null, null)
+                runCatching { resolver.delete(uri, null, null) }
             }
         }
     }

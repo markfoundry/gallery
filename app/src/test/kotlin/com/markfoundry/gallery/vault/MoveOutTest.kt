@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.vault
 
+import com.markfoundry.gallery.vault.android.requirePublished
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -10,6 +11,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class MoveOutTest {
@@ -23,6 +25,7 @@ class MoveOutTest {
         val discarded = ArrayList<String>()
         var corruptReadBack = false
         var failBegin = false
+        var failPublish = false
 
         override fun begin(item: VaultItem): LibraryWrite {
             if (failBegin) throw IOException("no space")
@@ -35,6 +38,7 @@ class MoveOutTest {
                     return ByteArrayInputStream(b)
                 }
                 override fun publish() {
+                    if (failPublish) throw NotPublishedException(item.name)
                     published[item.name] = buf.toByteArray()
                 }
                 override fun discard() {
@@ -110,6 +114,33 @@ class MoveOutTest {
         assertEquals(2, w.discarded.size)
         assertTrue(w.published.isEmpty())
         assertEquals(2, vault.store!!.items.value.size)
+    }
+
+    @Test
+    fun aCopyThatNeverBecameVisibleStaysInTheVault() {
+        // MediaStore changed no row when the copy was published (row gone, access lost): the vault copy is the only one.
+        val (vault, _) = filled()
+        val before = vault.store!!.items.value
+        val w = FakeWriter().apply { failPublish = true }
+        val r = moveOut(vault.store!!, before, w)
+        assertEquals(MoveOutResult(0, before.map { it.name }), r)
+        assertEquals(2, w.discarded.size)
+        assertTrue(w.published.isEmpty())
+        assertEquals(before, vault.store!!.items.value)
+        for (item in before) assertTrue(vault.store!!.verify(item.uuid))
+    }
+
+    @Test
+    fun theLibraryWriterRefusesAPublishThatShowedNothing() {
+        // MediaStoreWriter.publish: zero rows or a throw from the IS_PENDING update must throw, so moveOut keeps the copy.
+        for (update in listOf({ 0 }, { throw SecurityException("access lost") })) {
+            try {
+                requirePublished("IMG_1.jpg", update)
+                fail("expected NotPublishedException")
+            } catch (_: NotPublishedException) {
+            }
+        }
+        requirePublished("IMG_1.jpg") { 1 }
     }
 
     @Test

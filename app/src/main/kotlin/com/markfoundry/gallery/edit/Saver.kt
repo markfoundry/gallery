@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
+import com.markfoundry.gallery.actions.LibraryCopies
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.cameraDateMs
 import com.markfoundry.gallery.data.fileDateMs
@@ -119,12 +120,13 @@ object Saver {
 
     /**
      * Writes [from] into the hidden new row and shows it, or removes the row: a failed save never leaves a half-written
-     * or empty photo in the library. Never touches the original.
+     * or empty photo in the library, and a row that never became visible is a failed save, not "Saved". Never touches
+     * the original.
      */
     internal fun publish(pending: PendingCopy, from: File, takenMs: Long) {
         try {
             if (!pending.write(from)) throw SaveFailedException("Saver.publish: no output stream")
-            pending.publish(takenMs)
+            if (!pending.publish(takenMs)) throw SaveFailedException("Saver.publish: MediaStore did not show the copy")
         } catch (e: Exception) {
             try {
                 pending.discard()
@@ -179,7 +181,9 @@ object Saver {
 internal interface PendingCopy {
     /** False when the row cannot be opened for writing. */
     fun write(from: File): Boolean
-    fun publish(takenMs: Long)
+
+    /** False when the row did not become visible (MediaStore changed no row, or refused). */
+    fun publish(takenMs: Long): Boolean
     fun discard()
 }
 
@@ -187,14 +191,14 @@ private class MediaStorePending(private val context: Context, val uri: Uri) : Pe
     override fun write(from: File): Boolean =
         context.contentResolver.openOutputStream(uri, "w")?.use { os -> from.inputStream().use { it.copyTo(os, 256 * 1024) } } != null
 
-    override fun publish(takenMs: Long) {
+    override fun publish(takenMs: Long): Boolean {
         val done = ContentValues().apply {
             put(MediaStore.MediaColumns.IS_PENDING, 0)
             if (takenMs > 0) put(MediaStore.MediaColumns.DATE_TAKEN, takenMs)
         }
         // Clearing IS_PENDING makes MediaStore rescan the file, which re-derives DATE_TAKEN from the
         // EXIF that ExifCarry wrote (a later update would be overwritten by that scan).
-        context.contentResolver.update(uri, done, null, null)
+        return LibraryCopies.published { context.contentResolver.update(uri, done, null, null) }
     }
 
     override fun discard() {

@@ -89,13 +89,20 @@ object VaultCopy {
         is FileImportResult.Stopped -> "Stopped. Added ${r.added} item${s(r.added)}."
     }
 
-    /** A lock can cut a move out short ([MoveOutResult.stopped]): what was not moved stayed in the Vault. */
-    fun moveOutMessage(r: MoveOutResult): String =
+    /**
+     * A lock can cut a move out short ([MoveOutResult.stopped]): what was not moved stayed in the Vault. When nothing
+     * moved the message leads with that, so it never reads as "Moved".
+     */
+    fun moveOutMessage(r: MoveOutResult): String = if (r.moved == 0 && r.failed.isNotEmpty()) {
+        val n = r.failed.size
+        "Could not move $n item${s(n)} back to your library. ${if (n == 1) "It is" else "They are"} still in the Vault."
+    } else {
         "Moved ${r.moved} item${s(r.moved)} back to your library" + when {
             r.failed.isNotEmpty() -> ". ${r.failed.size} stayed in the Vault."
             r.stopped -> ". Stopped: the rest stayed in the Vault."
             else -> ""
         }
+    }
 
     /** Only one long task runs at a time (moving, exporting, adding from a file). */
     const val BUSY = "Wait for the current task to finish"

@@ -67,9 +67,9 @@ internal object LibraryCopies {
             }.getOrDefault(false)
             // Shown only once complete; a publish that throws or changes no row (the volume went away) removes the row,
             // so the screen never says "Copied" for a row MediaStore will expire (review 1225b, P2 14).
-            val shown = ok && runCatching {
-                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) > 0
-            }.getOrDefault(false)
+            val shown = ok && published {
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            }
             if (!shown) {
                 runCatching { resolver.delete(uri, null, null) }
                 return null
@@ -78,4 +78,12 @@ internal object LibraryCopies {
         }
         return null
     }
+
+    /**
+     * The last step of every write into the library: [clearPending] is the MediaStore update that sets IS_PENDING = 0
+     * on the hidden row and returns the rows it changed. True only when it changed one. Zero (the row is gone, access
+     * was lost, the volume went away) or a throw means the item is NOT in the library: the caller removes the row and
+     * reports a failure, never "Saved", "Copied" or "Moved". Never throws.
+     */
+    fun published(clearPending: () -> Int): Boolean = runCatching { clearPending() > 0 }.getOrDefault(false)
 }
