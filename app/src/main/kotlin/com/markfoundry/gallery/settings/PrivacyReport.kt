@@ -112,7 +112,8 @@ object PrivacyReport {
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "library-index.db", "A copy of Android's photo list for a fast start: names, folders, sizes, dates"),
         Stored(StoreGroup.INDEXES, Folder.DATABASES, "cleanup_index.db", "Fingerprints of photos, to find duplicates, similar shots and blur"),
         Stored(StoreGroup.INDEXES, Folder.FILES, "places/locations.bin", "Where photos were taken, read from the photos, for Trips"),
-        Stored(StoreGroup.INDEXES, Folder.DATABASES, "androidx.work.workdb", "Android's list of background work, for a scan you start"),
+        // WorkManager keeps its database in no_backup/ from Android 6 on (this app needs 11).
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "androidx.work.workdb", "Android's list of background work, for a scan you start"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "settings.json", "Settings"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "album_prefs.json", "Pinned, hidden and sorted albums"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "virtual_albums.json", "Albums you make and the photos in them"),
@@ -127,4 +128,22 @@ object PrivacyReport {
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "copy-*", "A photo or clip while it is copied into a folder"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "rotate-*", "A photo while its rotation is checked"),
     )
+
+    /**
+     * The files kept next to [path] that belong to it, counted in its size (review 1225b, P2 13): a JSON store's
+     * temp file while it is written and a damaged copy moved aside (`DurableJson`), a database's journal and logs.
+     */
+    fun companions(path: String): List<String> = when {
+        path.endsWith(".json") -> listOf(".tmp", ".bak")
+        path.endsWith(".db") || path.endsWith(".workdb") -> listOf("-journal", "-wal", "-shm")
+        else -> emptyList()
+    }
+
+    /** What a group's row adds about those files, or null. */
+    fun groupNote(group: StoreGroup): String? =
+        if (stored.any { it.group == group && it.path.endsWith(".json") }) {
+            "Each file may also have a .tmp copy while it is saved, and a .bak copy if it was ever found damaged"
+        } else {
+            null
+        }
 }

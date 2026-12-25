@@ -189,9 +189,9 @@ fun readOnDevice(context: Context): OnDevice {
     fun bytes(s: PrivacyReport.Stored): Long {
         val dir = root(s.folder)
         if (!s.path.endsWith("*")) {
-            // A SQLite file has its journal and write-ahead log next to it.
+            // A database has its journal and logs next to it, a JSON store its temp and moved-aside copies.
             val main = File(dir, s.path)
-            return size(main) + listOf("-journal", "-wal", "-shm").sumOf { size(File(dir, s.path + it)) }
+            return size(main) + PrivacyReport.companions(s.path).sumOf { size(File(dir, s.path + it)) }
         }
         val prefix = s.path.removeSuffix("*")
         return dir.listFiles().orEmpty().filter { it.name.startsWith(prefix) }.sumOf(::size)
@@ -209,7 +209,7 @@ fun readOnDevice(context: Context): OnDevice {
 
 /** What a group of [PrivacyReport.stored] holds, for its row: "Settings, pinned and hidden albums, ..." */
 internal fun storedSummary(group: PrivacyReport.StoreGroup): String =
-    PrivacyReport.stored.filter { it.group == group }.joinToString(". ") { it.what }
+    (PrivacyReport.stored.filter { it.group == group }.map { it.what } + listOfNotNull(PrivacyReport.groupNote(group))).joinToString(". ")
 
 /**
  * "On this phone only" (design 5.44): face data, the Vault, the indexes, your choices and temporary copies, every one

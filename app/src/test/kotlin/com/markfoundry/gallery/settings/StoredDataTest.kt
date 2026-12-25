@@ -81,6 +81,20 @@ class StoredDataTest {
     }
 
     @Test
+    fun sizesCountTheFilesEachStoreKeepsNextToItAndWorkManagerIsInNoBackup() {
+        // Review 1225b, P2 13: with minSdk 30 WorkManager keeps its database in no_backup/.
+        assertEquals(Folder.NO_BACKUP, PrivacyReport.stored.single { it.path == "androidx.work.workdb" }.folder)
+        // DurableJson's temp and moved-aside copies, and SQLite's journal and logs.
+        assertEquals(listOf(".tmp", ".bak"), PrivacyReport.companions("settings.json"))
+        assertEquals(listOf("-journal", "-wal", "-shm"), PrivacyReport.companions("library-index.db"))
+        assertEquals(listOf("-journal", "-wal", "-shm"), PrivacyReport.companions("androidx.work.workdb"))
+        assertTrue(PrivacyReport.companions("places/locations.bin").isEmpty())
+        // The page says so where those files are.
+        assertTrue(PrivacyReport.groupNote(StoreGroup.CHOICES)!!.contains(".bak"))
+        assertEquals(null, PrivacyReport.groupNote(StoreGroup.VAULT))
+    }
+
+    @Test
     fun theScannerSeesAStore() {
         val sample = """val f = File(context.applicationContext.filesDir, "new_store.json"); val t = File(app.cacheDir, "tmp-${'$'}{n}")"""
         val hits = inRoot.findAll(sample).map { it.groupValues[1] to it.groupValues[2] }.toList()
