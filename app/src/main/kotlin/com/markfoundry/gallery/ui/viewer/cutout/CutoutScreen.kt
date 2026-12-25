@@ -104,6 +104,7 @@ import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.editor.EditorBackground
 import com.markfoundry.gallery.ui.editor.EditorTheme
+import com.markfoundry.gallery.ui.privacy.SecureViewerPage
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.HeaderSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -127,6 +128,8 @@ internal fun CutoutScreen(
     onLibraryChanged: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // blurfix2: Cut out is a screen over the viewer; it shows the photo sharp, so the window is held for a marked folder.
+    SecureViewerPage(item, covered = false)
     EditorTheme(settings) { handBack ->
         val close = { handBack(); onClose() }
         BackHandler(onBack = close)

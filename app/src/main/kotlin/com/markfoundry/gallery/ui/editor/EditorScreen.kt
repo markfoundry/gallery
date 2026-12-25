@@ -98,6 +98,7 @@ import com.markfoundry.gallery.ui.components.EmptyTone
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.privacy.SecureViewerPage
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -135,6 +136,8 @@ fun EditorScreen(
     settings: AppSettings? = null,
     onSettings: (((AppSettings) -> AppSettings) -> Unit)? = null,
 ) {
+    // blurfix2: the editor is a route of its own, so the viewer's hold is gone while it shows (docs/PRIVATE-BLUR.md).
+    SecureViewerPage(item, covered = false)
     EditorTheme(settings) { handBack ->
         Surface(modifier.fillMaxSize(), color = EditorBackground, contentColor = MaterialTheme.colorScheme.onSurface) {
             val session: EditorSession = viewModel(key = "editor-${item.id}") { EditorSession(createSavedStateHandle()) }
