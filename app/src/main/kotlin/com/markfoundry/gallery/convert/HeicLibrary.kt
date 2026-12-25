@@ -29,7 +29,7 @@ class HeicLibrary(context: Context) {
     fun uriOf(id: Long): Uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
 
     /** The volume of the JPG, so a photo on an SD card gets its HEIC on that card. */
-    private fun volumeOf(id: Long): String = runCatching {
+    fun volumeOf(id: Long): String = runCatching {
         resolver.query(uriOf(id), arrayOf(MediaStore.MediaColumns.VOLUME_NAME), null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
     }.getOrNull() ?: MediaStore.VOLUME_EXTERNAL_PRIMARY
 

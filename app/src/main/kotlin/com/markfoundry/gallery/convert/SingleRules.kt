@@ -42,6 +42,17 @@ object SingleRules {
 
     private val fileTimeDates = setOf(DateSource.MODIFIED, DateSource.ADDED, DateSource.UNKNOWN)
 
+    /** "image/jpeg" and the spelling "image/jpg" some apps write: the menu and the sheet must agree on what a JPG is. */
+    fun isJpeg(mime: String): Boolean = mime.equals("image/jpeg", ignoreCase = true) || mime.equals("image/jpg", ignoreCase = true)
+
+    /**
+     * The decoder, not the file's XMP, is the truth about an Ultra HDR gain map: one the detector missed still decodes with its map,
+     * and the HEIC keeps the base picture only. [found] at decode, [required]: this is the real run (the estimate shows it instead);
+     * the photo then stays unless the owner ticked the Ultra HDR warning.
+     */
+    fun gainMapVerdict(found: Boolean, required: Boolean, accepted: Set<SkipReason>): SkipReason? =
+        if (found && required && SkipReason.ULTRA_HDR !in accepted) SkipReason.ULTRA_HDR else null
+
     /** Warnings that start ticked: the bulk tool's "Trim odd-size photos" is on by default, and a pixel row is a small loss. */
     val DEFAULT_ACCEPTED: Set<SkipReason> = setOf(SkipReason.ODD_SIZE)
 
@@ -93,6 +104,7 @@ object SingleRules {
             SkipReason.FAILED_CHECK -> block("The HEIC wasn't close enough to the JPG, so the JPG stays.")
             SkipReason.TOO_LITTLE_GAIN -> block("This photo would not get smaller, so it stays a JPG.")
             SkipReason.NOT_SAVED -> block("Android didn't take the HEIC (storage or folder), so the JPG stays.")
+            SkipReason.DATA_NOT_MOVED -> block("Its tags couldn't be moved to the HEIC, so the JPG stays.")
             // Also what a reason added to SkipReason later means here until it gets a row of its own: a block.
             else -> block(reason.why)
         }
@@ -102,7 +114,7 @@ object SingleRules {
     fun findings(f: Facts, fate: JpgFate): List<Finding> {
         val found = ArrayList<SkipReason>()
         val item = f.item
-        if (item.isVideo || !item.mime.equals("image/jpeg", ignoreCase = true)) return listOfNotNull(decide(SkipReason.NOT_JPEG, fate))
+        if (item.isVideo || !isJpeg(item.mime)) return listOfNotNull(decide(SkipReason.NOT_JPEG, fate))
         val pixels = item.width.toLong() * item.height
         if (item.width % 2 != 0 || item.height % 2 != 0) found += SkipReason.ODD_SIZE
         if (pixels > f.pixelBudget || item.width > SkipRules.MAX_SIDE || item.height > SkipRules.MAX_SIDE) found += SkipReason.TOO_LARGE

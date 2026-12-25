@@ -40,4 +40,13 @@ object SingleSize {
         "$count ${if (count == 1) "photo" else "photos"}, ${MediaFormat.fileSize(before)} to ${MediaFormat.fileSize(after)}"
 
     fun hasRoom(freeBytes: Long, needBytes: Long): Boolean = freeBytes >= needBytes + FREE_MARGIN
+
+    const val NO_ROOM = "Not enough free space for the new file. Free some space and try again."
+
+    /**
+     * The free bytes [ConvertRun] is told about: it keeps [runMargin] (the bulk tool's 500 MB, [SpaceEstimate.FREE_MARGIN]) free
+     * besides each photo, which a single photo does not need. Telling it the free space plus the difference makes its check the
+     * same as [hasRoom], so the sheet and the run agree.
+     */
+    fun runFree(freeBytes: Long, runMargin: Long = SpaceEstimate.FREE_MARGIN): Long = freeBytes + runMargin - FREE_MARGIN
 }

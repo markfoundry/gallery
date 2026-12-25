@@ -8,9 +8,127 @@ import org.junit.Test
 
 class CompressPlanTest {
     @Test
-    fun theThreePresetsAreMediumSmallAndTiny() {
-        assertEquals(listOf(80, 65, 50), CompressPreset.entries.map { it.quality })
+    fun theThreePresetsGoFromLightToStrongAndEachIsUsedAsItsKindsQuality() {
+        // Medium is the lightest: its quality is the highest, Tiny the lowest, and a format with a quality is told exactly that number.
+        val qualities = CompressPreset.entries.map { CompressPlan.quality(CompressKind.JPEG, it)!! }
         assertEquals(listOf("Medium", "Small", "Tiny"), CompressPreset.entries.map { it.label })
+        assertEquals(qualities.sortedDescending(), qualities)
+        assertEquals(qualities.size, qualities.toSet().size)
+        for (kind in listOf(CompressKind.JPEG, CompressKind.WEBP_LOSSY)) {
+            for (p in CompressPreset.entries) assertEquals(p.quality, CompressPlan.quality(kind, p))
+        }
+        for (p in CompressPreset.entries) assertNull(CompressPlan.quality(CompressKind.RESIZE_ONLY, p))
+        // UNVERIFIED guesses (docs/HEIC-CONVERT.md): all above the point where JPEG blocks show.
+        assertTrue(qualities.all { it in 40..90 })
+    }
+
+    private fun chunk(type: String, payload: ByteArray): ByteArray {
+        val n = payload.size
+        val len = byteArrayOf(n.toByte(), (n shr 8).toByte(), (n shr 16).toByte(), (n shr 24).toByte())
+        return type.toByteArray(Charsets.ISO_8859_1) + len + payload + if (n % 2 == 1) byteArrayOf(0) else byteArrayOf()
+    }
+
+    private fun webp(vararg chunks: ByteArray): ByteArray = "RIFF".toByteArray() + byteArrayOf(0, 0, 0, 0) + "WEBP".toByteArray() + chunks.reduce { a, b -> a + b }
+
+    private fun vp8x(flags: Int) = chunk("VP8X", byteArrayOf(flags.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
+    @Test
+    fun anAnimatedWebpIsToldByItsFlagOrItsFrames() {
+        // The animation flag of VP8X, then ANIM and ANMF chunks: a copy or a replace would keep the first frame only.
+        assertTrue(CompressPlan.isAnimatedWebp(webp(vp8x(0x02), chunk("ANIM", ByteArray(6)), chunk("ANMF", ByteArray(20)))))
+        assertTrue(CompressPlan.isAnimatedWebp(webp(vp8x(0x12), chunk("ANMF", ByteArray(20)))))
+        // A file whose flag is missing but whose ANIM chunk is there.
+        assertTrue(CompressPlan.isAnimatedWebp(webp(vp8x(0x00), chunk("ANIM", ByteArray(6)))))
+        // Still ones: lossy, lossless, extended with alpha or a profile.
+        assertFalse(CompressPlan.isAnimatedWebp(webp(chunk("VP8 ", ByteArray(10)))))
+        assertFalse(CompressPlan.isAnimatedWebp(webp(chunk("VP8L", ByteArray(10)))))
+        assertFalse(CompressPlan.isAnimatedWebp(webp(vp8x(0x10), chunk("ICCP", ByteArray(8)), chunk("ALPH", ByteArray(4)), chunk("VP8 ", ByteArray(10)))))
+        assertFalse(CompressPlan.isAnimatedWebp(ByteArray(0)))
+        assertFalse(CompressPlan.isAnimatedWebp("RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray(Charsets.ISO_8859_1)))
+    }
+
+    private fun png(vararg chunks: Pair<String, Int>): ByteArray {
+        var out = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        for ((type, n) in chunks) {
+            out += byteArrayOf((n shr 24).toByte(), (n shr 16).toByte(), (n shr 8).toByte(), n.toByte()) + type.toByteArray(Charsets.ISO_8859_1) + ByteArray(n) + ByteArray(4)
+        }
+        return out
+    }
+
+    @Test
+    fun anAnimatedPngHasItsAnimationControlBeforeTheFirstImageData() {
+        assertTrue(CompressPlan.isAnimatedPng(png("IHDR" to 13, "acTL" to 8, "IDAT" to 10)))
+        assertFalse(CompressPlan.isAnimatedPng(png("IHDR" to 13, "sRGB" to 1, "IDAT" to 10, "acTL" to 8)))
+        assertFalse(CompressPlan.isAnimatedPng(png("IHDR" to 13, "IDAT" to 10, "IEND" to 0)))
+        assertFalse(CompressPlan.isAnimatedPng(ByteArray(0)))
+        assertFalse(CompressPlan.isAnimatedPng(ByteArray(40)))
+    }
+
+    @Test
+    fun aReplaceIsBlockedForWhatOnlyTheOpenedFileShows() {
+        val plain = com.markfoundry.gallery.edit.MediaFeatures()
+        val block = { mime: String, animated: Boolean, gain: Boolean, samsung: Boolean, backup: Boolean ->
+            com.markfoundry.gallery.edit.ReplaceRules.block(mime, plain, hasAlpha = false, canReadLocation = true, animated = animated, hasGainmap = gain, samsungData = samsung, backupKept = backup)
+        }
+        assertNull(block("image/webp", false, false, false, false))
+        assertEquals(com.markfoundry.gallery.edit.ReplaceBlock.ANIMATED, block("image/webp", true, false, false, false))
+        assertEquals(com.markfoundry.gallery.edit.ReplaceBlock.ULTRA_HDR, block("image/jpeg", false, true, false, false))
+        assertEquals(com.markfoundry.gallery.edit.ReplaceBlock.SAMSUNG_DATA, block("image/jpeg", false, false, true, false))
+        assertEquals(com.markfoundry.gallery.edit.ReplaceBlock.UNDO_PENDING, block("image/jpeg", false, false, false, true))
+    }
+
+    @Test
+    fun samsungDataThatACopyCannotCarryBlocksReplaceButOnlyNotesTheCopy() {
+        for (k in listOf(SamsungTrailer.Kind.EDIT_HISTORY, SamsungTrailer.Kind.OTHER, SamsungTrailer.Kind.PORTRAIT)) assertTrue(k.name, CompressPlan.losesSamsungData(k))
+        // Small facts about the shot are nothing to lose; a Motion Photo is told by its own feature.
+        for (k in listOf(SamsungTrailer.Kind.METADATA, SamsungTrailer.Kind.MOTION, null)) assertFalse(k.toString(), CompressPlan.losesSamsungData(k))
+        assertEquals(listOf(CompressPlan.SAMSUNG_DROPPED), CompressPlan.notes(samsungData = true))
+        assertEquals(emptyList<String>(), CompressPlan.notes(samsungData = false))
+    }
+
+    @Test
+    fun removeLocationIsHonouredWhenReplacingToo() {
+        val source = mapOf("Make" to "Pixel", "GPSLatitude" to "12/1,0/1,0/1", "GPSLongitude" to "77/1,0/1,0/1", "DateTimeOriginal" to "2026:12:01 10:00:00")
+        val zone = java.time.ZoneId.of("UTC")
+        for (replace in listOf(false, true)) {
+            val stripped = CompressPlan.exifTags(source, stripLocation = true, forReplace = replace, fileDateMs = 1_000, zone = zone, width = 100, height = 80, cameraDateMs = 1_000)
+            assertFalse("replace=$replace", stripped.keys.any { it.startsWith("GPS") })
+            assertEquals("Pixel", stripped["Make"])
+            val kept = CompressPlan.exifTags(source, stripLocation = false, forReplace = replace, fileDateMs = 1_000, zone = zone, width = 100, height = 80, cameraDateMs = 1_000)
+            assertEquals("12/1,0/1,0/1", kept["GPSLatitude"])
+        }
+        // A replaced original keeps the date it had: nothing is written for a photo that had no capture time.
+        val undated = CompressPlan.exifTags(mapOf("Make" to "Pixel"), stripLocation = false, forReplace = true, fileDateMs = 5_000_000_000, zone = zone, width = 1, height = 1, cameraDateMs = 0)
+        assertFalse(undated.containsKey("DateTimeOriginal"))
+        val copy = CompressPlan.exifTags(mapOf("Make" to "Pixel"), stripLocation = false, forReplace = false, fileDateMs = 5_000_000_000, zone = zone, width = 1, height = 1, cameraDateMs = 5_000_000_000)
+        assertTrue(copy.containsKey("DateTimeOriginal"))
+    }
+
+    @Test
+    fun aLocationTheOwnerRemovesDoesNotNeedToBeReadable() {
+        assertTrue(CompressPlan.locationReadable(canReadLocation = true, stripLocation = false))
+        assertTrue(CompressPlan.locationReadable(canReadLocation = false, stripLocation = true))
+        assertFalse(CompressPlan.locationReadable(canReadLocation = false, stripLocation = false))
+        // So a Replace with the switch on is no longer blocked for a location Photos cannot read.
+        val plain = com.markfoundry.gallery.edit.MediaFeatures()
+        assertEquals(
+            com.markfoundry.gallery.edit.ReplaceBlock.LOCATION_HIDDEN,
+            com.markfoundry.gallery.edit.ReplaceRules.block("image/jpeg", plain, false, CompressPlan.locationReadable(false, false)),
+        )
+        assertNull(com.markfoundry.gallery.edit.ReplaceRules.block("image/jpeg", plain, false, CompressPlan.locationReadable(false, true)))
+    }
+
+    @Test
+    fun theCopyLineSaysWhatTheCopyReallyKeeps() {
+        assertEquals("IMG_1_compressed.jpg next to the original. Date and location are kept.", CompressPlan.copyLine("IMG_1_compressed.jpg", stripLocation = false, canReadLocation = true))
+        assertEquals("IMG_1_compressed.jpg next to the original. The date is kept and the location is removed.", CompressPlan.copyLine("IMG_1_compressed.jpg", stripLocation = true, canReadLocation = true))
+        // Removed on purpose: the same line whether or not the location could be read.
+        assertEquals(CompressPlan.copyLine("a.jpg", true, true), CompressPlan.copyLine("a.jpg", true, false))
+        val unreadable = CompressPlan.copyLine("IMG_1_compressed.jpg", stripLocation = false, canReadLocation = false)
+        assertFalse(unreadable.contains("Date and location are kept"))
+        assertTrue(unreadable.contains("location is not"))
+        assertEquals("Undo works for an hour.", CompressPlan.replaceLine(false))
+        assertEquals("Undo works for an hour. The location is removed.", CompressPlan.replaceLine(true))
     }
 
     @Test

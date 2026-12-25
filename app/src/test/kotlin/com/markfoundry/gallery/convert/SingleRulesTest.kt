@@ -68,6 +68,7 @@ class SingleRulesTest {
             SkipReason.FAILED_CHECK to SingleRules.Kind.BLOCK,
             SkipReason.TOO_LITTLE_GAIN to SingleRules.Kind.BLOCK,
             SkipReason.NOT_SAVED to SingleRules.Kind.BLOCK,
+            SkipReason.DATA_NOT_MOVED to SingleRules.Kind.BLOCK,
             SkipReason.GONE to SingleRules.Kind.BLOCK,
         )
         for ((reason, kind) in expected) {
@@ -229,5 +230,25 @@ class SingleRulesTest {
             // The editor's own names are fine when the owner picks them.
             assertTrue("$skip for ${it.name} in $mine", skip == SkipReason.MADE_BY_EDITOR || skip in mine)
         }
+    }
+
+    @Test
+    fun aGainMapOnlyTheDecoderFoundStopsARealRunUntilTheOwnerAccepts() {
+        // The decoder says "gain map" although the file's XMP did not: the HEIC would silently lose it, so it is the Ultra HDR warning.
+        assertEquals(SkipReason.ULTRA_HDR, SingleRules.gainMapVerdict(found = true, required = true, accepted = emptySet()))
+        assertEquals(SkipReason.ULTRA_HDR, SingleRules.gainMapVerdict(found = true, required = true, accepted = setOf(SkipReason.ODD_SIZE)))
+        assertEquals(null, SingleRules.gainMapVerdict(found = true, required = true, accepted = setOf(SkipReason.ULTRA_HDR)))
+        // The estimate only reports it (the sheet then asks); no gain map is no stay.
+        assertEquals(null, SingleRules.gainMapVerdict(found = true, required = false, accepted = emptySet()))
+        assertEquals(null, SingleRules.gainMapVerdict(found = false, required = true, accepted = emptySet()))
+    }
+
+    @Test
+    fun theMenuAndTheSheetAgreeOnWhatAJpgIs() {
+        for (m in listOf("image/jpeg", "image/jpg", "IMAGE/JPEG", "Image/Jpg")) assertTrue(m, SingleRules.isJpeg(m))
+        for (m in listOf("image/png", "image/heic", "image/jpeg2000", "")) assertFalse(m, SingleRules.isJpeg(m))
+        // An "image/jpg" photo is judged as a JPG by the sheet, not blocked as "only JPGs".
+        val f = facts(item = testItem(1, takenMs = taken, sizeBytes = 4_500_000, width = 4000, height = 3000).copy(mime = "image/jpg", dateSource = DateSource.TAKEN))
+        assertFalse(SkipReason.NOT_JPEG in reasons(f))
     }
 }

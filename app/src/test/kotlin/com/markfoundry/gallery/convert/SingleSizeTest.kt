@@ -51,6 +51,21 @@ class SingleSizeTest {
     fun theHeicNeedsRoomForItselfAndAMargin() {
         assertFalse(SingleSize.hasRoom(freeBytes = 10_000_000, needBytes = 9_000_000))
         assertTrue(SingleSize.hasRoom(freeBytes = 100_000_000, needBytes = 9_000_000))
+        assertTrue(SingleSize.hasRoom(freeBytes = 59_000_000, needBytes = 9_000_000))
+        assertFalse(SingleSize.hasRoom(freeBytes = 58_999_999, needBytes = 9_000_000))
+    }
+
+    @Test
+    fun theRunAsksForTheSameRoomAsTheSheetShows() {
+        // The bulk loop keeps its own 500 MB free besides each JPG: a single photo is told the free space plus the difference,
+        // so the loop refuses exactly when the sheet's check would have. Before, the sheet said yes and the run said "Android didn't take the HEIC".
+        val jpg = 3_100_000L
+        for (free in listOf(0L, 40_000_000L, 52_000_000L, 53_099_999L, 53_100_000L, 60_000_000L, 600_000_000L, 5_000_000_000L)) {
+            val runRefuses = SingleSize.runFree(free) < jpg + SpaceEstimate.FREE_MARGIN
+            assertEquals("free=$free", !SingleSize.hasRoom(free, jpg), runRefuses)
+        }
+        assertEquals(60_000_000L + SpaceEstimate.FREE_MARGIN - SingleSize.FREE_MARGIN, SingleSize.runFree(60_000_000))
+        assertTrue(SingleSize.NO_ROOM.contains("free space"))
     }
 
     @Test

@@ -152,14 +152,19 @@ object HeicSupport {
 
     private fun isHardware(info: MediaCodecInfo) = info.isHardwareAccelerated
 
+    /** The answer kept for this app version and system build, or null when there is none yet: no self-test is run. Small file read: off the main thread. */
+    fun cached(context: Context): Boolean? {
+        val file = File(File(context.applicationContext.noBackupFilesDir, ConvertFiles.DIR), FILE)
+        val key = "${appVersion(context)}|${Build.FINGERPRINT}"
+        return runCatching { JSONObject(file.readText()) }.getOrNull()?.takeIf { it.optString("key") == key }?.optBoolean("ok")
+    }
+
     /** The cached answer, or the self-test run now (a second or two, off the main thread). */
     fun check(context: Context): Boolean {
         val dir = File(context.applicationContext.noBackupFilesDir, ConvertFiles.DIR)
         val file = File(dir, FILE)
         val key = "${appVersion(context)}|${Build.FINGERPRINT}"
-        runCatching { JSONObject(file.readText()) }.getOrNull()?.let { o ->
-            if (o.optString("key") == key) return o.optBoolean("ok")
-        }
+        cached(context)?.let { return it }
         val ok = hasEncoder() && selfTest(File(context.applicationContext.cacheDir, ConvertFiles.DIR))
         dir.mkdirs()
         DurableJson.write(file, JSONObject().put("key", key).put("ok", ok).put("encoders", encoders().joinToString("; ")).toString())

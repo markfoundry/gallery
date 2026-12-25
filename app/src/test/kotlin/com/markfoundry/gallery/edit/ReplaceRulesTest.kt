@@ -43,6 +43,19 @@ class ReplaceRulesTest {
     }
 
     @Test
+    fun whatOnlyTheOpenedFileShowsAlsoBlocksAReplace() {
+        // Defaults keep every existing caller as it was; the extra facts block in the order of what is lost.
+        assertEquals(ReplaceBlock.ANIMATED, ReplaceRules.block("image/webp", plain, false, true, animated = true))
+        assertEquals(ReplaceBlock.ANIMATED, ReplaceRules.block("image/png", MediaFeatures(motionPhoto = true), false, true, animated = true))
+        assertEquals(ReplaceBlock.ULTRA_HDR, ReplaceRules.block("image/jpeg", plain, false, true, hasGainmap = true))
+        assertEquals(ReplaceBlock.SAMSUNG_DATA, ReplaceRules.block("image/jpeg", plain, false, true, samsungData = true))
+        assertEquals(ReplaceBlock.UNDO_PENDING, ReplaceRules.block("image/jpeg", plain, false, true, backupKept = true))
+        // A location Photos cannot read is still said last of the blocks.
+        assertEquals(ReplaceBlock.UNDO_PENDING, ReplaceRules.block("image/jpeg", plain, false, false, backupKept = true))
+        assertNull(ReplaceRules.block("image/jpeg", plain, false, true, animated = false, hasGainmap = false, samsungData = false, backupKept = false))
+    }
+
+    @Test
     fun onlyADateFromTheFilesLastChangeIsKeptInPhotosAfterAReplace() {
         val modified = testItem(1).copy(dateSource = DateSource.MODIFIED)
         assertEquals(modified.takenMs, ReplaceRules.keepDate(modified))

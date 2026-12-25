@@ -232,6 +232,10 @@ class MediaActions internal constructor(
     var answered: Int = 0
         private set
 
+    /** Called (on the main thread) after any dialog this launched is answered: a Trash request of a conversion that gave up waiting settles on it. */
+    @Volatile
+    var onAnswered: (() -> Unit)? = null
+
     /** Any system dialog this launched answered. */
     internal fun onSystemResult(ok: Boolean) {
         answered++
@@ -242,6 +246,7 @@ class MediaActions internal constructor(
         waiting?.complete(ok)
         waiting = null
         changed()
+        onAnswered?.invoke()
     }
 
     /** Runs [write] directly when allowed, else after the system's write dialog. A SecurityException means "ask". */
