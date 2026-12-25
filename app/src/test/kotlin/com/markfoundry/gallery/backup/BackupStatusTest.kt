@@ -92,6 +92,16 @@ class BackupStatusTest {
     }
 
     @Test
+    fun aDriveThatIsFullWhileItIsLookedAtIsCountedByTheLedgerAloneToo() {
+        // DrivePresence tells a full drive on (a copy is never made on a doubt); the page must not fail on it.
+        val ledger = MemoryLedger()
+        val id = BackupTargetIds.saf(configured.treeUri!!)
+        for (i in camera) ledger.record(id, record(i))
+        val full = BackupStatus.readFrom(ledger, configured, camera, held = false, isOnDrive = { throw TargetFull("the drive is full") })
+        assertEquals(0, full!!.pending)
+    }
+
+    @Test
     fun theLastRunIsPassedThrough() {
         val run = BackupRun(1, 3, 4, 0, true)
         assertEquals(run, BackupStatus.overview(configured, camera, emptyMap(), run).lastRun)
