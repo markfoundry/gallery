@@ -21,10 +21,15 @@ import androidx.work.WorkQuery
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.markfoundry.gallery.R
+import com.markfoundry.gallery.perf.JobPriority
+import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.ScanJob
+import com.markfoundry.gallery.perf.ScanThreads
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 /**
  * Runs one [Scanner] pass. Background passes wait for the charger, a battery that is not low and an idle
@@ -37,19 +42,32 @@ import kotlinx.coroutines.flow.map
 class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val manual = inputData.getBoolean(KEY_MANUAL, false)
+        val runtime = PeopleRuntime.get(applicationContext)
+        val job = ScanJob(JOB, if (manual) JobPriority.MANUAL else JobPriority.AUTOMATIC, onlyWhileCharging = runtime.prefs.value.onlyWhileCharging)
+        // The notification of a scan the user started comes first, before any wait for the gate.
         val foreground = manual && goForeground()
-        val outcome = PeopleRuntime.get(applicationContext).scanner().run(
-            manual = manual,
-            shouldStop = { isStopped },
-            onProgress = { p ->
-                setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total, KEY_MANUAL to p.manual))
-                if (foreground && p.phase == ScanPhase.RUNNING) setForegroundAsync(ScanNotifications.info(applicationContext, id, p))
-            },
-        )
-        // Stopped or the library unreadable: try again later (from the checkpoint). Everything else waits for
-        // something to change (consent, access, models, new photos), which the next periodic pass or "Scan now" picks up.
-        if (outcome == ScanOutcome.LIBRARY_UNREADABLE) Log.w(TAG, "doWork: the library could not be read, retrying later")
-        return if (outcome == ScanOutcome.STOPPED || outcome == ScanOutcome.LIBRARY_UNREADABLE) Result.retry() else Result.success()
+        // One heavy scan at a time (Perf.gate); an automatic pass that waited too long is retried later.
+        val lease = Perf.acquire(job) ?: return Result.retry()
+        try {
+            val outcome = withContext(ScanThreads.dispatcher) {
+                val stop = { isStopped || lease.shouldYield() }
+                runtime.scanner(Perf.pacing(job, stop)).run(
+                    manual = manual,
+                    shouldStop = stop,
+                    onProgress = { p ->
+                        setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total, KEY_MANUAL to p.manual))
+                        if (foreground && p.phase == ScanPhase.RUNNING) setForegroundAsync(ScanNotifications.info(applicationContext, id, p))
+                    },
+                )
+            }
+            // Stopped or the library unreadable: try again later (from the checkpoint). Everything else waits for
+            // something to change (consent, access, models, new photos), which the next periodic pass or "Scan now" picks up.
+            if (outcome == ScanOutcome.LIBRARY_UNREADABLE) Log.w(TAG, "doWork: the library could not be read, retrying later")
+            return if (outcome == ScanOutcome.STOPPED || outcome == ScanOutcome.LIBRARY_UNREADABLE) Result.retry() else Result.success()
+        } finally {
+            lease.close()
+            Perf.finished(job)
+        }
     }
 
     /** Asked for by WorkManager when it runs this work in the foreground itself. */
@@ -76,6 +94,7 @@ class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         const val KEY_MANUAL = "manual"
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
+        const val JOB = "People"
         private const val TAG = "PeopleScan"
     }
 }

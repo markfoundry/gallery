@@ -22,6 +22,9 @@ object ScanPolicy {
     /** A merge pass runs after this many batches, and at the end of every pass. */
     const val MERGE_EVERY_BATCHES = 5
     const val PERIOD_HOURS = 24L
+
+    /** The two face models are closed after a pass has been paused this long, and opened again when it goes on. */
+    const val MODEL_IDLE_MS = 45_000L
     const val UNIQUE_BACKGROUND = "people-scan"
     const val UNIQUE_NOW = "people-scan-now"
 

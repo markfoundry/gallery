@@ -11,6 +11,7 @@ import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.data.OrganizeStores
+import com.markfoundry.gallery.perf.SizedPool
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -60,6 +61,14 @@ fun attachedVolumes(context: Context): Set<String>? = try {
  * from, so an accepted face is never blown up much into the 112 px crop.
  */
 class ImageDecoderPhotoDecoder(private val context: Context, private val longSide: Int = ANALYSIS_LONG_SIDE) : PhotoDecoder {
+    /**
+     * A 12 MP photo decoded at 1600 px is a 7.7 MB pixel array; a scan makes one per photo and a camera roll has only a few
+     * sizes, so the arrays are reused instead of each becoming garbage (docs/EFFICIENCY.md).
+     */
+    private val pixels = SizedPool<IntArray>(maxKept = 2, maxBytes = 16L shl 20, bytesPer = 4, create = { IntArray(it) }, size = { it.size })
+
+    override fun recycle(image: ArgbImage) = pixels.give(image.pixels)
+
     override fun decode(photoId: Long): ArgbImage? {
         val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, photoId)
         return try {
@@ -72,7 +81,7 @@ class ImageDecoderPhotoDecoder(private val context: Context, private val longSid
                 if (scale < 1f) decoder.setTargetSize(max(1, (w * scale).roundToInt()), max(1, (h * scale).roundToInt()))
             }
             val bmp = if (decoded.config == Bitmap.Config.ARGB_8888) decoded else decoded.copy(Bitmap.Config.ARGB_8888, false).also { decoded.recycle() }
-            val px = IntArray(bmp.width * bmp.height)
+            val px = pixels.take(bmp.width * bmp.height)
             bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
             ArgbImage(bmp.width, bmp.height, px).also { bmp.recycle() }
         } catch (_: Exception) {

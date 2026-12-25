@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ml
 
+import com.markfoundry.gallery.perf.SizedPool
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -46,10 +47,10 @@ object ImageOps {
         return ArgbImage(w, h, out)
     }
 
-    /** NCHW floats in 0..255, channels B, G, R when [bgr] else R, G, B. No mean, no scaling. */
-    fun toPlanar(img: ArgbImage, bgr: Boolean): FloatArray {
+    /** NCHW floats in 0..255, channels B, G, R when [bgr] else R, G, B. No mean, no scaling. [into]: an array of exactly 3 x pixels to fill instead of a new one. */
+    fun toPlanar(img: ArgbImage, bgr: Boolean, into: FloatArray? = null): FloatArray {
         val n = img.width * img.height
-        val out = FloatArray(3 * n)
+        val out = into?.takeIf { it.size == 3 * n } ?: FloatArray(3 * n)
         val (c0, c2) = if (bgr) 0 to 16 else 16 to 0
         for (i in 0 until n) {
             val p = img.pixels[i]
@@ -160,10 +161,18 @@ class YuNetDetector(
         fixedW = shape[3].takeIf { it > 0 }?.toInt()
     }
 
+    /** The model's input for one photo, reused: 3.7 MB at 640 x 480, and a scan makes one per photo. */
+    private val planar = SizedPool<FloatArray>(maxKept = 2, maxBytes = 16L shl 20, bytesPer = 4, create = { FloatArray(it) }, size = { it.size })
+
     override fun detect(image: ArgbImage): List<DetectedFace> {
         val p = YuNet.plan(image.width, image.height, fixedW, fixedH)
         val input = ImageOps.letterbox(image, p.width, p.height, p.scale)
-        val out = runner.run(mapOf(inputName to Tensor(longArrayOf(1, 3, p.height.toLong(), p.width.toLong()), ImageOps.toPlanar(input, bgr = true))))
+        val data = planar.take(3 * input.width * input.height)
+        val out = try {
+            runner.run(mapOf(inputName to Tensor(longArrayOf(1, 3, p.height.toLong(), p.width.toLong()), ImageOps.toPlanar(input, bgr = true, into = data))))
+        } finally {
+            planar.give(data)
+        }
         val faces = YuNet.nms(YuNet.decode(out.mapValues { it.value.data }, p.width, p.height, scoreThreshold))
         val w = image.width.toFloat()
         val h = image.height.toFloat()
