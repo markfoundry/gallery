@@ -114,8 +114,6 @@ object PrivacyReport {
         Stored(StoreGroup.VAULT, Folder.NO_BACKUP, "vault", "Encrypted photos and videos, their encrypted list and the locked keys"),
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "library-index.db", "A copy of Android's photo list for a fast start: names, folders, sizes, dates"),
         Stored(StoreGroup.INDEXES, Folder.DATABASES, "cleanup_index.db", "Fingerprints of photos, to find duplicates, similar shots and blur"),
-        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-index.db", "Camera make, model and lens read from each photo, for Stats"),
-        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-cache.json", "The last Stats numbers: counts by year and day, folders, formats and cameras"),
         Stored(StoreGroup.INDEXES, Folder.FILES, "places/locations.bin", "Where photos were taken, read from the photos, for Trips"),
         // WorkManager keeps its database in no_backup/ from Android 6 on (this app needs 11).
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "androidx.work.workdb", "Android's list of background work, for a scan you start"),
@@ -126,7 +124,6 @@ object PrivacyReport {
         Stored(StoreGroup.CHOICES, Folder.FILES, "recent_searches.json", "Recent searches"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "search_prefs.json", "Notes you closed in Search"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "memories.json", "Memories you hid and their covers"),
-        Stored(StoreGroup.CHOICES, Folder.FILES, "private_folders.json", "Folders whose thumbnails are blurred"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "onboarding.json", "Whether photo access was refused before"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "share", "Copies made to share without location; the next such share removes any over a day old"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "motion", "Motion Photo clips while they play, only the latest few"),
@@ -145,6 +142,10 @@ object PrivacyReport {
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/models", "The Smart search model files you added (about 150 MB), checked against their fingerprints"),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/index.bin", "512 numbers for each photo that describe what is in it, made on this phone"),
         Stored(StoreGroup.SMART_SEARCH, Folder.NO_BACKUP, "smartsearch/state.json", "Whether Smart search indexing is paused"),
+        // Stats and Private blur (statsblur): additive, at the end.
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-index.db", "Camera make, model and lens read from each photo, for Stats"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "stats-cache.json", "The last Stats numbers: counts by year and day, folders, formats and cameras"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "private_folders.json", "Folders whose thumbnails are blurred"),
     )
 
     /**
