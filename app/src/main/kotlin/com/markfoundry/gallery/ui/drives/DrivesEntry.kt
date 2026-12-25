@@ -118,7 +118,8 @@ fun DrivesEntry(vm: LibraryViewModel, settings: AppSettings, onBack: () -> Unit,
     val listings = remember { mutableStateMapOf<String, DriveListing>() }
     // One loader for the grid and for the viewer's blurred pages: its memory cache is bounded and goes with the screen.
     val loader = rememberDriveImageLoader()
-    val viewerVeil = rememberViewerVeil(settings.blurInViewer)
+    // The photo the viewer was opened on is the one tapped (the veil's opened id); every page swiped to is covered if its folder is blurred.
+    val viewerVeil = rememberViewerVeil(settings.blurInViewer, viewerAt?.let(Opened::idAt))
     val motion = LocalMotion.current
     val here = location
 

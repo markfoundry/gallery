@@ -26,10 +26,11 @@ object ExifDates {
     private val offset = Regex("""^\s*([+-])(\d{2}):?(\d{2})\s*$""")
 
     /** Still formats ExifInterface reads a capture date from. GIF, BMP and videos have none. */
-    fun canHold(mime: String): Boolean = when (mime.lowercase()) {
-        "image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif" -> true
-        else -> mime.startsWith("image/x-") // DNG and camera raw formats (x-adobe-dng, x-sony-arw, x-canon-cr2, ...)
-    }
+    fun canHold(mime: String): Boolean =
+        // No lowercase copy of the type: this runs for every photo of the library on every Stats count.
+        STILL_TYPES.any { mime.equals(it, ignoreCase = true) } || mime.startsWith("image/x-") // DNG and camera raw formats (x-adobe-dng, x-sony-arw, x-canon-cr2, ...)
+
+    private val STILL_TYPES = arrayOf("image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif")
 
     /** The date in DateTimeOriginal (with OffsetTimeOriginal and SubSecTimeOriginal when present), or NONE. */
     fun parse(original: String?, offsetText: String?, subsec: String?): ExifDate {

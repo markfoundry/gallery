@@ -147,17 +147,19 @@ class MediaActions internal constructor(
      * viewer is closed mid-way. A photo dated only by its file's last change keeps that date after a turn in place.
      * Never throws.
      */
-    suspend fun rotateOutcome(item: MediaItem, degrees: Int): RotateOutcome = rotating(item) { rotateEngine().rotateOutcome(item, degrees) }
+    suspend fun rotateOutcome(item: MediaItem, degrees: Int): RotateOutcome = rotating(item) { rotateEngine(it).rotateOutcome(item, degrees) }
 
     /** The JPEG copy of a rotate, after the user said yes to a [RotateText.OfferKind.JPEG_COPY] offer. */
-    suspend fun rotateAsJpegCopy(item: MediaItem, degrees: Int): RotateOutcome = rotating(item) { rotateEngine().rotateAsJpegCopy(item, degrees) }
+    suspend fun rotateAsJpegCopy(item: MediaItem, degrees: Int): RotateOutcome = rotating(item) { rotateEngine(it).rotateAsJpegCopy(item, degrees) }
 
     /** The re-encoded HEIC copy of a rotate, after the user said yes to a [RotateText.OfferKind.HEIC_COPY] offer. */
-    suspend fun rotateAsHeicCopy(item: MediaItem, degrees: Int): RotateOutcome = rotating(item) { rotateEngine().rotateAsHeicCopy(item, degrees) }
+    suspend fun rotateAsHeicCopy(item: MediaItem, degrees: Int): RotateOutcome = rotating(item) { rotateEngine(it).rotateAsHeicCopy(item, degrees) }
 
-    private suspend fun rotating(item: MediaItem, block: suspend () -> RotateOutcome): RotateOutcome =
+    /** [block] gets the port of this one rotate, so the folder a copy landed in ([Rotating.landed]) goes with its outcome (blurfix2). */
+    private suspend fun rotating(item: MediaItem, block: suspend (Rotating) -> RotateOutcome): RotateOutcome =
         ROTATE_FLIGHT.run {
-            block().also { out ->
+            val port = Rotating()
+            block(port).landedIn(port.landed).also { out ->
                 RotateRules.dateToKeep(out.result, item)?.let { ms ->
                     runCatching { DateOverrideStore.get(app).set(listOf(item to ms), estimated = setOf(item.id)) }
                         .onFailure { Log.w(TAG, "rotating: could not keep the date of ${item.id}", it) }
@@ -165,7 +167,7 @@ class MediaActions internal constructor(
             }
         } ?: RotateOutcome(WriteResult.CANCELLED, RotateText.stillRotating())
 
-    private fun rotateEngine() = RotateEngine(Rotating()) { where, e -> Log.w(TAG, "rotate: $where: ${e.javaClass.simpleName}: ${e.message}") }
+    private fun rotateEngine(port: Rotating = Rotating()) = RotateEngine(port) { where, e -> Log.w(TAG, "rotate: $where: ${e.javaClass.simpleName}: ${e.message}") }
 
     /**
      * Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. The
@@ -442,11 +444,15 @@ class MediaActions internal constructor(
 
         override fun saveCopy(item: MediaItem, file: File): Boolean = saveCopyAs(item, file, "image/jpeg", "jpg")
 
+        /** Where the last rotated copy landed (the folder MediaStore stored), for the note when it is not a blurred folder. */
+        var landed: String? = null
+
         /**
          * The copy goes next to the original, on the same storage volume (a photo on an SD card gets its copy there); when
          * that volume refuses it, or the volume cannot be told (a file another app handed over), on the phone's own storage.
          */
         override fun saveCopyAs(item: MediaItem, file: File, mime: String, extension: String): Boolean {
+            landed = null
             val name = "${item.name.substringBeforeLast('.')}_rotated.$extension"
             val folders = listOf(item.relativePath, "Pictures/")
             val own = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -454,8 +460,12 @@ class MediaActions internal constructor(
                 resolver.query(item.uri, arrayOf(MediaStore.MediaColumns.VOLUME_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
             }.getOrNull()
             val beside = volume?.takeIf { it != MediaStore.VOLUME_EXTERNAL_PRIMARY }?.let { runCatching { MediaStore.Images.Media.getContentUri(it) }.getOrNull() }
-            if (beside != null && LibraryCopies.insert(app, beside, name, mime, folders, item.fileDateMs, file) != null) return true
-            return LibraryCopies.insert(app, own, name, mime, folders, item.fileDateMs, file) != null
+            // ONE landing path: the folder MediaStore stored for the copy, read back, whichever volume took it.
+            val copy = beside?.let { LibraryCopies.insertAt(app, it, name, mime, folders, item.fileDateMs, file) }
+                ?: LibraryCopies.insertAt(app, own, name, mime, folders, item.fileDateMs, file)
+                ?: return false
+            landed = copy.path
+            return true
         }
 
         override fun decodeBudget(): Long = DecodeBudget.forTotalMemory(Saver.totalMemory(app))

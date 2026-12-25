@@ -34,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import com.markfoundry.gallery.actions.LandedCopy
 import com.markfoundry.gallery.actions.LibraryCopies
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MotionPhotoReader
@@ -225,16 +226,16 @@ internal object MotionFiles {
         file
     }.getOrNull()
 
-    /** Saves the clip as a new video next to the photo. Returns false when it could not be written. */
-    fun saveClip(context: Context, item: MediaItem, clip: MotionPhotoReader.Embedded): Boolean {
+    /** Saves the clip as a new video next to the photo. Null when it could not be written, else where it landed. */
+    fun saveClip(context: Context, item: MediaItem, clip: MotionPhotoReader.Embedded): LandedCopy? {
         val name = "${item.name.substringBeforeLast('.')}_motion.mp4"
         return insertCopy(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, name, "video/mp4", item.relativePath, "Movies/") { out ->
             context.contentResolver.openFileDescriptor(item.uri, "r")?.use { pfd -> copyRange(pfd, clip.offset, clip.length, out) } != null
         }
     }
 
-    /** Saves the still alone (the bytes before the clip) as a new JPEG next to the photo. */
-    fun saveStill(context: Context, item: MediaItem, clip: MotionPhotoReader.Embedded): Boolean {
+    /** Saves the still alone (the bytes before the clip) as a new JPEG next to the photo. Null when it could not be written, else where it landed. */
+    fun saveStill(context: Context, item: MediaItem, clip: MotionPhotoReader.Embedded): LandedCopy? {
         val name = "${item.name.substringBeforeLast('.')}_still.jpg"
         return insertCopy(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, name, "image/jpeg", item.relativePath, "Pictures/") { out ->
             context.contentResolver.openFileDescriptor(item.uri, "r")?.use { pfd -> copyRange(pfd, 0, clip.offset, out) } != null
@@ -244,7 +245,8 @@ internal object MotionFiles {
     /**
      * A new MediaStore item, hidden until complete ([LibraryCopies.insert]: a publish that changes no row removes it).
      * Tries the original's folder first; the system only accepts some folders per media type, so [fallbackPath] is used
-     * when that one is refused. False when it could not; never throws (the viewer reports false as a failed save).
+     * when that one is refused. Null when it could not, else where it landed; never throws (the viewer reports null as a
+     * failed save).
      */
     internal fun insertCopy(
         context: Context,
@@ -254,11 +256,11 @@ internal object MotionFiles {
         path: String,
         fallbackPath: String,
         write: (File) -> Boolean,
-    ): Boolean {
+    ): LandedCopy? {
         val tmp = File(context.cacheDir, "copy-${System.nanoTime()}")
         try {
-            if (!runCatching { write(tmp) }.getOrDefault(false)) return false
-            return LibraryCopies.insert(context, collection, name, mime, listOf(path, fallbackPath), takenMs = 0, from = tmp) != null
+            if (!runCatching { write(tmp) }.getOrDefault(false)) return null
+            return LibraryCopies.insertAt(context, collection, name, mime, listOf(path, fallbackPath), takenMs = 0, from = tmp)
         } finally {
             tmp.delete()
         }

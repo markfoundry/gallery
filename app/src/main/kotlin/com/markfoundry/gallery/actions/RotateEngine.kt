@@ -37,7 +37,13 @@ class RotateOutcome(
     val offer: RotateText.Offer? = null,
     /** The original may differ from what it was (a write that could not be put back): the screen must reload it. */
     val fileMayHaveChanged: Boolean = false,
-)
+    /** For a [WriteResult.COPIED]: the folder the copy really landed in (MediaStore's RELATIVE_PATH), for the "not blurred" note. */
+    val copyPath: String? = null,
+) {
+    /** The same outcome with the folder a rotated copy landed in (blurfix2): only a copy has one. */
+    fun landedIn(path: String?): RotateOutcome =
+        if (result == WriteResult.COPIED && path != null) RotateOutcome(result, message, offer, fileMayHaveChanged, path) else this
+}
 
 /** What the rotate needs from the phone (MediaStore, the cache, ExifInterface, the decoders), or a fake in tests. */
 interface RotatePort {
