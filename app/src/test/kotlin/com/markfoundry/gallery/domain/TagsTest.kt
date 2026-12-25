@@ -370,6 +370,7 @@ class TagsTest {
         val counts = lib.counts(library)
         val states = lib.states(library.take(1000))
         val ms = (System.nanoTime() - t0) / 1_000_000
+        println("TagsTest 50k: itemsWith + counts + states took $ms ms")
         assertEquals(2_000, hits.size)
         assertEquals(1_250, counts[other.id])
         assertNotNull(states)

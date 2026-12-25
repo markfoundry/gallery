@@ -406,6 +406,7 @@ fun SearchTab(
                                 is Suggestion.Folder -> choose(filters.copy(folder = s.key), s.label)
                                 is Suggestion.Date -> choose(filters.copy(date = s.filter), s.label)
                                 is Suggestion.FileName -> submit(s.text)
+                                is Suggestion.Tag -> choose(filters.copy(tags = (filters.tags + s.label).distinct()), "#${s.label}")
                             }
                         },
                         onSearch = { submit() },

@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -373,6 +374,7 @@ internal fun SuggestionList(
                     is Suggestion.Folder -> if (s.virtual) Icons.Outlined.PhotoAlbum else Icons.Outlined.Folder
                     is Suggestion.Date -> Icons.Outlined.CalendarMonth
                     is Suggestion.FileName -> Icons.Outlined.Description
+                    is Suggestion.Tag -> Icons.Outlined.Sell
                     null -> Icons.Outlined.Search
                 },
                 shape = segmentShape(i, total),
@@ -397,6 +399,7 @@ internal fun uniqueSuggestionKeys(rows: List<Suggestion?>): List<String> {
             is Suggestion.Folder -> "folder:${s.key}"
             is Suggestion.Date -> "date:${s.filter.label}"
             is Suggestion.FileName -> "file:${s.text}"
+            is Suggestion.Tag -> "tag:${s.label}"
             null -> "run"
         }
         val n = (seen[base] ?: 0) + 1
