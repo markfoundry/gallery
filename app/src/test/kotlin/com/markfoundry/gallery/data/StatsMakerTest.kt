@@ -70,7 +70,7 @@ class StatsMakerTest {
         val saved = maker().saved()
         assertNotNull(saved)
         assertEquals(made, saved!!.stats)
-        assertTrue(saved.matches(StatsKey.of(library, ist, 0)))
+        assertTrue(saved.matches(StatsKey.of(library, ist, 0, StatsCompute.epochDayOf(now, ist))))
     }
 
     @Test
@@ -111,6 +111,14 @@ class StatsMakerTest {
         val next = m.make(library, ist, now, 1, { rows })
         assertNotSame(first, next)
         assertEquals(1, next.cameras.read)
+    }
+
+    @Test
+    fun theNextDayIsMadeAgainBecauseWhatLiesAfterTodayMoves() {
+        val m = maker()
+        val first = m.make(library, ist, now, 0, details)
+        val tomorrow = m.make(library, ist, now + 86_400_000L, 0, details)
+        assertNotSame(first, tomorrow)
     }
 
     @Test

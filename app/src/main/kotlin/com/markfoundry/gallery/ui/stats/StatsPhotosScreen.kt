@@ -25,6 +25,7 @@ import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.Sorting
+import com.markfoundry.gallery.domain.StatsCompute
 import com.markfoundry.gallery.domain.StatsSlice
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.SortKey
@@ -66,10 +67,11 @@ internal fun StatsPhotosScreen(
     val prefs by remember(context) { OrganizeStores.albumPrefs(context) }.flow.collectAsStateWithLifecycle()
     val all by vm.items.collectAsStateWithLifecycle()
     val zone = remember { ZoneId.systemDefault() }
+    val today = remember(zone) { StatsCompute.epochDayOf(System.currentTimeMillis(), zone) }
     val shown by produceState<List<MediaItem>?>(null, slice, all, prefs.hidden) {
         val library = all ?: return@produceState
         value = withContext(Dispatchers.Default) {
-            Sorting.apply(slice.pick(Albums.visibleItems(library, prefs.hidden), zone), SortKey.TAKEN, descending = true)
+            Sorting.apply(slice.pick(Albums.visibleItems(library, prefs.hidden), zone, today), SortKey.TAKEN, descending = true)
         }
     }
     val gridSettings = remember(settings) { settings.copy(sortKey = SortKey.TAKEN, sortDescending = true) }

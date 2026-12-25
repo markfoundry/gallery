@@ -174,14 +174,11 @@ private fun HighlightsCard(ui: StatsUi, s: LibraryStats, onSlice: (StatsSlice) -
                 supporting = range, onClick = { onSlice(StatsSlice.Days(l.startDay, l.endDay)) },
             )
         }
-        val current = s.currentStreakAt(ui.today)
-        if (current > 0) {
-            val end = if (s.days.lastOrNull()?.epochDay == ui.today) ui.today else ui.today - 1
-            val start = end - current + 1
-            val range = StatsText.dayRange(start, end)
+        s.currentRunAt(ui.today)?.let { run ->
+            val range = StatsText.dayRange(run.startDay, run.endDay)
             ValueRow(
-                "Current streak", StatsText.days(current), "Current streak, ${StatsText.days(current)}, $range. Opens them",
-                supporting = range, onClick = { onSlice(StatsSlice.Days(start, end)) },
+                "Current streak", StatsText.days(run.days), "Current streak, ${StatsText.days(run.days)}, $range. Opens them",
+                supporting = range, onClick = { onSlice(StatsSlice.Days(run.startDay, run.endDay)) },
             )
         }
     }

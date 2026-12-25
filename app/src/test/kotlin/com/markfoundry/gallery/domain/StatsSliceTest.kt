@@ -78,4 +78,20 @@ class StatsSliceTest {
         assertEquals("PNG", StatsSlice.Format("PNG").title(ist))
         assertEquals("23:00", StatsSlice.Hour(23).title(ist))
     }
+
+    @Test
+    fun whatTheChartsLeaveOutAsAfterTodayIsLeftOutOfTheSlicesToo() {
+        val today = LocalDate.of(2026, 12, 24).toEpochDay()
+        val future = item(at(2026, 12, 30))
+        val wrong = item(at(2031, 1, 12))
+        val now = item(at(2026, 12, 24, 8))
+        val all = library + future + wrong + now
+        fun picked(slice: StatsSlice) = slice.pick(all, ist, today).map { it.id }.toSet()
+        assertEquals(setOf(now.id), picked(StatsSlice.Day(today)).intersect(setOf(now.id, future.id)))
+        assertEquals("a year counts what the year chart counts", setOf(1L, 2L, 3L, 5L, 7L, now.id), picked(StatsSlice.Year(2026)))
+        assertEquals(emptySet<Long>(), picked(StatsSlice.Year(2031)))
+        assertEquals(emptySet<Long>(), picked(StatsSlice.Day(LocalDate.of(2031, 1, 12).toEpochDay())))
+        assertEquals("an hour counts what the hour chart counts", setOf(now.id), picked(StatsSlice.Hour(8)))
+        assertEquals("without a today every dated item counts (as before)", setOf(wrong.id), StatsSlice.Year(2031).pick(all, ist).map { it.id }.toSet())
+    }
 }

@@ -89,4 +89,11 @@ class StatsHeatmapTest {
         assertEquals(listOf(2026, 2024), StatsHeatmap.yearsOf(days))
         assertEquals(emptyList<Int>(), StatsHeatmap.yearsOf(emptyList()))
     }
+
+    @Test
+    fun aFutureDayIsNotAYearToChoose() {
+        val days = listOf(DayStat(day(2026, 5, 1), 1), DayStat(day(2031, 1, 12), 3), DayStat(day(2026, 12, 30), 1))
+        assertEquals("the year of a wrong clock is not offered", listOf(2026), StatsHeatmap.yearsOf(days, today = day(2026, 12, 24)))
+        assertEquals(emptyList<Int>(), StatsHeatmap.yearsOf(listOf(DayStat(day(2031, 1, 12), 3)), today = day(2026, 12, 24)))
+    }
 }

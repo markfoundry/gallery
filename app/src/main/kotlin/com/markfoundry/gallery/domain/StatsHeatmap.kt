@@ -77,7 +77,7 @@ object StatsHeatmap {
         return HeatmapGrid(year, first, lead, length, counts, total, active)
     }
 
-    /** The years that have a day, newest first: the chips above the calendar. */
-    fun yearsOf(days: List<DayStat>): List<Int> =
-        days.mapTo(sortedSetOf<Int>(compareByDescending { it })) { LocalDate.ofEpochDay(it.epochDay).year }.toList()
+    /** The years that have a day, newest first: the chips above the calendar. A day after [today] (a wrong camera clock) is no year. */
+    fun yearsOf(days: List<DayStat>, today: Long = Long.MAX_VALUE): List<Int> =
+        days.filter { it.epochDay <= today }.mapTo(sortedSetOf<Int>(compareByDescending { it })) { LocalDate.ofEpochDay(it.epochDay).year }.toList()
 }

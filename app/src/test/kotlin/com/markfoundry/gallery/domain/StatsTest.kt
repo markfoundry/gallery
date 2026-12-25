@@ -81,8 +81,9 @@ class StatsTest {
     fun theDayIsTheDayOnTheClockOfTheZoneAskedFor() {
         // 18:30 UTC on 31 Dec is 00:00 on 1 Jan in India and still 10:30 on 31 Dec in Los Angeles.
         val instant = LocalDateTime.of(2026, 12, 31, 18, 30).atZone(ZoneId.of("UTC")).toInstant().toEpochMilli()
-        val inIndia = stats(listOf(item(instant)), ist)
-        val inLa = stats(listOf(item(instant)), la)
+        val later = at(ist, 2027, 6, 1) // the photo is not "after today" in either zone
+        val inIndia = StatsCompute.of(listOf(item(instant)), ist, later)
+        val inLa = StatsCompute.of(listOf(item(instant)), la, later)
         assertEquals(2027, inIndia.years.single().year)
         assertEquals(2026, inLa.years.single().year)
         assertEquals(LocalDate.of(2027, 1, 1).toEpochDay(), inIndia.days.single().epochDay)
@@ -282,5 +283,45 @@ class StatsTest {
         val items = (1..12).map { item(at(ist, 2026, 5, it), mime = if (it % 5 == 0) "image/gif" else "image/jpeg") }
         val details = items.take(7).associate { it.id to CameraDetail("Google", "Pixel ${it.id % 2}", "Lens ${it.id % 3}", it.modifiedSec, it.sizeBytes) }
         assertEquals(StatsCompute.of(items, ist, now, details).cameras, StatsCompute.cameras(items, details))
+    }
+
+    @Test
+    fun aPhotoDatedAfterTodayIsInTheTotalsAndNowhereByDate() {
+        // now is 24 Dec 2026 noon in India. A camera with a wrong clock dated one photo 2031, and one tomorrow.
+        val real = listOf(item(at(ist, 2026, 12, 22)), item(at(ist, 2026, 12, 23)), item(at(ist, 2026, 12, 24)))
+        val s = stats(real + item(at(ist, 2031, 1, 12)) + item(at(ist, 2026, 12, 25, 1, 0)))
+        assertEquals(5, s.totals.count)
+        assertEquals("both are left out of the charts by date", 2, s.undated)
+        assertEquals(listOf(2026), s.years.map { it.year })
+        assertEquals(3, s.days.size)
+        assertEquals("one wrong clock does not end the streak", 3, s.currentStreak)
+        assertEquals(3, s.longestStreak!!.days)
+        assertEquals(3, s.hours.sum())
+        assertEquals(LocalDate.of(2026, 12, 22).toEpochDay(), s.busiestDay!!.epochDay)
+    }
+
+    @Test
+    fun aPhotoLaterTodayThanItIsNowIsStillToday() {
+        val s = stats(listOf(item(at(ist, 2026, 12, 24, 23, 30))))
+        assertEquals(0, s.undated)
+        assertEquals(1, s.currentStreak)
+    }
+
+    @Test
+    fun theCurrentStreakSkipsDaysAfterToday() {
+        val day = { d: Int -> LocalDate.of(2026, 12, d).toEpochDay() }
+        val days = listOf(DayStat(day(22), 1), DayStat(day(23), 1), DayStat(day(24), 1), DayStat(day(31), 5))
+        assertEquals(3, StatsCompute.currentStreak(days, day(24)))
+        assertEquals(Streak(day(22), 3), StatsCompute.currentRun(days, day(24)))
+        assertEquals("only days after today", 0, StatsCompute.currentStreak(listOf(DayStat(day(31), 1)), day(24)))
+        assertNull(StatsCompute.currentRun(emptyList(), day(24)))
+    }
+
+    @Test
+    fun aSavedResultWithAFutureDayStillReadsItsStreakRight() {
+        val day = { d: Int -> LocalDate.of(2026, 12, d).toEpochDay() }
+        val saved = stats(listOf(item(at(ist, 2026, 12, 23)), item(at(ist, 2026, 12, 24)))).copy(days = listOf(DayStat(day(23), 1), DayStat(day(24), 1), DayStat(day(30), 1)))
+        assertEquals(2, saved.currentStreakAt(day(24)))
+        assertEquals(Streak(day(23), 2), saved.currentRunAt(day(24)))
     }
 }

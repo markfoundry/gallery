@@ -91,7 +91,7 @@ internal fun CalendarBody(
     onDay: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val years = remember(days) { StatsHeatmap.yearsOf(days) }
+    val years = remember(days, today) { StatsHeatmap.yearsOf(days, today) }
     if (years.isEmpty()) {
         Caption("No dates to draw yet. A capture date comes from the camera, the file name or one you set.", modifier)
         return

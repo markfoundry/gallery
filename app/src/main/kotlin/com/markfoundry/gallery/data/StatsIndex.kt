@@ -19,20 +19,21 @@ import org.json.JSONObject
 /**
  * What a made Stats result was made from (docs/STATS.md): a fingerprint of everything the numbers depend on. The same
  * library gives the same key in any order; an added, removed, resized, redated, moved or retyped item, another time
- * zone, another version of the numbers or more camera details read gives another. Favourites and names are left out:
+ * zone, another day, another version of the numbers or more camera details read gives another. Favourites and names are left out:
  * they show nowhere in the numbers, so toggling a heart does not make them again.
  */
-data class StatsKey(val version: Int, val zone: String, val count: Int, val idSum: Long, val dataSum: Long, val details: Long) {
+data class StatsKey(val version: Int, val zone: String, val today: Long, val count: Int, val idSum: Long, val dataSum: Long, val details: Long) {
     /** Made from the same library, whatever camera details were read since: only the cameras part of the numbers differs. */
     fun sameLibrary(other: StatsKey): Boolean =
-        version == other.version && zone == other.zone && count == other.count && idSum == other.idSum && dataSum == other.dataSum
+        version == other.version && zone == other.zone && today == other.today && count == other.count && idSum == other.idSum && dataSum == other.dataSum
 
     companion object {
         /**
          * One pass over [items]; [details] is the [CameraFingerprint] of the camera details read. The number of rows is not
-         * enough: a photo edited and read again keeps its one row but has other details.
+         * enough: a photo edited and read again keeps its one row but has other details. [today] is the epoch day the numbers
+         * are made on: what lies after it is counted nowhere by date, so another day is another result.
          */
-        fun of(items: List<MediaItem>, zone: ZoneId, details: Long): StatsKey {
+        fun of(items: List<MediaItem>, zone: ZoneId, details: Long, today: Long): StatsKey {
             var ids = 0L
             var data = 0L
             for (item in items) {
@@ -47,7 +48,7 @@ data class StatsKey(val version: Int, val zone: String, val count: Int, val idSu
                 h = h * 31 + item.relativePath.hashCode()
                 data += IndexCheck.mix(h xor (item.id shl 32))
             }
-            return StatsKey(StatsCompute.VERSION, zone.id, items.size, ids, data, details)
+            return StatsKey(StatsCompute.VERSION, zone.id, today, items.size, ids, data, details)
         }
     }
 }
@@ -85,7 +86,7 @@ internal object StatsCodec {
         .put("version", key.version)
         .put(
             "key",
-            JSONObject().put("zone", key.zone).put("count", key.count).put("idSum", key.idSum).put("dataSum", key.dataSum).put("details", key.details),
+            JSONObject().put("zone", key.zone).put("today", key.today).put("count", key.count).put("idSum", key.idSum).put("dataSum", key.dataSum).put("details", key.details),
         )
         .put("totals", JSONArray(listOf(s.totals.photos, s.totals.videos, s.totals.photoBytes, s.totals.videoBytes)))
         .put("years", JSONArray(s.years.map { JSONArray(listOf(it.year, it.photos, it.videos, it.bytes)) }))
@@ -112,7 +113,7 @@ internal object StatsCodec {
             null
         } else {
             val k = o.getJSONObject("key")
-            val key = StatsKey(StatsCompute.VERSION, k.getString("zone"), k.getInt("count"), k.getLong("idSum"), k.getLong("dataSum"), k.getLong("details"))
+            val key = StatsKey(StatsCompute.VERSION, k.getString("zone"), k.getLong("today"), k.getInt("count"), k.getLong("idSum"), k.getLong("dataSum"), k.getLong("details"))
             val t = o.getJSONArray("totals")
             val days = o.getJSONArray("days")
             val cam = o.getJSONObject("cameras")

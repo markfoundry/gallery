@@ -25,7 +25,9 @@ class StatsIndexTest {
 
     private val library = (1L..20L).map { item(it) }
 
-    private fun key(items: List<MediaItem> = library, zone: ZoneId = ist, details: Long = 0) = StatsKey.of(items, zone, details)
+    private val today = StatsCompute.epochDayOf(now, ist)
+
+    private fun key(items: List<MediaItem> = library, zone: ZoneId = ist, details: Long = 0, day: Long = today) = StatsKey.of(items, zone, details, day)
 
     @Test
     fun theSameLibraryInAnyOrderHasTheSameKey() {
@@ -45,6 +47,7 @@ class StatsIndexTest {
         assertNotEquals("a video made of a photo", base, key(library.map { if (it.id == 5L) it.copy(isVideo = true, mime = "video/mp4") else it }))
         assertNotEquals("another time zone", base, key(zone = ZoneId.of("America/Los_Angeles")))
         assertNotEquals("camera details read since", base, key(details = 25L))
+        assertNotEquals("the next day: what lies after today moved", base, key(day = today + 1))
     }
 
     @Test
@@ -68,7 +71,7 @@ class StatsIndexTest {
             val items = library + item(30, source = DateSource.MODIFIED) + item(31, mime = "video/mp4", size = 50_000)
             val details = mapOf(1L to CameraDetail("Google", "Pixel 8", "Pixel 8 back camera", items[0].modifiedSec, items[0].sizeBytes))
             val stats = StatsCompute.of(items, ist, now, details)
-            val k = StatsKey.of(items, ist, 1)
+            val k = StatsKey.of(items, ist, 1, today)
             StatsCacheFile(file).save(k, stats)
             val back = StatsCacheFile(file).load()
             assertNotNull(back)
@@ -119,7 +122,7 @@ class StatsIndexTest {
     fun theStatsOf50kPhotosAreMadeFastAndTheirKeyFaster() {
         val big = syntheticLibrary(50_000)
         val make = com.markfoundry.gallery.bestTimeMs { StatsCompute.of(big, ist, now) }
-        val keyed = com.markfoundry.gallery.bestTimeMs { StatsKey.of(big, ist, 0) }
+        val keyed = com.markfoundry.gallery.bestTimeMs { StatsKey.of(big, ist, 0, today) }
         assertTrue("StatsCompute.of took $make ms", make < 1_500)
         assertTrue("StatsKey.of took $keyed ms", keyed < 400)
     }

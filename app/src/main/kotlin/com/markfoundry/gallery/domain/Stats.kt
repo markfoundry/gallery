@@ -69,6 +69,9 @@ data class LibraryStats(
 ) {
     /** [currentStreak] as of [today] (an epoch day): a result saved yesterday is read against the day it is shown on. */
     fun currentStreakAt(today: Long): Int = StatsCompute.currentStreak(days, today)
+
+    /** The run behind [currentStreakAt]: where it starts and how long it is, null when there is none. */
+    fun currentRunAt(today: Long): Streak? = StatsCompute.currentRun(days, today)
 }
 
 /**
@@ -99,8 +102,8 @@ class HeatLevels private constructor(private val t1: Int, private val t2: Int, p
 }
 
 object StatsCompute {
-    /** Bump when the numbers mean something else: a saved result of another version is made again. */
-    const val VERSION = 1
+    /** Bump when the numbers mean something else: a saved result of another version is made again. 2: days after today count nowhere by date. */
+    const val VERSION = 2
     const val FOLDERS = 8
     const val FORMATS = 6
     const val DEVICES = 6
@@ -119,6 +122,16 @@ object StatsCompute {
     /** The time of day is known too (a name with a date only gives noon). */
     fun hasTime(item: MediaItem): Boolean = (item.dateSource == DateSource.TAKEN || item.dateSource == DateSource.SET) && item.takenMs > 0
 
+    /**
+     * The epoch day [item] counts on in the charts by date: its capture day when it is [isDated] and not after [today].
+     * A day after today is a camera with a wrong clock: the photo is in the totals and on no day, year or hour.
+     */
+    fun datedDay(item: MediaItem, zone: ZoneId, today: Long): Long? =
+        if (isDated(item)) epochDayOf(item.takenMs, zone).takeIf { it <= today } else null
+
+    /** [hasTime] and counted by date ([datedDay]). */
+    fun hasTimeBy(item: MediaItem, zone: ZoneId, today: Long): Boolean = hasTime(item) && datedDay(item, zone, today) != null
+
     /** The day [ms] falls on, on the clock of [zone]; DST and offsets are the zone's own. */
     fun epochDayOf(ms: Long, zone: ZoneId): Long = Math.floorDiv(localSeconds(ms, zone), DAY_SECONDS)
 
@@ -130,6 +143,7 @@ object StatsCompute {
 
     /** [details] by item id (the camera details pass); an entry for another file than the item's is ignored. */
     fun of(items: List<MediaItem>, zone: ZoneId, nowMs: Long, details: Map<Long, CameraDetail> = emptyMap()): LibraryStats {
+        val today = epochDayOf(nowMs, zone)
         var photos = 0
         var videos = 0
         var photoBytes = 0L
@@ -155,8 +169,8 @@ object StatsCompute {
             val label = formatOfMime.getOrPut(formatKey(item)) { formatLabel(item) }
             formats.getOrPut(label) { LongArray(2) }.let { it[0]++; it[1] += item.sizeBytes }
 
-            if (isDated(item)) {
-                val day = epochDayOf(item.takenMs, zone)
+            val day = datedDay(item, zone, today)
+            if (day != null) {
                 dayCounts.merge(day, 1, Int::plus)
                 val year = yearOfDay.getOrPut(day) { LocalDate.ofEpochDay(day).year }
                 yearCounts.getOrPut(year) { LongArray(3) }.let {
@@ -177,7 +191,7 @@ object StatsCompute {
             days = days,
             busiestDay = days.fold(null as DayStat?) { best, d -> if (best == null || d.count > best.count) d else best },
             longestStreak = longestStreak(days),
-            currentStreak = currentStreak(days, epochDayOf(nowMs, zone)),
+            currentStreak = currentStreak(days, today),
             hours = hours.toList(),
             folders = folders.entries
                 .map { (key, f) -> FolderStat(key, f.name, f.count, f.bytes) }
@@ -255,17 +269,18 @@ object StatsCompute {
         return best
     }
 
-    /** The run that ends on [today] or the day before: it is still alive until the next day is over. */
-    fun currentStreak(days: List<DayStat>, today: Long): Int {
-        if (days.isEmpty()) return 0
-        var i = days.lastIndex
-        if (days[i].epochDay != today && days[i].epochDay != today - 1) return 0
-        var run = 1
-        while (i > 0 && days[i - 1].epochDay == days[i].epochDay - 1) {
-            run++
-            i--
-        }
-        return run
+    /** The run that ends on [today] or the day before: it is still alive until the next day is over. Days after [today] are ignored. */
+    fun currentStreak(days: List<DayStat>, today: Long): Int = currentRun(days, today)?.days ?: 0
+
+    /** [currentStreak] with the day it starts on; null when there is none. [days] are sorted oldest first. */
+    fun currentRun(days: List<DayStat>, today: Long): Streak? {
+        var end = days.lastIndex
+        // A day after today is a wrong camera clock (a saved result may still hold one): it never ends or breaks a streak.
+        while (end >= 0 && days[end].epochDay > today) end--
+        if (end < 0 || (days[end].epochDay != today && days[end].epochDay != today - 1)) return null
+        var start = end
+        while (start > 0 && days[start - 1].epochDay == days[start].epochDay - 1) start--
+        return Streak(days[start].epochDay, end - start + 1)
     }
 }
 

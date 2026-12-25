@@ -38,7 +38,7 @@ class StatsMaker(private val file: StatsCacheFile?, private val clock: () -> Lon
         details: () -> Map<Long, CameraDetail>,
         final: Boolean = true,
     ): LibraryStats {
-        val key = StatsKey.of(items, zone, detailKey)
+        val key = StatsKey.of(items, zone, detailKey, StatsCompute.epochDayOf(nowMs, zone))
         val kept = last ?: file?.load()
         if (kept != null && kept.matches(key)) {
             last = kept
