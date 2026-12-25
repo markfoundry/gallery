@@ -108,6 +108,7 @@ import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.MediaFolders
+import com.markfoundry.gallery.actions.RotateOutcome
 import com.markfoundry.gallery.actions.WriteResult
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
@@ -281,6 +282,8 @@ private fun ViewerContent(
     var dateEditId by rememberSaveable { mutableStateOf<Long?>(null) }
     // The item whose location is being removed (owner request 12-25).
     var locationEditId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // rotatefix: a rotate that could not keep the photo's format, waiting for a yes to a JPEG copy.
+    var rotateAsk by remember { mutableStateOf<RotateAsk?>(null) }
     val autoHide = settings.tapToHideUi && !touchExploration
     val toggleChrome = { if (autoHide) chrome = !chrome }
 
@@ -429,11 +432,27 @@ private fun ViewerContent(
         }
     }
 
+    // rotatefix: the outcome says what happened in plain words; a JPEG copy is made only after the user says yes.
+    suspend fun reportRotate(out: RotateOutcome, item: MediaItem) {
+        if (out.result == WriteResult.FAILED) {
+            haptics.perform(HapticFeedbackType.Reject)
+            say(out.message)
+            return
+        }
+        if (out.result == WriteResult.DONE) forgetCachedImages(context, item)
+        report(out.result, out.message, "rotate")
+    }
+
     fun rotate(item: MediaItem, degrees: Int) {
         scope.launch {
-            val r = actions.rotate(item, degrees)
-            if (r == WriteResult.DONE) forgetCachedImages(context, item)
-            report(r, if (r == WriteResult.COPIED) "Saved a rotated copy" else "Rotated", "rotate")
+            val out = actions.rotateOutcome(item, degrees)
+            val offer = out.offer
+            if (offer != null) {
+                haptics.perform(HapticFeedbackType.Reject)
+                rotateAsk = RotateAsk(item, degrees, offer)
+            } else {
+                reportRotate(out, item)
+            }
         }
     }
 
@@ -810,6 +829,17 @@ private fun ViewerContent(
                 locationEditId = null
                 scope.launch { removeLocationAndSay(item, mode, actions.originals, snackbars) }
             },
+        )
+    }
+
+    rotateAsk?.let { ask ->
+        RotateOfferDialog(
+            ask,
+            onConfirm = {
+                rotateAsk = null
+                scope.launch { reportRotate(actions.rotateAsJpegCopy(ask.item, ask.degrees), ask.item) }
+            },
+            onDismiss = { rotateAsk = null },
         )
     }
 
