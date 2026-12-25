@@ -32,8 +32,9 @@ val uploadKey: Properties? = if (uploadKeyProblem == null) Properties().apply { 
 val appVersionCodeValue = providers.gradleProperty("appVersionCode").get().toInt()
 val appVersionNameValue = providers.gradleProperty("appVersionName").get()
 
-// The app's name (gradle.properties, appName): the launcher label as the generated string app_name, and AppName.NAME / AppName.SLUG for the texts.
+// The app's name (gradle.properties, appName): the launcher label as the generated string app_name, and AppInfo.NAME / AppInfo.SLUG for the texts.
 val appNameValue = providers.gradleProperty("appName").get()
+val appNameIsFinalValue = providers.gradleProperty("appNameIsFinal").get().toBooleanStrict()
 val appSlugValue = appNameValue.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
 check(Regex("""[\p{L}\p{N}][\p{L}\p{N} ._-]*""").matches(appNameValue)) { "appName in gradle.properties may hold letters, digits, spaces, dots, dashes and underscores only: $appNameValue" }
 check(appSlugValue.isNotEmpty()) { "appName in gradle.properties needs at least one letter or digit" }
@@ -52,6 +53,7 @@ android {
         resValue("string", "app_name", appNameValue)
         buildConfigField("String", "APP_NAME", "\"$appNameValue\"")
         buildConfigField("String", "APP_SLUG", "\"$appSlugValue\"")
+        buildConfigField("boolean", "APP_NAME_IS_FINAL", "$appNameIsFinalValue")
         // ONNX Runtime ships ~75 MB of native code for four ABIs; every phone this runs on (Android 11+) is arm64.
         // Kept for the bundle too: the .aab carries arm64-v8a native code only.
         ndk { abiFilters += "arm64-v8a" }

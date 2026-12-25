@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.AppInfo
 import java.io.ByteArrayInputStream
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -81,7 +82,7 @@ class SettingsBackupTest {
         refused("   \n", "empty")
         refused("\u0089PNG\r\n binary", "could not be read")
         refused("[1,2,3]", "could not be read")
-        refused("""{"name":"holiday","items":[1]}""", "no Photos settings")
+        refused("""{"name":"holiday","items":[1]}""", "no ${AppInfo.NAME} settings")
         refused("""{"format":"other-app","settings":{"amoled":true}}""", "another app")
         refused(null, "too large")
         refused("{" + " ".repeat(SettingsBackup.MAX_BYTES) + "}", "too large")

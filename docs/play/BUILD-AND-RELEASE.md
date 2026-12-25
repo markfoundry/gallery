@@ -73,20 +73,21 @@ tools/play/bundletool.sh install-apks --apks=tmp/app.apks
 
 ## Renaming the app
 
-The name is NOT final. The launcher label, every screen text and the start of the Vault file names come from one line:
+The name is NOT final. The launcher label, every screen text, the texts the unit tests compare them with, and the start of the Vault file names come from one line. Nothing has been renamed yet.
 
-1. `appName=` in `gradle.properties`. (Letters, digits, spaces, dots, dashes and underscores. `AppName.NAME` and `AppName.SLUG` follow; the launcher label `app_name` is generated from it.)
+1. `appName=` in `gradle.properties`, and `appNameIsFinal=true` (that removes the "Working name" row from Settings > About). Letters, digits, spaces, dots, dashes and underscores only. `AppInfo.NAME` and `AppInfo.SLUG` (the lowercase form, `photos`) follow from it, and so does the launcher label: the string `app_name` is generated from the same line, there is no `app_name` in `strings.xml`.
 2. Replace the launcher icon (`app/src/main/res/mipmap-anydpi/ic_launcher.xml` and `drawable/ic_launcher_foreground.xml`).
-3. Run the tests. `AppNameTest` fails on a screen text that spells the old name out, so a new text cannot slip in.
+3. Run the tests. `AppInfoTest` fails on a screen text that spells the old name out, so a new text cannot slip in; the texts in the unit tests use `${AppInfo.NAME}` too, so a rename needs no test edit.
+4. Do the rows of the table below by hand.
 
-What does NOT follow the name, and must be changed by hand when it changes:
+What does NOT follow the name:
 
 | Where | What |
 |---|---|
-| `README.md` (47 places), `PRIVACY.md` (26), `site/index.html` (27), `NOTICE` (2), `docs/PLAN.md`, `docs/models.md`, `docs/SMART-SEARCH.md`, `docs/FORMATS.md`, `docs/play/*` | Prose. A search for the old name finds them. |
-| `net/ModelGateway.kt` `USER_AGENT` = `Photos-model-download` | The name the model downloads send. Pinned by `ModelGatewayTest` and `ModelDownloaderTest` and written in README, PRIVACY.md and `docs/models.md`; change all together. |
+| `README.md` (about 45 places), `PRIVACY.md` (about 26), `site/index.html` and `site/privacy.html`, `NOTICE` (2), `docs/PLAN.md`, `docs/models.md`, `docs/SMART-SEARCH.md`, `docs/FORMATS.md`, `docs/play/*` | Prose. A search for the old name finds them. `PrivacyClaimsTest` compares some of them with the app's own sentences, which follow the name: change both in one commit. |
+| `net/ModelGateway.kt` `USER_AGENT` = `Photos-model-download` | The name the model downloads send. Pinned by `ModelGatewayTest` and `ModelDownloaderTest` (literal) and written in README, PRIVACY.md and `docs/models.md`; change all together. It is not routed through `AppInfo` on purpose: it is a fixed identifier on the wire, and the pack's privacy claims quote it. |
 | The `.pvault` extension of the Vault export | Format name, not the brand. Keep it. |
-| The plural word "photos" ("Photos and videos", the Photos tab, "Motion Photos") | A common word, not the name. Keep it. |
+| The plural word "photos" ("Photos and videos", the Photos tab and chips, "Motion Photos", "Photos stay") | A common word, not the name. Keep it. These are the remaining literal "Photos" in the app sources (about 50 string literals): none is the name. |
 | The Play listing, the privacy policy page, the store icon and feature graphic | The Console. |
 | The package name `com.markfoundry.gallery` | Permanent once the app exists in the Console. Do not change it. |
 

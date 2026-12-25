@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.settings
 
-import com.markfoundry.gallery.AppName
+import com.markfoundry.gallery.AppInfo
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import org.json.JSONObject
@@ -45,8 +45,8 @@ object SettingsBackup {
     /** What a restore preview lists and counts: the backed-up settings without the legacy ones nothing reads. */
     private val previewed: List<Setting<*>> get() = backedUp.filter { it.key !in SettingsRegistry.legacyKeys }
 
-    const val NOT_A_FILE = "This is not a ${AppName.NAME} settings file."
-    const val NEWER = "This file is from a newer version of ${AppName.NAME}. Settings it does not know are skipped."
+    const val NOT_A_FILE = "This is not a ${AppInfo.NAME} settings file."
+    const val NEWER = "This file is from a newer version of ${AppInfo.NAME}. Settings it does not know are skipped."
     const val ALREADY = "These settings are already in use."
 
     /** Every setting whose value differs between [current] and [incoming], in screen order, as words. */
@@ -113,7 +113,7 @@ object SettingsBackup {
         val known = SettingsRegistry.settings.associateBy { it.key }
         val present = o.keys().asSequence().toList()
         val recognised = present.filter { it in known }
-        if (recognised.isEmpty()) return Result.Error("$NOT_A_FILE It has no ${AppName.NAME} settings in it.")
+        if (recognised.isEmpty()) return Result.Error("$NOT_A_FILE It has no ${AppInfo.NAME} settings in it.")
 
         val notes = mutableListOf<String>()
         val version = o.optInt("schemaVersion", AppSettings.SCHEMA_VERSION)
@@ -139,7 +139,7 @@ object SettingsBackup {
             val setting = known.getValue(key)
             val raw = o.opt(key)
             if (!setting.accepts(raw)) {
-                notes += "${setting.title}: \"${shorten(raw)}\" is not a value ${AppName.NAME} knows, kept ${setting.label(current)}."
+                notes += "${setting.title}: \"${shorten(raw)}\" is not a value ${AppInfo.NAME} knows, kept ${setting.label(current)}."
                 continue
             }
             // Before schema 3 the accent list was longer; the migration maps those indices.

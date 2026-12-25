@@ -26,7 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import com.markfoundry.gallery.AppName
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.albums.appear
 import com.markfoundry.gallery.ui.components.EmptyState
@@ -62,7 +62,7 @@ fun ModelsMissingScreen(onBack: () -> Unit, onSettings: () -> Unit, onTurnOff: (
                 modifier = Modifier.padding(top = Spacing.l).semantics { heading() },
             )
             Text(
-                "People is on, but this version of ${AppName.NAME} does not include the two files it needs to find faces. " +
+                "People is on, but this version of ${AppInfo.NAME} does not include the two files it needs to find faces. " +
                     "Nothing has been scanned and no face data is stored.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -71,10 +71,10 @@ fun ModelsMissingScreen(onBack: () -> Unit, onSettings: () -> Unit, onTurnOff: (
             )
             SegmentedList(Modifier.padding(top = Spacing.l)) {
                 item("Face detector", supporting = "YuNet, about 230 KB", icon = Icons.Outlined.Extension, trailing = { NotInstalled() })
-                item("Face grouping model", supporting = "SFace, about 9.9 MB", icon = Icons.Outlined.Extension, trailing = { NotInstalled() })
+                item("Face grouping", supporting = "SFace, about 9.9 MB", icon = Icons.Outlined.Extension, trailing = { NotInstalled() })
             }
             Text(
-                "${AppName.NAME} downloads model files only for Smart search, Live Text and Cutout. The face models are part of the app, so they can only arrive with an update of the app.",
+                "${AppInfo.NAME} downloads model files only for Smart search, Live Text and Cutout. The face models are part of the app, so they can only arrive with an update of the app.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm, start = Spacing.xs, end = Spacing.xs),

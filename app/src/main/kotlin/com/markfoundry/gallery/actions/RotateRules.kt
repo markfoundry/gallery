@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.actions
 
-import com.markfoundry.gallery.AppName
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.FormatSniffer
 import com.markfoundry.gallery.domain.FormatSupport
 import com.markfoundry.gallery.edit.ReplaceRules
@@ -67,13 +67,13 @@ object RotateRules {
             "AVIF" -> if (animated) {
                 Blocked.animated("AVIF")
             } else {
-                RotateStrategy.JpegOnRequest("AVIF", "${AppName.NAME} can't write AVIF files on this phone, so it can't turn this one and keep it an AVIF.")
+                RotateStrategy.JpegOnRequest("AVIF", "${AppInfo.NAME} can't write AVIF files on this phone, so it can't turn this one and keep it an AVIF.")
             }
             else -> when {
-                format.raw -> RotateStrategy.Blocked("${AppName.NAME} can't rotate camera RAW files.")
+                format.raw -> RotateStrategy.Blocked("${AppInfo.NAME} can't rotate camera RAW files.")
                 format.kind.name == "IMAGE" && format.decodeSince != null ->
-                    RotateStrategy.JpegOnRequest(format.name, "${AppName.NAME} can't write ${format.name} files, so it can't turn this one and keep it a ${format.name}.")
-                else -> RotateStrategy.Blocked("${AppName.NAME} can't rotate ${format.name} files.")
+                    RotateStrategy.JpegOnRequest(format.name, "${AppInfo.NAME} can't write ${format.name} files, so it can't turn this one and keep it a ${format.name}.")
+                else -> RotateStrategy.Blocked("${AppInfo.NAME} can't rotate ${format.name} files.")
             }
         }
     }
@@ -115,6 +115,6 @@ object RotateRules {
     private object Blocked {
         fun animated(name: String) = RotateStrategy.Blocked("Animated $name photos can't be rotated here: only the first frame would be kept.")
 
-        fun unknown() = RotateStrategy.Blocked("${AppName.NAME} can't rotate this kind of file.")
+        fun unknown() = RotateStrategy.Blocked("${AppInfo.NAME} can't rotate this kind of file.")
     }
 }

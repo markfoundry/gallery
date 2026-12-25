@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.ui.onboarding
 
-import com.markfoundry.gallery.AppName
+import com.markfoundry.gallery.AppInfo
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -12,7 +12,7 @@ object OnboardingCopy {
     const val HEADLINE = "Your photos stay\non this phone"
 
     val FACTS = listOf(
-        WelcomeFact("Nothing of yours is sent", "${AppName.NAME} goes online only to download model files you choose. Never your photos or data."),
+        WelcomeFact("Nothing of yours is sent", "${AppInfo.NAME} goes online only to download model files you choose. Never your photos or data."),
         WelcomeFact("Trash first", "Deleted items wait 30 days before they go."),
         WelcomeFact("Yours to shape", "Five Looks and a setting for every detail."),
     )

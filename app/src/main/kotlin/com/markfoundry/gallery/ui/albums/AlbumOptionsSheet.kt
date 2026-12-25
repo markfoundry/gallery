@@ -51,7 +51,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import com.markfoundry.gallery.AppName
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.Albums
@@ -187,7 +187,7 @@ internal fun AlbumOptionsSheet(
                 if (onMoveToVault != null && album.count > 0) add(SheetEntry(Icons.Outlined.Lock, "Move to Vault") { close(onMoveToVault) })
                 add(SheetEntry(Icons.Outlined.Info, if (own != null) "Album details" else "Folder details") { dialog = OptionsDialog.DETAILS })
                 when {
-                    own != null -> add(SheetEntry(Icons.Outlined.DeleteOutline, "Delete album", supporting = "The photos stay in ${AppName.NAME}") { dialog = OptionsDialog.DELETE })
+                    own != null -> add(SheetEntry(Icons.Outlined.DeleteOutline, "Delete album", supporting = "The photos stay in ${AppInfo.NAME}") { dialog = OptionsDialog.DELETE })
                     onTrashAll != null -> add(SheetEntry(Icons.Outlined.Delete, "Move album to Trash") { dialog = OptionsDialog.TRASH })
                 }
             }
@@ -314,7 +314,7 @@ private fun RenameDialog(album: Album, current: String, onDismiss: () -> Unit, o
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    "Only ${AppName.NAME} shows this name. The folder on your phone stays “${album.name}”.",
+                    "Only ${AppInfo.NAME} shows this name. The folder on your phone stays “${album.name}”.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = Spacing.s),

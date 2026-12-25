@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.dates
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.actions.DateSaveMode
 import com.markfoundry.gallery.actions.DateUndoOutcome
 import com.markfoundry.gallery.actions.DateWriteOutcome
@@ -31,7 +32,7 @@ class DateSaveChoicesTest {
     fun writeToTheFileSaysWhyItIsOffAndWhatItDoesForTypesWithoutExif() {
         val options = DateSaveChoices.options(listOf(jpeg, video, heic), canReadLocation = true)
         assertEquals(listOf(DateSaveMode.PHOTOS_ONLY, DateSaveMode.WRITE_FILE, DateSaveMode.COPY), options.map { it.value })
-        assertEquals(listOf("In Photos only", "Write to the file", "Save a copy with this date"), options.map { it.title })
+        assertEquals(listOf("In ${AppInfo.NAME} only", "Write to the file", "Save a copy with this date"), options.map { it.title })
         val write = options[1]
         assertNull(write.reason)
         assertEquals("2 of them are HEIC, AVIF, GIF or videos: only Android's library gets their date.", write.note)
@@ -60,7 +61,7 @@ class DateSaveChoicesTest {
             DateEditText.written(DateWriteOutcome(mode, total = 1).o())
         assertEquals("Date written to the file", one { copy(written = listOf(jpeg)) })
         assertEquals("Date saved in Android's library. This type of file keeps its own", one { copy(written = listOf(video), libraryOnly = 1) })
-        assertEquals("Android would not take this date, so it is saved in Photos only", one { copy(kept = listOf(video to 5L)) })
+        assertEquals("Android would not take this date, so it is saved in ${AppInfo.NAME} only", one { copy(kept = listOf(video to 5L)) })
         assertEquals("Not allowed. Nothing changed", one { copy(declined = 1) })
         assertEquals("Could not ask for access. Nothing changed", one { copy(couldNotAsk = 1) })
         assertEquals("Could not write the date. The file is as it was", one { copy(failed = 1) })
@@ -75,12 +76,12 @@ class DateSaveChoicesTest {
             failed = 1, declined = 1, stopped = true,
         )
         assertEquals(
-            "Wrote the date of 5 items. 2 only in Android's library. 3 kept in Photos only. 1 could not be written. 1 not allowed. Stopped, 2 items left as they were",
+            "Wrote the date of 5 items. 2 only in Android's library. 3 kept in ${AppInfo.NAME} only. 1 could not be written. 1 not allowed. Stopped, 2 items left as they were",
             DateEditText.written(many, guesses = 2),
         )
         val copies = DateWriteOutcome(DateSaveMode.COPY, total = 3, copies = List(3) { NewCopy(it.toLong(), false, "c", "DCIM/", 1) })
         assertEquals("Saved 3 copies with this date", DateEditText.written(copies))
-        assertEquals("Nothing written. 4 kept in Photos only", DateEditText.written(DateWriteOutcome(DateSaveMode.WRITE_FILE, total = 0), guesses = 4))
+        assertEquals("Nothing written. 4 kept in ${AppInfo.NAME} only", DateEditText.written(DateWriteOutcome(DateSaveMode.WRITE_FILE, total = 0), guesses = 4))
         // A copy leaves the original's date alone: a guess is not copied, and not moved in Photos either.
         assertEquals("Saved 3 copies with this date. 2 not copied, their date is only an estimate", DateEditText.written(copies, guesses = 2))
         assertEquals("No copies saved. 4 not copied, their date is only an estimate", DateEditText.written(DateWriteOutcome(DateSaveMode.COPY, total = 0), guesses = 4))
@@ -97,7 +98,7 @@ class DateSaveChoicesTest {
 
     @Test
     fun theTextNoLongerSaysEveryDateStaysOutOfTheFile() {
-        assertEquals("The file is not changed. Copies you make in Photos take this date.", DateEditText.PHOTOS_ONLY_LINE)
+        assertEquals("The file is not changed. Copies you make in ${AppInfo.NAME} take this date.", DateEditText.PHOTOS_ONLY_LINE)
         assertEquals("120 of 900", DateEditText.writing(120, 900))
         assertEquals("Writing dates", DateEditText.writingTitle(DateSaveMode.WRITE_FILE))
         assertEquals("Saving copies", DateEditText.writingTitle(DateSaveMode.COPY))

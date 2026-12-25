@@ -84,6 +84,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.drive.DriveEntry
 import com.markfoundry.gallery.data.drive.DriveListing
@@ -252,7 +253,7 @@ internal fun DriveBrowser(
                     )
                     listing is DriveListing.Problem -> EmptyState(
                         Icons.Outlined.Lock,
-                        "Photos can no longer open this",
+                        "${AppInfo.NAME} can no longer open this",
                         body = "Android took the permission back. Add the folder or drive again to browse it.",
                         actionLabel = "Add it again",
                         onAction = { repick.launch(null) },

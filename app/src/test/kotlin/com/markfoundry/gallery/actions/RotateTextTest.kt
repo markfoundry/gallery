@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.AppInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,9 +23,9 @@ class RotateTextTest {
 
     @Test
     fun theOfferNamesTheFormatAndWhatAJpegCosts() {
-        val o = RotateText.offer("HEIC", "Photos could not turn this HEIC without changing it.")
+        val o = RotateText.offer("HEIC", "${AppInfo.NAME} could not turn this HEIC without changing it.")
         assertTrue(o.title.contains("JPEG"))
-        assertTrue(o.body.contains("Photos could not turn this HEIC"))
+        assertTrue(o.body.contains("${AppInfo.NAME} could not turn this HEIC"))
         assertTrue(o.body.contains("original stays"))
         assertEquals("Save as JPEG copy", o.confirm)
         assertFalse(o.body.contains("  "))

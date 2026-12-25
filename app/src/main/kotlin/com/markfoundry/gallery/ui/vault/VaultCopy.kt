@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.ui.vault
 
-import com.markfoundry.gallery.AppName
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.vault.ExportOutcome
 import com.markfoundry.gallery.vault.FileImportResult
 import com.markfoundry.gallery.vault.ImportResult
@@ -26,7 +26,7 @@ object VaultCopy {
         "Uninstalling $appName, clearing its data or resetting the phone deletes the Vault. Android does not back it up. An export file is the only copy you control."
 
     const val SEPARATE_PIN = "This is separate from your phone's PIN."
-    const val RECOVERY_INTRO = "If you forget your PIN, this code is the only way to open the Vault. ${AppName.NAME} cannot reset it for you."
+    const val RECOVERY_INTRO = "If you forget your PIN, this code is the only way to open the Vault. ${AppInfo.NAME} cannot reset it for you."
     const val COPIED = "Copied. Paste it somewhere only you can reach."
     /** Under Copy on the recovery code page: what clearing does, and what it cannot reach. */
     const val CLIPBOARD_NOTE = "Copy puts the code on the clipboard, which is cleared after 1 minute. Your keyboard may keep its own copy."
@@ -165,7 +165,7 @@ object VaultCopy {
 
     const val DAMAGED_TITLE = "The Vault cannot be opened"
     const val DAMAGED_BODY =
-        "Its key file on this phone is damaged. That file is what your PIN, fingerprint and recovery code unlock, so none of them can open the items now, and ${AppName.NAME} cannot repair it."
+        "Its key file on this phone is damaged. That file is what your PIN, fingerprint and recovery code unlock, so none of them can open the items now, and ${AppInfo.NAME} cannot repair it."
     const val DAMAGED_EXPORT =
         "If you saved an export file, start a new Vault, choose Import from export file and enter the recovery code or passphrase the file was made with."
     const val DAMAGED_START_OVER = "Start a new Vault"
@@ -178,7 +178,7 @@ object VaultCopy {
     const val RECOVERY_TITLE = "Save your recovery code"
     const val CONFIRM_LAST_FOUR = "Type the last 4 characters to confirm you saved it"
     const val CREATE = "Create Vault"
-    const val RECOVERY_FILE_NAME = "${AppName.SLUG}-vault-recovery.txt"
+    const val RECOVERY_FILE_NAME = "${AppInfo.SLUG}-vault-recovery.txt"
     const val RECOVERY_SAVED = "Saved the recovery code to a file"
     const val NEW_CODE_LEAVE = "Leave without saving the new code?"
     const val NEW_CODE_LEAVE_BODY = "The old code no longer works. Without this one, only your PIN opens the Vault."
@@ -191,7 +191,7 @@ object VaultCopy {
 
     const val EMPTY_TITLE = "Nothing in the Vault yet"
     const val EMPTY_BODY = "Add photos and videos to lock them away from your library and other apps."
-    const val TIP = "Tip: in ${AppName.NAME}, select photos, open More and choose Move to Vault."
+    const val TIP = "Tip: in ${AppInfo.NAME}, select photos, open More and choose Move to Vault."
 
     /** The reminder card: until the first export, and again once 50 items were added since the last one. */
     fun exportReminder(appName: String, added: Int, everExported: Boolean): String =
@@ -251,7 +251,7 @@ object VaultCopy {
     fun lastExport(lastMs: Long, items: Int, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()) =
         "Last export: " + if (lastMs <= 0) "never" else "${date(lastMs, zone, locale)}, $items item${s(items)}"
 
-    fun exportFileName(day: LocalDate) = "${AppName.SLUG}-vault-$day.pvault"
+    fun exportFileName(day: LocalDate) = "${AppInfo.SLUG}-vault-$day.pvault"
 
     fun exportTitle(o: ExportOutcome) = when (o) {
         is ExportOutcome.Saved -> "Export saved"

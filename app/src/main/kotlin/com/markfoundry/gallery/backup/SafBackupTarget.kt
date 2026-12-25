@@ -6,7 +6,7 @@ import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.data.drive.TreeIds
 import com.markfoundry.gallery.domain.BackupLayout
 import com.markfoundry.gallery.domain.FormatSupport

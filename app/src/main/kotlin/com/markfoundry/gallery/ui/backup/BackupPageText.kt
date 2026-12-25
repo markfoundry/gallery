@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.backup
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupText
@@ -27,7 +28,7 @@ object BackupPageText {
         DestState.CHECKING -> "Checking"
         DestState.CONNECTED -> if (freeBytes != null) "Connected, ${SizeFormat.bytes(freeBytes, locale)} free" else "Connected"
         DestState.NOT_CONNECTED -> "Not connected. Plug it in to back up."
-        DestState.NO_ACCESS -> "Photos can no longer write here. Choose it again."
+        DestState.NO_ACCESS -> "${AppInfo.NAME} can no longer write here. Choose it again."
     }
 
     /** "12 of 214 files, 40.0 MB of 1.2 GB". */
@@ -56,7 +57,7 @@ object BackupPageText {
     fun layout(a: BackupArrangement): String = "Files go in folders like ${a.example}"
 
     /** Shown when the Photo locations permission is off: without it Android blanks the place inside every photo it hands over. */
-    const val PLACES_HIDDEN = "Android hides where a photo was taken unless Photos has the Photo locations permission, so copies would have no place. Allow it in the app's settings to keep it."
+    const val PLACES_HIDDEN = "Android hides where a photo was taken unless ${AppInfo.NAME} has the Photo locations permission, so copies would have no place. Allow it in the app's settings to keep it."
 
     private const val CAMERA = "Camera"
 }

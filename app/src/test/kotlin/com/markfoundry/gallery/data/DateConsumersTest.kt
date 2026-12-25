@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.data
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.Grouping
 import com.markfoundry.gallery.domain.Memories
 import com.markfoundry.gallery.domain.Row
@@ -101,7 +102,7 @@ class DateConsumersTest {
         assertEquals(setOf("data/IndexRow.kt", "data/MediaSource.kt"), callers.keys)
         for ((file, text) in callers) {
             for (call in Regex("""DateResolver\.resolve\(([^\n]*)""").findAll(text)) {
-                assertTrue("$file resolves a date without the date set in Photos: ${call.value}", "setMs" in call.groupValues[1])
+                assertTrue("$file resolves a date without the date set in ${AppInfo.NAME}: ${call.value}", "setMs" in call.groupValues[1])
             }
         }
     }
@@ -118,7 +119,7 @@ class DateConsumersTest {
             "ui/open/OpenWithScreen.kt", // formats: a file another app handed over, not a library item; it has no date
             "convert/ConvertPlan.kt", // heicconv: a JPG of the converter's journal for the system Trash and Restore dialogs: no date, never shown
         )
-        assertEquals("a new place makes items: route its date through DateResolver with the dates set in Photos", allowed, makers)
+        assertEquals("a new place makes items: route its date through DateResolver with the dates set in ${AppInfo.NAME}", allowed, makers)
         val copies = sources().filter { (_, text) -> Regex("""\.copy\([^)]*\b(takenMs|dateSource)\s*=""").containsMatchIn(text) }.keys
         assertEquals("an item's date is only ever the resolved one", emptySet<String>(), copies)
     }

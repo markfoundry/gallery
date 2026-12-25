@@ -1,20 +1,20 @@
 package com.markfoundry.gallery.edit
 
-import com.markfoundry.gallery.AppName
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
 import java.util.Locale
 
 /** Why "Replace original" is not offered for a photo; [text] is the one line the save choice shows under it. */
 enum class ReplaceBlock(val text: String) {
-    HEIC("HEIC photos are saved as a copy. ${AppName.NAME} cannot write HEIC files."),
-    AVIF("AVIF photos are saved as a copy. ${AppName.NAME} cannot write AVIF files."),
+    HEIC("HEIC photos are saved as a copy. ${AppInfo.NAME} cannot write HEIC files."),
+    AVIF("AVIF photos are saved as a copy. ${AppInfo.NAME} cannot write AVIF files."),
     GIF("GIFs are saved as a copy. Only the first frame would be kept."),
-    OTHER_FORMAT("Photos in this format are saved as a copy. ${AppName.NAME} cannot write it back."),
+    OTHER_FORMAT("Photos in this format are saved as a copy. ${AppInfo.NAME} cannot write it back."),
     MOTION_PHOTO("Motion Photos are saved as a copy. Replacing would lose the moving part."),
     ULTRA_HDR("Ultra HDR photos are saved as a copy. Replacing would lose the HDR."),
     TRANSPARENCY("Photos with see-through areas are saved as a copy. They would turn white."),
-    LOCATION_HIDDEN("To replace, allow ${AppName.NAME} to read photo locations. Without it the location would be lost."),
+    LOCATION_HIDDEN("To replace, allow ${AppInfo.NAME} to read photo locations. Without it the location would be lost."),
 }
 
 /** The encoding a replaced original is written in: always its own format, so its name and type stay true. */

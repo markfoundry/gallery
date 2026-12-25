@@ -8,14 +8,14 @@ import org.junit.Test
 
 /**
  * Renaming the app is one line (`appName` in gradle.properties) plus the launcher icon: the launcher label is generated from it,
- * every screen text takes it from [AppName], and the start of the Vault file names from [AppName.SLUG].
+ * every screen text takes it from [AppInfo], and the start of the Vault file names from [AppInfo.SLUG].
  *
  * The working name is also an ordinary English word ("Photos" the plural noun: "Photos and videos", "Motion Photos"), so this scan
  * looks for the NAME in the places a sentence puts a name: after "in", "of", "for", "allow", "About", "Uninstalling", "newer", and
  * before a verb ("Photos asks", "Photos cannot"). The plural noun is left alone. A new text that spells the name out fails here;
- * write `${AppName.NAME}` in it (a `const val` template is fine: the name is a constant).
+ * write `${AppInfo.NAME}` in it (a `const val` template is fine: the name is a constant).
  */
-class AppNameTest {
+class AppInfoTest {
     private val props = File("../gradle.properties").readLines().filter { "=" in it && !it.trimStart().startsWith("#") }
         .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim() }
 
@@ -39,15 +39,16 @@ class AppNameTest {
     fun noScreenTextSpellsTheNameOut() {
         val name = props.getValue("appName")
         assertEquals(
-            "Write \${AppName.NAME} where a text says the app's name (the plural noun \"photos\" stays as it is):",
+            "Write \${AppInfo.NAME} where a text says the app's name (the plural noun \"photos\" stays as it is):",
             emptyList<String>(), hits(name),
         )
     }
 
     @Test
     fun theNameComesFromOneLineAndNothingElseDefinesTheLabel() {
-        assertEquals(props.getValue("appName"), AppName.NAME)
-        assertEquals(AppName.NAME.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-'), AppName.SLUG)
+        assertEquals(props.getValue("appName"), AppInfo.NAME)
+        assertEquals(props.getValue("appNameIsFinal").toBooleanStrict(), AppInfo.NAME_IS_FINAL)
+        assertEquals(AppInfo.NAME.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-'), AppInfo.SLUG)
         val strings = File("src/main/res").walkTopDown().filter { it.isFile && it.extension == "xml" }.filter { """name="app_name"""" in it.readText() && it.path.contains("values") }.map { it.path }.toList()
         assertEquals("app_name is generated from gradle.properties: no values file may define it", emptyList<String>(), strings)
         assertTrue(File("src/main/AndroidManifest.xml").readText().contains("""android:label="@string/app_name""""))

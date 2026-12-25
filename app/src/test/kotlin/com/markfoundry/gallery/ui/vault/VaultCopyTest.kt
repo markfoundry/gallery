@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.vault
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.vault.ExportOutcome
 import com.markfoundry.gallery.vault.ImportResult
 import com.markfoundry.gallery.vault.MoveOutResult
@@ -116,14 +117,14 @@ class VaultCopyTest {
 
     @Test
     fun theReminderNamesTheAppAndTheCountSinceTheLastExport() {
-        assertEquals("Not exported yet. If Photos is uninstalled, these are gone.", VaultCopy.exportReminder("Photos", 86, false))
-        assertEquals("50 items added since your last export. If Photos is uninstalled, they are gone.", VaultCopy.exportReminder("Photos", 50, true))
+        assertEquals("Not exported yet. If ${AppInfo.NAME} is uninstalled, these are gone.", VaultCopy.exportReminder("Photos", 86, false))
+        assertEquals("50 items added since your last export. If ${AppInfo.NAME} is uninstalled, they are gone.", VaultCopy.exportReminder("Photos", 50, true))
     }
 
     @Test
     fun theSavedRecoveryFileHoldsTheCodeTheDateAndWhatItIs() {
         val lines = VaultCopy.recoveryFile("ABCD-EFGH", 1_798_113_600_000L, "Photos", ZoneId.of("UTC"), Locale.UK).lines()
-        assertEquals(listOf("ABCD-EFGH", "24 December 2026", "Recovery code for the Vault in Photos on this phone.", ""), lines)
+        assertEquals(listOf("ABCD-EFGH", "24 December 2026", "Recovery code for the Vault in ${AppInfo.NAME} on this phone.", ""), lines)
     }
 
     @Test

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Copyright
 import androidx.compose.material.icons.outlined.Description
@@ -42,7 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import com.markfoundry.gallery.AppName
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.settings.OpenSourceLicences
 import com.markfoundry.gallery.ui.components.IconWell
@@ -71,10 +72,11 @@ fun AboutCard(facts: PackageFacts, shape: Shape, flash: Boolean) {
                     Text("Version ${facts.versionName} (${facts.versionCode})", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            if (!AppInfo.NAME_IS_FINAL) AboutLine(Icons.AutoMirrored.Outlined.Label, AboutText.WORKING_NAME_TITLE, AboutText.WORKING_NAME)
             AboutLine(Icons.Outlined.Gavel, AboutText.LICENCE_TITLE, AboutText.LICENCE)
             AboutLine(Icons.Outlined.Copyright, "Copyright", AboutText.COPYRIGHT)
             AboutLine(Icons.Outlined.PhoneAndroid, AboutText.ON_PHONE_TITLE, AboutText.ON_PHONE)
-            AboutLine(Icons.Outlined.CloudDownload, "Network", AboutText.NETWORK)
+            AboutLine(Icons.Outlined.CloudDownload, "Network", AboutText.network(PrivacyLinks.shown))
             if (PrivacyLinks.shown) {
                 AboutLink(Icons.Outlined.PrivacyTip, AboutText.POLICY_TITLE, AboutText.POLICY) { PrivacyLinks.open(context) }
             }
@@ -133,7 +135,7 @@ fun LicenceTexts(flash: Boolean) {
     val groups = remember { OpenSourceLicences.byLicence() }
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupGap)) {
         Text(
-            "${AppName.NAME} is built with these libraries. Each one is used under the licence shown with it.",
+            "${AppInfo.NAME} is built with these libraries. Each one is used under the licence shown with it.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = Spacing.xs),

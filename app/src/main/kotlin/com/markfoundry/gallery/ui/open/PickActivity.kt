@@ -51,7 +51,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.markfoundry.gallery.AppName
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaItem
@@ -157,7 +157,7 @@ private fun PickScreen(title: String, multiple: Boolean, wanted: (MediaItem) -> 
                 Icons.Outlined.PhotoLibrary,
                 "Allow access to photos",
                 Modifier.padding(padding),
-                body = "To choose from here, allow ${AppName.NAME} to see your photos and videos. Nothing leaves this phone.",
+                body = "To choose from here, allow ${AppInfo.NAME} to see your photos and videos. Nothing leaves this phone.",
                 actionLabel = "Allow access",
                 onAction = { request.launch(MediaAccess.permissionsToRequest()) },
             )

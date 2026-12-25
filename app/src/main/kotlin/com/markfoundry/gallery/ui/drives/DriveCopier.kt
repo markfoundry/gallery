@@ -2,7 +2,7 @@ package com.markfoundry.gallery.ui.drives
 
 import android.content.Context
 import android.provider.MediaStore
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.actions.LibraryCopies
 import com.markfoundry.gallery.data.drive.DriveCopy
 import com.markfoundry.gallery.data.drive.DriveEntry

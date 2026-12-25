@@ -149,7 +149,7 @@ YuNet face detector (People), bundled in the app
             app/src/main/assets/models/face_detection_yunet.onnx
             SHA-256 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
 
-SFace face grouping model (People), bundled in the app
+SFace face model (People), bundled in the app
   By:       OpenCV Zoo
   Licence:  Apache License 2.0 (licenses/Apache-2.0.txt)
   Project:  https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface

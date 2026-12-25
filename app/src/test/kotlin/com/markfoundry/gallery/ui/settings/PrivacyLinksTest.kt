@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.settings
 
+import com.markfoundry.gallery.AppInfo
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,16 +43,22 @@ class PrivacyLinksTest {
     fun theLicenceLinePromisesNothingThePlayAgreementOverrides() {
         // Play's agreement gives its users the right to use the app and wins over a conflicting end-user licence (docs/play/LEGAL.md 5.3):
         // the About text says the app is free to use and puts PolyForm Strict on the source code only.
-        assertTrue(AboutText.LICENCE.startsWith("The app is free to use."))
-        assertTrue(AboutText.LICENCE.contains("PolyForm Strict 1.0.0"))
-        assertTrue(AboutText.LICENCE.contains("source code"))
+        assertEquals(
+            "${AppInfo.NAME} is free to use. Its source code is under the PolyForm Strict License 1.0.0: source available, not open source. " +
+                "Others may read the code but may not copy it or make changed versions. " +
+                "The libraries and models inside the app keep their own licences, listed under Open source licences.",
+            AboutText.LICENCE,
+        )
         for (forbidden in listOf("noncommercial", "non-commercial", "personal", "not allowed", "Sharing copies")) assertFalse(forbidden, AboutText.LICENCE.contains(forbidden, ignoreCase = true))
         assertEquals("Copyright (c) 2026 markfoundry", AboutText.COPYRIGHT)
     }
 
     @Test
     fun aboutNoLongerClaimsToHaveNoLinks() {
-        assertFalse(AboutText.NETWORK, AboutText.NETWORK.contains("No links"))
+        // The exact text of docs/play/LEGAL.md 5.3 while the policy row is hidden; "No links" goes when a link row exists.
+        assertEquals("No links, no update checks, no account. The only connection ${AppInfo.NAME} makes is a model download you allowed.", AboutText.network(false))
+        assertFalse(AboutText.network(true), AboutText.network(true).contains("No links"))
+        assertEquals("No update checks, no account. The only connection ${AppInfo.NAME} makes is a model download you allowed.", AboutText.network(true))
         assertTrue(AboutText.POLICY.startsWith("Opens in your browser"))
         assertTrue(AboutText.ON_PHONE.contains("Privacy"))
     }

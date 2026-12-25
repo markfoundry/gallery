@@ -73,6 +73,21 @@ class PeopleOptInTest {
         assertEquals("Say \"face grouping\" and \"People\":", emptyList<String>(), hits)
     }
 
+    /** "recogni" in a user-visible string: only about Smart search (a disclaimer, search keywords) or reading text (Live Text), never a face. */
+    private val recogniAllowed = mapOf(
+        "ui/search/SearchResults.kt" to "the disclaimer: Search does not recognise what is in a photo",
+        "settings/SettingsRegistry.kt" to "search keywords that lead to the Smart search setting",
+        "ml/ModelCatalog.kt" to "Live Text's OCR model reads text; it is a text recogniser, not a face one",
+        "ml/Models.kt" to "the bundled file's own name as the OpenCV Zoo gives it; never shown as text",
+    )
+
+    @Test
+    fun theWordRecogniOnlyAppearsWhereItIsNotAboutFaces() {
+        val found = SourceScan.files().filter { (_, f) -> f.readLines().any { l -> l.trimStart().let { !it.startsWith("//") && !it.startsWith("*") && !it.startsWith("/*") } && literal.findAll(l).any { it.value.contains("recogni", ignoreCase = true) } } }.map { it.first }
+        assertEquals("user-visible text with \"recogni\" outside the reviewed files (face grouping is not recognition):", emptyList<String>(), found - recogniAllowed.keys)
+        assertEquals("a reviewed file that no longer says it:", emptyList<String>(), (recogniAllowed.keys - found.toSet()).toList())
+    }
+
     @Test
     fun theWordingScannerSeesWhatItShould() {
         for (bad in listOf("Face recognizer", "face recognition", "identify people", "Matches faces", "It recognises who is in a photo", "verify a person")) {

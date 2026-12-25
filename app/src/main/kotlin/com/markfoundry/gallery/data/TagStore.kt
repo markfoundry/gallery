@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
-import com.markfoundry.gallery.AppName
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.domain.FilePrint
 import com.markfoundry.gallery.domain.Tag
@@ -312,7 +312,7 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
         // that already ran (and fail), and this app does not know what the newer one stored. The open fails, load() says
         // null, and the store stays unreadable and writes nothing (TagsSql.openVerdict).
         override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            throw SQLiteException("tags.db is version $oldVersion, from a newer ${AppName.NAME} than this one ($newVersion): not opened")
+            throw SQLiteException("tags.db is version $oldVersion, from a newer ${AppInfo.NAME} than this one ($newVersion): not opened")
         }
     }
 

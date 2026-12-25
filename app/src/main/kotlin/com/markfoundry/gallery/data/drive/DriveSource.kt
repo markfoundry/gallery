@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 
 /**
  * Reads a drive or folder the user granted (a tree Uri from the system folder picker) through DocumentsContract: a

@@ -60,6 +60,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupMessage
 import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.BackupOutcomes
@@ -175,7 +176,7 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
             val chosen = uri.toString()
             val ok = withContext(Dispatchers.IO) { SafGrants.take(context, chosen, write = true) && SafGrants.canWrite(context, chosen) }
             if (!ok) {
-                snackbar.showSnackbar("Photos cannot write to that folder. Choose another one.")
+                snackbar.showSnackbar("${AppInfo.NAME} cannot write to that folder. Choose another one.")
                 return@launch
             }
             val name = withContext(Dispatchers.IO) { DriveGrants.nameFor(chosen, DriveSource.rootName(context, chosen)) }
@@ -351,7 +352,7 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
             item(key = "privacy") {
                 Text(
                     "Backup copies go only to the folder or drive you choose. Nothing is sent anywhere else. " +
-                        "Photos never deletes anything from this phone.",
+                        "${AppInfo.NAME} never deletes anything from this phone.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.m),

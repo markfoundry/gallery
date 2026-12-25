@@ -21,7 +21,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import com.markfoundry.gallery.AppName
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.AppLibraryIndex
 import com.markfoundry.gallery.data.IndexStatus
 import com.markfoundry.gallery.domain.SizeFormat
@@ -85,7 +85,7 @@ fun RebuildIndexDialog(onCancel: () -> Unit, onRebuild: () -> Unit) {
         title = { Text("Rebuild library index?") },
         text = {
             Text(
-                "${AppName.NAME} reads your whole library again and replaces the list it keeps to open quickly. " +
+                "${AppInfo.NAME} reads your whole library again and replaces the list it keeps to open quickly. " +
                     "You can keep using the app meanwhile. Photos, albums and edits are not changed.",
             )
         },
