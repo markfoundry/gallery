@@ -54,7 +54,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.core.content.ContextCompat
@@ -65,6 +68,7 @@ import com.markfoundry.gallery.backup.BackupMessage
 import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.BackupOutcomes
 import com.markfoundry.gallery.backup.BackupOverview
+import com.markfoundry.gallery.backup.BackupPass
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStatus
 import com.markfoundry.gallery.backup.BackupStores
@@ -82,6 +86,7 @@ import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupText
 import com.markfoundry.gallery.domain.BackupSelection
+import com.markfoundry.gallery.perf.rememberScanStatusLine
 import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerAction
@@ -450,6 +455,15 @@ private fun StatusCard(
                 }
                 if (work.active) {
                     Text(BackupPageText.progress(work), style = MaterialTheme.typography.bodyMedium)
+                    // "Paused: phone is warm", "Slowed: low memory" (perf/ScanBudget): why a run that has begun or is queued is not moving.
+                    rememberScanStatusLine(BackupPass.JOB)?.let { line ->
+                        Text(
+                            line,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
                     LinearProgressIndicator(progress = { BackupPageText.fraction(work) }, modifier = Modifier.fillMaxWidth())
                     OutlinedButton(onClick = onStop) { Text(dotCase("Stop")) }
                 } else {

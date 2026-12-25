@@ -20,11 +20,15 @@ data class BackupProgress(val done: Int, val total: Int, val bytesDone: Long, va
 /**
  * What the caller can do to a run: [stop] is asked between chunks of a file, [progress] is told as it goes, and [hold]
  * (asked as often as [stop]) ends the run when something else needs the photos left alone, an unfinished Vault import.
+ * [between] is asked after every file (docs/EFFICIENCY.md: it sleeps to the CPU budget, waits out a pause for a run the user
+ * started, and says false when the phone is to be left alone or the run was stopped): false ends the run at that file
+ * boundary as [BackupEnd.Stopped], with every file so far in the ledger and none counted as failed.
  */
 class BackupControl(
     val stop: () -> Boolean = { false },
     val progress: (BackupProgress) -> Unit = {},
     val hold: () -> Boolean = { false },
+    val between: () -> Boolean = { true },
 )
 
 /** Why a run ended. */
@@ -192,6 +196,8 @@ class BackupEngine(
                             already++
                             done++
                             report(s.name)
+                            // Reading both copies is input and output too: paced like a copy.
+                            if (!control.between()) return result(BackupEnd.Stopped)
                             continue
                         }
                         Compared.Interrupted -> return result(if (control.hold()) BackupEnd.VaultImportOpen else BackupEnd.Stopped)
@@ -225,6 +231,8 @@ class BackupEngine(
                 if (plain) stillNeeded -= s.sizeBytes
                 done++
                 report(s.name)
+                // A file is the unit of work: a pause or a stop ends the run here, the ledger already holds every file so far.
+                if (!control.between()) return result(BackupEnd.Stopped)
             }
             return result(BackupEnd.Complete)
         } catch (e: TargetUnavailable) {
