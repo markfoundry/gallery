@@ -42,6 +42,8 @@ class MapData internal constructor(
     val clusters: MapClusters,
     val bounds: GeoBounds?,
     val canRead: Boolean,
+    /** The library without hidden albums: every item the counts speak of. */
+    internal val visible: List<MediaItem>,
     internal val source: MapSource,
 )
 
@@ -53,12 +55,16 @@ internal object MapHub {
      */
     fun build(items: List<MediaItem>, hidden: Set<String>, table: LocationTable, canRead: Boolean, previous: MapData?): MapData {
         val source = MapSource(items, hidden, table, canRead)
-        if (previous != null && previous.source.same(source)) return previous
+        val before = previous ?: last
+        if (before != null && before.source.same(source)) return before
         val visible = Albums.visibleItems(items, hidden)
         val built = MapPoints.of(visible, locate = { table[it.id] }, known = { table.knows(it) })
-        val clusters = previous?.clusters?.withPoints(built.points) ?: MapClusters(built.points)
-        return MapData(built.points, built.summary, clusters, built.points.bounds(), canRead, source)
+        val clusters = before?.clusters?.withPoints(built.points) ?: MapClusters(built.points)
+        return MapData(built.points, built.summary, clusters, built.points.bounds(), canRead, visible, source).also { last = it }
     }
+
+    /** The newest build in this process: a screen that opens later starts from it instead of from nothing. */
+    @Volatile private var last: MapData? = null
 }
 
 /**

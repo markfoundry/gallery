@@ -74,4 +74,11 @@ class MapHubTest {
         val b = MapHub.build(items, emptySet(), table, canRead = true, previous = a)
         assertSame(a, b)
     }
+
+    @Test
+    fun aScreenThatOpensLaterStartsFromTheLastBuild() {
+        val a = MapHub.build(items, emptySet(), table, canRead = true, previous = null)
+        // The Library card and the Map screen each start with no previous result of their own.
+        assertSame(a, MapHub.build(items, emptySet(), table, canRead = true, previous = null))
+    }
 }

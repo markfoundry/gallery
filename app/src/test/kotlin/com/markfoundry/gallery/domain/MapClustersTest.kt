@@ -91,6 +91,22 @@ class MapClustersTest {
     }
 
     @Test
+    fun aClusterKnowsTheBoxAroundItsOwnPhotos() {
+        val level = MapClusters(points(delhi, gurgaon, sydney)).level(3)
+        val withDelhi = (0 until level.size).first { 1L in level.members(it).toList() }
+        val box = level.bounds(withDelhi)
+        assertEquals(77.03, box.west, 1e-4)
+        assertEquals(77.21, box.east, 1e-4)
+        assertEquals(28.46, box.south, 1e-4)
+        assertEquals(28.61, box.north, 1e-4)
+        // One photo: a box of no size, which the map treats as "one place".
+        val alone = (0 until level.size).first { 3L in level.members(it).toList() }
+        val one = level.bounds(alone)
+        assertEquals(one.west, one.east, 0.0)
+        assertEquals(one.south, one.north, 0.0)
+    }
+
+    @Test
     fun theWorldsEdgesAreInsideTheGrid() {
         val c = MapClusters(points(Triple(1, 90.0, 180.0), Triple(2, -90.0, -180.0), Triple(3, 90.0, -180.0), Triple(4, -90.0, 180.0)))
         for (z in 0..MapClusters.MAX_LEVEL) assertEquals("level $z", 4, totalOf(c.level(z)))

@@ -123,6 +123,7 @@ class ClusterLevel internal constructor(
     private val start: IntArray,
     private val order: IntArray,
     private val ids: LongArray,
+    private val points: MapPoints,
 ) {
     val size: Int get() = keys.size
 
@@ -134,6 +135,22 @@ class ClusterLevel internal constructor(
 
     /** The cluster in cell [key], or -1 when that cell holds no photo now. */
     fun indexOfKey(key: Long): Int = lowerBound(key).takeIf { it < keys.size && keys[it] == key } ?: -1
+
+    /** The smallest box holding the photos of [cluster]. */
+    fun bounds(cluster: Int): GeoBounds {
+        var west = Float.MAX_VALUE
+        var east = -Float.MAX_VALUE
+        var south = Float.MAX_VALUE
+        var north = -Float.MAX_VALUE
+        for (j in start[cluster] until start[cluster + 1]) {
+            val i = order[j]
+            west = minOf(west, points.lon[i])
+            east = maxOf(east, points.lon[i])
+            south = minOf(south, points.lat[i])
+            north = maxOf(north, points.lat[i])
+        }
+        return GeoBounds(west.toDouble(), south.toDouble(), east.toDouble(), north.toDouble())
+    }
 
     fun members(cluster: Int): LongArray = LongArray(start[cluster + 1] - start[cluster]) { ids[order[start[cluster] + it]] }
 
@@ -246,7 +263,7 @@ class MapClusters(val points: MapPoints) {
             lon[g] = (sumLon / count[g]).toFloat()
         }
         start[groups] = n
-        return ClusterLevel(z, cell, cols, keys, lat, lon, count, start, order, points.ids)
+        return ClusterLevel(z, cell, cols, keys, lat, lon, count, start, order, points.ids, points)
     }
 
     companion object {
