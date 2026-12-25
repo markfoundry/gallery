@@ -193,9 +193,9 @@ now declares (and `ReleaseHygieneTest` pins):
 - `WAKE_LOCK` is needed, checked rather than assumed: in WorkManager 2.11.2 `Processor.startForeground`
   creates and acquires a wake lock before it starts `SystemForegroundService` (seen with `javap` on the
   AAR's classes). With the old `tools:node="remove"` the first foreground scan would throw.
-- Still removed from the merged manifest: `INTERNET`, `ACCESS_NETWORK_STATE`, `RECEIVE_BOOT_COMPLETED`
-  (work after a reboot is rescheduled on the next app start). `aapt2 dump permissions` on the debug APK
-  lists exactly the six library permissions plus these four (and the internal receiver permission).
+- Still removed from the merged manifest: `RECEIVE_BOOT_COMPLETED` (work after a reboot is rescheduled on
+  the next app start). `INTERNET` and `ACCESS_NETWORK_STATE` are declared since 25 Dec 2026, only for model
+  downloads (section 10); the release-manifest check allows exactly these two beyond the rest and nothing else.
 - Type `dataSync` (Android's description includes "local file processing"). Android 15 caps it at 6 hours
   a day; past that the system stops the work and the next run resumes from the checkpoint.
   `mediaProcessing` (Android 15+ only) would describe it better and could be declared alongside later.
@@ -204,8 +204,8 @@ now declares (and `ReleaseHygieneTest` pins):
   declare each foreground service type under Policy > App content: what feature uses it, the user impact
   if it is deferred or interrupted, a video of a user starting it, and a use case. For `dataSync` Play
   lists "Local processing: other (such as encryption or resizing)", whose video must show "direct user
-  initiated action, not automatic background tasks". What fits: only "Scan now" uses the foreground
-  service, it is started by a tap, and it shows an ongoing notification with Pause. Impact if deferred or
+  initiated action, not automatic background tasks". What fits: only "Scan now" and a model download the user started use the foreground
+  service (section 10), each is started by a tap, and it shows an ongoing notification with Pause. Impact if deferred or
   interrupted: the scan continues later from the last checkpoint, nothing is lost. The risks:
   - A reviewer may read face analysis as outside "data sync". Play lists `mediaProcessing` only for
     transcoding, so it is no safer. `specialUse` would need a manifest `<property>` with a free-form
@@ -353,3 +353,134 @@ On the phone
 
 Instrumented tests do not exist yet (no `androidTest` source set, and no Robolectric). The last three
 "On the phone" items are the first ones to automate when they are added.
+
+## 10. Downloadable models (owner decision 25 Dec 2026)
+
+The owner lifted the rule that the app may never request INTERNET, for one purpose: the app downloads the model files its
+features need, after the user says yes, then runs them offline. The sentence for every screen and
+document is: "Photos can connect to the internet only to download model files you choose. It never sends your
+photos, data or any identifier." The face models above stay inside the app and are not downloaded.
+
+### 10.1 Layout
+
+| Code | Role |
+|---|---|
+| `net/HostPolicy`, `net/NetError` | The host allow-list and the typed errors. Pure Kotlin, no Android imports |
+| `net/HttpTransport`, `net/JdkTransport` | One HTTP GET. `JdkTransport` is the only file that opens a connection (JDK `HttpURLConnection` over https). No library was added |
+| `net/ModelGateway` | The gateway: asks the consent first, checks the host policy on every hop, follows at most 5 redirects, sends only the fixed headers |
+| `net/ModelDownloader` | Download to a `.part` file, resume, size and SHA-256 check, atomic rename, free-space check |
+| `ml/ModelCatalog`, `ml/ModelStore`, `ml/ModelConsent`, `ml/ModelUiState` | Pure: the pinned catalogue, what is on disk (READY, MISSING, CORRUPT), the consent, the screen states |
+| `ml/ModelRuntime`, `ml/ModelDownloadWorker` | The Android side: the one place a gateway is built, and the WorkManager worker (listed as adapters in `MlPurityTest`) |
+| `ui/models/*` | The consent sheet (`ModelConsentSheet`), the download buttons and bar (`ModelControls`), the Settings rows (`ModelSettingsRows`), all the words (`ModelsText`) |
+
+Guards (tests): `NetworkOnlyInNetTest` fails if `java.net.URL`, `HttpURLConnection`, `HttpsURLConnection`, `okhttp`,
+`Socket`, `WebView` or any other network class appears outside `net/` (debug sources included), if anything but
+`JdkTransport` opens a connection, if a web address appears outside the catalogue and `net/`, or if a networking or
+analytics library is added to Gradle or the shipped-dependency list. `PrivacyClaimsTest` fails if any user-facing
+document or source still promises "no internet", lacks the honest sentence, or leaves out a host, a file name, the user
+agent or a rule listed below. `ReleaseHygieneTest` and `checkReleaseMergedManifest` check the manifest.
+
+### 10.2 The catalogue (`ModelCatalog`)
+
+Sizes and SHA-256 are the files the owner approved. A file that differs in either is deleted and nothing is
+installed. The addresses are `main` URLs, so the server may change a file; that can only make a download fail.
+
+| Model (id) | Folder under `no_backup` | File | Bytes | SHA-256 | Address |
+|---|---|---|---|---|---|
+| Smart search, CLIP ViT-B/32 int8 (`clip-vit-b32`), MIT | `smartsearch/models` (shared with the sideload) | `vision_model_quantized.onnx` | 89,117,001 | `583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299` | `https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/onnx/vision_model_quantized.onnx` |
+| | | `text_model_quantized.onnx` | 64,504,507 | `73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a` | `.../onnx/text_model_quantized.onnx` |
+| | | `vocab.json` | 862,328 | `5047b556ce86ccaf6aa22b3ffccfc52d391ea4accdab9c2f2407da5b742d4363` | `https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/vocab.json` |
+| | | `merges.txt` | 524,619 | `9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a` | `.../merges.txt` |
+| | | `preprocessor_config.json` | 520 | `6f638fb9401a6d6296feff533ee7efe657b787c49f954f82f5906b36ef2a1b1f` | `.../preprocessor_config.json` |
+| Live Text, PP-OCRv4 (`ppocr-v4`), Apache 2.0 | `models/ppocr-v4` | `ocr_det.onnx` | 4,745,517 | `d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9` | `https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_det_infer.onnx` |
+| | | `ocr_rec.onnx` | 10,857,958 | `48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b` | `https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx` |
+| Cutout, u2netp (`u2netp`), Apache 2.0 | `models/u2netp` | `u2netp.onnx` | 4,574,861 | `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8` | `https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx` |
+
+CLIP totals 155,008,975 bytes. `ModelCatalogTest` checks the sizes and pins (and, when `MODEL_FILES_DIR` names the
+folders that hold the approved files, their real SHA-256), that every address is https on an allowed host, and that
+the CLIP pins are the ones `SmartModelFiles` already checks.
+
+### 10.3 What the gateway allows
+
+- **Consent first.** `ModelGateway.get` asks the consent before it makes any request and before every redirect hop. Off, it throws
+  `NetError.ConsentRequired` and no socket exists (`ModelGatewayTest` counts zero transport calls).
+- **https only**, default port 443 only, no user info in the address. The manifest has `usesCleartextTraffic="false"` and a
+  network security config with cleartext off, system trust anchors only, no `debug-overrides`, no domain exceptions.
+- **Host list, exact suffix:** `huggingface.co`, `*.huggingface.co`, `*.hf.co`, `github.com`,
+  `objects.githubusercontent.com`, `release-assets.githubusercontent.com`. `evilhuggingface.co` and
+  `huggingface.co.evil.example` are refused. A redirect to any other host stops the download.
+- **Redirects:** at most 5, each target checked again, relative `Location` values resolved against the current address
+  (Hugging Face answers small files with one).
+- **No cookies, no cache, no referrer.** Headers: `User-Agent: Photos-model-download`, `Accept: application/octet-stream`,
+  `Accept-Encoding: identity`, and `Range` and `If-Range` when resuming. The platform adds `Host` and `Connection`.
+- **Failures are typed** (`NetError`: ConsentRequired, BadUrl, InsecureUrl, HostNotAllowed, TooManyRedirects, HttpStatus,
+  Unreachable), and each is worded on screen (`ModelsText.failureLine`). 408, 429 and 5xx and a dropped connection
+  are retried; the others are final.
+
+### 10.4 What the downloader does
+
+- Each file goes to `<name>.part` next to its place, with `<name>.part.json` (address, ETag, Last-Modified).
+- **Resume** asks `Range: bytes=N-` with `If-Range` (a strong ETag, else Last-Modified; a weak ETag is not used). A `200`
+  answer starts again from 0, a `206` is accepted only if its `Content-Range` starts at N, a `416` starts again once. A
+  changed validator or address discards the part.
+- The file is kept only when its size and SHA-256 match; it is then renamed into place (atomic move). A mismatch deletes it
+  and fails with a designed error. A finished file of the right size is not fetched again; `ModelStore.verify` hashes it before it is used.
+- Free space is checked first (the remaining bytes plus a margin of 5% or 8 MiB, whichever is bigger), with a clear message.
+- Cancel in the app (`ModelRuntime.cancel`) deletes the parts. Pause in the notification (WorkManager's cancel intent) keeps them.
+
+### 10.5 Background work
+
+- Unique work `model-dl-<id>`, one at a time per model. Constraints: unmetered network (Wi-Fi) unless the user switched on
+  Download on mobile data or tapped Download now on mobile data for this one (`NetworkType.CONNECTED`), and battery not low.
+  Backoff is exponential from 30 s; after 5 runs a transient failure becomes final.
+- It starts as a `dataSync` foreground service (already in the manifest) with the channel `model_downloads`, id 4121, a
+  progress bar and a Pause action. If Android refuses (notifications off, background start) it runs as plain work.
+- The consent is read again when the worker starts and before every request, so withdrawing it stops a running download.
+- After a restart of the phone a queued download continues the next time the app starts (`RECEIVE_BOOT_COMPLETED` stays removed).
+
+### 10.6 Consent
+
+`no_backup/model-consent.json`, its own file (a settings backup restore cannot turn a download on): `allowAll`, `models`
+(the ids allowed on a sheet) and `mobileData`. The gateway allows a model when `allowAll` or its id is in `models`. Settings >
+Privacy > Allow model downloads is `allowAll` (default off); turning it off also clears `models`, which the screen says. Tapping
+Download on a sheet adds that one id. A damaged file is moved to `.bak` and means no consent; a file from a newer app version is
+read and never overwritten.
+
+### 10.7 Screens
+
+- **Consent sheet** (`ModelConsentSheet`): the first time a feature asks for a model that is not allowed. Names the files with
+  exact bytes and the first 12 characters of each SHA-256, the total, the source host and the hosts it may hand over to, what
+  is sent, what is checked, the network rule, the licence, and Download / Not now. Dot-styled and right in every Look.
+- **Settings > Privacy:** the statement card (the honest sentence), Allow model downloads, Download on mobile data,
+  Downloaded models (each model that is here, with its size, state and Delete after a confirm; Delete all models; Ask first
+  again), the permission rows, and a Downloaded models row under On this phone only.
+- **Settings > Smart search > Model files:** a primary Download (about 150 MB) with progress, Cancel, Download now on mobile data
+  and Try again, next to Choose folder and Choose files, which still work.
+
+### 10.8 For the Live Text and Cutout builders
+
+- Ask for a model with `ModelDownloads.request(ModelCatalog.OCR)` (from `rememberModelDownloads()`): it shows the sheet when the
+  user has not allowed it and queues the download when they have. State: `rememberModelUi(model)`.
+- Read the files with `ModelRuntime.get(context).store.file(model, name)` (null unless it is READY and verified).
+- To ship a model inside the app later, use `BundledOrDownloaded(store) { name -> bundledBytes(name) }`: it prefers the downloaded
+  file and falls back to the bundled one, and the feature does not change.
+- OCR and Cutout rows appear under Downloaded models once their files or a download exist.
+- Their licence texts and NOTICE entries belong with the feature that uses the model.
+
+### 10.9 Checked and not checked
+
+Checked on 25 Dec 2026 with HEAD requests only (nothing was downloaded): every size above equals the server's
+`Content-Length`; the Hugging Face addresses answer 302 to `us.aws.cdn.hf.co` (small files with a relative `Location`); the
+GitHub address answers 302 to `release-assets.githubusercontent.com` with an ETag, a Last-Modified and `Accept-Ranges: bytes`.
+Hugging Face revisions at the time: `Xenova/clip-vit-base-patch32` `6b7c523703ae26e39be4b03774966f8571c7f523`, `SWHL/RapidOCR`
+`1cfba2e90fc938db55889873735088de210cc173` (informational: the addresses use `main`).
+
+UNVERIFIED (nothing was downloaded from a real host by the app; the download was tested against a local fake server):
+- Resume against the real Hugging Face and GitHub servers (`Range` and `If-Range` through their CDNs), and that Android's
+  `HttpURLConnection` sends them exactly as the JVM's does.
+- That the `main` addresses keep serving the same bytes (a change only makes a download fail).
+- The foreground-service start from the background on Android 14 and newer, and Play's view of `dataSync` for a download (the
+  declaration paragraph in section 6 applies).
+- That WorkManager's unmetered constraint behaves on a real phone with Wi-Fi, Wi-Fi with a metered setting and mobile data.
+- A download continuing after the phone restarts (it waits for the next app start, by design).
+- That 155 MB over a poor connection ends well: the part is kept and resumed, but this was not tried at that size.

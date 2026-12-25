@@ -3,7 +3,7 @@
 Written 25 Dec 2026 (branch `feat/smartsearch`). Owner request: typing "juice", "christmas", "bike" or "car" in
 Search should find those photos, like Samsung Gallery and Apple Photos. Smart search does it on the phone with
 OpenAI's CLIP ViT-B/32 (int8 ONNX), run by the ONNX Runtime 1.22.0 the app already ships. It is off until the user
-turns it on, and the model files are not in the APK: the user installs them from a folder.
+turns it on, and the model files are not in the APK: the app downloads them after the user says yes (docs/models.md, section 10), or the user installs them from a folder.
 
 **Status:** the real model files ran on the emulator (section 9). On the phone it has run on nothing yet.
 Section 11 lists what only the phone can confirm.
@@ -23,10 +23,11 @@ Section 11 lists what only the phone can confirm.
   `~/markLab/gallery/tmp/models/`. Never commit it.
 - **Pinned in code:** `ml/smart/SmartModelFiles.kt`. The app refuses any file with another size or SHA-256.
   `SmartInstallTest` checks the pins against the real files when `SMART_SEARCH_MODELS` points at that folder.
-- **Install:** Settings > Smart search > Model files > "Choose folder" (the system folder picker) or "Choose files".
+- **Download (owner decision 25 Dec):** Settings > Smart search > Model files > "Download (about 150 MB)" opens a sheet that names the five files, their exact sizes, the host (huggingface.co) and what is sent; Download starts it. The same files, folder and pins are used, so a download and an install are interchangeable. How it works, and every rule of the connection: [models.md](models.md), section 10.
+- **Install by hand:** Settings > Smart search > Model files > "Choose folder" (the system folder picker) or "Choose files".
   Each file is copied to a `.part` file in `no_backup/smartsearch/models/`, hashed as it streams, capped at its
   pinned size, flushed to disk and only then renamed. A wrong or partial file is deleted. Cancel deletes the part
-  files. There is no new permission: the picker grants access to the chosen folder only.
+  files. The picker needs no permission: it grants access to the chosen folder only.
 - **Licence:** MIT, from OpenAI's CLIP repository, shown in About > Open source licences under "Models"
   (`res/raw/licence_mit_clip.txt`). **Unverified:** the text there is the standard MIT licence with the line
   "Copyright (c) 2021 OpenAI", written without fetching the upstream file (builders may not download). Compare it
@@ -138,7 +139,7 @@ the values and replays the emulator's scores on purpose).
 
 - Settings > Smart search (under People): the paragraph (what it does, 150 MB, the first-scan time, nothing leaves
   the phone, English only), the switch (off by default), Model files (Not installed / percentage while copying /
-  Installed / Wrong file, Choose folder, Choose files, Cancel, Remove model files with a confirm), Index (progress
+  Installed / Wrong file, Download (about 150 MB) with its progress, Cancel and Download now on mobile data, Choose folder, Choose files, Remove model files with a confirm), Index (progress
   with a polite spoken update every 10%, Scan now / Pause / Resume, Delete the index with a confirm), and
   Indexing ("Only while charging", "Keep up automatically", greyed out while the switch is off).
 - New settings keys, additive with no schema bump: `smartSearchEnabled` (false), `smartSearchCharging` (true),
@@ -150,7 +151,7 @@ the values and replays the emulator's scores on purpose).
   phone; nothing is sent anywhere". `PrivacyReport` lists `smartsearch/models`, `smartsearch/index.bin` (with its
   `.tmp`) and `smartsearch/state.json`, all no-backup. While Smart search is off and never set up, nothing is
   written: reading sizes, progress or a search never creates the index (only a scan does).
-- No new permission, no INTERNET permission. The debug manifest gains the exported harness activity (debug only).
+- Smart search itself uses no connection. The only network use in the app is the model download (docs/models.md, section 10), which has the INTERNET permission since 25 Dec 2026. The debug manifest gains the exported harness activity (debug only).
 
 ## 9. Measured on the emulator (sdk_gphone64_arm64, Android 35, 4 cores, 2 GB), 25 Dec
 

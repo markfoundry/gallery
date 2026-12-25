@@ -21,7 +21,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 - **arm64 only.** `abiFilters` keeps only `arm64-v8a` (ONNX Runtime ships about 75 MB of native code for four ABIs). Use an arm64 phone or an arm64 emulator image.
 - **Release build:** `./gradlew :app:assembleRelease` (R8 and resource shrinking). There is no release key yet: it is signed with the debug key and is for local use only.
-- **Permission check.** `checkReleaseMergedManifest` reads the merged release manifest and fails on `INTERNET`, `ACCESS_NETWORK_STATE`, `RECEIVE_BOOT_COMPLETED`, or any permission not on the allow-list in `app/build.gradle.kts`. Every unit test task depends on it, so `testDebugUnitTest` fails when a dependency adds one.
+- **Permission check.** `checkReleaseMergedManifest` reads the merged release manifest and fails on `RECEIVE_BOOT_COMPLETED`, on any permission not on the allow-list in `app/build.gradle.kts` (`INTERNET` and `ACCESS_NETWORK_STATE` are on it, only for model downloads), on `usesCleartextTraffic` other than false, and on a network security config that allows cleartext, trusts user certificates or adds exceptions. Every unit test task depends on it, so `testDebugUnitTest` fails when a dependency adds one.
+- **One network gateway.** All HTTP is in `net/`. `NetworkOnlyInNetTest` fails if a network class (`java.net.URL`, `HttpURLConnection`, `HttpsURLConnection`, `okhttp`, `Socket`, `WebView`) appears anywhere else, and `PrivacyClaimsTest` fails if a document or a string still promises "no internet". Downloader tests use a local fake server on 127.0.0.1 and never reach a real host. Never run the app's downloader against the real hosts from a build agent.
 - **Tests are JVM unit tests** (`app/src/test`). There is no `androidTest` source set yet.
 - Performance measurements use a speed-compiled release build: see [PERFORMANCE.md](PERFORMANCE.md) and `tools/perf/`.
 
@@ -29,7 +30,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 **People (bundled).** The YuNet detector and the SFace int8 recognizer are in `app/src/main/assets/models/`, with their SHA-256 pinned in `ModelFiles` (`ml/Models.kt`). The app refuses any other file. `.onnx` files are stored uncompressed (`androidResources { noCompress += "onnx" }`). Debug builds can use fake face models behind a flag file: [models.md](models.md), section 8.
 
-**Smart search (not bundled, never committed).** The five CLIP files are installed by the user from a folder. Their sizes and SHA-256 are pinned in `ml/smart/SmartModelFiles.kt` and listed in [SMART-SEARCH.md](SMART-SEARCH.md). Never commit them.
+**Smart search (not bundled, never committed).** The five CLIP files are downloaded by the app after the user agrees (models.md, section 10) or installed from a folder. Their sizes and SHA-256 are pinned in `ml/smart/SmartModelFiles.kt` and listed in [SMART-SEARCH.md](SMART-SEARCH.md). Never commit them.
 
 Tests that need the real files are skipped unless `SMART_SEARCH_MODELS` names the folder that holds them:
 
