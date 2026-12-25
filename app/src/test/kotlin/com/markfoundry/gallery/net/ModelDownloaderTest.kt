@@ -70,6 +70,16 @@ class ModelDownloaderTest {
     }
 
     @Test
+    fun aSideloadsPartFileIsLeftAloneByADownload() {
+        val body = bytes(50_000)
+        server.serve("/m.onnx", body)
+        val sideload = File(dir(), "m.onnx.part").also { it.writeBytes(ByteArray(777) { 5 }) }
+        assertEquals(DownloadResult.Done, downloader().downloadFile("clip", remote(body), dir()))
+        assertEquals(777L, sideload.length())
+        assertEquals(listOf("m.onnx", "m.onnx.part"), leftovers())
+    }
+
+    @Test
     fun aVerifiedFileAlreadyInPlaceIsNotFetchedAgain() {
         val body = bytes(50_000)
         File(dir(), "m.onnx").writeBytes(body)
@@ -128,7 +138,7 @@ class ModelDownloaderTest {
         val first = downloader().downloadFile("clip", remote(body), dir())
         val net = failure(first) as DownloadFailure.Net
         assertTrue(net.error.toString(), net.error is NetError.Unreachable && net.error.retryable)
-        val part = File(dir(), "m.onnx.part")
+        val part = File(dir(), "m.onnx.dl")
         assertTrue(part.isFile)
         assertTrue(part.length() in 1 until body.size.toLong())
         assertFalse(File(dir(), "m.onnx").exists())
@@ -149,7 +159,7 @@ class ModelDownloaderTest {
         val new = bytes(150_000, seed = 2)
         server.serve("/m.onnx", FakeModelServer.Body(old, etag = "\"old\"", cutAfter = 60_000))
         downloader().downloadFile("clip", remote(new), dir())
-        assertTrue(File(dir(), "m.onnx.part").isFile)
+        assertTrue(File(dir(), "m.onnx.dl").isFile)
 
         // The server now has the new file: the validator no longer matches, so it answers 200 with the whole file.
         server.serve("/m.onnx", FakeModelServer.Body(new, etag = "\"new\""))
@@ -209,8 +219,8 @@ class ModelDownloaderTest {
     fun aPartWhoseRecordHoldsAValidatorThatCannotBeSentIsNotResumed() {
         val body = bytes(60_000)
         server.serve("/m.onnx", body)
-        File(dir(), "m.onnx.part").writeBytes(body.copyOf(10_000))
-        File(dir(), "m.onnx.part.json").writeText("""{"v":1,"etag":"\"a\nb\"","url":"${server.base}/m.onnx"}""")
+        File(dir(), "m.onnx.dl").writeBytes(body.copyOf(10_000))
+        File(dir(), "m.onnx.dl.json").writeText("""{"v":1,"etag":"\"a\nb\"","url":"${server.base}/m.onnx"}""")
         assertEquals(DownloadResult.Done, downloader().downloadFile("clip", remote(body), dir()))
         assertNull(server.requests.single().headers["range"])
     }
@@ -223,8 +233,8 @@ class ModelDownloaderTest {
         for (range in listOf("bytes $huge-$huge/$huge", "bytes 10000-39999/$huge", "bytes 10000-$huge/40000", "bytes 10000-5/40000")) {
             server.requests.clear()
             server.answer("/m.onnx", 206, listOf("Content-Range" to range, "ETag" to "\"v1\""), ByteArray(30_000))
-            File(dir(), "m.onnx.part").writeBytes(body.copyOf(10_000))
-            File(dir(), "m.onnx.part.json").writeText("""{"v":1,"etag":"\"v1\"","url":"${server.base}/m.onnx"}""")
+            File(dir(), "m.onnx.dl").writeBytes(body.copyOf(10_000))
+            File(dir(), "m.onnx.dl.json").writeText("""{"v":1,"etag":"\"v1\"","url":"${server.base}/m.onnx"}""")
             val r = downloader().downloadFile("clip", remote(body), dir())
             val net = failure(r) as DownloadFailure.Net
             assertTrue("$range: ${net.error}", net.error is NetError.BadAnswer)
@@ -238,9 +248,9 @@ class ModelDownloaderTest {
     fun aPartThatIsAlreadyCompleteIsVerifiedWithoutAnyRequest() {
         val body = bytes(90_000)
         server.serve("/m.onnx", FakeModelServer.Body(body, cutAfter = 90_000 - 1))
-        // Build the state by hand: the whole file in .part and its validators.
-        File(dir(), "m.onnx.part").writeBytes(body)
-        File(dir(), "m.onnx.part.json").writeText("""{"v":1,"etag":"\"v1\"","url":"${server.base}/m.onnx"}""")
+        // Build the state by hand: the whole file in .dl and its validators.
+        File(dir(), "m.onnx.dl").writeBytes(body)
+        File(dir(), "m.onnx.dl.json").writeText("""{"v":1,"etag":"\"v1\"","url":"${server.base}/m.onnx"}""")
         server.requests.clear()
         assertEquals(DownloadResult.Done, downloader().downloadFile("clip", remote(body), dir()))
         assertEquals(0, server.requests.size)
@@ -252,8 +262,8 @@ class ModelDownloaderTest {
         val body = bytes(60_000)
         server.serve("/m.onnx", body)
         // The right size, other contents (the file changed on the server since this part was started).
-        File(dir(), "m.onnx.part").writeBytes(bytes(60_000, seed = 99))
-        File(dir(), "m.onnx.part.json").writeText("""{"v":1,"etag":"\"v1\"","url":"${server.base}/m.onnx"}""")
+        File(dir(), "m.onnx.dl").writeBytes(bytes(60_000, seed = 99))
+        File(dir(), "m.onnx.dl.json").writeText("""{"v":1,"etag":"\"v1\"","url":"${server.base}/m.onnx"}""")
         assertEquals(DownloadResult.Done, downloader().downloadFile("clip", remote(body), dir()))
         assertEquals(1, server.requests.size)
         assertNull(server.requests.single().headers["range"])
@@ -264,8 +274,8 @@ class ModelDownloaderTest {
     fun aPartLongerThanTheFileIsThrownAway() {
         val body = bytes(40_000)
         server.serve("/m.onnx", body)
-        File(dir(), "m.onnx.part").writeBytes(bytes(99_000))
-        File(dir(), "m.onnx.part.json").writeText("""{"v":1,"etag":"\"v1\"","url":"${server.base}/m.onnx"}""")
+        File(dir(), "m.onnx.dl").writeBytes(bytes(99_000))
+        File(dir(), "m.onnx.dl.json").writeText("""{"v":1,"etag":"\"v1\"","url":"${server.base}/m.onnx"}""")
         assertEquals(DownloadResult.Done, downloader().downloadFile("clip", remote(body), dir()))
         assertNull(server.requests.single().headers["range"])
     }
@@ -274,7 +284,7 @@ class ModelDownloaderTest {
     fun aPartWithNoRecordOfItsServerIsNotTrusted() {
         val body = bytes(40_000)
         server.serve("/m.onnx", body)
-        File(dir(), "m.onnx.part").writeBytes(body.copyOf(10_000))
+        File(dir(), "m.onnx.dl").writeBytes(body.copyOf(10_000))
         assertEquals(DownloadResult.Done, downloader().downloadFile("clip", remote(body), dir()))
         assertNull(server.requests.single().headers["range"])
     }
@@ -283,8 +293,8 @@ class ModelDownloaderTest {
     fun rangeNotSatisfiableIsRetriedOnceFromTheStartThenReported() {
         val body = bytes(40_000)
         server.status("/m.onnx", 416)
-        File(dir(), "m.onnx.part").writeBytes(body.copyOf(10_000))
-        File(dir(), "m.onnx.part.json").writeText("""{"v":1,"etag":"\"v1\"","url":"${server.base}/m.onnx"}""")
+        File(dir(), "m.onnx.dl").writeBytes(body.copyOf(10_000))
+        File(dir(), "m.onnx.dl.json").writeText("""{"v":1,"etag":"\"v1\"","url":"${server.base}/m.onnx"}""")
         val r = downloader().downloadFile("clip", remote(body), dir())
         assertEquals(DownloadFailure.Net(NetError.HttpStatus(416)), failure(r))
         assertEquals(2, server.requests.size)
@@ -309,8 +319,8 @@ class ModelDownloaderTest {
         var chunks = 0
         val r = downloader().downloadFile("clip", remote(body), dir(), stop = { if (chunks > 2) ModelDownloader.Stop.PAUSE else ModelDownloader.Stop.NONE }, onBytes = { chunks++ })
         assertEquals(DownloadFailure.Paused, failure(r))
-        assertTrue(File(dir(), "m.onnx.part").isFile)
-        assertTrue(File(dir(), "m.onnx.part.json").isFile)
+        assertTrue(File(dir(), "m.onnx.dl").isFile)
+        assertTrue(File(dir(), "m.onnx.dl.json").isFile)
         assertEquals(DownloadResult.Done, downloader().downloadFile("clip", remote(body), dir()))
         assertTrue(server.requests.last().headers["range"]!!.startsWith("bytes="))
         assertTrue(File(dir(), "m.onnx").readBytes().contentEquals(body))

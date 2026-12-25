@@ -93,6 +93,11 @@ object ModelRetry {
     fun backoffSeconds(attempt: Int): Long = BASE_SECONDS shl (attempt - 1).coerceIn(0, 6)
 }
 
+/** Smart search's files can also be added from a folder ([com.markfoundry.gallery.ml.smart.SmartRuntime.install]); a download must not start while that copy runs. */
+object ModelDownloadGuard {
+    fun mayStart(model: CatalogModel, sideloadRunning: Boolean): Boolean = !(sideloadRunning && model === ModelCatalog.CLIP)
+}
+
 /** What to do with the work a model already has when it is queued again. */
 enum class ExistingWork { KEEP, REPLACE }
 

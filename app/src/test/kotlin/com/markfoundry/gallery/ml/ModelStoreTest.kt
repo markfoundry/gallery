@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ml
 
+import com.markfoundry.gallery.net.ModelDownloader
 import com.markfoundry.gallery.net.RemoteFile
 import java.io.File
 import java.security.MessageDigest
@@ -59,12 +60,31 @@ class ModelStoreTest {
 
     @Test
     fun partialDownloadsCountInTheSizeButNeverAsFiles() {
-        File(dir(), "a.onnx.part").writeBytes(a.copyOf(300))
-        File(dir(), "a.onnx.part.json").writeText("{}")
+        File(dir(), "a.onnx.dl").writeBytes(a.copyOf(300))
+        File(dir(), "a.onnx.dl.json").writeText("{}")
         assertEquals(ModelDisk.Missing(0, 2), store().diskState(model))
         assertNull(store().file(model, "a.onnx"))
         assertEquals(300L + 2, store().bytesOnDisk(model))
         assertEquals(300L + 2, store().partialBytes(model))
+    }
+
+    @Test
+    fun aSideloadsPartFileIsNeitherCountedNorDeletedAsADownload() {
+        // Review 25 Dec, P3: both used `<name>.part`, so clearing a download's leftovers deleted the copy of files being added from a folder.
+        File(dir(), "a.onnx.part").writeBytes(a.copyOf(300))
+        File(dir(), "a.onnx.dl").writeBytes(a.copyOf(100))
+        File(dir(), "a.onnx.dl.json").writeText("{}")
+        assertEquals(100L + 2, store().partialBytes(model))
+        store().clearPartials(model)
+        assertEquals(listOf("a.onnx.part"), dir().list()!!.toList())
+    }
+
+    @Test
+    fun theDownloaderAndTheSideloadUseDifferentSuffixes() {
+        assertEquals(".dl", ModelDownloader.PART)
+        assertEquals(".dl.json", ModelDownloader.PART_RECORD)
+        assertTrue(File("src/main/kotlin/com/markfoundry/gallery/ml/smart/SmartModelFiles.kt").readText().contains("pin.name + \".part\""))
+        assertFalse(ModelDownloader.PART == ".part")
     }
 
     @Test
@@ -88,7 +108,7 @@ class ModelStoreTest {
     @Test
     fun deletingOneModelLeavesTheOthersAndReportsWhatWasFreed() {
         File(dir(), "a.onnx").writeBytes(a)
-        File(dir(), "b.json.part").writeBytes(b)
+        File(dir(), "b.json.dl").writeBytes(b)
         val o = File(tmp.root, "models/other").also { it.mkdirs() }
         File(o, "a.onnx").writeBytes(a)
         assertEquals(1500L, store().delete(model))
@@ -112,8 +132,8 @@ class ModelStoreTest {
     @Test
     fun clearingPartialsKeepsWhatIsInPlace() {
         File(dir(), "a.onnx").writeBytes(a)
-        File(dir(), "b.json.part").writeBytes(b)
-        File(dir(), "b.json.part.json").writeText("{}")
+        File(dir(), "b.json.dl").writeBytes(b)
+        File(dir(), "b.json.dl.json").writeText("{}")
         store().clearPartials(model)
         assertEquals(listOf("a.onnx"), dir().list()!!.toList())
     }

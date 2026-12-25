@@ -110,6 +110,18 @@ class ModelUiStateTest {
     }
 
     @Test
+    fun aDownloadOfTheSmartSearchModelWaitsForAFolderCopyThatIsRunning() {
+        // Review 25 Dec, P3: Settings > Privacy offered Download while files were being copied in from a folder.
+        assertFalse(ModelDownloadGuard.mayStart(ModelCatalog.CLIP, sideloadRunning = true))
+        assertTrue(ModelDownloadGuard.mayStart(ModelCatalog.CLIP, sideloadRunning = false))
+        for (other in listOf(ModelCatalog.OCR, ModelCatalog.CUTOUT)) assertTrue(ModelDownloadGuard.mayStart(other, sideloadRunning = true))
+        val runtime = java.io.File("src/main/kotlin/com/markfoundry/gallery/ml/ModelRuntime.kt").readText()
+        assertTrue(runtime.substringAfter("fun download(").substringBefore("\n    }\n").contains("ModelDownloadGuard.mayStart("))
+        val rows = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/models/ModelSettingsRows.kt").readText()
+        assertTrue(rows.contains("ModelDownloadGuard.mayStart("))
+    }
+
+    @Test
     fun theRuntimeAsksForThatReplacementWhenTheMobileDataSwitchChanges() {
         val source = java.io.File("src/main/kotlin/com/markfoundry/gallery/ml/ModelRuntime.kt").readText()
         val body = source.substringAfter("fun setMobileData(").substringBefore("\n    }\n")

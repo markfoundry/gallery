@@ -54,7 +54,7 @@ sealed interface DownloadFailure {
 
 /**
  * Downloads catalogue files through the [ModelGateway] into a folder, safely:
- *  - to `<name>.part` with `<name>.part.json` beside it (where it came from and its validators), never to the final name;
+ *  - to `<name>.dl` with `<name>.dl.json` beside it (where it came from and its validators), never to the final name;
  *  - resumed with `Range` and `If-Range` only when the part, its record and the validators all agree (a strong ETag or
  *    Last-Modified); a server that ignores the range, a changed file or a stale part starts again from byte 0;
  *  - checked for size (from the header, while reading, and at the end) and SHA-256, then fsynced and renamed into place;
@@ -370,8 +370,12 @@ class ModelDownloader(
     }
 
     companion object {
-        const val PART = ".part"
-        const val PART_RECORD = ".part.json"
+        /**
+         * What an unfinished download is called: `<name>.dl` and `<name>.dl.json`. Not `.part`, which is what "Choose folder"
+         * and "Choose files" use for the copy they are making, so neither can count or delete the other's file.
+         */
+        const val PART = ".dl"
+        const val PART_RECORD = ".dl.json"
         private const val CHUNK = 64 * 1024
         private const val RANGE_NOT_SATISFIABLE = 416
         private const val MAX_VALIDATOR = 256

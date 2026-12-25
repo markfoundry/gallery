@@ -30,8 +30,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ml.CatalogModel
 import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelDownloadGuard
 import com.markfoundry.gallery.ml.ModelRuntime
 import com.markfoundry.gallery.ml.ModelUi
+import com.markfoundry.gallery.ml.smart.ModelPhase
+import com.markfoundry.gallery.ml.smart.SmartRuntime
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.dotCase
@@ -129,6 +132,8 @@ fun DownloadedModelsRows(flash: Boolean) {
     val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     val all = ModelCatalog.all
+    val copying by remember(context) { SmartRuntime.get(context).models }.collectAsStateWithLifecycle()
+    val sideloading = copying.phase == ModelPhase.INSTALLING
     val rows = all.map { m ->
         val ui = rememberModelUi(m).value
         ModelRow(m, ui, rememberModelSizes(m, ui).value)
@@ -139,9 +144,11 @@ fun DownloadedModelsRows(flash: Boolean) {
         rows.forEachIndexed { i, row ->
             val m = row.model
             RowSurface(segmentShape(i, count), highlight = flash && i == 0) {
-                RowContent(m.title, ModelsText.stateLine(row.ui, m, row.sizes.onDisk, locale, row.sizes.partial), icon = Icons.Outlined.DataObject)
+                // Files being copied in from a folder (Smart search): no Download until that is done.
+                val held = !ModelDownloadGuard.mayStart(m, sideloading)
+                RowContent(m.title, if (held) ModelsText.COPYING_FILES else ModelsText.stateLine(row.ui, m, row.sizes.onDisk, locale, row.sizes.partial), icon = Icons.Outlined.DataObject)
                 ModelProgress(row.ui, m)
-                ModelActions(m, row.ui, downloads, row.sizes.partial, onDelete = if (row.sizes.total > 0) ({ deleting = m.id }) else null) {
+                if (!held) ModelActions(m, row.ui, downloads, row.sizes.partial, onDelete = if (row.sizes.total > 0) ({ deleting = m.id }) else null) {
                     if (m.consentKey in consent.models && !consent.allowAll) TextButton(onClick = { downloads.askFirstAgain(m) }) { Text(dotCase(ModelsText.ASK_AGAIN)) }
                 }
             }

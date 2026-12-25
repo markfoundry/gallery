@@ -83,7 +83,7 @@ class ModelStore(
     /** Everything this model holds on disk: files, unfinished downloads and their records. */
     fun bytesOnDisk(model: CatalogModel): Long = dir(model).walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
-    /** Just the unfinished downloads (`.part`) and their records. */
+    /** Just the unfinished downloads (`.dl`) and their records; the `.part` of files being added from a folder is not one. */
     fun partialBytes(model: CatalogModel): Long = dir(model).walkTopDown()
         .filter { it.isFile && (it.name.endsWith(ModelDownloader.PART) || it.name.endsWith(ModelDownloader.PART_RECORD)) }
         .sumOf { it.length() }

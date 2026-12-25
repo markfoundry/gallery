@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ml
 
 import android.content.Context
 import android.util.Log
+import com.markfoundry.gallery.ml.smart.ModelPhase
 import com.markfoundry.gallery.ml.smart.SmartRuntime
 import com.markfoundry.gallery.ml.smart.SmartScheduler
 import com.markfoundry.gallery.net.ConsentCheck
@@ -62,6 +63,7 @@ class ModelRuntime private constructor(private val app: Context) {
     fun download(model: CatalogModel, mobileOnce: Boolean = false, replaceRunning: Boolean = false): Boolean {
         val c = consent.flow.value
         if (!c.allows(model.consentKey)) return false
+        if (!ModelDownloadGuard.mayStart(model, SmartRuntime.get(app).models.value.phase == ModelPhase.INSTALLING)) return false
         cancelling.remove(model.id)
         ModelDownloadScheduler.enqueue(app, model, ModelNetwork.needed(c.mobileData, mobileOnce), replaceRunning)
         return true

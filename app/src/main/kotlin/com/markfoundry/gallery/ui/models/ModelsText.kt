@@ -135,6 +135,9 @@ object ModelsText {
             "${ModelCatalog.all.flatMap { it.hosts }.distinct().joinToString(", ")}. ${PrivacyReport.HONEST_SENTENCE} " +
             "Turning it off again withdraws the permissions you gave on earlier prompts."
 
+    /** The line under Smart search's model while files picked from a folder are being copied in. */
+    const val COPYING_FILES = "Copying the files you chose. Download is back when that is done"
+
     fun mobileLine(on: Boolean): String = if (on) "On. Downloads may use mobile data." else "Off. Downloads wait for Wi-Fi."
 
     fun deleteTitle(model: CatalogModel) = "Delete the ${model.title}?"
