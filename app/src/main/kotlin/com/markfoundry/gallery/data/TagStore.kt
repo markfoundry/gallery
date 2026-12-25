@@ -25,6 +25,21 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
+/** What [TagStore.remap] did, for the caller that is about to replace a file (a conversion, an edit that replaces the original). */
+sealed interface RemapResult {
+    /** [count] files' tags moved to the new file and are on disk (0: the old file had none). The original may go. */
+    data class Moved(val count: Int) : RemapResult
+
+    /** [count] moved on screen, but they could not be written to disk. Keep the original: its tags would be lost on a restart. */
+    data class NotSaved(val count: Int) : RemapResult
+
+    /** The saved tags could not be read, so nothing was moved and nothing can be. Keep the original. */
+    data object Refused : RemapResult
+
+    /** True only when the tags are safe on the new file, or there were none to move. */
+    val canTrashOriginal: Boolean get() = this is Moved
+}
+
 /** Where tags are kept: read once at start, then each change's [TagOp]s written in order. */
 interface TagPersistence {
     /** What was saved, or null when the file cannot be read (the store then writes NOTHING until a read works: [TagStore.unreadable]). */
@@ -56,6 +71,9 @@ class TagStore internal constructor(
 ) {
     private val state = MutableStateFlow(TagLibrary.EMPTY)
     private val unreadableState = MutableStateFlow(false)
+
+    /** True after a write and the full rewrite that follows it both failed: what is on screen is not all on disk. */
+    @Volatile private var writeFailed = false
 
     init {
         var loaded: TagLibrary? = null
@@ -115,14 +133,15 @@ class TagStore internal constructor(
     fun create(name: String, colour: Int = 0): Tag? = update { it.create(name, colour) }?.tag
 
     /**
-     * Moves what is kept for each [changes] old file to its new one (a converted copy, and Undo), and returns how many
-     * photos moved. The change is on disk when this returns, so the old file may go to Trash right after. Call it off
-     * the main thread.
+     * Moves what is kept for each [changes] old file to its new one (a converted copy, and Undo). The answer says whether the
+     * caller may go on to send the original to Trash ([RemapResult.canTrashOriginal]): only when the tags are on disk (or
+     * there was nothing to move). Call it off the main thread.
      */
-    fun remap(changes: List<TagIdChange>): Int {
+    fun remap(changes: List<TagIdChange>): RemapResult {
+        if (unreadableState.value) return RemapResult.Refused
         val moved = update { it.remap(changes) }?.ops?.count { it is TagOp.PutFile } ?: 0
-        if (moved > 0) flush()
-        return moved
+        if (moved == 0) return RemapResult.Moved(0)
+        return if (flush() && !writeFailed) RemapResult.Moved(moved) else RemapResult.NotSaved(moved)
     }
 
     /**
@@ -149,11 +168,14 @@ class TagStore internal constructor(
     private fun write(ops: List<TagOp>) {
         try {
             persistence.apply(ops)
+            writeFailed = false
         } catch (e: Exception) {
             Log.w(TAG, "write: ${ops.size} changes could not be written; writing everything again", e)
             try {
                 persistence.rewrite(state.value)
+                writeFailed = false
             } catch (e2: Exception) {
+                writeFailed = true
                 Log.e(TAG, "write: the tags database cannot be written; tags stay in memory until it can", e2)
             }
         }
