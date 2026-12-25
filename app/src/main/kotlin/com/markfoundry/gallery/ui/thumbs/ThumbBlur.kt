@@ -17,11 +17,17 @@ import kotlin.math.roundToInt
 object ThumbBlur {
     /** The long side of the blurred picture, in pixels. */
     const val LONG_SIDE = 24
+
+    /** The most pixels a blurred tile's source is decoded at: it ends as [LONG_SIDE], so a full-size thumbnail (6.5 MB of pixels) is wasted work. */
+    const val DECODE_PX = 96
     private const val RADIUS = 2
     private const val PASSES = 2
 
     /** A small picture and its size. */
     class Soft(val pixels: IntArray, val width: Int, val height: Int)
+
+    /** The size to ask the system for when a tile is [requested] px: a blurred one never needs more than [DECODE_PX]. */
+    fun decodePx(requested: Int, blurred: Boolean): Int = if (blurred) min(requested, DECODE_PX) else requested
 
     /** The size the blurred picture of a [width] x [height] source has: [LONG_SIDE] on the long side, the same shape, never enlarged. */
     fun sizeFor(width: Int, height: Int): Pair<Int, Int> {

@@ -76,4 +76,12 @@ class ThumbBlurTest {
         assertEquals(24 * 18, out.pixels.size)
         assertTrue(out.pixels.all { alpha(it) == 255 })
     }
+
+    @Test
+    fun aBlurredTileIsDecodedSmallBecauseItEndsAs24Pixels() {
+        assertEquals("a big tile asked for at 1280 px", ThumbBlur.DECODE_PX, ThumbBlur.decodePx(1280, blurred = true))
+        assertEquals(64, ThumbBlur.decodePx(64, blurred = true))
+        assertEquals("a sharp tile is decoded at the size asked for", 1280, ThumbBlur.decodePx(1280, blurred = false))
+        assertTrue("still several source pixels per blurred pixel, so the average is a real one", ThumbBlur.DECODE_PX >= 2 * ThumbBlur.LONG_SIDE)
+    }
 }

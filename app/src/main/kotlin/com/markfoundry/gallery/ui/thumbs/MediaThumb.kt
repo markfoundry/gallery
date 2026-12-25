@@ -92,7 +92,8 @@ class MediaThumbFetcher(private val data: MediaThumb, private val options: Optio
     override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
         val bitmap = decodeOrNull {
             traced("MediaThumb.load") {
-                options.context.contentResolver.loadThumbnail(data.uri, Size(data.sizePx, data.sizePx), null)
+                val px = ThumbBlur.decodePx(data.sizePx, data.blurred) // a blurred tile ends as 24 px: no full-size decode
+                options.context.contentResolver.loadThumbnail(data.uri, Size(px, px), null)
             }
         } ?: return@withContext null
         // A blurred request gets only the blurred picture: the sharp bitmap is recycled here and never reaches a cache.
