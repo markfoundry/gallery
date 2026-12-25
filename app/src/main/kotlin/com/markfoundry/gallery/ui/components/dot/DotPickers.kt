@@ -53,13 +53,18 @@ internal fun Typography.forDotPicker(): Typography = copy(
     bodyLarge = bodyLarge.mono(),
 )
 
-/** Under Dot, [content] sees [forDotPicker] type; in Standard nothing changes. */
+/**
+ * Under Dot, [content] sees [forDotPicker] type and no tonal tint (the time dialog lifts its surface by a fixed tonal
+ * elevation it has no parameter for; with the tint set to the surface itself the surface stays plain). Standard: as is.
+ */
 @Composable
 private fun DotPickerType(content: @Composable () -> Unit) {
     if (!LocalUiStyle.current.isDot) return content()
     val type = MaterialTheme.typography
     val picker = remember(type) { type.forDotPicker() }
-    MaterialTheme(colorScheme = MaterialTheme.colorScheme, typography = picker, shapes = MaterialTheme.shapes, content = content)
+    val scheme = MaterialTheme.colorScheme
+    val flat = remember(scheme) { scheme.copy(surfaceTint = scheme.surface) }
+    MaterialTheme(colorScheme = flat, typography = picker, shapes = MaterialTheme.shapes, content = content)
 }
 
 /** The Dot date picker colours (DESIGN-DOT 3.1): surface, white-on-black selection, `outline` ring on today. */

@@ -154,16 +154,17 @@ private const val DOT_SCRIM_LIGHT = 0.32f
  * The Dot sheet handle (DESIGN-DOT 5): three dots on a full-width strip at the sheet's top, which also draws the
  * sheet's outline (its rounded top and its sides, run far down and clipped by the sheet), so the line moves with the
  * sheet as it is dragged. Material wraps it with the expand, collapse and dismiss actions; TalkBack hears "Drag handle".
+ * [edge] false draws the dots only, for a sheet that has its own border (the viewer's info sheet).
  */
 @Composable
-fun DotSheetHandle(modifier: Modifier = Modifier) {
+fun DotSheetHandle(modifier: Modifier = Modifier, edge: Boolean = true) {
     val scheme = MaterialTheme.colorScheme
     val ink = scheme.outline
     Box(
         modifier
             .fillMaxWidth()
             .height(DotSizes.handleStrip)
-            .sheetEdge(scheme.outlineVariant)
+            .then(if (edge) Modifier.sheetEdge(scheme.outlineVariant) else Modifier)
             .semantics { contentDescription = "Drag handle" }
             .drawBehind {
                 val d = DotSizes.handleDot.toPx()

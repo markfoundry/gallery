@@ -4,6 +4,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -11,6 +14,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.dotScheme
 import com.markfoundry.gallery.ui.theme.isDot
@@ -75,3 +79,28 @@ fun OnBlack(content: @Composable () -> Unit) {
 }
 
 private val DotDarkScheme = dotScheme(dark = true).toColorScheme(dark = true)
+
+/**
+ * A top bar's colour once content scrolls under it: [standard] in the Standard style; under Dot the plain background
+ * (no tonal fill), with [dotBarHairline] marking the edge instead.
+ */
+@Composable
+fun scrolledBarColor(standard: Color): Color = if (LocalUiStyle.current.isDot) MaterialTheme.colorScheme.background else standard
+
+/**
+ * Under Dot, a 1 dp `outlineVariant` line along the bottom of a top bar, drawn at [shown] (0 to 1, read while drawing:
+ * pass the scroll behaviour's `state.overlappedFraction` or `collapsedFraction`). Nothing in Standard.
+ */
+@Composable
+fun Modifier.dotBarHairline(shown: () -> Float): Modifier {
+    if (!LocalUiStyle.current.isDot) return this
+    val line = MaterialTheme.colorScheme.outlineVariant
+    return drawWithContent {
+        drawContent()
+        val a = shown().coerceIn(0f, 1f)
+        if (a > 0f) {
+            val w = DotSizes.outline.toPx()
+            drawRect(line, Offset(0f, size.height - w), Size(size.width, w), alpha = a)
+        }
+    }
+}
