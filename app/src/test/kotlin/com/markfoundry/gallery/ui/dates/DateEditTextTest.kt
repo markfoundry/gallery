@@ -26,6 +26,14 @@ class DateEditTextTest {
     }
 
     @Test
+    fun aShiftThatCannotRunSaysWhy() {
+        assertEquals("These items have no date to shift", DateEditText.shiftBlocked(anyDated = false))
+        assertEquals("The new date would be in the future", DateEditText.shiftBlocked(anyDated = true))
+        assertEquals("The new date would be before 1970", DateEditText.shiftBlocked(anyDated = true, tooEarly = true))
+        assertEquals("Reading dates, 120 of 900", DateEditText.reading(120, 900))
+    }
+
+    @Test
     fun shiftFieldsTakeDigitsOnly() {
         assertEquals("12", DateEditText.digits("-1x2", 4))
         assertEquals("1234", DateEditText.digits("123456", 4))

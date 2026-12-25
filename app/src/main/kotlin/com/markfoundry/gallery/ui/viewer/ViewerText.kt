@@ -61,6 +61,7 @@ internal object ViewerText {
         DateSource.ADDED -> "Date from when the file was added"
         DateSource.UNKNOWN -> "No date in this file"
         DateSource.SET -> "Date set in Photos"
+        DateSource.SET_ESTIMATE -> "Estimated date, shifted in Photos"
     }
 
     /** "12.5 MP, 4080 x 3060, 3.4 MB, JPEG"; parts that are unknown are left out. */

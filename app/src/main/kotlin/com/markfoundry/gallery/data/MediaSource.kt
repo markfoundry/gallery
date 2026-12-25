@@ -105,8 +105,8 @@ object MediaSource {
             val name = c.getString(iName).orEmpty()
             val path = c.getString(iPath).orEmpty()
             val size = c.getLong(iSize)
-            val setMs = if (dates.isEmpty) null else dates.millisFor(id, path, name, size)
-            val date = DateResolver.resolve(c.getLong(iTaken), name, c.getLong(iMod), c.getLong(iAdded), setMs = setMs)
+            val set = if (dates.isEmpty) null else dates.find(id, path, name, size)
+            val date = DateResolver.resolve(c.getLong(iTaken), name, c.getLong(iMod), c.getLong(iAdded), setMs = set?.ms, setEstimated = set?.estimated == true)
             out += MediaItem(
                 id = id,
                 isVideo = c.getInt(iType) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO,

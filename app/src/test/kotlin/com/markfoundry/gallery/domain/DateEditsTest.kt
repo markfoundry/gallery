@@ -129,6 +129,48 @@ class DateEditsTest {
     }
 
     @Test
+    fun aShiftStartsFromTheExifDateWhenItWasReadAndElseKeepsAnEstimateFlagged() {
+        // Review 1225b, P2 5: right after a first build these still show the copy time (MODIFIED).
+        val copied = at(kolkata, 2026, 12, 20, 9, 0)
+        val camera = at(kolkata, 2026, 11, 3, 18, 30, 12)
+        val withExif = testItem(1, takenMs = copied).copy(dateSource = DateSource.MODIFIED)
+        val screenshot = testItem(2, takenMs = copied).copy(dateSource = DateSource.MODIFIED)
+        val named = testItem(3, takenMs = copied).copy(dateSource = DateSource.FILENAME)
+        val real = testItem(4, takenMs = copied)
+        val noDateShown = testItem(5, takenMs = 0)
+        val plan = DateEdits.shiftAll(listOf(withExif, screenshot, named, real, noDateShown), 0, 2, now, kolkata, real = mapOf(1L to camera, 5L to camera))
+        val byId = plan.dates.associate { it.first.id to it.second }
+        assertEquals(camera + 7_200_000L, byId[1L])
+        assertEquals(copied + 7_200_000L, byId[2L])
+        assertEquals("no date shown, but EXIF had one", camera + 7_200_000L, byId[5L])
+        assertEquals(0, plan.skipped)
+        assertEquals("shifted from a guess: still shown as one", setOf(2L, 3L), plan.estimated)
+        // Shifting an estimate again keeps it one; a set date stays a set date.
+        val again = DateEdits.shiftAll(listOf(screenshot.copy(dateSource = DateSource.SET_ESTIMATE), real.copy(dateSource = DateSource.SET)), 1, 0, now, kolkata)
+        assertEquals(setOf(2L), again.estimated)
+    }
+
+    @Test
+    fun onlyPhotosWhoseExifTheLibraryHasNotUsedYetAreReadFirst() {
+        val base = testItem(1, takenMs = now - 86_400_000L)
+        for (s in listOf(DateSource.MODIFIED, DateSource.ADDED, DateSource.UNKNOWN)) assertTrue(s.name, DateEdits.needsRealDate(base.copy(dateSource = s)))
+        for (s in listOf(DateSource.TAKEN, DateSource.FILENAME, DateSource.SET, DateSource.SET_ESTIMATE)) assertFalse(s.name, DateEdits.needsRealDate(base.copy(dateSource = s)))
+        assertFalse("video", DateEdits.needsRealDate(base.copy(dateSource = DateSource.MODIFIED, isVideo = true, mime = "video/mp4")))
+        assertFalse("GIF has no capture date", DateEdits.needsRealDate(base.copy(dateSource = DateSource.MODIFIED, mime = "image/gif")))
+    }
+
+    @Test
+    fun setAllKeepsTheSecondsOfTheExifDateWhenItWasRead() {
+        val copied = at(kolkata, 2026, 12, 20, 9, 0, 0)
+        val camera = at(kolkata, 2026, 11, 3, 18, 30, 12)
+        val item = testItem(1, takenMs = copied).copy(dateSource = DateSource.MODIFIED)
+        val day = LocalDate.of(2019, 7, 14).toEpochDay() * 86_400_000L
+        val plan = DateEdits.setAll(listOf(item), day, 18, 42, now, kolkata, real = mapOf(1L to camera))
+        assertEquals(at(kolkata, 2019, 7, 14, 18, 42, 12), plan.dates.single().second)
+        assertTrue("a picked time is the user's own", plan.estimated.isEmpty())
+    }
+
+    @Test
     fun thePickerOffersDaysFromThe2ndOfJanuary1970ToToday() {
         val today = DateEdits.pickerDay(now, kolkata)
         assertTrue(DateEdits.isSelectableDay(today, now, kolkata))

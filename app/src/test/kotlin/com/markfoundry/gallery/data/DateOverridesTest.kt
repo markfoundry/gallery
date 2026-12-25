@@ -104,6 +104,21 @@ class DateOverridesTest {
     }
 
     @Test
+    fun aDateShiftedFromAnEstimateStaysFlaggedOnDiskAndInTheLibrary() {
+        val s = store()
+        s.set(listOf(a to 1_500_000_000_000L, b to 1_400_000_000_000L), estimated = setOf(a.id))
+        val reloaded = store().flow.value
+        assertTrue(reloaded.find(DateKey.of(a))!!.estimated)
+        assertFalse(reloaded.find(DateKey.of(b))!!.estimated)
+        val row = IndexRow(a.id, false, "image/jpeg", a.name, 0, 1, 2, a.sizeBytes, 1, 1, 0, "Camera", a.relativePath, false, 0, 1)
+        val set = reloaded.find(row.id, row.relativePath, row.name, row.sizeBytes)
+        assertEquals(DateSource.SET_ESTIMATE, row.item(1_700_000_000_000L, java.time.ZoneId.of("UTC"), set?.ms, set!!.estimated).dateSource)
+        // The same date set again by hand is a real change: no longer an estimate.
+        assertEquals(1, s.set(listOf(a to 1_500_000_000_000L)).count)
+        assertFalse(s.flow.value.find(DateKey.of(a))!!.estimated)
+    }
+
+    @Test
     fun aMoveThatMediaStoreRenamedOnACollisionKeepsItsDate() {
         val d = DateOverrides.EMPTY.set(listOf(DateKey.of(a) to 1_500_000_000_000L)).first
         assertEquals(1_500_000_000_000L, d.millisFor(a.id, "Pictures/Trip/", "IMG_1 (1).jpg", a.sizeBytes))

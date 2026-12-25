@@ -16,7 +16,7 @@ class NewFileDatesTest {
         val base = testItem(1, takenMs = ms)
         assertEquals(ms, base.copy(dateSource = DateSource.TAKEN).fileDateMs)
         assertEquals(ms, base.copy(dateSource = DateSource.SET).fileDateMs)
-        for (estimate in listOf(DateSource.FILENAME, DateSource.MODIFIED, DateSource.ADDED, DateSource.UNKNOWN)) {
+        for (estimate in listOf(DateSource.FILENAME, DateSource.MODIFIED, DateSource.ADDED, DateSource.UNKNOWN, DateSource.SET_ESTIMATE)) {
             assertEquals(estimate.name, 0L, base.copy(dateSource = estimate).fileDateMs)
         }
     }

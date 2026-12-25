@@ -7,6 +7,10 @@ import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.data.DateResolver.wallClockMs
 import java.io.IOException
 import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /** One photo the library index wants the EXIF date of, as the index knew it when it asked. */
 data class ExifJob(val id: Long, val mime: String, val modifiedSec: Long, val sizeBytes: Long)
@@ -58,6 +62,37 @@ object ExifDates {
         if (hh.toInt() > 18 || mm.toInt() > 59) return null
         return if (sign == "-") -minutes else minutes
     }
+}
+
+/**
+ * The capture dates of [items] read now, by id, for a date change that must not start from a guess (review 1225b,
+ * P2 5): only usable dates, placed in [zone] as the library index places them. Photos the index already read (no date,
+ * or one it shows) are skipped. What was read is also handed to the index, so its EXIF step never reads them again.
+ * Off the main thread; cancellable between files; [progress] gets the count read so far.
+ */
+suspend fun ExifDateReader.capturedDates(
+    context: Context,
+    items: List<MediaItem>,
+    zone: ZoneId,
+    nowMs: Long,
+    progress: (Int) -> Unit = {},
+): Map<Long, Long> = withContext(Dispatchers.IO) {
+    val index = AppLibraryIndex.get(context)
+    val known = index.exifStates(items.map { it.id })
+    val out = HashMap<Long, Long>()
+    val results = ArrayList<ExifResult>()
+    var n = 0
+    for (item in items) {
+        ensureActive()
+        if (known[item.id] == ExifState.UNCHECKED || item.id !in known) {
+            val r = read(context, ExifJob(item.id, item.mime, item.modifiedSec, item.sizeBytes))
+            results += r
+            r.date?.at(zone)?.takeIf { DateResolver.usable(it, nowMs) }?.let { out[item.id] = it }
+        }
+        progress(++n)
+    }
+    if (results.isNotEmpty()) index.applyExif(results)
+    out
 }
 
 /** Reads DateTimeOriginal from the file (only the EXIF block: ExifInterface seeks in the descriptor). Never throws ([ExifDates.afterFailure]). */

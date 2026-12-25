@@ -15,8 +15,11 @@ data class DateKey(val id: Long, val path: String, val name: String, val size: L
     }
 }
 
-/** A taken-at time the user set (epoch ms), for the file [key] names. */
-data class DateOverride(val key: DateKey, val ms: Long) {
+/**
+ * A taken-at time the user set (epoch ms), for the file [key] names. [estimated]: shifted from a date that was only an
+ * estimate, so it is still shown as one ([DateSource.SET_ESTIMATE]) and never written into a new file.
+ */
+data class DateOverride(val key: DateKey, val ms: Long, val estimated: Boolean = false) {
     val id: Long get() = key.id
 }
 
@@ -63,20 +66,21 @@ class DateOverrides private constructor(val entries: List<DateOverride>) {
     fun find(key: DateKey): DateOverride? = find(key.id, key.path, key.name, key.size)
 
     /**
-     * Sets the date of each item (or removes it, for null). The entry that applied to an item is replaced by one with
-     * the item's current id, folder, name and size. Returns the new state and what [undo] needs; items whose date
-     * did not change are not in it.
+     * Sets the date of each item (or removes it, for null); ids in [estimated] get a date that is still an estimate.
+     * The entry that applied to an item is replaced by one with the item's current id, folder, name and size. Returns
+     * the new state and what [undo] needs; items whose date did not change are not in it.
      */
-    fun set(changes: List<Pair<DateKey, Long?>>): Pair<DateOverrides, DateChange> {
+    fun set(changes: List<Pair<DateKey, Long?>>, estimated: Set<Long> = emptySet()): Pair<DateOverrides, DateChange> {
         val removed = HashSet<DateOverride>()
         val added = ArrayList<DateOverride>()
         val before = ArrayList<Pair<DateKey, DateOverride?>>()
         for ((key, ms) in changes) {
             val old = find(key)?.takeIf { it !in removed }
-            if (old?.ms == ms && old?.key == key) continue
+            val guess = key.id in estimated
+            if (old?.ms == ms && old?.key == key && old?.estimated == guess) continue
             if (old == null && ms == null) continue
             if (old != null) removed += old
-            if (ms != null) added += DateOverride(key, ms)
+            if (ms != null) added += DateOverride(key, ms, guess)
             before += key to old
         }
         if (before.isEmpty()) return this to DateChange(emptyList())
@@ -104,7 +108,8 @@ class DateOverrides private constructor(val entries: List<DateOverride>) {
                     .put("path", e.key.path)
                     .put("name", e.key.name)
                     .put("size", e.key.size)
-                    .put("ms", e.ms),
+                    .put("ms", e.ms)
+                    .apply { if (e.estimated) put("est", true) },
             )
         }
         return JSONObject().put("version", VERSION).put("dates", list).toString()
@@ -133,7 +138,7 @@ class DateOverrides private constructor(val entries: List<DateOverride>) {
                 val name = o.optString("name")
                 val ms = o.optLong("ms", 0)
                 if (id < 0 || name.isEmpty() || ms <= 0) continue
-                out += DateOverride(DateKey(id, o.optString("path"), name, o.optLong("size", -1)), ms)
+                out += DateOverride(DateKey(id, o.optString("path"), name, o.optLong("size", -1)), ms, o.optBoolean("est", false))
             }
             return of(out)
         }
@@ -149,18 +154,22 @@ class DateOverrides private constructor(val entries: List<DateOverride>) {
 class DateOverrideStore internal constructor(private val state: JsonFileState<DateOverrides>) {
     val flow: StateFlow<DateOverrides> get() = state.flow
 
-    /** Sets each item's date to its epoch ms (owner decision 7: the file is never changed). */
-    fun set(dates: List<Pair<MediaItem, Long>>): DateChange = change(dates.map { (item, ms) -> DateKey.of(item) to ms })
+    /**
+     * Sets each item's date to its epoch ms (owner decision 7: the file is never changed); [estimated]: ids whose new
+     * date was shifted from an estimate.
+     */
+    fun set(dates: List<Pair<MediaItem, Long>>, estimated: Set<Long> = emptySet()): DateChange =
+        change(dates.map { (item, ms) -> DateKey.of(item) to ms }, estimated)
 
     /** Back to the dates the files have. */
     fun reset(items: List<MediaItem>): DateChange = change(items.map { DateKey.of(it) to null })
 
     fun undo(change: DateChange) = state.update { it.undo(change) }
 
-    private fun change(changes: List<Pair<DateKey, Long?>>): DateChange {
+    private fun change(changes: List<Pair<DateKey, Long?>>, estimated: Set<Long> = emptySet()): DateChange {
         var out = DateChange(emptyList())
         state.update { current ->
-            val (next, change) = current.set(changes)
+            val (next, change) = current.set(changes, estimated)
             out = change
             next
         }

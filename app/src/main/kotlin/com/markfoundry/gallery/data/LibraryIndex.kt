@@ -158,6 +158,13 @@ class LibraryIndex(
         out
     }
 
+    /** What the EXIF step knows of each of [ids] (UNCHECKED, NONE or FOUND); ids the index does not hold are left out. */
+    fun exifStates(ids: Collection<Long>): Map<Long, ExifState> = synchronized(lock) {
+        val out = HashMap<Long, ExifState>(ids.size * 2)
+        for (id in ids) rows[id]?.let { out[id] = it.row.exif.state }
+        out
+    }
+
     /** Photos still waiting for their EXIF date. */
     fun exifPending(): Int = synchronized(lock) { if (!confirmed) 0 else rows.values.count(::needsExif) }
 
@@ -407,8 +414,10 @@ class LibraryIndex(
         resolvedDay = day(nowMs)
     }
 
-    private fun itemOf(row: IndexRow, nowMs: Long, z: ZoneId): MediaItem =
-        row.item(nowMs, z, if (applied.isEmpty) null else applied.millisFor(row.id, row.relativePath, row.name, row.sizeBytes))
+    private fun itemOf(row: IndexRow, nowMs: Long, z: ZoneId): MediaItem {
+        val set = if (applied.isEmpty) null else applied.find(row.id, row.relativePath, row.name, row.sizeBytes)
+        return row.item(nowMs, z, set?.ms, set?.estimated == true)
+    }
 
     /** A new read of [old]'s row keeps what was read from its EXIF while the file is the same. */
     private fun carryExif(old: IndexRow?, fresh: IndexRow): IndexRow =

@@ -57,8 +57,15 @@ internal object DateEditText {
         return "${f.format(Instant.ofEpochMilli(fromMs).atZone(zone))} becomes ${f.format(Instant.ofEpochMilli(toMs).atZone(zone))}"
     }
 
-    /** Why the shift cannot run: nothing typed, or no item it could move. */
-    fun shiftBlocked(anyDated: Boolean): String = if (anyDated) "The new date would be in the future" else "These items have no date to shift"
+    /** Why the shift cannot run: no item it could move, or the first one would land before 1970 or in the future. */
+    fun shiftBlocked(anyDated: Boolean, tooEarly: Boolean = false): String = when {
+        !anyDated -> "These items have no date to shift"
+        tooEarly -> "The new date would be before 1970"
+        else -> "The new date would be in the future"
+    }
+
+    /** While the dates the camera recorded are read first (review 1225b, P2 5): "Reading dates, 120 of 900". */
+    fun reading(done: Int, total: Int): String = "Reading dates, $done of $total"
 
     /** Digits only, at most [max] of them (the sign is the Earlier or Later choice). */
     fun digits(text: String, max: Int): String = text.filter { it in '0'..'9' }.take(max)

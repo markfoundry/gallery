@@ -22,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -39,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -52,12 +54,18 @@ import com.markfoundry.gallery.data.DateChange
 import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.DateResolver
 import com.markfoundry.gallery.data.DateSource
+import com.markfoundry.gallery.data.ExifDateReader
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.capturedDates
+import com.markfoundry.gallery.data.isSet
 import com.markfoundry.gallery.domain.DateEdits
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** What a finished change said, and how to take it back (null when nothing changed). The host shows it with Undo. */
 class DateEditResult(val message: String, val undo: (() -> Unit)?)
@@ -70,6 +78,10 @@ private enum class Step { CHOOSE, DATE, TIME }
  * days and hours. Only the app's own store changes ([DateOverrideStore], owner decision 7): no permission is asked and
  * the files are never written. "Reset to original" shows when an item has a date set in Photos. [onDone] gets the
  * message for an Undo snackbar; the library regroups by itself.
+ *
+ * Photos whose date is only the file's last change or when it was added get their EXIF date read first, off the main
+ * thread and with progress, so a change never starts from a guess when the camera recorded the time (review 1225b,
+ * P2 5). One still without a real date is shifted from the date shown and stays shown as an estimate.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -82,12 +94,37 @@ fun DateEditDialog(items: List<MediaItem>, onDismiss: () -> Unit, onDone: (DateE
     val many = items.size > 1
     var step by rememberSaveable { mutableStateOf(if (many) Step.CHOOSE else Step.DATE) }
     var pickedDay by rememberSaveable { mutableStateOf<Long?>(null) }
-    val canReset = items.any { it.dateSource == DateSource.SET }
+    val canReset = items.any { it.dateSource.isSet }
     // The pickers start at the first item's date (the newest of a selection), or today when it has none.
     val startMs = items.first().takenMs.takeIf { DateResolver.settable(it, nowMs) } ?: nowMs
+    val scope = rememberCoroutineScope()
+    var reading by remember { mutableStateOf<String?>(null) }
+    var readJob by remember { mutableStateOf<Job?>(null) }
 
     fun finish(message: String, change: DateChange) {
         onDone(DateEditResult(message, if (change.count > 0) ({ store.undo(change) }) else null))
+    }
+
+    /** The EXIF dates of the photos that need them ([DateEdits.needsRealDate]), then [then] on the main thread. */
+    fun withRealDates(then: (Map<Long, Long>) -> Unit) {
+        if (readJob?.isActive == true) return
+        val need = items.filter(DateEdits::needsRealDate)
+        if (need.isEmpty()) return then(emptyMap())
+        readJob = scope.launch {
+            reading = DateEditText.reading(0, need.size)
+            val real = try {
+                ExifDateReader.capturedDates(context, need, zone, System.currentTimeMillis()) { n ->
+                    if (n % READ_PROGRESS_EVERY == 0) reading = DateEditText.reading(n, need.size)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Nothing read: the change starts from the dates shown, as before.
+                emptyMap()
+            }
+            reading = null
+            then(real)
+        }
     }
 
     fun reset() {
@@ -101,11 +138,14 @@ fun DateEditDialog(items: List<MediaItem>, onDismiss: () -> Unit, onDone: (DateE
             zone = zone,
             nowMs = nowMs,
             canReset = canReset,
+            reading = reading,
             onSetAll = { step = Step.DATE },
             onShift = { days, hours ->
-                val plan = DateEdits.shiftAll(items, days, hours, System.currentTimeMillis(), zone)
-                val change = store.set(plan.dates)
-                finish(DateEditText.changed(change.count, plan.skipped), change)
+                withRealDates { real ->
+                    val plan = DateEdits.shiftAll(items, days, hours, System.currentTimeMillis(), zone, real)
+                    val change = store.set(plan.dates, plan.estimated)
+                    finish(DateEditText.changed(change.count, plan.skipped), change)
+                }
             },
             onReset = ::reset,
             onDismiss = onDismiss,
@@ -155,13 +195,17 @@ fun DateEditDialog(items: List<MediaItem>, onDismiss: () -> Unit, onDone: (DateE
             TimePickerDialog(
                 onDismissRequest = onDismiss,
                 shape = GalleryShape.xl,
-                title = { Text(DateEditText.TITLE) },
+                title = { Text(reading ?: DateEditText.TITLE, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) },
                 confirmButton = {
-                    TextButton(onClick = {
+                    TextButton(enabled = reading == null, onClick = {
                         val day = pickedDay ?: DateEdits.pickerDay(startMs, zone)
-                        val plan = DateEdits.setAll(items, day, time.hour, time.minute, System.currentTimeMillis(), zone)
-                        val change = store.set(plan.dates)
-                        finish(DateEditText.changed(change.count, plan.skipped), change)
+                        val hour = time.hour
+                        val minute = time.minute
+                        withRealDates { real ->
+                            val plan = DateEdits.setAll(items, day, hour, minute, System.currentTimeMillis(), zone, real)
+                            val change = store.set(plan.dates)
+                            finish(DateEditText.changed(change.count, plan.skipped), change)
+                        }
                     }) { Text(DateEditText.SAVE) }
                 },
                 dismissButton = { TextButton(onClick = { step = Step.DATE }) { Text(DateEditText.BACK) } },
@@ -196,6 +240,7 @@ private fun ChooseStep(
     zone: ZoneId,
     nowMs: Long,
     canReset: Boolean,
+    reading: String?,
     onSetAll: () -> Unit,
     onShift: (days: Int, hours: Int) -> Unit,
     onReset: () -> Unit,
@@ -212,13 +257,19 @@ private fun ChooseStep(
     val d = sign * (days.toIntOrNull() ?: 0)
     val h = sign * (hours.toIntOrNull() ?: 0)
     val firstDated = remember(items) { items.firstOrNull { it.takenMs > 0 && it.dateSource != DateSource.UNKNOWN } }
+    // Photos with no date shown may still have one in their EXIF, read when Shift is pressed.
+    val mayHaveDates = remember(items) { items.any(DateEdits::needsRealDate) }
     // What happens to the first dated item (the newest), or why the shift cannot run.
     val preview: Pair<String, Boolean>? = when {
-        firstDated == null -> DateEditText.shiftBlocked(anyDated = false) to true
+        firstDated == null -> if (mayHaveDates) null else DateEditText.shiftBlocked(anyDated = false) to true
         d == 0 && h == 0 -> null
         else -> {
             val to = DateEdits.shift(firstDated.takenMs, d, h, zone)
-            if (DateResolver.settable(to, nowMs)) DateEditText.preview(firstDated.takenMs, to, zone, locale, is24h) to false else DateEditText.shiftBlocked(anyDated = true) to true
+            if (DateResolver.settable(to, nowMs)) {
+                DateEditText.preview(firstDated.takenMs, to, zone, locale, is24h) to false
+            } else {
+                DateEditText.shiftBlocked(anyDated = true, tooEarly = to < 1) to true
+            }
         }
     }
 
@@ -256,11 +307,24 @@ private fun ChooseStep(
                     }
                 }
                 Text(DateEditText.FILE_UNCHANGED, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (reading != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(
+                            reading,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             if (shifting) {
-                TextButton(enabled = firstDated != null && (d != 0 || h != 0), onClick = { onShift(d, h) }) { Text(DateEditText.SHIFT_ACTION) }
+                TextButton(enabled = reading == null && (firstDated != null || mayHaveDates) && (d != 0 || h != 0), onClick = { onShift(d, h) }) {
+                    Text(DateEditText.SHIFT_ACTION)
+                }
             } else {
                 TextButton(onClick = onSetAll) { Text(DateEditText.NEXT) }
             }
@@ -306,6 +370,9 @@ private fun ShiftFields(
         }
     }
 }
+
+/** How often the "Reading dates" line moves while EXIF dates are read (every this many photos). */
+private const val READ_PROGRESS_EVERY = 25
 
 private const val MAX_DAY_DIGITS = 5
 private const val MAX_HOUR_DIGITS = 4
