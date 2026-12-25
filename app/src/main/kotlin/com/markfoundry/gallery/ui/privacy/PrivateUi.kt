@@ -38,6 +38,9 @@ object PrivateText {
     const val ALBUM_ACTION = "Blur thumbnails"
     const val ALBUM_ACTION_OFF = "Unblur thumbnails"
     const val ALBUM_SUPPORT = "Hides pictures from a glance. Not security"
+    /** What a screen reader says for a play button: a blurred video's file name is a detail of it too. */
+    fun playLabel(name: String, blurred: Boolean): String = if (blurred) "Play video" else "Play $name"
+
     const val IN_VIEWER = "Blur also in the viewer until tapped"
     const val IN_VIEWER_WHY = "Photos you swipe to in a blurred folder are always blurred until tapped. This blurs the one you opened too"
 

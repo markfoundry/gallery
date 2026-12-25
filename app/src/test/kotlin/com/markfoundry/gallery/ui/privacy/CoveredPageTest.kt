@@ -32,4 +32,10 @@ class CoveredPageTest {
         // A new action must be put on one side or the other on purpose.
         assertEquals(PageAction.entries.toSet(), shows + CoveredPage.KEPT)
     }
+
+    @Test
+    fun aBlurredVideosPlayButtonDoesNotReadItsFileNameAloud() {
+        assertEquals("Play video", PrivateText.playLabel("IMG_0042.mp4", blurred = true))
+        assertEquals("Play IMG_0042.mp4", PrivateText.playLabel("IMG_0042.mp4", blurred = false))
+    }
 }
