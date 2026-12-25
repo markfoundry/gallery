@@ -222,9 +222,12 @@ func background(_ concept: String, _ size: Int) -> CGImage {
     case "dusk": base(0x4C3A9E, 0x2F1F60, glow: 0x8068DA, glowAt: CGPoint(x: 0.34, y: 0.70), glowAlpha: 0.24, shade: 0x1E133F)
     case "ember": base(0x8A3212, 0x45180A, glow: 0xE0702E, glowAt: CGPoint(x: 0.34, y: 0.70), glowAlpha: 0.26, shade: 0x1E0903)
     case "light": base(0xFFF4E6, 0xFFE2C4, glow: 0xFFFFFF, glowAt: CGPoint(x: 0.34, y: 0.70), glowAlpha: 0.50, shade: 0xD98A4E)
+    case "pearl": base(0xFFFFFF, 0xEDE4DE, glow: 0xFFFFFF, glowAt: CGPoint(x: 0.34, y: 0.70), glowAlpha: 0.60, shade: 0xC9B4AC)
+    case "peach": base(0xFFEBD6, 0xFFC79E, glow: 0xFFFFFF, glowAt: CGPoint(x: 0.34, y: 0.70), glowAlpha: 0.55, shade: 0xD9703A)
+    case "ink": base(0x24345E, 0x0C1430, glow: 0x4A6ACF, glowAt: CGPoint(x: 0.34, y: 0.70), glowAlpha: 0.28, shade: 0x04081A)
     default: fatalError("unknown concept \(concept)")
     }
-    if ["dusk", "ember", "light"].contains(concept) { return grain(c.makeImage()!) }
+    if ["dusk", "ember", "light", "pearl", "peach", "ink"].contains(concept) { return grain(c.makeImage()!) }
     return c.makeImage()!
 }
 
@@ -299,11 +302,12 @@ func snapshot(_ scene: SCNScene, _ cam: SCNNode, _ px: Int = 2048) -> CGImage {
 }
 
 /// A grid mesh from a parametric surface, with smooth normals and UVs (u right, v up).
-func surface(_ nu: Int, _ nv: Int, wrapU: Bool = false, _ f: (Float, Float) -> SIMD3<Float>) -> SCNGeometry {
+func surface(_ nu: Int, _ nv: Int, wrapU: Bool = false, uvMap: ((SIMD3<Float>) -> CGPoint)? = nil, _ f: (Float, Float) -> SIMD3<Float>) -> SCNGeometry {
     var pos = [SIMD3<Float>](); var uv = [CGPoint]()
     for j in 0...nv { for i in 0...nu {
         let u = Float(i) / Float(nu), v = Float(j) / Float(nv)
-        pos.append(f(u, v)); uv.append(CGPoint(x: CGFloat(u), y: CGFloat(1 - v)))
+        let p = f(u, v)
+        pos.append(p); uv.append(uvMap?(p) ?? CGPoint(x: CGFloat(u), y: CGFloat(1 - v)))
     } }
     func at(_ i: Int, _ j: Int) -> SIMD3<Float> {
         var ii = i
@@ -1003,6 +1007,395 @@ func renderMoth() -> CGImage {
     return snapshot(scene, cam)
 }
 
+// MARK: - Round 4: six finalists in three families
+//
+//   glassfan, prism      A. colourful glass abstract (drawn in CoreGraphics, real mixing where panes overlap)
+//   notch, peel          B. one photo object that holds a photographic-looking image
+//   diecut, glasskaki    C. the persimmon made photo-literal
+
+/// A "photograph": a rendered scene with depth, light and atmosphere. Seeded, never a real photo.
+func richPhoto(_ kind: String, _ w: Int, _ h: Int, seed: UInt64 = 3) -> CGImage {
+    let c = makeCtx(w, h), W = CGFloat(w), H = CGFloat(h)
+    var rng = LCG(seed)
+    func r() -> CGFloat { CGFloat(rng.next()) }
+    if kind == "bokeh" {      // lights out of focus at dusk
+        linear(c, [(0, 0x1A1440, 1), (0.6, 0x2A1238, 1), (1, 0x4A1A1E, 1)], from: CGPoint(x: 0, y: H), to: CGPoint(x: W, y: 0))
+        let tones: [UInt32] = [0xFF8A3C, 0xFFB764, 0xFF5C8C, 0xFFD9A0, 0xF2805A, 0x8A7CFF]
+        c.setBlendMode(.screen)
+        for k in 0..<64 {
+            let rad = W * (0.035 + 0.085 * r() * r()), x = W * r(), y = H * (0.08 + 0.84 * r())
+            let tone = tones[k % tones.count], a = 0.16 + 0.34 * r()
+            let rect = CGRect(x: x - rad, y: y - rad, width: 2 * rad, height: 2 * rad)
+            c.setFillColor(rgb(tone, a)); c.fillEllipse(in: rect)
+            c.setStrokeColor(rgb(tone, a * 0.9)); c.setLineWidth(rad * 0.10); c.strokeEllipse(in: rect.insetBy(dx: rad * 0.05, dy: rad * 0.05))
+        }
+        radial(c, [(0, 0xFFE2B0, 0.55), (1, 0xFFE2B0, 0)], at: CGPoint(x: W * 0.36, y: H * 0.60), radius: W * 0.5)
+        c.setBlendMode(.normal)
+        return grain(c.makeImage()!, amount: 2.5, seed: seed)
+    }
+    // "lake": last light over water, clouds lit from below, far ridges in haze, a dark bank in front
+    let hz = H * 0.37, sun = CGPoint(x: W * 0.60, y: hz + H * 0.045)
+    linear(c, [(0, 0x322A6E, 1), (0.30, 0x8A3E7E, 1), (0.52, 0xE8566A, 1), (0.74, 0xFF8A3C, 1), (1, 0xFFE2A0, 1)], from: CGPoint(x: 0, y: H), to: CGPoint(x: 0, y: hz))
+    c.setBlendMode(.screen)
+    radial(c, [(0, 0xFFD27A, 0.80), (0.35, 0xFF9A4A, 0.30), (1, 0xFF9A4A, 0)], at: sun, radius: W * 0.70)
+    c.setBlendMode(.normal)
+    for _ in 0..<30 {       // clouds: a darker body, a rim of light on the side of the sun
+        let cw = W * (0.10 + 0.30 * r()), ch = H * (0.010 + 0.030 * r()), x = W * (r() * 1.2 - 0.1), y = hz + H * (0.10 + 0.50 * r())
+        let near = 1 - min(abs(y - sun.y) / (H * 0.6), 1)
+        c.saveGState(); c.translateBy(x: x, y: y); c.scaleBy(x: 1, y: ch / cw)
+        radial(c, [(0, 0x6A3468, 0.40), (0.6, 0x6A3468, 0.18), (1, 0x6A3468, 0)], at: .zero, radius: cw)
+        c.setBlendMode(.screen)
+        radial(c, [(0, 0xFFB078, 0.30 + 0.50 * near), (0.7, 0xFF7A6A, 0.12), (1, 0xFF7A6A, 0)], at: CGPoint(x: (sun.x - x) * 0.10, y: -cw * 0.55), radius: cw * 0.9)
+        c.setBlendMode(.normal)
+        c.restoreGState()
+    }
+    radial(c, [(0, 0xFFFFFF, 1), (0.7, 0xFFF2C8, 1), (1, 0xFFE2A0, 0)], at: sun, radius: W * 0.042)
+    for (i, tone) in ([0xA8506E, 0x6E3466, 0x381C48] as [UInt32]).enumerated() {       // ridges
+        let t = CGFloat(i), base = hz + H * (0.060 - 0.024 * t), amp = H * (0.030 + 0.012 * t), ph = r() * 6
+        let p = CGMutablePath(); p.move(to: CGPoint(x: 0, y: hz))
+        for s in 0...200 {
+            let x = CGFloat(s) / 200
+            let y = base + amp * (0.55 * sin(x * (4 + 2 * t) + ph) + 0.30 * sin(x * (11 + 3 * t) + ph * 2) + 0.15 * sin(x * 37 + ph * 3)) * (0.5 + 0.5 * abs(x - 0.60) * 1.6)
+            p.addLine(to: CGPoint(x: x * W, y: max(y, hz)))
+        }
+        p.addLine(to: CGPoint(x: W, y: hz)); p.closeSubpath()
+        c.saveGState(); c.addPath(p); c.clip()
+        c.setFillColor(rgb(tone)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        c.setBlendMode(.screen)
+        radial(c, [(0, 0xFF9A5A, 0.55 - 0.15 * t), (1, 0xFF9A5A, 0)], at: CGPoint(x: sun.x, y: hz), radius: W * 0.5)
+        c.setBlendMode(.normal); c.restoreGState()
+    }
+    c.saveGState(); c.clip(to: CGRect(x: 0, y: 0, width: W, height: hz))      // water
+    linear(c, [(0, 0xFFC680, 1), (0.12, 0xF0803C, 1), (0.45, 0xB04A5A, 1), (1, 0x2A1A4A, 1)], from: CGPoint(x: 0, y: hz), to: .zero)
+    c.setBlendMode(.screen)
+    for k in 0..<34 {
+        let t = CGFloat(k) / 33, y = hz - H * 0.006 - t * t * hz * 0.95
+        let half = W * (0.035 + 0.20 * t) * (0.6 + 0.4 * r()), thick = H * (0.004 + 0.015 * t)
+        c.setFillColor(rgb(0xFFF0C0, 0.70 - 0.40 * t))
+        c.addPath(roundedRect(CGRect(x: sun.x - half + W * 0.05 * (r() - 0.5), y: y, width: half * 2, height: thick), thick / 2)); c.fillPath()
+    }
+    for _ in 0..<70 {
+        let y = hz * r(), t = 1 - y / hz, len = W * (0.04 + 0.16 * r()) * (0.4 + t)
+        c.setFillColor(rgb(0xFFB088, 0.05 + 0.10 * r()))
+        c.fill(CGRect(x: W * r() - len / 2, y: y, width: len, height: H * (0.002 + 0.004 * t)))
+    }
+    radial(c, [(0, 0xFFC27A, 0.55), (1, 0xFFC27A, 0)], at: CGPoint(x: sun.x, y: hz), radius: W * 0.40)
+    c.setBlendMode(.normal); c.restoreGState()
+    let bank = CGMutablePath(); bank.move(to: .zero)        // near bank and reeds, almost black, a little violet
+    for s in 0...60 { let x = CGFloat(s) / 60 * 0.46; bank.addLine(to: CGPoint(x: x * W, y: H * 0.13 * pow(1 - x / 0.46, 1.4) * (0.9 + 0.1 * sin(x * 60)))) }
+    bank.closeSubpath(); c.addPath(bank); c.setFillColor(rgb(0x120A24)); c.fillPath()
+    c.setStrokeColor(rgb(0x120A24)); c.setLineCap(.round)
+    for _ in 0..<26 {
+        let x = W * 0.34 * r(), base = H * 0.10 * (1 - x / (W * 0.46)), len = H * (0.05 + 0.10 * r())
+        c.setLineWidth(W * (0.003 + 0.004 * r()))
+        c.move(to: CGPoint(x: x, y: base)); c.addQuadCurve(to: CGPoint(x: x + W * 0.03 * (r() - 0.3), y: base + len), control: CGPoint(x: x, y: base + len * 0.6)); c.strokePath()
+    }
+    c.drawRadialGradient(gradient([(0, 0x000000, 0), (1, 0x0C0620, 0.42)]), startCenter: CGPoint(x: W * 0.55, y: H * 0.5), startRadius: W * 0.30,
+                         endCenter: CGPoint(x: W / 2, y: H / 2), endRadius: W * 0.85, options: [.drawsAfterEndLocation])
+    return grain(c.makeImage()!, amount: 2.2, seed: seed)
+}
+
+/// A flat face with planar texture coordinates over the bounding box of `pts` (fan around the centroid).
+func planarFace(_ pts: [CGPoint], z: CGFloat) -> SCNGeometry {
+    let xs = pts.map { $0.x }, ys = pts.map { $0.y }
+    let x0 = xs.min()!, x1 = xs.max()!, y0 = ys.min()!, y1 = ys.max()!
+    let mid = CGPoint(x: xs.reduce(0, +) / CGFloat(pts.count), y: ys.reduce(0, +) / CGFloat(pts.count))
+    let all = [mid] + pts
+    var idx = [Int32]()
+    for i in 1...pts.count { idx += [0, Int32(i), Int32(i % pts.count + 1)] }
+    return SCNGeometry(sources: [SCNGeometrySource(vertices: all.map { SCNVector3($0.x, $0.y, z) }),
+                                 SCNGeometrySource(normals: all.map { _ in SCNVector3(0, 0, 1) }),
+                                 SCNGeometrySource(textureCoordinates: all.map { CGPoint(x: ($0.x - x0) / (x1 - x0), y: 1 - ($0.y - y0) / (y1 - y0)) })],
+                       elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
+}
+func polygonPath(_ pts: [CGPoint]) -> NSBezierPath {
+    let p = NSBezierPath(); p.move(to: pts[0]); for q in pts.dropFirst() { p.line(to: q) }; p.close(); p.flatness = 0.002; return p
+}
+/// Glossy cover: the picture under glass, with a soft diagonal sheen baked in.
+func underGlass(_ photo: CGImage) -> SCNMaterial {
+    let g = makeCtx(photo.width, photo.height), GW = CGFloat(photo.width), GH = CGFloat(photo.height)
+    g.draw(photo, in: CGRect(x: 0, y: 0, width: GW, height: GH))
+    g.setBlendMode(.screen)
+    linear(g, [(0, 0xFFFFFF, 0.26), (0.30, 0xFFFFFF, 0.09), (0.32, 0xFFFFFF, 0.0), (1, 0xFFFFFF, 0)], from: CGPoint(x: 0, y: GH), to: CGPoint(x: GW * 0.8, y: GH * 0.1))
+    let img = g.makeImage()!
+    let m = pbr(img, roughness: 0.22, clearCoat: 1, emission: img, emissionIntensity: 0.55)
+    m.isDoubleSided = true
+    return m
+}
+
+// B1. Notch: one thick glossy print with a bite out of its corner, a persimmon bead sitting in the bite
+func renderNotch() -> CGImage {
+    let (scene, cam) = baseScene(keyIntensity: 900, envIntensity: 0.9)
+    scene.lightingEnvironment.contents = quietEnvironment(box: 0.9)
+    func outline(_ half: CGFloat, _ corner: CGFloat, _ bite: CGFloat) -> [CGPoint] {
+        var pts = [CGPoint]()
+        func arc(_ cx: CGFloat, _ cy: CGFloat, _ rad: CGFloat, _ a0: CGFloat, _ a1: CGFloat) {
+            for k in 0...24 { let a = (a0 + (a1 - a0) * CGFloat(k) / 24) * .pi / 180; pts.append(CGPoint(x: cx + rad * cos(a), y: cy + rad * sin(a))) }
+        }
+        arc(half, half, bite, 180, 270)                                  // the bite, concave, centred on the top right corner
+        arc(half - corner, -half + corner, corner, 0, -90)
+        arc(-half + corner, -half + corner, corner, -90, -180)
+        arc(-half + corner, half - corner, corner, 180, 90)
+        return pts
+    }
+    let half: CGFloat = 2.25, depth: CGFloat = 0.42
+    let slab = SCNShape(path: polygonPath(outline(half, 0.62, 1.42)), extrusionDepth: depth)
+    slab.chamferRadius = 0.08; slab.chamferMode = .both
+    slab.materials = [pbr(colour(0xFFFBF4), roughness: 0.34, clearCoat: 0.8)]
+    let node = SCNNode(geometry: slab)
+    let face = planarFace(outline(half - 0.26, 0.40, 1.42 + 0.26), z: depth / 2 + 0.006)
+    face.materials = [underGlass(richPhoto("lake", 1024, 1024))]
+    node.addChildNode(SCNNode(geometry: face))
+    let fruit = persimmonNode()          // the brand fruit sits in the bite
+    fruit.scale = SCNVector3(0.36, 0.36, 0.36)
+    fruit.eulerAngles = SCNVector3(deg(48), deg(-24), deg(-9))
+    fruit.position = SCNVector3(half - 0.30, half - 0.34, 0.55)
+    node.addChildNode(fruit)
+    node.eulerAngles = SCNVector3(deg(-20), deg(18), deg(-5))
+    node.position = SCNVector3(-0.22, -0.20, 0)
+    node.scale = SCNVector3(0.90, 0.90, 0.90)
+    scene.rootNode.addChildNode(node)
+    return snapshot(scene, cam)
+}
+
+// B2. Peel: one print with its corner peeled back, a persimmon underside, a second picture beneath
+func renderPeel() -> CGImage {
+    let (scene, cam) = baseScene(keyIntensity: 900, envIntensity: 0.9)
+    scene.lightingEnvironment.contents = quietEnvironment(box: 0.9)
+    let side: Float = 4.5, R: Float = 0.66, start: Float = 0.62
+    let px = 1536, P = CGFloat(px)
+    let c = makeCtx(px, px)
+    c.addPath(roundedRect(CGRect(x: 0, y: 0, width: P, height: P), P * 0.14)); c.clip()
+    c.setFillColor(rgb(0xFFFBF4)); c.fill(CGRect(x: 0, y: 0, width: P, height: P))
+    let inset = P * 0.05
+    c.addPath(roundedRect(CGRect(x: inset, y: inset, width: P - 2 * inset, height: P - 2 * inset), P * 0.14 - inset)); c.clip()
+    c.draw(richPhoto("lake", px, px), in: CGRect(x: 0, y: 0, width: P, height: P))
+    c.setBlendMode(.screen)
+    linear(c, [(0, 0xFFFFFF, 0.24), (0.30, 0xFFFFFF, 0.08), (0.32, 0xFFFFFF, 0), (1, 0xFFFFFF, 0)], from: CGPoint(x: 0, y: P), to: CGPoint(x: P * 0.8, y: P * 0.1))
+    let front = c.makeImage()!
+    let b = makeCtx(px, px)
+    b.addPath(roundedRect(CGRect(x: 0, y: 0, width: P, height: P), P * 0.14)); b.clip()
+    linear(b, [(0, 0xF2805A, 1), (0.5, 0xDC5518, 1), (1, 0xA83E12, 1)], from: CGPoint(x: P, y: 0), to: CGPoint(x: P * 0.45, y: P * 0.55))
+    let back = b.makeImage()!
+    let dir = SIMD2<Float>(1, -1) / sqrt(2)
+    let sheet = { (u: Float, v: Float) -> SIMD3<Float> in
+        let p = SIMD2<Float>((u - 0.5) * side, (v - 0.5) * side)
+        let d = simd_dot(p, dir) - start
+        if d <= 0 { return SIMD3(p.x, p.y, 0) }
+        let onLine = p - dir * d, ang = d / R
+        let q = onLine + dir * (R * sin(ang))
+        return SIMD3(q.x, q.y, R * (1 - cos(ang)))
+    }
+    let frontGeo = surface(240, 240, sheet)
+    let fm = pbr(front, roughness: 0.22, clearCoat: 1, emission: front, emissionIntensity: 0.50); fm.cullMode = .back
+    frontGeo.materials = [fm]
+    let backGeo = surface(240, 240) { u, v in sheet(u, v) }
+    let bm = pbr(back, roughness: 0.38, clearCoat: 0.5, emission: back, emissionIntensity: 0.42); bm.cullMode = .front
+    backGeo.materials = [bm]
+    let group = SCNNode()
+    group.addChildNode(SCNNode(geometry: frontGeo)); group.addChildNode(SCNNode(geometry: backGeo))
+    let under = SCNPlane(width: CGFloat(side), height: CGFloat(side)); under.cornerRadius = CGFloat(side) * 0.14; under.cornerSegmentCount = 32
+    let below = richPhoto("bokeh", 1024, 1024)
+    under.materials = [pbr(below, roughness: 0.3, clearCoat: 0.6, emission: below, emissionIntensity: 0.55)]
+    let underNode = SCNNode(geometry: under); underNode.position = SCNVector3(0.0, 0.0, -0.12)
+    group.addChildNode(underNode)
+    group.eulerAngles = SCNVector3(deg(-16), deg(14), deg(-5))
+    group.scale = SCNVector3(0.94, 0.94, 0.94)
+    scene.rootNode.addChildNode(group)
+    return snapshot(scene, cam)
+}
+
+func kakiOutline(_ rx: CGFloat, _ ry: CGFloat, _ n: Int = 120) -> [CGPoint] {
+    (0..<n).map { k in
+        let a = CGFloat(k) / CGFloat(n) * 2 * .pi, e: CGFloat = 0.70
+        return CGPoint(x: rx * pow(abs(cos(a)), e) * (cos(a) < 0 ? -1 : 1), y: ry * pow(abs(sin(a)), e) * (sin(a) < 0 ? -1 : 1))
+    }
+}
+
+// C1. Diecut: a thick print cut in the persimmon's shape; the picture is the hero, the calyx is a clip on its top edge
+func renderDiecut() -> CGImage {
+    let (scene, cam) = baseScene(keyIntensity: 900, envIntensity: 0.9)
+    scene.lightingEnvironment.contents = quietEnvironment(box: 0.9)
+    let depth: CGFloat = 0.42
+    let slab = SCNShape(path: polygonPath(kakiOutline(2.62, 2.08)), extrusionDepth: depth)
+    slab.chamferRadius = 0.08; slab.chamferMode = .both
+    slab.materials = [pbr(colour(0xFFFBF4), roughness: 0.34, clearCoat: 0.8)]
+    let node = SCNNode(geometry: slab)
+    let face = planarFace(kakiOutline(2.38, 1.84), z: depth / 2 + 0.006)
+    face.materials = [underGlass(richPhoto("lake", 1280, 1024, seed: 9))]
+    node.addChildNode(SCNNode(geometry: face))
+    let leafMat = pbr(colour(0x9AA44C), roughness: 0.6, clearCoat: 0.2)
+    func leaf(_ len: CGFloat, _ wid: CGFloat, _ angle: CGFloat, lift: CGFloat = 0) {
+        let p = NSBezierPath(); p.move(to: .zero)
+        p.curve(to: NSPoint(x: len, y: 0), controlPoint1: NSPoint(x: len * 0.25, y: wid), controlPoint2: NSPoint(x: len * 0.8, y: wid * 0.8))
+        p.curve(to: .zero, controlPoint1: NSPoint(x: len * 0.8, y: -wid * 0.8), controlPoint2: NSPoint(x: len * 0.25, y: -wid))
+        p.flatness = 0.002
+        let g = SCNShape(path: p, extrusionDepth: 0.14); g.chamferRadius = 0.04; g.materials = [leafMat]
+        let n = SCNNode(geometry: g)
+        n.position = SCNVector3(0.25, 1.92, depth / 2 + 0.10 + lift)
+        n.eulerAngles = SCNVector3(0, -lift * 0.9, deg(angle))
+        node.addChildNode(n)
+    }
+    leaf(1.95, 0.60, 192); leaf(1.70, 0.58, -16); leaf(1.80, 0.52, 58, lift: 0.22)
+    let stem = SCNCylinder(radius: 0.17, height: 0.34); stem.materials = [pbr(colour(0x7A6238), roughness: 0.7)]
+    let stemNode = SCNNode(geometry: stem); stemNode.eulerAngles = SCNVector3(deg(90), 0, 0); stemNode.position = SCNVector3(0.25, 1.92, depth / 2 + 0.30)
+    node.addChildNode(stemNode)
+    node.eulerAngles = SCNVector3(deg(-18), deg(16), deg(-8))
+    node.position = SCNVector3(-0.05, -0.22, 0)
+    node.scale = SCNVector3(0.93, 0.93, 0.93)
+    scene.rootNode.addChildNode(node)
+    return snapshot(scene, cam)
+}
+
+// C2. Glass persimmon: the fruit as a glass body, a picture of last light inside it
+func renderGlassKaki() -> CGImage {
+    let (scene, cam) = baseScene(keyIntensity: 850, envIntensity: 1.1)
+    scene.lightingEnvironment.contents = quietEnvironment(box: 1.0)
+    let pose = SCNNode(); pose.eulerAngles = SCNVector3(deg(27), deg(-24), deg(-9))
+    let m = pose.simdTransform
+    let group = SCNNode()
+    let fruit = surface(200, 140, wrapU: true, uvMap: { p in
+        let q = m * SIMD4<Float>(p.x, p.y, p.z, 0)          // where this point lands on screen: the picture is seen through the body
+        let rr = min(sqrt(q.x * q.x + q.y * q.y) / 2.5, 1), k: Float = 0.80 + 0.20 * rr
+        return CGPoint(x: CGFloat(0.5 + q.x * k / 5.4), y: CGFloat(0.5 - (q.y + 0.25) * k / 4.2))
+    }) { u, v in kaki3(u * 2 * .pi, max(1 - v, 0.0005) * .pi) }
+    let inside = richPhoto("lake", 1280, 1024, seed: 9)
+    let glass = pbr(colour(0x1A0A06), roughness: 0.10, clearCoat: 1, emission: inside, emissionIntensity: 1.0)
+    glass.shaderModifiers = [.surface: """
+        float facing = clamp(dot(normalize(_surface.view), _surface.normal), 0.0, 1.0);
+        float edge = pow(1.0 - facing, 3.0);
+        float away = clamp(0.5 + 0.5 * (_surface.normal.x - _surface.normal.y), 0.0, 1.0);
+        _surface.emission.rgb = _surface.emission.rgb * (1.0 - 0.55 * edge) + vec3(1.0, 0.50, 0.16) * edge * (0.25 + 0.75 * away);
+        """]
+    fruit.materials = [glass]
+    group.addChildNode(SCNNode(geometry: fruit))
+    let whole = persimmonNode()
+    for n in whole.childNodes.dropFirst() { group.addChildNode(n) }      // calyx and stem as on the round-3 fruit
+    group.eulerAngles = pose.eulerAngles
+    group.position = SCNVector3(-0.10, 0.30, 0)
+    group.scale = SCNVector3(0.93, 0.93, 0.93)
+    scene.rootNode.addChildNode(group)
+    return snapshot(scene, cam)
+}
+
+/// One pane of coloured glass (canvas in dp x 12, y up). Translucent body, inner light, a bright lit edge, a darker far edge.
+func glassPane(_ c: CGContext, path: CGPath, box: CGRect, tones: [UInt32], alpha: CGFloat, shadow: UInt32, shadowAlpha: CGFloat) {
+    c.saveGState()
+    c.setShadow(offset: CGSize(width: 14, height: -22), blur: 46, color: rgb(shadow, shadowAlpha))
+    c.addPath(path); c.setFillColor(rgb(tones[1], alpha * 0.35)); c.fillPath()
+    c.restoreGState()
+    c.saveGState(); c.addPath(path); c.clip()
+    linear(c, [(0, tones[0], alpha), (0.55, tones[1], alpha), (1, tones[2], alpha)], from: CGPoint(x: box.minX, y: box.maxY), to: CGPoint(x: box.maxX, y: box.minY))
+    c.setBlendMode(.screen)
+    radial(c, [(0, 0xFFFFFF, 0.46), (0.5, 0xFFFFFF, 0.14), (1, 0xFFFFFF, 0)], at: CGPoint(x: box.minX + box.width * 0.28, y: box.maxY - box.height * 0.22), radius: box.width * 0.85)
+    c.setBlendMode(.multiply)
+    radial(c, [(0, 0xFFFFFF, 0), (0.7, 0xFFFFFF, 0), (1, tones[2], 0.55)], at: CGPoint(x: box.minX + box.width * 0.30, y: box.maxY - box.height * 0.30), radius: box.width * 1.25)
+    c.setBlendMode(.normal)
+    c.addPath(path); c.setLineWidth(9); c.replacePathWithStrokedPath(); c.clip()      // lit edge: bright up left, faint down right
+    linear(c, [(0, 0xFFFFFF, 0.92), (0.45, 0xFFFFFF, 0.30), (1, 0xFFFFFF, 0.10)], from: CGPoint(x: box.minX, y: box.maxY), to: CGPoint(x: box.maxX, y: box.minY))
+    c.restoreGState()
+}
+
+// A1. Glass fan: three panes of coloured glass, fanned from one corner; the colours mix where they overlap
+func drawGlassFan() -> CGImage {
+    let c = makeCtx(1296, 1296); c.scaleBy(x: 1, y: 1)
+    let pivot = CGPoint(x: 54 * 12, y: 32.5 * 12)
+    let specs: [(CGFloat, [UInt32], CGFloat)] = [(25, [0x9C8CFF, 0x6248C8, 0x3B2A9A], 0.82), (2, [0xFF8AB8, 0xE8407E, 0xB02A78], 0.66), (-22, [0xFFB45A, 0xF05A1E, 0xCC4A1E], 0.66)]
+    for (angle, tones, alpha) in specs {
+        c.saveGState()
+        c.translateBy(x: pivot.x, y: pivot.y); c.rotate(by: angle * .pi / 180)
+        let box = CGRect(x: -16 * 12, y: -1.5 * 12, width: 32 * 12, height: 41 * 12)
+        let path = roundedRect(box, 8.5 * 12)
+        glassPane(c, path: path, box: box, tones: tones, alpha: alpha, shadow: 0x4A1C50, shadowAlpha: 0.42)
+        if angle < 0 {        // the front pane holds a disc of light: the picture
+            c.addPath(path); c.clip()
+            c.setBlendMode(.screen)
+            let sun = CGPoint(x: box.midX + 1.5 * 12, y: box.midY + 2 * 12)
+            radial(c, [(0, 0xFFF6DC, 1), (0.42, 0xFFE9B8, 0.95), (0.50, 0xFFD890, 0.40), (1, 0xFFD890, 0)], at: sun, radius: 13.5 * 12)
+            c.setBlendMode(.normal)
+        }
+        c.restoreGState()
+    }
+    return c.makeImage()!
+}
+
+// A2. Prism: a frame of clear glass; white light goes in, a fan of colour comes out
+func drawPrism() -> CGImage {
+    let c = makeCtx(1296, 1296), u: CGFloat = 12
+    let mid = CGPoint(x: 54 * u, y: 54 * u)
+    func quad(_ p: [CGPoint]) -> CGPath { let q = CGMutablePath(); q.addLines(between: p); q.closeSubpath(); return q }
+    func ray(_ a0: CGFloat, _ a1: CGFloat, _ r0: CGFloat, _ r1: CGFloat, _ w0: CGFloat) -> CGPath {     // a wedge of light leaving the centre
+        func pt(_ a: CGFloat, _ r: CGFloat) -> CGPoint { CGPoint(x: mid.x + r * u * cos(a * .pi / 180), y: mid.y + r * u * sin(a * .pi / 180)) }
+        let n = CGPoint(x: -sin((a0 + a1) / 2 * .pi / 180) * w0 * u, y: cos((a0 + a1) / 2 * .pi / 180) * w0 * u)
+        let s = pt((a0 + a1) / 2, r0)
+        return quad([CGPoint(x: s.x - n.x, y: s.y - n.y), pt(a0, r1), pt(a1, r1), CGPoint(x: s.x + n.x, y: s.y + n.y)])
+    }
+    // white beam in, from the lower left
+    c.saveGState(); c.addPath(ray(214, 222, 2, 31, 1.6)); c.clip()
+    linear(c, [(0, 0xFFFFFF, 1), (1, 0xFFF0D8, 0.62)], from: mid, to: CGPoint(x: mid.x - 26 * u, y: mid.y - 18 * u))
+    c.restoreGState()
+    // the frame: a tilted rounded square ring of clear glass
+    c.saveGState(); c.translateBy(x: mid.x, y: mid.y); c.rotate(by: 10 * .pi / 180)
+    let outer = CGRect(x: -19.5 * u, y: -19.5 * u, width: 39 * u, height: 39 * u), inner = outer.insetBy(dx: 8.2 * u, dy: 8.2 * u)
+    let ring = CGMutablePath(); ring.addPath(roundedRect(outer, 10.5 * u)); ring.addPath(roundedRect(inner, 4.5 * u))
+    c.saveGState()
+    c.setShadow(offset: CGSize(width: 14, height: -22), blur: 46, color: rgb(0x02040C, 0.55))
+    c.addPath(ring); c.setFillColor(rgb(0xDCE6FF, 0.20)); c.fillPath(using: .evenOdd)
+    c.restoreGState()
+    c.addPath(ring); c.clip(using: .evenOdd)
+    linear(c, [(0, 0xFFFFFF, 0.46), (0.5, 0xC8D6FF, 0.20), (1, 0x8090D0, 0.26)], from: CGPoint(x: outer.minX, y: outer.maxY), to: CGPoint(x: outer.maxX, y: outer.minY))
+    for (rect, rad) in [(outer, 10.5 * u), (inner, 4.5 * u)] {
+        c.saveGState(); c.addPath(roundedRect(rect, rad)); c.setLineWidth(9); c.replacePathWithStrokedPath(); c.clip()
+        linear(c, [(0, 0xFFFFFF, 0.95), (0.5, 0xFFFFFF, 0.28), (1, 0xFFFFFF, 0.12)], from: CGPoint(x: rect.minX, y: rect.maxY), to: CGPoint(x: rect.maxX, y: rect.minY))
+        c.restoreGState()
+    }
+    c.restoreGState()
+    // colour out, to the upper right: four bands that overlap and add
+    c.setBlendMode(.screen)
+    let bands: [(CGFloat, CGFloat, UInt32)] = [(-4, 22, 0xFF5212), (16, 36, 0xFF9A2E), (30, 48, 0xFF6A8E), (42, 60, 0xA898F0)]
+    for (a0, a1, tone) in bands {
+        c.saveGState(); c.addPath(ray(a0, a1, 1.5, 32.5, 1.3)); c.clip()
+        radial(c, [(0, 0xFFFFFF, 0.95), (0.16, tone, 0.95), (0.75, tone, 0.78), (1, tone, 0.50)], at: mid, radius: 33 * u)
+        c.restoreGState()
+    }
+    radial(c, [(0, 0xFFFFFF, 0.95), (0.5, 0xFFE2B0, 0.45), (1, 0xFFE2B0, 0)], at: mid, radius: 6.5 * u)     // where the light turns
+    c.setBlendMode(.normal)
+    return c.makeImage()!
+}
+
+let round4: [(String, String, String)] = [       // concept, ground, family
+    ("glassfan", "pearl", "A"), ("prism", "ink", "A"), ("notch", "light", "B"), ("peel", "dusk", "B"), ("diecut", "ember", "C"), ("glasskaki", "peach", "C"),
+]
+
+/// The sheet the owner picks from: six numbered icons, the six at 48 px, and one row under three masks.
+func pickSheet(_ dir: String, _ outs: [String]) {
+    let W = 2400, H = 1560
+    let c = makeCtx(W, H)
+    c.setFillColor(rgb(0xE9E7E4)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+    let tiles = round4.map { loadPNG("\(dir)/\($0.0)-tile.png") }
+    let names = ["Glass fan", "Prism frame", "Notched print", "Peeled print", "Persimmon print", "Glass persimmon"]
+    for (i, t) in tiles.enumerated() {
+        let x = 90 + CGFloat(i) * 380, y: CGFloat = 1080
+        drawMasked(c, t, "squircle", CGRect(x: x, y: y, width: 320, height: 320))
+        label(c, "\(i + 1)", x: x, y: y + 350, size: 64, ink: 0x1D1B1A, weight: .bold)
+        label(c, "\(round4[i].2)  \(names[i])", x: x + 56, y: y + 362, size: 26, ink: 0x5E5651, weight: .medium)
+        // 48 px, real pixels, on light and dark
+        for (k, paper) in ([0xF4F1EC, 0x14151A] as [UInt32]).enumerated() {
+            let band = CGRect(x: x - 20, y: 760 + CGFloat(1 - k) * 110, width: 360, height: 100)
+            c.setFillColor(rgb(paper)); c.addPath(roundedRect(band, 18)); c.fillPath()
+            drawMasked(c, resized(t, 96, 96), "squircle", CGRect(x: band.minX + 40, y: band.midY - 24, width: 48, height: 48))
+            drawMasked(c, resized(t, 96, 96), "circle", CGRect(x: band.minX + 130, y: band.midY - 24, width: 48, height: 48))
+            drawMasked(c, resized(t, 48, 48), "squircle", CGRect(x: band.minX + 220, y: band.midY - 12, width: 24, height: 24))
+        }
+        // masks
+        for (k, mask) in ["circle", "squircle", "teardrop"].enumerated() {
+            drawMasked(c, resized(t, 384, 384), mask, CGRect(x: x + 64, y: 520 - CGFloat(k) * 220, width: 192, height: 192))
+        }
+    }
+    label(c, "Round 4: answer with a number. Top: the six icons. Middle: 48 px and 24 px on light and dark. Below: circle, squircle and teardrop masks.", x: 90, y: 1500, size: 28, ink: 0x1D1B1A, weight: .medium)
+    for o in outs { savePNG(c.makeImage()!, o) }
+}
+
 // MARK: - Round 3 floor shadow (for objects that stand on the tile)
 
 /// Contact and cast shadow under a standing object, from its alpha bounds. Canvas units are pixels of the 1296 layer.
@@ -1033,11 +1426,12 @@ func foreground(_ concept: String, _ object: CGImage, ground: String = "") -> CG
     let big = 1296
     let c = makeCtx(big, big)
     let r = CGRect(x: 0, y: 0, width: big, height: big)
-    let groundTint: [String: UInt32] = ["dusk": 0x0E0821, "ember": 0x200903, "light": 0x7A3A14]
+    let groundTint: [String: UInt32] = ["dusk": 0x0E0821, "ember": 0x200903, "light": 0x7A3A14, "pearl": 0x5A3A4A, "peach": 0x8A3A10, "ink": 0x02040C]
     let tint: UInt32 = groundTint[ground] ?? ["stack": 0x6E1204, "orb": 0x05021A, "kaki": 0x021A20, "curl": 0x7A2E04][concept]!
-    if concept == "persimmon" || concept == "paper" {     // stands on the tile: contact and cast shadow on the floor
+    if concept == "glassfan" || concept == "prism" {       // drawn with their own shadows
+    } else if concept == "persimmon" || concept == "paper" || concept == "glasskaki" {     // stands on the tile: contact and cast shadow on the floor
         floorShadow(c, under: object, canvas: CGFloat(big), tint: tint)
-    } else if concept == "stamp" || concept == "lift" || concept == "moth" {   // lies just above the tile
+    } else if ["stamp", "lift", "moth", "notch", "peel", "diecut"].contains(concept) {   // lies just above the tile
         drawShadow(c, of: object, in: r, dx: 22, dy: -34, blur: 64, color: rgb(tint, 0.40))
         drawShadow(c, of: object, in: r, dx: 6, dy: -9, blur: 16, color: rgb(tint, 0.42))
     } else if concept != "orb" {       // the orb carries its own floor shadow
@@ -1169,6 +1563,61 @@ func monoField(_ concept: String) -> Field {
             let body = fCapsule(x, y, 54, 45, 54, 66, 2.9)
             let feelers = max(fCapsule(x, y, 52.6, 41.5, 45.5, 33.5, 1.5), fCapsule(x, y, 55.4, 41.5, 62.5, 33.5, 1.5))
             return max(min(wings, -(body + 2.0)), body, feelers)
+        }
+    case "glassfan":
+        return { x, y in
+            func pane(_ degrees: Float) -> Float { let (u, v) = fRot(x, y, 54, 75.5, degrees); return fBox(u, v + 19, 16, 20.5, 8.5) }
+            let back = pane(-25), middle = pane(-2), front = pane(22)
+            let (fu, fv) = fRot(x, y, 54, 75.5, 22)
+            let sun = 6.2 - simd_length(SIMD2(fu - 1.5, fv + 21))
+            return max(min(front, -sun), min(middle, -(front + 2.4)), min(back, -(middle + 2.4), -(front + 2.4)))
+        }
+    case "prism":
+        return { x, y in
+            let (u, v) = fRot(x, y, 54, 54, -10)
+            let ring = min(fBox(u, v, 19.5, 19.5, 10.5), -fBox(u, v, 11.3, 11.3, 4.5))
+            let beam = fCapsule(x, y, 51, 56, 30, 70.5, 1.9)
+            let dx = x - 54, dy = 54 - y, rr = sqrt(dx * dx + dy * dy), ang = atan2(dy, dx) * 180 / .pi
+            var rays: Float = -1000
+            for (a0, a1) in [(-2, 16), (22, 38), (44, 62)] as [(Float, Float)] where ang > a0 && ang < a1 && rr > 5 && rr < 32.5 { rays = min(ang - a0, a1 - ang) * rr * 0.017 }
+            return max(min(ring, -(beam + 2.2), -(rays + 2.2)), beam, rays, 3.4 - rr)
+        }
+    case "notch", "peel", "diecut", "glasskaki":
+        return { x, y in
+            func picture(_ window: Float, _ sx: Float, _ sy: Float, _ horizon: Float) -> Float {     // a sun over a line of water, inside a window
+                let sun = 5.0 - simd_length(SIMD2(x - sx, y - sy))
+                return min(window - 2.4, max(sun, min(y - horizon, horizon + 2.6 - y), y - horizon - 5.6))
+            }
+            if concept == "notch" {
+                let (u, v) = fRot(x, y, 52.5, 56.5, 5)
+                let bite = 13.5 - simd_length(SIMD2(u - 21.5, v + 21.5))
+                let frame = min(fBox(u, v, 21.5, 21.5, 6.5), -bite)
+                let window = min(fBox(u, v, 16.8, 16.8, 3.4), -(bite + 4.7))
+                let fruit = max(fSuper(u - 20.5, v + 19.5, 7.2, 5.6, 2.8), fLeaf(u, v, 21.5, -24, -60, 7.5, 2.3))
+                return max(min(frame, -window), picture(window, 50, 55, 62), fruit)
+            }
+            if concept == "peel" {
+                let (u, v) = fRot(x, y, 54, 54, 5)
+                let d = (u + v) * 0.7071 - 11          // distance past the fold, towards the lower right corner
+                let sheet = min(fBox(u, v, 21, 21, 6.5), -d)
+                let window = min(fBox(u, v, 16.6, 16.6, 3.2), -(d + 9.5))
+                let flap = min(fBox(u, v, 21, 21, 6.5), -(d + 2.2), d + 8.0, 12 - abs(u - v) * 0.7071)
+                return max(min(sheet, -window, -(flap + 2.0)), picture(window, 49, 47, 55), flap)
+            }
+            let (u, v) = fRot(x, y, 53.5, 58.5, 9)
+            let body = fSuper(u, v, 24.5, 18.0, 2.9)
+            let ox: Float = 57, oy: Float = 42.5
+            func calyx(_ grow: Float) -> Float {
+                func leaf(_ degrees: Float, _ len: Float, _ wid: Float) -> Float {
+                    let a = degrees * .pi / 180
+                    return fLeaf(x, y, ox - cos(a) * grow, oy - sin(a) * grow, degrees, len + 2 * grow, wid + grow)
+                }
+                return max(leaf(158, 15.5, 5.6), leaf(30, 13.5, 5.4), leaf(-62, 20, 5.6), grow + 3.6 - simd_length(SIMD2(x - ox, y - oy)))
+            }
+            let window = concept == "diecut" ? fSuper(u, v, 20.5, 14.0, 2.9) : -1
+            let cut: Float = concept == "diecut" ? window : max(min(1.3 - abs(v - 5.0), body - 4.5), 4.4 - simd_length(SIMD2(u + 6, v + 2.0)))
+            let inner: Float = concept == "diecut" ? picture(min(window, -calyx(2.7)), 56, 56, 62.5) : -1
+            return max(min(body, -calyx(2.7), -cut), calyx(0), inner)
         }
     default: fatalError("no monochrome layer for \(concept)")
     }
@@ -1654,6 +2103,10 @@ if args[1] == "sheet" {
     for concept in args.dropFirst(3) { sheet(args[2], concept) }
     exit(0)
 }
+if args[1] == "pick" {
+    pickSheet(args[2], Array(args.dropFirst(3)))
+    exit(0)
+}
 if args[1] == "kit" {
     guard args.count >= 4 else { print("usage: render.swift kit <layersDir> <outDir> [name] [fontPostScriptName]"); exit(2) }
     try? FileManager.default.createDirectory(atPath: args[3] + "/onboarding", withIntermediateDirectories: true)
@@ -1672,7 +2125,8 @@ if args[1] == "brand" {
 // round 3 concepts take an optional ground: persimmon:dusk | persimmon:ember | persimmon:light
 let spec = args[1].split(separator: ":").map(String.init)
 let concept = spec[0], outDir = args[2]
-let defaultGround = ["persimmon": "dusk", "paper": "dusk", "stamp": "ember", "lift": "dusk", "moth": "dusk"]
+var defaultGround = ["persimmon": "dusk", "paper": "dusk", "stamp": "ember", "lift": "dusk", "moth": "dusk"]
+for r in round4 { defaultGround[r.0] = r.1 }
 let ground = spec.count > 1 ? spec[1] : (defaultGround[concept] ?? "")
 let object: CGImage
 switch concept {
@@ -1685,6 +2139,12 @@ case "paper": object = renderPaper()
 case "stamp": object = renderStamp()
 case "lift": object = renderLift()
 case "moth": object = renderMoth()
+case "glassfan": object = drawGlassFan()
+case "prism": object = drawPrism()
+case "notch": object = renderNotch()
+case "peel": object = renderPeel()
+case "diecut": object = renderDiecut()
+case "glasskaki": object = renderGlassKaki()
 default: print("unknown concept \(concept)"); exit(2)
 }
 let bg = background(ground.isEmpty ? concept : ground, 432)
