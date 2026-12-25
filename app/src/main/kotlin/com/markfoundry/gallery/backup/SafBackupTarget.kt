@@ -2,9 +2,10 @@ package com.markfoundry.gallery.backup
 
 import android.content.Context
 import android.net.Uri
+import android.os.StatFs
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
-import android.provider.DocumentsContract.Root
 import android.util.Log
 import com.markfoundry.gallery.data.drive.DriveSource
 import com.markfoundry.gallery.data.drive.TreeIds
@@ -103,19 +104,21 @@ class SafBackupTarget(context: Context, private val treeUri: Uri) : BackupTarget
         return DocumentsContract.getDocumentId(uri)
     }
 
+    /**
+     * The room left on the destination's volume. The provider's roots table says it, but Android shows it to the
+     * system's own file picker only (a third-party app gets a SecurityException), so it is read from the volume
+     * itself: the storage manager names the volume the tree is on, and the volume's folder tells its free space.
+     * Null when the volume cannot be found (the provider is not the external storage one, or the drive is not mounted).
+     */
     override fun freeBytes(): Long? {
-        val root = TreeIds.rootIdOf(tree) ?: return null
-        val authority = treeUri.authority ?: return null
+        val volumeId = TreeIds.rootIdOf(tree) ?: return null
         return try {
-            resolver.query(DocumentsContract.buildRootsUri(authority), arrayOf(Root.COLUMN_ROOT_ID, Root.COLUMN_AVAILABLE_BYTES), null, null, null)?.use { c ->
-                var free: Long? = null
-                while (free == null && c.moveToNext()) {
-                    if (c.getString(0) == root && !c.isNull(1)) free = c.getLong(1)
-                }
-                free
-            }
+            val manager = app.getSystemService(StorageManager::class.java) ?: return null
+            val volume = manager.storageVolumes.firstOrNull { TreeIds.isVolume(volumeId, it.isPrimary, it.uuid) } ?: return null
+            val dir = volume.directory ?: return null
+            StatFs(dir.path).availableBytes
         } catch (e: Exception) {
-            Log.w(TAG, "freeBytes: the provider would not say how much room is left", e)
+            Log.w(TAG, "freeBytes: could not read how much room is left", e)
             null
         }
     }

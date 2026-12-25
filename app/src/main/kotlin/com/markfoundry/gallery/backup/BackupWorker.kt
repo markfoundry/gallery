@@ -57,7 +57,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             Log.w(TAG, "doWork: the library could not be read, retrying later")
             return@withContext Result.retry()
         }
-        val sources = BackupSelection.sources(items, config.albums)
+        val sources = BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone)
         val foreground = goForeground()
         val engine = BackupEngine(SafBackupTarget(app, Uri.parse(tree)), BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)
         var lastNotice = 0L
@@ -227,7 +227,7 @@ object BackupAuto {
             if (!reachable || !canWrite) return@launch
             val items = (MediaSource.read(app) as? MediaRead.Items)?.items ?: return@launch
             val records = BackupStores.ledger(app).records(BackupTargetIds.saf(tree))
-            val pending = BackupPlanner.plan(BackupSelection.sources(items, config.albums), records).pending.size
+            val pending = BackupPlanner.plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), records).pending.size
             val running = WorkManager.getInstance(app).getWorkInfosForUniqueWork(BackupScheduler.UNIQUE).get().any { it.state == WorkInfo.State.RUNNING }
             if (BackupAutoRule.shouldStart(reachable, canWrite, pending, running)) {
                 Log.i("PhotoBackup", "onAppOpened: the drive is here and $pending files are new, starting a backup")

@@ -27,6 +27,25 @@ class BackupPlanTest {
     }
 
     @Test
+    fun theBackupFolderOnThePhoneIsNeverBackedUpIntoItself() {
+        val library = listOf(item(1, "DCIM/Camera/"), item(2, "BackupTest/2026/12/"), item(3, "BackupTest/"), item(4, "BackupTestimony/"))
+        val all = setOf("DCIM/Camera/", "BackupTest/2026/12/", "BackupTest/", "BackupTestimony/")
+        assertEquals(listOf(1L, 4L), BackupSelection.sources(library, all, insideFolder = "BackupTest").map { it.mediaId })
+        assertEquals(listOf(1L, 4L), BackupSelection.sources(library, all, insideFolder = "backuptest/").map { it.mediaId })
+        assertEquals(listOf(1L, 2L, 3L, 4L), BackupSelection.sources(library, all).map { it.mediaId })
+    }
+
+    @Test
+    fun aFolderIsInsideAnotherOnlyAtAFolderBoundary() {
+        assertTrue(BackupSelection.isInside("BackupTest/2026/12/", "BackupTest"))
+        assertTrue(BackupSelection.isInside("BackupTest/", "BackupTest/"))
+        assertTrue(BackupSelection.isInside("backuptest/a/", "BackupTest"))
+        assertFalse(BackupSelection.isInside("BackupTestimony/", "BackupTest"))
+        assertFalse(BackupSelection.isInside("DCIM/BackupTest/", "BackupTest"))
+        assertFalse(BackupSelection.isInside("DCIM/Camera/", ""))
+    }
+
+    @Test
     fun noChoiceBacksUpNothing() {
         assertTrue(BackupSelection.sources(listOf(item(1)), emptySet()).isEmpty())
     }

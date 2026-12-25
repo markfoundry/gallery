@@ -39,6 +39,10 @@ object TreeIds {
         return treeDocumentId(uri)?.let(::volumeOf)
     }
 
+    /** True when a storage volume (primary, or with the FAT/exFAT serial [uuid]) is the one the tree's [volumeId] names. */
+    fun isVolume(volumeId: String, isPrimary: Boolean, uuid: String?): Boolean =
+        if (volumeId == PRIMARY) isPrimary else !isPrimary && uuid != null && uuid.equals(volumeId, ignoreCase = true)
+
     /** What to call a granted tree until the provider tells: the folder's name, "Phone storage", or "Drive 1234-ABCD". */
     fun defaultName(uri: String): String {
         if (authority(uri) != EXTERNAL_STORAGE) return "Drive or folder"

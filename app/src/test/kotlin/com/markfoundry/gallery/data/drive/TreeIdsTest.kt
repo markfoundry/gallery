@@ -65,4 +65,14 @@ class TreeIdsTest {
         assertEquals("primary", TreeIds.rootIdOf("$ext/tree/primary%3A"))
         assertNull(TreeIds.rootIdOf("content://other.provider/tree/x"))
     }
+
+    @Test
+    fun aVolumeIsTheOneAGrantPointsAt() {
+        assertTrue(TreeIds.isVolume("primary", isPrimary = true, uuid = null))
+        assertFalse(TreeIds.isVolume("primary", isPrimary = false, uuid = "1234-ABCD"))
+        assertTrue(TreeIds.isVolume("1234-ABCD", isPrimary = false, uuid = "1234-abcd"))
+        assertFalse(TreeIds.isVolume("1234-ABCD", isPrimary = true, uuid = null))
+        assertFalse(TreeIds.isVolume("1234-ABCD", isPrimary = false, uuid = null))
+        assertFalse(TreeIds.isVolume("1234-ABCD", isPrimary = false, uuid = "5678-EF01"))
+    }
 }

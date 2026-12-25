@@ -25,7 +25,7 @@ object BackupStatus {
     /** Works out the overview from the pieces; the Android side below reads them. */
     fun overview(config: BackupConfig, items: List<MediaItem>, records: Map<String, BackupRecord>, lastRun: BackupRun?): BackupOverview {
         if (!config.hasDestination) return BackupOverview(configured = false)
-        val plan = BackupPlanner.plan(BackupSelection.sources(items, config.albums), records)
+        val plan = BackupPlanner.plan(BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone), records)
         return BackupOverview(true, config.destName, plan.pending.size, plan.pendingBytes, lastRun)
     }
 

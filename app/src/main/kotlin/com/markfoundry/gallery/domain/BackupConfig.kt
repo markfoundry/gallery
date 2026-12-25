@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.domain
 
+import com.markfoundry.gallery.data.drive.TreeIds
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -18,6 +19,14 @@ data class BackupConfig(
     val autoOnOpen: Boolean = false,
 ) {
     val hasDestination: Boolean get() = treeUri != null
+
+    /** The destination's folder when it is on this phone's own storage ("BackupTest/Trips"), else null: such copies show up in the library too. */
+    val folderOnThisPhone: String?
+        get() {
+            val tree = treeUri ?: return null
+            if (!TreeIds.isPhoneStorage(tree)) return null
+            return TreeIds.treeDocumentId(tree)?.let(TreeIds::pathOf)?.trim('/')?.ifEmpty { null }
+        }
 
     /** A new destination; the other choices stay. */
     fun withDestination(uri: String, name: String): BackupConfig = copy(treeUri = uri, destName = name)

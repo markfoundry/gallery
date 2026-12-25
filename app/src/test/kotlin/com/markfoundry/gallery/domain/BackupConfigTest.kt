@@ -90,4 +90,13 @@ class BackupConfigTest {
         assertEquals(BackupArrangement.MIRROR, gone.arrangement)
         assertEquals(true, gone.autoOnOpen)
     }
+
+    @Test
+    fun aDestinationOnThePhoneNamesItsFolderSoTheBackupSkipsIt() {
+        val phone = "content://com.android.externalstorage.documents/tree/primary%3ABackupTest%2FTrips"
+        assertEquals("BackupTest/Trips", BackupConfig(treeUri = phone).folderOnThisPhone)
+        assertEquals(null, BackupConfig(treeUri = "content://com.android.externalstorage.documents/tree/1234-ABCD%3ABackupTest").folderOnThisPhone)
+        assertEquals(null, BackupConfig(treeUri = "content://com.android.externalstorage.documents/tree/primary%3A").folderOnThisPhone)
+        assertEquals(null, BackupConfig().folderOnThisPhone)
+    }
 }

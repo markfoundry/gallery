@@ -27,14 +27,16 @@ object BackupSelection {
      * The files in [albums] (folders, by relative path), newest first as [items] is. Never taken, even from a chosen
      * folder: anything in the Trash (a trashed item carries its expiry), any id in [excluded] (the Vault's, while an
      * import is under way) and files that are not in the library at all (a negative id: something another app handed
-     * over). The Vault's own files are not in the library, so they never get here.
+     * over). The Vault's own files are not in the library, so they never get here. [insideFolder] is the backup's own
+     * folder when it is on this phone: what is in it is a copy already, and is never backed up again.
      */
-    fun sources(items: List<MediaItem>, albums: Set<String>, excluded: Set<Long> = emptySet()): List<BackupSource> {
+    fun sources(items: List<MediaItem>, albums: Set<String>, excluded: Set<Long> = emptySet(), insideFolder: String? = null): List<BackupSource> {
         if (albums.isEmpty()) return emptyList()
         val chosen = albums.mapTo(HashSet(), ::normal)
         val out = ArrayList<BackupSource>()
         for (item in items) {
             if (item.id < 0 || item.source != null || item.expiresSec > 0 || item.id in excluded) continue
+            if (insideFolder != null && isInside(item.relativePath, insideFolder)) continue
             if (normal(Albums.keyOf(item)) !in chosen) continue
             out += BackupSource(
                 key = item.relativePath + item.name,
@@ -48,6 +50,17 @@ object BackupSelection {
             )
         }
         return out
+    }
+
+    /**
+     * True when [relativePath] is [folder] or below it (a whole folder name at a time: "BackupTestimony/" is not inside
+     * "BackupTest"), without case. An empty [folder] contains nothing: a backup folder on this phone is never skipped by mistake.
+     */
+    fun isInside(relativePath: String, folder: String): Boolean {
+        val f = normal(folder)
+        if (f.isEmpty()) return false
+        val p = normal(relativePath)
+        return p == f || p.startsWith("$f/")
     }
 
     private fun dateOf(item: MediaItem): Long = when {
