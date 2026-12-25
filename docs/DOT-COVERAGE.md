@@ -43,6 +43,10 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Vault: setup, PIN pad, unlock and lockout counter, home, import, export, viewer, recovery | Yes | Code (the Vault is FLAG_SECURE, screenshots come out black) |
 | Settings main, Grid (switches, direction cards), Theme and colour | Yes | Emulator |
 | Settings: App look, Privacy, Backup, other rows | Yes | Code |
+| Stats (dot-font title and card headings, hero dot counter, mono labels, outlined cards, dot bars, dot calendar and hour chart) | Yes | Emulator, light; dark at font scale 1.5 |
+| Stats photos (a day, year, folder, format or hour) | Yes (the album grid and bar) | Emulator, Standard |
+| Library: Stats row in the tools group, "folders are blurred" row | Yes | Emulator, light and dark |
+| Album options: "Blur thumbnails" entry; Settings > Privacy: Blurred folders card and the two switches | Yes | Emulator, Standard (Privacy card); Dot code only |
 | Settings: Smart search page (paragraph, model files, index, indexing switches), Privacy row | Yes | Emulator, dark |
 | Onboarding: welcome, manage-media sheet, library loading | Yes | Code (needs a fresh install) |
 | Partial-access banner (shared `Banner`) | Yes, already Dot | Code |
