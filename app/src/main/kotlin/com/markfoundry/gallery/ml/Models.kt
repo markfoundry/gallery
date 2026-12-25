@@ -4,18 +4,19 @@ import java.security.MessageDigest
 
 enum class ModelStatus { READY, MISSING, BROKEN }
 
-/** The two model files People needs. Not bundled yet: docs/models.md says where they come from. */
+/** The two model files People needs, in `assets/models/` (approved by the owner 25 Dec 2026): docs/models.md says where they come from. */
 object ModelFiles {
     const val DIR = "models"
     const val DETECTOR = "face_detection_yunet.onnx"
     const val RECOGNIZER = "face_recognition_sface.onnx"
 
     /**
-     * SHA-256 of the approved files, to fill in when the owner approves fetching them. Null = not approved: no file is
-     * trusted then, whatever is in assets, so this build can only be in the "not installed" state (review 25 Dec, P1 12).
+     * SHA-256 of the approved files (the owner approved fetching them on 25 Dec 2026): YuNet `face_detection_yunet_2023mar`
+     * and SFace `face_recognition_sface_2021dec_int8`, both from the OpenCV Zoo. A file with another checksum is BROKEN, a
+     * null pin would mean "not approved": no file is trusted then (review 25 Dec, P1 12).
      */
-    val DETECTOR_SHA256: String? = null
-    val RECOGNIZER_SHA256: String? = null
+    val DETECTOR_SHA256: String? = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+    val RECOGNIZER_SHA256: String? = "2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a"
 
     /** Both files pinned. Until then People never runs a model (docs/models.md, section 9 lists what to verify first). */
     val approved: Boolean get() = DETECTOR_SHA256 != null && RECOGNIZER_SHA256 != null

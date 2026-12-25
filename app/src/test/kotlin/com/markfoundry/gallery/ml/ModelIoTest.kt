@@ -170,12 +170,24 @@ class ModelIoTest {
     }
 
     @Test
-    fun thisBuildHasNoApprovedModelsSoNotInstalledIsTheOnlyState() {
-        // Changing this needs the owner's approval of the files (docs/models.md section 1) and the checklist of section 9.
-        assertFalse(ModelFiles.approved)
+    fun theApprovedModelsArePinnedAndAnUnpinnedFileIsNeverTrusted() {
+        assertTrue(ModelFiles.approved)
+        assertEquals(64, ModelFiles.DETECTOR_SHA256!!.length)
+        assertEquals(64, ModelFiles.RECOGNIZER_SHA256!!.length)
         val both = setOf(ModelFiles.DETECTOR, ModelFiles.RECOGNIZER)
-        // Even with files dropped into assets, nothing is read or trusted while the pins are empty.
-        assertEquals(ModelStatus.MISSING, ModelFiles.status(both, ModelFiles.pins()) { fail("read $it"); ByteArray(0) })
+        // With a null pin (not approved) nothing is read or trusted, whatever is dropped into assets.
+        val unpinned = linkedMapOf<String, String?>(ModelFiles.DETECTOR to null, ModelFiles.RECOGNIZER to null)
+        assertEquals(ModelStatus.MISSING, ModelFiles.status(both, unpinned) { fail("read $it"); ByteArray(0) })
+    }
+
+    /** The files in `assets/models/` are exactly the approved ones: a swapped or damaged file fails the build, not People at run time. */
+    @Test
+    fun theBundledFilesMatchTheirPins() {
+        for ((name, pin) in ModelFiles.pins()) {
+            val file = java.io.File("src/main/assets/${ModelFiles.DIR}/$name")
+            assertTrue("$name is missing from assets/models", file.isFile)
+            assertEquals("$name does not match its pin", pin, ModelFiles.sha256Hex(file.readBytes()))
+        }
     }
 
     @Test

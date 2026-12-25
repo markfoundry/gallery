@@ -40,6 +40,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // The two face models (assets/models/) are read whole by ONNX Runtime: stored, not compressed, so they load without a decompress.
+    androidResources { noCompress += "onnx" }
+
     packaging {
         // BouncyCastle's post-quantum parameter tables (Picnic): 1.2 MB the Argon2id vault never reads.
         resources.excludes += "org/bouncycastle/pqc/**"

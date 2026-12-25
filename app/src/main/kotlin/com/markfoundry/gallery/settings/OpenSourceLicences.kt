@@ -15,6 +15,8 @@ object OpenSourceLicences {
         BOUNCY_CASTLE("Bouncy Castle Licence (MIT)", "licence_bouncy_castle", "The Legion of the Bouncy Castle Inc."),
         /** OpenAI CLIP's own MIT licence (its copyright line), for the Smart search model the user adds. */
         MIT_CLIP("MIT License (OpenAI CLIP)", "licence_mit_clip", "Copyright (c) 2021 OpenAI"),
+        /** YuNet's own MIT licence (its copyright line): the face detector People ships in the APK. */
+        MIT_YUNET("MIT License (YuNet)", "licence_mit_yunet", "Copyright (c) 2020 Shiqi Yu"),
     }
 
     data class Library(val name: String, val by: String, val licence: Licence, val groups: List<String>)
@@ -53,11 +55,14 @@ object OpenSourceLicences {
     )
 
     /**
-     * Model files, not libraries: nothing here is in the APK. Smart search runs them once the user adds them
-     * (docs/SMART-SEARCH.md), so their licence is listed with the app's notices too, in a group of its own.
+     * Model files, not libraries. Smart search's is not in the APK (the user adds it, docs/SMART-SEARCH.md); People's two
+     * face models are in the APK (`assets/models/`, docs/models.md). Their licences are listed with the app's notices too,
+     * in a group of their own.
      */
     val models = listOf(
         Library("CLIP ViT-B/32, image and text models (Smart search)", "OpenAI; int8 ONNX export by Xenova on Hugging Face", Licence.MIT_CLIP, emptyList()),
+        Library("YuNet face detector (People)", "Shiqi Yu, via the OpenCV Zoo", Licence.MIT_YUNET, emptyList()),
+        Library("SFace face recognizer (People)", "OpenCV Zoo", Licence.APACHE_2, emptyList()),
     )
 
     fun covers(group: String): Boolean = all.any { lib -> lib.groups.any { group == it || group.startsWith("$it.") } }

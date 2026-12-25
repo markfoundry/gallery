@@ -67,8 +67,13 @@ class OpenSourceLicencesTest {
     }
 
     @Test
-    fun theSmartSearchModelIsListedWithItsLicenceButIsNoLibrary() {
-        val clip = OpenSourceLicences.models.single()
+    fun theModelsAreListedWithTheirLicencesButAreNoLibraries() {
+        assertEquals(3, OpenSourceLicences.models.size)
+        assertTrue(OpenSourceLicences.models.all { it.groups.isEmpty() })
+        val yunet = OpenSourceLicences.models.single { it.licence == OpenSourceLicences.Licence.MIT_YUNET }
+        assertTrue(yunet.name.contains("YuNet"))
+        assertTrue(File("src/main/res/raw/licence_mit_yunet.txt").readText().contains("Permission is hereby granted, free of charge"))
+        val clip = OpenSourceLicences.models.single { it.licence == OpenSourceLicences.Licence.MIT_CLIP }
         assertEquals(OpenSourceLicences.Licence.MIT_CLIP, clip.licence)
         assertTrue(clip.groups.isEmpty())
         assertTrue(OpenSourceLicences.all.none { it.licence == OpenSourceLicences.Licence.MIT_CLIP })
