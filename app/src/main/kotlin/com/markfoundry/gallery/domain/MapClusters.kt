@@ -129,6 +129,12 @@ class ClusterLevel internal constructor(
     /** The biggest cluster's count: dot sizes are relative to it. 0 when there are no clusters. */
     val maxCount: Int = count.maxOrNull() ?: 0
 
+    /** A cluster's cell number: stable while the photos in it stay (the library can be reloaded), unlike its index. */
+    fun keyOf(cluster: Int): Long = keys[cluster]
+
+    /** The cluster in cell [key], or -1 when that cell holds no photo now. */
+    fun indexOfKey(key: Long): Int = lowerBound(key).takeIf { it < keys.size && keys[it] == key } ?: -1
+
     fun members(cluster: Int): LongArray = LongArray(start[cluster + 1] - start[cluster]) { ids[order[start[cluster] + it]] }
 
     /**

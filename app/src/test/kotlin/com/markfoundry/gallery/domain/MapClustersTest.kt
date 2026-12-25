@@ -78,6 +78,19 @@ class MapClustersTest {
     }
 
     @Test
+    fun aClusterIsFoundAgainByItsCellAfterAReload() {
+        val level = MapClusters(points(delhi, gurgaon, sydney)).level(3)
+        val delhiCluster = (0 until level.size).first { 1L in level.members(it).toList() }
+        val key = level.keyOf(delhiCluster)
+        // A rebuilt library (another instance, the photos in another order) finds the same cell.
+        val again = MapClusters(points(sydney, gurgaon, delhi, reykjavik)).level(3)
+        val found = again.indexOfKey(key)
+        assertEquals(setOf(1L, 2L), again.members(found).toSet())
+        assertEquals(-1, again.indexOfKey(key + 1_000_000))
+        assertEquals(-1, MapClusters(MapPoints.EMPTY).level(3).indexOfKey(key))
+    }
+
+    @Test
     fun theWorldsEdgesAreInsideTheGrid() {
         val c = MapClusters(points(Triple(1, 90.0, 180.0), Triple(2, -90.0, -180.0), Triple(3, 90.0, -180.0), Triple(4, -90.0, 180.0)))
         for (z in 0..MapClusters.MAX_LEVEL) assertEquals("level $z", 4, totalOf(c.level(z)))
