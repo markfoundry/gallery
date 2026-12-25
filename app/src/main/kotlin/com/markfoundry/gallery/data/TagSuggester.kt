@@ -1,4 +1,4 @@
-package com.markfoundry.gallery.ml.smart
+package com.markfoundry.gallery.data
 
 import android.content.Context
 import android.util.Log
@@ -7,6 +7,9 @@ import com.markfoundry.gallery.domain.LabelVector
 import com.markfoundry.gallery.domain.Suggested
 import com.markfoundry.gallery.domain.TagSuggestions
 import com.markfoundry.gallery.domain.TagVocabulary
+import com.markfoundry.gallery.ml.smart.SmartModelFiles
+import com.markfoundry.gallery.ml.smart.SmartRuntime
+import com.markfoundry.gallery.ml.smart.SmartVectors
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
