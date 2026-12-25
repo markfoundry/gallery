@@ -287,4 +287,47 @@ class MapClustersTest {
         assertEquals(-33.87, b.south, 1e-4)
         assertEquals(64.15, b.north, 1e-4)
     }
+
+    @Test
+    fun aLevelBeingBuiltDoesNotHoldUpAskingForAnother() {
+        // The screen asks for a level off the main thread while another part of it may ask for a different one: one
+        // slow build must not make the other wait behind it.
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val c = MapClusters(points(delhi, gurgaon, sydney)) { z ->
+            if (z == 5) {
+                entered.countDown()
+                release.await()
+            }
+        }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val slow = pool.submit<ClusterLevel> { c.level(5) }
+            assertTrue("the slow build started", entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val other = pool.submit<ClusterLevel> { c.level(6) }
+            // With the build under a lock this waits for it, and the build waits for this test: a timeout.
+            assertEquals(6, other.get(5, java.util.concurrent.TimeUnit.SECONDS).z)
+            release.countDown()
+            assertEquals(5, slow.get(5, java.util.concurrent.TimeUnit.SECONDS).z)
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun threadsAskingTogetherAllGetTheOneLevel() {
+        val c = MapClusters(points(delhi, gurgaon, sydney, reykjavik))
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        try {
+            val start = java.util.concurrent.CountDownLatch(1)
+            val got = List(8) { pool.submit<ClusterLevel> { start.await(); c.level(9) } }
+            start.countDown()
+            val levels = got.map { it.get(10, java.util.concurrent.TimeUnit.SECONDS) }
+            assertTrue("every caller sees the level that is kept", levels.all { it === levels[0] })
+            assertSame(levels[0], c.level(9))
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 }

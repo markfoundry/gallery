@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.domain
 
 import com.markfoundry.gallery.data.MediaItem
+import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.math.floor
 import kotlin.math.log2
 import kotlin.math.max
@@ -199,13 +200,19 @@ class ClusterLevel internal constructor(
  * through [withPoints], which keeps the levels when nothing moved and starts from none otherwise, so only the levels
  * the view then visits are built again.
  */
-class MapClusters(val points: MapPoints) {
-    private val levels = arrayOfNulls<ClusterLevel>(MAX_LEVEL + 1)
+class MapClusters(val points: MapPoints, private val onBuild: (z: Int) -> Unit = {}) {
+    private val levels = AtomicReferenceArray<ClusterLevel>(MAX_LEVEL + 1)
 
-    /** The clusters of zoom [z] (kept between 0 and [MAX_LEVEL]). Safe to call from any thread. */
+    /**
+     * The clusters of zoom [z] (kept between 0 and [MAX_LEVEL]). Safe to call from any thread, and nobody waits for a
+     * build they did not ask for: a level is made outside any lock and published once. Callers that ask for the same
+     * level at the same moment may each build it (about 4 ms for 50k photos); they all get the one that was kept.
+     */
     fun level(z: Int): ClusterLevel {
         val k = z.coerceIn(0, MAX_LEVEL)
-        synchronized(levels) { return levels[k] ?: build(k).also { levels[k] = it } }
+        levels.get(k)?.let { return it }
+        val built = build(k)
+        return if (levels.compareAndSet(k, null, built)) built else levels.get(k)
     }
 
     /** These clusters when [next] is the same photos in the same places, else the clusters of [next]. */
@@ -213,6 +220,7 @@ class MapClusters(val points: MapPoints) {
         if (next.size == points.size && next.fingerprint == points.fingerprint) this else MapClusters(next)
 
     private fun build(z: Int): ClusterLevel {
+        onBuild(z)
         val n = points.size
         require(n < (1 shl IDX_BITS)) { "too many photos for one map: $n" }
         val cols = 1L shl z
