@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
+import com.markfoundry.gallery.data.decodeOrNull
 import com.markfoundry.gallery.ml.FaceRef
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
@@ -56,7 +57,7 @@ object FaceCrops {
     suspend fun load(context: Context, face: FaceRef): ImageBitmap? {
         cache.get(face.faceId)?.let { return it }
         return withContext(Dispatchers.IO) {
-            try {
+            decodeOrNull {
                 val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, face.photoId)
                 val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { d, info, _ ->
                     val w = info.size.width
@@ -75,8 +76,6 @@ object FaceCrops {
                     d.crop = Rect(l, t, (l + s.roundToInt()).coerceIn(l + 1, tw), (t + s.roundToInt()).coerceIn(t + 1, th))
                 }
                 bmp.asImageBitmap().also { cache.put(face.faceId, it) }
-            } catch (_: Exception) {
-                null
             }
         }
     }

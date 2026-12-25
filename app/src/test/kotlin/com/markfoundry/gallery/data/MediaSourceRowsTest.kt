@@ -76,6 +76,47 @@ class MediaSourceRowsTest {
     }
 
     @Test
+    fun untypedPhotosAndVideosAreKnownByTheirMimeTypeAndReachedThroughTheFilesTable() {
+        // Some phones leave HEIC, JPEG XL, MKV... as MEDIA_TYPE_NONE with a good MIME type (docs/FORMATS.md).
+        val items = MediaSource.read(
+            cursor(
+                listOf(
+                    row(1, type = 0, name = "a.heic", extra = mapOf("mime_type" to "image/heic")),
+                    row(2, type = 0, name = "b.mkv", extra = mapOf("mime_type" to "video/x-matroska", "duration" to 3000)),
+                    row(3, type = 0, name = "c.jxl", extra = mapOf("mime_type" to "application/octet-stream")),
+                    row(4, type = 1),
+                ),
+            ),
+        ).associateBy { it.id }
+        assertFalse(items.getValue(1).isVideo)
+        assertTrue(items.getValue(1).untyped)
+        assertTrue(items.getValue(2).isVideo)
+        assertEquals("video/x-matroska", items.getValue(2).mime)
+        // A vague MIME type takes the extension's.
+        assertEquals("image/jxl", items.getValue(3).mime)
+        assertFalse(items.getValue(4).untyped)
+    }
+
+    @Test
+    fun audioDocumentsAndHiddenFilesNeverReachPhotos() {
+        val items = MediaSource.read(
+            cursor(
+                listOf(
+                    row(1, type = 0, name = "song.mp3", extra = mapOf("mime_type" to "audio/mpeg")),
+                    row(2, type = 0, name = "a.pdf", extra = mapOf("mime_type" to "application/pdf")),
+                    row(3, type = 2, name = "voice.m4a", extra = mapOf("mime_type" to "video/mp4")),
+                    row(4, type = 0, name = "secret.heic", extra = mapOf("mime_type" to "image/heic", "relative_path" to "Pictures/Private/")),
+                    row(5, type = 0, name = "ok.heic", extra = mapOf("mime_type" to "image/heic", "relative_path" to "Pictures/Public/")),
+                    // A typed row is MediaStore's own decision: no folder check.
+                    row(6, type = 1, extra = mapOf("relative_path" to "Pictures/Private/")),
+                ),
+            ),
+            hidden = HiddenFolders { it == "Pictures/Private/.nomedia" },
+        )
+        assertEquals(listOf(5L, 6L), items.map { it.id }.sorted())
+    }
+
+    @Test
     fun anEmptyCursorIsAnEmptyLibrary() {
         assertTrue(MediaSource.read(cursor(emptyList())).isEmpty())
     }

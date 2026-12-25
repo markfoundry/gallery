@@ -77,17 +77,9 @@ internal object ViewerText {
         DateSource.SET_ESTIMATE -> "Estimated date, shifted in Photos"
     }
 
-    /** "12.5 MP, 4080 x 3060, 3.4 MB, JPEG"; parts that are unknown are left out. */
-    fun fileLine(width: Int, height: Int, sizeBytes: Long, mime: String, isVideo: Boolean): String {
-        // "JPEG image" -> "JPEG"; a bare "Image" (unknown format) says nothing.
-        val format = MediaFormat.type(mime, isVideo).takeIf { ' ' in it }?.substringBefore(' ')
-        return listOfNotNull(
-            if (!isVideo) MediaFormat.megapixels(width, height) else null,
-            if (width > 0 && height > 0) "$width x $height" else null,
-            if (sizeBytes > 0) MediaFormat.fileSize(sizeBytes) else null,
-            format,
-        ).joinToString(", ")
-    }
+    /** "12.5 MP, 4080 x 3060, 3.4 MB, JPEG"; parts that are unknown are left out ([FileFormatLine] with the name). */
+    fun fileLine(width: Int, height: Int, sizeBytes: Long, mime: String, isVideo: Boolean): String =
+        FileFormatLine.of(width, height, sizeBytes, mime, null, isVideo, null)
 
     /** "f/1.8, 1/120 s, 24 mm, ISO 50" (the design's order), or null when the file has none of them. */
     fun cameraLine(d: PhotoDetails): String? =

@@ -10,6 +10,7 @@ import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
 import coil3.key.Keyer
 import coil3.request.Options
+import com.markfoundry.gallery.data.decodeOrNull
 import com.markfoundry.gallery.data.traced
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -56,20 +57,18 @@ class MediaThumbKeyer : Keyer<MediaThumb> {
 
 /**
  * Uses ContentResolver.loadThumbnail, which the system caches. Failures (a file deleted while scrolling, a corrupt
- * image) give no image instead of a crash.
+ * image, a format the phone cannot decode, an out-of-memory in the decoder) give no image instead of a crash.
  *
  * The result says it is not sampled: its memory cache key already holds the size bucket, so a cached thumbnail suits
  * every request with that key. Coil would otherwise drop a 400 x 300 thumbnail asked for at 320 and load it again.
  */
 class MediaThumbFetcher(private val data: MediaThumb, private val options: Options) : Fetcher {
     override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
-        val bitmap = try {
+        val bitmap = decodeOrNull {
             traced("MediaThumb.load") {
                 options.context.contentResolver.loadThumbnail(data.uri, Size(data.sizePx, data.sizePx), null)
             }
-        } catch (_: Exception) {
-            return@withContext null
-        }
+        } ?: return@withContext null
         ImageFetchResult(image = bitmap.asImage(), isSampled = false, dataSource = DataSource.DISK)
     }
 

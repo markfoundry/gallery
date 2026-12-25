@@ -263,7 +263,7 @@ internal fun MediaTile(
             val full = Rect(Offset.Zero, size)
             if (lead != null) drawLead(lead)
             val h = heart.value
-            drawTileBadges(full, badges, item.isVideo, h, heartPop(h, reduced), duration)
+            drawTileBadges(full, badges, item.isVideo, h, heartPop(h, reduced), duration, gif = item.mime == "image/gif") // formats
         }
     Thumb(item, row, thumbPx, shared, tile)
 }

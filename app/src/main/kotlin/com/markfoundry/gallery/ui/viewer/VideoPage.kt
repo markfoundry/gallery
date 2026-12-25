@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOn
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.VideocamOff
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -90,6 +92,7 @@ import androidx.media3.common.MediaItem as PlayerItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
@@ -172,6 +175,15 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
 
         override fun onPlayerError(error: PlaybackException) {
             failed = true
+        }
+
+        // formats: a video track that no decoder on this phone plays (10-bit HEVC, AV1, an old codec in an AVI):
+        // media3 would play the sound alone over the poster. Stop and say so instead.
+        override fun onTracksChanged(tracks: Tracks) {
+            if (VideoTracks.unplayable(tracks.containsType(C.TRACK_TYPE_VIDEO), tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true))) {
+                failed = true
+                player?.pause()
+            }
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -386,6 +398,7 @@ internal fun VideoPage(
     onTap: () -> Unit,
     onOpenWith: () -> Unit,
     modifier: Modifier = Modifier,
+    onShare: (() -> Unit)? = null,
 ) {
     val loaded = video.loadedId == item.id
     val tap by rememberUpdatedState(onTap)
@@ -472,7 +485,7 @@ internal fun VideoPage(
             visible = failed,
             enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = POP_IN_SCALE),
             exit = fadeOut(motion.effectsFast()),
-        ) { VideoError(onOpenWith) }
+        ) { VideoError(onOpenWith, onShare) }
         val playing = loaded && video.isPlaying
         AnimatedVisibility(
             visible = !failed && (!playing || showButton || alwaysShowControls),
@@ -572,7 +585,7 @@ private fun SeekArc(side: Int, tick: Int, onDone: () -> Unit) {
 }
 
 @Composable
-private fun VideoError(onOpenWith: () -> Unit) {
+private fun VideoError(onOpenWith: () -> Unit, onShare: (() -> Unit)?) {
     val dot = LocalUiStyle.current.isDot
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
@@ -585,17 +598,29 @@ private fun VideoError(onOpenWith: () -> Unit) {
             Icon(Icons.Outlined.VideocamOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(OVERLAY_CHIP_ICON))
             // A sentence stays sans under Dot; only labels are mono.
             Text(
-                "This video could not be played",
+                VideoTracks.ERROR,
                 color = Color.White,
                 style = if (dot) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(start = Spacing.s),
             )
         }
-        // The page is always black: the button gets the Dot dark scheme, or it would be black on black in the light theme.
+        // The page is always black: the buttons get the Dot dark scheme, or they would be black on black in the light theme.
         OnBlack {
-            FilledTonalButton(onClick = onOpenWith, modifier = Modifier.padding(top = Spacing.sm)) {
-                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(OVERLAY_CHIP_ICON))
-                Text(dotCase("Open with..."), modifier = Modifier.padding(start = Spacing.s))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(Spacing.s),
+                modifier = Modifier.padding(top = Spacing.sm),
+            ) {
+                FilledTonalButton(onClick = onOpenWith) {
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(OVERLAY_CHIP_ICON))
+                    Text(dotCase("Open with..."), modifier = Modifier.padding(start = Spacing.s))
+                }
+                if (onShare != null) {
+                    FilledTonalButton(onClick = onShare) {
+                        Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(OVERLAY_CHIP_ICON))
+                        Text(dotCase("Share"), modifier = Modifier.padding(start = Spacing.s))
+                    }
+                }
             }
         }
     }

@@ -96,6 +96,8 @@ abstract class MergedManifestPermissionCheck : DefaultTask() {
             "android.permission.POST_NOTIFICATIONS", "android.permission.WAKE_LOCK",
             // Vault fingerprint unlock.
             "android.permission.USE_BIOMETRIC",
+            // Library > Audio, asked for only when it opens (formats).
+            "android.permission.READ_MEDIA_AUDIO",
             // androidx.core: a signature permission for the app's own not-exported dynamic receivers.
             receiverPermission,
         )

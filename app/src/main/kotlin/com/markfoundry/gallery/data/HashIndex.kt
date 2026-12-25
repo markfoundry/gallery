@@ -133,18 +133,16 @@ class MediaStoreScanSource(context: Context) : ScanSource {
 
     override fun generations(): Map<Long, Long> {
         val out = HashMap<Long, Long>()
-        val args = Bundle().apply {
-            putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)")
-            putStringArray(
-                android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
-                arrayOf(MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(), MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()),
-            )
+        fun args(selection: String) = Bundle().apply {
+            putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
             putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
         }
-        resolver.query(
-            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
-            arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.GENERATION_MODIFIED), args, null,
-        )?.use { c -> while (c.moveToNext()) out[c.getLong(0)] = c.getLong(1) }
+        MediaQuery.both(null, MediaQuery.liveGate) {
+            resolver.query(
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.GENERATION_MODIFIED), args(it), null,
+            )
+        }?.use { c -> while (c.moveToNext()) out[c.getLong(0)] = c.getLong(1) }
         return out
     }
 
@@ -152,10 +150,8 @@ class MediaStoreScanSource(context: Context) : ScanSource {
     override fun open(item: MediaItem): InputStream? =
         resolver.openInputStream(if (canLocate) MediaStore.setRequireOriginal(item.uri) else item.uri)
 
-    override fun thumbnail(item: MediaItem): Raster? = try {
+    override fun thumbnail(item: MediaItem): Raster? = decodeOrNull {
         resolver.loadThumbnail(item.uri, Size(256, 256), null).let { bmp -> bmp.toRaster().also { bmp.recycle() } }
-    } catch (_: Exception) {
-        null
     }
 
     override fun hasLocation(item: MediaItem): Boolean {

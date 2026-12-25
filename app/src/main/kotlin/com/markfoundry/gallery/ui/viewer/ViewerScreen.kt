@@ -521,6 +521,7 @@ private fun ViewerContent(
                     shared = index == pager.settledPage,
                     onTap = toggleChrome,
                     onOpenWith = { if (!ViewerIntents.openWith(context, item)) say("No app on this phone can open this") },
+                    onShare = { actions.share(listOf(item), settings.stripLocationOnShare) }, // formats
                     modifier = pageModifier,
                 )
             } else {
@@ -555,6 +556,8 @@ private fun ViewerContent(
                     },
                     onHoldEnd = { if (motionPhotos.held && motionPhotos.playingId == item.id) motionPhotos.stop() },
                     modifier = pageModifier,
+                    onOpenWith = { if (!ViewerIntents.openWith(context, item)) say("No app on this phone can open this") }, // formats
+                    onShare = { actions.share(listOf(item), settings.stripLocationOnShare) }, // formats
                     overlay = { MotionOverlay(item, motionPhotos, video) },
                 )
             }

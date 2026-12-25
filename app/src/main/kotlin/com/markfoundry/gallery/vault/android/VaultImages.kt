@@ -14,6 +14,7 @@ import coil3.fetch.ImageFetchResult
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.Options
+import com.markfoundry.gallery.data.decodeOrNull
 import com.markfoundry.gallery.vault.VaultItem
 import com.markfoundry.gallery.vault.VaultStore
 import com.markfoundry.gallery.vault.sampleSizeFor
@@ -83,12 +84,10 @@ class VaultImageFetcher(
     }
 
     private companion object {
-        fun decode(bytes: ByteArray, target: Int): Bitmap? = try {
+        fun decode(bytes: ByteArray, target: Int): Bitmap? = decodeOrNull {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
                 decoder.setTargetSampleSize(sampleSizeFor(info.size.width, info.size.height, target))
             }
-        } catch (_: Exception) {
-            null
         }
     }
 }

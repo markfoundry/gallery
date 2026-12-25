@@ -134,6 +134,8 @@ import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import com.markfoundry.gallery.ui.audio.AudioLibraryRow // formats
+import com.markfoundry.gallery.ui.audio.rememberAudioSummary // formats
 
 /** "Recently added" moves with the clock, so the counts are kept for an hour at most. */
 private const val HOUR_MS = 3_600_000L
@@ -181,6 +183,7 @@ fun AlbumsTab(
     val loading = folders.isEmpty() && !all.isNullOrEmpty()
     val peopleOn = rememberPeopleOn()
     val vaultSetUp = rememberVaultSetUp()
+    val audio = rememberAudioSummary() // formats
 
     val tokens = LocalLookTokens.current
     val haptics = LocalHaptics.current
@@ -305,6 +308,8 @@ fun AlbumsTab(
                     )
                 }
             }
+            // formats: Library > Audio, a list rather than tiles; gone when the phone has no audio.
+            if (audio.visible) fullSpan("audio") { AudioLibraryRow(audio, onOpen = { onOpenRoute(Route.AUDIO) }, Modifier.padding(top = Spacing.s)) }
             if (arranged.hidden.isNotEmpty()) {
                 fullSpan("hidden") {
                     SegmentedListItem(

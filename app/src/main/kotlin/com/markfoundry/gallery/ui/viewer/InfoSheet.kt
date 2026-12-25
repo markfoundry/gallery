@@ -286,12 +286,13 @@ internal fun InfoSheet(
             }
             QuickActions(item, onSetAs, onPrint, onCopyTo, onMoveToVault, onAddToAlbum)
 
+            val fileLine = FileFormatLine.of(item.width, item.height, item.sizeBytes, item.mime, item.name, item.isVideo, rememberSniffed(item)) // formats
             val rows = buildList {
                 add(
                     InfoRowData(
                         Icons.AutoMirrored.Outlined.InsertDriveFile,
                         item.name,
-                        ViewerText.fileLine(item.width, item.height, item.sizeBytes, item.mime, item.isVideo),
+                        fileLine,
                         onCopy = { copy("File name", item.name) },
                     ),
                 )

@@ -62,8 +62,30 @@ class ReleaseHygieneTest {
                 "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "POST_NOTIFICATIONS", "WAKE_LOCK",
                 // Vault fingerprint unlock.
                 "USE_BIOMETRIC",
+                // Library > Audio, asked for only when it opens (formats).
+                "READ_MEDIA_AUDIO",
             ),
             declared,
+        )
+    }
+
+    @Test
+    fun otherAppsCanOnlyAskToViewShareInOrPick() {
+        // formats: "Open with" (VIEW), share-in (SEND, SEND_MULTIPLE) and the picker (GET_CONTENT, PICK); nothing else
+        // (no BROWSABLE, so no web link opens the app) and no exported provider, service or receiver of its own.
+        val actions = Regex("""<action\s+android:name="([^"]+)"""").findAll(manifest).map { it.groupValues[1].removePrefix("android.intent.action.") }.toSortedSet()
+        assertEquals(sortedSetOf("GET_CONTENT", "MAIN", "PICK", "SEND", "SEND_MULTIPLE", "VIEW"), actions)
+        assertFalse(manifest.contains("android.intent.category.BROWSABLE"))
+        val exported = Regex("""<(activity|provider|service|receiver)\b[^>]*android:exported="true"[^>]*>""").findAll(manifest)
+            .map { Regex("""android:name="([^"]+)"""").find(it.value)!!.groupValues[1] }.toSortedSet()
+        assertEquals(sortedSetOf(".MainActivity", ".ui.open.OpenWithActivity", ".ui.open.PickActivity"), exported)
+        // The viewer takes photos, videos and audio, only from content: and file: Uris; share-in and the picker photos and videos.
+        val schemes = Regex("""android:scheme="([^"]+)"""").findAll(manifest).map { it.groupValues[1] }.toSortedSet()
+        assertEquals(sortedSetOf("content", "file"), schemes)
+        val types = Regex("""android:mimeType="([^"]+)"""").findAll(manifest).map { it.groupValues[1] }.toSortedSet()
+        assertEquals(
+            sortedSetOf("application/ogg", "audio/*", "image/*", "video/*", "vnd.android.cursor.dir/image", "vnd.android.cursor.dir/video"),
+            types,
         )
     }
 

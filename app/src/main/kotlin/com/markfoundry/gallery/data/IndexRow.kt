@@ -28,6 +28,13 @@ data class IndexRow(
     val generation: Long,
     val nameDate: NameDate? = DateResolver.nameDate(name),
     val exif: ExifDate = ExifDate.UNCHECKED,
+    /** MEDIA_TYPE_NONE in MediaStore ([MediaQuery]): the item is reached through the Files table. */
+    val untyped: Boolean = false,
+    /**
+     * Kept so the sync sees the same rows as MediaStore's id pass, but never shown: an untyped row in a hidden folder
+     * ([HiddenFolders]) or one that is not a photo or video.
+     */
+    val hidden: Boolean = false,
 ) {
     /**
      * [setMs]: the date the user set in Photos for this file ([DateOverrides]), ranked first; [setEstimated]: it was
@@ -39,6 +46,7 @@ data class IndexRow(
             id = id, isVideo = isVideo, mime = mime, name = name, takenMs = date.millis, dateSource = date.source,
             sizeBytes = sizeBytes, width = width, height = height, durationMs = durationMs, bucket = bucket,
             relativePath = relativePath, favorite = favorite, expiresSec = expiresSec, addedSec = addedSec, modifiedSec = modifiedSec,
+            untyped = untyped,
         )
     }
 
