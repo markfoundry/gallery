@@ -12,6 +12,9 @@ Needs ffmpeg and sips (macOS) on the host; no pip packages. Writes six JPEGs of 
   IMG_20261115_090000.jpg  odd + Ultra HDR + extra image (all three reasons at once)
   IMG_20261116_090000.jpg  plain control, 2000 x 1500
 
+The even-sized bases are cut from the same picture as the odd ones, so every fixture compresses (a HEIC of it is well under
+90 % of the JPG) and a conversion shows.
+
 Every file carries camera EXIF (Make, Model, DateTimeOriginal, PixelX/YDimension), so the library dates it by the camera
 and the EXIF update on a trimmed photo can be read back. Nothing here is a real photo; nothing is downloaded.
 """
@@ -33,7 +36,9 @@ def make_bases(work):
     run('ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', pattern % '2002x1502', '-frames:v', '1', '-q:v', '3', '-pix_fmt', 'yuvj420p', big)
     # ffmpeg only writes even sizes: sips crops one pixel row and column away.
     run('sips', '-c', '1501', '2001', '-s', 'format', 'jpeg', '-s', 'formatOptions', '90', big, '--out', os.path.join(work, 'base_odd.jpg'))
-    run('ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', pattern % '2000x1500', '-frames:v', '1', '-q:v', '3', '-pix_fmt', 'yuvj420p', os.path.join(work, 'base_even.jpg'))
+    # The even one is cut from the same picture the same way, so it compresses as the odd one does (a straight ffmpeg file
+    # keeps its noise so finely that a HEIC of it is no smaller, and a photo that cannot get 10 % smaller shows no conversion).
+    run('sips', '-c', '1500', '2000', '-s', 'format', 'jpeg', '-s', 'formatOptions', '90', big, '--out', os.path.join(work, 'base_even.jpg'))
     run('ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=gray:size=500x376:rate=1,noise=alls=40:allf=t+u',
         '-frames:v', '1', '-q:v', '4', '-pix_fmt', 'gray', os.path.join(work, 'gain.jpg'))
 

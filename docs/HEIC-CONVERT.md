@@ -97,8 +97,23 @@ failed check, too little gain, not saved, **no longer there** (moved or deleted 
 while building (not in the plan).
 
 Data after the primary image is explained by the Samsung trailer (as before) and by the pictures the multi-picture
-index (MPF) lists: small ones (a preview, under 64 KB) always, big ones only for a photo let through as Ultra HDR or with
-extra images; whatever the index does not account for (more than 1 KB) still keeps the JPG ("photo with extra data").
+index (MPF) lists, judged by **type and by position** (`MpfImages`, one rule for the bulk screen and the single-photo
+path):
+
+- a **large thumbnail** (MP type 0x010001 or 0x010002) is dropped without asking: the HEIC makes its own preview;
+- the **gain map** is the picture the XMP declares (`Item:Semantic="GainMap"` with its `Item:Length`), found by that
+  length; when the photo is Ultra HDR but declares no length, the biggest of the non-thumbnail pictures. It needs the
+  Ultra HDR choice;
+- **every other picture** (a depth or disparity map, a second shot, a gain map nobody declared, a small picture of
+  undefined type) is an extra image and needs the extra images choice, whatever its size. Size no longer makes a
+  picture silent (it did: anything under 64 KB); only the type does;
+- the bytes after the primary image count as explained only **where an allowed picture really is** (its offset, counted
+  from the MPF header, and its size): a size budget is not enough. Up to 1 KB nobody lists (padding) is let through.
+
+The decoder is the ground truth for a gain map too: a photo whose decoded bitmap carries one (Apple's, or any
+ISO 21496-1 one with no `hdrgm` in its XMP) converts only with the Ultra HDR choice on, at run time
+(`PreparePlan.frame`). Everything `prepare` decides after the file is read lives in `PreparePlan` (the explained
+bytes, the gain map, the trim, the EXIF it leaves) so the JVM tests reach it.
 
 ## Choices
 
@@ -110,13 +125,14 @@ the counts at once, with no file read.
 | Choice | Default | What is lost | Rule |
 | --- | --- | --- | --- |
 | Include portraits | on | Samsung's blur data | Samsung `DualShot` / `Depth` trailer |
-| Trim odd-size photos | on | the last pixel column and/or row (one pixel at most) | width or height odd |
-| Include Ultra HDR photos | off | the extra highlight brightness on HDR screens (the HEIC is the base picture) | `hdrgm` / `GainMap` in the XMP |
-| Include photos with extra images inside | off | the extra picture (a depth map, a second shot) | an MPF picture over 64 KB, beyond the gain map of an Ultra HDR photo |
+| Trim odd-size photos | on | the last pixel column and/or row (one pixel at most) | the file's own frame (SOF) has an odd width or height |
+| Include Ultra HDR photos | off | the extra highlight brightness on HDR screens (the HEIC is the base picture) | `hdrgm` / a `GainMap` item in the XMP, or a gain map on the decoded bitmap (run time) |
+| Include photos with extra images inside | off | the extra picture (a depth map, a second shot) | an MPF picture that is neither a large thumbnail nor the gain map |
 
 A photo stays for each choice that is off and applies to it, so the counts of "Staying as JPG" can overlap (an
 Ultra HDR photo that is also odd-sized); the screen therefore states the number of different photos that stay, and
-`eligible + staying = the JPGs the check looked at` (unit-tested for every combination of the options). Everything
+`eligible + staying = the JPGs the check looked at` (the arithmetic is unit-tested for every combination of the options;
+the screen's wording is not). Everything
 else (Motion Photos, Samsung edit history, unreadable Samsung data, dated by file, editor files, an existing HEIC, too
 large) is not a choice.
 
@@ -144,13 +160,34 @@ the measured numbers:
 Samples come from the middle of the sizes (not the smallest 15 %, nothing under 400 KB; if that leaves fewer than six,
 the six largest), evenly spread with both ends of that band in, plus the portrait and the night shot (taken 21:00 to
 05:00 local time) nearest the middle of the band when there are any; ties go by position so the picks are the same
-for the same library. Photos that need a choice (Ultra HDR, extra images) are not sampled while enough plain ones exist,
-so the picks do not move when a choice is flipped.
+for the same library. Only photos that need no choice beyond portraits and odd sizes are sampled (a library with none is
+sampled from the rest), so the picks do not move when a choice is flipped and the samples are photos a default run
+converts. The saving is claimed only for eligible photos at least as big as the smallest sample (smaller files are not
+like any sample: no saving is claimed for them); the free space a run needs is worked out over all of them. Under the
+button the screen says "N will be tried, about M expected to convert" (M from the share that passed), not "will be
+converted": every photo is still checked when its turn comes.
+
+**One estimate at a time.** A newer estimate waits for the older to stop (`cancelAndJoin`), each writes its own
+`sample-<uuid>.heic`, cancellation is checked before every sample, and an answer is kept only if the file check it was
+made for (`Scan.generation`, not only the library's fingerprint) is still the current one. An estimate that fails on an
+exception (not a "no") shows "The saving could not be worked out ... Try again", with a button. A sample that stays a
+JPG keeps its reason (`SampleResult.reason`): when none made a HEIC because they could not be read (or were too large),
+the line says that, not "the encoder made no HEIC". `ConvertEngine.start` decides from one snapshot of the state
+(`EstimateFlow.start`) and, when it refuses (the check changed under the dialog, a run is waiting for Trash), says why
+on the screen.
+
+**The per-photo check also looks at tiles.** Averages let a smeared face, a banded patch of sky or a colour bled into one
+corner through (a 64 x 64 tile of a 12 MP photo is 0.03 % of its windows). `PlaneCompare.fidelity` also gives the worst
+64 x 64 tile's mean SSIM (the preset's floor minus `TILE_SSIM_SLACK` 0.25 at least) and the worst 32 x 32 chroma tile's
+mean absolute difference (`MAX_TILE_CHROMA` 12 at most); a photo that fails either scores just under the floor, so it
+counts as "does not look the same" in the run (one retry higher) and in the estimate alike. A failing tile is logged
+(`check: a tile is off ...`).
 
 **Details** (collapsed by default) lists each sample: its size, SSIM, HEIC size and share of the JPG at every quality
 tried, why it did not pass, and the chosen quality. The same numbers go to `logcat` (tag `HeicConvert`): the six picks
 (id, size, kind), one `estimate:` line per quality, and the final `estimate: decision=... passed=4/6 ...` line; the
-file check logs `scan: jpgs=... candidates=... stay=...` and the number of photos each choice concerns.
+file check logs `scan: jpgs=... candidates=... stayFixed=... stayByDefault=... convertByDefault=...` (the staying count
+under the default options as well as the fixed one) and the number of photos each choice concerns.
 
 When High fails and Smaller would pass, the banner offers Smaller (the other preset is estimated at once in that case).
 
@@ -163,7 +200,8 @@ When High fails and Smaller would pass, the banner offers Smaller (the other pre
 | `QualityLadder.MAX_RATIO` | 0.9 | (unchanged) |
 | `SpaceEstimate.LOW_SHARE`, `MIN_SAMPLE_BYTES` | 15 %, 400 KB | whether the samples' share that passes matches the whole library's |
 | `SpaceEstimate.NIGHT_FROM_HOUR`, `NIGHT_UNTIL_HOUR` | 21, 5 | is "taken at night" a hard photo for the S24 encoder |
-| `SkipRules.MPF_EXTRA_LIMIT` | 64 KB | the S24's 608 "extra images" are depth maps or second shots, and what a gain map weighs there |
+| `PlaneCompare.TILE_SSIM_SLACK`, `MAX_TILE_CHROMA`, `TILE` | 0.25, 12, 64 px | the `check: a tile is off` lines on the S24: are they smeared faces, or ordinary foliage the limits are too tight for |
+| MPF types dropped without asking | 0x010001, 0x010002 | which types the S24's files list for their previews; anything else asks for the extra images choice |
 | `SkipRules.TRAILING_SLACK` | 1 KB | bytes after the picture on S24 Ultra HDR files that the index does not list |
 | Ultra HDR base picture only | on API 34+ | an Ultra HDR JPG converted on the S24 looks like the same photo on a normal screen |
 
@@ -216,27 +254,77 @@ system restarted the work after its backoff (about 45 s), the run went on by its
 foreground start from the background is refused and handled), and ended with exactly one HEIC per JPG and no
 pending leftovers.
 
-## Checking on the emulator (12-25 changes: odd-size trim, Ultra HDR, extra images, the gate)
+## Checking on the emulator (12-25: odd-size trim, Ultra HDR, extra images, the gate)
 
-The unit tests cover the rules, the gate, the sampling, the trim maths, the EXIF patch and the totals (JVM only). What
-only a device shows is `PhotoConverter.prepare` with a trimmed frame and the real encoder, and the screen. **Not yet run:
-the builder never got the emulator lock (about 100 minutes of waiting), so this is the procedure and what to expect.**
-Release build (`./gradlew --offline -q :app:assembleRelease`, R8 on), emulator-5556 only, under `tmp/emu-lock.sh`:
+The unit tests cover the rules, the gate, the sampling, the trim maths, the EXIF patch, the explained bytes and the
+totals (JVM only, see "Mutation checks"). What only a device shows is `PhotoConverter.prepare` with the real decoder,
+a trimmed frame through the real encoder, and the screen. **Run 12-25 20:54 to 20:57 IST (one hold of the lock, about
+4 minutes), RELEASE build (R8), emulator-5556 (stax_test, API 35), nothing but the six fixtures to convert.** Procedure,
+which can be repeated (`emu-lock.sh` first; every adb call under `timeout`):
 
-1. `tools/heic/make_fixtures.py OUT_DIR` (host; ffmpeg and sips), then push the six files to `/sdcard/DCIM/HeicMaxFix/` and
-   scan them (`am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://...`). Note the library as found
-   first (`content query --uri content://media/external/images/media`), install the release APK, `pm clear`, grant the
-   media permissions and POST_NOTIFICATIONS, `appops set com.markfoundry.gallery MANAGE_MEDIA allow`.
-2. Library, Cleanup, "Save space: JPG to HEIC". Expect in `logcat -s HeicConvert`: `scan: ... oddSizes=2 ultraHdr=2
-   extraImages=2` plus the sample photos already on the emulator, and the options rows with those counts. Default options:
-   the two odd photos and the plain one are eligible; Ultra HDR on adds `..13` (not `..15`, which also has extra images),
-   extra images on adds `..14`; "Staying as JPG" counts add up (`eligible + stay` = the JPGs listed).
-3. Convert. Expect: `..11` becomes a 2000 x 1500 HEIC, `..12` a 1500 x 2000 HEIC with Orientation 1 and no thumbnail (read it
-   back: `sips -g pixelWidth -g pixelHeight`, and the EXIF PixelXDimension/PixelYDimension are the new size); `..13` with
-   Ultra HDR on logs `srgb: gain map not carried, base picture only` (API 34+) and its HEIC matches the JPG's base picture
-   (compare with ffmpeg `ssim`); `adb logcat -b crash -d` shows nothing for the app. The estimate's Details row lists the
-   six samples; `estimate: decision=... passed=a/b` is in the log.
-4. Restore the emulator: Undo all, delete `/sdcard/DCIM/HeicMaxFix` and rescan, `pm clear`, delete every screenshot.
+1. `tools/heic/make_fixtures.py OUT_DIR` (host; ffmpeg and sips), push the six files to `/sdcard/DCIM/HeicMaxFix/` and scan
+   each (`content call --uri content://media --method scan_file --arg <path>`: the old `MEDIA_SCANNER_SCAN_FILE`
+   broadcast is ignored by this image). Note the library as found (`content query --uri content://media/external/images/media`),
+   `adb install -r -d app-release.apk`, `pm clear`, grant READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, ACCESS_MEDIA_LOCATION,
+   POST_NOTIFICATIONS, `appops set com.markfoundry.gallery MANAGE_MEDIA allow`.
+2. Library, Cleanup, "Save space: JPG to HEIC"; turn on Ultra HDR and extra images; Convert; confirm.
+3. Read `logcat -s HeicConvert` and `logcat -b crash -d`; pull the HEICs (`sips -g pixelWidth -g pixelHeight`, and the EXIF
+   with a TIFF reader: Orientation, PixelXDimension, PixelYDimension, thumbnail).
+4. Restore: Undo all, delete `/sdcard/DCIM/HeicMaxFix`, `pm clear`, `appops reset`, compare the library with step 1.
+
+What it showed (the library held 17 other JPGs, all under 100 KB: "already small"):
+
+| Check | Result |
+| --- | --- |
+| Scan line | `scan: jpgs=23 candidates=6 stayFixed=17 stayByDefault=20 convertByDefault=3 portraits=0 ultraHdr=2 extraImages=2 oddSizes=3` (3 + 20 = the 23 JPGs); the fixtures' flags are exactly the ones they were made with (`oddSizes` from the file's own SOF frame) |
+| Screen | "3 JPGs, 3 MB"; the gate line "All 3 sample photos made a good HEIC: nearly all photos are expected to convert ..."; under the button "3 will be tried, nearly all expected to convert; 20 stay JPG"; the options carry their counts; with Ultra HDR and extra images on, 4, then 6 will be tried; the confirm dialog names only the losses of the photos in this run |
+| Samples | only the 3 plain photos (the 3 flagged ones are not sampled); q70: SSIM 0.981 / 0.976 / 0.974 (1 of 3 reach 0.98, 2 needed), q75: 0.988 / 0.983 / 0.983, all pass at 59 to 75 % of the JPG; `decision=CAN_RUN preset=HIGH q=75 passed=3/3`; no `check: a tile is off` line |
+| Trim | `..11` 2001 x 1501 became a 2000 x 1500 HEIC (`..11` SSIM 0.9877 checked on the trimmed frame); `..12` (2001 x 1501, orientation 6, with a thumbnail) became 1500 x 2000; EXIF PixelXDimension / PixelYDimension of both are the new size, Orientation 1, no thumbnail on the turned one |
+| Ultra HDR on | `..13` and `..15` (the latter also odd and with extra images) converted; `srgb: gain map not carried, base picture only` logged for each, no crash; the bytes after their primary image lie inside the pictures their MPF index lists (offsets counted from the MPF header), so `PreparePlan.afterFile` let them through (with the choices off the same files are not offered at all) |
+| Extra images on | `..14` and `..15` converted (their second picture dropped), 2000 x 1500 |
+| End | "Done: 2 MB smaller once Trash empties. 6 converted."; `logcat -b crash -d` empty; Undo all: "6 photos were put back as JPG"; the library after the cleanup equals the one found (19 rows) |
+
+Not seen on the emulator: a photo refused at run time for a gain map the XMP did not declare (needs an Apple-style
+JPG: unit-tested with `PreparePlan.frame(hasGainmap = true)` only), a photo whose `check` fails on a tile (the limits
+never fired on these synthetic frames), portraits, and everything that needs the S24's own encoder.
+
+## Mutation checks (12-25, after the review)
+
+Each line is one edit to the production code, the filtered `convert.*` tests run (162 to 163 tests), and the file put back
+byte for byte. "Killed" means at least one test failed. Written down because the review found no record of the earlier ones.
+
+| Mutation | Result |
+| --- | --- |
+| `PreparePlan.frame`: the `odd && !allow.trimOdd` check removed | killed (2) |
+| `PreparePlan.frame`: EXIF patched with `resized = false` | killed (1) |
+| `PreparePlan.afterFile`: explained bytes ignore the choices (`true, true`) | killed (2) |
+| `PreparePlan.afterFile`: Ultra HDR and extra images swapped | killed (2) |
+| `PreparePlan.frame`: `dropGainmap` never set | killed (1) |
+| `PreparePlan.frame`: the decoder's gain map no longer needs the Ultra HDR choice | killed (3) |
+| `ConvertRun`: `o.allow` replaced by `Allow.ALL` (the fake port now judges by the allow it gets) | killed (2) |
+| `MpfImages.classify`: a size (not the type) decides a silent thumbnail | killed (2) |
+| `MpfImages.classify`: the gain map is the biggest picture, not the declared length | killed (1) |
+| `MpfImages.explainedBytes`: the sum of sizes instead of the bytes really covered | killed (1) |
+| `SkipRules.trailing`: a size budget instead of position | survived once, then killed (1) after a test of a picture listed past the end of the file |
+| `EstimateFlow.accept`: the scan generation guard removed | killed (2) |
+| `EstimateFlow.samplePool`: flagged photos sampled too | killed (1) |
+| `EstimateFlow.start`: a closed gate no longer refuses | killed (1) |
+| `EstimateFlow.start`: `options.allow` replaced by `Allow.ALL` | killed (2) |
+| `Fidelity.tilesOk`: luma tile check removed / chroma tile check removed | killed (1) / killed (1) |
+| `Fidelity.score`: a bad tile no longer lowers the score | killed (2) |
+| `FrameCheck.score`: the mean SSIM returned (tiles ignored) / the mean chroma limit removed | killed (1) / killed (1) |
+| `Eligible.bytesAtLeast`: smaller photos counted | killed (1) |
+| `SkipRules.fromFile`: the odd size never flagged | killed (1) |
+| `ConvertPlan.eligible`: the choices counted over every candidate | killed (1) |
+| `PhotoConverter.check` (the same, before `FrameCheck` existed) | survived: it needs a decoder; moved into `FrameCheck` |
+
+Earlier checks, before the review (code since changed): ladder share 2/3 to 3/3 (2 tests failed), the sample band
+constants (failed), `stay++` removed (2 failed), the MPF extra-images rule (1 failed).
+
+What the JVM tests still do not reach: the wiring in `PhotoConverter.prepare` (that `PreparePlan` is called, and with
+the decoded size), `HeicDecode.dropGainmap` (it changes memory and a log line, not the output), the decode and the
+encoder, `ConvertEngine`'s coroutines (only the decisions they call, in `EstimateFlow`), and the Compose screen. Those
+are what the emulator run below is for.
 
 ## Only the S24 can tell
 
@@ -248,7 +336,7 @@ of the HEICs and of the JPGs in Trash, and whether DATE_TAKEN and the favourite 
 
 ## Code
 
-`convert/`: `JpegStructure`, `ExifBlock`, `SamsungTrailer`, `SkipRules`, `SpaceEstimate`, `QualityLadder`,
+`convert/`: `JpegStructure`, `MpfImages`, `PreparePlan`, `EstimateFlow`, `ExifBlock`, `SamsungTrailer`, `SkipRules`, `SpaceEstimate`, `QualityLadder`,
 `EstimateGate` (`SampleResult`, `Round`, `Decision`, `GateVerdict`), `I420` (and `OddSize`, `PlaneCompare`,
 `HeicBudget`), `ConvertJournal` (and `Allow`, `RunOptions`), `ConvertText`, `MediaIdRemap`, `ConvertPlan` (pure, with
 JVM tests); `HeicCodec` (+ `HeicDecode`, `HeicSupport`, `ConvertFiles`), `PhotoConverter`, `HeicLibrary`, `ConvertRun`
