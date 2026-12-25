@@ -1,18 +1,314 @@
 # Photos
 
-A fast, private, offline gallery for Android. No account, no ads, no analytics, and no internet permission: everything stays on the phone.
+A photo gallery for Android that works entirely on your phone.
 
-Working name "Photos" (repo `gallery`); the store name is not decided. Status: early (v0.1 in progress). The plan is in [docs/PLAN.md](docs/PLAN.md) and progress in [docs/PROGRESS.md](docs/PROGRESS.md).
+*Photos is a working name. The final name is not chosen yet.*
 
-## Build
+Photos is for people who want to look through, sort and edit their pictures without handing them to anyone. There is no account, no ads and no analytics. The app does not even ask for internet access, so it has no way to send your photos anywhere.
 
-Needs JDK 17+ (Android Studio's works) and the Android SDK (platform 37).
+## Why use it
 
-```sh
-./gradlew :app:testDebugUnitTest :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
+- **Your photos stay where they are.** Photos reads the same library as your camera and your other apps. It does not move your pictures into a cloud or a hidden store.
+- **No internet permission.** An Android app needs this permission to connect to anything. Photos never asks for it. You can check in App info, and on the app's own Privacy page.
+- **No account, no ads, no analytics.** Nothing to sign up for. Nothing counts what you do.
+- **Quick to open and scroll.** It keeps a small index of your library on the phone, so it opens straight to your photos. Full images load only when you open one.
+- **Careful with originals.** Deleting moves things to Trash first. Edits save as a copy unless you choose otherwise.
+- **Yours to shape.** Five looks, seven accent colours, light, dark and pure black, and a setting for most details.
+
+## Contents
+
+- [A tour of the app](#a-tour-of-the-app)
+- [Formats](#formats)
+- [Accessibility](#accessibility)
+- [Coming next](#coming-next)
+- [Requirements](#requirements)
+- [Privacy in plain words](#privacy-in-plain-words)
+- [Getting started](#getting-started)
+- [FAQ](#faq)
+- [Status](#status)
+- [Licence](#licence)
+
+## A tour of the app
+
+### Photos timeline
+
+- Every photo and video in one grid, grouped by day, month or year.
+- Pinch to change the tile size, from 2 to 8 across on an upright phone.
+- Drag the fast scroller to jump through the years.
+- Long-press, then drag, to select a run of photos.
+- Pick the scroll direction: newest at the top, or newest at the bottom like on an iPhone.
+- A strip of memories sits at the top. Screenshots can be hidden from the timeline.
+
+### Library
+
+Everything that is not the timeline lives in the Library tab.
+
+- **Albums:** your phone's folders, with pinning, sorting and hidden albums. You can also make your own albums. One photo can sit in several, and nothing is copied.
+- **Collections:** Favorites, Videos, Screenshots and Recently added.
+- **Memories:** Recent days, On this day and Trips.
+- **Trash:** deleted items wait here for 30 days, then Android removes them. Restore them or delete them for good.
+- **Tools:** People, Vault and Cleanup.
+
+You can also move or copy photos to another folder.
+
+### Five looks
+
+Settings > App look changes the whole app in one tap.
+
+- **Classic:** rounded tiles and a floating bar. The default.
+- **Compact:** more photos per screen, square tiles, a docked bar.
+- **Magazine:** large serif headers and a lead photo for each month.
+- **Minimal:** almost no chrome.
+- **Dot:** black, white and one red, with dot-matrix dates and counters the app draws itself.
+
+Change one of a look's settings and it becomes Custom, so your tweaks are kept. The theme can follow the system or stay light, dark or pure black. Pick one of seven accent colours, or use your wallpaper's colours on Android 12 and newer.
+
+### Photo viewer
+
+- Swipe between photos. Pinch or double-tap to zoom. Swipe down to close.
+- Swipe up for details: date, camera, size, folder, the real file format, where it was taken (if you allow it) and who is in it (if People is on).
+- A strip of thumbnails above the toolbar lets you jump along. You can turn it off.
+- Videos start muted. Choose Off, Muted or With sound.
+- GIFs and animated WebP play. Motion Photos play their moving part.
+
+### Editing
+
+- **Crop** with set ratios, rotate and flip.
+- **Adjust:** brightness, contrast, highlights, shadows, saturation, vibrance, warmth, tint, sharpen and vignette, or Auto.
+- **Filters:** Vivid, Warm, Cool, Fade, Film, Mono, Noir, Sepia and more.
+- **Markup:** pen, highlighter, text and eraser.
+
+When you save, you choose:
+
+- **Save as copy:** a new file next to the original. The original is not touched.
+- **Replace original:** the edit is written over the photo, same name and folder. Photos keeps an exact backup first, checks the result, and lets you undo for an hour.
+
+Replace works for JPEG, PNG and WebP. HEIC, AVIF, GIF, Motion Photos, Ultra HDR photos and pictures with see-through areas always save as a copy, because writing them back would lose something. You can tick "Always do this", or set it in Settings.
+
+### Dates and location
+
+Wrong date on a scan or a downloaded picture? Open the details and tap Edit, or select several photos and use More > Edit date and time. You can set one date for all of them or shift them by days and hours. Then choose where the new date goes:
+
+- **In Photos only:** the file is not changed. Photos remembers the date, and copies you make in Photos take it.
+- **Write to the file:** the date goes into the photo itself, so other apps see it too. Undo puts the old one back.
+- **Save a copy with this date:** a new copy carries the date. The original is not changed.
+
+To take the location out of a photo, use Remove location. You choose **Remove from the file** (undo works for an hour) or **Save a copy without it**. Sharing removes the location from the shared copy by default.
+
+### Smart search
+
+Type "bike", "juice" or "christmas tree" in Search and find photos that look like it, even if nothing is named that way.
+
+- **Off by default.** Turn it on in Settings > Smart search.
+- **You add the model files yourself.** They are not inside the app. Smart search uses OpenAI's CLIP ViT-B/32 model, in the int8 ONNX export by Xenova on Hugging Face. That is five files, about 150 MB. Pick them with Choose folder or Choose files. Photos checks each file's size and fingerprint and refuses any other file. No new permission is needed.
+- **Nothing leaves the phone.** The index it builds lives in the app's own storage, about 0.6 MB per 1,000 photos.
+- **The first scan takes a while.** It looks at every photo once. A very large library (60,000 photos) can take from about 25 minutes to 2 hours. By default it waits until the phone is charging. After that it keeps up with new photos on its own.
+- **English only.** It finds objects, scenes and colours. It is weak at counting and small details, and it does not read text in photos or know people, places or artworks by name.
+
+### People
+
+- **Off until you turn it on.** When you do, Photos finds faces in your photos on the phone and groups them. Name a group to find that person in Search.
+- The face models (YuNet and SFace) are inside the app. Nothing is downloaded.
+- Face data and names are encrypted on the phone. They are never backed up and never leave it.
+- Merge, split and hide people, and answer "Is this the same person?" suggestions.
+- Videos, Trash, hidden albums and the Vault are never scanned.
+- No guessing of age, gender or mood.
+- Delete all face data in one step, any time.
+
+### Vault
+
+A locked place for photos you want out of the main library.
+
+- Photos you move in are encrypted on the phone and leave your library. The original goes to Trash only after the encrypted copy has been checked.
+- Open it with a 6-digit PIN, or your fingerprint or face. The PIN always works too. It is separate from your phone's PIN.
+- When you set it up, you get a recovery code. If you forget your PIN, that code is the only way in.
+- **Export** makes one encrypted file of the whole Vault. It opens with your recovery code, or a passphrase you add. Keep it somewhere other than this phone.
+- It locks as soon as you leave the app, or after 30 seconds, 1 or 5 minutes if you prefer. Screenshots of the Vault come out black.
+
+Honest limits:
+
+- There is no recovery without your PIN or the recovery code. Nobody can reset it, the maker of the app included.
+- Uninstalling Photos, clearing its data or resetting the phone deletes the Vault. Android does not back it up. An export file is the only copy you control.
+- "Erase after wrong PINs" can delete the Vault after 10, 15 or 20 wrong PINs in a row. It is off unless you turn it on.
+
+### Cleanup
+
+Find what takes up space: **Duplicates**, **Similar shots**, **Screenshots**, **Large files** and **Blurry** photos. Each list suggests what to remove and you decide. Anything you remove goes to Trash.
+
+### Open with, share and audio
+
+- Other apps can open photos, videos and audio files in Photos, and share photos and videos into it. Photos reads only what the other app allowed.
+- Photos can be the picker when another app asks you to choose a photo or video.
+- **Library > Audio** lists music, recordings and voice notes and plays them: pause, seek, skip 10 seconds, speed from 0.5x to 2x, and loop. It asks for audio access the first time you open it. Audio never shows up in the Photos grid.
+
+## Formats
+
+Photos uses Android's own decoders and adds none. What a phone can show depends partly on the phone. When a file cannot be shown, Photos says so and offers **Open with another app** and **Share**.
+
+**Photos**
+
+| Format | In Photos |
+|---|---|
+| JPEG (.jpg, .jpeg), PNG, WebP | Shown. Edits can replace the original |
+| Animated WebP, GIF | Play. GIFs get a badge in the grid |
+| Animated PNG | First frame only |
+| HEIC / HEIF | Shown. 10-bit HEIC from Android 13; on Android 11 and 12 it depends on the phone |
+| AVIF | Android 12 and newer |
+| BMP, ICO | Shown |
+| DNG (RAW) | Shows the preview stored in the file |
+| Other RAW (CR2, CR3, NEF, NRW, ARW, RW2, ORF, PEF, SRW, RAF) | Depends on the phone |
+| Ultra HDR | Shown as a standard photo, not in HDR |
+| Motion Photos | The still, and the moving part plays |
+| TIFF, JPEG XL, SVG, PSD | Listed, but Android has no decoder for them: open them with another app |
+
+**Videos**
+
+| Format | In Photos |
+|---|---|
+| MP4, M4V, MOV, 3GP | Play |
+| MPEG-TS, AV1 | Play |
+| MKV, WebM (VP9) | Where the phone can decode VP9 (most can) |
+| HEVC (H.265) | Where the phone can decode it. 10-bit HEVC needs a phone with a Main10 decoder |
+| AVI | Where the phone has an MPEG-4 decoder |
+| FLV, MPEG-PS | Depends on the phone |
+| WMV / ASF | Not supported |
+
+**Audio** (Library > Audio): MP3, M4A, AAC, FLAC, WAV, Ogg, Opus and AMR play. MIDI and WMA do not.
+
+Most of this comes from Android's documentation and tests on the Android emulator. Camera HEIC and AVIF, RAW, JPEG XL, VP9 and 10-bit HEVC still need checks on real phones. The full table is in [docs/FORMATS.md](docs/FORMATS.md).
+
+## Accessibility
+
+- **TalkBack:** every icon button has a name. Each grid tile has actions (select, select a range, share, move to Trash, favourite), so pinch, drag and long-press all have alternatives. A full TalkBack pass on a real phone is still to come.
+- **Large text:** Photos follows your phone's text size and has its own on top, up to 200% combined. Text wraps instead of overlapping.
+- **Reduced motion:** follows Android's "Remove animations", or set Motion in the app. Movement then snaps and fades stay short.
+- **Touch and contrast:** every control is at least 48 dp. Tests check the contrast of every colour scheme.
+
+## Coming next
+
+Not in the app yet:
+
+- **Save space:** turn JPEG photos into smaller HEIC files. In progress.
+- **Place names for Trips.** This needs an offline file of place names, which is not included yet. Until then a trip is named after its folder, or called something like "Weekend away".
+- **Better People and Smart search results.** Both are new and are being tuned on real photos.
+- **Checks on real phones:** fingerprint unlock, People on real faces, Smart search speed, TalkBack, and camera formats.
+- **A final name** and a store listing.
+
+## Requirements
+
+- Android 11 or newer.
+- A phone with a 64-bit ARM processor (arm64), which most recent phones have.
+- About 40 MB of space for the app.
+- Smart search: about 150 MB more for its model files, plus the small index.
+
+Some parts need a newer Android: media management and AVIF need Android 12, choosing only some photos needs Android 14.
+
+## Privacy in plain words
+
+**What Photos asks for, and why**
+
+| Permission | Why | When |
+|---|---|---|
+| Photos and videos | To show your library | At first start. On Android 14 and newer you can allow only some photos |
+| Photo locations | To show where a photo was taken and to group trips. Places stay in a local index | With photo access |
+| Music and audio | Only for Library > Audio | The first time you open Audio |
+| Media management (optional) | To move, delete and edit without a prompt each time | Offered once. You allow it in Android's settings |
+| Fingerprint or face | To open the Vault | No prompt |
+| Notifications | Only for a scan you start | When you tap Scan now |
+| Work in the background | To finish a scan you start, with a notification | No prompt |
+| Internet | **Not asked for.** Photos cannot connect to anything | Never |
+
+**What Photos keeps on the phone**
+
+- A copy of Android's photo list (names, folders, sizes, dates), for a quick start.
+- Photo fingerprints (hashes) for Cleanup, and photo locations for Trips.
+- Your settings, albums you made, hidden albums, dates you set in Photos only, and recent searches.
+- If you turn them on: People's face data (encrypted), the Vault (encrypted), and Smart search's model files and index.
+- Short-lived working copies while something is saved or shared. Backups of originals you replaced are deleted after an hour.
+
+None of it is backed up by Android. Uninstalling Photos removes all of it. The full list is in [PRIVACY.md](PRIVACY.md).
+
+**What never happens**
+
+- No internet connection, no account, no server.
+- No ads, analytics or crash reports.
+- Your photos, faces and searches are never sent anywhere.
+
+Inside the app, **Settings > Privacy** lists every permission (read from Android, not typed in) and every file the app keeps, with its size.
+
+## Getting started
+
+1. **Open Photos.** The welcome screen sums up what it does. Tap to go on.
+2. **Allow photo access.** Android asks next. Allow all photos, or on Android 14 and newer, only some. You can change this later in App info.
+3. **Media management (optional, Android 12 and newer).** Android normally asks you to confirm every time an app moves or deletes a photo. Photos offers once to skip that. Choose Allow to open Android's settings, or Not now to keep Android's dialogs. Deleted items go to Trash for 30 days either way. On Android 11 Photos always uses Android's dialogs.
+4. **Wait a moment the first time.** Photos reads your library once. Later starts open from its saved index.
+5. **Make it yours.** Try a look in Settings > App look. Turn on People in Library > People, or Smart search in Settings > Smart search, if you want them.
+
+## FAQ
+
+**Does it upload my photos?**
+No. Photos has no internet permission, so Android does not let it open a connection. There is no account and no server. Check App info > Permissions on your phone, and Settings > Privacy in the app.
+
+**Does it back up my photos?**
+No. It is a gallery, not a backup. Keep your own backup of anything that matters.
+
+**Why does it ask for media management (MANAGE_MEDIA)?**
+Without it, Android shows a confirmation each time an app moves, deletes or edits a photo. With it, Photos can do that in one tap. It is optional. Deleted items still go to Trash for 30 days.
+
+**Will it delete or change my originals?**
+Not unless you ask. Delete moves things to Trash, where they wait 30 days. Edits save as a copy unless you pick Replace original. Replace original, Write to the file and Remove location keep an exact backup first, check the result, and let you undo. Moving a photo to the Vault sends the original to Trash only after the encrypted copy is checked.
+
+**What happens if I forget the Vault code?**
+If you forget your PIN, use the recovery code you saved when you set up the Vault. If you lose both, nobody can open the Vault, the maker of the app included. There is no reset and no back door. An export file opens with the recovery code or its passphrase.
+
+**Why is the first Smart search scan so long?**
+It looks at every photo once and works out what is in it, all on the phone's own processor. By default it only runs while charging. After the first scan, only new photos are looked at.
+
+**Does it work offline?**
+It only works offline. Nothing in it needs a connection, Smart search and People included.
+
+**Can I use it alongside Samsung Gallery?**
+Yes. Both read Android's shared photo library, so your folders and photos show up in both. Favourites made in Samsung Gallery appear only if Samsung also saves them to that shared library. Samsung keeps some things inside its own app, such as Secure Folder, its recycle bin and its edit history, and other apps cannot read those.
+
+## Status
+
+- **Early access**, version 0.1.
+- The code is in a private repository for now.
+- "Photos" is a working name.
+- Not on any app store. There is no public download yet.
+- Most checks so far ran on the Android emulator. Checks on real phones come next.
 
 ## Licence
 
-PolyForm Strict 1.0.0: see [LICENSE](LICENSE). Personal and other noncommercial use is fine; sharing or changing the code needs the owner's OK.
+Photos is under the [PolyForm Strict License 1.0.0](LICENSE). In plain English:
+
+You may:
+
+- use the app and read the code for personal and other noncommercial purposes;
+- use it in a charity, school, public research body or government institution.
+
+You may not:
+
+- share copies of the app or the code with others;
+- change it, or make new works based on it;
+- use it for commercial purposes.
+
+Only the copyright holder, Priyanshu Garg, can do those things or give permission. The app comes as is, without warranty. The text in [LICENSE](LICENSE) is what counts; this summary is not a substitute.
+
+### Third-party credits
+
+Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
+
+### Contributing
+
+Not accepting contributions for now. The licence does not allow changes or new works based on the code, so pull requests cannot be taken.
+
+### Contact
+
+Questions or feedback: find me on GitHub at [github.com/Priyans-hu](https://github.com/Priyans-hu).
+
+---
+
+### For developers
+
+Build steps, tests and where the design docs live: [docs/DEVELOPING.md](docs/DEVELOPING.md).
