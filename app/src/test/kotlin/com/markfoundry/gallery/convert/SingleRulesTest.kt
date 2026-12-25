@@ -49,8 +49,9 @@ class SingleRulesTest {
             SkipReason.EXTRA_IMAGES to SingleRules.Kind.ACCEPT,
             SkipReason.PORTRAIT to SingleRules.Kind.ACCEPT,
             SkipReason.VIVID_COLOURS to SingleRules.Kind.ACCEPT,
-            // Said, nothing to tick: the file stays whole, or only a pixel row goes.
-            SkipReason.ODD_SIZE to SingleRules.Kind.INFO,
+            // The bulk tool's "Trim odd-size photos": a pixel row or column goes, so it is a warning (ticked from the start).
+            SkipReason.ODD_SIZE to SingleRules.Kind.ACCEPT,
+            // Said, nothing to tick: the file stays whole.
             SkipReason.ALREADY_SMALL to SingleRules.Kind.INFO,
             SkipReason.NO_OWN_DATE to SingleRules.Kind.INFO,
             // Hard blocks.
@@ -99,7 +100,7 @@ class SingleRulesTest {
         assertEquals("The extra HDR brightness is not in the HEIC. The JPG keeps it.", SingleRules.decide(SkipReason.ULTRA_HDR, JpgFate.KEEP)!!.text)
         assertTrue(SingleRules.decide(SkipReason.PORTRAIT, JpgFate.KEEP)!!.text.contains("Samsung Gallery can no longer change the blur"))
         assertTrue(SingleRules.decide(SkipReason.EXTRA_IMAGES, JpgFate.KEEP)!!.text.contains("depth map"))
-        assertTrue(SingleRules.decide(SkipReason.ODD_SIZE, JpgFate.KEEP)!!.text.contains("one pixel row or column is trimmed"))
+        assertTrue(SingleRules.decide(SkipReason.ODD_SIZE, JpgFate.KEEP)!!.text.contains("loses one pixel row or column"))
         assertTrue(SingleRules.decide(SkipReason.NO_OWN_DATE, JpgFate.KEEP)!!.text.contains("keeps the old file's date"))
     }
 
@@ -176,8 +177,17 @@ class SingleRulesTest {
         assertFalse(SingleRules.explainsTrailingData(emptySet()))
         assertFalse(SingleRules.explainsTrailingData(setOf(SkipReason.PORTRAIT, SkipReason.VIVID_COLOURS)))
         assertTrue(SingleRules.explainsTrailingData(setOf(SkipReason.MOTION_PHOTO)))
-        assertTrue(SingleRules.explainsTrailingData(setOf(SkipReason.ULTRA_HDR)))
-        assertTrue(SingleRules.explainsTrailingData(setOf(SkipReason.EXTRA_IMAGES)))
+        // A gain map and extra images are explained by the multi-picture index (SkipRules.mpfBytes), not by the tick alone.
+        assertFalse(SingleRules.explainsTrailingData(setOf(SkipReason.ULTRA_HDR, SkipReason.EXTRA_IMAGES)))
+    }
+
+    @Test
+    fun anOddSizePhotoStartsTickedAndStaysWhenTheOwnerUnticksIt() {
+        assertEquals(setOf(SkipReason.ODD_SIZE), SingleRules.DEFAULT_ACCEPTED)
+        val a = SingleRules.assess(facts(item(w = 1601, h = 1201)), JpgFate.KEEP)
+        assertEquals(listOf(SkipReason.ODD_SIZE), a.accepts.map { it.reason })
+        assertTrue(a.ready(SingleRules.DEFAULT_ACCEPTED))
+        assertFalse(a.ready(emptySet()))
     }
 
     /** The bulk rules and this table must not drift apart: whatever the bulk check would skip for, a finding is there. */
@@ -199,11 +209,11 @@ class SingleRulesTest {
         for (c in cases) {
             for (canLocate in listOf(true, false)) {
                 val mine = reasons(facts(file = c, canReadLocation = canLocate)).toSet()
-                when (val v = SkipRules.fromFile(c, includePortraits = true, canReadLocation = canLocate)) {
+                when (val v = SkipRules.fromFile(c, Allow.ALL, canLocate)) {
                     is SkipRules.Verdict.Skip -> assertTrue("${v.reason} in $mine", v.reason in mine)
                     is SkipRules.Verdict.Convert -> {
-                        assertEquals(v.portrait, SkipReason.PORTRAIT in mine)
-                        assertEquals(setOfNotNull(SkipReason.PORTRAIT.takeIf { v.portrait }), mine)
+                        val flags = setOfNotNull(SkipReason.PORTRAIT.takeIf { v.portrait }, SkipReason.ULTRA_HDR.takeIf { v.ultraHdr }, SkipReason.EXTRA_IMAGES.takeIf { v.extraImages })
+                        assertEquals(flags, mine)
                     }
                 }
             }

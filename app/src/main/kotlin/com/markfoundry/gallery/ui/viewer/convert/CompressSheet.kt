@@ -62,7 +62,7 @@ internal fun CompressSheet(items: List<MediaItem>, saveMode: SaveEditMode, engin
     var started by remember { mutableStateOf(false) }
     val run by engine.state.collectAsStateWithLifecycle()
     val bulk by ConvertEngine.get(app).state.collectAsStateWithLifecycle()
-    val bulkRunning = RunGate.bulkBusy(bulk.running, bulk.estimating, bulk.undoing)
+    val bulkRunning = RunGate.bulkBusy(bulk.running, bulk.estimatingPreset != null, bulk.undoing)
 
     val facts by produceState<com.markfoundry.gallery.convert.CompressFacts?>(null, items.map { it.id }) {
         value = if (one != null) engine.compressFacts(one) else items.firstNotNullOfOrNull { engine.compressFacts(it) }

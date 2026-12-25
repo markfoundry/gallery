@@ -54,12 +54,12 @@ internal fun ConvertSheet(items: List<MediaItem>, engine: SingleEngine, onStarte
     val one = items.singleOrNull()
     var preset by rememberSaveable { mutableStateOf(QualityPreset.HIGH) }
     var fate by rememberSaveable { mutableStateOf(JpgFate.KEEP) }
-    var acceptedNames by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var acceptedNames by rememberSaveable { mutableStateOf(SingleRules.DEFAULT_ACCEPTED.map { it.name }) }
     var started by remember { mutableStateOf(false) }
     val accepted = remember(acceptedNames) { acceptedNames.mapNotNullTo(HashSet()) { n -> SkipReason.entries.firstOrNull { it.name == n } } }
     val run by engine.state.collectAsStateWithLifecycle()
     val bulk by ConvertEngine.get(app).state.collectAsStateWithLifecycle()
-    val bulkRunning = RunGate.bulkBusy(bulk.running, bulk.estimating, bulk.undoing)
+    val bulkRunning = RunGate.bulkBusy(bulk.running, bulk.estimatingPreset != null, bulk.undoing)
     val noHeic = bulk.support == ConvertEngine.Support.NONE
 
     val ids = remember(items) { items.map { it.id } }
@@ -121,7 +121,8 @@ internal fun ConvertSheet(items: List<MediaItem>, engine: SingleEngine, onStarte
         val notes = summaryNow?.notes.orEmpty()
         val asks = summaryNow?.toAccept.orEmpty()
         if (notes.isNotEmpty() || asks.isNotEmpty() || vividAsk != null) {
-            Section(if (asks.isNotEmpty() || vividAsk != null) SingleSheetText.TICK_TO_GO_ON else SingleSheetText.GOOD_TO_KNOW) {
+            val unticked = asks.any { it.reason.name !in acceptedNames } || (vividAsk != null && SkipReason.VIVID_COLOURS !in accepted)
+            Section(if (unticked) SingleSheetText.TICK_TO_GO_ON else SingleSheetText.GOOD_TO_KNOW) {
                 for (n in notes) Note(if (items.size > 1) SingleSheetText.counted(n.count, n.text) else n.text)
                 for (g in asks) {
                     AcceptRow(g.reason.name in acceptedNames, { on -> acceptedNames = if (on) acceptedNames + g.reason.name else acceptedNames - g.reason.name }, if (items.size > 1) SingleSheetText.counted(g.count, g.text) else g.text)

@@ -112,7 +112,9 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
         src.use {
             val info = JpegStructure.read(it) ?: return Result.Stays(SkipReason.UNREADABLE)
             if (!SingleRules.explainsTrailingData(accepted)) {
-                SkipRules.trailing(it.size, JpegStructure.imageEnd(it, info), SamsungTrailer.read(it))?.let { r -> return Result.Stays(r) }
+                // The pictures of the multi-picture index the owner accepted to drop (the gain map, extra images) explain their bytes.
+                val explained = SkipRules.mpfBytes(info, includeExtra = SkipReason.ULTRA_HDR in accepted || SkipReason.EXTRA_IMAGES in accepted)
+                SkipRules.trailing(it.size, JpegStructure.imageEnd(it, info), SamsungTrailer.read(it), explained)?.let { r -> return Result.Stays(r) }
             }
             exif = ExifBlock.extract(it, info)
         }
@@ -120,7 +122,10 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
         val vivid = gamut > HeicDecode.GAMUT_LIMIT
         if (vivid && requireVividAccepted && SkipReason.VIVID_COLOURS !in accepted) return Result.Stays(SkipReason.VIVID_COLOURS)
         val frame = try {
-            prepared(id, exif) ?: return Result.Stays(SkipReason.DAMAGED_DETAILS)
+            when (val p = prepared(id, exif, trimOdd = SkipReason.ODD_SIZE in accepted)) {
+                is PhotoConverter.Prepared.Kept -> return Result.Stays(p.reason)
+                is PhotoConverter.Prepared.Ready -> p.frame
+            }
         } catch (e: OutOfMemoryError) {
             return Result.Stays(SkipReason.TOO_LARGE)
         } catch (e: Exception) {
@@ -164,15 +169,19 @@ class SingleConverter(context: Context, private val codec: HeicCodec) {
         }
     }
 
-    /** The upright sRGB frame of the JPG, trimmed to an even size; null when its EXIF cannot be patched for it. */
-    private fun prepared(id: Long, exif: ByteArray?): PhotoConverter.Frame? {
+    /**
+     * The upright sRGB frame of the JPG, an odd side trimmed by one pixel row or column as the bulk tool does ([OddSize]) when
+     * [trimOdd] (the owner's tick), with its EXIF patched for it; or why the JPG stays.
+     */
+    private fun prepared(id: Long, exif: ByteArray?, trimOdd: Boolean): PhotoConverter.Prepared {
         val bitmap = HeicDecode.srgb(ImageDecoder.createSource(app.contentResolver, readUri(id)))
         try {
-            val w = bitmap.width and 1.inv()
-            val h = bitmap.height and 1.inv()
+            val odd = OddSize.isOdd(bitmap.width, bitmap.height)
+            if (odd && !trimOdd) return PhotoConverter.Prepared.Kept(SkipReason.ODD_SIZE)
+            val (w, h) = OddSize.frame(bitmap.width, bitmap.height) ?: return PhotoConverter.Prepared.Kept(SkipReason.ODD_SIZE)
             val pixels = i420(bitmap, w, h)
-            val upright = exif?.let { ExifBlock.forUpright(it, w, h) ?: return null }
-            return PhotoConverter.Frame(pixels, w, h, upright, portrait = false)
+            val upright = exif?.let { ExifBlock.forUpright(it, w, h, resized = odd) ?: return PhotoConverter.Prepared.Kept(SkipReason.DAMAGED_DETAILS) }
+            return PhotoConverter.Prepared.Ready(PhotoConverter.Frame(pixels, w, h, upright, portrait = false))
         } finally {
             bitmap.recycle()
         }

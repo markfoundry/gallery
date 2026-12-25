@@ -121,7 +121,7 @@ class SingleEngine private constructor(private val app: Context) {
         else -> null
     }
 
-    private fun bulkBusy(): Boolean = ConvertEngine.get(app).state.value.let { RunGate.bulkBusy(it.running, it.estimating, it.undoing) }
+    private fun bulkBusy(): Boolean = ConvertEngine.get(app).state.value.let { RunGate.bulkBusy(it.running, it.estimatingPreset != null, it.undoing) }
 
     /** Whether this phone can make HEIC (the bulk tool's self-test, kept per app version). */
     fun heicSupport(): ConvertEngine.Support = ConvertEngine.get(app).state.value.support
@@ -255,7 +255,7 @@ class SingleEngine private constructor(private val app: Context) {
         }
         val made = ArrayList<Entry>()
         if (planned.isNotEmpty()) {
-            journal.begin(UUID.randomUUID().toString(), System.currentTimeMillis(), RunOptions(request.preset, includePortraits = true, onlyOlderThanWeek = false, onlyWhileCharging = false), planned)
+            journal.begin(UUID.randomUUID().toString(), System.currentTimeMillis(), RunOptions(request.preset, includePortraits = true, onlyOlderThanWeek = false, onlyWhileCharging = false, includeUltraHdr = SkipReason.ULTRA_HDR in request.accepted, includeExtraImages = SkipReason.EXTRA_IMAGES in request.accepted, trimOddSizes = SkipReason.ODD_SIZE in request.accepted), planned)
             journal.quality(request.preset.start)
             val dir = runDir.also { d -> d.listFiles()?.forEach { it.delete() } }
             val end = HeicCodec().use { codec ->
@@ -338,7 +338,7 @@ class SingleEngine private constructor(private val app: Context) {
     private inner class ConvertPort(private val converter: SingleConverter?, private val fate: JpgFate, private val accepted: Set<SkipReason>) : RunPort {
         override fun current(id: Long) = library.current(id)
 
-        override fun convert(p: Planned, preset: QualityPreset, quality: Int, includePortraits: Boolean, out: File): PhotoConverter.Outcome {
+        override fun convert(p: Planned, preset: QualityPreset, quality: Int, allow: Allow, out: File): PhotoConverter.Outcome {
             val c = converter ?: error("convert: no converter for recovery")
             val have = cached?.takeIf { it.id == p.sourceId && it.preset == preset && it.file == p.file && it.result.file.isFile }
             if (have != null) {

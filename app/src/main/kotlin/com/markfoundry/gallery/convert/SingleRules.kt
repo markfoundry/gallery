@@ -42,6 +42,9 @@ object SingleRules {
 
     private val fileTimeDates = setOf(DateSource.MODIFIED, DateSource.ADDED, DateSource.UNKNOWN)
 
+    /** Warnings that start ticked: the bulk tool's "Trim odd-size photos" is on by default, and a pixel row is a small loss. */
+    val DEFAULT_ACCEPTED: Set<SkipReason> = setOf(SkipReason.ODD_SIZE)
+
     /** What [reason] means for one chosen photo, or null when it does not apply (the week rule, the editor's own names). */
     fun decide(reason: SkipReason, fate: JpgFate): Finding? {
         fun block(text: String) = Finding(reason, Kind.BLOCK, text)
@@ -71,7 +74,10 @@ object SingleRules {
                 "The most vivid colours are toned down in the HEIC. The JPG keeps them.",
                 "The most vivid colours are toned down for good when the JPG leaves Trash.",
             )
-            SkipReason.ODD_SIZE -> note("The width or height is an odd number, so one pixel row or column is trimmed.")
+            SkipReason.ODD_SIZE -> accept(
+                "The width or height is an odd number, so the HEIC loses one pixel row or column. The JPG keeps it.",
+                "The width or height is an odd number, so one pixel row or column is lost when the JPG leaves Trash.",
+            )
             SkipReason.ALREADY_SMALL -> note("This file is already small, so the HEIC may barely be smaller.")
             SkipReason.NO_OWN_DATE -> note("This photo has no date of its own, so the new file keeps the old file's date.")
             SkipReason.NOT_JPEG -> block("Only JPGs can be converted to HEIC.")
@@ -115,7 +121,8 @@ object SingleRules {
         val samsung = file.trailer?.let(SamsungTrailer::kindOf)
         if (file.features.motionPhoto || samsung == SamsungTrailer.Kind.MOTION) out += SkipReason.MOTION_PHOTO
         if (file.features.ultraHdr) out += SkipReason.ULTRA_HDR
-        if (info.mpfSecondarySizes.any { it > SkipRules.MPF_EXTRA_LIMIT }) out += SkipReason.EXTRA_IMAGES
+        // As the bulk tool reads it: an Ultra HDR file's one big picture is its gain map, not an extra image.
+        if (info.mpfSecondarySizes.any { it > SkipRules.MPF_EXTRA_LIMIT } && (!file.features.ultraHdr || info.mpfSecondarySizes.size > 1)) out += SkipReason.EXTRA_IMAGES
         if (!info.trusted) out += SkipReason.UNUSUAL_JPEG
         when (samsung) {
             SamsungTrailer.Kind.EDIT_HISTORY -> out += SkipReason.SAMSUNG_EDITS
@@ -131,9 +138,9 @@ object SingleRules {
     fun assess(f: Facts, fate: JpgFate): Assessment = Assessment(findings(f, fate))
 
     /**
-     * The bytes after the picture (the moving part, a gain map, a second image) are what the owner already accepted to
-     * lose; the check that every trailing byte is explained ([SkipRules.trailing]) then must not block them.
+     * The moving part of a Motion Photo is what the owner already accepted to lose: the check that every trailing byte is
+     * explained ([SkipRules.trailing]) then must not block it. A gain map and extra images are explained by the
+     * multi-picture index instead ([SkipRules.mpfBytes]), so a file with more bytes than that still stays.
      */
-    fun explainsTrailingData(accepted: Set<SkipReason>): Boolean =
-        accepted.any { it == SkipReason.MOTION_PHOTO || it == SkipReason.ULTRA_HDR || it == SkipReason.EXTRA_IMAGES }
+    fun explainsTrailingData(accepted: Set<SkipReason>): Boolean = SkipReason.MOTION_PHOTO in accepted
 }
