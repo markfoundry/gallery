@@ -1,8 +1,47 @@
-# App icon: Persimmon
+# App icon: Persimmon (round 3, applied) and the round-4 pick
 
 The app icon is **the persimmon**: one fruit, leaning to the right on its own shadow, with one calyx leaf lifted, on a Dusk (indigo) tile. Lit from the upper left. It replaces "Orb" (round 2), whose files are kept in `docs/brand/old/`.
 
 Concept sentence (playbook gate G0): "A persimmon leaning on its shadow, one calyx leaf lifted." Name a stranger uses: "the persimmon". Why it belongs here: the app's accent colour is Persimmon, so the fruit is the app's own object, not a stock photo-app idea.
+
+## Round 4: six finalists to pick from (the persimmon was rejected)
+
+The owner asked for another round after round 3 and gave no reason. Round 4 is a wide spread in three families, not one recommendation. **The app still carries the round-3 persimmon; nothing below is applied yet.** Pick sheet: `docs/brand/round4-pick-sheet.png` (six numbered icons, 48 and 24 px on light and dark, circle, squircle and teardrop masks).
+
+The playbook's "crowded motif" rule (K3) was relaxed for this round on the coordinator's instruction, because it pushed the work towards literal objects: prints, a framed picture and a sunset image are allowed again. The distance rule stays: no petal pinwheel or flower, no four-colour arrangement, no lens, no flat sun-over-hills glyph. K3 is still scored by the playbook's letter below, so every concept that shows a print or a sunset loses that point and, strictly, a star item.
+
+| # | Family | Concept | Ground | What it tries | Score |
+| --- | --- | --- | --- | --- | --- |
+| 1 | A glass abstract | Glass fan: three panes of coloured glass fanned from one corner, a disc of light in the front one | pearl (light) | The luminous, colourful, abstract look of the reference icons with a different construction; colours mix where panes overlap | 20 |
+| 2 | A glass abstract | Prism frame: a clear glass frame, white light in, a fan of colour out | ink (dark navy) | "Light becomes a picture" as an abstract mark | 19 |
+| 3 | B imaged object | Notched print: a thick glossy print with a bite out of its corner, the small persimmon sitting in the bite | apricot cream (light) | Says photos at once; the bite and the fruit make it ownable | 20 |
+| 4 | B imaged object | Peeled print: a print peeling at one corner, persimmon underside, a second picture beneath | dusk (violet) | The plainest "photos" read, with the brand colour on the peel | 20 |
+| 5 | C persimmon, photo first | Persimmon print: a thick print cut in the fruit's shape, calyx as a clip on its top edge | ember (dark warm) | Photo first, fruit second | 21 |
+| 6 | C persimmon, photo first | Glass persimmon: the round-3 fruit as glass with the picture inside it | peach (warm light) | Keeps the 3D character, adds the picture | 21 |
+
+Points lost (0 on these items, 1 elsewhere):
+
+- **1 Glass fan:** K3 (a fan of cards is close to stacked prints), K7 (grey contrast 1.93), K22 (a pale tile is soft on a light wallpaper), K23 (rose is not in the palette), K24 (the kit is not rebuilt for it).
+- **2 Prism frame:** K2 (reads as a crop or edit tool), K3 (a fan of four colours), K9 (mush at 24 px), K22, K23, K24.
+- **3 Notched print:** K1 (two objects: print and fruit), K3 (a sunset in a frame), K22, K24, K12 (a rounded square inside a squircle mask).
+- **4 Peeled print:** K3, K6 (the silhouette is a rounded square with one corner turned: a star item), K12, K22, K24.
+- **5 Persimmon print:** K3, K12 (a blob that nearly fills the round mask), K22, K24.
+- **6 Glass persimmon:** K3, K7 (grey contrast 1.64 on the peach ground), K22, K24.
+
+None reaches 22. That is the honest result of scoring a photo-literal round with a list that was written to push away from photo-literal icons; the owner decides by eye.
+
+Measured (`tmp/bt.py`): all six pass the safe zone (solid 27.3 to 32.0 dp, shadow 29.4 to 33.0 dp), all have at most 3 hue families, all have their most saturated pixels in the Persimmon band (hue 32 to 42). Grey contrast: 1.93, 7.20, 2.04, 4.30, 4.85, 1.64. The first render of the notched print and the persimmon print overran the safe zone (35.3 and 33.7 dp) and both were scaled down; the first prism had its saturated pixels at hue 281 and its bands were re-coloured.
+
+**Ranking by "would a normal person say photos?"** (the designer's own look at the 48 px row, not an outside test): 4, 3, 5, 1, 6, 2.
+**Ranking by score:** 5 and 6 (21), then 1, 3 and 4 (20), then 2 (19).
+
+The "photograph" in sets 3 to 6 is drawn by the renderer (`richPhoto`: last light over water with clouds, far ridges, a glitter path, reeds; and out-of-focus lights), seeded, never a real photo.
+
+To apply one: `tools/icon3d/apply.sh <n>` copies `docs/brand/round4/<n>/` (background.webp, foreground.webp, monochrome.xml, icon-512.png, masks.png) into the app's icon layers, the themed layer and `docs/brand/icon-512.png`. The brand kit, favicon and site logo are still the persimmon's and would need rebuilding for the chosen set (the kit generator is tied to the persimmon layers today).
+
+To regenerate: `tmp/icon/render <glassfan|prism|notch|peel|diecut|glasskaki> tmp/icon`, then `mono`, `sheet`, and `tmp/icon/render pick tmp/icon docs/brand/round4-pick-sheet.png`.
+
+Not verified for round 4: real launcher masks, the monochrome layers beyond a look at full size, any outside blind test.
 
 ## How we got here
 
