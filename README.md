@@ -74,6 +74,7 @@ Change one of a look's settings and it becomes Custom, so your tweaks are kept. 
 - Videos start muted. Choose Off, Muted or With sound.
 - GIFs and animated WebP play. Motion Photos play their moving part.
 - **Cut out subject** (More menu): lifts the person, pet or object out of the background on the phone. Preview it on see-through, white, black or colour, soften the edge, add a white sticker border, then share it as a PNG, save it as a new PNG copy or copy it. The original is never changed.
+- Rotate left or right keeps the file's format and size: a JPEG changes only its orientation, a HEIC changes only its rotation flag and stays a HEIC of the same size. PNG and WebP are saved as a rotated copy in the same format. A JPEG copy is made only if you ask for it, and animated pictures are not rotated.
 
 ### Editing
 
