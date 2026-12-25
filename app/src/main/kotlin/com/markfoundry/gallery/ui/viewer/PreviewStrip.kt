@@ -1,6 +1,9 @@
 package com.markfoundry.gallery.ui.viewer
 
 import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.snapping.SnapPosition
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -44,6 +48,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.pointerInput
@@ -194,13 +199,26 @@ internal fun rememberPreviewStrip(pager: PagerState, count: () -> Int): PreviewS
 }
 
 /**
- * The strip itself (above the toolbar pill, inside the viewer's bottom chrome). Tap an item to jump to it; drag or
- * fling to scrub. Dot: square photos and a white frame; other Looks: the tile corner (at most [Corners.thumb]) and an
- * accent ring. TalkBack hears one node, "Preview strip, Photo 12 of 340", with Previous and Next; the pager stays the
- * main way to move.
+ * The strip's place above the toolbar pill. Its room is kept while it fades in and out (a fade only), so the chrome
+ * around it is not laid out again on each frame of the fade.
  */
 @Composable
-internal fun PreviewStrip(state: PreviewStripState, items: List<MediaItem>, colors: ViewerColors, modifier: Modifier = Modifier) {
+internal fun PreviewStripSlot(state: PreviewStripState, shown: Boolean, items: List<MediaItem>, colors: ViewerColors) {
+    val motion = LocalMotion.current
+    Box(Modifier.fillMaxWidth().height(StripSizes.strip)) {
+        AnimatedVisibility(visible = shown, enter = fadeIn(motion.effects()), exit = fadeOut(motion.effectsFast())) {
+            PreviewStrip(state, items, colors)
+        }
+    }
+}
+
+/**
+ * The strip itself (inside the viewer's bottom chrome). Tap an item to jump to it; drag or fling to scrub. Dot: square
+ * photos and a white frame; other Looks: the tile corner (at most [Corners.thumb]) and an accent ring. TalkBack hears
+ * one node, "Preview strip, Photo 12 of 340", with Previous and Next; the pager stays the main way to move.
+ */
+@Composable
+private fun PreviewStrip(state: PreviewStripState, items: List<MediaItem>, colors: ViewerColors, modifier: Modifier = Modifier) {
     val tokens = LocalLookTokens.current
     val dot = LocalUiStyle.current.isDot
     val reduced by rememberUpdatedState(LocalMotion.current.reduced)
@@ -209,7 +227,7 @@ internal fun PreviewStrip(state: PreviewStripState, items: List<MediaItem>, colo
     val itemW = stripItemWidth(tokens)
     val corner = if (dot) Corners.none else minOf(tokens.tileCorner, Corners.thumb)
     val shape: Shape = if (dot) RectangleShape else RoundedCornerShape(corner)
-    val ring = if (dot) Color.White else MaterialTheme.colorScheme.primary
+    val ring = if (dot) Color.White else stripRingColor(colors)
     val placeholder = colors.content.copy(alpha = PLACEHOLDER_ALPHA)
     val play = rememberVectorPainter(Icons.Filled.PlayArrow)
     val count by rememberUpdatedState(items.size)
@@ -254,6 +272,18 @@ internal fun PreviewStrip(state: PreviewStripState, items: List<MediaItem>, colo
             StripA11y(state, items, Modifier.matchParentSize())
         }
     }
+}
+
+/**
+ * The accent of the ring, readable on the viewer's background: the light accent on a dark viewer, the theme's own on a
+ * light one. A light app theme's `primary` is dark (navy with wallpaper colours) and vanishes on the black viewer, so
+ * there the ring takes `inversePrimary`, the light tone of the same accent.
+ */
+@Composable
+private fun stripRingColor(colors: ViewerColors): Color {
+    val cs = MaterialTheme.colorScheme
+    val lightTheme = cs.surface.luminance() > 0.5f
+    return if (colors.lightIcons == lightTheme) cs.inversePrimary else cs.primary
 }
 
 /** The ring around the middle slot: square under Dot ([corner] 0), else the item's corner plus the outset. */

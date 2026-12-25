@@ -11,6 +11,8 @@ object StripSizes {
     val itemTall: Dp = 45.dp
     val gap: Dp = 6.dp
     val padding: Dp = 8.dp
+    /** The whole strip: an item and its padding above and below. */
+    val strip: Dp = item + padding * 2
     /** The ring around the middle item: its stroke, and how far its centre line sits outside the item. */
     val ring: Dp = 2.dp
     val ringOutset: Dp = 2.dp

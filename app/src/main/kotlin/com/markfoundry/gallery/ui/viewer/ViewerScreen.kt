@@ -656,13 +656,7 @@ private fun ViewerContent(
                     enter = fadeIn(motion.effects()) + expandVertically(motion.spatial(IntSize.VisibilityThreshold), Alignment.Top),
                     exit = fadeOut(motion.effectsFast()) + shrinkVertically(motion.spatialFast(IntSize.VisibilityThreshold), Alignment.Top),
                 ) { VideoControls(video, colors) }
-                if (strip != null) {
-                    AnimatedVisibility(
-                        visible = stripShown,
-                        enter = fadeIn(motion.effects()) + expandVertically(motion.spatial(IntSize.VisibilityThreshold), Alignment.Top),
-                        exit = fadeOut(motion.effectsFast()) + shrinkVertically(motion.spatialFast(IntSize.VisibilityThreshold), Alignment.Top),
-                    ) { PreviewStrip(strip, items, colors) }
-                }
+                if (strip != null && items.size > 1) PreviewStripSlot(strip, stripShown, items, colors)
                 // Room for the toolbar in the shell's bottom slot.
                 Spacer(Modifier.height(inset + Spacing.barHeight + Spacing.barBottom + Spacing.xs))
             }
@@ -699,7 +693,7 @@ private fun ViewerContent(
                     // The bar's clearance is 0 until the shell has measured it (first frame, after a theme change): never negative.
                     .padding(bottom = if (toolbarUp) (barHost.clearance + Spacing.sm - Spacing.m).coerceAtLeast(0.dp) else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + Spacing.sm)
                     // Above the preview strip while it shows.
-                    .padding(bottom = if (toolbarUp && stripShown) StripSizes.item + StripSizes.padding * 2 else 0.dp),
+                    .padding(bottom = if (toolbarUp && strip != null && items.size > 1) StripSizes.strip else 0.dp),
             )
         }
     }
