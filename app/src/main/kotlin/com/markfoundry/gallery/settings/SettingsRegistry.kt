@@ -586,7 +586,7 @@ object SettingsRegistry {
     )
     val blurInViewer = ToggleSetting(
         "blurInViewer", "Blur also in the viewer until tapped",
-        "A photo from a blurred folder opens blurred. Tap it to show it",
+        "Photos you swipe to in a blurred folder are always blurred until tapped. This blurs the one you opened too",
         Page.PRIVACY, false,
         listOf("blur", "blurred", "private", "viewer", "tap", "hide", "folder", "reveal"),
         { it.blurInViewer }, { s, v -> s.copy(blurInViewer = v) },

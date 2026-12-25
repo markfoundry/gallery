@@ -125,7 +125,8 @@ import com.markfoundry.gallery.ml.cutout.CutoutSupport
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
-import com.markfoundry.gallery.ui.privacy.SecureViewerPage
+import com.markfoundry.gallery.ui.privacy.SecureViewerPages
+import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.dates.DateEditDialog
@@ -168,6 +169,7 @@ fun ViewerScreen(
     onClose: () -> Unit,
     onEdit: ((MediaItem) -> Unit)? = null,
     onShowInFolder: ((String) -> Unit)? = null,
+    onOpenVault: (() -> Unit)? = null, // blurfix2: the lock a covered page asks before it shows
 ) {
     val session by vm.viewer.collectAsStateWithLifecycle()
     // Built with each load off the main thread: opening a photo in a large library does not index it again.
@@ -197,7 +199,7 @@ fun ViewerScreen(
         return
     }
 
-    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, items, liveById, settings, colors, actions, onClose, onEdit, onShowInFolder)
+    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, items, liveById, settings, colors, actions, onClose, onEdit, onShowInFolder, onOpenVault)
 }
 
 /** What the user did that only shows its result after the library reloads (or a system dialog is confirmed). */
@@ -225,6 +227,7 @@ private fun ViewerContent(
     onClose: () -> Unit,
     onEdit: ((MediaItem) -> Unit)?,
     onShowInFolder: ((String) -> Unit)?,
+    onOpenVault: (() -> Unit)?,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -351,11 +354,19 @@ private fun ViewerContent(
     val video = rememberViewerVideo(muted = false, settings.videoLoop)
     val autoplay = rememberVideoAutoplay(video, settings.videoAutoplayMode, touchExploration, sheetFull = sheet.detent == SheetMath.Detent.FULL)
     val motionPhotos = rememberMotionPhotos(video)
-    // statsblur: a page still covered by "Blur also in the viewer until tapped" plays and probes nothing.
-    val veil = rememberViewerVeil(settings.blurInViewer)
-    // A photo of a blurred folder shown sharp must not be in the Recents card either (docs/PRIVATE-BLUR.md).
-    val onPage = items.getOrNull(pager.currentPage)
-    SecureViewerPage(onPage, covered = onPage != null && veil.covers(onPage))
+    // blurfix2: a page of a blurred folder is covered unless it is the photo the user opened (docs/PRIVATE-BLUR.md); a
+    // covered page plays and probes nothing, and showing one reached by swiping asks the Vault's lock like Show does.
+    val veil = rememberViewerVeil(settings.blurInViewer, startId)
+    val revealGate = rememberRevealGate(onOpenVault, ::say)
+    // A photo of a blurred folder shown sharp must not be in the Recents card either, and a half-visible one during a
+    // swipe must not be in a screenshot: the window is held while any page on screen is a sharp photo of a marked folder.
+    SecureViewerPages(
+        onScreen = {
+            val shown = pager.layoutInfo.visiblePagesInfo.mapNotNull { currentItems.getOrNull(it.index) }
+            shown + listOfNotNull(currentItems.getOrNull(pager.currentPage))
+        },
+        covered = veil::covers,
+    )
     val settled = items.getOrNull(pager.settledPage)?.takeUnless { veil.covers(it) }
     LaunchedEffect(settled?.id) {
         motionPhotos.stop()
@@ -534,7 +545,11 @@ private fun ViewerContent(
             }
             val description = ViewerText.imageDescription(item.isVideo, item.takenMs, item.dateSource, zone, locale, is24h)
             if (veil.covers(item)) {
-                BlurredViewerPage(item, onReveal = { veil.reveal(item.id) }, modifier = pageModifier) // statsblur
+                BlurredViewerPage(
+                    item,
+                    onReveal = { if (veil.needsGate(item)) revealGate.request { veil.reveal(item.id) } else veil.reveal(item.id) },
+                    modifier = pageModifier,
+                ) // statsblur
             } else if (item.isVideo) {
                 VideoPage(
                     item = item,

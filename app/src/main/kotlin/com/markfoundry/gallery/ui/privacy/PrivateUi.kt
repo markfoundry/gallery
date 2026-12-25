@@ -39,7 +39,7 @@ object PrivateText {
     const val ALBUM_ACTION_OFF = "Unblur thumbnails"
     const val ALBUM_SUPPORT = "Hides pictures from a glance. Not security"
     const val IN_VIEWER = "Blur also in the viewer until tapped"
-    const val IN_VIEWER_WHY = "A photo from a blurred folder opens blurred. Tap it to show it"
+    const val IN_VIEWER_WHY = "Photos you swipe to in a blurred folder are always blurred until tapped. This blurs the one you opened too"
 
     fun foldersLine(count: Int): String = if (count == 1) "1 folder is blurred" else "$count folders are blurred"
     fun shownLine(shown: Boolean): String = if (shown) "Shown until you leave" else "Blurred again when you leave"

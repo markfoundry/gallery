@@ -10,9 +10,25 @@ secure place; the screens say so in the same words ("Hides pictures from a glanc
 - Album options > "Blur thumbnails" / "Unblur thumbnails" on any real folder album. Persisted in `private_folders.json`.
 - Library: while any folder is blurred a row "Show blurred folders" appears under the tools; Settings > Privacy has a
   "Blurred folders" card with the same switch and a per-folder "Unblur".
-- Settings > Privacy > "Blur also in the viewer until tapped" (default off): a photo of a blurred folder opens as a
-  blurred picture with "Blurred. Tap to show"; one tap shows that photo for this viewing. It is an Advanced setting in
-  the registry, so in Simple mode the same switch also sits in the "Blurred folders" card once a folder is blurred.
+- The viewer covers pages of blurred folders (the page-cover rule, `ViewerVeil`): a page shows as a blurred picture with
+  "Blurred. Tap to show", and one tap shows that page for this viewing. The photo you OPENED by tapping it in a grid is
+  the one exception: opening it was the deliberate act, so it is shown sharp. Every page you reach by SWIPING is covered
+  and asks the same lock as "Show blurred folders" (`RevealGate`: the Vault's fingerprint or face prompt, the Vault's own
+  screen for a PIN-only Vault, nothing when no Vault is set up or it is open), because a friend who swipes on from an
+  unblurred photo must not see the blurred folder's photos or get them with a bare tap.
+- Settings > Privacy > "Blur also in the viewer until tapped" (default off): turns the exception off. The photo you
+  opened is covered too, and a tap shows it (a plain tap, no lock: you just opened it yourself). It is an Advanced
+  setting in the registry, so in Simple mode the same switch also sits in the "Blurred folders" card once a folder is blurred.
+
+  | Page | setting off | setting on |
+  |---|---|---|
+  | the photo opened by tap | shown | covered, plain tap shows it |
+  | a page reached by swiping | covered, tap asks the lock | covered, tap asks the lock |
+  | any page of a folder that is not blurred, or after "Show blurred folders" | shown | shown |
+
+  A page shown by a tap is covered again when the app leaves the screen, except the opened photo with the setting off
+  (it stays as it always was). Nothing moves "the opened photo" while the user pages, so rotating the phone cannot turn
+  a swiped page into the opened one.
 - Settings > Privacy > "Hide app preview in recent apps" (default off): the app switcher shows a blank card
   (FLAG_SECURE through the Vault's own reference-counted `VaultSecureWindow`). Side effect, said in the copy:
   screenshots and screen recording are blocked in the app while it is on. It covers every screen of the app
@@ -27,8 +43,9 @@ secure place; the screens say so in the same words ("Hides pictures from a glanc
 
 The Recents card is taken as the app leaves, before the screen draws once more, so blur coming back on at `onStop` is
 too late for it. The window therefore holds the Vault's secure window (`SecureScreen`, `ui/privacy/SecureScreen.kt`)
-while blurred folders are shown, and while a photo of a blurred folder is open sharp in the viewer (the setting
-"Blur also in the viewer" off, or the photo tapped open). While it is held, screenshots and screen recording are
+while blurred folders are shown, and while any page on screen in the viewer is a sharp photo of a blurred folder (the
+opened photo, or a page the user showed). A half-visible page during a swipe counts too. The editor and Cut out hold it
+for as long as the photo they show is in a blurred folder. While it is held, screenshots and screen recording are
 blocked, as with "Hide app preview". The hold is released by the next draw after the app returns.
 
 ## Reveal gate (reused, nothing invented)
@@ -75,8 +92,8 @@ review and the compare pager (the full-size picture there is not loaded for a bl
 Settings, and the system picker (`PickActivity`).
 
 Viewer: the preview strip and the scrub preview follow the folder rule (blurred unless revealed). The photo page itself
-follows "Blur also in the viewer until tapped" (`ViewerVeil`); with it off, opening a photo is the deliberate act and
-shows it (`MediaThumb.revealed`).
+follows the page-cover rule above (`ViewerVeil`): the photo opened by tap is shown (`MediaThumb.revealed`) unless
+"Blur also in the viewer until tapped" is on; pages reached by swiping are covered.
 
 Faces: People face crops (`FaceCrop`) of photos in blurred folders are drawn blurred too. A crop is blurred by where its
 photo is now, not where it was when the crop was made: People hands the crops the library's current folder for each

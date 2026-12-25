@@ -457,6 +457,7 @@ private fun Routes(
                             nav.popBackStack()
                         },
                         onEdit = { item -> nav.navigate("editor/${item.id}") },
+                        onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } }, // blurfix2: the lock for a covered page
                         onShowInFolder = { key ->
                             vm.closeViewer()
                             nav.popBackStack()

@@ -1,6 +1,10 @@
 package com.markfoundry.gallery.ui.privacy
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.PrivateFolders
@@ -19,6 +23,13 @@ object SecureScreen {
     /** A viewer page showing [item] sharp although its folder is blurred ([covered]: the veil still hides it). */
     fun holdsViewerPage(folders: PrivateFolders, item: MediaItem?, covered: Boolean): Boolean =
         item != null && !covered && folders.isMarked(Albums.keyOf(item))
+
+    /**
+     * The viewer shows more than one page while the user swipes: the window is held while any page on screen is a sharp
+     * photo of a marked folder, so a half-visible one is never in a screenshot or the Recents card.
+     */
+    fun holdsViewerPages(folders: PrivateFolders, onScreen: List<MediaItem>, covered: (MediaItem) -> Boolean): Boolean =
+        onScreen.any { holdsViewerPage(folders, it, covered(it)) }
 }
 
 /** The app window's hold: [hidePreview] is the Settings > Privacy switch. */
@@ -31,4 +42,16 @@ fun SecureAppWindow(hidePreview: Boolean) {
 @Composable
 fun SecureViewerPage(item: MediaItem?, covered: Boolean) {
     if (SecureScreen.holdsViewerPage(PrivateBlur.current, item, covered)) VaultSecureWindow()
+}
+
+/**
+ * The viewer's hold: [onScreen] lists the pages showing now (read inside, so a swipe does not recompose the caller),
+ * [covered] says which of them the veil hides.
+ */
+@Composable
+fun SecureViewerPages(onScreen: () -> List<MediaItem>, covered: (MediaItem) -> Boolean) {
+    val pages = rememberUpdatedState(onScreen)
+    val hidden = rememberUpdatedState(covered)
+    val hold by remember { derivedStateOf { SecureScreen.holdsViewerPages(PrivateBlur.current, pages.value(), hidden.value) } }
+    if (hold) VaultSecureWindow()
 }
