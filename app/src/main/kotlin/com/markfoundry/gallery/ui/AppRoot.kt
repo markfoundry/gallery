@@ -75,6 +75,7 @@ import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.CleanupEngine
+import com.markfoundry.gallery.domain.BlurredCopies
 import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.domain.CollectionKind
 import com.markfoundry.gallery.settings.AppSettings
@@ -110,6 +111,8 @@ import com.markfoundry.gallery.ui.library.PhotosTab
 import com.markfoundry.gallery.ui.map.MapEntry // worldmap
 import com.markfoundry.gallery.ui.editor.EditorScreen
 import com.markfoundry.gallery.ui.editor.showSavedCopy
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.showCopyNote
 import com.markfoundry.gallery.ui.memories.MemoriesEntry
 import com.markfoundry.gallery.ui.memories.MemoryStrip
 import com.markfoundry.gallery.ui.onboarding.LibraryLoading
@@ -476,8 +479,14 @@ private fun Routes(
                             onSaved = { copy ->
                                 nav.popBackStack()
                                 scope.launch {
-                                    messages.showSavedCopy {
-                                        vm.items.value?.firstOrNull { it.id == copy.id }?.let { open(listOf(it), 0) }
+                                    // blurfix2: a copy of a blurred photo that landed in a folder nothing blurs says so instead of "View".
+                                    val note = BlurredCopies.note(target, copy.relativePath, PrivateBlur.current)
+                                    if (note != null) {
+                                        messages.showCopyNote(note)
+                                    } else {
+                                        messages.showSavedCopy {
+                                            vm.items.value?.firstOrNull { it.id == copy.id }?.let { open(listOf(it), 0) }
+                                        }
                                     }
                                 }
                             },

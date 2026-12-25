@@ -120,6 +120,8 @@ import com.markfoundry.gallery.data.MotionPhotoReader
 import com.markfoundry.gallery.data.ViewerSession
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.domain.BlurredCopies
+import com.markfoundry.gallery.domain.CopyNote
 import com.markfoundry.gallery.domain.ViewerPaging
 import com.markfoundry.gallery.ml.cutout.CutoutSupport
 import com.markfoundry.gallery.settings.AppSettings
@@ -128,7 +130,9 @@ import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
 import com.markfoundry.gallery.ui.privacy.CoveredPage
 import com.markfoundry.gallery.ui.privacy.PageAction
 import com.markfoundry.gallery.ui.privacy.SecureViewerPages
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.privacy.rememberRevealGate
+import com.markfoundry.gallery.ui.privacy.showCopyNote
 import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.dates.DateEditDialog
@@ -456,11 +460,12 @@ private fun ViewerContent(
         }
     }
 
-    fun report(result: WriteResult, done: String, verb: String) {
+    fun report(result: WriteResult, done: String, verb: String, copyNote: CopyNote? = null) {
         when (result) {
             WriteResult.DONE, WriteResult.COPIED -> {
                 haptics.perform(HapticFeedbackType.Confirm)
-                say(done)
+                // A copy that landed where nothing is blurred says so instead (blurfix2), with one tap to blur that folder.
+                if (copyNote != null) scope.launch { snackbars.showCopyNote(copyNote) } else say(done)
                 vm.refresh()
             }
             WriteResult.CANCELLED -> Unit
@@ -473,9 +478,11 @@ private fun ViewerContent(
 
     fun rotate(item: MediaItem, degrees: Int) {
         scope.launch {
-            val r = actions.rotate(item, degrees)
+            val rotated = actions.rotateNoting(item, degrees)
+            val r = rotated.result
             if (r == WriteResult.DONE) forgetCachedImages(context, item)
-            report(r, if (r == WriteResult.COPIED) "Saved a rotated copy" else "Rotated", "rotate")
+            val note = BlurredCopies.note(item, rotated.copyPath, PrivateBlur.current)
+            report(r, if (r == WriteResult.COPIED) "Saved a rotated copy" else "Rotated", "rotate", note)
         }
     }
 
@@ -654,14 +661,14 @@ private fun ViewerContent(
                             onRotate = { degrees -> rotate(current, degrees) },
                             onSaveClip = { clip ->
                                 scope.launch {
-                                    val ok = withContext(Dispatchers.IO) { MotionFiles.saveClip(context, current, clip) }
-                                    report(if (ok) WriteResult.DONE else WriteResult.FAILED, "Saved the video as a copy", "save the video")
+                                    val saved = withContext(Dispatchers.IO) { MotionFiles.saveClip(context, current, clip) }
+                                    report(if (saved != null) WriteResult.DONE else WriteResult.FAILED, "Saved the video as a copy", "save the video", BlurredCopies.note(current, saved?.path, PrivateBlur.current))
                                 }
                             },
                             onSaveStill = { clip ->
                                 scope.launch {
-                                    val ok = withContext(Dispatchers.IO) { MotionFiles.saveStill(context, current, clip) }
-                                    report(if (ok) WriteResult.DONE else WriteResult.FAILED, "Saved the still as a copy", "save the still")
+                                    val saved = withContext(Dispatchers.IO) { MotionFiles.saveStill(context, current, clip) }
+                                    report(if (saved != null) WriteResult.DONE else WriteResult.FAILED, "Saved the still as a copy", "save the still", BlurredCopies.note(current, saved?.path, PrivateBlur.current))
                                 }
                             },
                             onCutOut = if (offers(PageAction.CUT_OUT) && CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutId = current.id }) else null, // cutout

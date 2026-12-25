@@ -100,6 +100,15 @@ photo is now, not where it was when the crop was made: People hands the crops th
 photo (`LocalFacePhotos`), so a photo moved into a blurred folder is re-blurred at once and one moved out gets its
 sharp crop back. Where the library is not known the folder is read from MediaStore for each crop that is made.
 
+Copies the app makes (blurfix2): a rotated copy, an edited copy, a cut-out, the still or clip of a Motion Photo. A copy
+of a photo from a blurred folder tries that folder first (`BlurredCopies.folders`: rotate, Motion Photo and now Cut out).
+The system only takes some folders per media type (photos: DCIM/ and Pictures/), so a photo from `Download/` or
+WhatsApp Images cannot get its copy next to it: the copy goes to `Pictures/` or `Pictures/Edited/` as before, and the
+screen says "The copy is in <folder> and is not blurred" with a one-tap "Blur that folder too" (`BlurredCopies.note`,
+read from the RELATIVE_PATH MediaStore stored, not from the folder asked for). Not covered: "Copy to folder" (the user
+picks the folder), and the copies a date or location edit makes with "keep the original" (they sit next to the original,
+and only fall back to `Pictures/` or `Movies/` when its folder will not take them; no note there yet).
+
 Not covered, by design or by limit:
 
 - The Vault: its items are encrypted copies, not in a blurred folder; the Vault grid has its own tile source.

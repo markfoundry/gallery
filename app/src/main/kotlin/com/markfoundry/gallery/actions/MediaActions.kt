@@ -143,6 +143,13 @@ class MediaActions internal constructor(
      */
     suspend fun rotate(item: MediaItem, degrees: Int): WriteResult = withContext(Dispatchers.IO) { RotateEngine(Rotating()).rotate(item, degrees) }
 
+    /** [rotate] that also says where a rotated copy landed ([RotatedAt.copyPath], null unless the result is [WriteResult.COPIED]). */
+    suspend fun rotateNoting(item: MediaItem, degrees: Int): RotatedAt = withContext(Dispatchers.IO) {
+        val port = Rotating()
+        val result = RotateEngine(port).rotate(item, degrees)
+        RotatedAt(result, port.landed.takeIf { result == WriteResult.COPIED })
+    }
+
     /**
      * Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. The
      * copy carries only a date the user set or the camera recorded ([fileDateMs]), never an estimate.
@@ -415,8 +422,16 @@ class MediaActions internal constructor(
             true
         }.getOrDefault(false)
 
-        override fun saveCopy(item: MediaItem, file: File): Boolean =
-            LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.fileDateMs, file) != null
+        /** Where the last rotated copy landed (the folder MediaStore stored). */
+        var landed: String? = null
+
+        override fun saveCopy(item: MediaItem, file: File): Boolean = insertRotated(item, file)
+
+        private fun insertRotated(item: MediaItem, file: File): Boolean {
+            val copy = LibraryCopies.insertAt(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.fileDateMs, file) ?: return false
+            landed = copy.path
+            return true
+        }
 
         override fun reencodedCopy(item: MediaItem, degrees: Int): Boolean {
             val temp = File(app.cacheDir, "rotate-${System.nanoTime()}.jpg")
@@ -432,7 +447,7 @@ class MediaActions internal constructor(
                 }
                 val turned = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees.toFloat()) }, true)
                 FileOutputStream(temp).use { turned.compress(Bitmap.CompressFormat.JPEG, 95, it) }
-                LibraryCopies.insert(app, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, rotatedName(item), "image/jpeg", listOf(item.relativePath, "Pictures/"), item.fileDateMs, temp) != null
+                insertRotated(item, temp)
             } catch (e: Throwable) {
                 // Out of memory included: the original is untouched, the screen says it could not rotate.
                 Log.w(TAG, "reencodedCopy: ${item.id} (${item.mime})", e)

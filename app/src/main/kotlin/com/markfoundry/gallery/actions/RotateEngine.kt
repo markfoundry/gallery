@@ -6,6 +6,9 @@ import java.io.File
 /** What a write did, so the screen can say it in one snackbar (design 5.46). */
 enum class WriteResult { DONE, COPIED, CANCELLED, FAILED }
 
+/** A rotate's [result], and for [WriteResult.COPIED] the folder the rotated copy landed in ([copyPath], MediaStore's RELATIVE_PATH). */
+class RotatedAt(val result: WriteResult, val copyPath: String?)
+
 /** What the rotate needs from the phone (MediaStore, the cache, ExifInterface), or a fake in tests. */
 interface RotatePort {
     /** ACCESS_MEDIA_LOCATION: [open] and [copyToTemp] give the original bytes. Without it the rotate is a copy. */

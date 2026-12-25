@@ -105,6 +105,7 @@ import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.editor.EditorBackground
 import com.markfoundry.gallery.ui.editor.EditorTheme
 import com.markfoundry.gallery.ui.privacy.SecureViewerPage
+import com.markfoundry.gallery.ui.privacy.showCopyNote
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.HeaderSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -146,6 +147,7 @@ internal fun CutoutScreen(
                 say = { text -> scope.launch { snackbars.currentSnackbarData?.dismiss(); snackbars.showSnackbar(text) } },
                 libraryChanged = { libraryChanged() },
                 finished = { ok -> haptics.perform(if (ok) HapticFeedbackType.Confirm else HapticFeedbackType.Reject) },
+                sayCopyNote = { note -> scope.launch { snackbars.showCopyNote(note) } },
             )
         }
         LaunchedEffect(session) { session.start() }
