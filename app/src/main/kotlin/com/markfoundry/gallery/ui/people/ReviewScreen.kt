@@ -68,6 +68,7 @@ import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -111,6 +112,7 @@ fun ReviewScreen(
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
+            windowInsets = topBarInsets(),
             title = { Text(PeopleText.reviewTitle(name)) },
             navigationIcon = { ToolbarIconButton(ToolbarAction("Close", Icons.Outlined.Close, onDone)) },
             actions = {

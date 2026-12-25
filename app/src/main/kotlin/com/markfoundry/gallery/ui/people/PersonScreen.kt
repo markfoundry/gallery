@@ -98,6 +98,7 @@ import com.markfoundry.gallery.ui.components.SelectionToolbar
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
+import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -163,6 +164,7 @@ fun PersonScreen(
                 SelectionTopBar(selection, photos)
             } else {
                 TopAppBar(
+                    windowInsets = topBarInsets(),
                     title = {
                         // The name joins the bar once the header has scrolled away.
                         AnimatedVisibility(pastHeader, enter = fadeIn(motion.effects()), exit = fadeOut(motion.effects())) {

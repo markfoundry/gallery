@@ -58,6 +58,7 @@ import com.markfoundry.gallery.ui.components.dot.DotContainerShape
 import com.markfoundry.gallery.ui.components.dot.DotProgress
 import com.markfoundry.gallery.ui.components.dot.SignalDot
 import com.markfoundry.gallery.ui.components.dot.dotOutline
+import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ml.BannerAction
@@ -274,6 +275,7 @@ private const val TRACK_ALPHA = 0.18f
 @Composable
 internal fun PeopleSelectionBar(count: Int, onClose: () -> Unit, action: String? = null, onAction: () -> Unit = {}) {
     TopAppBar(
+        windowInsets = topBarInsets(),
         title = {
             RollingCount(count, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) { n ->
                 Text(if (n == 0) "Select people" else "$n selected")

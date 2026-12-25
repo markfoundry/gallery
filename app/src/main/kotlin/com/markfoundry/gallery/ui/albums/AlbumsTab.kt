@@ -117,6 +117,7 @@ import com.markfoundry.gallery.ui.components.ToolCard
 import com.markfoundry.gallery.ui.components.ToolGroup
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
+import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
@@ -212,6 +213,7 @@ fun AlbumsTab(
         snackbarHost = { SnackbarHost(snackbar, Modifier.aboveBar()) },
         topBar = {
             LargeTopAppBar(
+                windowInsets = topBarInsets(),
                 title = { TabTitle("Library") },
                 actions = { SettingsButton() },
                 collapsedHeight = tokens.topBarHeight,

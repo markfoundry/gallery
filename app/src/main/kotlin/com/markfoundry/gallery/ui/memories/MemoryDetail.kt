@@ -78,6 +78,7 @@ import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
+import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -125,6 +126,7 @@ internal fun MemoryDetailScreen(
             BarOrSelection(selection, items) {
                 ScrolledSurface(scroll) {
                     TopAppBar(
+                        windowInsets = topBarInsets(),
                         title = {
                             Text(
                                 memory?.title.orEmpty(),

@@ -150,7 +150,7 @@ fun SelectionTopBar(
     selection: SelectionState,
     items: List<MediaItem>,
     modifier: Modifier = Modifier,
-    windowInsets: WindowInsets = TopAppBarDefaults.windowInsets,
+    windowInsets: WindowInsets = topBarInsets(),
 ) {
     val allSelected by rememberAllSelected(selection, items)
     TopAppBar(

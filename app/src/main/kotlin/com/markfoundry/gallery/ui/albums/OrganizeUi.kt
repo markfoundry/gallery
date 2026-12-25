@@ -77,6 +77,7 @@ import com.markfoundry.gallery.ui.components.SelectionTopBar
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
+import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -193,6 +194,7 @@ fun PushedTopBar(
 ) {
     ScrolledSurface(scroll, modifier) {
         TopAppBar(
+            windowInsets = topBarInsets(),
             title = {
                 Column {
                     PushedTitle(title)
