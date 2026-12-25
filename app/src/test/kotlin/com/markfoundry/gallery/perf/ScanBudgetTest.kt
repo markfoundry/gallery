@@ -125,4 +125,36 @@ class ScanBudgetTest {
         assertEquals(ScanCondition.Paused(Reason.THERMAL), ScanCondition.of(Decision(Verdict.PAUSE, Reason.THERMAL, 0f)))
         assertEquals(ScanCondition.Running, ScanCondition.of(Decision(Verdict.RUN, null, 0.4f)))
     }
+
+    // --- Thermal headroom (PowerManager.getThermalHeadroom): a charging Samsung often sits at MODERATE without being hot ---
+
+    @Test
+    fun aChargingPassOnAModerateStatusWithRoomLeftIsSlowedNotStopped() {
+        val d = ScanBudget.decide(DeviceState(thermalStatus = Thermal.MODERATE, thermalHeadroom = 0.6f, charging = true), autoAnyPower)
+        assertEquals(Verdict.SLOW, d.verdict)
+        assertEquals(Reason.THERMAL, d.reason)
+        assertEquals(ScanBudget.AUTOMATIC_CORES * ScanBudget.SLOW_SHARE, d.cores, 1e-6f)
+    }
+
+    @Test
+    fun aModerateStatusStillPausesWhenTheHeadroomIsGoneUnknownOrTheChargerIsOut() {
+        fun v(headroom: Float, charging: Boolean) = ScanBudget.decide(DeviceState(thermalStatus = Thermal.MODERATE, thermalHeadroom = headroom, charging = charging), autoAnyPower).verdict
+        assertEquals(Verdict.PAUSE, v(0.9f, true))
+        assertEquals(Verdict.PAUSE, v(Float.NaN, true))
+        assertEquals(Verdict.PAUSE, v(0.6f, false))
+    }
+
+    @Test
+    fun severeAndWorseAlwaysPauseWhateverTheHeadroom() {
+        assertEquals(Verdict.PAUSE, ScanBudget.decide(DeviceState(thermalStatus = Thermal.SEVERE, thermalHeadroom = 0.1f, charging = true), autoAnyPower).verdict)
+    }
+
+    @Test
+    fun aPhoneNearingItsThermalLimitSlowsEvenBeforeAnyStatusSaysSo() {
+        val d = ScanBudget.decide(DeviceState(thermalStatus = Thermal.NONE, thermalHeadroom = 0.95f), autoAnyPower)
+        assertEquals(Verdict.SLOW, d.verdict)
+        assertEquals(Reason.THERMAL, d.reason)
+        assertEquals(Verdict.RUN, ScanBudget.decide(DeviceState(thermalStatus = Thermal.NONE, thermalHeadroom = 0.5f), autoAnyPower).verdict)
+        assertEquals(Verdict.RUN, ScanBudget.decide(DeviceState(thermalHeadroom = Float.NaN), autoAnyPower).verdict)
+    }
 }

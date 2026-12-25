@@ -18,9 +18,4 @@ object ScanThreads {
             r.run()
         }, "scan-bg").apply { isDaemon = true }
     }.asCoroutineDispatcher()
-
-    /** For a thread that is not [dispatcher] (the place index's own): the same priority, set from inside that thread. */
-    fun lowerCurrentThread() {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-    }
 }

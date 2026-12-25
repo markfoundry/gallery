@@ -9,12 +9,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Reads how much memory the phone has left (`ActivityManager.MemoryInfo`, `/proc/meminfo` for swap) and remembers the
- * trim signals Android sends, then hands both to [MemoryPolicy]. Things that hold memory (ONNX sessions, buffer pools)
- * register a releaser; a trim of RUNNING_LOW or worse calls them all.
+ * RUNNING_* trim signals older Android sends, then hands both to a [MemoryJudge] (hysteresis included). Things that hold
+ * memory (ONNX sessions, buffer pools) register a releaser; a RUNNING_LOW or worse trim, or the app leaving the screen
+ * (UI_HIDDEN and up, the only trims Android 14 and later send), calls them all.
  */
 class MemoryGuard(context: Context) {
     private val manager = context.getSystemService(ActivityManager::class.java)
     private val trims = TrimTracker()
+    private val judge = MemoryJudge()
     private val releasers = CopyOnWriteArrayList<() -> Unit>()
 
     /** [release] is called, on whatever thread Android trims on, when memory is short. It must be quick and thread-safe. */
@@ -25,8 +27,11 @@ class MemoryGuard(context: Context) {
     /** From `Application.onTrimMemory`. */
     fun onTrim(level: Int) {
         trims.onTrim(level, SystemClock.elapsedRealtime())
-        if (MemoryPolicy.rank(level) >= 2) release()
+        if (MemoryPolicy.rank(level) >= 2 || MemoryPolicy.isLifecycleTrim(level)) release()
     }
+
+    /** The user is back in the app: a trim from before says nothing about now. */
+    fun resetTrims() = trims.reset()
 
     /** Lets go of everything registered ([onShortage]). */
     fun release() {
@@ -51,7 +56,7 @@ class MemoryGuard(context: Context) {
             totalBytes = info.totalMem, availBytes = proc?.availBytes ?: info.availMem, thresholdBytes = info.threshold,
             lowMemory = info.lowMemory, swapTotalBytes = proc?.swapTotalBytes ?: 0L, swapFreeBytes = proc?.swapFreeBytes ?: 0L,
         )
-        return MemoryPolicy.pressure(sample, trims.level(SystemClock.elapsedRealtime()))
+        return judge.judge(sample, trims.level(SystemClock.elapsedRealtime()))
     }
 
     private companion object {

@@ -1,7 +1,9 @@
 package com.markfoundry.gallery.perf
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MemoryPolicyTest {
@@ -25,13 +27,36 @@ class MemoryPolicyTest {
     }
 
     @Test
-    fun underTwiceTheSystemsLineOrAFifteenthOfTheRamIsCriticalAndTwiceThatIsSqueezed() {
+    fun underTwiceTheSystemsLineOrATenthOfTheRamIsCriticalAndTwiceThatIsSqueezed() {
         // Critical below max(2 x 500 MB, 10% of 7,100 MB) = 1,000 MB; squeezed below 2,000 MB.
         assertEquals(MemoryPressure.CRITICAL, MemoryPolicy.pressure(s24(availMb = 900)))
         assertEquals(MemoryPressure.ELEVATED, MemoryPolicy.pressure(s24(availMb = 1_000)))
-        // The owner's phone while Android was killing other apps: 1.7 GB available.
         assertEquals(MemoryPressure.ELEVATED, MemoryPolicy.pressure(s24(availMb = 1_700)))
         assertEquals(MemoryPressure.NONE, MemoryPolicy.pressure(s24(availMb = 2_000)))
+    }
+
+    @Test
+    fun theOwnersPhoneWhileAndroidKilledOtherAppsIsCriticalSoAScanStepsAside() {
+        // 1.7 GB "available" with swap 93% full: there is no swap left to absorb the next page, so the kernel kills apps.
+        assertEquals(MemoryPressure.CRITICAL, MemoryPolicy.pressure(s24(availMb = 1_700, swapUsedPercent = 93)))
+    }
+
+    @Test
+    fun aSamsungThatLivesAtNinetyPercentSwapWithPlentyFreeIsNotSlowedForIt() {
+        // Swap fullness alone is no signal: this phone sits there all day.
+        assertEquals(MemoryPressure.NONE, MemoryPolicy.pressure(s24(availMb = 3_200, swapUsedPercent = 93)))
+        assertEquals(MemoryPressure.NONE, MemoryPolicy.pressure(s24(availMb = 6_000, swapUsedPercent = 99)))
+        assertEquals(MemoryPressure.NONE, MemoryPolicy.pressure(s24(availMb = 3_200, swapUsedPercent = 60)))
+    }
+
+    @Test
+    fun aFullSwapWidensTheSqueezedBandButOnlyTogetherWithLessFreeMemory() {
+        // Swap over 85%: squeezed below three times the line (3,000 MB) instead of two.
+        assertEquals(MemoryPressure.ELEVATED, MemoryPolicy.pressure(s24(availMb = 2_500, swapUsedPercent = 88)))
+        assertEquals(MemoryPressure.NONE, MemoryPolicy.pressure(s24(availMb = 2_500, swapUsedPercent = 70)))
+        // A tiny swap file proves nothing.
+        val tiny = s24(availMb = 2_500).copy(swapTotalBytes = 64 * mb, swapFreeBytes = 1 * mb)
+        assertEquals(MemoryPressure.NONE, MemoryPolicy.pressure(tiny))
     }
 
     @Test
@@ -42,34 +67,33 @@ class MemoryPolicyTest {
         assertEquals(MemoryPressure.NONE, MemoryPolicy.pressure(small.copy(availBytes = 1_100 * mb)))
     }
 
-    @Test
-    fun aNearlyFullSwapSlowsAScanButNeverPausesIt() {
-        // Swap at 93% (the owner's phone): available memory alone looks fine, but every page the scan needs costs a swap.
-        assertEquals(MemoryPressure.ELEVATED, MemoryPolicy.pressure(s24(availMb = 3_000, swapUsedPercent = 93)))
-        assertEquals(MemoryPressure.NONE, MemoryPolicy.pressure(s24(availMb = 3_000, swapUsedPercent = 60)))
-        // A tiny swap file proves nothing.
-        val tiny = s24(availMb = 3_000).copy(swapTotalBytes = 64 * mb, swapFreeBytes = 1 * mb)
-        assertEquals(MemoryPressure.NONE, MemoryPolicy.pressure(tiny))
-    }
+    // --- Trim levels: only the RUNNING_* ones are pressure, and Android 14+ no longer sends them ---
 
     @Test
-    fun trimSignalsFromTheSystemRaiseThePressure() {
-        val fine = s24(availMb = 3_000)
+    fun theRunningTrimSignalsOlderAndroidSendsRaiseThePressure() {
+        val fine = s24(availMb = 3_200)
         assertEquals(MemoryPressure.NONE, MemoryPolicy.pressure(fine, trimLevel = 0))
         assertEquals(MemoryPressure.ELEVATED, MemoryPolicy.pressure(fine, trimLevel = MemoryPolicy.TRIM_RUNNING_MODERATE))
         assertEquals(MemoryPressure.CRITICAL, MemoryPolicy.pressure(fine, trimLevel = MemoryPolicy.TRIM_RUNNING_LOW))
         assertEquals(MemoryPressure.CRITICAL, MemoryPolicy.pressure(fine, trimLevel = MemoryPolicy.TRIM_RUNNING_CRITICAL))
-        // The user leaving the app is not a shortage.
-        assertEquals(MemoryPressure.NONE, MemoryPolicy.pressure(fine, trimLevel = MemoryPolicy.TRIM_UI_HIDDEN))
-        for (level in listOf(MemoryPolicy.TRIM_BACKGROUND, MemoryPolicy.TRIM_MODERATE, MemoryPolicy.TRIM_COMPLETE)) {
-            assertEquals("level $level", MemoryPressure.CRITICAL, MemoryPolicy.pressure(fine, trimLevel = level))
+    }
+
+    @Test
+    fun theUserLeavingTheAppOrTheProcessMovingDownTheCachedListIsNotAShortage() {
+        // On Android 14 to 17 these two are the only trim levels delivered. They say what the user did, not what memory is.
+        val fine = s24(availMb = 3_200)
+        for (level in listOf(MemoryPolicy.TRIM_UI_HIDDEN, MemoryPolicy.TRIM_BACKGROUND, MemoryPolicy.TRIM_MODERATE, MemoryPolicy.TRIM_COMPLETE)) {
+            assertEquals("level $level", MemoryPressure.NONE, MemoryPolicy.pressure(fine, trimLevel = level))
+            assertEquals("level $level", 0, MemoryPolicy.rank(level))
+            assertTrue("level $level", MemoryPolicy.isLifecycleTrim(level))
         }
+        assertFalse(MemoryPolicy.isLifecycleTrim(MemoryPolicy.TRIM_RUNNING_LOW))
     }
 
     @Test
     fun theWorstSignalWins() {
         assertEquals(MemoryPressure.CRITICAL, MemoryPolicy.pressure(s24(availMb = 1_700, swapUsedPercent = 95), trimLevel = MemoryPolicy.TRIM_RUNNING_LOW))
-        assertEquals(MemoryPressure.ELEVATED, MemoryPolicy.pressure(s24(availMb = 3_000), trimLevel = MemoryPolicy.TRIM_RUNNING_MODERATE))
+        assertEquals(MemoryPressure.ELEVATED, MemoryPolicy.pressure(s24(availMb = 3_200), trimLevel = MemoryPolicy.TRIM_RUNNING_MODERATE))
     }
 
     @Test
@@ -78,13 +102,68 @@ class MemoryPolicyTest {
         assertEquals(0, t.level(nowMs = 0))
         t.onTrim(MemoryPolicy.TRIM_RUNNING_LOW, nowMs = 1_000)
         assertEquals(MemoryPolicy.TRIM_RUNNING_LOW, t.level(nowMs = 30_000))
-        // A later "UI hidden" is not a milder state of the same shortage: the shortage is still on record.
-        t.onTrim(MemoryPolicy.TRIM_UI_HIDDEN, nowMs = 31_000)
+        t.onTrim(MemoryPolicy.TRIM_RUNNING_MODERATE, nowMs = 31_000)
         assertEquals(MemoryPolicy.TRIM_RUNNING_LOW, t.level(nowMs = 32_000))
         assertEquals(0, t.level(nowMs = 61_001))
         // After the hold, anything new is taken.
         t.onTrim(MemoryPolicy.TRIM_RUNNING_MODERATE, nowMs = 70_000)
         assertEquals(MemoryPolicy.TRIM_RUNNING_MODERATE, t.level(nowMs = 71_000))
+    }
+
+    @Test
+    fun lifecycleTrimsAreNeverRecordedAsPressure() {
+        val t = TrimTracker()
+        for (level in listOf(MemoryPolicy.TRIM_UI_HIDDEN, MemoryPolicy.TRIM_BACKGROUND, MemoryPolicy.TRIM_MODERATE, MemoryPolicy.TRIM_COMPLETE)) t.onTrim(level, nowMs = 1_000)
+        assertEquals(0, t.level(nowMs = 2_000))
+    }
+
+    @Test
+    fun comingBackToTheAppForgetsTheOldTrim() {
+        val t = TrimTracker()
+        t.onTrim(MemoryPolicy.TRIM_RUNNING_CRITICAL, nowMs = 1_000)
+        t.reset()
+        assertEquals(0, t.level(nowMs = 2_000))
+    }
+
+    // --- Hysteresis (MemoryJudge): leaving CRITICAL takes 1.5 times the line twice in a row ---
+
+    private val line = 1_000L // the s24() critical line in MB
+
+    @Test
+    fun onceCriticalItTakesOneAndAHalfTimesTheLineTwiceInARowToLetGo() {
+        val j = MemoryJudge()
+        assertEquals(MemoryPressure.CRITICAL, j.judge(s24(availMb = 900)))
+        // Back over the line (raw: squeezed) but not far enough over: still critical.
+        assertEquals(MemoryPressure.CRITICAL, j.judge(s24(availMb = 1_100)))
+        assertEquals(MemoryPressure.CRITICAL, j.judge(s24(availMb = (line * 1.4).toLong())))
+        // 1.5 times the line: the first sample is not enough, the second is.
+        assertEquals(MemoryPressure.CRITICAL, j.judge(s24(availMb = (line * 1.5).toLong())))
+        assertEquals(MemoryPressure.ELEVATED, j.judge(s24(availMb = (line * 1.5).toLong())))
+    }
+
+    @Test
+    fun aDipBetweenTheTwoGoodSamplesStartsTheCountAgain() {
+        val j = MemoryJudge()
+        j.judge(s24(availMb = 900))
+        assertEquals(MemoryPressure.CRITICAL, j.judge(s24(availMb = 1_600)))
+        assertEquals(MemoryPressure.CRITICAL, j.judge(s24(availMb = 1_100)))
+        assertEquals(MemoryPressure.CRITICAL, j.judge(s24(availMb = 1_600)))
+        assertEquals(MemoryPressure.ELEVATED, j.judge(s24(availMb = 1_600)))
+    }
+
+    @Test
+    fun aMemoryThatNeverDropsIsJudgedByTheNumbersAlone() {
+        val j = MemoryJudge()
+        assertEquals(MemoryPressure.NONE, j.judge(s24(availMb = 3_200)))
+        assertEquals(MemoryPressure.ELEVATED, j.judge(s24(availMb = 1_500)))
+        assertEquals(MemoryPressure.NONE, j.judge(s24(availMb = 3_200)))
+    }
+
+    @Test
+    fun theSystemsLowMemoryFlagKeepsItCriticalWhateverTheNumbers() {
+        val j = MemoryJudge()
+        j.judge(s24(availMb = 900))
+        repeat(5) { assertEquals(MemoryPressure.CRITICAL, j.judge(s24(availMb = 5_000, low = true))) }
     }
 
     @Test

@@ -44,6 +44,8 @@ data class Decision(val verdict: Verdict, val reason: Reason?, val cores: Float)
 /** The phone as the budget sees it. The defaults are a phone with nothing wrong. */
 data class DeviceState(
     val thermalStatus: Int = Thermal.NONE,
+    /** `PowerManager.getThermalHeadroom`: 1.0 is where the phone starts to throttle; NaN when the phone cannot say. */
+    val thermalHeadroom: Float = Float.NaN,
     val memory: MemoryPressure = MemoryPressure.NONE,
     val batterySaver: Boolean = false,
     val batteryPercent: Int = 100,
@@ -76,6 +78,15 @@ object ScanBudget {
     /** An unplugged battery under this percent pauses unattended passes. */
     const val LOW_BATTERY_PERCENT = 20
 
+    /** A pass slows once the phone is this close to throttling, whatever its status says. */
+    const val HEADROOM_SLOW = 0.9f
+
+    /**
+     * A charging pass on a MODERATE status with at least this much headroom left is slowed, not stopped: a phone on a fast
+     * charger often reports MODERATE for hours while far from throttling, and would never be scanned.
+     */
+    const val HEADROOM_FOR_MODERATE_PASS = 0.85f
+
     fun cores(priority: JobPriority): Float = when (priority) {
         JobPriority.AUTOMATIC -> AUTOMATIC_CORES
         JobPriority.USER -> USER_CORES
@@ -87,7 +98,7 @@ object ScanBudget {
         val base = cores(job.priority)
         var cores = base
         var reason: Reason? = null
-        if (state.thermalStatus >= Thermal.LIGHT) {
+        if (state.thermalStatus >= Thermal.LIGHT || (state.thermalHeadroom >= HEADROOM_SLOW)) {
             cores = minOf(cores, base * SLOW_SHARE)
             reason = Reason.THERMAL
         }
@@ -102,8 +113,15 @@ object ScanBudget {
         return if (reason == null) Decision(Verdict.RUN, null, cores) else Decision(Verdict.SLOW, reason, cores)
     }
 
+    /** MODERATE is not a stop for a charging unattended pass that still has headroom (see [HEADROOM_FOR_MODERATE_PASS]). */
+    private fun thermalPause(s: DeviceState, job: ScanJob): Boolean = when {
+        s.thermalStatus >= Thermal.SEVERE -> true
+        s.thermalStatus == Thermal.MODERATE -> !(job.unattended && s.charging && s.thermalHeadroom < HEADROOM_FOR_MODERATE_PASS)
+        else -> false
+    }
+
     private fun pauseReason(s: DeviceState, job: ScanJob): Reason? = when {
-        s.thermalStatus >= Thermal.MODERATE -> Reason.THERMAL
+        thermalPause(s, job) -> Reason.THERMAL
         s.memory == MemoryPressure.CRITICAL -> Reason.LOW_MEMORY
         !job.unattended -> null
         s.batterySaver -> Reason.BATTERY_SAVER

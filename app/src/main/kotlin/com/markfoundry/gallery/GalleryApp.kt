@@ -20,9 +20,9 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
     }
 
     /**
-     * Memory short (RUNNING_LOW or worse, or the app is a candidate to be killed): the scans let go of their models, and
-     * the thumbnail cache is emptied, not just halved as Coil does by itself. The grid reloads what it shows from the
-     * system's thumbnail cache.
+     * Memory short: the scans let go of what they cache. RUNNING_LOW and worse (older Android only) also empty the
+     * thumbnail cache, not just halve it as Coil does by itself; Coil handles UI_HIDDEN and BACKGROUND (the only levels
+     * Android 14 and later send) on its own. The grid reloads what it shows from the system's thumbnail cache.
      */
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
