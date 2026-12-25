@@ -41,7 +41,7 @@ internal object LibraryLeftovers {
         for (dir in dirs) {
             for (f in dir.listFiles().orEmpty()) {
                 val id = f.name.substringBefore('-', "").toLongOrNull() ?: continue
-                if (id in ids && f.delete()) n++
+                if (id in ids && f.deleteRecursively()) n++ // a cut-out's share copies are a folder, share/<id>-<stamp>/
             }
         }
         return n
