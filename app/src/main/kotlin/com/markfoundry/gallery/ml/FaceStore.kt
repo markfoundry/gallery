@@ -40,6 +40,8 @@ interface FaceTables : AutoCloseable {
     fun photos(): List<PhotoMarker>
     fun putPhotos(rows: Collection<PhotoMarker>)
     fun deletePhotos(ids: Collection<Long>)
+    /** heicconv: face rows of photo `from` now belong to photo `to` (their ids and everything else stay). */
+    fun moveFaces(moves: Map<Long, Long>)
     fun faces(): List<FaceRow>
     fun insertFaces(rows: Collection<FaceRow>)
     fun updateAssignments(rows: Collection<FaceAssignment>)
@@ -111,6 +113,20 @@ class FaceStore(private val tables: FaceTables, private val cipher: FaceCipher) 
             changes.links?.let(tables::replaceCannotLinks)
             changes.notSame?.let(tables::replaceNotSame)
             if (forgottenPhotos.isNotEmpty()) tables.deletePhotos(forgottenPhotos)
+            if (markers.isNotEmpty()) tables.putPhotos(markers)
+        }
+    }
+
+    /**
+     * heicconv: [moves] (photo `from` is now `to`) with the cluster [changes] they made (cannot-links), in one
+     * transaction: face rows move, the old photos' markers go and [markers] (the new photos' versions) come in.
+     */
+    fun movePhotos(changes: ClusterChanges, moves: Map<Long, Long>, markers: Collection<PhotoMarker>) {
+        if (moves.isEmpty()) return
+        tables.transaction {
+            commit(changes)
+            tables.moveFaces(moves)
+            tables.deletePhotos(moves.keys)
             if (markers.isNotEmpty()) tables.putPhotos(markers)
         }
     }

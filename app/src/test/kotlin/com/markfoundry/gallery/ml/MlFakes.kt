@@ -109,6 +109,9 @@ class InMemoryFaceTables : FaceTables {
     override fun deletePhotos(ids: Collection<Long>) {
         ids.forEach(photos::remove)
     }
+    override fun moveFaces(moves: Map<Long, Long>) {
+        for ((id, f) in faces.entries.toList()) moves[f.photoId]?.let { to -> faces[id] = FaceRow(f.id, to, f.box, f.score, f.yaw, f.personId, f.userAssigned, f.confidence, f.template) }
+    }
     override fun faces() = faces.values.toList()
     override fun insertFaces(rows: Collection<FaceRow>) = rows.forEach { faces[it.id] = it }
     override fun updateAssignments(rows: Collection<FaceAssignment>) = rows.forEach { a ->

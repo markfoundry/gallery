@@ -278,6 +278,31 @@ class Clusterer(val config: ClusterConfig = ClusterConfig()) {
         return ids
     }
 
+    /**
+     * heicconv: photo `from` is now the file `to` (a JPG converted to HEIC, or its Undo). Faces keep their ids, people
+     * and names; only the photo they are in changes, and cannot-links follow. Returns the moves that had faces or
+     * links. The face rows' photo ids are written by [FaceStore.movePhotos], not through [drainChanges].
+     */
+    fun movePhotos(moves: Map<Long, Long>): Map<Long, Long> {
+        val done = LinkedHashMap<Long, Long>()
+        for ((from, to) in moves) {
+            if (from == to) continue
+            val ids = byPhoto.remove(from)
+            if (ids != null) {
+                for (id in ids) faces[id]?.let { faces[id] = it.copy(photoId = to) }
+                byPhoto.getOrPut(to) { ArrayList() } += ids
+                done[from] = to
+            }
+            val moved = links.remove(from)
+            if (moved != null) {
+                links.getOrPut(to) { ArrayList() } += moved.map { it.copy(photoId = to) }
+                linksDirty = true
+                done[from] = to
+            }
+        }
+        return done
+    }
+
     /** Drops every face of these photos (deleted, trashed, hidden or vaulted). Cannot-links are kept. */
     fun forgetPhotos(photoIds: Collection<Long>) {
         val touched = HashSet<Long>()
