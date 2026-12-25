@@ -23,18 +23,25 @@ data class IdChange(val oldId: Long, val newId: Long, val old: FileId, val new: 
  * changes (Undo). It runs off the main thread, after the HEIC is published and checked and before the JPG goes to
  * Trash. It answers true when the data is on the new id and safe, false when it could not be moved or saved (the tags store
  * while it cannot read its file, or when its write failed). A false or a throw is logged and reported, and the converter then
- * keeps the JPG: it is not sent to Trash and the HEIC is taken back, so nothing keyed to the JPG is stranded.
+ * keeps the JPG: it is not sent to Trash and the HEIC is taken back, so nothing keyed to the JPG is stranded. A store that only holds something it can rebuild (a
+ * cache) must answer true: a false stops the photo.
  */
 interface MediaIdStore {
     /** Unique; registering another store with the same name replaces it. */
     val name: String
 
     fun remap(changes: List<IdChange>): Boolean
+
+    /**
+     * False while the store already knows it would refuse ([remap] false) every photo, so the converter stops before it spends an
+     * encode on one (the tags store while its file cannot be read, or something waits to be written). Cheap, called before each photo.
+     */
+    fun ready(): Boolean = true
 }
 
 /**
- * The hook every id-keyed store registers with. The converter's built-in stores ([builtIns]: dates set in Photos,
- * albums of the user's own, memory covers, People) are registered by [ConvertEngine] at start. Another area adds its
+ * The hook every id-keyed store registers with. The converter's built-in stores (dates set in Photos, albums of the user's
+ * own, memory covers, People, tags) are registered by [ConvertEngine] at start. Another area adds its
  * own with one line (docs/HEIC-CONVERT.md), for example the Smart search vector index:
  * `MediaIdRemap.register(SmartIndexRemap(context))`.
  */
@@ -51,6 +58,9 @@ object MediaIdRemap {
 
         @Synchronized
         fun names(): List<String> = stores.keys.toList()
+
+        /** The names of stores that are not [MediaIdStore.ready] (one that throws counts as not ready: its answer is not known). */
+        fun notReady(): List<String> = synchronized(this) { stores.values.toList() }.filter { s -> !runCatching { s.ready() }.getOrDefault(false) }.map { it.name }
 
         /** Runs every store; returns the names of those that threw or answered false. */
         fun apply(changes: List<IdChange>): List<String> {
@@ -76,6 +86,8 @@ object MediaIdRemap {
     fun names(): List<String> = shared.names()
 
     fun apply(changes: List<IdChange>): List<String> = shared.apply(changes)
+
+    fun notReady(): List<String> = shared.notReady()
 }
 
 /** Dates set in Photos (`date_overrides.json`): the entry for the JPG becomes the HEIC's, with its name and size. */

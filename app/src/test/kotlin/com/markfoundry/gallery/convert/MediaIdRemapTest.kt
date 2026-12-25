@@ -99,6 +99,27 @@ class MediaIdRemapTest {
     }
 
     @Test
+    fun aStoreIsReadyUnlessItSaysOtherwiseAndOneThatThrowsIsNotReady() {
+        val registry = MediaIdRemap.Registry()
+        registry.register(object : MediaIdStore {
+            override val name = "cache"
+            override fun remap(changes: List<IdChange>) = true
+        })
+        assertTrue(registry.notReady().isEmpty())
+        registry.register(object : MediaIdStore {
+            override val name = "tags"
+            override fun remap(changes: List<IdChange>) = true
+            override fun ready() = false
+        })
+        registry.register(object : MediaIdStore {
+            override val name = "broken"
+            override fun remap(changes: List<IdChange>) = true
+            override fun ready(): Boolean = error("boom")
+        })
+        assertEquals(listOf("tags", "broken"), registry.notReady())
+    }
+
+    @Test
     fun theRegistryRunsEveryStoreAndReportsTheOnesThatFailed() {
         val seen = ArrayList<String>()
         val registry = MediaIdRemap.Registry()

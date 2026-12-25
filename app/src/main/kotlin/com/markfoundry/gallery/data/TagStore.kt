@@ -20,6 +20,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,10 +55,14 @@ interface TagPersistence {
     fun rewrite(library: TagLibrary)
 
     /**
-     * True once after a damaged file was moved aside and a new one started: the store then keeps the notice "a copy was kept"
-     * (it is written with the tags, so it survives a restart) until the user dismisses it.
+     * True while a damaged file was moved aside and a new one started and the notice "a copy was kept" is not saved yet. The store
+     * then keeps the notice (it is written with the tags, so it survives a restart) until the user dismisses it. Asking does not
+     * change the answer: only [clearKeptCopy] does, so a restart before the notice reached the disk still finds it.
      */
-    fun takeKeptCopy(): Boolean = false
+    fun keptCopy(): Boolean = false
+
+    /** The notice is on disk (or was dismissed): [keptCopy] is false from now on. */
+    fun clearKeptCopy() {}
 }
 
 /**
@@ -87,6 +92,9 @@ class TagStore internal constructor(
      */
     @Volatile private var notOnDisk = false
 
+    /** The number of the newest queued write: while [notOnDisk] only that one rewrites the library, the older ones are covered by it. */
+    private val newestWrite = AtomicInteger()
+
     init {
         var loaded: TagLibrary? = null
         for (attempt in 1..loadAttempts.coerceAtLeast(1)) {
@@ -94,15 +102,21 @@ class TagStore internal constructor(
             if (loaded != null) break
             if (attempt < loadAttempts && retryPauseMs > 0) Thread.sleep(retryPauseMs)
         }
-        if (loaded != null) state.value = withKeptCopyNotice(loaded).warm() else unreadableState.value = true
+        if (loaded != null) {
+            state.value = loaded.warm()
+            offerKeptCopyNotice()
+        } else {
+            unreadableState.value = true
+        }
     }
 
-    /** [loaded], with the notice on when the file just read is a new one started in place of a damaged one (it is written like any change). */
-    private fun withKeptCopyNotice(loaded: TagLibrary): TagLibrary {
-        if (!persistence.takeKeptCopy()) return loaded
-        val change = loaded.setKeptCopy(true) ?: return loaded
-        writer.execute { write(change.ops) }
-        return change.library
+    /**
+     * Turns the notice on when the file just read is a new one started in place of a damaged one (it is written like any change; the
+     * marker goes only once that write worked). A file that already has the notice saved just drops the marker.
+     */
+    private fun offerKeptCopyNotice() {
+        if (!persistence.keptCopy()) return
+        if (update { it.setKeptCopy(true) } == null) persistence.clearKeptCopy()
     }
 
     /** Everything, as of the last change. */
@@ -113,12 +127,19 @@ class TagStore internal constructor(
     /** True while the saved tags could not be read: nothing is shown, changed or written (see the class comment). */
     val unreadable: StateFlow<Boolean> = unreadableState.asStateFlow()
 
+    /**
+     * True when the saved tags are on screen and everything on screen is on disk: a conversion that needs to move tags can go on.
+     * False while [unreadable] or after a write failed that no later rewrite has healed ([remap] would say no for every photo).
+     */
+    val healthy: Boolean get() = !unreadableState.value && !notOnDisk
+
     /** Reads the file again after a failed start; true when the tags are on screen (also when they already were). Not on the main thread. */
     fun retryLoad(): Boolean = synchronized(this) {
         if (!unreadableState.value) return true
         val loaded = persistence.load() ?: return false
-        state.value = withKeptCopyNotice(loaded).warm()
+        state.value = loaded.warm()
         unreadableState.value = false
+        offerKeptCopyNotice()
         true
     }
 
@@ -132,7 +153,10 @@ class TagStore internal constructor(
         if (c.library !== state.value) {
             // The lookup indexes are built here, on the caller's thread (never the main one: see edit), not by the first screen to read.
             state.value = c.library.warm()
-            if (c.ops.isNotEmpty()) writer.execute { write(c.ops) }
+            if (c.ops.isNotEmpty()) {
+                val number = newestWrite.incrementAndGet()
+                writer.execute { write(c.ops, number) }
+            }
         }
         c
     }
@@ -190,20 +214,32 @@ class TagStore internal constructor(
         return done.await(seconds, TimeUnit.SECONDS)
     }
 
-    /** On the writer thread. While [notOnDisk], every write is a full rewrite of the library as it is now (it holds these ops too). */
-    private fun write(ops: List<TagOp>) {
+    /**
+     * On the writer thread. While [notOnDisk] a write is a full rewrite of the library as it is now (it holds these ops too), and
+     * only the newest queued write does that: the older ones are covered by it, so N quick taps are one rewrite, not N. When the
+     * rewrite fails the small write is still tried, it may work where the big one did not (the store stays in this mode though:
+     * only a full rewrite that worked says everything is on disk).
+     */
+    private fun write(ops: List<TagOp>, number: Int) {
         if (notOnDisk) {
-            rewriteAll()
+            if (number != newestWrite.get()) return
+            if (!rewriteAll()) applyOps(ops)
             noteKeptCopy()
             return
         }
-        try {
-            persistence.apply(ops)
-        } catch (e: Exception) {
-            Log.w(TAG, "write: ${ops.size} changes could not be written; writing everything again", e)
-            rewriteAll()
-            noteKeptCopy()
-        }
+        if (applyOps(ops)) return
+        rewriteAll()
+        noteKeptCopy()
+    }
+
+    /** True when [ops] are on disk; a notice written with them drops the kept-copy marker. */
+    private fun applyOps(ops: List<TagOp>): Boolean = try {
+        persistence.apply(ops)
+        if (ops.any { it is TagOp.SetKeptCopy }) persistence.clearKeptCopy()
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "write: ${ops.size} changes could not be written", e)
+        false
     }
 
     /**
@@ -211,16 +247,21 @@ class TagStore internal constructor(
      * from [rewriteAll]); the user is told, like at start. Only asked after a failure.
      */
     private fun noteKeptCopy() {
-        if (persistence.takeKeptCopy()) update { it.setKeptCopy(true) }
+        if (persistence.keptCopy()) update { it.setKeptCopy(true) }
     }
 
-    private fun rewriteAll() {
-        try {
-            persistence.rewrite(state.value)
+    /** True when the whole library, as it is now, is on disk. */
+    private fun rewriteAll(): Boolean {
+        val library = state.value
+        return try {
+            persistence.rewrite(library)
             notOnDisk = false
+            if (library.keptCopy) persistence.clearKeptCopy()
+            true
         } catch (e: Exception) {
             notOnDisk = true
             Log.e(TAG, "write: the tags database cannot be written; tags stay in memory until it can", e)
+            false
         }
     }
 
@@ -278,7 +319,7 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
     /**
      * Moves a damaged file aside ([TagFiles.keepAside]): never deleted, a backup never overwritten; when no name is free or the
      * move fails, the file stays where it is, the open fails again, and the tags show as unreadable with nothing written.
-     * When it is moved, the next open starts a new file and the store tells the user ([takeKeptCopy]).
+     * When it is moved, the next open starts a new file and the store tells the user ([keptCopy]).
      */
     private fun keepAside(db: SQLiteDatabase) {
         val path = db.path
@@ -293,7 +334,9 @@ class SqliteTagPersistence(context: Context) : TagPersistence {
     }
 
     /** The marker [TagFiles.keepAside] leaves survives a restart, so the notice is told even if the app died first. */
-    override fun takeKeptCopy(): Boolean = TagFiles.takeMarker(app.getDatabasePath(NAME))
+    override fun keptCopy(): Boolean = TagFiles.hasMarker(app.getDatabasePath(NAME))
+
+    override fun clearKeptCopy() = TagFiles.clearMarker(app.getDatabasePath(NAME))
 
     @Synchronized
     override fun load(): TagLibrary? = try {
@@ -355,6 +398,10 @@ private class AndroidUpgradeDb(private val db: SQLiteDatabase) : UpgradeDb {
 
     override fun tagNames(): List<TagsSql.TagNameRow> = db.rawQuery(TagsSql.LOAD[0], null).use { c ->
         buildList { while (c.moveToNext()) add(TagsSql.TagNameRow(c.getLong(0), c.getString(1), c.getInt(2))) }
+    }
+
+    override fun check(sql: String) {
+        db.rawQuery(sql, null).use { it.moveToFirst() }
     }
 
     override fun exec(stmt: Stmt) {

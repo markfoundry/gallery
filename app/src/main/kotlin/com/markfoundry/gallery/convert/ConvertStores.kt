@@ -16,8 +16,9 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The app's own id-keyed stores, registered with [MediaIdRemap] once per process: dates set in Photos, albums of the
- * user's own, memory covers, People and tags (tags, ratings and colour labels). The JSON stores write in the background on one thread; [flush] waits for it,
- * so a remap is on disk before the JPG goes to Trash.
+ * user's own, memory covers, People and tags (tags, ratings and colour labels). The JSON stores write in the background on one
+ * thread; each answers only after [flush] says its write is on disk, so a remap is on disk before the JPG goes to Trash. A store
+ * answers false (or throws) when it could not move or save the photo's data, and the converter then keeps the JPG.
  */
 internal object BuiltInRemaps {
     private const val TAG = "MediaIdRemap"
@@ -39,19 +40,22 @@ internal object BuiltInRemaps {
         }
     }
 
-    /** Waits until every queued JSON store write is on disk. */
-    fun flush() {
+    /** Waits until every queued JSON store write is on disk; false when some are still queued after [FLUSH_SECONDS]. */
+    fun flush(): Boolean {
         val done = CountDownLatch(1)
         JsonFileState.SHARED_WRITER.execute { done.countDown() }
-        if (!done.await(FLUSH_SECONDS, TimeUnit.SECONDS)) Log.w(TAG, "flush: store writes still queued after $FLUSH_SECONDS s")
+        val onDisk = done.await(FLUSH_SECONDS, TimeUnit.SECONDS)
+        if (!onDisk) Log.w(TAG, "flush: store writes still queued after $FLUSH_SECONDS s")
+        return onDisk
     }
 
+    /** A JSON store: true only when its write is on disk, so a stuck writer keeps the JPG like any other store that could not save. */
     private fun store(name: String, block: (List<IdChange>) -> Unit) = object : MediaIdStore {
         override val name = name
 
         override fun remap(changes: List<IdChange>): Boolean {
             block(changes)
-            return true
+            return flush()
         }
     }
 
@@ -89,4 +93,6 @@ private class TagsRemap(private val app: Context) : MediaIdStore {
     override val name = "tags"
 
     override fun remap(changes: List<IdChange>): Boolean = TagStore.get(app).remap(tagChangesOf(changes)).canTrashOriginal
+
+    override fun ready(): Boolean = TagStore.get(app).healthy
 }
