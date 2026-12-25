@@ -277,6 +277,24 @@ class SafBackupTargetTest {
         assertEquals(2, provider.files().size)
     }
 
+    @Test
+    fun rowsOfTheFirstBuildCopyOnceMoreIntoTheBackupFolderAndTouchNothingTheyLeftBehind() {
+        // The first build stored paths relative to the picked folder and wrote there; this one writes under "Photos backup".
+        val a = phone.add(1)
+        val t = target()
+        ledger.record(t.id, com.markfoundry.gallery.domain.BackupRecord(a.key, a.sizeBytes, a.modifiedMs, "2026/12/IMG_1.jpg", 1))
+        val old = provider.put("2026/12/IMG_1.jpg", phone.content(1))
+        val first = engine(target()).run(listOf(a))
+        assertEquals("the copy is missing where the row says, so it is made again", 1, first.copied)
+        assertEquals(listOf("2026/12/IMG_1.jpg", "Photos backup/.nomedia", "Photos backup/2026/12/IMG_1.jpg"), provider.files())
+        assertArrayEquals("the old copy is not touched", phone.content(1), old.bytes)
+        assertEquals("the row now points into the backup folder", "2026/12/IMG_1.jpg", ledger.records(t.id).getValue(a.key).destPath)
+        phone.opens.clear()
+        val second = engine(target()).run(listOf(a))
+        assertEquals(0, second.copied + second.alreadyThere)
+        assertTrue(phone.opens.isEmpty())
+    }
+
     // ---- failures told apart
 
     @Test
