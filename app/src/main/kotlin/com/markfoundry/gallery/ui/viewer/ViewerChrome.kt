@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -69,6 +68,8 @@ import com.markfoundry.gallery.settings.ViewerBackground
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.dottedBorder
 import com.markfoundry.gallery.ui.theme.DotPalette
 import com.markfoundry.gallery.ui.theme.GalleryShape
@@ -330,7 +331,7 @@ internal fun OverlayChip(
             leading != null -> leading()
             icon != null -> Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(OVERLAY_CHIP_ICON))
         }
-        Text(text, style = MaterialTheme.typography.labelMedium, color = content, maxLines = 1)
+        Text(dotCase(text), style = MaterialTheme.typography.labelMedium, color = content, maxLines = 1)
     }
 }
 

@@ -81,6 +81,7 @@ import com.markfoundry.gallery.settings.ToggleSetting
 import com.markfoundry.gallery.ui.components.PRESS_SCALE_KEY
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.accentScheme
@@ -260,7 +261,7 @@ private fun LookLink(onOpen: () -> Unit) {
             modifier = Modifier.weight(1f),
         )
         TextButton(onClick = onOpen) {
-            Text("App look")
+            Text(dotCase("App look"))
             Chevron()
         }
     }

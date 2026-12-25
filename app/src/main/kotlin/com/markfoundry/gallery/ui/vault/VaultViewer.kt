@@ -38,12 +38,9 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -94,9 +92,22 @@ import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ViewerToolbar
+import com.markfoundry.gallery.ui.components.dot.DotDivider
+import com.markfoundry.gallery.ui.components.dot.DotHeading
+import com.markfoundry.gallery.ui.components.dot.DotSeekBar
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
+import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
+import com.markfoundry.gallery.ui.components.dot.OnBlack
+import com.markfoundry.gallery.ui.components.dot.Slider
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotOutlined
+import com.markfoundry.gallery.ui.components.dot.dottedBorder
 import com.markfoundry.gallery.ui.components.formatDuration
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.viewer.DismissMath
 import com.markfoundry.gallery.ui.viewer.TOP_SCRIM_HEIGHT
 import com.markfoundry.gallery.ui.viewer.ViewerColors
@@ -161,6 +172,10 @@ internal fun VaultViewer(
         snapshotFlow { pager.settledPage }.collect { page -> player.bind(items.getOrNull(page)?.takeIf { it.isVideo }) }
     }
     SideEffect { session.snackbarLift = if (chrome) AboveToolbar else Spacing.m }
+    DisposableEffect(session) {
+        session.overBlack = true
+        onDispose { session.overBlack = false }
+    }
     BackHandler(onBack = onClose)
     ViewerSystemBars(visible = chrome, lightIcons = colors.lightIcons)
 
@@ -348,16 +363,20 @@ private fun VaultPhotoPage(
 /** Design 5.31: an item that fails to decrypt or decode says so and offers to remove it; it never crashes. */
 @Composable
 private fun DamagedNotice(colors: ViewerColors, onRemove: () -> Unit) {
-    Column(
-        Modifier
-            .background(colors.scrim.copy(alpha = NOTICE_ALPHA), MaterialTheme.shapes.large)
-            .padding(Spacing.m),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-    ) {
-        Icon(Icons.Outlined.BrokenImage, contentDescription = null, tint = colors.content)
-        Text(VaultCopy.DAMAGED_ITEM, color = colors.content, style = MaterialTheme.typography.bodyMedium)
-        FilledTonalButton(onClick = onRemove) { Text("Remove") }
+    // The page is always black: under Dot the notice gets the dark scheme (its button is black on black in the light theme).
+    OnBlack {
+        Column(
+            Modifier
+                .background(colors.scrim.copy(alpha = NOTICE_ALPHA), containerShape(MaterialTheme.shapes.large))
+                .dotOutlined()
+                .padding(Spacing.m),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            Icon(Icons.Outlined.BrokenImage, contentDescription = null, tint = colors.content)
+            Text(VaultCopy.DAMAGED_ITEM, color = colors.content, style = MaterialTheme.typography.bodyMedium)
+            FilledTonalButton(onClick = onRemove) { Text(dotCase("Remove")) }
+        }
     }
 }
 
@@ -375,6 +394,7 @@ private fun VaultVideoPage(
     val context = LocalContext.current
     val motion = LocalMotion.current
     val loaded = isCurrent && player.loaded == item.uuid
+    val dot = LocalUiStyle.current.isDot
     val poster = remember(store.sessionId, item.uuid) { ImageRequest.Builder(context).vaultImage(context, store, item, THUMB_PX).build() }
     val aspect = when {
         loaded && player.aspect > 0f -> player.aspect
@@ -409,7 +429,11 @@ private fun VaultVideoPage(
                 IconButton(
                     onClick = player::toggle,
                     enabled = loaded,
-                    modifier = Modifier.size(Spacing.touchTarget + Spacing.l).background(colors.scrim.copy(alpha = PLAY_ALPHA), CircleShape),
+                    modifier = Modifier
+                        .size(Spacing.touchTarget + Spacing.l)
+                        .background(colors.scrim.copy(alpha = PLAY_ALPHA), CircleShape)
+                        // Dot: dotted white outline, like the overlay chip.
+                        .then(if (dot) Modifier.dottedBorder(Color.White, CircleShape) else Modifier),
                 ) {
                     Crossfade(player.playing, animationSpec = motion.effectsFast(), label = "play") { playing ->
                         Icon(
@@ -439,6 +463,7 @@ private fun VaultVideoPage(
 private fun VideoBar(player: VaultPlayer, colors: ViewerColors) {
     val duration = player.durationMs.coerceAtLeast(1L)
     val time = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+    val position = (player.positionMs.toFloat() / duration).coerceIn(0f, 1f)
     Row(
         Modifier
             .fillMaxWidth()
@@ -447,12 +472,29 @@ private fun VideoBar(player: VaultPlayer, colors: ViewerColors) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(formatDuration(player.positionMs), style = time, color = colors.content)
-        Slider(
-            value = (player.positionMs.toFloat() / duration).coerceIn(0f, 1f),
-            onValueChange = { player.seekTo((it * duration).toLong()) },
-            colors = SliderDefaults.colors(thumbColor = colors.content, activeTrackColor = colors.content, inactiveTrackColor = colors.content.copy(alpha = TRACK_ALPHA)),
-            modifier = Modifier.weight(1f).padding(horizontal = Spacing.s).semantics { contentDescription = "Seek" },
-        )
+        if (LocalUiStyle.current.isDot) {
+            // Dot: a row of dots with one red head the finger moves (DESIGN-DOT 5), adjustable in 5 s steps with TalkBack.
+            DotSeekBar(
+                value = { (player.positionMs.toFloat() / duration).coerceIn(0f, 1f) },
+                onValueChange = { player.seekTo((it * duration).toLong()) },
+                onValueChangeFinished = {},
+                description = "Seek",
+                valueText = formatDuration(player.positionMs),
+                step = ADJUST_STEP_MS.toFloat() / duration,
+                lit = colors.content,
+                rest = colors.content.copy(alpha = TRACK_ALPHA),
+                head = colors.heart,
+                modifier = Modifier.weight(1f).padding(horizontal = Spacing.s),
+                onAdjust = { player.seekTo((it * duration).toLong()) },
+            )
+        } else {
+            Slider(
+                value = position,
+                onValueChange = { player.seekTo((it * duration).toLong()) },
+                colors = SliderDefaults.colors(thumbColor = colors.content, activeTrackColor = colors.content, inactiveTrackColor = colors.content.copy(alpha = TRACK_ALPHA)),
+                modifier = Modifier.weight(1f).padding(horizontal = Spacing.s).semantics { contentDescription = "Seek" },
+            )
+        }
         Text(formatDuration(player.durationMs), style = time, color = colors.content)
     }
 }
@@ -486,10 +528,13 @@ private fun VaultInfo(item: VaultItem) {
             .padding(bottom = Spacing.l),
         verticalArrangement = Arrangement.spacedBy(Spacing.m),
     ) {
-        Text("Details", style = MaterialTheme.typography.titleLarge)
-        for ((label, value) in rows) {
+        val dot = LocalUiStyle.current.isDot
+        if (dot) DotHeading("Details") else Text("Details", style = MaterialTheme.typography.titleLarge)
+        rows.forEachIndexed { i, (label, value) ->
+            // Dot: the rows are split by a dotted rule.
+            if (dot && i > 0) DotDivider()
             Column(Modifier.semantics(mergeDescendants = true) {}) {
-                Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(dotCase(label), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(value, style = MaterialTheme.typography.bodyLarge)
             }
         }
@@ -608,3 +653,5 @@ private const val POSITION_POLL_MS = 250L
 private const val NOTICE_ALPHA = 0.7f
 private const val PLAY_ALPHA = 0.45f
 private const val TRACK_ALPHA = 0.3f
+/** The seek bar moves this far for one TalkBack increase or decrease. */
+private const val ADJUST_STEP_MS = 5_000L

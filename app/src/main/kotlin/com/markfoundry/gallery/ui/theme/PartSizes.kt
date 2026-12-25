@@ -105,6 +105,16 @@ object DotSizes {
     val progressDot: Dp = 7.dp
     /** Between a dot label and the text beside it. */
     val gap: Dp = 10.dp
+    /** The sheet handle: three 4 dp dots, 6 dp apart, in a 48 dp tall strip (DESIGN-DOT 5, "Sheet handle"). */
+    val handleDot: Dp = 4.dp
+    val handleGap: Dp = 6.dp
+    val handleStrip: Dp = 48.dp
+    /** The round check of a Dot checkbox: a 20 dp circle, an 18 dp dotted ring when off. */
+    val check: Dp = 20.dp
+    val checkRing: Dp = 18.dp
+    val checkTick: Dp = 14.dp
+    /** A determinate ring of dots (`DotRing`), Material's circular indicator size. */
+    val ring: Dp = 40.dp
 }
 
 /** Dot tile selection (DESIGN-DOT 5, "Tile selection"). */

@@ -25,15 +25,12 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,7 +57,16 @@ import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.Trash
 import com.markfoundry.gallery.settings.Look
 import com.markfoundry.gallery.settings.LookPresets
+import com.markfoundry.gallery.ui.components.SegmentedListItem
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
+import com.markfoundry.gallery.ui.components.dot.RadioButton
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
+import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -131,38 +137,51 @@ internal fun AlbumOptionsSheet(
                     Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
                     Text(
                         "${SizeFormat.items(album.count)}, ${SizeFormat.bytes(album.totalBytes)}",
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodyMedium.monoIfDot(),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-            SheetAction(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, if (pinned) "Unpin" else "Pin to top") {
-                onChange { if (pinned) it.unpin(album.key) else it.pin(album.key) }
-                close()
-            }
-            SheetAction(Icons.Outlined.ViewCarousel, if (inRow) "Remove from Collections row" else "Show in Collections row") {
-                onChange { if (inRow) it.removeFromRow(album.key) else it.showInRow(album.key) }
-                close()
-            }
-            SheetAction(Icons.Outlined.VisibilityOff, "Hide album") {
-                val before = prefs
-                onChange { it.hide(album.key) }
-                close { onHidden(before) }
-            }
-            SheetAction(Icons.Outlined.DriveFileRenameOutline, "Rename") { dialog = OptionsDialog.RENAME }
-            if (advanced) SheetAction(Icons.Outlined.Palette, "App look for this album") { dialog = OptionsDialog.LOOK }
-            own?.autoCover?.let { auto ->
-                SheetAction(Icons.Outlined.Image, "Use the newest photo as cover") {
-                    auto()
+            // Dot: the actions are one outlined group of rows (an outlined icon, a dotted divider between them).
+            val dot = LocalUiStyle.current.isDot
+            val actionsList = buildList {
+                add(SheetEntry(if (pinned && !dot) Icons.Filled.PushPin else Icons.Outlined.PushPin, if (pinned) "Unpin" else "Pin to top") {
+                    onChange { if (pinned) it.unpin(album.key) else it.pin(album.key) }
                     close()
+                })
+                add(SheetEntry(Icons.Outlined.ViewCarousel, if (inRow) "Remove from Collections row" else "Show in Collections row") {
+                    onChange { if (inRow) it.removeFromRow(album.key) else it.showInRow(album.key) }
+                    close()
+                })
+                add(SheetEntry(Icons.Outlined.VisibilityOff, "Hide album") {
+                    val before = prefs
+                    onChange { it.hide(album.key) }
+                    close { onHidden(before) }
+                })
+                add(SheetEntry(Icons.Outlined.DriveFileRenameOutline, "Rename") { dialog = OptionsDialog.RENAME })
+                if (advanced) add(SheetEntry(Icons.Outlined.Palette, "App look for this album") { dialog = OptionsDialog.LOOK })
+                own?.autoCover?.let { auto ->
+                    add(SheetEntry(Icons.Outlined.Image, "Use the newest photo as cover") {
+                        auto()
+                        close()
+                    })
+                }
+                // albums3: the whole album into the Vault, after a confirm with the counts.
+                if (onMoveToVault != null && album.count > 0) add(SheetEntry(Icons.Outlined.Lock, "Move to Vault") { close(onMoveToVault) })
+                add(SheetEntry(Icons.Outlined.Info, if (own != null) "Album details" else "Folder details") { dialog = OptionsDialog.DETAILS })
+                when {
+                    own != null -> add(SheetEntry(Icons.Outlined.DeleteOutline, "Delete album", supporting = "The photos stay in Photos") { dialog = OptionsDialog.DELETE })
+                    onTrashAll != null -> add(SheetEntry(Icons.Outlined.Delete, "Move album to Trash") { dialog = OptionsDialog.TRASH })
                 }
             }
-            // albums3: the whole album into the Vault, after a confirm with the counts.
-            if (onMoveToVault != null && album.count > 0) SheetAction(Icons.Outlined.Lock, "Move to Vault") { close(onMoveToVault) }
-            SheetAction(Icons.Outlined.Info, if (own != null) "Album details" else "Folder details") { dialog = OptionsDialog.DETAILS }
-            when {
-                own != null -> SheetAction(Icons.Outlined.DeleteOutline, "Delete album", supporting = "The photos stay in Photos") { dialog = OptionsDialog.DELETE }
-                onTrashAll != null -> SheetAction(Icons.Outlined.Delete, "Move album to Trash") { dialog = OptionsDialog.TRASH }
+            if (dot) {
+                Column(Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
+                    actionsList.forEachIndexed { i, a ->
+                        SegmentedListItem(a.label, segmentShape(i, actionsList.size), supporting = a.supporting, icon = a.icon, onClick = a.onClick)
+                    }
+                }
+            } else {
+                for (a in actionsList) SheetAction(a.icon, a.label, a.supporting, onClick = a.onClick)
             }
         }
     }
@@ -199,15 +218,18 @@ internal fun AlbumOptionsSheet(
                 TextButton(onClick = {
                     dialog = null
                     close { onTrashAll?.invoke() }
-                }) { Text("Move to Trash") }
+                }) { Text(dotCase("Move to Trash")) }
             },
-            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text(dotCase("Cancel")) } },
         )
         null -> Unit
     }
 }
 
 private enum class OptionsDialog { DETAILS, RENAME, LOOK, TRASH, DELETE }
+
+/** One action of the options sheet: the same entry is a [SheetAction] in Standard and a group row in Dot. */
+private class SheetEntry(val icon: ImageVector, val label: String, val supporting: String? = null, val onClick: () -> Unit)
 
 @Composable
 private fun SheetAction(icon: ImageVector, label: String, supporting: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
@@ -247,13 +269,13 @@ internal fun FolderDetailsDialog(album: Album, name: String, createdMs: Long? = 
                     span?.let { "Oldest" to date(it.first) },
                 )) {
                     Column(Modifier.padding(vertical = Spacing.xs)) {
-                        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(dotCase(label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(value, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(dotCase("Close")) } },
     )
 }
 
@@ -282,8 +304,8 @@ private fun RenameDialog(album: Album, current: String, onDismiss: () -> Unit, o
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { onRename(text) }) { Text("Rename") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { onRename(text) }) { Text(dotCase("Rename")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(dotCase("Cancel")) } },
     )
 }
 
@@ -309,7 +331,7 @@ internal fun <T> ChoiceDialog(title: String, options: List<Pair<T, String>>, sel
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(dotCase("Cancel")) } },
     )
 }
 

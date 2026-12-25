@@ -9,10 +9,11 @@ import org.junit.Test
  * Design 8: TalkBack names every button. An icon-only Material button (`IconButton` and its filled, tonal, outlined
  * and toggle forms, and the floating action buttons) whose content only has `Icon(..., contentDescription = null)`
  * and no `contentDescription` of its own is read as "Button, unlabelled". `ToolbarIconButton` always labels itself.
+ * Declarations (`fun FilledTonalIconButton(` in the Dot kit, which passes its caller's content through) are not calls.
  */
 class IconButtonLabelLintTest {
     private val ui = File("src/main/kotlin/com/markfoundry/gallery/ui")
-    private val button = Regex("""\b(IconButton|FilledIconButton|FilledTonalIconButton|OutlinedIconButton|IconToggleButton|FilledIconToggleButton|FloatingActionButton|SmallFloatingActionButton)\(""")
+    private val button = Regex("""(?<!fun )\b(IconButton|FilledIconButton|FilledTonalIconButton|OutlinedIconButton|IconToggleButton|FilledIconToggleButton|FloatingActionButton|SmallFloatingActionButton)\(""")
     private val description = Regex("""contentDescription\s*=\s*([^,\n)]+)""")
 
     /** The text from [open] (an opening bracket) to its matching close. */
@@ -48,6 +49,7 @@ class IconButtonLabelLintTest {
     fun theScannerSeesAnUnlabelledButton() {
         assertEquals(listOf(1), unlabelled("IconButton(onClick = {}) { Icon(Icons.Outlined.Close, contentDescription = null) }"))
         assertTrue(unlabelled("IconButton(onClick = {}) { Icon(Icons.Outlined.Close, contentDescription = \"Close\") }").isEmpty())
+        assertTrue(unlabelled("fun FilledTonalIconButton(onClick: () -> Unit, content: @Composable () -> Unit) {}").isEmpty())
         assertTrue(unlabelled("IconButton(onClick = {}, modifier = Modifier.semantics { contentDescription = \"Play\" }) { Icon(x, contentDescription = null) }").isEmpty())
     }
 }

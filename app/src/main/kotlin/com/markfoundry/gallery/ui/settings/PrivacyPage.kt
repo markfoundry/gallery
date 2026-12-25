@@ -23,7 +23,6 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiOff
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,6 +35,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -46,11 +46,17 @@ import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.ml.PeoplePrefs
 import com.markfoundry.gallery.settings.PrivacyReport
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotOutlined
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.people.PeopleText
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -77,11 +83,13 @@ fun readPackageFacts(context: Context): PackageFacts {
 fun NoInternetCard(requested: List<String>, onAppInfo: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val offline = PrivacyReport.offline(requested)
+    // Dot: the statement is an outlined card with no fill; the warning (an internet build) keeps its container.
+    val outlined = LocalUiStyle.current.isDot && offline
     Surface(
-        shape = GalleryShape.l,
-        color = if (offline) c.tertiaryContainer else c.errorContainer,
-        contentColor = if (offline) c.onTertiaryContainer else c.onErrorContainer,
-        modifier = Modifier.fillMaxWidth(),
+        shape = containerShape(GalleryShape.l),
+        color = if (outlined) Color.Transparent else if (offline) c.tertiaryContainer else c.errorContainer,
+        contentColor = if (outlined) c.onSurface else if (offline) c.onTertiaryContainer else c.onErrorContainer,
+        modifier = Modifier.fillMaxWidth().then(if (outlined) Modifier.dotOutlined() else Modifier),
     ) {
         Row(Modifier.padding(Spacing.cardPadding), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             Icon(if (offline) Icons.Outlined.WifiOff else Icons.Outlined.Wifi, contentDescription = null, modifier = Modifier.size(Spacing.icon))
@@ -96,7 +104,7 @@ fun NoInternetCard(requested: List<String>, onAppInfo: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(top = Spacing.xs),
                 )
-                OutlinedButton(onClick = onAppInfo, modifier = Modifier.padding(top = Spacing.s)) { Text("App info > Permissions") }
+                OutlinedButton(onClick = onAppInfo, modifier = Modifier.padding(top = Spacing.s)) { Text(dotCase("App info > Permissions")) }
             }
         }
     }
@@ -164,8 +172,8 @@ private fun PermissionRow(row: PrivacyReport.Row, facts: PrivacyReport.Facts, sh
                 Modifier.padding(start = Spacing.listItemHorizontal, end = Spacing.listItemHorizontal, bottom = Spacing.sm),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.s),
             ) {
-                FilledTonalButton(onClick = ctx.actions.requestPhotos) { Text("Select more") }
-                OutlinedButton(onClick = ctx.actions.openAppInfo) { Text("Allow all") }
+                FilledTonalButton(onClick = ctx.actions.requestPhotos) { Text(dotCase("Select more")) }
+                OutlinedButton(onClick = ctx.actions.openAppInfo) { Text(dotCase("Allow all")) }
             }
         }
     }

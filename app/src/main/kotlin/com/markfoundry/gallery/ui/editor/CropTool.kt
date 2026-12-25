@@ -64,6 +64,7 @@ import com.markfoundry.gallery.edit.ResetScope
 import com.markfoundry.gallery.edit.SourceFrame
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.flow.first
@@ -381,7 +382,7 @@ internal fun CropControls(
                 onPush(EditOp.Flip)
             }, enabled = enabled))
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { onPush(EditOp.Reset(ResetScope.GEOMETRY)) }, enabled = enabled && g != Geometry()) { Text(EditorCopy.RESET) }
+            TextButton(onClick = { onPush(EditOp.Reset(ResetScope.GEOMETRY)) }, enabled = enabled && g != Geometry()) { Text(dotCase(EditorCopy.RESET)) }
         }
     }
 }

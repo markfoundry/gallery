@@ -33,8 +33,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedIconToggleButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,8 +79,12 @@ import com.markfoundry.gallery.edit.Stroke
 import com.markfoundry.gallery.edit.TextLabels
 import com.markfoundry.gallery.edit.TextMark
 import com.markfoundry.gallery.ui.components.Haptics
+import com.markfoundry.gallery.ui.components.dot.Slider
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlin.math.atan2
 import kotlin.math.ln
 import kotlin.math.pow
@@ -496,7 +500,7 @@ internal fun MarkupControls(c: MarkupController, enabled: Boolean, modifier: Mod
                                 EditorCopy.BACKGROUND,
                                 selected = c.filled,
                                 role = Role.Switch,
-                                leadingIcon = if (c.filled) Icons.Filled.FormatColorFill else Icons.Outlined.FormatColorFill,
+                                leadingIcon = if (c.filled && !LocalUiStyle.current.isDot) Icons.Filled.FormatColorFill else Icons.Outlined.FormatColorFill,
                                 enabled = enabled,
                                 onClick = c::toggleFilled,
                             )
@@ -577,7 +581,7 @@ private fun ColourDots(selected: Int, onPick: (Int) -> Unit, enabled: Boolean) {
 @Composable
 private fun WidthRow(c: MarkupController, enabled: Boolean) {
     Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.m), verticalAlignment = Alignment.CenterVertically) {
-        Text(EditorCopy.THIN, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(dotCase(EditorCopy.THIN), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val slider = remember { SliderState(c.width.toFloat(), 0, MarkupController.MIN_WIDTH.toFloat()..MarkupController.MAX_WIDTH.toFloat()) }
         LaunchedEffect(c.width) { if (!slider.isDragging) slider.value = c.width.toFloat() }
         Slider(
@@ -595,7 +599,7 @@ private fun WidthRow(c: MarkupController, enabled: Boolean) {
                     stateDescription = c.width.toString()
                 },
         )
-        Text(EditorCopy.THICK, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(dotCase(EditorCopy.THICK), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -618,10 +622,17 @@ private fun DraftRow(c: MarkupController, enabled: Boolean) {
             keyboardActions = KeyboardActions(onDone = { c.finishDraft() }),
             modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = EditorCopy.TEXT_LABEL },
         )
-        IconToggleButton(checked = c.filled, onCheckedChange = { c.toggleFilled() }, enabled = enabled) {
-            Icon(if (c.filled) Icons.Filled.FormatColorFill else Icons.Outlined.FormatColorFill, contentDescription = EditorCopy.BACKGROUND)
+        if (LocalUiStyle.current.isDot) {
+            // Dot: the on state is the inverted circle, the icon stays Outlined (DESIGN-DOT 3.4).
+            OutlinedIconToggleButton(checked = c.filled, onCheckedChange = { c.toggleFilled() }, enabled = enabled) {
+                Icon(Icons.Outlined.FormatColorFill, contentDescription = EditorCopy.BACKGROUND)
+            }
+        } else {
+            IconToggleButton(checked = c.filled, onCheckedChange = { c.toggleFilled() }, enabled = enabled) {
+                Icon(if (c.filled) Icons.Filled.FormatColorFill else Icons.Outlined.FormatColorFill, contentDescription = EditorCopy.BACKGROUND)
+            }
         }
-        Button(onClick = c::finishDraft, enabled = enabled) { Text(EditorCopy.DONE) }
+        Button(onClick = c::finishDraft, enabled = enabled) { Text(dotCase(EditorCopy.DONE)) }
     }
 }
 

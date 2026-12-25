@@ -12,7 +12,6 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -39,11 +38,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.components.dot.DotHeading
+import com.markfoundry.gallery.ui.components.dot.DotSheetHandle
+import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalThemeFlags
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -111,24 +116,39 @@ fun ManageMediaSheet(onAllow: () -> Unit, onNotNow: () -> Unit) {
         sheetState = sheet,
         shape = GalleryShape.sheet,
         containerColor = scheme.surfaceContainerLow,
-        // The handle's slot is the sheet's top edge; on black that edge gets a 1 dp line (design 2.3).
-        dragHandle = {
-            val edge = if (LocalThemeFlags.current.amoled) Modifier.topEdge(scheme.outlineVariant) else Modifier
-            Box(edge.fillMaxWidth(), contentAlignment = Alignment.Center) { BottomSheetDefaults.DragHandle() }
+        // The handle's slot is the sheet's top edge; on black that edge gets a 1 dp line (design 2.3). Dot: the kit's
+        // three-dot handle, which draws the sheet's outline itself.
+        dragHandle = if (LocalUiStyle.current.isDot) {
+            { DotSheetHandle() }
+        } else {
+            {
+                val edge = if (LocalThemeFlags.current.amoled) Modifier.topEdge(scheme.outlineVariant) else Modifier
+                Box(edge.fillMaxWidth(), contentAlignment = Alignment.Center) { BottomSheetDefaults.DragHandle() }
+            }
         },
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.l).padding(bottom = Spacing.l)) {
             IconWell(Icons.Outlined.AutoFixHigh, Modifier.part(0))
-            Text(
-                OnboardingCopy.SHEET_TITLE,
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier
-                    .padding(top = Spacing.m)
-                    .part(1)
-                    .semantics { heading() }
-                    .focusRequester(title)
-                    .focusable(),
-            )
+            if (LocalUiStyle.current.isDot) {
+                // Dot: a sheet heading in dot type (mono capitals when it is long), still where focus lands.
+                DotHeading(
+                    OnboardingCopy.SHEET_TITLE,
+                    Modifier.padding(top = Spacing.m).part(1).focusRequester(title).focusable(),
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = Int.MAX_VALUE,
+                )
+            } else {
+                Text(
+                    OnboardingCopy.SHEET_TITLE,
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier
+                        .padding(top = Spacing.m)
+                        .part(1)
+                        .semantics { heading() }
+                        .focusRequester(title)
+                        .focusable(),
+                )
+            }
             Column(Modifier.part(2)) {
                 Text(
                     OnboardingCopy.sheetBody(stringResource(R.string.app_name)),
@@ -147,11 +167,11 @@ fun ManageMediaSheet(onAllow: () -> Unit, onNotNow: () -> Unit) {
                 Button(
                     onClick = { closeThen(onAllow) },
                     modifier = Modifier.fillMaxWidth().padding(top = Spacing.l).heightIn(min = Spacing.touchTarget),
-                ) { Text(OnboardingCopy.SHEET_ALLOW) }
+                ) { Text(dotCase(OnboardingCopy.SHEET_ALLOW)) }
                 TextButton(
                     onClick = { closeThen(onNotNow) },
                     modifier = Modifier.fillMaxWidth().padding(top = Spacing.s).heightIn(min = Spacing.touchTarget),
-                ) { Text(OnboardingCopy.SHEET_NOT_NOW) }
+                ) { Text(dotCase(OnboardingCopy.SHEET_NOT_NOW)) }
             }
         }
         // Focus lands on the title (design 5.3).

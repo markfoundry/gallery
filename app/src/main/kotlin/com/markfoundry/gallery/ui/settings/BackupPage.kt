@@ -19,11 +19,8 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.FileUpload
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,8 +36,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.markfoundry.gallery.settings.SettingsBackup
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.CircularProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.DotDivider
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 /** What the settings file is doing: being written or read, or just finished (shown for [FileWork.DONE_MS]). */
 enum class FileWork {
@@ -112,13 +116,15 @@ private fun FileButtonContent(work: FileWork?, icon: ImageVector, label: String)
                 null -> Icon(icon, contentDescription = null, modifier = gap)
             }
             Text(
-                when (state) {
-                    FileWork.SAVING -> "Saving"
-                    FileWork.READING -> "Reading file"
-                    FileWork.SAVED -> "Saved"
-                    FileWork.RESTORED -> "Restored"
-                    null -> label
-                },
+                dotCase(
+                    when (state) {
+                        FileWork.SAVING -> "Saving"
+                        FileWork.READING -> "Reading file"
+                        FileWork.SAVED -> "Saved"
+                        FileWork.RESTORED -> "Restored"
+                        null -> label
+                    },
+                ),
             )
         }
     }
@@ -132,7 +138,7 @@ fun ResetAllButton(flash: Boolean, onReset: () -> Unit) {
             onClick = onReset,
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.s),
-        ) { Text("Reset all settings") }
+        ) { Text(dotCase("Reset all settings")) }
     }
 }
 
@@ -167,7 +173,7 @@ fun RestorePreviewDialog(
                     }
                 }
                 if (notes.isNotEmpty()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (LocalUiStyle.current.isDot) DotDivider() else HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     for (n in notes) Text(n, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

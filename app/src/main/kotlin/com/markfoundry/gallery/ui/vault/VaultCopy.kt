@@ -46,6 +46,12 @@ object VaultCopy {
         return if (sec < 60) "Try again in $sec second${s(sec)}" else ((sec + 59) / 60).let { "Try again in $it minute${s(it)}" }
     }
 
+    /** The time left as a clock ("0:30", "2:05"), rounded up to the second: the Dot lockout counter. */
+    fun countdown(ms: Long): String {
+        val sec = ((ms + 999) / 1000).coerceAtLeast(0)
+        return "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}"
+    }
+
     fun unlockMessage(r: UnlockResult): String? = when (r) {
         UnlockResult.Opened, UnlockResult.NotSetUp -> null
         is UnlockResult.WrongPin -> if (r.waitMs > 0) "Wrong PIN. ${waitText(r.waitMs)}." else "Wrong PIN"

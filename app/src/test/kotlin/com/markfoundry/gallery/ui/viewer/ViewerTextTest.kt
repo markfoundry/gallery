@@ -2,11 +2,15 @@ package com.markfoundry.gallery.ui.viewer
 
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.domain.PhotoDetails
+import com.markfoundry.gallery.ui.components.dot.DotFont
+import com.markfoundry.gallery.ui.components.dot.DotType
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ViewerTextTest {
@@ -40,6 +44,19 @@ class ViewerTextTest {
         assertEquals("GMT", ViewerText.gmt(utc))
         assertEquals("GMT-8", ViewerText.gmt(utc.withZoneSameInstant(ZoneId.of("America/Los_Angeles"))))
         assertEquals("GMT+5:45", ViewerText.gmt(utc.withZoneSameInstant(ZoneId.of("Asia/Kathmandu"))))
+    }
+
+    @Test
+    fun infoSheetDateLinesInTheDotStyle() {
+        // DESIGN-DOT 5: the date in dot type (on the dot sheet, short enough), the rest in mono capitals.
+        val date = ViewerText.dotDate(shot, kolkata, locale)!!
+        assertEquals("24 DEC 2026", date)
+        assertTrue(DotFont.supports(date) && date.length <= DotType.MAX_CHARS)
+        assertEquals("THU / 18:42 / GMT+5:30", ViewerText.dotTime(shot, kolkata, locale, true))
+        assertNull(ViewerText.dotDate(0, kolkata, locale))
+        assertNull(ViewerText.dotTime(0, kolkata, locale, true))
+        // A month name the sheet does not have stays as written; DotText then draws it in mono instead of dots.
+        assertFalse(DotFont.supports(ViewerText.dotDate(shot, kolkata, Locale.forLanguageTag("hi-IN"))!!))
     }
 
     @Test

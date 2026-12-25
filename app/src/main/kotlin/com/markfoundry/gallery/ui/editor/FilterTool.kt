@@ -45,6 +45,8 @@ import com.markfoundry.gallery.edit.EditOp
 import com.markfoundry.gallery.edit.EditState
 import com.markfoundry.gallery.edit.FilterChoice
 import com.markfoundry.gallery.edit.Filters
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.photoShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlin.math.roundToInt
@@ -134,7 +136,8 @@ private fun FilterPreview(name: String, description: String, image: ImageBitmap?
     val ring = EditorMetrics.filterRing * ringOn.coerceAtLeast(0f)
     val ringColour by animateColorAsState(if (selected) scheme.primary else Color.Transparent, motion.effects(), label = "filterRingColour")
     val label by animateColorAsState(if (selected) scheme.primary else scheme.onSurfaceVariant, motion.effects(), label = "filterLabel")
-    val shape = RoundedCornerShape(EditorMetrics.filterCorner)
+    // Dot: a photo is square (DESIGN-DOT 3.3); the chosen one is framed in white.
+    val shape = photoShape(RoundedCornerShape(EditorMetrics.filterCorner))
     Column(
         Modifier
             .width(EditorMetrics.filterPreview)
@@ -155,7 +158,7 @@ private fun FilterPreview(name: String, description: String, image: ImageBitmap?
             }
         }
         Spacer(Modifier.height(Spacing.xs))
-        Text(name, style = MaterialTheme.typography.labelMedium, color = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(dotCase(name), style = MaterialTheme.typography.labelMedium, color = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -18,7 +18,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -43,13 +42,11 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOn
 import androidx.compose.material.icons.outlined.VideocamOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
@@ -78,7 +75,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -100,8 +96,13 @@ import androidx.media3.exoplayer.SeekParameters
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.ZoomMath
-import com.markfoundry.gallery.ui.components.dot.DotProgress
-import com.markfoundry.gallery.ui.components.dot.SignalDot
+import com.markfoundry.gallery.ui.components.dot.DotSeekBar
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
+import com.markfoundry.gallery.ui.components.dot.OnBlack
+import com.markfoundry.gallery.ui.components.dot.Slider
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dottedBorder
 import com.markfoundry.gallery.ui.components.formatDuration
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
@@ -499,11 +500,14 @@ internal fun VideoPage(
 @Composable
 private fun PlayButton(playing: Boolean, ended: Boolean, onClick: () -> Unit) {
     val motion = LocalMotion.current
+    val dot = LocalUiStyle.current.isDot
     IconButton(
         onClick = onClick,
         modifier = Modifier
             .size(PLAY_BUTTON)
-            .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+            .background(Color.Black.copy(alpha = 0.45f), CircleShape)
+            // Dot: dotted white outline, like the overlay chip.
+            .then(if (dot) Modifier.dottedBorder(Color.White, CircleShape) else Modifier),
     ) {
         AnimatedContent(
             targetState = when {
@@ -561,7 +565,7 @@ private fun SeekArc(side: Int, tick: Int, onDone: () -> Unit) {
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Text("10 s", color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
+            Text(dotCase("10 s"), color = Color.White, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
         }
         if (side < 0) Spacer(Modifier.weight(2f))
     }
@@ -569,26 +573,38 @@ private fun SeekArc(side: Int, tick: Int, onDone: () -> Unit) {
 
 @Composable
 private fun VideoError(onOpenWith: () -> Unit) {
+    val dot = LocalUiStyle.current.isDot
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
             Modifier
                 .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                .then(if (dot) Modifier.dottedBorder(Color.White, CircleShape) else Modifier)
                 .padding(horizontal = Spacing.m, vertical = Spacing.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Outlined.VideocamOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(OVERLAY_CHIP_ICON))
-            Text("This video could not be played", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = Spacing.s))
+            // A sentence stays sans under Dot; only labels are mono.
+            Text(
+                "This video could not be played",
+                color = Color.White,
+                style = if (dot) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(start = Spacing.s),
+            )
         }
-        FilledTonalButton(onClick = onOpenWith, modifier = Modifier.padding(top = Spacing.sm)) {
-            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(OVERLAY_CHIP_ICON))
-            Text("Open with...", modifier = Modifier.padding(start = Spacing.s))
+        // The page is always black: the button gets the Dot dark scheme, or it would be black on black in the light theme.
+        OnBlack {
+            FilledTonalButton(onClick = onOpenWith, modifier = Modifier.padding(top = Spacing.sm)) {
+                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(OVERLAY_CHIP_ICON))
+                Text(dotCase("Open with..."), modifier = Modifier.padding(start = Spacing.s))
+            }
         }
     }
 }
 
 /**
  * The seek row and the control row (design 5.8), above the toolbar: elapsed and total in tabular labelLarge around
- * a slim slider (a 4 x 20 bar thumb that grows to 6 x 28 while dragged), then mute, speed and loop.
+ * a slim slider (a 4 x 20 bar thumb that grows to 6 x 28 while dragged), then mute, speed and loop. Dot: the slider is a
+ * [DotSeekBar], a row of dots with one red head.
  */
 @Composable
 internal fun VideoControls(video: ViewerVideo, colors: ViewerColors, modifier: Modifier = Modifier) {
@@ -610,61 +626,69 @@ internal fun VideoControls(video: ViewerVideo, colors: ViewerColors, modifier: M
         activeTrackColor = colors.content,
         inactiveTrackColor = colors.content.copy(alpha = 0.3f),
     )
+    val seekDescription = ViewerText.seekDescription(video.positionMs, video.durationMs)
     Column(modifier.fillMaxWidth().padding(horizontal = Spacing.m)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(formatDuration(video.positionMs), style = tnum, color = colors.content, modifier = Modifier.widthIn(min = Spacing.xl + Spacing.s))
-            Slider(
-                state = slider,
-                onValueChange = {
-                    slider.value = it
-                    video.scrubTo((it * duration).toLong())
-                },
-                onValueChangeFinished = video::endScrub,
-                colors = sliderColors,
-                interactionSource = interaction,
-                thumb = {
-                    if (dot) {
-                        SignalDot(color = colors.heart)
-                    } else {
+            if (dot) {
+                // Dot: a row of dots with one red head the finger moves (DESIGN-DOT 5), adjustable in 5 s steps with TalkBack.
+                DotSeekBar(
+                    // Read while drawing, from the state itself, so the lambda stays the same as playback moves.
+                    value = { (video.positionMs.toFloat() / duration).coerceIn(0f, 1f) },
+                    onValueChange = { video.scrubTo((it * duration).toLong()) },
+                    onValueChangeFinished = video::endScrub,
+                    description = seekDescription,
+                    valueText = formatDuration(video.positionMs),
+                    step = SLIDER_STEP_MS.toFloat() / duration,
+                    lit = colors.content,
+                    rest = colors.content.copy(alpha = 0.3f),
+                    head = colors.heart,
+                    modifier = Modifier.weight(1f).padding(horizontal = Spacing.s),
+                    onAdjust = { video.seekTo((it * duration).toLong()) },
+                )
+            } else {
+                Slider(
+                    state = slider,
+                    onValueChange = {
+                        slider.value = it
+                        video.scrubTo((it * duration).toLong())
+                    },
+                    onValueChangeFinished = video::endScrub,
+                    colors = sliderColors,
+                    interactionSource = interaction,
+                    thumb = {
                         Box(
                             Modifier
                                 .size(thumbW, thumbH)
                                 .background(colors.content, RoundedCornerShape(50)),
                         )
-                    }
-                },
-                track = {
-                    // Dot: the seek bar is a row of dots with the red head as its thumb (DESIGN-DOT 5).
-                    if (dot) {
-                        Box(Modifier.clearAndSetSemantics {}) {
-                            DotProgress({ it.value }, dots = SEEK_DOTS, lit = colors.content, rest = colors.content.copy(alpha = 0.3f), head = colors.content)
-                        }
-                        return@Slider
-                    }
-                    SliderDefaults.Track(
-                        sliderState = it,
-                        modifier = Modifier.height(ViewerSizes.seekTrack),
-                        colors = sliderColors,
-                        drawStopIndicator = null,
-                        thumbTrackGapSize = 0.dp,
-                    )
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = Spacing.s)
-                    .semantics {
-                        contentDescription = ViewerText.seekDescription(video.positionMs, video.durationMs)
-                        stateDescription = formatDuration(video.positionMs)
-                        progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo(progress, 0f..1f, steps = 0)
-                        // Adjustable in 5 s steps with TalkBack (design 5.8).
-                        setProgress { target ->
-                            val step = SLIDER_STEP_MS.toFloat() / duration
-                            val next = if (target > progress) progress + step else progress - step
-                            video.seekTo((next.coerceIn(0f, 1f) * duration).toLong())
-                            true
-                        }
                     },
-            )
+                    track = {
+                        SliderDefaults.Track(
+                            sliderState = it,
+                            modifier = Modifier.height(ViewerSizes.seekTrack),
+                            colors = sliderColors,
+                            drawStopIndicator = null,
+                            thumbTrackGapSize = 0.dp,
+                        )
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = Spacing.s)
+                        .semantics {
+                            contentDescription = seekDescription
+                            stateDescription = formatDuration(video.positionMs)
+                            progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo(progress, 0f..1f, steps = 0)
+                            // Adjustable in 5 s steps with TalkBack (design 5.8).
+                            setProgress { target ->
+                                val step = SLIDER_STEP_MS.toFloat() / duration
+                                val next = if (target > progress) progress + step else progress - step
+                                video.seekTo((next.coerceIn(0f, 1f) * duration).toLong())
+                                true
+                            }
+                        },
+                )
+            }
             Text(formatDuration(video.durationMs), style = tnum, color = colors.content, modifier = Modifier.widthIn(min = Spacing.xl + Spacing.s))
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -708,10 +732,18 @@ private fun SpeedButton(video: ViewerVideo, colors: ViewerColors) {
                 Text(ViewerText.speed(s), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"), color = colors.content)
             }
         }
+        val dot = LocalUiStyle.current.isDot
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
             for (s in VIDEO_SPEEDS) {
                 DropdownMenuItem(
-                    text = { Text(ViewerText.speed(s), fontWeight = if (s == video.speed) FontWeight.SemiBold else null) },
+                    // Dot: the digits are a label, so mono.
+                    text = {
+                        Text(
+                            ViewerText.speed(s),
+                            style = if (dot) MaterialTheme.typography.labelLarge else LocalTextStyle.current,
+                            fontWeight = if (s == video.speed) FontWeight.SemiBold else null,
+                        )
+                    },
                     onClick = {
                         open = false
                         video.changeSpeed(s)
@@ -728,6 +760,3 @@ private const val POP_IN_SCALE = 0.9f
 private const val PLAY_BUTTON_MS = 1200L
 private const val SEEK_ARC_MS = 650L
 private const val POSTER_PX = 1024
-
-/** Dots in the Dot seek bar. */
-private const val SEEK_DOTS = 32

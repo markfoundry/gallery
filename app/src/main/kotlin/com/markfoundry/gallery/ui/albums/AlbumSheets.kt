@@ -14,14 +14,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.PhotoAlbum
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,9 +54,16 @@ import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.VirtualAlbums
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.SegmentedListItem
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.DotHeading
+import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 /**
  * The sheets and dialogs of [AlbumHub] (design 5.6, 5.7, 5.10, 5.18): the "Add to album" picker (most recently used
@@ -136,9 +142,9 @@ fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
                 Button(onClick = {
                     hub.ask = null
                     hub.confirmVault(ask.items)
-                }) { Text("Move to Vault") }
+                }) { Text(dotCase("Move to Vault")) }
             },
-            dismissButton = { TextButton(onClick = { hub.ask = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { hub.ask = null }) { Text(dotCase("Cancel")) } },
         )
     }
 }
@@ -164,8 +170,12 @@ private fun PickerSheet(onDismiss: () -> Unit, tall: Boolean, content: androidx.
 @Composable
 private fun SheetTitle(title: String, count: Int) {
     Column(Modifier.padding(start = Spacing.xs, end = Spacing.xs, bottom = Spacing.sm)) {
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-        Text(SizeFormat.items(count), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (LocalUiStyle.current.isDot) {
+            DotHeading(title)
+        } else {
+            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+        }
+        Text(SizeFormat.items(count), style = MaterialTheme.typography.bodyMedium.monoIfDot(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -200,7 +210,11 @@ private fun AddToAlbumSheet(rows: List<PickerRow>, count: Int, onNew: () -> Unit
                 enabled = !all,
                 leading = { AlbumThumb(row.cover, px, ListThumbShape) },
                 trailing = if (all) {
-                    { Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.appear(CHECK_FROM_SCALE, small = true)) }
+                    {
+                        // Dot never fills an icon for "on" (DESIGN-DOT 3.4).
+                        val icon = if (LocalUiStyle.current.isDot) Icons.Outlined.CheckCircle else Icons.Filled.CheckCircle
+                        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.appear(CHECK_FROM_SCALE, small = true))
+                    }
                 } else {
                     null
                 },
@@ -272,8 +286,8 @@ internal fun DeleteOwnAlbumDialog(name: String, count: Int, onDismiss: () -> Uni
     onDismissRequest = onDismiss,
     title = { Text("Delete “$name”?") },
     text = { Text("The album goes. Its ${SizeFormat.items(count)} stay in Photos and in their folders.") },
-    confirmButton = { TextButton(onClick = onConfirm) { Text("Delete album") } },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    confirmButton = { TextButton(onClick = onConfirm) { Text(dotCase("Delete album")) } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(dotCase("Cancel")) } },
 )
 
 /**
@@ -319,7 +333,7 @@ internal fun NameDialog(
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
         },
-        confirmButton = { TextButton(onClick = { onConfirm(value.text) }, enabled = error == null) { Text(confirm) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { onConfirm(value.text) }, enabled = error == null) { Text(dotCase(confirm)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(dotCase("Cancel")) } },
     )
 }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Close
@@ -31,9 +32,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -70,6 +70,13 @@ import com.markfoundry.gallery.ui.albums.barClearance
 import com.markfoundry.gallery.ui.albums.bleedHorizontally
 import com.markfoundry.gallery.ui.albums.itemMotion
 import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.components.dot.AssistChip
+import com.markfoundry.gallery.ui.components.dot.DotHeading
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.containerFill
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotOutlined
 import com.markfoundry.gallery.ui.people.PeopleText
 import com.markfoundry.gallery.ui.components.SegmentedListItem
 import com.markfoundry.gallery.ui.components.ToolbarAction
@@ -78,7 +85,9 @@ import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlinx.coroutines.delay
 
 /** At most this many recent searches and folder chips (design 5.21). */
@@ -150,7 +159,7 @@ internal fun StartSections(
                     dates.forEachIndexed { i, d ->
                         AssistChip(
                             onClick = { onDate(d) },
-                            label = { Text(d.label) },
+                            label = { Text(dotCase(d.label)) },
                             leadingIcon = if (i == 0) ({ Icon(Icons.Outlined.CalendarMonth, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize)) }) else null,
                             shape = GalleryShape.m,
                         )
@@ -211,13 +220,17 @@ private fun Section(title: String, action: String? = null, onAction: () -> Unit 
             Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget).padding(start = Spacing.screenMargin + Spacing.xs, end = Spacing.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                title,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f).semantics { heading() },
-            )
-            if (action != null) TextButton(onClick = onAction) { Text(action) }
+            if (LocalUiStyle.current.isDot) {
+                DotHeading(title, Modifier.weight(1f))
+            } else {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+            }
+            if (action != null) TextButton(onClick = onAction) { Text(dotCase(action)) }
         }
         Box(Modifier.padding(horizontal = Spacing.screenMargin)) { content() }
     }
@@ -238,11 +251,19 @@ private fun ChipScroller(content: @Composable () -> Unit) {
 private fun RecentChip(query: String, onClick: () -> Unit, onRemove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
+    val dot = LocalUiStyle.current.isDot
     Box {
         Row(
             Modifier
                 .heightIn(min = LocalLookTokens.current.chipHeight)
-                .border(OrganizeSizes.hairline, MaterialTheme.colorScheme.outlineVariant, GalleryShape.m)
+                // Dot: a capsule with the interactive outline (DESIGN-DOT risk 5), its ripple cut to the capsule.
+                .then(
+                    if (dot) {
+                        Modifier.border(OrganizeSizes.hairline, MaterialTheme.colorScheme.outline, CircleShape).clip(CircleShape)
+                    } else {
+                        Modifier.border(OrganizeSizes.hairline, MaterialTheme.colorScheme.outlineVariant, GalleryShape.m)
+                    },
+                )
                 .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick, onLongClick = { menu = true }, onLongClickLabel = "Remove")
                 .padding(horizontal = Spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
@@ -263,12 +284,18 @@ private fun RecentChip(query: String, onClick: () -> Unit, onRemove: () -> Unit)
 /** Shown once while People is off, until closed for good (design 5.21). Never shows a face. */
 @Composable
 private fun PeopleCard(onSetUp: () -> Unit, onClose: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = GalleryShape.l, modifier = Modifier.padding(horizontal = Spacing.screenMargin).fillMaxWidth()) {
+    // Dot: an outlined container with no fill; titleSmall is mono there, so the sentence is bodyLarge.
+    val sentence = if (LocalUiStyle.current.isDot) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall
+    Surface(
+        color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
+        shape = containerShape(GalleryShape.l),
+        modifier = Modifier.padding(horizontal = Spacing.screenMargin).fillMaxWidth().dotOutlined(),
+    ) {
         Row(Modifier.padding(start = Spacing.m, top = Spacing.sm, bottom = Spacing.xs), verticalAlignment = Alignment.Top) {
             IconWell(Icons.Outlined.Face, Modifier.padding(top = Spacing.xs))
             Column(Modifier.weight(1f).padding(start = Spacing.sm, top = Spacing.xs)) {
-                Text("Find photos by who is in them", style = MaterialTheme.typography.titleSmall)
-                TextButton(onClick = onSetUp, contentPadding = PaddingValues(0.dp)) { Text("Set up People") }
+                Text("Find photos by who is in them", style = sentence)
+                TextButton(onClick = onSetUp, contentPadding = PaddingValues(0.dp)) { Text(dotCase("Set up People")) }
             }
             ToolbarIconButton(ToolbarAction("Close", Icons.Outlined.Close, onClose))
         }

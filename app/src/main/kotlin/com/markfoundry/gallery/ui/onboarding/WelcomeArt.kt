@@ -17,12 +17,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntOffset
+import com.markfoundry.gallery.ui.components.dot.photoShape
+import com.markfoundry.gallery.ui.theme.DotSizes
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -77,9 +82,12 @@ object WelcomeArtSpec {
     }
 }
 
-/** The sky colours of one card, from the scheme: the photo is art, so only its silhouettes use black and white. */
+/**
+ * The sky colours of one card, from the scheme: the photo is art, so only its silhouettes use black and white. [sun] is
+ * the disc's colour and [edge] (Dot only) the card's 1 dp outline, since flat cards have no shadow to set them apart.
+ */
 @Immutable
-private data class ArtPalette(val top: Color, val bottom: Color)
+private data class ArtPalette(val top: Color, val bottom: Color, val sun: Color = Color.White.copy(alpha = SUN_ALPHA), val edge: Color? = null)
 
 /**
  * The four tilted cards of the welcome (design 5.1). [appear] is each card's entrance (0 hidden 24 dp low, 1 in place);
@@ -89,14 +97,27 @@ private data class ArtPalette(val top: Color, val bottom: Color)
 @Composable
 internal fun WelcomeArt(appear: (Int) -> Float, leaving: () -> Float, reduced: Boolean, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val palettes = remember(scheme) {
+    val dot = LocalUiStyle.current.isDot
+    val palettes = remember(scheme, dot) {
         fun sky(container: Color, accent: Color) = ArtPalette(container, lerp(container, accent, SKY_DEPTH))
         ArtScene.entries.associateWith { scene ->
-            when (scene) {
-                ArtScene.PEAKS -> sky(scheme.primaryContainer, scheme.primary)
-                ArtScene.SEA -> sky(scheme.tertiaryContainer, scheme.tertiary)
-                ArtScene.HILLS -> sky(scheme.secondaryContainer, scheme.secondary)
-                ArtScene.PEAK -> sky(scheme.surfaceContainerHighest, scheme.outline)
+            if (dot) {
+                // Dot: primary, secondary and tertiary containers are all white here (the sun would vanish), so the
+                // cards are greys from the surface ladder, outlined, with a sun that is the text colour.
+                val grey = when (scene) {
+                    ArtScene.PEAKS -> sky(scheme.surfaceContainerHigh, scheme.outline)
+                    ArtScene.SEA -> sky(scheme.surfaceContainerHighest, scheme.onSurfaceVariant)
+                    ArtScene.HILLS -> sky(scheme.surfaceContainerHigh, scheme.onSurfaceVariant)
+                    ArtScene.PEAK -> sky(scheme.surfaceContainerHighest, scheme.outline)
+                }
+                grey.copy(sun = scheme.onSurface.copy(alpha = SUN_ALPHA), edge = scheme.outline)
+            } else {
+                when (scene) {
+                    ArtScene.PEAKS -> sky(scheme.primaryContainer, scheme.primary)
+                    ArtScene.SEA -> sky(scheme.tertiaryContainer, scheme.tertiary)
+                    ArtScene.HILLS -> sky(scheme.secondaryContainer, scheme.secondary)
+                    ArtScene.PEAK -> sky(scheme.surfaceContainerHighest, scheme.outline)
+                }
             }
         }
     }
@@ -107,7 +128,8 @@ internal fun WelcomeArt(appear: (Int) -> Float, leaving: () -> Float, reduced: B
         val scale = WelcomeArtSpec.scale(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val left = (constraints.maxWidth - WelcomeArtSpec.WIDTH * scale) / 2
         val top = (constraints.maxHeight - WelcomeArtSpec.HEIGHT * scale) / 2
-        val shape = remember(scale) { RoundedCornerShape(WelcomeArtSpec.CORNER * scale) }
+        // Dot: square cards, upright and flat (DESIGN-DOT 5, "Onboarding").
+        val shape = photoShape(remember(scale) { RoundedCornerShape(WelcomeArtSpec.CORNER * scale) })
         WelcomeArtSpec.cards.forEachIndexed { i, card ->
             val palette = palettes.getValue(card.scene)
             Box(
@@ -120,9 +142,9 @@ internal fun WelcomeArt(appear: (Int) -> Float, leaving: () -> Float, reduced: B
                         val fly = WelcomeArtSpec.flyOffset(card, gone)
                         translationX = fly.x * scale
                         translationY = (1f - shown) * rise + fly.y * scale
-                        rotationZ = card.rotation * (1f + gone)
+                        rotationZ = if (dot) 0f else card.rotation * (1f + gone)
                         alpha = shown.coerceIn(0f, 1f)
-                        shadowElevation = shadow
+                        shadowElevation = if (dot) 0f else shadow
                         this.shape = shape
                         clip = true
                     }
@@ -133,6 +155,7 @@ internal fun WelcomeArt(appear: (Int) -> Float, leaving: () -> Float, reduced: B
 }
 
 private const val SKY_DEPTH = 0.55f
+private const val SUN_ALPHA = 0.9f
 
 private fun DrawScope.drawScene(scene: ArtScene, palette: ArtPalette) {
     drawRect(Brush.verticalGradient(listOf(palette.top, palette.bottom)))
@@ -145,7 +168,7 @@ private fun DrawScope.drawScene(scene: ArtScene, palette: ArtPalette) {
         }
         drawPath(path, Color.Black.copy(alpha = alpha))
     }
-    val sun = Color.White.copy(alpha = 0.9f)
+    val sun = palette.sun
     when (scene) {
         ArtScene.PEAKS -> {
             drawCircle(sun, radius = unit * 0.11f, center = at(0.27f, 0.3f))
@@ -168,5 +191,9 @@ private fun DrawScope.drawScene(scene: ArtScene, palette: ArtPalette) {
             drawCircle(sun, radius = unit * 0.12f, center = at(0.7f, 0.3f))
             shape(0.4f, -0.1f to 1f, 0.42f to 0.5f, 1.1f to 1f)
         }
+    }
+    palette.edge?.let { edge ->
+        val w = DotSizes.outline.toPx()
+        drawRect(edge, topLeft = Offset(w / 2, w / 2), size = Size(size.width - w, size.height - w), style = Stroke(w))
     }
 }

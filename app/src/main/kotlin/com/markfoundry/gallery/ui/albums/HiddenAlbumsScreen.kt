@@ -10,11 +10,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -34,6 +32,9 @@ import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
+import com.markfoundry.gallery.ui.components.dot.SnackbarHost
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.launch
@@ -107,7 +108,7 @@ fun HiddenAlbumsScreen(vm: LibraryViewModel, onOpenAlbum: (key: String) -> Unit,
                                 }
                             },
                             modifier = Modifier.semantics { contentDescription = "Unhide $name" },
-                        ) { Text("Unhide") }
+                        ) { Text(dotCase("Unhide")) }
                     },
                     modifier = itemMotion(),
                 )

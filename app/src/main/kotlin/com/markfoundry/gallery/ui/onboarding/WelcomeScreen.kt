@@ -46,8 +46,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.components.dot.DotDivider
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotOutlined
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 private val factIcons = listOf(Icons.Outlined.WifiOff, Icons.Outlined.Delete, Icons.Outlined.Palette)
 
@@ -121,7 +126,17 @@ fun WelcomeScreen(action: WelcomeAction, onAction: () -> Unit, modifier: Modifie
                         style = MaterialTheme.typography.headlineMedium,
                         modifier = Modifier.padding(top = Spacing.s).line(0).semantics { heading() },
                     )
-                    OnboardingCopy.FACTS.zip(factIcons).forEachIndexed { i, (fact, icon) -> Fact(icon, fact, Modifier.line(1 + i)) }
+                    if (LocalUiStyle.current.isDot) {
+                        // Dot (DESIGN-DOT 5): the three facts are one outlined group split by dotted rules.
+                        Column(Modifier.padding(top = Spacing.m).line(1).fillMaxWidth().dotOutlined()) {
+                            OnboardingCopy.FACTS.zip(factIcons).forEachIndexed { i, (fact, icon) ->
+                                if (i > 0) DotDivider(Modifier.padding(horizontal = Spacing.m))
+                                Fact(icon, fact, Modifier, grouped = true)
+                            }
+                        }
+                    } else {
+                        OnboardingCopy.FACTS.zip(factIcons).forEachIndexed { i, (fact, icon) -> Fact(icon, fact, Modifier.line(1 + i)) }
+                    }
                     Spacer(Modifier.height(Spacing.l))
                 }
             }
@@ -139,7 +154,7 @@ fun WelcomeScreen(action: WelcomeAction, onAction: () -> Unit, modifier: Modifie
                 ) {
                     // Android's answer changes what the button does ("Open settings" after two refusals): cross-fade it.
                     Crossfade(action, animationSpec = motion.effects(), label = "welcomeButton") {
-                        Text(OnboardingCopy.button(it), textAlign = TextAlign.Center)
+                        Text(dotCase(OnboardingCopy.button(it)), textAlign = TextAlign.Center)
                     }
                 }
                 AnimatedContent(
@@ -165,10 +180,12 @@ fun WelcomeScreen(action: WelcomeAction, onAction: () -> Unit, modifier: Modifie
 
 /** A 40 dp icon well, a title and one sentence; read by TalkBack as one item (the well is decorative). */
 @Composable
-private fun Fact(icon: ImageVector, fact: WelcomeFact, modifier: Modifier) {
+private fun Fact(icon: ImageVector, fact: WelcomeFact, modifier: Modifier, grouped: Boolean = false) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.padding(top = Spacing.m).semantics(mergeDescendants = true) {},
+        modifier = modifier
+            .then(if (grouped) Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical) else Modifier.padding(top = Spacing.m))
+            .semantics(mergeDescendants = true) {},
     ) {
         IconWell(icon)
         Column(Modifier.padding(start = Spacing.sm)) {

@@ -36,6 +36,19 @@ internal object ViewerText {
         return DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", locale).format(Instant.ofEpochMilli(ms).atZone(zone))
     }
 
+    /** Info sheet date in dot type (DESIGN-DOT 5, viewer): "24 DEC 2026". The long date is its spoken form. */
+    fun dotDate(ms: Long, zone: ZoneId, locale: Locale): String? {
+        if (ms <= 0) return null
+        return DateTimeFormatter.ofPattern("d MMM yyyy", locale).format(Instant.ofEpochMilli(ms).atZone(zone)).replace(".", "").uppercase(locale)
+    }
+
+    /** Info sheet time line in the Dot style, mono capitals with the weekday first: "THU / 18:42 / GMT+5:30". */
+    fun dotTime(ms: Long, zone: ZoneId, locale: Locale, is24Hour: Boolean): String? {
+        val time = timeAndZone(ms, zone, locale, is24Hour) ?: return null
+        val day = DateTimeFormatter.ofPattern("EEE", locale).format(Instant.ofEpochMilli(ms).atZone(zone)).replace(".", "")
+        return dotLine("$day, $time", locale).replace(", ", " / ")
+    }
+
     /** Info sheet time line: "18:42, GMT+5:30". */
     fun timeAndZone(ms: Long, zone: ZoneId, locale: Locale, is24Hour: Boolean): String? {
         if (ms <= 0) return null

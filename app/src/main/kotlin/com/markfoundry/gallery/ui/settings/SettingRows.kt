@@ -38,18 +38,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
@@ -103,8 +100,13 @@ import com.markfoundry.gallery.settings.ToggleSetting
 import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.PRESS_SCALE_KEY
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.FilledTonalIconButton
+import com.markfoundry.gallery.ui.components.dot.Slider
+import com.markfoundry.gallery.ui.components.dot.Switch
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.dotOutline
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.components.dotSegmentOutline
 import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.pressScale
@@ -430,7 +432,7 @@ fun ChoiceRow(
                 setting.options.forEachIndexed { i, o ->
                     DropdownMenuItem(
                         text = { Text(o.label) },
-                        trailingIcon = if (i == selected) ({ Icon(Icons.Filled.Check, contentDescription = "Selected") }) else null,
+                        trailingIcon = if (i == selected) ({ Icon(if (LocalUiStyle.current.isDot) Icons.Outlined.Check else Icons.Filled.Check, contentDescription = "Selected") }) else null,
                         onClick = {
                             picker = false
                             pick(i)
@@ -559,7 +561,7 @@ fun StepperRow(setting: IntSetting, s: com.markfoundry.gallery.settings.AppSetti
                 StepButton(Icons.Outlined.Remove, "Fewer", env.enabled && value > setting.min) { set(value - setting.step) }
                 RollingText(
                     "$value",
-                    MaterialTheme.typography.titleMedium.tabular,
+                    MaterialTheme.typography.titleMedium.tabular.monoIfDot(),
                     MaterialTheme.colorScheme.onSurface,
                     Modifier.widthIn(min = Spacing.l),
                 )

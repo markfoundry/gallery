@@ -16,6 +16,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -50,8 +51,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -104,12 +103,21 @@ import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.SelectionToolbar
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.containerFill
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.components.pressScale
+import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -217,7 +225,7 @@ fun PeopleGridScreen(
                     enter = fadeIn(motion.effects()) + expandVertically(motion.spatial()),
                     exit = fadeOut(motion.effects()) + shrinkVertically(motion.spatial()),
                 ) {
-                    banner?.let { ScanProgressBanner(it, onBannerAction, Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s)) }
+                    banner?.let { ScanProgressBanner(it, state.scanRunning, onBannerAction, Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s)) }
                 }
                 if (state.scanComplete && banner == null) {
                     EmptyState(Icons.Outlined.People, "No people found", body = "Photos with faces will be grouped here.", modifier = Modifier.weight(1f))
@@ -251,7 +259,7 @@ fun PeopleGridScreen(
                     }
                     if (banner != null) {
                         item(key = "banner", span = { GridItemSpan(maxLineSpan) }, contentType = "banner") {
-                            ScanProgressBanner(banner, onBannerAction, itemMotion().padding(horizontal = Spacing.xs, vertical = Spacing.xs))
+                            ScanProgressBanner(banner, state.scanRunning, onBannerAction, itemMotion().padding(horizontal = Spacing.xs, vertical = Spacing.xs))
                         }
                     }
                     itemsIndexed(people, key = { _, p -> p.id }, contentType = { _, _ -> "person" }) { i, p ->
@@ -298,9 +306,9 @@ fun PeopleGridScreen(
                     confirmMerge = false
                     PeopleOrder.mergeTarget(chosen)?.let { target -> controller.merge(target.id, chosen.map { it.id } - target.id, target.name) }
                     clearSelection()
-                }) { Text("Merge") }
+                }) { Text(dotCase("Merge")) }
             },
-            dismissButton = { TextButton(onClick = { confirmMerge = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmMerge = false }) { Text(dotCase("Cancel")) } },
         )
     }
 
@@ -319,7 +327,7 @@ fun PeopleGridScreen(
 
 private const val COLUMNS = 3
 
-/** One person: their face, "Add name" in the accent colour for unnamed groups, and how many photos. */
+/** One person: their face, "Add name" in the accent colour (a dotted capsule under Dot) for unnamed groups, and how many photos. */
 @Composable
 private fun PersonCell(
     controller: PeopleController,
@@ -332,13 +340,14 @@ private fun PersonCell(
     modifier: Modifier = Modifier,
 ) {
     val motion = LocalMotion.current
+    val dot = LocalUiStyle.current.isDot
     val face by produceState<FaceRef?>(null, p.coverFaceId) { value = p.coverFaceId?.let { controller.face(it) } }
     val interaction = remember { MutableInteractionSource() }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
             .pressScale(interaction)
-            .clip(GalleryShape.l)
+            .clip(containerShape(GalleryShape.l))
             .combinedClickable(interaction, ripple(), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select")
             .semantics(mergeDescendants = true) {
                 contentDescription = PeopleText.cell(p)
@@ -349,22 +358,26 @@ private fun PersonCell(
     ) {
         Box {
             FaceAvatar(face, PeopleSizes.gridFace, Modifier.sharedFace(p.id), selected = selected, selectable = selecting)
-            // The plain (not ColumnScope) AnimatedVisibility: this sits in a Box.
-            androidx.compose.animation.AnimatedVisibility(
-                visible = selected,
-                enter = scaleIn(motion.spatialFast(), initialScale = CHECK_FROM) + fadeIn(motion.effectsFast()),
-                exit = scaleOut(motion.spatialFast(), targetScale = CHECK_FROM) + fadeOut(motion.effectsFast()),
-                modifier = Modifier.align(Alignment.TopEnd),
-            ) {
-                Icon(
-                    Icons.Filled.CheckCircle, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.background(MaterialTheme.colorScheme.background, CircleShape).size(Spacing.l),
-                )
+            // Dot draws its own round check inside the avatar (a Filled icon for "on" is not Dot).
+            if (!dot) {
+                // The plain (not ColumnScope) AnimatedVisibility: this sits in a Box.
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = selected,
+                    enter = scaleIn(motion.spatialFast(), initialScale = CHECK_FROM) + fadeIn(motion.effectsFast()),
+                    exit = scaleOut(motion.spatialFast(), targetScale = CHECK_FROM) + fadeOut(motion.effectsFast()),
+                    modifier = Modifier.align(Alignment.TopEnd),
+                ) {
+                    Icon(
+                        Icons.Filled.CheckCircle, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.background(MaterialTheme.colorScheme.background, CircleShape).size(Spacing.l),
+                    )
+                }
             }
         }
         Text(
-            p.name ?: "Add name",
+            // Mono labels are upper case under Dot (CoverCard's names too): a name next to "ADD NAME" must not be mixed case.
+            dotCase(p.name ?: "Add name"),
             style = MaterialTheme.typography.titleSmall,
             color = if (p.name == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
@@ -373,18 +386,19 @@ private fun PersonCell(
             modifier = Modifier
                 .then(
                     if (p.name == null && !selecting) {
-                        Modifier.clip(GalleryShape.s).clickable(onClickLabel = "Add name", role = Role.Button, onClick = onAddName)
+                        Modifier.clip(if (dot) CircleShape else GalleryShape.s).clickable(onClickLabel = "Add name", role = Role.Button, onClick = onAddName)
                             .padding(horizontal = Spacing.s)
                     } else {
                         Modifier
                     },
                 )
                 .heightIn(min = Spacing.touchTarget)
-                .wrapContentHeight(),
+                .wrapContentHeight()
+                .then(if (p.name == null && !selecting) Modifier.dotCue() else Modifier),
         )
         Text(
             PeopleText.number(p.photoCount),
-            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum").monoIfDot(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
@@ -424,10 +438,15 @@ private const val ARRIVE_FROM = 0.9f
 private fun NameFilterField(text: String, onChange: (String) -> Unit, onClose: () -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    val dot = LocalUiStyle.current.isDot
     Surface(
         shape = GalleryShape.full,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.screenMargin, vertical = Spacing.xs),
+        color = containerFill(MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Spacing.screenMargin, vertical = Spacing.xs)
+            // An input's border is `outline` (3:1), not the hairline of a container (DESIGN-DOT 3.1).
+            .then(if (dot) Modifier.border(DotSizes.outline, MaterialTheme.colorScheme.outline, CircleShape) else Modifier),
     ) {
         Row(Modifier.heightIn(min = Spacing.touchTarget).padding(start = Spacing.m), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -61,11 +61,20 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Memory
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.LocalSharedTransitionScope
+import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.components.dot.DotHeading
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotOutlined
+import com.markfoundry.gallery.ui.components.dot.photoShape
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.theme.CoverSubtitleSize
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 
 /** The sizes of design 5.4 and 5.37, from the spacing grid (no raw dp in screens). */
@@ -105,7 +114,7 @@ internal fun Modifier.memoryBounds(shared: SharedMemory?): Modifier {
             sharedContentState = rememberSharedContentState(shared.key),
             animatedVisibilityScope = shared.scope,
             boundsTransform = remember(motion) { BoundsTransform { _, _ -> motion.spatial(Rect.VisibilityThreshold) } },
-            clipInOverlayDuringTransition = OverlayClip(GalleryShape.l),
+            clipInOverlayDuringTransition = OverlayClip(photoShape(GalleryShape.l)),
         )
     }
 }
@@ -145,6 +154,10 @@ internal fun MemoryCard(
     parallax: (() -> Float)? = null,
     shared: SharedMemory? = null,
 ) {
+    if (LocalUiStyle.current.isDot) {
+        DotMemoryCard(memory, style, onClick, modifier, spoken, subtitle, onHide, parallax, shared)
+        return
+    }
     val interaction = remember { MutableInteractionSource() }
     val haptics = LocalHaptics.current
     val reduced = LocalMotion.current.reduced
@@ -212,6 +225,104 @@ internal fun MemoryCard(
 internal const val HIDE = "Hide this memory"
 
 /**
+ * [MemoryCard] under Dot (DESIGN-DOT 5, "Cover cards"): the cover cut square with the caption UNDER it (mono title,
+ * then the subtitle in `onSurfaceVariant`), no gradient, no clip radius. The whole card is the one button, so TalkBack
+ * hears [spoken] once, not the caption again. The strip's cover still drifts against the scroll inside the square.
+ */
+@Composable
+private fun DotMemoryCard(
+    memory: Memory,
+    style: CardStyle,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    spoken: String,
+    subtitle: String,
+    onHide: (() -> Unit)?,
+    parallax: (() -> Float)?,
+    shared: SharedMemory?,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = LocalHaptics.current
+    val reduced = LocalMotion.current.reduced
+    var menu by remember { mutableStateOf(false) }
+    val shiftPx = with(LocalDensity.current) { MemorySizes.parallax.toPx() }
+    val px = cardThumbPx(style)
+    Box(modifier.pressScale(interaction)) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = ripple(),
+                    onLongClick = onHide?.let {
+                        {
+                            haptics.perform(HapticFeedbackType.LongPress)
+                            menu = true
+                        }
+                    },
+                    onClick = onClick,
+                )
+                .clearAndSetSemantics {
+                    contentDescription = spoken
+                    role = Role.Button
+                    onClick { onClick(); true }
+                    if (onHide != null) customActions = listOf(CustomAccessibilityAction(HIDE) { onHide(); true })
+                },
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(style.aspect)
+                    .memoryBounds(shared)
+                    .clipToBounds()
+                    .background(MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                AsyncImage(
+                    model = thumbFor(memory.cover, px),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (parallax == null || reduced) Modifier else Modifier.graphicsLayer {
+                                val scale = 1f + 2 * shiftPx / size.width.coerceAtLeast(1f)
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = -parallax().coerceIn(-1f, 1f) * shiftPx
+                            },
+                        ),
+                )
+            }
+            Text(
+                dotCase(memory.title),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = Spacing.s),
+            )
+            Text(
+                dotCase(subtitle),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(HIDE) },
+                leadingIcon = { Icon(Icons.Outlined.VisibilityOff, contentDescription = null) },
+                onClick = {
+                    menu = false
+                    onHide?.invoke()
+                },
+            )
+        }
+    }
+}
+
+/**
  * The black gradient over the bottom 45% and the white title and subtitle on it (design 2.9). At large font scales
  * the label can grow past that, so the gradient starts a little above the label instead (read in the draw phase).
  */
@@ -255,13 +366,15 @@ private const val SUBTITLE_ALPHA = 0.85f
 @Composable
 internal fun SeeAllCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
+    val dot = LocalUiStyle.current.isDot
     Box(
         modifier
             .pressScale(interaction)
             .width(MemorySizes.stripWidth)
             .aspectRatio(MemorySizes.STRIP_ASPECT)
-            .clip(GalleryShape.l)
-            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .clip(containerShape(GalleryShape.l))
+            // Dot: an outlined container with no fill (DESIGN-DOT 5).
+            .then(if (dot) Modifier.dotOutlined() else Modifier.background(MaterialTheme.colorScheme.secondaryContainer))
             .combinedClickable(interactionSource = interaction, indication = ripple(), onClick = onClick)
             .clearAndSetSemantics {
                 contentDescription = "See all memories"
@@ -271,12 +384,17 @@ internal fun SeeAllCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-            Box(
-                Modifier.background(MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = WELL_ALPHA), GalleryShape.full).padding(Spacing.sm),
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            if (dot) {
+                IconWell(Icons.AutoMirrored.Outlined.ArrowForward)
+                Text(dotCase("See all"), style = MaterialTheme.typography.labelLarge)
+            } else {
+                Box(
+                    Modifier.background(MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = WELL_ALPHA), GalleryShape.full).padding(Spacing.sm),
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+                Text("See all", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
             }
-            Text("See all", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
         }
     }
 }
@@ -286,12 +404,25 @@ private const val WELL_ALPHA = 0.12f
 /** A card-shaped placeholder in `surfaceContainer` (design 5.46: loading shows the final layout, no spinner). */
 @Composable
 internal fun CardPlaceholder(style: CardStyle, modifier: Modifier = Modifier) {
-    Box(modifier.aspectRatio(style.aspect).background(MaterialTheme.colorScheme.surfaceContainer, GalleryShape.l))
+    if (!LocalUiStyle.current.isDot) {
+        Box(modifier.aspectRatio(style.aspect).background(MaterialTheme.colorScheme.surfaceContainer, photoShape(GalleryShape.l)))
+        return
+    }
+    // Dot: the caption sits under the cover, so blank lines of its two styles hold its place (no jump on load).
+    Column(modifier.clearAndSetSemantics {}) {
+        Box(Modifier.fillMaxWidth().aspectRatio(style.aspect).background(MaterialTheme.colorScheme.surfaceContainer))
+        Text(" ", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = Spacing.s))
+        Text(" ", style = MaterialTheme.typography.labelSmall)
+    }
 }
 
-/** A section heading of the Memories screen (titleMedium, a heading for TalkBack). */
+/** A section heading of the Memories screen (titleMedium, a heading for TalkBack; dot type under Dot). */
 @Composable
 internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    if (LocalUiStyle.current.isDot) {
+        DotHeading(text, modifier.padding(top = Spacing.s))
+        return
+    }
     Text(
         text,
         style = MaterialTheme.typography.titleMedium,

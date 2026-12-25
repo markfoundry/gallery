@@ -27,14 +27,19 @@ import com.markfoundry.gallery.ui.theme.AccentSeeds
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.dynamicColorAvailable
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.dotScheme
 import com.markfoundry.gallery.ui.theme.galleryColorScheme
+import com.markfoundry.gallery.ui.theme.isDot
+import com.markfoundry.gallery.ui.theme.toColorScheme
 
 /** The editor's own near-black (5.11), the same in every theme so colour judgement is never skewed. */
 internal val EditorBackground = Color(0xFF0B0B0A)
 
 /**
- * The editor is always dark (5.11): the dark scheme of the user's accent (or wallpaper colours) on [EditorBackground].
- * With [settings] the scheme is exact. Without them (the shell does not pass them yet) it is read from the app's
+ * The editor is always dark (5.11): the dark scheme of the user's accent (or wallpaper colours) on [EditorBackground];
+ * under the Dot style the Dot dark scheme (black, white and the signal red, never the wallpaper's colours; DESIGN-DOT
+ * 3.1), read from [LocalUiStyle] because [settings] may be null. With [settings] the scheme is exact. Without them (the shell does not pass them yet) it is read from the app's
  * current scheme: a dark one is used as is; a light one is matched to its accent by primary colour, or to the
  * wallpaper's light scheme; anything else falls back to the default accent.
  */
@@ -43,7 +48,9 @@ internal fun EditorTheme(settings: AppSettings?, content: @Composable (handBack:
     val outer = MaterialTheme.colorScheme
     val appLight = outer.background.luminance() >= 0.5f
     val context = LocalContext.current
-    val scheme = remember(settings, outer.primary, outer.background) {
+    val dot = LocalUiStyle.current.isDot
+    val scheme = remember(settings, outer.primary, outer.background, dot) {
+        if (dot) return@remember dotScheme(dark = true).toColorScheme(dark = true)
         val base = when {
             settings != null -> {
                 val wallpaper = if (settings.dynamicColor && dynamicColorAvailable()) dynamicDarkColorScheme(context) else null

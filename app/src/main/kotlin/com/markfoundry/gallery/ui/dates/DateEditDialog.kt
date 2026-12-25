@@ -16,8 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -31,9 +29,6 @@ import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimeInput
-import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TimePickerDialog
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -59,6 +54,11 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.capturedDates
 import com.markfoundry.gallery.data.isSet
 import com.markfoundry.gallery.domain.DateEdits
+import com.markfoundry.gallery.ui.components.dot.DatePicker
+import com.markfoundry.gallery.ui.components.dot.DatePickerDialog
+import com.markfoundry.gallery.ui.components.dot.TimeInput
+import com.markfoundry.gallery.ui.components.dot.TimePicker
+import com.markfoundry.gallery.ui.components.dot.TimePickerDialog
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing

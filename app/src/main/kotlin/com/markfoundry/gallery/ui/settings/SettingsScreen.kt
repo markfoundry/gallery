@@ -17,6 +17,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,7 +60,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -118,11 +118,17 @@ import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.SnackbarHost
+import com.markfoundry.gallery.ui.components.dot.dotBarHairline
+import com.markfoundry.gallery.ui.components.dot.scrolledBarColor
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.components.topBarInsets
+import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -433,13 +439,14 @@ private fun PageScaffold(title: String, onBack: (() -> Unit)?, content: @Composa
     val behavior = TopAppBarDefaults.pinnedScrollBehavior()
     Column(Modifier.fillMaxSize().nestedScroll(behavior.nestedScrollConnection)) {
         TopAppBar(
+            modifier = Modifier.dotBarHairline { behavior.state.overlappedFraction },
             windowInsets = topBarInsets(),
             title = { PushedTitle(title) },
             navigationIcon = { if (onBack != null) ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack)) },
             expandedHeight = LocalLookTokens.current.topBarHeight,
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.background,
-                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                scrolledContainerColor = scrolledBarColor(MaterialTheme.colorScheme.surfaceContainer),
             ),
             scrollBehavior = behavior,
         )
@@ -584,7 +591,8 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, onDone: () -> 
             .fillMaxWidth()
             .height(Spacing.touchTarget)
             .clip(CircleShape)
-            .background(c.surfaceContainerHigh)
+            // Dot: no fill, a 1 dp `outline` capsule (the input border role, DESIGN-DOT 3.1).
+            .then(if (LocalUiStyle.current.isDot) Modifier.border(DotSizes.outline, c.outline, CircleShape) else Modifier.background(c.surfaceContainerHigh))
             .padding(start = Spacing.m, end = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {

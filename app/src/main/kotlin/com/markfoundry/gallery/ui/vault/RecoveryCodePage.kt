@@ -25,7 +25,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -57,6 +56,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.sp
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.dot.containerFill
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotOutlined
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.vault.RecoveryCode
@@ -125,10 +129,11 @@ internal fun RecoveryCodePage(
             Text(VaultCopy.RECOVERY_TITLE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
             Text(VaultCopy.RECOVERY_INTRO, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = GalleryShape.l,
+                color = containerFill(MaterialTheme.colorScheme.surfaceContainerHigh),
+                shape = containerShape(GalleryShape.l),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .dotOutlined()
                     .combinedClickable(
                         onClickLabel = null,
                         onLongClickLabel = "Copy",
@@ -156,7 +161,7 @@ internal fun RecoveryCodePage(
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
                 FilledTonalButton(onClick = ::copy, modifier = Modifier.weight(1f), contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
                     Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                    Text("Copy", modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+                    Text(dotCase("Copy"), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
                 }
                 FilledTonalButton(
                     onClick = {
@@ -167,7 +172,7 @@ internal fun RecoveryCodePage(
                     contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                 ) {
                     Icon(Icons.Outlined.SaveAlt, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                    Text("Save as file", modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+                    Text(dotCase("Save as file"), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
                 }
             }
             Text(VaultCopy.CLIPBOARD_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -25,15 +25,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingToolbarDefaults
@@ -42,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -60,7 +58,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -80,18 +80,30 @@ import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.DOT_PILL_ALPHA
 import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.MediaBadge
 import com.markfoundry.gallery.ui.components.SelectionToolbar
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.SnackbarHost
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotPickSpec
+import com.markfoundry.gallery.ui.components.dot.dotTileLayer
+import com.markfoundry.gallery.ui.components.dot.drawDotSelection
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.rememberSelectionState
+import com.markfoundry.gallery.ui.theme.BadgeSizes
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalThemeFlags
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -266,9 +278,9 @@ internal fun TrashScreen(
                         deleteNow(items)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
-                ) { Text("Delete permanently") }
+                ) { Text(dotCase("Delete permanently")) }
             },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(dotCase("Cancel")) } },
         )
     }
 }
@@ -291,24 +303,27 @@ private fun TrashMenu(canSelect: Boolean, onSelect: () -> Unit, onSettings: () -
 /**
  * The Trash toolbar (design 5.20): `surfaceContainerHigh`, a filled "Restore all" and "Empty trash" in the error
  * colour. The foundation's `ScreenToolbar` draws text buttons only, so this one is built here on the same Material
- * toolbar with the same shadow and pure-black border rule.
+ * toolbar with the same shadow and pure-black border rule. Dot: the surface colour with the container outline and no
+ * shadow, mono capital labels.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TrashToolbar(onRestoreAll: () -> Unit, onEmpty: () -> Unit) {
     val amoled = LocalThemeFlags.current.amoled
+    val dot = LocalUiStyle.current.isDot
+    val container = if (dot) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerHigh
     HorizontalFloatingToolbar(
         expanded = true,
-        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = container),
         shape = GalleryShape.full,
-        expandedShadowElevation = if (amoled) Corners.none else OrganizeSizes.toolbarShadow,
-        modifier = if (amoled) Modifier.border(OrganizeSizes.hairline, MaterialTheme.colorScheme.outlineVariant, GalleryShape.full) else Modifier,
+        expandedShadowElevation = if (amoled || dot) Corners.none else OrganizeSizes.toolbarShadow,
+        modifier = if (amoled || dot) Modifier.border(OrganizeSizes.hairline, MaterialTheme.colorScheme.outlineVariant, GalleryShape.full) else Modifier,
     ) {
         Button(onClick = onRestoreAll, contentPadding = ButtonDefaults.ButtonWithIconContentPadding) {
             Icon(Icons.Outlined.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-            Text("Restore all", modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
+            Text(dotCase("Restore all"), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
         }
-        TextButton(onClick = onEmpty, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Empty trash") }
+        TextButton(onClick = onEmpty, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(dotCase("Empty trash")) }
     }
 }
 
@@ -326,6 +341,10 @@ private fun TrashTile(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalUiStyle.current.isDot) {
+        DotTrashTile(item, sizePx, daysLeft, description, selected, selecting, onClick, onLongClick, modifier)
+        return
+    }
     val tokens = LocalLookTokens.current
     val motion = LocalMotion.current
     val scale by animateFloatAsState(if (selected) SELECTED_SCALE else 1f, motion.spatialFast(), label = "tileScale")
@@ -381,6 +400,83 @@ private fun TrashTile(
             }
         }
         if (selecting) CheckMark(selected, Modifier.align(Alignment.TopStart).padding(Spacing.s))
+    }
+}
+
+/**
+ * [TrashTile] under Dot (DESIGN-DOT 5, "Tile selection" and "Badges"): square, no scale, the photo steps inward inside
+ * a 2 dp frame with a 20 dp check at the top start, and in selection mode an 18 dp dotted ring on the tiles that are
+ * not selected; the pills are black 70% mono capsules (3 days or less: the signal fill). The selection is drawn by the
+ * grid's own parts, from one progress value read while drawing.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DotTrashTile(
+    item: MediaItem,
+    sizePx: Int,
+    daysLeft: Int?,
+    description: String,
+    selected: Boolean,
+    selecting: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = LocalLookTokens.current
+    val motion = LocalMotion.current
+    val scheme = MaterialTheme.colorScheme
+    val picked = animateFloatAsState(if (selected) 1f else 0f, dotPickSpec(motion.reduced), label = "dotPick")
+    val checks = animateFloatAsState(if (selecting) 1f else 0f, motion.effectsFast(), label = "dotChecks")
+    val tick = rememberVectorPainter(Icons.Outlined.Check)
+    val ink = scheme.onSurface
+    val paper = scheme.surface
+    val label = Trash.label(daysLeft)
+    val urgent = Trash.urgent(daysLeft)
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier
+            .aspectRatio(1f)
+            .pressScale(interaction)
+            .combinedClickable(interaction, ripple(), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select")
+            .semantics {
+                contentDescription = description
+                if (selecting) this.selected = selected
+            }
+            .drawWithContent {
+                drawContent()
+                drawDotSelection(picked.value, checks.value, ink, paper, tick)
+            },
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { dotTileLayer(picked.value, 1f, Corners.none) }
+                .background(scheme.surfaceContainer),
+        ) {
+            AsyncImage(
+                model = MediaThumb(item.uri, sizePx),
+                contentDescription = null,
+                contentScale = if (tokens.tileFit) ContentScale.Fit else ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (label != null) {
+                MediaBadge(label, Modifier.align(Alignment.BottomStart).padding(OrganizeSizes.pillInset), warning = urgent)
+            }
+            if (item.isVideo && tokens.showVideoBadge) {
+                // The glyph alone (the tile's no-duration badge): a duration beside the days-left pill would not fit 3 columns.
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(OrganizeSizes.pillInset)
+                        .background(Color.Black.copy(alpha = DOT_PILL_ALPHA), CircleShape)
+                        .padding(Spacing.xs / 2)
+                        .size(BadgeSizes.dotPlayGlyph),
+                )
+            }
+        }
     }
 }
 

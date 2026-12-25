@@ -29,7 +29,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +58,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.dot.CircularProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.containerFill
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotOutlined
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -231,7 +235,7 @@ internal fun VaultExportPage(
                             onChange = { form.phrase = it },
                         )
                     }
-                    TextButton(onClick = ::pickFile) { Text(VaultCopy.IMPORT_FILE) }
+                    TextButton(onClick = ::pickFile) { Text(dotCase(VaultCopy.IMPORT_FILE)) }
                 }
             }
         }
@@ -295,7 +299,11 @@ private fun ImportFileBody(picked: PickedFile?, checking: Boolean, secret: Strin
             3 -> {
                 val info = picked?.info ?: return@AnimatedContent
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = GalleryShape.l, modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
+                        shape = containerShape(GalleryShape.l),
+                        modifier = Modifier.fillMaxWidth().dotOutlined(),
+                    ) {
                         Text(
                             VaultCopy.fileInfo(info.items, info.bytes, info.createdMs),
                             style = MaterialTheme.typography.bodyLarge,

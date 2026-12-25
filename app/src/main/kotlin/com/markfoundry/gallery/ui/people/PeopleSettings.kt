@@ -24,29 +24,24 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,10 +54,19 @@ import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.SegmentedList
 import com.markfoundry.gallery.ui.components.WellTone
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.CircularProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.Switch
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
+import com.markfoundry.gallery.ui.components.dotSegmentOutline
+import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 /**
  * People settings (design 5.27, also Settings > People): the master switch, "Scan only while charging", hidden people,
@@ -169,12 +173,14 @@ fun PeopleSettingsScreen(
 private fun DeleteAllRow(deleting: Boolean, onClick: () -> Unit) {
     val error = MaterialTheme.colorScheme.error
     val motion = LocalMotion.current
+    val dot = LocalUiStyle.current.isDot
+    val shape = segmentShape(0, 1)
     Surface(
         onClick = onClick,
         enabled = !deleting,
-        shape = segmentShape(0, 1),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {
+        shape = if (dot) shape.forDot() else shape,
+        color = if (dot) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth().then(if (dot) Modifier.dotSegmentOutline(shape) else Modifier).semantics(mergeDescendants = true) {
             contentDescription = "Delete all face data. Removes every group and name. Photos are not touched."
         },
     ) {
@@ -214,9 +220,9 @@ fun DeleteAllDialog(onDismiss: () -> Unit, onDelete: () -> Unit) {
             Button(
                 onClick = onDelete,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError),
-            ) { Text("Delete") }
+            ) { Text(dotCase("Delete")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(dotCase("Cancel")) } },
     )
 }
 
@@ -225,6 +231,7 @@ fun DeleteAllDialog(onDismiss: () -> Unit, onDelete: () -> Unit) {
 @Composable
 fun HiddenPeopleScreen(controller: PeopleController, state: PeopleState, onBack: () -> Unit) {
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    val dot = LocalUiStyle.current.isDot
     Column(Modifier.fillMaxSize()) {
         PushedTopBar("Hidden people", onBack, scroll)
         if (state.hidden.isEmpty()) {
@@ -237,7 +244,12 @@ fun HiddenPeopleScreen(controller: PeopleController, state: PeopleState, onBack:
             ) {
                 itemsIndexed(state.hidden, key = { _, p -> p.id }) { i, p ->
                     val face by produceState<FaceRef?>(null, p.coverFaceId) { value = p.coverFaceId?.let { controller.face(it) } }
-                    Surface(shape = segmentShape(i, state.hidden.size), color = MaterialTheme.colorScheme.surfaceContainer, modifier = itemMotion().fillMaxWidth()) {
+                    val shape = segmentShape(i, state.hidden.size)
+                    Surface(
+                        shape = if (dot) shape.forDot() else shape,
+                        color = if (dot) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = itemMotion().fillMaxWidth().then(if (dot) Modifier.dotSegmentOutline(shape) else Modifier),
+                    ) {
                         Row(
                             Modifier.heightIn(min = LocalLookTokens.current.listItemMinHeight).padding(start = Spacing.listItemHorizontal, end = Spacing.xs, top = Spacing.listItemVertical, bottom = Spacing.listItemVertical),
                             verticalAlignment = Alignment.CenterVertically,
@@ -246,10 +258,10 @@ fun HiddenPeopleScreen(controller: PeopleController, state: PeopleState, onBack:
                             FaceCrop(face, PeopleSizes.listFace, CircleShape)
                             Column(Modifier.weight(1f)) {
                                 Text(PeopleText.displayName(p.name), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(PeopleText.photos(p.photoCount), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(dotCase(PeopleText.photos(p.photoCount)), style = MaterialTheme.typography.bodyMedium.monoIfDot(), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             TextButton(onClick = { controller.setHidden(p.id, false) }, modifier = Modifier.semantics { contentDescription = "Show ${PeopleText.displayName(p.name)}" }) {
-                                Text("Show")
+                                Text(dotCase("Show"))
                             }
                         }
                     }

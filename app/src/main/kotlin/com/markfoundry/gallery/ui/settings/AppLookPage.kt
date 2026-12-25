@@ -32,10 +32,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,15 +69,21 @@ import com.markfoundry.gallery.settings.HeaderStyle
 import com.markfoundry.gallery.settings.Look
 import com.markfoundry.gallery.settings.LookPresets
 import com.markfoundry.gallery.settings.SettingsIndex
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
+import com.markfoundry.gallery.ui.components.dot.RadioButton
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.LookTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.overline
 import com.markfoundry.gallery.ui.theme.toLookTokens
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
@@ -117,7 +121,12 @@ fun LookPreviewTiles(
     count: Int = PREVIEW_ITEMS,
 ) {
     val c = MaterialTheme.colorScheme
-    val standIns = listOf(c.primaryContainer, c.tertiaryContainer, c.secondaryContainer, c.surfaceContainerHighest)
+    // Dot: primary, secondary and tertiary containers are all white, so the stand-ins come from the grey ladder.
+    val standIns = if (LocalUiStyle.current.isDot) {
+        listOf(c.surfaceContainerHigh, c.surfaceContainerHighest, c.surfaceContainer, c.surfaceContainerHigh)
+    } else {
+        listOf(c.primaryContainer, c.tertiaryContainer, c.secondaryContainer, c.surfaceContainerHighest)
+    }
     val real = items.size >= PREVIEW_ITEMS
     val cols = tokens.columns.coerceAtLeast(1)
     val gap = tokens.gap * scale
@@ -342,13 +351,14 @@ internal fun LookTokens.structure(): LookTokens = copy(gap = 0.dp, tileCorner = 
 @Composable
 fun LookPreviewCard(s: AppSettings, items: List<MediaItem>) {
     val live = LocalLookTokens.current.copy(columns = s.columnsPortrait)
+    val shape = containerShape(GalleryShape.l)
     Surface(
-        shape = GalleryShape.l,
+        shape = shape,
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier
             .fillMaxWidth()
             .height(SettingsDimens.previewHeight)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, GalleryShape.l)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
             .semantics { contentDescription = "Preview of the photo grid with these settings" },
     ) {
         Crossfade(live.structure(), animationSpec = LocalMotion.current.effectsSlow(), label = "lookPreview") { shape ->
@@ -369,7 +379,8 @@ fun LookChoices(s: AppSettings, onApply: (Look) -> Unit, highlight: Boolean) {
             val selected = s.look == look
             val enabled = look != Look.CUSTOM || selected
             val interaction = remember { MutableInteractionSource() }
-            RowSurface(segmentShape(i, rows.size), Modifier.pressScale(interaction), highlight = highlight && selected) {
+            // Dot: an outlined group, which a scaling row would break apart (as in RowSurface).
+            RowSurface(segmentShape(i, rows.size), if (LocalUiStyle.current.isDot) Modifier else Modifier.pressScale(interaction), highlight = highlight && selected) {
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -411,10 +422,10 @@ fun LookFooter(s: AppSettings, advanced: Boolean, onAdvanced: () -> Unit, onAppl
         when (state) {
             "fine-tune" -> TextButton(onClick = onAdvanced) {
                 Icon(Icons.Outlined.Tune, contentDescription = null)
-                Text("Fine-tune columns, gap, corners and more", modifier = Modifier.padding(start = Spacing.s))
+                Text(dotCase("Fine-tune columns, gap, corners and more"), modifier = Modifier.padding(start = Spacing.s))
             }
             "" -> Box(Modifier.fillMaxWidth())
-            else -> FilledTonalButton(onClick = { onApply(base.look) }, modifier = Modifier.padding(top = Spacing.s)) { Text("Reset to $state") }
+            else -> FilledTonalButton(onClick = { onApply(base.look) }, modifier = Modifier.padding(top = Spacing.s)) { Text(dotCase("Reset to $state")) }
         }
     }
 }

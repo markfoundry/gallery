@@ -26,13 +26,11 @@ import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -79,6 +77,10 @@ import com.markfoundry.gallery.settings.LookPresets
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.MediaGrid
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.SnackbarHost
+import com.markfoundry.gallery.ui.components.dot.dotBarHairline
+import com.markfoundry.gallery.ui.components.dot.scrolledBarColor
 import com.markfoundry.gallery.ui.components.openInGridOrder
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
@@ -405,6 +407,7 @@ private fun AlbumSearchBar(
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     TopAppBar(
+        modifier = Modifier.dotBarHairline { scroll.state.overlappedFraction },
         windowInsets = topBarInsets(),
         title = {
             Box(Modifier.fillMaxWidth()) {
@@ -428,7 +431,7 @@ private fun AlbumSearchBar(
         scrollBehavior = scroll,
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.background,
-            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            scrolledContainerColor = scrolledBarColor(MaterialTheme.colorScheme.surfaceContainer),
         ),
     )
 }

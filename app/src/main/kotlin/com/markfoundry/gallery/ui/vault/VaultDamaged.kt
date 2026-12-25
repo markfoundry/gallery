@@ -17,7 +17,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteForever
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FileOpen
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -34,6 +33,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.containerFill
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotOutlined
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -63,9 +67,9 @@ internal fun VaultDamaged(controller: VaultController, onClose: () -> Unit) {
         ) {
             VaultHeadline(Icons.Outlined.ErrorOutline, VaultCopy.DAMAGED_TITLE, body = VaultCopy.DAMAGED_BODY)
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                shape = GalleryShape.l,
-                modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
+                shape = containerShape(GalleryShape.l),
+                modifier = Modifier.fillMaxWidth().dotOutlined().semantics(mergeDescendants = true) {},
             ) {
                 Row(Modifier.padding(Spacing.cardPadding), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     Icon(Icons.Outlined.FileOpen, contentDescription = null, modifier = Modifier.size(Spacing.icon))
@@ -75,7 +79,7 @@ internal fun VaultDamaged(controller: VaultController, onClose: () -> Unit) {
         }
         Column(Modifier.padding(Spacing.screenMargin), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             VaultButton(VaultCopy.DAMAGED_START_OVER, onClick = { confirm = true }, enabled = !working)
-            TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Close") }
+            TextButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text(dotCase("Close")) }
         }
     }
 

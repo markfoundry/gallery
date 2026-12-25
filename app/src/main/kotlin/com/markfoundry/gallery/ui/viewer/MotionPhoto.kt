@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.MotionPhotosOn
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -38,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import com.markfoundry.gallery.actions.LibraryCopies
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MotionPhotoReader
+import com.markfoundry.gallery.ui.components.dot.CircularProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.SignalDot
 import com.markfoundry.gallery.ui.theme.DotPalette
 import com.markfoundry.gallery.ui.theme.LocalMotion

@@ -27,7 +27,6 @@ import androidx.compose.material.icons.outlined.LibraryAdd
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -76,12 +75,21 @@ import com.markfoundry.gallery.ui.components.MediaGrid
 import com.markfoundry.gallery.ui.components.TileActions
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.DotFont
+import com.markfoundry.gallery.ui.components.dot.DotText
+import com.markfoundry.gallery.ui.components.dot.DotType
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.PushedTitle
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
+import com.markfoundry.gallery.ui.components.dot.photoShape
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
 import com.markfoundry.gallery.ui.components.topBarInsets
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 
 /**
  * One memory (design 5.37): the hero (its cover at 3:2, the title in displaySmall, dates and count in bodyMedium,
@@ -128,12 +136,17 @@ internal fun MemoryDetailScreen(
                     TopAppBar(
                         windowInsets = topBarInsets(),
                         title = {
-                            Text(
-                                memory?.title.orEmpty(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.graphicsLayer { alpha = titleShown(grid, fadePx) },
-                            )
+                            // Dot: the pushed-screen title (dot type when it fits, else mono), a heading.
+                            if (LocalUiStyle.current.isDot && memory != null) {
+                                PushedTitle(memory.title, Modifier.graphicsLayer { alpha = titleShown(grid, fadePx) })
+                            } else {
+                                Text(
+                                    memory?.title.orEmpty(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.graphicsLayer { alpha = titleShown(grid, fadePx) },
+                                )
+                            }
                         },
                         navigationIcon = { ToolbarIconButton(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, onBack)) },
                         actions = {
@@ -229,7 +242,7 @@ private fun Hero(memory: Memory, shared: SharedMemory?, width: Dp) {
                 .fillMaxWidth()
                 .aspectRatio(MemorySizes.HERO_ASPECT)
                 .memoryBounds(shared)
-                .clip(GalleryShape.l)
+                .clip(photoShape(GalleryShape.l))
                 .background(MaterialTheme.colorScheme.surfaceContainer),
         ) {
             Crossfade(memory.cover, animationSpec = motion.effectsSlow(), label = "cover") { cover ->
@@ -241,16 +254,28 @@ private fun Hero(memory: Memory, shared: SharedMemory?, width: Dp) {
                 )
             }
         }
-        Text(
-            memory.title,
-            style = MaterialTheme.typography.displaySmall,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = Spacing.m).semantics { heading() },
-        )
+        if (LocalUiStyle.current.isDot && memory.title.length <= DotType.MAX_CHARS && DotFont.supports(memory.title)) {
+            // Dot: the title in dot type (it lowers its pitch to fit, and falls back to mono by itself).
+            DotText(
+                memory.title,
+                DotType.title,
+                Modifier.padding(top = Spacing.m),
+                spoken = memory.title,
+                heading = true,
+                fallback = MaterialTheme.typography.headlineSmall,
+            )
+        } else {
+            Text(
+                memory.title,
+                style = MaterialTheme.typography.displaySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = Spacing.m).semantics { heading() },
+            )
+        }
         Text(
             memory.detailLine,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.monoIfDot(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = Spacing.xs),
         )
@@ -284,7 +309,7 @@ private fun HeroPlaceholder(modifier: Modifier = Modifier) {
                 .widthIn(max = heroWidth())
                 .fillMaxWidth()
                 .aspectRatio(MemorySizes.HERO_ASPECT)
-                .background(MaterialTheme.colorScheme.surfaceContainer, GalleryShape.l),
+                .background(MaterialTheme.colorScheme.surfaceContainer, photoShape(GalleryShape.l)),
         )
         TitlePlaceholder(Modifier.padding(top = Spacing.s))
     }

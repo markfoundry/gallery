@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlin.math.abs
 
 /**
@@ -44,6 +46,7 @@ import kotlin.math.abs
  * [value] (shown live through [onChange], recorded once through [onCommit] on release), double tap to go back to 0.
  * Every tick that passes the mark gives a light haptic and arriving at 0 a firmer one (7.9). TalkBack sees one
  * adjustable node named [label] whose value reads [spoken]; a keyboard or D-pad moves it one step per press.
+ * Dot (DESIGN-DOT 5, editor): the ticks are dots, the zero tick the signal red, under the same fixed mark.
  */
 @Composable
 internal fun RulerSlider(
@@ -59,6 +62,7 @@ internal fun RulerSlider(
 ) {
     val haptics = LocalHaptics.current
     val scheme = MaterialTheme.colorScheme
+    val dot = LocalUiStyle.current.isDot
     val current by rememberUpdatedState(value)
     val change by rememberUpdatedState(onChange)
     val commit by rememberUpdatedState(onCommit)
@@ -174,7 +178,17 @@ internal fun RulerSlider(
                 RulerMath.isMajor(t, spec) -> major
                 else -> minor
             }
-            drawLine(scheme.onSurfaceVariant.copy(alpha = a), Offset(x, cy - h / 2), Offset(x, cy + h / 2), stroke, StrokeCap.Round)
+            if (dot) {
+                // A dot per tick, larger for the major ones; zero is the signal dot.
+                val r = when {
+                    t == 0f -> stroke * DOT_ZERO
+                    RulerMath.isMajor(t, spec) -> stroke * DOT_MAJOR
+                    else -> stroke
+                }
+                drawCircle(if (t == 0f) scheme.error.copy(alpha = a) else scheme.onSurfaceVariant.copy(alpha = a), r, Offset(x, cy + zero / 2 + r * 2))
+            } else {
+                drawLine(scheme.onSurfaceVariant.copy(alpha = a), Offset(x, cy - h / 2), Offset(x, cy + h / 2), stroke, StrokeCap.Round)
+            }
         }
         // The fixed mark: the value under it is the value.
         val markH = zero + minor
@@ -184,3 +198,6 @@ internal fun RulerSlider(
 
 private const val DISABLED_ALPHA = 0.38f
 private const val MIN_TICK_ALPHA = 0.12f
+/** Dot ticks: major and zero dots as multiples of the minor dot's radius. */
+private const val DOT_MAJOR = 1.5f
+private const val DOT_ZERO = 2f

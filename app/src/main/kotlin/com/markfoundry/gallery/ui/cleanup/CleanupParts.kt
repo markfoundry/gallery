@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,11 +60,17 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.ui.components.FLOATING_SHADOW
 import com.markfoundry.gallery.ui.components.RollingNumber
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dottedBorder
+import com.markfoundry.gallery.ui.components.dot.photoShape
 import com.markfoundry.gallery.ui.components.trashMessage
+import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalThemeFlags
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -77,7 +84,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * The Cleanup screens' floating toolbar (5.35, 5.36): one filled button that always states what it moves, "Move 117 to
  * Trash, 1.1 GB"; the count rolls digit by digit and the size slides when it changes (7.8). Standard toolbar colours
  * (`surfaceContainerHigh`, design 6.3), the level-3 shadow, or a 1 dp border in pure black. The foundation's
- * `ScreenToolbar` draws text buttons only, so this one is built on the same Material toolbar.
+ * `ScreenToolbar` draws text buttons only, so this one is built on the same Material toolbar. Dot: the inverted capsule
+ * of the selection toolbar (`primaryContainer`, its button inverted again), no shadow, mono capitals.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,17 +93,28 @@ internal fun MoveToTrashToolbar(count: Int, bytes: Long, onClick: () -> Unit) {
     val amoled = LocalThemeFlags.current.amoled
     val motion = LocalMotion.current
     val roomy = LocalDensity.current.fontScale < LARGE_FONT
+    val dot = LocalUiStyle.current.isDot
+    val scheme = MaterialTheme.colorScheme
     HorizontalFloatingToolbar(
         expanded = true,
-        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        colors = if (dot) {
+            FloatingToolbarDefaults.vibrantFloatingToolbarColors(toolbarContainerColor = scheme.primaryContainer)
+        } else {
+            FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = scheme.surfaceContainerHigh)
+        },
         shape = GalleryShape.full,
-        expandedShadowElevation = if (amoled) 0.dp else FLOATING_SHADOW,
-        modifier = if (amoled) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, GalleryShape.full) else Modifier,
+        expandedShadowElevation = if (amoled || dot) 0.dp else FLOATING_SHADOW,
+        modifier = if (amoled && !dot) Modifier.border(1.dp, scheme.outlineVariant, GalleryShape.full) else Modifier,
     ) {
         val spoken = CleanupText.moveSpoken(count, bytes)
         Button(
             onClick = onClick,
             contentPadding = if (roomy) ButtonDefaults.ButtonWithIconContentPadding else ButtonDefaults.ContentPadding,
+            colors = if (dot) {
+                ButtonDefaults.buttonColors(containerColor = scheme.onPrimaryContainer, contentColor = scheme.primaryContainer)
+            } else {
+                ButtonDefaults.buttonColors()
+            },
             modifier = Modifier.semantics { contentDescription = spoken },
         ) {
             if (roomy) {
@@ -104,9 +123,9 @@ internal fun MoveToTrashToolbar(count: Int, bytes: Long, onClick: () -> Unit) {
             }
             val style = LocalTextStyle.current.copy(fontFeatureSettings = TABULAR)
             Row(Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
-                Text("Move ", style = style, maxLines = 1)
+                Text(dotCase("Move "), style = style, maxLines = 1)
                 RollingNumber(count, style)
-                Text(" to Trash, ", style = style, maxLines = 1)
+                Text(dotCase(" to Trash, "), style = style, maxLines = 1)
                 AnimatedContent(
                     targetState = CleanupFormat.size(bytes),
                     transitionSpec = {
@@ -132,7 +151,8 @@ internal const val TABULAR = "tnum"
 
 /**
  * The check on a photo (design 2.9): a 22 dp filled `primary` check that pops in from half size when chosen, or a 20 dp
- * white ring (2 dp stroke, 1 dp black 25% outer line) when not. Decorative: the tile says its state.
+ * white ring (2 dp stroke, 1 dp black 25% outer line) when not. Decorative: the tile says its state. Standard only: Dot
+ * tiles draw their own check (`drawDotSelection`).
  */
 @Composable
 internal fun PhotoCheck(selected: Boolean, modifier: Modifier = Modifier) {
@@ -163,17 +183,25 @@ internal fun PhotoCheck(selected: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/** The trailing check circle of a list row: an `outline` ring, or a filled `primary` circle with a check that pops in. */
+/**
+ * The trailing check circle of a list row: an `outline` ring, or a filled `primary` circle with a check that pops in.
+ * Dot: the ring is 18 dp and dotted, the tick Outlined.
+ */
 @Composable
 internal fun RowCheck(selected: Boolean, modifier: Modifier = Modifier) {
     val motion = LocalMotion.current
     val pop by animateFloatAsState(if (selected) 1f else 0f, motion.spatialFast(), label = "rowCheck")
     val scheme = MaterialTheme.colorScheme
+    val dot = LocalUiStyle.current.isDot
     Box(modifier.size(Spacing.icon), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxSize().border(CleanupSpec.emptyStroke, scheme.outline, CircleShape))
+        if (dot) {
+            Box(Modifier.size(DotSizes.checkRing).dottedBorder(scheme.outline, CircleShape))
+        } else {
+            Box(Modifier.fillMaxSize().border(CleanupSpec.emptyStroke, scheme.outline, CircleShape))
+        }
         Box(
             Modifier
-                .fillMaxSize()
+                .then(if (dot) Modifier.size(DotSizes.check) else Modifier.fillMaxSize())
                 .graphicsLayer {
                     alpha = pop.coerceIn(0f, 1f)
                     val s = if (motion.reduced) 1f else CHECK_FROM + (1f - CHECK_FROM) * pop
@@ -183,7 +211,7 @@ internal fun RowCheck(selected: Boolean, modifier: Modifier = Modifier) {
                 .background(scheme.primary, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(Spacing.m))
+            Icon(if (dot) Icons.Outlined.Check else Icons.Filled.Check, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(if (dot) DotSizes.checkTick else Spacing.m))
         }
     }
 }
@@ -195,7 +223,11 @@ private const val RING_SHADOW = 0.25f
 @Composable
 internal fun CleanupThumb(item: MediaItem, size: Dp, shape: Shape, modifier: Modifier = Modifier, fit: Boolean = false) {
     val px = with(LocalDensity.current) { size.roundToPx() }
-    Box(modifier.size(size).graphicsLayer { clip = true; this.shape = shape }.background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+    // Dot: a photo is cut square, on the tile placeholder role (DESIGN-DOT 3.3, 5).
+    val dot = LocalUiStyle.current.isDot
+    val thumbShape = photoShape(shape)
+    val placeholder = if (dot) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerHighest
+    Box(modifier.size(size).graphicsLayer { clip = true; this.shape = thumbShape }.background(placeholder)) {
         AsyncImage(
             model = MediaThumb(item.uri, px.coerceAtLeast(MIN_THUMB_PX)),
             contentDescription = null,
@@ -218,9 +250,23 @@ internal fun CleanupThumb(item: MediaItem, size: Dp, shape: Shape, modifier: Mod
     }
 }
 
-/** The "Keep" and "Best" pills of 5.35: `tertiaryContainer`, labelSmall. */
+/**
+ * The "Keep" and "Best" pills of 5.35: `tertiaryContainer`, labelSmall. Dot: a mono capsule like the Dot badges, white
+ * on black 70% (it sits on a photo, or on the black compare view).
+ */
 @Composable
 internal fun KeepPill(text: String, modifier: Modifier = Modifier) {
+    if (LocalUiStyle.current.isDot) {
+        Text(
+            dotCase(text),
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            modifier = modifier
+                .background(Color.Black.copy(alpha = DOT_PILL_ALPHA), GalleryShape.full)
+                .padding(horizontal = Spacing.s, vertical = Spacing.xs / 2),
+        )
+        return
+    }
     Text(
         text,
         style = MaterialTheme.typography.labelSmall,
@@ -231,14 +277,17 @@ internal fun KeepPill(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** Dot badges are black 70% (DESIGN-DOT 5, "Badges"). */
+private const val DOT_PILL_ALPHA = 0.7f
+
 /** Black 55%: the lightest pill white text may sit on over a photo (design 2.9). */
 internal const val PILL_ALPHA = 0.55f
 private const val MIN_THUMB_PX = 96
 
-/** A placeholder block in the final layout (design 5.46: loading shows the layout, no spinner). */
+/** A placeholder block in the final layout (design 5.46: loading shows the layout, no spinner). Dot: square. */
 @Composable
 internal fun Placeholder(modifier: Modifier, shape: Shape = GalleryShape.s) {
-    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainer, shape))
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceContainer, photoShape(shape)))
 }
 
 /** A horizontal shake for a refused tap (design 7.9 pairs it with the Reject haptic); none under reduced motion. */

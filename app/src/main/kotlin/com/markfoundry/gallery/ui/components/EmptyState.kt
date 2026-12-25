@@ -29,10 +29,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.components.dot.DotField
 import com.markfoundry.gallery.ui.components.dot.DotFont
+import com.markfoundry.gallery.ui.components.dot.DotLoader
 import com.markfoundry.gallery.ui.components.dot.DotPictograms
 import com.markfoundry.gallery.ui.components.dot.DotText
 import com.markfoundry.gallery.ui.components.dot.DotType
 import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.HeaderSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
@@ -73,7 +75,10 @@ fun EmptyState(
             val breathing = tone == EmptyTone.WORKING && !LocalMotion.current.reduced
             val dot = LocalUiStyle.current.isDot
             val pictogram = if (dot) DotPictograms.forIcon(icon.name) else null
-            if (pictogram != null) {
+            if (dot && tone == EmptyTone.WORKING) {
+                // Dot: the phone is busy, so the dot loader stands where the breathing well would (DESIGN-DOT 4).
+                DotLoader(size = DotSizes.loader * 2)
+            } else if (pictogram != null) {
                 DotField(pictogram)
             } else {
                 // Design 7.10: reduced motion drops the breathing well.

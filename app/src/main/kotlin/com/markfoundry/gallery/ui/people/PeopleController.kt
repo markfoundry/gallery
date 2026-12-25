@@ -54,6 +54,8 @@ data class PeopleState(
     val people: List<PersonSummary>? = null,
     val hidden: List<PersonSummary> = emptyList(),
     val banner: ScanBannerModel? = null,
+    /** A scan is running now (the banner's live dot under Dot); false while it is paused, queued or waiting. */
+    val scanRunning: Boolean = false,
     val scanComplete: Boolean = false,
     val modelFailed: Boolean = false,
     val storageBytes: Long = 0,
@@ -131,6 +133,7 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
             people = PeopleOrder.sort(rt.engine.people()),
             hidden = PeopleOrder.sort(rt.engine.hiddenPeople()),
             banner = if (models == ModelStatus.READY) ScanBanner.of(progress.copy(manual = i.work.manual), i.work.running, i.prefs.onlyWhileCharging, waiting = i.work.waiting) else null,
+            scanRunning = i.work.running,
             scanComplete = plan?.toScan?.isEmpty() == true,
             modelFailed = models == ModelStatus.BROKEN || i.progress.phase == ScanPhase.MODEL_FAILED,
             storageBytes = rt.storageBytes(),

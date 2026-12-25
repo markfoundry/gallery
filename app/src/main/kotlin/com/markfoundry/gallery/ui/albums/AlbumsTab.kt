@@ -46,7 +46,6 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -54,7 +53,6 @@ import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
@@ -72,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -87,6 +86,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.markfoundry.gallery.ui.components.DOT_PILL_ALPHA
+import com.markfoundry.gallery.ui.components.dot.DotHeading
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.components.dot.TabTitle
 import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.LastResult
@@ -115,6 +118,9 @@ import com.markfoundry.gallery.ui.components.SettingsButton
 import com.markfoundry.gallery.ui.components.Tool
 import com.markfoundry.gallery.ui.components.ToolCard
 import com.markfoundry.gallery.ui.components.ToolGroup
+import com.markfoundry.gallery.ui.components.dot.dotBarHairline
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.scrolledBarColor
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
 import com.markfoundry.gallery.ui.components.topBarInsets
@@ -221,8 +227,9 @@ fun AlbumsTab(
                 scrollBehavior = scroll,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    scrolledContainerColor = scrolledBarColor(MaterialTheme.colorScheme.surfaceContainer),
                 ),
+                modifier = Modifier.dotBarHairline { scroll.state.overlappedFraction },
             )
         },
     ) { padding ->
@@ -394,6 +401,10 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
                                     onLongClick = { menu = true },
                                     modifier = size,
                                 )
+                            } else if (dot) {
+                                CoverCard(names.nameOf(card.album), null, onClick = { onOpen(card) }, subtitle = SizeFormat.count(card.album.count), onLongClick = { menu = true }, modifier = size) {
+                                    Icon(Icons.Outlined.PhotoAlbum, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))
+                                }
                             } else {
                                 EmptyCollectionCard(names.nameOf(card.album), Icons.Outlined.PhotoAlbum, onClick = { onOpen(card) }, onLongClick = { menu = true }, modifier = size)
                             }
@@ -482,11 +493,16 @@ private fun Tools(
 @Composable
 private fun AlbumsHeader(sort: AlbumSort, showSort: Boolean, onSort: (AlbumSort) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = Spacing.s), verticalAlignment = Alignment.CenterVertically) {
-        Text("Albums", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
+        // Dot: the section title in dot type (DESIGN-DOT 3.2, dot.header: "ALBUMS").
+        if (LocalUiStyle.current.isDot) {
+            DotHeading("Albums", Modifier.weight(1f))
+        } else {
+            Text("Albums", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
+        }
         if (showSort) {
             var open by remember { mutableStateOf(false) }
             Box {
-                TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Sort albums, ${sort.label}" }) { Text("Sort") }
+                TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Sort albums, ${sort.label}" }) { Text(dotCase("Sort")) }
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                     for (option in AlbumSort.entries) {
                         DropdownMenuItem(
@@ -507,6 +523,7 @@ private fun AlbumsHeader(sort: AlbumSort, showSort: Boolean, onSort: (AlbumSort)
 /**
  * An album in the Library grid: a square cover with the album corner, a "Pinned" pill, the name and count under it.
  * An album the user made carries a small badge at the top end, and its icon where the cover is while it is empty.
+ * Dot (DESIGN-DOT 5, "Cover cards"): square, name and count in mono capitals under the photo.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -515,11 +532,12 @@ private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () 
     val motion = LocalMotion.current
     val interaction = remember { MutableInteractionSource() }
     val px = thumbPx(OrganizeSizes.albumThumb)
+    val dot = LocalUiStyle.current.isDot
     Column(
         modifier
             .pressScale(interaction)
             // The cover's corner on top only: a large album corner would clip the count under the name.
-            .clip(RoundedCornerShape(topStart = corner, topEnd = corner, bottomStart = Corners.s, bottomEnd = Corners.s))
+            .clip(if (dot) RectangleShape else RoundedCornerShape(topStart = corner, topEnd = corner, bottomStart = Corners.s, bottomEnd = Corners.s))
             .combinedClickable(interaction, ripple(), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Album options")
             .semantics(mergeDescendants = true) { contentDescription = Albums.describe(name, album.count, pinned, virtual = album.virtual) },
     ) {
@@ -543,15 +561,15 @@ private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () 
             ) { Pill("Pinned") }
         }
         Text(
-            name,
-            style = MaterialTheme.typography.titleSmall,
+            dotCase(name),
+            style = if (dot) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = Spacing.xs / 2, end = Spacing.xs / 2, top = Spacing.s),
         )
         Text(
-            SizeFormat.count(album.count),
-            style = MaterialTheme.typography.bodySmall,
+            dotCase(SizeFormat.count(album.count)),
+            style = if (dot) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = Spacing.xs / 2),
@@ -567,7 +585,7 @@ private const val PILL_FROM_SCALE = 0.6f
 private fun OwnAlbumBadge(modifier: Modifier = Modifier) {
     Box(
         modifier
-            .background(Color.Black.copy(alpha = 0.55f), GalleryShape.full)
+            .background(Color.Black.copy(alpha = if (LocalUiStyle.current.isDot) DOT_PILL_ALPHA else 0.55f), GalleryShape.full)
             .padding(OrganizeSizes.pillVertical + OrganizeSizes.hairline),
         contentAlignment = Alignment.Center,
     ) {
@@ -584,11 +602,11 @@ private fun AlbumPlaceholder(modifier: Modifier = Modifier) {
     }
 }
 
-/** White text on a black 55% capsule, for labels over photos ("Pinned", days left). */
+/** White text on a black 55% capsule, for labels over photos ("Pinned", days left); Dot: mono capitals on 70%. */
 @Composable
-internal fun Pill(text: String, modifier: Modifier = Modifier, container: Color = Color.Black.copy(alpha = 0.55f), content: Color = Color.White) {
+internal fun Pill(text: String, modifier: Modifier = Modifier, container: Color = Color.Black.copy(alpha = if (LocalUiStyle.current.isDot) DOT_PILL_ALPHA else 0.55f), content: Color = Color.White) {
     Text(
-        text,
+        dotCase(text),
         style = MaterialTheme.typography.labelSmall,
         color = content,
         maxLines = 1,

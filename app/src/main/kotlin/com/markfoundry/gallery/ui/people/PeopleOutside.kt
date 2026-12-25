@@ -47,9 +47,15 @@ import com.markfoundry.gallery.ml.ModelStatus
 import com.markfoundry.gallery.ml.PeopleRuntime
 import com.markfoundry.gallery.ml.PersonSummary
 import com.markfoundry.gallery.ml.ScanPhase
+import com.markfoundry.gallery.ui.components.dot.DotHeading
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotOutline
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -93,13 +99,18 @@ fun PeopleSearchRow(people: List<PersonSummary>, onPerson: (Long) -> Unit, onSee
             Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget).padding(start = Spacing.screenMargin + Spacing.xs, end = Spacing.s),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "People",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f).semantics { heading() },
-            )
-            TextButton(onClick = onSeeAll) { Text("See all") }
+            // Dot draws the heading in dot type at full ink; Standard keeps the quiet label.
+            if (LocalUiStyle.current.isDot) {
+                DotHeading("People", Modifier.weight(1f))
+            } else {
+                Text(
+                    "People",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+            }
+            TextButton(onClick = onSeeAll) { Text(dotCase("See all")) }
         }
         LazyRow(contentPadding = PaddingValues(horizontal = Spacing.sm), horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             items(PeopleSearch.row(people), key = { it.id }) { p ->
@@ -108,7 +119,7 @@ fun PeopleSearchRow(people: List<PersonSummary>, onPerson: (Long) -> Unit, onSee
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .width(PeopleSizes.searchFace + Spacing.m)
-                        .clip(GalleryShape.m)
+                        .clip(containerShape(GalleryShape.m))
                         .clickable { onPerson(p.id) }
                         .semantics(mergeDescendants = true) { contentDescription = PeopleText.cell(p) }
                         .padding(vertical = Spacing.xs),
@@ -119,7 +130,7 @@ fun PeopleSearchRow(people: List<PersonSummary>, onPerson: (Long) -> Unit, onSee
                         style = MaterialTheme.typography.bodySmall,
                         color = if (p.name == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = Spacing.xs),
+                        modifier = Modifier.padding(top = Spacing.xs).then(if (p.name == null) Modifier.dotCue() else Modifier),
                     )
                 }
             }
@@ -136,6 +147,7 @@ fun PeopleSearchRow(people: List<PersonSummary>, onPerson: (Long) -> Unit, onSee
 fun PeopleInPhotoRow(photoId: Long, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val motion = LocalMotion.current
+    val dot = LocalUiStyle.current.isDot
     val people by produceState(emptyList<PersonSummary>(), context, photoId) {
         val rt = withContext(Dispatchers.IO) { PeopleRuntime.get(context) }
         combine(rt.prefs.flow, rt.engine.version) { p, _ -> p.enabled }.collectLatest { on ->
@@ -163,13 +175,13 @@ fun PeopleInPhotoRow(photoId: Long, modifier: Modifier = Modifier) {
                     val face by produceState<FaceRef?>(null, p.coverFaceId) { value = p.coverFaceId?.let { faceOf(context, it) } }
                     Row(
                         Modifier
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh, GalleryShape.full)
+                            .then(if (dot) Modifier.dotOutline(CircleShape) else Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, GalleryShape.full))
                             .padding(start = Spacing.xs, end = if (p.name != null) Spacing.sm else Spacing.xs, top = Spacing.xs, bottom = Spacing.xs),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(Spacing.s),
                     ) {
                         FaceCrop(face, PeopleSizes.chipFace, CircleShape)
-                        p.name?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        p.name?.let { Text(dotCase(it), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
                 }
             }

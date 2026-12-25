@@ -50,6 +50,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.vault.BiometricStart
@@ -167,6 +168,7 @@ internal fun VaultUnlock(controller: VaultController, initial: VaultState.Locked
                     status = if (locked) VaultCopy.waitText(waitMs) else note,
                     statusIsError = locked,
                     statusSpeech = if (locked) VaultLogic.lockoutSpeech(waitMs, waitStart) else null,
+                    statusCountdown = if (locked) VaultCopy.countdown(waitMs) else null,
                     locked = locked,
                     leading = if (state.biometricOn) {
                         KeypadKey(Icons.Outlined.Fingerprint, "Unlock with fingerprint or face", ::biometric, KeyTint.PRIMARY)
@@ -182,7 +184,7 @@ internal fun VaultUnlock(controller: VaultController, initial: VaultState.Locked
                             modifier = Modifier
                                 .windowInsetsPadding(WindowInsets.navigationBars)
                                 .padding(top = Spacing.m, bottom = Spacing.s),
-                        ) { Text(VaultCopy.USE_RECOVERY) }
+                        ) { Text(dotCase(VaultCopy.USE_RECOVERY)) }
                     },
                 )
             }
@@ -247,7 +249,7 @@ private fun RecoveryEntry(onSubmit: suspend (String) -> String?, onUsePin: () ->
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             VaultButton("Open Vault", onClick = ::submit, enabled = complete && !busy)
-            TextButton(onClick = onUsePin, modifier = Modifier.padding(top = Spacing.s)) { Text("Use PIN instead") }
+            TextButton(onClick = onUsePin, modifier = Modifier.padding(top = Spacing.s)) { Text(dotCase("Use PIN instead")) }
         }
     }
 }

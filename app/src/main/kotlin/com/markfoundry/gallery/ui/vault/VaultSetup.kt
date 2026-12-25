@@ -22,10 +22,8 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockReset
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,10 +46,17 @@ import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.dotSegmentOutline
+import com.markfoundry.gallery.ui.components.forDot
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.Switch
+import com.markfoundry.gallery.ui.components.dot.containerFill
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.vault.PinRules
 import com.markfoundry.gallery.vault.SetupDraft
 import com.markfoundry.gallery.vault.SetupStart
@@ -273,7 +278,10 @@ internal fun MotionTokens.stepSlide(forward: Boolean, slidePx: Int): ContentTran
         (slideOutHorizontally(spatial()) { -dir * slidePx } + fadeOut(effectsFast()))
 }
 
-/** A tonal row with a switch: the whole row toggles, haptics on and off (7.9). */
+/**
+ * A tonal row with a switch: the whole row toggles, haptics on and off (7.9). Dot: no fill and the outline of its
+ * [shape], which joins the dotted divider of a group when it is a segment of one.
+ */
 @Composable
 internal fun SwitchRow(
     title: String,
@@ -285,7 +293,12 @@ internal fun SwitchRow(
     onChange: (Boolean) -> Unit,
 ) {
     val haptics = LocalHaptics.current
-    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = shape, modifier = modifier.fillMaxWidth()) {
+    val dot = LocalUiStyle.current.isDot
+    Surface(
+        color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
+        shape = if (dot) shape.forDot() else shape,
+        modifier = modifier.fillMaxWidth().then(if (dot) Modifier.dotSegmentOutline(shape) else Modifier),
+    ) {
         Row(
             Modifier
                 .toggleable(checked, enabled = enabled, role = Role.Switch) {

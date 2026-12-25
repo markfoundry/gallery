@@ -27,7 +27,9 @@ import com.markfoundry.gallery.ui.components.HeaderMetrics
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import kotlinx.coroutines.delay
 
 /**
@@ -76,6 +78,7 @@ internal fun PhotosLoading(modifier: Modifier = Modifier, progress: IndexProgres
     val tokens = LocalLookTokens.current
     val motion = LocalMotion.current
     val placeholder = MaterialTheme.colorScheme.surfaceContainer
+    val dot = LocalUiStyle.current.isDot
     var slow by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(SLOW_READ_MS)
@@ -98,7 +101,8 @@ internal fun PhotosLoading(modifier: Modifier = Modifier, progress: IndexProgres
             var section = 0
             while (y < size.height) {
                 y += header.top.toPx()
-                drawRoundRect(placeholder, Offset(header.start.toPx(), y), bar, CornerRadius(Corners.s.toPx()))
+                // Dot headers are dots, not rounded bars.
+                drawRoundRect(placeholder, Offset(header.start.toPx(), y), bar, CornerRadius(if (dot) 0f else Corners.s.toPx()))
                 y += bar.height + header.bottom.toPx()
                 repeat(if (section % 2 == 0) 2 else 3) {
                     for (c in 0 until cols) drawRoundRect(placeholder, Offset(edge + c * (cell + gap), y), Size(cell, tile), corner)

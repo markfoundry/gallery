@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
@@ -31,6 +30,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ml.ModelStatus
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.fadeThrough
+import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.theme.LocalMotion
 
 /** What a People page shows instead of its route while People cannot show it yet. */
