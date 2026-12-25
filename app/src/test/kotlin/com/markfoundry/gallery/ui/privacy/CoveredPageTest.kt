@@ -1,0 +1,35 @@
+package com.markfoundry.gallery.ui.privacy
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What a viewer page that is still covered offers (docs/PRIVATE-BLUR.md): nothing that shows or hands out the photo. */
+class CoveredPageTest {
+    private val shows = setOf(
+        PageAction.EDIT, PageAction.CUT_OUT, PageAction.DETAILS, PageAction.PRINT, PageAction.SET_AS, PageAction.SHARE,
+        PageAction.OPEN_WITH, PageAction.MOTION_CHIP, PageAction.MOTION_COPY,
+    )
+
+    @Test
+    fun anUncoveredPageOffersEverything() {
+        for (a in PageAction.entries) assertTrue("$a", CoveredPage.offers(a, covered = false))
+    }
+
+    @Test
+    fun aCoveredPageHidesEverythingThatShowsOrHandsOutThePhoto() {
+        for (a in shows) assertFalse("$a", CoveredPage.offers(a, covered = true))
+    }
+
+    @Test
+    fun aCoveredPageStillOffersWhatNeverShowsIt() {
+        for (a in PageAction.entries - shows) assertTrue("$a", CoveredPage.offers(a, covered = true))
+    }
+
+    @Test
+    fun everyActionIsListedHere() {
+        // A new action must be put on one side or the other on purpose.
+        assertEquals(PageAction.entries.toSet(), shows + CoveredPage.KEPT)
+    }
+}

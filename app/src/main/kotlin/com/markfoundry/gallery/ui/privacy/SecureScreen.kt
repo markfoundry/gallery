@@ -52,6 +52,10 @@ fun SecureViewerPage(item: MediaItem?, covered: Boolean) {
 fun SecureViewerPages(onScreen: () -> List<MediaItem>, covered: (MediaItem) -> Boolean) {
     val pages = rememberUpdatedState(onScreen)
     val hidden = rememberUpdatedState(covered)
-    val hold by remember { derivedStateOf { SecureScreen.holdsViewerPages(PrivateBlur.current, pages.value(), hidden.value) } }
+    // derivedStateOf follows the folders, the pager and the veil, and tells the caller only when the answer changes.
+    val hold by remember { derivedStateOf { holdsNow(pages.value, hidden.value) } }
     if (hold) VaultSecureWindow()
 }
+
+private fun holdsNow(onScreen: () -> List<MediaItem>, covered: (MediaItem) -> Boolean): Boolean =
+    SecureScreen.holdsViewerPages(PrivateBlur.current, onScreen(), covered)

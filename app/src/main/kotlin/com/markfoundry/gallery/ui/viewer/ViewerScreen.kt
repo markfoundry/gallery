@@ -125,6 +125,8 @@ import com.markfoundry.gallery.ml.cutout.CutoutSupport
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
+import com.markfoundry.gallery.ui.privacy.CoveredPage
+import com.markfoundry.gallery.ui.privacy.PageAction
 import com.markfoundry.gallery.ui.privacy.SecureViewerPages
 import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
@@ -367,6 +369,12 @@ private fun ViewerContent(
         },
         covered = veil::covers,
     )
+    // One question for every action of the page: is it covered (ui/privacy/CoveredPage.kt)?
+    val currentCovered = veil.covers(current)
+    fun offers(action: PageAction) = CoveredPage.offers(action, currentCovered)
+    // Cut out shows its photo sharp: when the page is covered again (the app was left), it goes with it.
+    val cutoutCovered = cutoutItem?.let { veil.covers(it) } == true
+    LaunchedEffect(cutoutCovered) { if (cutoutCovered) cutoutId = null }
     val settled = items.getOrNull(pager.settledPage)?.takeUnless { veil.covers(it) }
     LaunchedEffect(settled?.id) {
         motionPhotos.stop()
@@ -377,7 +385,14 @@ private fun ViewerContent(
             if (settings.motionPhotoAutoplay && motionPhotos.isMotion(settled.id)) motionPhotos.play(settled, hold = false)
         }
     }
-    LaunchedEffect(current.id) { if (!current.isVideo) motionPhotos.probe(current) }
+    LaunchedEffect(current.id, currentCovered) { if (!current.isVideo && !currentCovered) motionPhotos.probe(current) }
+    // The details of a page that is covered (name, folder, place, people, tags) are gone with it, the sheet too.
+    LaunchedEffect(currentCovered) {
+        if (currentCovered) {
+            sheet.close()
+            sheet.visible.snapTo(0f)
+        }
+    }
     // Swiping to the next item stops the sound at once (5.8).
     LaunchedEffect(pager.currentPage) { if (pager.currentPage != pager.settledPage) video.pause() }
 
@@ -471,7 +486,7 @@ private fun ViewerContent(
 
     val doubleTap = ZoomLimits.doubleTapScale(settings.doubleTapZoomPercent)
     val swipeDown by rememberUpdatedState(settings.swipeDownToClose)
-    val swipeUp by rememberUpdatedState(settings.viewerInfoOnSwipeUp)
+    val swipeUp by rememberUpdatedState(settings.viewerInfoOnSwipeUp && offers(PageAction.DETAILS))
     val dismissPx = with(density) { DismissMath.DISMISS_DP.dp.toPx() }
     val flingPx = with(density) { DismissMath.FLING_DP_PER_S.dp.toPx() }
 
@@ -629,7 +644,8 @@ private fun ViewerContent(
                         favorite = null, // the heart lives in the floating toolbar pill
                         menu = moreMenu(
                             item = current,
-                            motionClip = motionPhotos.clipOf(current.id),
+                            motionClip = motionPhotos.clipOf(current.id)?.takeIf { offers(PageAction.MOTION_COPY) },
+                            covered = currentCovered,
                             onFolder = { action -> folderPick = action to current },
                             onAddToAlbum = albumHub?.let { hub -> { hub.addToAlbum(listOf(current)) } }, // albums3
                             onSetAs = { if (!ViewerIntents.setAs(context, current)) say("No app on this phone can use this") },
@@ -648,7 +664,7 @@ private fun ViewerContent(
                                     report(if (ok) WriteResult.DONE else WriteResult.FAILED, "Saved the still as a copy", "save the still")
                                 }
                             },
-                            onCutOut = if (CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutId = current.id }) else null, // cutout
+                            onCutOut = if (offers(PageAction.CUT_OUT) && CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutId = current.id }) else null, // cutout
                         ),
                         onBack = onClose,
                         onFavorite = { actions.setFavorite(listOf(current), !current.favorite) },
@@ -656,7 +672,7 @@ private fun ViewerContent(
                     ChipRow {
                         // The chip pops in once the file is known to be a Motion Photo (the probe is async).
                         AnimatedVisibility(
-                            visible = motionPhotos.isMotion(current.id),
+                            visible = motionPhotos.isMotion(current.id) && offers(PageAction.MOTION_CHIP),
                             enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = CHIP_POP_SCALE),
                             exit = fadeOut(motion.effectsFast()),
                         ) {
@@ -698,7 +714,7 @@ private fun ViewerContent(
             }
         }
 
-        if (sheet.isOpen) {
+        if (sheet.isOpen && offers(PageAction.DETAILS)) {
             InfoSheet(
                 state = sheet,
                 item = current,
@@ -762,7 +778,11 @@ private fun ViewerContent(
             )
         } else {
             listOfNotNull(
-                ToolbarAction("Share", Icons.Outlined.Share, { actions.share(listOf(item), settings.stripLocationOnShare) }),
+                if (CoveredPage.offers(PageAction.SHARE, currentCovered)) {
+                    ToolbarAction("Share", Icons.Outlined.Share, { actions.share(listOf(item), settings.stripLocationOnShare) })
+                } else {
+                    null
+                },
                 ToolbarAction(
                     if (item.favorite) "Remove from Favorites" else "Add to Favorites",
                     if (item.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
@@ -770,14 +790,18 @@ private fun ViewerContent(
                     signal = item.favorite,
                 ),
                 // The editor is for photos only (review P2): no Edit on a video.
-                if (item.isVideo) {
+                if (item.isVideo || !CoveredPage.offers(PageAction.EDIT, currentCovered)) {
                     null
                 } else {
                     ToolbarAction("Edit", Icons.Outlined.Tune, {
                         if (onEdit != null) onEdit(item) else if (!ViewerIntents.edit(context, item)) say("No app on this phone can edit this")
                     })
                 },
-                ToolbarAction("Details", Icons.Outlined.Info, { if (sheet.isOpen) sheet.close() else sheet.open() }),
+                if (CoveredPage.offers(PageAction.DETAILS, currentCovered)) {
+                    ToolbarAction("Details", Icons.Outlined.Info, { if (sheet.isOpen) sheet.close() else sheet.open() })
+                } else {
+                    null
+                },
                 // vault3: Move to Vault hands the item to the vault, which opens to finish it.
                 ToolbarAction("Move to Vault", Icons.Outlined.Lock, { actions.moveToVault(listOf(item)) }),
                 ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, { trash(item) }),
@@ -882,17 +906,20 @@ private fun moreMenu(
     onSaveClip: (MotionPhotoReader.Embedded) -> Unit,
     onSaveStill: (MotionPhotoReader.Embedded) -> Unit,
     onCutOut: (() -> Unit)? = null, // cutout
+    covered: Boolean = false, // blurfix2: a covered page offers only what never draws the photo
 ): List<MenuEntry> {
-    if (item.expiresSec > 0) return listOf(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith))
+    if (item.expiresSec > 0) {
+        return if (CoveredPage.offers(PageAction.OPEN_WITH, covered)) listOf(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith)) else emptyList()
+    }
     return buildList {
         // albums3: the picker of the user's own albums (photos from anywhere, nothing moved).
         add(MenuEntry("Add to album", Icons.Outlined.PhotoAlbum, enabled = onAddToAlbum != null) { onAddToAlbum?.invoke() })
         add(MenuEntry("Move to folder...", Icons.Outlined.DriveFileMove) { onFolder(FolderAction.MOVE) })
         add(MenuEntry("Copy to folder...", Icons.Outlined.ContentCopy) { onFolder(FolderAction.COPY) })
-        if (!item.isVideo) add(MenuEntry("Set as...", Icons.Outlined.Wallpaper, onClick = onSetAs))
-        add(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith))
+        if (!item.isVideo && CoveredPage.offers(PageAction.SET_AS, covered)) add(MenuEntry("Set as...", Icons.Outlined.Wallpaper, onClick = onSetAs))
+        if (CoveredPage.offers(PageAction.OPEN_WITH, covered)) add(MenuEntry("Open with...", Icons.AutoMirrored.Outlined.OpenInNew, onClick = onOpenWith))
         if (!item.isVideo) {
-            add(MenuEntry("Print", Icons.Outlined.Print, onClick = onPrint))
+            if (CoveredPage.offers(PageAction.PRINT, covered)) add(MenuEntry("Print", Icons.Outlined.Print, onClick = onPrint))
             add(MenuEntry("Rotate left", Icons.AutoMirrored.Outlined.RotateLeft) { onRotate(-90) })
             add(MenuEntry("Rotate right", Icons.AutoMirrored.Outlined.RotateRight) { onRotate(90) })
         }
