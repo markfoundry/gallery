@@ -16,12 +16,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.font.FontWeight
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.PrivateFolders
@@ -42,7 +40,7 @@ object PrivateText {
     const val ALBUM_SUPPORT = "Hides pictures from a glance. Not security"
 
     fun foldersLine(count: Int): String = if (count == 1) "1 folder is blurred" else "$count folders are blurred"
-    fun shownLine(shown: Boolean): String = if (shown) "Shown until you leave the app" else "Blurred again whenever you leave the app"
+    fun shownLine(shown: Boolean): String = if (shown) "Shown until you leave" else "Blurred again when you leave"
 }
 
 /** A folder's name for a list: its bucket name from [items], else the last part of its path. */
