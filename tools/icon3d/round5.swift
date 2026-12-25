@@ -658,13 +658,19 @@ let pals: [Pal] = [
     Pal(name: "Candy", five: [0xFF6FA5, 0xFFA25A, 0xFFD15C, 0x5FD0B4, 0x8F9BFF], seven: [0xFF6FA5, 0xFF9670, 0xFFC15C, 0xC9E27A, 0x6FD8C4, 0x7FB2FF, 0xC596FF], three: [0x8F9BFF, 0xFF8FB5, 0xFFD15C]),
     Pal(name: "Spectrum", five: [0xF5453D, 0xFBB02D, 0x43A857, 0x2F9BE0, 0x9B51D6], seven: [0xF5453D, 0xFB8C1E, 0xFBC02D, 0x43A857, 0x2FA9D6, 0x4F6FE0, 0xB04CC8], three: [0x2F7FE0, 0x43A857, 0xFBC02D]),
 ]
+/// Icon 6 only: five leaf hues over a part of the colour wheel (amber round through red and violet to blue), uneven steps,
+/// no green and no pure yellow. One is tuned deep for white tiles, one light for black tiles. The hill keeps the persimmon.
+let bloomPals: [(String, [UInt32])] = [
+    ("Daybreak", [0xF29A12, 0xE2452A, 0xC62C74, 0x7440BE, 0x1D86B8]),
+    ("Afterglow", [0xFFBE45, 0xFF7B4F, 0xFF6C9E, 0xB48CF8, 0x56C4E6]),
+]
 let comboIcons = [1, 2, 4, 6]
 
 /// (name, kind) with kind soft | flat | tonal | multi.
 func glyphList(_ n: Int) -> [(String, String)] {
     let multi = pals.map { ($0.name, "multi") }, flat = flats.map { ($0.0, "flat") }, tonal = [("Tint", "tonal"), ("Shade", "tonal")]
     if n == 2 { return multi + [("Glow", "multi"), ("Amber", "soft"), ("Persimmon", "soft")] + flat + tonal }
-    return ["White", "Cream", "Amber", "Persimmon", "Ink", "Sunset", "Ember", "Wine", "Rosehip", "Amber glow", "Flame", "Rose glow"].map { ($0, "soft") } + flat + tonal + multi
+    return ["White", "Cream", "Amber", "Persimmon", "Ink", "Sunset", "Ember", "Wine", "Rosehip", "Amber glow", "Flame", "Rose glow"].map { ($0, "soft") } + flat + tonal + multi + (n == 6 ? bloomPals.map { ($0.0, "multi") } : [])
 }
 func glyphNames(_ n: Int) -> [String] { glyphList(n).map { $0.0 } }
 
@@ -683,6 +689,10 @@ func drawGlyph(_ c: CGContext, _ n: Int, _ icon: Icon, _ g: String) {
             flat(c, p.path, col, alpha: a)
         }
         c.endTransparencyLayer()
+        return
+    }
+    if n == 6, let pal = bloomPals.first(where: { $0.0 == g }) {
+        for (i, p) in parts.enumerated() { let h = pal.1[i % 5]; two(p, mix(h, 0xFFFFFF, 0.24), h) }
         return
     }
     if let pal = pals.first(where: { $0.name == g }) {         // multicolour: every part its own hue
@@ -1053,7 +1063,12 @@ let bloomTrial: [(String, String, String)] = [        // label, tile, glyph
     ("7 light", "Day", "Ember"), ("7 dark", "Night", "Amber glow"),
 ]
 
-func bloomSheet(_ six: [Icon], _ path: String) {
+/// The two pairs the owner pinned (full colour wheel, flagged too close) and a safer sibling of each on the same tile.
+let spectrumTrial: [(String, String, String)] = [
+    ("A", "Ink", "Spectrum"), ("B", "Day", "Spectrum"), ("A2", "Ink", "Afterglow"), ("B2", "Day", "Daybreak"),
+]
+
+func bloomSheet(_ six: [Icon], _ path: String, _ bloomTrial: [(String, String, String)] = bloomTrial, notes: [String] = []) {
     let icon = six[5], rowH: CGFloat = 400, W = 2500, H = Int(rowH) * bloomTrial.count + 90
     let c = makeCtx(W, H)
     c.setFillColor(rgb(0xEDEDEC)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
@@ -1070,6 +1085,7 @@ func bloomSheet(_ six: [Icon], _ path: String) {
         text(c, v.0, x: 60, y: midY + 20, size: 64, ink: 0x1D1B1A, weight: .bold)
         text(c, "\(v.1) / \(v.2)", x: 60, y: midY - 24, size: 22, ink: 0x1D1B1A, weight: .medium)
         text(c, String(format: "contrast %.1f:1", ratio), x: 60, y: midY - 54, size: 20, ink: 0x5E5651)
+        if k < notes.count { text(c, notes[k], x: 60, y: midY - 84, size: 20, ink: 0xB63A12, weight: .semibold) }
         drawMasked(c, img, "squircle", CGRect(x: 330, y: midY - 150, width: 300, height: 300))
         for w in 0..<3 {
             let band = CGRect(x: 700 + CGFloat(w) * 180, y: midY - 150, width: 170, height: 300)
@@ -1114,6 +1130,7 @@ if argv[1] == "check" {          // the shipped layers (decoded from the app's W
     exit(0)
 }
 if argv[1] == "bloomsheet" { bloomSheet(six, argv[2]); exit(0) }
+if argv[1] == "spectrumsheet" { bloomSheet(six, argv[2], spectrumTrial, notes: ["as pinned, too close", "as pinned, too close", "safer", "safer"]); exit(0) }
 if argv[1] == "kit" {
     guard argv.count >= 4 else { print("usage: round5 kit <brandDir> <siteDir> [name]"); exit(2) }
     Kit(six, name: argv.count > 4 ? argv[4] : "Photos", out: argv[2]).build(site: argv[3])
