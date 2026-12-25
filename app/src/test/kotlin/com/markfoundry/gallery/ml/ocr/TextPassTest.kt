@@ -207,11 +207,15 @@ class TextPassTest {
         val release = CompletableDeferred<Unit>()
         val running = async(Dispatchers.Default) { pass(auto) { _, _ -> first.complete(Unit); runBlocking { release.await() }; "first" } }
         first.await()
-        // Something else holds the gate too: the second must not queue behind it for up to a minute.
-        assertEquals("skipped", pass(auto, waitMs = null))
-        assertEquals("the first one still owns the line", ScanCondition.Running, line())
-        assertTrue("and was not asked to stop", !control.preempt)
-        release.complete(Unit)
+        try {
+            // Something else holds the gate too: the second must not queue behind it for up to a minute.
+            assertEquals("skipped", pass(auto, waitMs = null))
+            assertEquals("the first one still owns the line", ScanCondition.Running, line())
+            assertTrue("and was not asked to stop", !control.preempt)
+        } finally {
+            // Whatever happened above, the first pass ends (a failing run must not wait for it for ever).
+            release.complete(Unit)
+        }
         assertEquals("first", running.await())
         assertNull(line())
     }
