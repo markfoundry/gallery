@@ -125,7 +125,7 @@ class PrivacyReportTest {
     fun scanNowAndTheVaultAreRealRows() {
         val rows = PrivacyReport.rows(merged)
         assertEquals("To open the Vault", rows.single { it.kind == PrivacyReport.Kind.BIOMETRIC }.why)
-        assertEquals("Only for a scan you start", rows.single { it.kind == PrivacyReport.Kind.NOTIFICATIONS }.why)
+        assertEquals("Only for a scan or backup you start", rows.single { it.kind == PrivacyReport.Kind.NOTIFICATIONS }.why)
         // The foreground service, its type and the wake lock WorkManager holds are one row with one reason.
         val background = rows.single { it.kind == PrivacyReport.Kind.BACKGROUND }
         assertEquals(

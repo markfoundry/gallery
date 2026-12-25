@@ -106,7 +106,7 @@
             </intent-filter>
         </activity>
 
-        <!-- WorkManager's foreground service, used only by People "Scan now". Android 14+ needs the type declared. -->
+        <!-- WorkManager's foreground service, used by People "Scan now", Smart search and "Back up now". Android 14+ needs the type declared. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"

@@ -19,8 +19,8 @@ This page matches what the app shows under **Settings > Privacy**. That page rea
 | `READ_MEDIA_AUDIO` | Music and audio | Only for Library > Audio | The first time you open Audio (Android 13 and newer; before that the storage permission covers it) |
 | `MANAGE_MEDIA` (optional, Android 12 and newer) | Media management | To move, delete and edit without a prompt each time. Deletes still go to Trash first | Offered once. You allow it in Android's settings, or not |
 | `USE_BIOMETRIC` | Fingerprint or face | To open the Vault | No prompt |
-| `POST_NOTIFICATIONS` | Notifications | Only for a scan you start | When you tap Scan now (Android 13 and newer) |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK` | Work in the background | To finish a scan you start, with a notification | No prompt |
+| `POST_NOTIFICATIONS` | Notifications | Only for a scan or backup you start | When you tap Scan now or Back up now (Android 13 and newer). A backup runs the same if you say no; only its notification is hidden |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK` | Work in the background | To finish a scan or backup you start, with a notification | No prompt |
 | `...DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Internal messages | Added by an Android library so the app can talk to itself. Other apps cannot use it | No prompt |
 | `INTERNET` | | **Not requested.** Removed from the app on purpose, and a build check fails if any library adds it back | Never |
 
@@ -37,7 +37,8 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `library-index.db` | no_backup | A copy of Android's photo list for a quick start: names, folders, sizes, dates |
 | `cleanup_index.db` | databases | Fingerprints (hashes) of photos, to find duplicates, similar shots and blur |
 | `places/locations.bin` | files | Where photos were taken, read from the photos, for Trips |
-| `androidx.work.workdb` | no_backup | Android's list of background work, for a scan you start |
+| `androidx.work.workdb` | no_backup | Android's list of background work, for a scan or backup you start |
+| `backup-ledger.db` | no_backup | Which photos were copied to your backup folder or drive, and when: the photo's folder, name, size and date, and the name it was given there. No photo content |
 
 **Your choices**
 
@@ -51,6 +52,8 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `search_prefs.json` | files | Notes you closed in Search |
 | `memories.json` | files | Memories you hid and their covers |
 | `onboarding.json` | files | Whether photo access was refused before |
+| `drives.json` | files | The drives and folders you added under Library > Drives and folders: the address Android gave Photos, a name and the date |
+| `backup.json` | files | Where your backup goes, which folders it takes, how it arranges them, and whether it starts when you open the app |
 
 Each of these may also have a `.tmp` copy while it is saved, and a `.bak` copy if it was ever found damaged. The databases may have their usual `-journal`, `-wal` and `-shm` files next to them.
 
@@ -102,6 +105,8 @@ Your photos live in Android's shared library, which your camera and other apps u
 - **Replace original**, **Write to the file** (a date) and **Remove from the file** (a location) change the file itself, after an exact backup is kept for Undo.
 - **Move to folder** moves the file.
 - **Move to Vault** takes the photo out of the library: the encrypted copy is checked first, then the original goes to Trash.
+- **Copy to phone**, from a drive you added, adds new files under Pictures (a video under Pictures or Movies). Nothing on the drive is changed.
+- **Back up photos** only reads your library. It writes copies to the folder or drive you chose, and never changes or deletes anything on the phone.
 
 Dates set with **In Photos only** never touch the file.
 
@@ -116,9 +121,16 @@ Dates set with **In Photos only** never touch the file.
 A few more things the app does to keep data in place:
 
 - **Sharing removes location** from the shared copy by default (Settings > Delete and share).
-- **Scan notifications show counts only**, never a name or a face.
+- **Scan and backup notifications show counts only**, never a name or a face.
 - **The Vault recovery code** is cleared from the clipboard a minute after you copy it. Your keyboard app may keep its own copy.
 - **Screenshots of the Vault** come out black.
+
+## Drives and backup
+
+- **You choose where.** A drive, card or folder is added with Android's folder picker. Android then lets Photos read that one folder (for a backup destination, also write to it). Photos sees nothing else on the drive. Remove it under Library > Drives and folders, or stop using a backup destination in Back up photos, and Photos gives the permission back.
+- **A backup goes only there.** Copies are written to the folder you picked and nowhere else. A copy is written under a temporary name, checked against the original, and only then renamed. A file already there is never written over.
+- **The list of what was copied** (`backup-ledger.db`) holds each photo's folder, name, size and date, and the name it was given at the destination. It holds no photo content and is not backed up by Android.
+- **A backup runs without the notification.** If you do not allow notifications, it still runs; only the progress notice is hidden.
 
 ## Files you add or make
 
