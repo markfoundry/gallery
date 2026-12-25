@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOn
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.VideocamOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -94,6 +95,7 @@ import androidx.media3.common.MediaItem as PlayerItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
@@ -171,6 +173,15 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
 
         override fun onPlayerError(error: PlaybackException) {
             failed = true
+        }
+
+        // formats: a video track that no decoder on this phone plays (10-bit HEVC, AV1, an old codec in an AVI):
+        // media3 would play the sound alone over the poster. Stop and say so instead.
+        override fun onTracksChanged(tracks: Tracks) {
+            if (VideoTracks.unplayable(tracks.containsType(C.TRACK_TYPE_VIDEO), tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true))) {
+                failed = true
+                player?.pause()
+            }
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -385,6 +396,7 @@ internal fun VideoPage(
     onTap: () -> Unit,
     onOpenWith: () -> Unit,
     modifier: Modifier = Modifier,
+    onShare: (() -> Unit)? = null,
 ) {
     val loaded = video.loadedId == item.id
     val tap by rememberUpdatedState(onTap)
@@ -471,7 +483,7 @@ internal fun VideoPage(
             visible = failed,
             enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = POP_IN_SCALE),
             exit = fadeOut(motion.effectsFast()),
-        ) { VideoError(onOpenWith) }
+        ) { VideoError(onOpenWith, onShare) }
         val playing = loaded && video.isPlaying
         AnimatedVisibility(
             visible = !failed && (!playing || showButton || alwaysShowControls),
@@ -568,7 +580,7 @@ private fun SeekArc(side: Int, tick: Int, onDone: () -> Unit) {
 }
 
 @Composable
-private fun VideoError(onOpenWith: () -> Unit) {
+private fun VideoError(onOpenWith: () -> Unit, onShare: (() -> Unit)?) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
             Modifier
@@ -577,11 +589,19 @@ private fun VideoError(onOpenWith: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Outlined.VideocamOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(OVERLAY_CHIP_ICON))
-            Text("This video could not be played", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = Spacing.s))
+            Text(VideoTracks.ERROR, color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = Spacing.s))
         }
-        FilledTonalButton(onClick = onOpenWith, modifier = Modifier.padding(top = Spacing.sm)) {
-            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(OVERLAY_CHIP_ICON))
-            Text("Open with...", modifier = Modifier.padding(start = Spacing.s))
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s), modifier = Modifier.padding(top = Spacing.sm)) {
+            FilledTonalButton(onClick = onOpenWith) {
+                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(OVERLAY_CHIP_ICON))
+                Text("Open with...", modifier = Modifier.padding(start = Spacing.s))
+            }
+            if (onShare != null) {
+                FilledTonalButton(onClick = onShare) {
+                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(OVERLAY_CHIP_ICON))
+                    Text("Share", modifier = Modifier.padding(start = Spacing.s))
+                }
+            }
         }
     }
 }

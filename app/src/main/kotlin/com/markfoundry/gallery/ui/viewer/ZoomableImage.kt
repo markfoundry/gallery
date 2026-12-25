@@ -11,7 +11,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.scaleIn
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -22,7 +21,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,14 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BrokenImage
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -72,7 +63,6 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -85,10 +75,10 @@ import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.FormatSupport
 import com.markfoundry.gallery.domain.ZoomMath
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
-import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.ViewerSizes
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import kotlin.math.abs
@@ -262,6 +252,9 @@ internal fun ZoomableImage(
     /** Press and hold (Motion Photos play while held); [onHoldEnd] runs on release. */
     onHold: (() -> Unit)? = null,
     onHoldEnd: () -> Unit = {},
+    // formats: the way out when the photo cannot be decoded here (FormatStates.kt).
+    onOpenWith: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -300,7 +293,7 @@ internal fun ZoomableImage(
             .size(boxW.coerceAtLeast(1), boxH.coerceAtLeast(1))
             .memoryCacheKeyExtra("modified", item.modifiedSec.toString())
             .crossfade(if (motion.reduced) 0 else CROSSFADE_MS)
-            .apply { if (item.mime in ANIMATED_MIMES) decoderFactory(AnimatedImageDecoder.Factory()) }
+            .apply { if (FormatSupport.mayAnimate(item.mime, item.name)) decoderFactory(AnimatedImageDecoder.Factory()) }
             .build()
     }
     // The grid's tile bitmap is already in memory: it is the first frame, while the larger thumbnail loads behind it.
@@ -414,7 +407,7 @@ internal fun ZoomableImage(
                         onError = { failed = true },
                     )
                 }
-                if (!animated && item.mime in DETAIL_MIMES) {
+                if (!animated && FormatSupport.regionDecodes(item.mime)) {
                     DetailLayer(item, state, active = isCurrent && fromFull)
                 }
                 overlay()
@@ -436,32 +429,8 @@ internal fun ZoomableImage(
             )
         }
         AnimatedVisibility(visible = failed, enter = fadeIn(motion.effects()) + scaleIn(motion.spatialFast(), initialScale = 0.9f)) {
-            FileError(if (missing) onRemoveMissing else null)
-        }
-    }
-}
-
-/** Design 5.7 error state: the thumbnail stays; a pill says the file could not be opened. */
-@Composable
-private fun FileError(onRemoveMissing: (() -> Unit)?) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        androidx.compose.foundation.layout.Row(
-            Modifier
-                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                .padding(horizontal = Spacing.m, vertical = Spacing.s),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.BrokenImage, contentDescription = null, tint = Color.White, modifier = Modifier.size(OVERLAY_CHIP_ICON))
-            Text(
-                "This file could not be opened",
-                color = Color.White,
-                style = MaterialTheme.typography.labelLarge,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(start = Spacing.s),
-            )
-        }
-        if (onRemoveMissing != null) {
-            FilledTonalButton(onClick = onRemoveMissing, modifier = Modifier.padding(top = Spacing.sm)) { Text("Remove from library") }
+            val problem = ImageProblem.of(missing, item.mime, item.name, android.os.Build.VERSION.SDK_INT)
+            ImageProblemState(problem, FormatSupport.label(item.mime, item.name), onOpenWith, onShare, onRemoveMissing)
         }
     }
 }
@@ -575,6 +544,4 @@ internal suspend fun PointerInputScope.zoomGestures(state: ZoomState, scope: Cor
 private const val THUMB_PX = 512
 private const val CROSSFADE_MS = 120
 private const val SLOW_DECODE_MS = 600L
-private val ANIMATED_MIMES = setOf("image/gif", "image/webp", "image/heif", "image/heic", "image/avif")
-/** Formats BitmapRegionDecoder reads. */
-private val DETAIL_MIMES = setOf("image/jpeg", "image/png", "image/webp", "image/heif", "image/heic")
+
