@@ -10,8 +10,8 @@ import com.markfoundry.gallery.data.AppLibraryIndex
 import com.markfoundry.gallery.settings.SettingsStore
 import com.markfoundry.gallery.ui.AppRoot
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.SecureAppWindow
 import com.markfoundry.gallery.ui.theme.GalleryTheme
-import com.markfoundry.gallery.vault.android.VaultSecureWindow
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -22,9 +22,9 @@ class MainActivity : ComponentActivity() {
         val store = SettingsStore(applicationContext)
         setContent {
             val settings by store.flow.collectAsStateWithLifecycle()
-            // statsblur: Settings > Privacy, "Hide app preview in recent apps". The Vault's reference-counted flag, so a
-            // vault screen closing never clears it.
-            if (settings.hideRecentsPreview) VaultSecureWindow()
+            // statsblur: Settings > Privacy, "Hide app preview in recent apps", and while blurred folders are shown. The
+            // Vault's reference-counted flag, so a vault screen closing never clears it.
+            SecureAppWindow(settings.hideRecentsPreview)
             GalleryTheme(settings) { AppRoot(settings, onSettings = store::update) }
         }
     }

@@ -120,6 +120,7 @@ import com.markfoundry.gallery.domain.ViewerPaging
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
+import com.markfoundry.gallery.ui.privacy.SecureViewerPage
 import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.dates.DateEditDialog
@@ -344,6 +345,9 @@ private fun ViewerContent(
     val motionPhotos = rememberMotionPhotos(video)
     // statsblur: a page still covered by "Blur also in the viewer until tapped" plays and probes nothing.
     val veil = rememberViewerVeil(settings.blurInViewer)
+    // A photo of a blurred folder shown sharp must not be in the Recents card either (docs/PRIVATE-BLUR.md).
+    val onPage = items.getOrNull(pager.currentPage)
+    SecureViewerPage(onPage, covered = onPage != null && veil.covers(onPage))
     val settled = items.getOrNull(pager.settledPage)?.takeUnless { veil.covers(it) }
     LaunchedEffect(settled?.id) {
         motionPhotos.stop()
