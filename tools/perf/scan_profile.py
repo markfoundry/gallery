@@ -6,7 +6,7 @@
   python3 tools/perf/scan_profile.py people --label before [--seconds 60]
   python3 tools/perf/scan_profile.py fling --label before [--idle]  # a fling flow while a Smart search scan runs (--idle: no scan)
   python3 tools/perf/scan_profile.py gridscan --label before      # memory while the grid is scrolled during a pass
-  python3 tools/perf/scan_profile.py pausecheck                   # unplug at 18%: the pass ends at once ("deferred"), says why, WorkManager retries it
+  python3 tools/perf/scan_profile.py pausecheck [--via saver|unplug]  # battery saver on (or unplug at 18%): the pass ends at once ("deferred"), says why, WorkManager retries it
   python3 tools/perf/scan_profile.py roundtrip --label before     # grid > viewer > grid: thumbnails loaded again on the way back
   python3 tools/perf/scan_profile.py cleanup-emulator             # removes what this script pushed and unroots adbd
 
@@ -427,11 +427,13 @@ def status_lines():
     return re.findall(r'(?:text|content-desc)="([^"]*(?:Paused|Slowed|Waiting)[^"]*)"', ui())
 
 
-def cmd_pausecheck():
-    """The pause rules on a real pass: unplugged at 18% (above Android's own 15% "battery low", so WorkManager keeps the work
-    running and only the app's 20% rule can stop it) -> the automatic pass ends at once (it does not sleep inside the job),
-    Settings says why, and WorkManager runs it again after its short linear back-off (2 minutes) once the charger is back.
-    The battery is put back (`cmd battery reset`) whatever happens."""
+def cmd_pausecheck(via):
+    """The pause rules on a real pass. An automatic pass that the budget says to pause ends at once (it does not sleep inside
+    the job), Settings says why, and WorkManager runs it again after its short linear back-off (2 minutes) once the phone is fine.
+    [via] "saver": battery saver on, unplugged at 100% (the app's own rule, nothing else stops the work). "unplug": unplugged at 18% (above Android's
+    own 15% "battery low"; but the emulator broadcasts BATTERY_LOW a few seconds to a quarter of a minute after the change under
+    load, and WorkManager's own battery-not-low constraint then stops the work, which hides the app's rule: a first try
+    stopped and resumed with no pause state saved, so it was that constraint). The device settings are put back whatever happens."""
     check_release()
     reset_smart()
     sh("logcat -c")
@@ -439,24 +441,38 @@ def cmd_pausecheck():
     if not wait_tap("Search", tries=6):
         sys.exit("scan_profile: no Search tab")
     wait_busy("Smart search")
-    rec = {"label": "pausecheck", "kind": "pausecheck", "at": time.strftime("%H:%M:%S")}
+    rec = {"label": "pausecheck", "kind": "pausecheck", "via": via, "at": time.strftime("%H:%M:%S")}
+    saver_before = sh("settings get global low_power").strip()
+
+    def pause_on():
+        if via == "saver":
+            # Unplugged at 100%: Android turns battery saver off again by itself while the charger is connected.
+            sh("cmd battery unplug; settings put global low_power 1")
+        else:
+            sh("cmd battery unplug; cmd battery set level 18")
+
+    def pause_off():
+        if via == "saver":
+            sh(f"settings put global low_power {saver_before if saver_before in ('0', '1') else 0}")
+        sh("cmd battery reset")
+
     try:
         time.sleep(15)
         n0 = index_photos()
         time.sleep(10)
         rec["photos_while_running_10s"] = index_photos() - n0
-        sh("cmd battery unplug; cmd battery set level 18")
+        pause_on()
         t0 = time.time()
         time.sleep(15)
         n1 = index_photos()
         per, wall = cpu_over(pid(), 10)
-        rec["photos_in_10s_after_15s_unplugged"] = index_photos() - n1
+        rec["photos_in_10s_after_15s_paused"] = index_photos() - n1
         rec["cpu_percent_while_paused"] = round(sum(per.values()))
         rec["state_file"] = sh(f"cat {data_dir()}/no_backup/perf/scan-state.json").strip()
         if wait_tap("Settings", tries=4) and wait_tap("Smart search", tries=4):
             time.sleep(2)
             rec["status_line_paused"] = status_lines()
-        sh("cmd battery reset")
+        pause_off()
         t1 = time.time()
         n2 = index_photos()
         resumed = None
@@ -465,11 +481,12 @@ def cmd_pausecheck():
             if index_photos() > n2 + 5:
                 resumed = round(time.time() - t1)
                 break
-        rec["seconds_to_resume_after_charger"] = resumed
+        rec["seconds_to_resume_after_phone_is_fine"] = resumed
+        rec["seconds_from_pause_to_resume"] = round(time.time() - t0)
         rec["status_line_after"] = status_lines()
         rec["workers"] = workers()
     finally:
-        sh("cmd battery reset")
+        pause_off()
         sh(f"am force-stop {PKG}")
     report(rec)
 
@@ -554,6 +571,7 @@ def main():
     ap.add_argument("--minutes", type=int, default=0)
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--idle", action="store_true", help="fling: no scan at all (the reference)")
+    ap.add_argument("--via", choices=["saver", "unplug"], default="saver", help="pausecheck: what pauses the pass")
     a = ap.parse_args()
     if a.cmd == "install":
         cmd_install(a.apk)
@@ -566,7 +584,7 @@ def main():
     elif a.cmd == "gridscan":
         cmd_gridscan(a.label)
     elif a.cmd == "pausecheck":
-        cmd_pausecheck()
+        cmd_pausecheck(a.via)
     elif a.cmd == "roundtrip":
         cmd_roundtrip(a.label, a.runs)
     else:

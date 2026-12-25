@@ -268,6 +268,25 @@ without any pause state saved, so it was that constraint, and it is not counted)
 is low", and with the charger back the pass was indexing again 6 s later. Its line then read "Slowed: low memory": the
 memory rule fires on the emulator's 2.5 GB with the app in front. Whether an S24 ever reaches it is UNVERIFIED.
 
+**Grid, viewer, grid** (`scan_profile.py roundtrip`, release build, 1,500 synthetic 800 x 600 photos, Smart search off, memory class 192 MB:
+the cache is 23 MB at 12% and 35 MB at 18%). Drag down two screens and back, open the first photo, page through 24 photos, go back,
+drag over the same screens again; thumbnails loaded each time (three trials per build, a temporary log line in both builds counts them):
+
+| Thumbnails loaded | Cache 12%, viewer photos cached (before this change) | Cache 18%, viewer photos not cached (now) |
+|---|---|---|
+| Filling the grid | 20, 21, 21 | 21, 21, 21 |
+| On closing the viewer | 15, 14, 14 | 14, 14, 14 |
+| Dragging over the same screens again | 38, 37, 34 | 32, 32, 32 |
+| PSS in the viewer / back in the grid (MB) | 127 / 133, 131 / 132, 120 / 127 | 130 / 134, 145 / 142, 133 / 137 |
+
+**Read this honestly:** the change made little difference here. The thumbnails that reload on closing the viewer (14) are the
+same in both builds, so something other than the cache causes them; dragging back reloads 32 against 34 to 38 (about 10% fewer).
+The synthetic photos are 800 x 600, so a viewer photo decodes to 1.9 MB; a 12 MP phone photo decoded to the screen is 3.5 to
+10 MB, so the real effect on the shared cache is larger than this test can show (UNVERIFIED). PSS is 5 to 12 MB higher in the
+new build, which is the larger share (35 against 23 MB). The case for not caching the viewer's photos is therefore
+memory (they are graphics memory, section 3) and fairness to the grid, not a measured saving in reloads. Cost: paging back
+to a photo you just left decodes it again (its 512 px thumbnail shows first); that was not measured.
+
 ## 8. Targets against results
 
 | Target (UNVERIFIED, from the task) | Result on the emulator |
@@ -297,3 +316,9 @@ with tests first; the numbers in sections 7 and 8 are the first version's unless
 | WorkManager's default back-off (30 s doubling to hours) after each yield | Linear 2 min for scan work |
 | The Coil cache cut was shared with the viewer's photos | 18% and the viewer's photos are outside it (section 3 and the round trip below) |
 | Smaller items | The saved pause is deleted whenever a scan runs again; People saves its batch when it first pauses; "time left" leaves paused time out; pools are emptied on a trim; an interrupt ends the pass without poisoning the thread's next sleep; the status file is read lazily, off the main thread; touch is heard through a window callback (no `MainActivity` override); the first-scan text says an automatic scan can take longer; thermal headroom lets a charging pass go on at half speed |
+| **Two bugs only a release run showed** (the unit tests were green) | (1) The release app crashed at start when Smart search was on: WorkManager throws `Cannot set backoff criteria on an idle mode job` for a request that needs an idle phone, and the daily passes do; they now end normally and start a catch-up pass that carries the back-off (`WorkBackoffGuardTest` reads the sources for it). (2) The pacer decorator `GuardedPacing` was written with `by inner`, and Kotlin does not forward interface members that have a default body: `deferredFor` always read "not deferred", so a deferred pass wiped its own "Paused" line and saved state. It is written out member by member and a test goes through the decorator |
+
+After the review's changes, one release build on the emulator (speed-compiled, same library, host load average above 40, so the
+photo rates are not comparable with section 7): an automatic Smart search pass used **39%** of one core, PSS 201 to 209 MB
+(native 124 MB); People "Scan now" used 77%, PSS 150 to 175 MB; `adb logcat -b crash` showed nothing after the fixes.
+
