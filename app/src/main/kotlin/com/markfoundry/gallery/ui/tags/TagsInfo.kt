@@ -87,6 +87,7 @@ fun TagsInfoRow(item: MediaItem, modifier: Modifier = Modifier) {
     }
 
     Column(modifier.fillMaxWidth().animateContentSize(motion.spatialFast())) {
+        if (library.keptCopy) InfoLine(Icons.Outlined.Sell) { TagsKeptCopyNotice(store) }
         InfoLine(Icons.Outlined.Sell) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 for (t in tags) TagChip(t) {
