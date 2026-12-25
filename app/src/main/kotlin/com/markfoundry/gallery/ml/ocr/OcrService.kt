@@ -11,20 +11,26 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * The OCR models for this process: opened on the first use, shared by the viewer and the indexing pass, closed
  * [OcrTuning.SESSION_KEEP_MS] after the last use. Each photo is one lock, so the viewer waits at most for the photo the pass
  * is reading. The models are checked against their pinned checksums once per process before they are loaded.
+ *
+ * A plain lock, not a coroutine one: both callers do blocking work (the pass is a blocking loop, the viewer's read is moved to
+ * a worker thread by [use]), and a `runBlocking` inside the pass's coroutine recursed until the stack was full.
  */
 class OcrService(private val app: Context) : AutoCloseable {
-    private val lock = Mutex()
+    private val lock = ReentrantLock()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var engine: OcrEngine? = null
     private var release: Job? = null
+
+    /** Counts uses, so an idle timer that fires after a later use knows it is stale. */
+    private var uses = 0L
 
     @Volatile private var verified = false
 
@@ -37,30 +43,39 @@ class OcrService(private val app: Context) : AutoCloseable {
     }
 
     /**
-     * Runs [block] with the engine, opening the models first when they are closed. One caller at a time. The engine closes
-     * itself after the idle time; a caller that finds the models cannot load gets a [ModelLoadException].
+     * Runs [block] with the engine on the calling thread, opening the models first when they are closed. One caller at a
+     * time (the others wait on the lock). The engine closes itself after the idle time; a caller that finds the models cannot
+     * load gets a [ModelLoadException].
      */
-    suspend fun <T> use(block: (TextRecognizer) -> T): T = lock.withLock {
-        release?.cancel()
+    fun <T> useBlocking(block: (TextRecognizer) -> T): T = lock.withLock {
         try {
             val e = engine ?: open().also { engine = it }
             block(e)
         } finally {
-            release = scope.launch {
-                delay(OcrTuning.SESSION_KEEP_MS)
-                lock.withLock { closeEngine() }
-            }
+            scheduleClose(++uses)
         }
     }
 
+    /** [useBlocking] on a background thread, for the viewer. A swipe cancels the wait, not the read in progress (the read checks its own flag). */
+    suspend fun <T> use(block: (TextRecognizer) -> T): T = withContext(Dispatchers.IO) { useBlocking(block) }
+
     /**
-     * A [TextRecognizer] for blocking callers (the indexing pass): each photo takes the lock for itself through [use], so the
-     * viewer is never kept waiting for more than the photo being read. Closing it does nothing; the models close on idle.
+     * A [TextRecognizer] for blocking callers (the indexing pass): each photo takes the lock for itself, so the viewer is never
+     * kept waiting for more than the photo being read. Closing it does nothing; the models close on idle.
      */
     fun blocking(): TextRecognizer = object : TextRecognizer {
-        override fun recognize(image: ArgbImage, cancelled: () -> Boolean): OcrResult? = runBlocking { use { it.recognize(image, cancelled) } }
+        override fun recognize(image: ArgbImage, cancelled: () -> Boolean): OcrResult? = useBlocking { it.recognize(image, cancelled) }
 
         override fun close() = Unit
+    }
+
+    private fun scheduleClose(use: Long) {
+        release?.cancel()
+        release = scope.launch {
+            delay(OcrTuning.SESSION_KEEP_MS)
+            // Only when nothing has used the models since this timer was set.
+            lock.withLock { if (uses == use) closeEngine() }
+        }
     }
 
     private fun open(): OcrEngine {
