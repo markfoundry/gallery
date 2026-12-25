@@ -253,20 +253,20 @@ private fun CamerasCard(ui: StatsUi, s: LibraryStats) {
         if (c.devices.isEmpty() && c.lenses.isEmpty()) {
             Caption(if (line == null) "These photos carry no camera details." else "Camera and lens come from each photo's own details. They stay on this phone.")
         }
-        CountRows("Camera", c.devices, c.read)
-        CountRows("Lens", c.lenses, c.read)
+        CountRows("Camera", c.devices)
+        CountRows("Lens", c.lenses)
     }
 }
 
 @Composable
-private fun CountRows(title: String, rows: List<NamedCount>, of: Int) {
+private fun CountRows(title: String, rows: List<NamedCount>) {
     if (rows.isEmpty()) return
     val max = rows.maxOf { it.count }
     Caption(title, Modifier.padding(top = Spacing.s))
     for (r in rows) {
         BarRow(
             label = r.name,
-            value = "${StatsText.percent(r.count, of)}, ${SizeFormat.count(r.count)}",
+            value = SizeFormat.count(r.count),
             fraction = StatsText.barFraction(r.count, max),
             spoken = "${r.name}, ${SizeFormat.items(r.count)}",
         )

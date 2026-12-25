@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.stats
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,7 +24,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -34,7 +36,6 @@ import com.markfoundry.gallery.ui.components.dot.DotHeading
 import com.markfoundry.gallery.ui.components.dot.DotPitch
 import com.markfoundry.gallery.ui.components.dot.DotProgress
 import com.markfoundry.gallery.ui.components.dot.DotType
-import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.containerFill
 import com.markfoundry.gallery.ui.components.dot.containerShape
 import com.markfoundry.gallery.ui.components.dot.dotCase
@@ -122,7 +123,7 @@ internal fun ValueRow(
             Caption(label)
             Text(value, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = TabularFigures).monoIfDot(), maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (supporting != null) {
-                Text(supporting, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(supporting, style = MaterialTheme.typography.bodySmall.monoIfDot(), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         if (onClick != null) {
@@ -174,14 +175,24 @@ internal fun BarRow(
     }
 }
 
-/** A plain bar: dots in Dot (all one ink, no signal head), Material's linear bar in Standard. */
+/**
+ * A plain bar: dots in Dot (all one ink, no signal head, at least one lit dot for anything above nothing), a rounded
+ * bar on a track in Standard. [progress] is read while drawing, so a growing bar never recomposes.
+ */
 @Composable
 internal fun Bar(progress: () -> Float, modifier: Modifier = Modifier) {
     if (LocalUiStyle.current.isDot) {
         val ink = MaterialTheme.colorScheme.onSurface
-        DotProgress(progress, modifier, dots = BAR_DOTS, lit = ink, head = ink)
+        DotProgress({ progress().let { if (it > 0f) it.coerceAtLeast(1f / BAR_DOTS) else it } }, modifier, dots = BAR_DOTS, lit = ink, head = ink)
     } else {
-        LinearProgressIndicator(progress, modifier.fillMaxWidth().height(Spacing.s), strokeCap = StrokeCap.Round)
+        val fill = MaterialTheme.colorScheme.primary
+        val track = MaterialTheme.colorScheme.surfaceContainerHighest
+        Canvas(modifier.fillMaxWidth().height(Spacing.s)) {
+            val r = CornerRadius(size.height / 2)
+            drawRoundRect(track, cornerRadius = r)
+            val w = size.width * progress().coerceIn(0f, 1f)
+            if (w > 0f) drawRoundRect(fill, size = Size(maxOf(w, size.height), size.height), cornerRadius = r)
+        }
     }
 }
 

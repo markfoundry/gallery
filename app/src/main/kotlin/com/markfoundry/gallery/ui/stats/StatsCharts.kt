@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import com.markfoundry.gallery.domain.DayStat
 import com.markfoundry.gallery.domain.HeatLevels
 import com.markfoundry.gallery.domain.HeatmapGrid
+import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.StatsHeatmap
 import com.markfoundry.gallery.domain.StatsText
 import com.markfoundry.gallery.ui.albums.CheckChip
@@ -105,7 +106,7 @@ internal fun CalendarBody(
             for (y in years) CheckChip(y == selected, onClick = { onYear(y) }, label = y.toString())
         }
         Caption(
-            if (grid.total == 0) "Nothing in $selected" else "${StatsText.days(grid.activeDays, locale)} with photos in $selected, ${grid.total} items",
+            if (grid.total == 0) "Nothing in $selected" else "${StatsText.days(grid.activeDays, locale)} with photos in $selected, ${SizeFormat.items(grid.total, locale)}",
         )
         Heatmap(grid, levels, first, today, locale, onDay)
         Legend()
