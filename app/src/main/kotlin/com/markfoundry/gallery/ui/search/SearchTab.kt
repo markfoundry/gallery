@@ -84,6 +84,8 @@ import com.markfoundry.gallery.domain.SearchOrder
 import com.markfoundry.gallery.domain.SearchPrefs
 import com.markfoundry.gallery.domain.Suggestion
 import com.markfoundry.gallery.domain.Suggestions
+import com.markfoundry.gallery.ml.smart.SmartQuery
+import com.markfoundry.gallery.ml.smart.SmartRuntime
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.ui.Route
@@ -109,6 +111,9 @@ import com.markfoundry.gallery.ui.people.PeopleSearchRow
 import com.markfoundry.gallery.ui.people.personRoute
 import com.markfoundry.gallery.ui.people.photosOfPeople
 import com.markfoundry.gallery.ui.people.rememberVisiblePeople
+import com.markfoundry.gallery.ui.settings.SmartSearchSync
+import com.markfoundry.gallery.ui.settings.rememberSmartLibrary
+import com.markfoundry.gallery.ui.settings.rememberSmartUi
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -183,6 +188,13 @@ fun SearchTab(
     val peopleOn = rememberPeopleOn()
     // People (people3): who can be found by name; empty while People is off.
     val people = rememberVisiblePeople()
+    // Smart search (ml/smart): photos found by what they show, once it is on and its model files are in. Opening Search
+    // also keeps its index up with new photos.
+    val smartLibrary = rememberSmartLibrary(vm)
+    val smartUi = rememberSmartUi(smartLibrary.takeIf { settings.smartSearchEnabled })
+    SmartSearchSync(settings, smartUi)
+    val smartUsable = settings.smartSearchEnabled && smartUi.ready
+    val smart = remember(context) { SmartRuntime.get(context) }
 
     // Hidden albums are not searched at all (design 5.22).
     val index by produceState<SearchIndex?>(null, all, albumPrefs.hidden, ownShown) {
@@ -197,6 +209,9 @@ fun SearchTab(
     var focused by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(false) }
     var startShown by rememberSaveable { mutableStateOf(false) }
+    // "Photos that look like ..." was chosen for the submitted text; its results start best first.
+    var smartChosen by rememberSaveable { mutableStateOf(false) }
+    var bestMatch by rememberSaveable { mutableStateOf(true) }
     val text = query.text.toString()
     val mode = searchMode(text, submitted, focused, filters.active)
 
@@ -215,10 +230,27 @@ fun SearchTab(
         val q = text.trim()
         value = if (mode == SearchMode.RESULTS && q.isNotEmpty()) photosOfPeople(context, PeopleSearch.matches(q, people, max = Int.MAX_VALUE).map { it.id }) else emptySet()
     }
-    val results by produceState<List<MediaItem>?>(null, index, terms, order, mode == SearchMode.RESULTS, namedPhotos) {
+    val smartOffered = SmartInSearch.offered(smartUsable, text)
+    val found by produceState<Found?>(null, index, terms, order, mode == SearchMode.RESULTS, namedPhotos, smartOffered, smartChosen, bestMatch) {
         val idx = index ?: return@produceState
-        if (mode == SearchMode.RESULTS) value = withContext(Dispatchers.Default) { PeopleInSearch.run(idx, terms, order, namedPhotos) }
+        if (mode != SearchMode.RESULTS) return@produceState
+        val normal = withContext(Dispatchers.Default) { PeopleInSearch.run(idx, terms, order, namedPhotos) }
+        if (!SmartInSearch.runsSmart(smartOffered, smartChosen, normal.size)) {
+            value = Found(normal)
+            return@produceState
+        }
+        // Smart results pass the same filters: the chips, and kinds or dates typed with the words ("bike videos").
+        val q = text.trim()
+        val shown = withContext(Dispatchers.Default) {
+            val narrow = SmartQuery.filterTerms(q) + filters.terms { names[it] ?: it }
+            val pool = if (narrow.isEmpty()) null else Search.run(idx, narrow).mapTo(HashSet()) { it.id }
+            val visible = idx.items.associateBy { it.id }
+            smart.query(SmartQuery.modelText(q)) { id -> id in visible && (pool == null || id in pool) }
+                ?.let { SmartInSearch.arrange(it, visible, if (bestMatch) null else order) }
+        }
+        value = if (shown == null) Found(normal) else Found(shown, smart = true)
     }
+    val results = found?.items
     val suggestions by produceState(emptyList<Suggestion>(), index, text, folders, mode == SearchMode.TYPING) {
         val idx = index ?: return@produceState
         if (mode == SearchMode.TYPING) value = withContext(Dispatchers.Default) { Suggestions.build(text, idx, folders) }
@@ -226,7 +258,7 @@ fun SearchTab(
 
     // A new request starts at the top with nothing selected; coming back from the viewer keeps both.
     var lastRequest by rememberSaveable { mutableStateOf("") }
-    val request = "${submitted.orEmpty()}|${filters.encode()}|$orderName"
+    val request = "${submitted.orEmpty()}|${filters.encode()}|$orderName|$smartChosen|$bestMatch"
     LaunchedEffect(request) {
         if (request != lastRequest) {
             lastRequest = request
@@ -243,10 +275,12 @@ fun SearchTab(
         if (settings.saveRecentSearches && label.isNotBlank()) history.update { SearchHistory.add(it, label) }
     }
 
-    fun submit(textToRun: String = query.text.toString()) {
+    fun submit(textToRun: String = query.text.toString(), smartRun: Boolean = false) {
         val t = textToRun.trim()
         if (t != query.text.toString()) query.setTextAndPlaceCursorAtEnd(t)
         submitted = t
+        smartChosen = smartRun
+        bestMatch = true
         record(t)
         focus.clearFocus()
     }
@@ -254,6 +288,7 @@ fun SearchTab(
     fun choose(newFilters: SearchFilters, label: String) {
         query.clearText()
         submitted = ""
+        smartChosen = false
         filters = newFilters
         record(label)
         focus.clearFocus()
@@ -262,6 +297,7 @@ fun SearchTab(
     fun clearAll() {
         query.clearText()
         submitted = null
+        smartChosen = false
         filters = SearchFilters()
         focus.clearFocus()
     }
@@ -343,15 +379,28 @@ fun SearchTab(
                     } else {
                         null
                     },
+                    smartHint = SmartInSearch.hint(settings.smartSearchEnabled, smartUi.ready, smartUi.progress, prefsNow.smartHintDismissed)?.let { h ->
+                        {
+                            SmartHintRow(
+                                h,
+                                onAction = { onOpenRoute(SmartInSearch.ROUTE) },
+                                onClose = { searchPrefs.update { it.copy(smartHintDismissed = true) } },
+                            )
+                        }
+                    },
                 )
                 SearchMode.TYPING -> {
                     // People (people3): at most two names, within the design's six rows.
                     val matches = remember(text, people) { PeopleSearch.matches(text, people) }
+                    // Smart search: one row under the names, within the six.
+                    val smartRow = if (smartOffered) SmartInSearch.rowLabel(text) else null
                     SuggestionList(
                         text = text,
-                        suggestions = suggestions.take(Suggestions.MAX - matches.size),
+                        suggestions = suggestions.take(Suggestions.MAX - matches.size - (if (smartRow != null) 1 else 0)),
                         people = matches,
                         onPerson = { onOpenRoute(personRoute(it)) },
+                        smartRow = smartRow,
+                        onSmart = { submit(smartRun = true) },
                         onPick = { s ->
                             when (s) {
                                 is Suggestion.Folder -> choose(filters.copy(folder = s.key), s.label)
@@ -367,7 +416,14 @@ fun SearchTab(
                     query = text.trim(),
                     filtersActive = filters.active,
                     order = order,
-                    onOrder = { orderName = it.name },
+                    onOrder = {
+                        orderName = it.name
+                        bestMatch = false
+                    },
+                    smart = found?.smart == true,
+                    bestMatch = bestMatch,
+                    onBestMatch = { bestMatch = true },
+                    smartUsable = smartUsable,
                     settings = settings,
                     selection = selection,
                     grid = grid,

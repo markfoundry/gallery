@@ -13,6 +13,8 @@ object OpenSourceLicences {
         MIT("MIT License", "licence_mit_onnxruntime", "Permission is hereby granted, free of charge"),
         BSD_3("BSD 3-Clause License", "licence_bsd_3_protobuf", "Neither the name of Google Inc."),
         BOUNCY_CASTLE("Bouncy Castle Licence (MIT)", "licence_bouncy_castle", "The Legion of the Bouncy Castle Inc."),
+        /** OpenAI CLIP's own MIT licence (its copyright line), for the Smart search model the user adds. */
+        MIT_CLIP("MIT License (OpenAI CLIP)", "licence_mit_clip", "Copyright (c) 2021 OpenAI"),
     }
 
     data class Library(val name: String, val by: String, val licence: Licence, val groups: List<String>)
@@ -48,6 +50,14 @@ object OpenSourceLicences {
         Library("Protocol Buffers (inside Tink)", "Google", Licence.BSD_3, emptyList()),
         Library("ONNX Runtime (People, on the phone)", "Microsoft", Licence.MIT, listOf("com.microsoft.onnxruntime")),
         Library("Bouncy Castle (Vault PIN key)", "The Legion of the Bouncy Castle", Licence.BOUNCY_CASTLE, listOf("org.bouncycastle")),
+    )
+
+    /**
+     * Model files, not libraries: nothing here is in the APK. Smart search runs them once the user adds them
+     * (docs/SMART-SEARCH.md), so their licence is listed with the app's notices too, in a group of its own.
+     */
+    val models = listOf(
+        Library("CLIP ViT-B/32, image and text models (Smart search)", "OpenAI; int8 ONNX export by Xenova on Hugging Face", Licence.MIT_CLIP, emptyList()),
     )
 
     fun covers(group: String): Boolean = all.any { lib -> lib.groups.any { group == it || group.startsWith("$it.") } }

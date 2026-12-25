@@ -131,6 +131,10 @@ internal fun Results(
     onOpen: (List<MediaItem>, Int) -> Unit,
     onClearFilters: () -> Unit,
     requestKey: String = "",
+    smart: Boolean = false,
+    bestMatch: Boolean = false,
+    onBestMatch: () -> Unit = {},
+    smartUsable: Boolean = false,
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
     val hideKeyboard = remember(keyboard) {
@@ -146,16 +150,24 @@ internal fun Results(
         if (list.isEmpty()) {
             EmptyState(
                 Icons.Outlined.SearchOff,
-                noResultsTitle(query),
+                if (smart) SmartInSearch.noResultsTitle(query) else noResultsTitle(query),
                 Modifier.appear(),
-                body = SEARCH_SCOPE_TEXT,
+                body = when {
+                    smart -> SmartInSearch.noResultsBody(query)
+                    smartUsable -> SmartInSearch.SEARCH_SCOPE_WITH_SMART
+                    else -> SEARCH_SCOPE_TEXT
+                },
                 actionLabel = if (filtersActive) "Clear filters" else null,
                 onAction = if (filtersActive) onClearFilters else null,
             )
         } else {
             Row(Modifier.fillMaxWidth().padding(start = Spacing.screenMargin + Spacing.xs, end = Spacing.s), verticalAlignment = Alignment.CenterVertically) {
-                ResultCount(list.size, Modifier.weight(1f))
-                OrderButton(order, onOrder)
+                Column(Modifier.weight(1f)) {
+                    ResultCount(list.size)
+                    // Smart search found these by what they show, so say so: none of them need be named like the query.
+                    if (smart) Text(SmartInSearch.rowLabel(query), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OrderButton(order, onOrder, bestMatch = if (smart) bestMatch else null, onBestMatch = onBestMatch)
             }
             // A new query, filter or order brings its results in with a fade instead of a cut.
             Box(Modifier.weight(1f).fadeInOnChange(requestKey)) {
@@ -166,7 +178,7 @@ internal fun Results(
                     selection = selection,
                     state = grid,
                     contentPadding = PaddingValues(bottom = barClearance() + Spacing.m),
-                    grouped = order != SearchOrder.LARGEST,
+                    grouped = !(smart && bestMatch) && order != SearchOrder.LARGEST,
                     fastScroll = settings.fastScroller,
                     direction = settings.gridDirection,
                     // A new query, filter or order starts at the start edge (the newest end for bottom to top).
@@ -202,28 +214,41 @@ private fun ResultCount(n: Int, modifier: Modifier = Modifier) {
     }
 }
 
+/** The order menu; Smart search results ([bestMatch] not null) also offer "Best match", their own order. */
 @Composable
-private fun OrderButton(order: SearchOrder, onOrder: (SearchOrder) -> Unit) {
+private fun OrderButton(order: SearchOrder, onOrder: (SearchOrder) -> Unit, bestMatch: Boolean? = null, onBestMatch: () -> Unit = {}) {
     var open by remember { mutableStateOf(false) }
+    val label = if (bestMatch == true) BEST_MATCH else order.label
     Box {
-        TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Order, ${order.label}" }) { Text(dotCase(order.label)) }
+        TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Order, $label" }) { Text(dotCase(label)) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (bestMatch != null) OrderItem(BEST_MATCH, bestMatch) {
+                open = false
+                onBestMatch()
+            }
             for (o in SearchOrder.entries) {
-                DropdownMenuItem(
-                    text = { Text(o.label) },
-                    leadingIcon = {
-                        if (o == order) {
-                            Icon(if (LocalUiStyle.current.isDot) Icons.Outlined.Check else Icons.Filled.Check, contentDescription = "Selected")
-                        } else {
-                            Box(Modifier.size(Spacing.icon))
-                        }
-                    },
-                    onClick = {
-                        open = false
-                        onOrder(o)
-                    },
-                )
+                OrderItem(o.label, o == order && bestMatch != true) {
+                    open = false
+                    onOrder(o)
+                }
             }
         }
     }
+}
+
+private const val BEST_MATCH = "Best match"
+
+@Composable
+private fun OrderItem(label: String, selected: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label) },
+        leadingIcon = {
+            if (selected) {
+                Icon(if (LocalUiStyle.current.isDot) Icons.Outlined.Check else Icons.Filled.Check, contentDescription = "Selected")
+            } else {
+                Box(Modifier.size(Spacing.icon))
+            }
+        },
+        onClick = onClick,
+    )
 }

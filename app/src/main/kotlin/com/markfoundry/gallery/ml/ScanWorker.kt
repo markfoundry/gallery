@@ -80,16 +80,26 @@ class ScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 }
 
+/**
+ * A quiet progress channel for work the user started: People's scan, and Smart search indexing (`ml/smart`), which
+ * share the builder below, WorkManager's one foreground service and its dataSync type.
+ */
+internal data class NoticeChannel(val id: String, val name: String, val description: String, val notificationId: Int, val icon: Int)
+
 /** The "Scan now" notification: its own quiet channel, counts only, a Pause action, and a tap opens the app. */
 internal object ScanNotifications {
     const val CHANNEL_ID = "people_scan"
     const val NOTIFICATION_ID = 4107
 
-    fun info(context: Context, workId: UUID, p: ScanProgress): ForegroundInfo {
-        ensureChannel(context)
-        val n = ScanNotices.of(p)
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_people_scan)
+    private val PEOPLE = NoticeChannel(CHANNEL_ID, ScanNotices.CHANNEL_NAME, ScanNotices.CHANNEL_DESCRIPTION, NOTIFICATION_ID, R.drawable.ic_stat_people_scan)
+
+    fun info(context: Context, workId: UUID, p: ScanProgress): ForegroundInfo = progress(context, workId, PEOPLE, ScanNotices.of(p))
+
+    /** The foreground notice for [channel]: [n]'s counts with a determinate bar, Pause, and a tap that opens the app. */
+    fun progress(context: Context, workId: UUID, channel: NoticeChannel, n: ScanNotice): ForegroundInfo {
+        ensureChannel(context, channel)
+        val notification = NotificationCompat.Builder(context, channel.id)
+            .setSmallIcon(channel.icon)
             .setContentTitle(n.title)
             .setContentText(n.text)
             .setProgress(n.total, n.done, n.indeterminate)
@@ -101,13 +111,13 @@ internal object ScanNotifications {
             .setContentIntent(openApp(context))
             .addAction(0, ScanNotices.PAUSE, WorkManager.getInstance(context).createCancelPendingIntent(workId))
             .build()
-        return ForegroundInfo(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        return ForegroundInfo(channel.notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 
-    private fun ensureChannel(context: Context) {
-        val channel = NotificationChannelCompat.Builder(CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_LOW)
-            .setName(ScanNotices.CHANNEL_NAME)
-            .setDescription(ScanNotices.CHANNEL_DESCRIPTION)
+    private fun ensureChannel(context: Context, spec: NoticeChannel) {
+        val channel = NotificationChannelCompat.Builder(spec.id, NotificationManagerCompat.IMPORTANCE_LOW)
+            .setName(spec.name)
+            .setDescription(spec.description)
             .setShowBadge(false)
             .build()
         NotificationManagerCompat.from(context).createNotificationChannel(channel)

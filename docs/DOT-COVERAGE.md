@@ -31,6 +31,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Search tab (outlined field, chips, headings) | Yes | Emulator, dark |
 | Search filter sheet | Yes (kit `ModalBottomSheet`, chips) | Emulator, dark |
 | Search results, suggestions | Yes | Code |
+| Smart search: "Photos that look like" row, Best match results, start hint | Yes | Emulator, dark (hint: light only) |
 | Memories, memory detail, hidden memories | Yes | Code |
 | Cleanup overview | Yes | Emulator |
 | Cleanup review list (KEEP pill, inverted "MOVE TO TRASH" capsule) | Yes | Emulator |
@@ -42,6 +43,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Vault: setup, PIN pad, unlock and lockout counter, home, import, export, viewer, recovery | Yes | Code (the Vault is FLAG_SECURE, screenshots come out black) |
 | Settings main, Grid (switches, direction cards), Theme and colour | Yes | Emulator |
 | Settings: App look, Privacy, Backup, other rows | Yes | Code |
+| Settings: Smart search page (paragraph, model files, index, indexing switches), Privacy row | Yes | Emulator, dark |
 | Onboarding: welcome, manage-media sheet, library loading | Yes | Code (needs a fresh install) |
 | Partial-access banner (shared `Banner`) | Yes, already Dot | Code |
 

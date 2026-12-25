@@ -83,4 +83,12 @@ class SearchFiltersTest {
         assertEquals(SearchPrefs(), SearchPrefs.fromJson(null))
         assertEquals(SearchPrefs(), SearchPrefs.fromJson("{not json"))
     }
+
+    @Test
+    fun theSmartSearchHintFlagIsAdditive() {
+        val both = SearchPrefs(peopleCardDismissed = true, smartHintDismissed = true)
+        assertEquals(both, SearchPrefs.fromJson(both.toJson()))
+        // A file written before the key existed keeps its People choice and shows the hint.
+        assertEquals(SearchPrefs(peopleCardDismissed = true), SearchPrefs.fromJson("""{"version":1,"peopleCardDismissed":true}"""))
+    }
 }

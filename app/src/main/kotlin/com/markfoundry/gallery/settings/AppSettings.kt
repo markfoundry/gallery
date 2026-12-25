@@ -137,6 +137,11 @@ data class AppSettings(
     val uiStyle: UiStyle = UiStyle.STANDARD,
     // Added after schema 4 without a version bump: additive, and a file without the key reads the default.
     val saveEditMode: SaveEditMode = SaveEditMode.ASK,
+    // Smart search (owner request 12-25), additive like saveEditMode. Off until the user turns it on; indexing waits for
+    // the charger by default (the first scan is long) and keeps up with new photos once it is on.
+    val smartSearchEnabled: Boolean = false,
+    val smartSearchCharging: Boolean = true,
+    val smartSearchAuto: Boolean = true,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -200,6 +205,9 @@ data class AppSettings(
         .put("gridDirection", gridDirection.name)
         .put("uiStyle", uiStyle.name)
         .put("saveEditMode", saveEditMode.name)
+        .put("smartSearchEnabled", smartSearchEnabled)
+        .put("smartSearchCharging", smartSearchCharging)
+        .put("smartSearchAuto", smartSearchAuto)
         .toString()
 
     companion object {
@@ -297,6 +305,9 @@ data class AppSettings(
             gridDirection = enumOr(o.optString("gridDirection"), d.gridDirection),
             uiStyle = enumOr(o.optString("uiStyle"), d.uiStyle),
             saveEditMode = enumOr(o.optString("saveEditMode"), d.saveEditMode),
+            smartSearchEnabled = o.optBoolean("smartSearchEnabled", d.smartSearchEnabled),
+            smartSearchCharging = o.optBoolean("smartSearchCharging", d.smartSearchCharging),
+            smartSearchAuto = o.optBoolean("smartSearchAuto", d.smartSearchAuto),
         )
 
         internal inline fun <reified E : Enum<E>> enumOr(name: String, fallback: E): E =

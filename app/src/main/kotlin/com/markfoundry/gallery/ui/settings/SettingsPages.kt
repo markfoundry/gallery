@@ -64,6 +64,7 @@ import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.IndexStatus
 import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.ml.smart.SmartLibrary
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.CardEntry
 import com.markfoundry.gallery.settings.ChoiceSetting
@@ -125,6 +126,8 @@ class PageContext(
     val fileWork: FileWork? = null,
     /** index3: the library index, for "Rebuild library index". */
     val indexStatus: IndexStatus = IndexStatus(),
+    /** Smart search: the confirmed library for its counts ([rememberSmartLibrary]); null until confirmed. */
+    val smartLibrary: SmartLibrary? = null,
 ) {
     fun rowEnv(setting: Setting<*>) = RowEnv(setting.availability(settings, env), onChange, onReset, highlight == setting.key)
 }
@@ -244,6 +247,9 @@ private fun CardRow(card: CardEntry, shape: Shape, ctx: PageContext) {
         c.about -> AboutCard(ctx.facts, shape, flash)
         c.licences -> LicencesLink(shape, flash, onOpen = { ctx.actions.openPage(Page.LICENCES, null) })
         c.licenceTexts -> LicenceTexts(flash)
+        c.smartAbout -> SmartAboutCard(ctx, shape, flash)
+        c.smartModels -> SmartModelsRow(ctx, shape, flash)
+        c.smartIndex -> SmartIndexRow(ctx, shape, flash)
     }
 }
 

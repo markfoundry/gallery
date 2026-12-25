@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
@@ -159,6 +160,7 @@ private val Page.icon: ImageVector
         Page.DELETE_SHARE -> Icons.Outlined.DeleteOutline
         Page.PRIVACY -> Icons.Outlined.Shield
         Page.PEOPLE -> Icons.Outlined.Face
+        Page.SMART_SEARCH -> Icons.Outlined.ImageSearch
         Page.VAULT -> Icons.Outlined.Lock
         Page.BACKUP -> Icons.Outlined.SettingsBackupRestore
         Page.ABOUT, Page.HOME, Page.LOOK, Page.LICENCES -> Icons.Outlined.Info
@@ -200,6 +202,9 @@ fun SettingsScreen(
     val recent by searches.flow.collectAsStateWithLifecycle()
     // The latest settings for callbacks that finish later (file pickers, snackbars).
     val current by rememberUpdatedState(settings)
+    // Smart search: its counts read the confirmed library; switches changed here reach WorkManager.
+    val smartLibrary = rememberSmartLibrary(vm)
+    SmartSearchSync(settings, rememberSmartUi(smartLibrary.takeIf { settings.smartSearchEnabled }))
 
     val first = Page.of(startPage)?.takeIf { it in SettingsIndex.layout }?.key ?: Page.HOME.key
     var stack by rememberSaveable { mutableStateOf(listOf(first)) }
@@ -359,6 +364,7 @@ fun SettingsScreen(
         recentSearches = recent.size,
         fileWork = fileWork,
         indexStatus = indexStatus,
+        smartLibrary = smartLibrary,
     )
 
     BackHandler(enabled = stack.size > 1) { back() }
@@ -482,6 +488,8 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
         add(listOf(page(Page.THEME), page(Page.GRID), page(Page.VIEWER), page(Page.DELETE_SHARE), page(Page.PRIVACY)))
         add(
             buildList {
+                // Smart search (owner request 12-25): a settings page of its own, next to People.
+                add(page(Page.SMART_SEARCH))
                 val open = ctx.actions.openRoute
                 if (open != null) {
                     val a = areas

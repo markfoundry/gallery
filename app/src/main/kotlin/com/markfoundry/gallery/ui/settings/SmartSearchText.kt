@@ -1,0 +1,95 @@
+package com.markfoundry.gallery.ui.settings
+
+import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.ml.smart.ModelPhase
+import com.markfoundry.gallery.ml.smart.SmartIndexState
+import com.markfoundry.gallery.ml.smart.SmartModelFiles
+import com.markfoundry.gallery.ml.smart.SmartModelState
+import com.markfoundry.gallery.ml.smart.SmartNotices
+import com.markfoundry.gallery.ml.smart.SmartProgress
+import com.markfoundry.gallery.ml.smart.SmartTuning
+import com.markfoundry.gallery.ml.smart.SmartWorkState
+import java.util.Locale
+
+/** The one button the Index row offers. */
+enum class SmartAction { SCAN_NOW, PAUSE, RESUME, NONE }
+
+/** Everything the Smart search page needs to say, from the state. Pure, so the copy and the rules are unit tested. */
+object SmartSearchText {
+    const val ENGLISH = "Search in English. Smart search does not read text in photos, and it does not know people's names, places or artworks."
+    const val PRIVACY = "Nothing leaves this phone: Photos has no internet permission."
+
+    /** The honest paragraph at the top of the page, with how long a first scan of [photos] takes. */
+    fun about(photos: Int): String {
+        val time = SmartNotices.estimate(photos, slow = SmartTuning.SCAN_RATE_SLOW, fast = SmartTuning.SCAN_RATE_FAST)
+        val scan = if (photos > 0) {
+            "A first scan of your ${SizeFormat.count(photos)} photos and videos takes $time, then new ones are added in moments."
+        } else {
+            "A first scan takes a few minutes for every thousand photos, then new ones are added in moments."
+        }
+        return "Type what you are looking for, like bike, juice or Christmas tree, and Photos finds the pictures that " +
+            "show it. A model on this phone looks at a small copy of each photo once and keeps 512 numbers that describe " +
+            "it. You add the model files yourself (about 150 MB). $scan"
+    }
+
+    fun modelState(m: SmartModelState): String = when (m.phase) {
+        ModelPhase.READY -> "Installed"
+        ModelPhase.INSTALLING -> if (m.total > 0) "${(m.copied * 100 / m.total).coerceIn(0, 100)}%" else "Copying"
+        ModelPhase.WRONG_FILE -> "Wrong file"
+        ModelPhase.NOT_INSTALLED -> if (m.missing.isNotEmpty()) "${SmartModelFiles.ALL.size - m.missing.size} of ${SmartModelFiles.ALL.size}" else "Not installed"
+    }
+
+    /** The line under "Model files". */
+    fun modelsLine(m: SmartModelState, installedBytes: Long, locale: Locale = Locale.getDefault()): String = when (m.phase) {
+        ModelPhase.READY -> "${SizeFormat.bytes(installedBytes, locale)} in the app's own storage, checked against their fingerprints"
+        ModelPhase.INSTALLING -> "Copying ${SizeFormat.bytes(m.copied, locale)} of ${SizeFormat.bytes(m.total, locale)} and checking each file"
+        ModelPhase.WRONG_FILE -> "${m.problem ?: "A file was not the expected one"}. It was not kept. Pick the files again."
+        ModelPhase.NOT_INSTALLED -> buildString {
+            m.problem?.let { append(it).append(". ") }
+            if (m.missing.isNotEmpty()) {
+                append("Still needed: ").append(m.missing.joinToString(", "))
+            } else {
+                append("Pick the folder with the five CLIP files (").append(SmartModelFiles.ALL.joinToString(", ") { it.name }).append(")")
+            }
+        }
+    }
+
+    /** What the Index row's button does now. */
+    fun action(enabled: Boolean, ready: Boolean, index: SmartIndexState, p: SmartProgress, work: SmartWorkState, paused: Boolean): SmartAction = when {
+        !enabled || !ready || index.newer -> SmartAction.NONE
+        work.running || work.waiting -> SmartAction.PAUSE
+        paused && !p.complete -> SmartAction.RESUME
+        p.total > 0 && !p.complete -> SmartAction.SCAN_NOW
+        else -> SmartAction.NONE
+    }
+
+    /** The line under "Index". */
+    fun indexLine(
+        enabled: Boolean,
+        ready: Boolean,
+        index: SmartIndexState,
+        p: SmartProgress,
+        work: SmartWorkState,
+        paused: Boolean,
+        onlyWhileCharging: Boolean,
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        val counted = if (p.total > 0) SmartNotices.counted(p, locale) else null
+        val size = if (index.bytes > 0) SizeFormat.bytes(index.bytes, locale) else null
+        return when {
+            index.newer -> "Made by a newer version of Photos, so it is left as it is. Delete the index to start again."
+            !enabled -> if (index.vectors > 0) "Smart search is off. The index is kept (${size ?: "empty"})." else "Turn on Smart search to start."
+            !ready -> "Waiting for the model files."
+            work.running -> listOfNotNull(counted ?: "Getting ready", SmartNotices.timeLeft(p)).joinToString(". ")
+            work.waiting && onlyWhileCharging -> listOfNotNull("Waits for the charger. Turn off Only while charging to start now", counted).joinToString(". ")
+            work.waiting -> listOfNotNull("Waits until the battery is not low", counted).joinToString(". ")
+            paused && !p.complete -> "Paused" + (counted?.let { ". $it" } ?: "")
+            p.total == 0 -> "No photos to index yet."
+            p.complete -> "Up to date: ${SizeFormat.count(p.total, locale)} photos and videos" + (size?.let { ", $it" } ?: "")
+            else -> counted ?: "Not started"
+        }
+    }
+
+    /** A spoken progress line that changes only every 10 percent, so TalkBack is not flooded. */
+    fun spokenProgress(p: SmartProgress): String = "Indexed ${(p.fraction * 10).toInt() * 10} percent"
+}

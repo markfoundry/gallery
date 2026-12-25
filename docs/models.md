@@ -5,6 +5,10 @@ screens and the foreground "Scan now" (branch `feat/people3`). Covers the two mo
 what the code assumes about them, where face data lives, the "Scan now" foreground service, the API the
 screens use, and the debug-only fake models used to check the screens.
 
+Smart search (find photos by what is in them, CLIP ViT-B/32) has its own model files, pins, index and tuning:
+see [SMART-SEARCH.md](SMART-SEARCH.md). It shares ONNX Runtime and the "Scan now" notice builder with People,
+nothing else.
+
 **Status: face detection and recognition have never run on a real photo.** The model files are not in the
 repository, the pre- and post-processing is tested only against fake tensors, and the screens were checked
 on the emulator with the debug-only fake models of section 8, which invent faces.

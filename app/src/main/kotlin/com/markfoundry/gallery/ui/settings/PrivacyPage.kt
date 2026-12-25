@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
@@ -57,6 +58,8 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
+import com.markfoundry.gallery.settings.Page
+import com.markfoundry.gallery.ml.smart.SmartRuntime
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -180,7 +183,14 @@ private fun PermissionRow(row: PrivacyReport.Row, facts: PrivacyReport.Facts, sh
 }
 
 /** What the app keeps on this phone ([PrivacyReport.stored]), how big each group is, and People's and the Vault's state. */
-data class OnDevice(val bytes: Map<PrivacyReport.StoreGroup, Long>, val peopleOn: Boolean, val vaultSetUp: Boolean)
+data class OnDevice(
+    val bytes: Map<PrivacyReport.StoreGroup, Long>,
+    val peopleOn: Boolean,
+    val vaultSetUp: Boolean,
+    /** Smart search: the model files the user added, and the index made from them. */
+    val smartModels: Long = 0,
+    val smartIndex: Long = 0,
+)
 
 /**
  * Sizes of everything in [PrivacyReport.stored], read without opening any store: opening People or the Vault has side
@@ -208,10 +218,13 @@ fun readOnDevice(context: Context): OnDevice {
     val prefsFile = File(people, "people.json")
     val totals = PrivacyReport.stored.groupBy { it.group }.mapValues { (_, list) -> list.sumOf(::bytes) }.toMutableMap()
     totals[PrivacyReport.StoreGroup.PEOPLE] = (totals[PrivacyReport.StoreGroup.PEOPLE] ?: 0L) - (if (prefsFile.isFile) prefsFile.length() else 0L)
+    fun path(p: String) = PrivacyReport.stored.firstOrNull { it.path == p }?.let(::bytes) ?: 0L
     return OnDevice(
         bytes = totals,
         peopleOn = PeoplePrefs.fromJson(prefsFile.takeIf { it.isFile }?.readText()).enabled,
         vaultSetUp = File(context.noBackupFilesDir, "vault/keys.json").isFile,
+        smartModels = path(SmartRuntime.MODELS_DIR),
+        smartIndex = path(SmartRuntime.INDEX_FILE),
     )
 }
 
@@ -230,7 +243,7 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
     val d = data
     fun size(group: PrivacyReport.StoreGroup): String = d?.let { Formatter.formatShortFileSize(context, it.bytes[group] ?: 0L) } ?: "..."
     val open = ctx.actions.openRoute
-    val rows = 5
+    val rows = 6
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
         val faceBytes = d?.bytes?.get(PrivacyReport.StoreGroup.PEOPLE) ?: 0L
         val face = when {
@@ -256,13 +269,24 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
             "Library index", storedSummary(PrivacyReport.StoreGroup.INDEXES),
             size(PrivacyReport.StoreGroup.INDEXES), Icons.Outlined.Storage, segmentShape(2, rows), false,
         )
+        // Smart search (owner request 12-25): the model folder and the index, each with its size; a tap opens its page.
+        val smartWhy = when {
+            d == null -> "..."
+            d.smartModels + d.smartIndex == 0L -> "Not set up. Nothing is stored"
+            else -> "Model files ${Formatter.formatShortFileSize(context, d.smartModels)}, index ${Formatter.formatShortFileSize(context, d.smartIndex)}. " +
+                "Made and used on this phone; nothing is sent anywhere"
+        }
+        NavRow(
+            "Smart search", smartWhy, segmentShape(3, rows), onClick = { ctx.actions.openPage(Page.SMART_SEARCH, null) },
+            icon = Icons.Outlined.ImageSearch, trailingText = size(PrivacyReport.StoreGroup.SMART_SEARCH),
+        )
         InfoRow(
             "Settings and your choices", storedSummary(PrivacyReport.StoreGroup.CHOICES),
-            size(PrivacyReport.StoreGroup.CHOICES), Icons.Outlined.Tune, segmentShape(3, rows), false,
+            size(PrivacyReport.StoreGroup.CHOICES), Icons.Outlined.Tune, segmentShape(4, rows), false,
         )
         InfoRow(
             "Temporary copies", storedSummary(PrivacyReport.StoreGroup.TEMPORARY),
-            size(PrivacyReport.StoreGroup.TEMPORARY), Icons.Outlined.ContentCopy, segmentShape(4, rows), false,
+            size(PrivacyReport.StoreGroup.TEMPORARY), Icons.Outlined.ContentCopy, segmentShape(5, rows), false,
         )
         Text(
             "Not backed up by Android. Uninstalling Photos removes all of it.",
