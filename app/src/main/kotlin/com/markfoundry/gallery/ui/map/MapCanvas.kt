@@ -91,7 +91,6 @@ internal fun MapCanvas(
     val selectedNow by rememberUpdatedState(selected)
     val onClusterNow by rememberUpdatedState(onCluster)
     val scratch = remember(level) { IntArray(level?.size ?: 0) }
-    val hitScratch = remember(level) { IntArray(level?.size ?: 0) }
     val buffers = remember { LandBuffer() }
     val landPaint = remember {
         android.graphics.Paint().apply {
@@ -119,11 +118,8 @@ internal fun MapCanvas(
                 detectMapGestures(
                     onDown = state::stop,
                     onTap = { p ->
-                        val lv = levelNow
-                        val v = state.view
-                        if (lv == null || v == null || lv.size == 0) return@detectMapGestures false
-                        val n = lv.inBounds(v.bounds(state.width, state.height), metrics.dotReach / v.scale, hitScratch)
-                        val hit = MapHit.nearest(lv, hitScratch, n, v, state.width, state.height, p.x, p.y, metrics.tapSlop) { radiusOf(lv, it) }
+                        val lv = levelNow ?: return@detectMapGestures false
+                        val hit = MapHit.at(lv, state.view, state.width, state.height, p.x, p.y, metrics.tapSlop, metrics.dotReach) { radiusOf(lv, it) }
                         if (hit < 0) return@detectMapGestures false
                         onClusterNow(ClusterRef(lv.z, lv.keyOf(hit)))
                         true

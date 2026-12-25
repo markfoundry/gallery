@@ -54,6 +54,22 @@ object MapHit {
         }
         return best
     }
+
+    /**
+     * The cluster of [level] under a tap at ([x], [y]) on a [width] x [height] canvas showing [view], or -1: no level
+     * yet, no view, or empty map. [reachPx] is the farthest a dot reaches from its centre. Everything it needs is made
+     * here from what it is given, so a tap handler that outlives a level (the gesture detector is not rebuilt when the
+     * zoom changes the level) can never answer from the one before.
+     */
+    fun at(
+        level: ClusterLevel?, view: MapView?, width: Float, height: Float, x: Float, y: Float,
+        slopPx: Float, reachPx: Float, radiusOf: (cluster: Int) -> Float,
+    ): Int {
+        if (level == null || view == null || level.size == 0) return -1
+        val onScreen = IntArray(level.size)
+        val n = level.inBounds(view.bounds(width, height), reachPx / view.scale, onScreen)
+        return nearest(level, onScreen, n, view, width, height, x, y, slopPx, radiusOf)
+    }
 }
 
 /** The map's words and numbers. */
