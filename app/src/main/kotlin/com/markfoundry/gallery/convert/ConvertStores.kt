@@ -5,6 +5,9 @@ import android.util.Log
 import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.OrganizeStores
+import com.markfoundry.gallery.data.TagStore
+import com.markfoundry.gallery.domain.FilePrint
+import com.markfoundry.gallery.domain.TagIdChange
 import com.markfoundry.gallery.ml.PeopleRuntime
 import com.markfoundry.gallery.ml.PhotoMove
 import com.markfoundry.gallery.ui.memories.MemoriesHub
@@ -31,6 +34,8 @@ internal object BuiltInRemaps {
             MediaIdRemap.register(store("albums") { ch -> OrganizeStores.virtualAlbums(app).onChange { AlbumRemap.apply(it, ch) } })
             MediaIdRemap.register(store("memory covers") { ch -> MemoriesHub.prefs(app).onChange { MemoryCoverRemap.apply(it, ch) } })
             MediaIdRemap.register(PeopleRemap(app, HeicLibrary(app)::versionOf))
+            // Tags, ratings and colour labels follow the new file (docs/TAGS.md, section 4).
+            MediaIdRemap.register(store("tags") { ch -> TagStore.get(app).remap(ch.map { TagIdChange(it.oldId, it.newId, FilePrint(it.old.name, it.old.path, it.old.size), FilePrint(it.new.name, it.new.path, it.new.size)) }) })
             registered = true
         }
     }
