@@ -4,6 +4,7 @@
   python3 tools/perf/measure.py install app/build/outputs/apk/release/app-release.apk
   python3 tools/perf/measure.py run [flow ...] [--runs 3] [--label before] [--out tmp/perf/results.jsonl]
   python3 tools/perf/measure.py trace <flow> [--seconds 12]      # atrace text + main-thread frame breakdown
+  python3 tools/perf/measure.py look Dot                         # apply a Look before measuring in it
 
 Every run starts the app cold (force-stop), waits for `Fully drawn`, resets `dumpsys gfxinfo`, plays the flow's
 gestures and reads the frame histogram back. One warm-up run per flow is played first and dropped (it fills the
@@ -66,8 +67,9 @@ def touch_dex():
     _touch_ready = True
 
 
-def play(path, step_ms=16, holds=None):
-    """path: steps, each a list of (x, y) per finger (None = finger up), [step_ms] apart ([holds]: step -> extra ms)."""
+def prepare(path, step_ms=16, holds=None):
+    """Pushes a touch path for [run_touch]: steps, each a list of (x, y) per finger (None = finger up), [step_ms]
+    apart ([holds]: step -> extra ms)."""
     touch_dex()
     holds = holds or {}
     steps = os.path.join(TOUCH_DIR, "steps.txt")
@@ -76,9 +78,17 @@ def play(path, step_ms=16, holds=None):
             pts = " ".join("- -" if p is None else f"{p[0]:.0f} {p[1]:.0f}" for p in step)
             f.write(f"{step_ms + holds.get(i, 0)} {pts}\n")
     adb("push", "-q", steps, "/data/local/tmp/perf-touch.txt")
+
+
+def run_touch():
     out = sh(f"CLASSPATH={TOUCH_DEX} app_process / Touch /data/local/tmp/perf-touch.txt 2>&1")
     if "Exception" in out or "Error" in out:
         sys.exit("measure: touch failed: " + out.strip()[:300])
+
+
+def play(path, step_ms=16, holds=None):
+    prepare(path, step_ms, holds)
+    run_touch()
 
 
 def pinch(cx, cy, d0, d1, n=24):
@@ -119,6 +129,33 @@ def set_columns(n):
         play(pinch(540, 1500, 600, 460) if c is not None and c < n else pinch(540, 1500, 460, 600))  # about one column
         time.sleep(1.5)
     sys.exit(f"measure: could not set {n} columns")
+
+
+def centre_of(desc_rx):
+    """Centre of the first node in a UI hierarchy dump whose content description matches [desc_rx], or None."""
+    xml = sh("uiautomator dump /data/local/tmp/perf-ui.xml > /dev/null && cat /data/local/tmp/perf-ui.xml")
+    m = re.search(r'content-desc="' + desc_rx + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    return ((int(m.group(1)) + int(m.group(3))) // 2, (int(m.group(2)) + int(m.group(4))) // 2) if m else None
+
+
+def cmd_look(name):
+    """Applies a Look (Classic, Dot, ...) with the App look card on the Settings home, whose previews read
+    "<Look>, i of n". The gear and the card are found in UI dumps, so this works from any look."""
+    check_build()
+    cold_start(2)
+    gear = centre_of("Settings")
+    if not gear:
+        sys.exit("measure: no Settings button on screen")
+    sh(tap(*gear))
+    time.sleep(1.5)
+    card = centre_of(re.escape(name) + r", \d+ of \d+")
+    if not card:
+        sys.exit(f"measure: no {name} preview on the Settings home")
+    sh(tap(*card))
+    time.sleep(1.5)
+    sh("input keyevent BACK")
+    time.sleep(1.0)
+    print(f"look: {PKG} now {name}")
 
 
 # ---------- gfxinfo ----------
@@ -209,6 +246,22 @@ def flow_scroller():
     time.sleep(1.5)
 
 
+def flow_scroller_stops():
+    # The thumb dragged down in four legs with a 400 ms rest after each (the page under it loads, then the drag goes
+    # on), as someone hunting for a month does.
+    # The path is pushed first: the thumb hides 1.5 s after the scroll that shows it.
+    path, holds, n = [[(1050, 330)]], {}, 80
+    for i in range(1, n + 1):
+        path.append([(1050, 330 + (2000 - 330) * i / n)])
+        if i % 20 == 0:
+            holds[len(path) - 1] = 400
+    path.append([None])
+    prepare(path, step_ms=16, holds=holds)
+    sh(swipe(540, 1500, 540, 1300, 200))
+    run_touch()
+    time.sleep(1.5)
+
+
 def flow_pinch():
     for d0, d1 in [(900, 300), (900, 300), (300, 900), (300, 900)]:
         play(pinch(540, 1500, d0, d1))
@@ -289,7 +342,7 @@ def flow_observer():
 
 
 FLOWS = {
-    "startup": flow_startup, "fling": flow_fling, "slow": flow_slow, "scroller": flow_scroller,
+    "startup": flow_startup, "fling": flow_fling, "slow": flow_slow, "scroller": flow_scroller, "scroller_stops": flow_scroller_stops,
     "pinch": flow_pinch, "viewer": flow_viewer, "viewer_open": flow_viewer_open, "tabs": flow_tabs,
     "library": flow_library, "settings": flow_settings, "select": flow_select, "observer": flow_observer,
 }
@@ -370,7 +423,7 @@ def cmd_trace(name, seconds, out_dir, tag="", warm=True, tail=0.5, cols=0):
 def main():
     global SERIAL
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["install", "run", "trace"])
+    ap.add_argument("cmd", choices=["install", "run", "trace", "look"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--label", default="run")
@@ -388,6 +441,8 @@ def main():
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     if a.cmd == "install":
         cmd_install(a.args[0])
+    elif a.cmd == "look":
+        cmd_look(a.args[0])
     elif a.cmd == "run":
         cmd_run(a.args, a.runs, a.label, a.out)
     else:
