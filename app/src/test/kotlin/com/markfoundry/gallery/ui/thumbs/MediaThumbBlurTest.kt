@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.thumbs
 
+import com.markfoundry.gallery.SourceScan
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,18 +13,22 @@ class MediaThumbBlurTest {
 
     @Test
     fun aBlurredThumbnailHasItsOwnCacheKeySoTheSharpOneIsNeverServed() {
-        val sharp = ThumbVersions.key(uri, 320, 0L)
-        val blurred = ThumbVersions.key(uri, 320, 0L, blurred = true)
-        assertEquals("$uri@320", sharp)
-        assertNotEquals(sharp, blurred)
-        assertEquals("$uri@320~blur", blurred)
-        assertEquals("$uri@320#2~blur", ThumbVersions.key(uri, 320, 2L, blurred = true))
+        for (version in listOf(0L, 2L)) {
+            for (size in listOf(96, 320, 1280)) {
+                val sharp = ThumbVersions.key(uri, size, version)
+                val blurred = ThumbVersions.key(uri, size, version, blurred = true)
+                assertNotEquals("$size#$version", sharp, blurred)
+                assertTrue("a blurred key starts with the sharp one, so replacing the file drops both", blurred.startsWith(sharp))
+            }
+        }
     }
 
     @Test
     fun aReplacedFileDropsItsBlurredPicturesToo() {
-        assertTrue(ThumbVersions.isKeyOf("$uri@320~blur", uri))
-        assertFalse(ThumbVersions.isKeyOf("${uri}7@320~blur", uri))
+        val blurred = ThumbVersions.key(uri, 320, 0L, blurred = true)
+        assertTrue(ThumbVersions.isKeyOf(blurred, uri))
+        assertTrue(ThumbVersions.isKeyOf(ThumbVersions.key(uri, 320, 3L, blurred = true), uri))
+        assertFalse(ThumbVersions.isKeyOf(ThumbVersions.key("${uri}7", 320, 0L, blurred = true), uri))
     }
 
     /**
@@ -57,17 +62,77 @@ class MediaThumbBlurTest {
 
     @Test
     fun noDisplaySurfaceLoadsALibraryPhotoByItsUriWithoutTheBlurRule() {
-        // Full-size pictures by uri belong to the viewer and the editor. Anything else that shows a photo uses a thumbnail.
-        val main = File("src/main/kotlin/com/markfoundry/gallery")
+        // Full-size pictures by uri belong to the viewer's photo page and the editor. Anything else that shows a photo uses a thumbnail.
         val direct = Regex("""(model\s*=\s*|\.data\()\s*(\w+\.)*uri\b""")
-        val allowedRoots = listOf("ui/viewer/", "ui/editor/", "ui/vault/", "ui/open/", "ml/", "actions/", "data/", "vault/")
+        val allowedRoots = listOf("ui/editor/", "ui/vault/", "ui/open/", "ml/", "actions/", "data/", "vault/")
         // The compare view of Cleanup draws the full photo only when the folder is not blurred (it asks the rule first).
-        val allowedFiles = setOf("ui/cleanup/ComparePager.kt")
-        val offenders = main.walkTopDown().filter { it.isFile && it.extension == "kt" }
-            .map { it.relativeTo(main).invariantSeparatorsPath to it }
+        // The viewer's photo page is reached only for a page the veil does not cover (ViewerScreen asks it first).
+        val allowedFiles = setOf("ui/cleanup/ComparePager.kt", "ui/viewer/ZoomableImage.kt")
+        val offenders = SourceScan.files()
             .filter { (rel, _) -> allowedRoots.none { rel.startsWith(it) } && rel !in allowedFiles }
             .flatMap { (rel, f) -> f.readLines().withIndex().filter { (_, l) -> direct.containsMatchIn(l.substringBefore("//")) }.map { "$rel:${it.index + 1}" } }
-            .toList()
         assertTrue("Show a thumbnail through MediaThumb.of, not the photo's uri:\n" + offenders.joinToString("\n"), offenders.isEmpty())
+    }
+
+    /**
+     * A picture decoded by hand skips the Coil fetcher, so it skips the blur too. Outside the editor and the Vault only
+     * these files do it: the fetcher and the face crops draw blurred pictures for blurred folders (their sources say so),
+     * the viewer's print runs for a photo the user opened.
+     */
+    @Test
+    fun everyScreenFileThatDecodesAPictureByHandIsOnTheListWithItsReason() {
+        val decode = Regex("""ImageDecoder\.decodeBitmap|BitmapFactory\.decode|loadThumbnail""")
+        val listed = mapOf(
+            "ui/thumbs/MediaThumb.kt" to "the fetcher: blurred requests are blurred here",
+            "ui/people/FaceCrop.kt" to "face crops: blurred for a blurred folder",
+            "ui/viewer/ViewerPrint.kt" to "prints the photo the user opened",
+        )
+        val found = SourceScan.files()
+            .filter { (rel, _) -> listOf("ui/editor/", "ui/vault/").none { rel.startsWith(it) } && rel.startsWith("ui/") }
+            .filter { (_, f) -> decode.containsMatchIn(SourceScan.code(f)) }
+            .map { it.first }.toSet()
+        assertEquals("A screen file decodes pictures by hand: apply the private-folder rule and list it here", listed.keys, found)
+        for (blurring in listOf("ui/thumbs/MediaThumb.kt", "ui/people/FaceCrop.kt")) {
+            val text = SourceScan.code(SourceScan.files().first { it.first == blurring }.second)
+            assertTrue("$blurring must blur what it decodes for a blurred folder", text.contains("ThumbBlur.blurred"))
+        }
+    }
+
+    @Test
+    fun nothingPassesALiteralAsTheBlurredFlag() {
+        val offenders = SourceScan.files().filter { it.first != "ui/thumbs/MediaThumb.kt" }.flatMap { (rel, f) ->
+            SourceScan.calls(SourceScan.code(f), "MediaThumb.of").filter { (_, a) -> a.size == 3 && a[2] in listOf("true", "false") }.map { "$rel:${it.first}" }
+        }
+        assertTrue("The blurred flag is the folders' answer for the item, never a literal:\n" + offenders.joinToString("\n"), offenders.isEmpty())
+    }
+
+    /**
+     * Compose state read inside `remember { }` is read once: a request built there keeps its blur state when the folders
+     * change. So the viewer's strip decides it in the composition and passes it in (the three-argument `of`), and any
+     * `remember` that builds a request lists that decision among its keys.
+     */
+    @Test
+    fun theViewerDecidesTheBlurInTheCompositionAndPassesItIn() {
+        val offenders = SourceScan.files().filter { it.first.startsWith("ui/viewer/") }.flatMap { (rel, f) ->
+            SourceScan.calls(SourceScan.code(f), "MediaThumb.of").filter { (_, a) -> a.size != 3 }.map { "$rel:${it.first}" }
+        }
+        assertTrue("Pass the blurred flag explicitly:\n" + offenders.joinToString("\n"), offenders.isEmpty())
+    }
+
+    @Test
+    fun noRememberReadsThePrivateFoldersInsideItsBodyAndARequestBuildingOneIsKeyedByTheBlurState() {
+        val reads = Regex("""PrivateBlur\.(current|global)""")
+        val builds = Regex("""MediaThumb\.of\(|thumbRequest\(|thumbFor\(""")
+        val offenders = SourceScan.files().flatMap { (rel, f) ->
+            SourceScan.remembers(SourceScan.code(f)).mapNotNull { (line, keys, body) ->
+                when {
+                    reads.containsMatchIn(body) -> "$rel:$line reads the folders inside remember"
+                    SourceScan.calls(body, "MediaThumb.of").any { it.second.size < 3 } -> "$rel:$line asks MediaThumb.of(item, px) inside remember"
+                    builds.containsMatchIn(body) && keys.none { it.contains("blurred") || it.contains("folders") } -> "$rel:$line builds a request without the blur state in its keys"
+                    else -> null
+                }
+            }
+        }
+        assertTrue(offenders.joinToString("\n"), offenders.isEmpty())
     }
 }
