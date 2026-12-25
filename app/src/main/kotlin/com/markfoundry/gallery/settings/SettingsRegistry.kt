@@ -15,6 +15,8 @@ enum class Page(val key: String, val title: String) {
     DELETE_SHARE("delete", "Delete and share"),
     PRIVACY("privacy", "Privacy"),
     PEOPLE("people", "People"),
+    /** Smart search (owner request 12-25): its own page, reached as `settings/smartsearch` too. */
+    SMART_SEARCH("smartsearch", "Smart search"),
     VAULT("vault", "Vault"),
     BACKUP("backup", "Back up settings"),
     ABOUT("about", "About"),
@@ -548,6 +550,33 @@ object SettingsRegistry {
         { it.saveRecentSearches }, { s, v -> s.copy(saveRecentSearches = v) },
     )
 
+    // Smart search (owner request 12-25). The switch is the consent: nothing is indexed and no model is loaded while it
+    // is off. The two indexing switches only mean something once it is on.
+    private val unlessSmartOn: (AppSettings, Env) -> Availability = { s, _ ->
+        if (s.smartSearchEnabled) Availability.Enabled else Availability.Disabled(SMART_OFF)
+    }
+
+    /** Why the indexing switches are greyed out. */
+    const val SMART_OFF = "Turn on Smart search first."
+
+    val smartSearchEnabled = ToggleSetting(
+        "smartSearchEnabled", "Smart search", "Find photos by what is in them, like bike or Christmas tree. On this phone only",
+        Page.SMART_SEARCH, true,
+        listOf("smart search", "content", "objects", "things", "what is in", "recognise", "recognize", "clip", "ai", "find", "describe"),
+        { it.smartSearchEnabled }, { s, v -> s.copy(smartSearchEnabled = v) },
+    )
+    val smartSearchCharging = ToggleSetting(
+        "smartSearchCharging", "Only while charging",
+        "On by default: the first scan looks at every photo and takes a while, so it waits for the charger",
+        Page.SMART_SEARCH, true, listOf("charging", "charger", "battery", "power", "index", "scan", "smart search"),
+        { it.smartSearchCharging }, { s, v -> s.copy(smartSearchCharging = v) }, unlessSmartOn,
+    )
+    val smartSearchAuto = ToggleSetting(
+        "smartSearchAuto", "Keep up automatically", "New photos are added while the app is open and overnight",
+        Page.SMART_SEARCH, true, listOf("automatic", "auto", "new photos", "background", "index", "keep up", "smart search"),
+        { it.smartSearchAuto }, { s, v -> s.copy(smartSearchAuto = v) }, unlessSmartOn,
+    )
+
     // People and Vault keep their own state (People's consent file, the Vault's config and keys), and turning them
     // on or off has its own screens (consent, delete face data, PIN). These copies are not read: no row.
     val peopleEnabled = ToggleSetting(
@@ -579,6 +608,7 @@ object SettingsRegistry {
         trashRetention, confirmPermanentDelete, stripLocation,
         saveRecentSearches,
         peopleEnabled, vaultLockAfter, vaultBiometric,
+        smartSearchEnabled, smartSearchCharging, smartSearchAuto,
     )
 
     object Cards {
@@ -643,9 +673,23 @@ object SettingsRegistry {
             "licenceTexts", "Licence texts", "Each library, who made it, and its licence in full", Page.LICENCES,
             listOf("apache", "mit", "bsd", "bouncy castle", "protobuf", "notice", "licence text", "license text"),
         )
+        // Smart search (owner request 12-25): what it is, the model files, the index.
+        val smartAbout = CardEntry(
+            "smartAbout", "What Smart search does", "Finds photos by what is in them, on this phone, in English", Page.SMART_SEARCH,
+            listOf("smart search", "english", "how it works", "privacy", "on device"),
+        )
+        val smartModels = CardEntry(
+            "smartModels", "Model files", "Add or remove the 150 MB of files Smart search needs", Page.SMART_SEARCH,
+            listOf("model", "files", "install", "add", "remove", "clip", "onnx", "smart search"),
+        )
+        val smartIndex = CardEntry(
+            "smartIndex", "Index", "Progress, Scan now, Pause and Delete the index", Page.SMART_SEARCH,
+            listOf("index", "scan", "scan now", "progress", "pause", "delete", "rebuild", "smart search"),
+        )
         val all = listOf(
             lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, noInternet, permissions, onDevice,
             clearRecentSearches, backup, resetAll, about, licences, licenceTexts, rebuildIndex,
+            smartAbout, smartModels, smartIndex,
         )
     }
 

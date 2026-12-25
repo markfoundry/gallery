@@ -87,12 +87,33 @@ class SettingsRegistryTest {
         val simple = SettingsRegistry.settings.filter { it.simple && SettingsRegistry.visible(it, defaults, phone) }
         // Design 5.38: "Simple shows about 16 settings in total across pages". The owner's scroll direction (12-24)
         // made it 17: an iPhone switcher looks for it first. The Dot style (DESIGN-DOT 2.3) made it 18, and the owner's
-        // save choice (12-25, copy or replace) 19.
-        assertEquals(19, simple.size)
+        // save choice (12-25, copy or replace) 19. Smart search (12-25) adds its switch and its two indexing switches,
+        // all on a page of their own: 22.
+        assertEquals(22, simple.size)
         assertTrue(SettingsRegistry.gridDirection in simple)
         assertTrue(SettingsRegistry.saveEditMode in simple)
+        assertTrue(SettingsRegistry.smartSearchEnabled in simple)
         // Android 11 has no wallpaper colours: that one is hidden, not broken.
         assertFalse(SettingsRegistry.visible(SettingsRegistry.dynamicColor, defaults, Env(30)))
+    }
+
+    @Test
+    fun smartSearchIsFoundAndItsIndexingSwitchesWaitForIt() {
+        fun keys(q: String) = SettingsRegistry.search(q, defaults, phone).map { it.key }
+        assertEquals("smartSearchEnabled", keys("smart search").first())
+        assertTrue("smartSearchEnabled" in keys("clip"))
+        assertTrue("smartModels" in keys("model files"))
+        assertTrue("smartIndex" in keys("scan now"))
+        assertTrue("smartSearchCharging" in keys("charging"))
+        // Off: the two indexing switches say why they are greyed out; on: usable.
+        assertEquals(Availability.Disabled(SettingsRegistry.SMART_OFF), SettingsRegistry.smartSearchCharging.availability(defaults, phone))
+        assertEquals(Availability.Disabled(SettingsRegistry.SMART_OFF), SettingsRegistry.smartSearchAuto.availability(defaults, phone))
+        val on = defaults.copy(smartSearchEnabled = true)
+        assertEquals(Availability.Enabled, SettingsRegistry.smartSearchCharging.availability(on, phone))
+        assertEquals("Off", SettingsIndex.summary(Page.SMART_SEARCH, defaults, phone))
+        assertEquals("On, finds photos by what is in them", SettingsIndex.summary(Page.SMART_SEARCH, on, phone))
+        assertEquals(Page.SMART_SEARCH, Page.of("smartsearch"))
+        assertTrue(Page.SMART_SEARCH in SettingsIndex.layout)
     }
 
     @Test
