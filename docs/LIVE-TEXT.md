@@ -226,6 +226,15 @@ images plus others already there).
 - Not done on the emulator: a Chinese query typed into Search (adb `input text` cannot type it; the matching is unit
   tested), the Search section at font 1.5 and in dark, a photo with no text, a Motion Photo, and a camera photo of any kind.
 
+**After merging main (model downloads, cutout, tags, stats, private blur), RELEASE build again**: the APK is 57,398,092 bytes
+(main alone is about 42 MB, so the two models cost about 15 MB). On the same emulator, Standard look: the index pass started
+from Search and finished by itself, the log showed the models opening through the store's seam ("models loaded (6625 classes)",
+so the bundled copy was read and hashed) and "runScan: DONE" (55 s for 24 photos on a heavily loaded Mac); Search "business" listed
+"Text in photos / 1 photo" with the word marked; the viewer's Text chip opened the overlay (thin outlines with the dark halo, the
+Copy, Copy all, Share text, Done toolbar); Settings home showed "Live Text, On, copy text and search it"; Settings > Privacy showed
+the Live Text row (16 kB, chevron) next to Smart search, Downloaded models and the others, with the grouped corners right; the
+crash log was empty. Not repeated after the merge: Dot look, dark, font scale 1.5, the Settings > Live Text page itself, and Copy.
+
 Left behind on the emulator after the runs: nothing of mine (images, MediaStore rows, app data, screenshots and the UI dump
 file deleted; font scale 1.0, night mode off).
 
