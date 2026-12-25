@@ -34,7 +34,6 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,6 +78,7 @@ import com.markfoundry.gallery.edit.Stroke
 import com.markfoundry.gallery.edit.TextLabels
 import com.markfoundry.gallery.edit.TextMark
 import com.markfoundry.gallery.ui.components.Haptics
+import com.markfoundry.gallery.ui.components.dot.Slider
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlin.math.atan2

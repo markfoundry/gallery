@@ -41,7 +41,6 @@ import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Wallpaper
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -85,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.data.Exif
 import com.markfoundry.gallery.data.MediaDetails
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.ui.components.dot.AssistChip
 import com.markfoundry.gallery.ui.components.formatDuration
 import com.markfoundry.gallery.ui.dates.DateEditText
 import com.markfoundry.gallery.ui.people.PeopleInPhotoRow

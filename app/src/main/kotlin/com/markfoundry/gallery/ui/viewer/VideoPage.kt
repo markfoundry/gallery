@@ -43,13 +43,10 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOn
 import androidx.compose.material.icons.outlined.VideocamOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
@@ -101,7 +98,10 @@ import coil3.compose.AsyncImage
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.ZoomMath
 import com.markfoundry.gallery.ui.components.dot.DotProgress
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.SignalDot
+import com.markfoundry.gallery.ui.components.dot.Slider
 import com.markfoundry.gallery.ui.components.formatDuration
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
