@@ -244,17 +244,39 @@ class MapClustersTest {
         val built = MapPoints.of(items, locate = { where[it.id] }, known = { it.id in read })
         assertEquals(listOf(1L, 5L, 6L), built.points.ids.toList())
         assertEquals(MapSummary(total = 6, located = 3, unlocated = 2, unread = 1), built.summary)
+        // The list behind the "no location" count is those two: the photo read without GPS and the video, not the unread one.
+        assertEquals(listOf(2L, 4L), built.unlocated.map { it.id })
         assertEquals(28.61f, built.points.lat[0], 1e-4f)
         assertEquals(151.21f, built.points.lon[1], 1e-4f)
     }
 
     @Test
-    fun theSummaryAddsUpAndSaysWhenThereIsNothingToShow() {
-        val s = MapSummary(total = 10, located = 0, unlocated = 4, unread = 6)
-        assertEquals(10, s.located + s.unlocated + s.unread)
-        assertTrue(s.reading)
+    fun theCountsAddUpForAnyMixOfItemsAndTheNoLocationListIsTheCountOfThem() {
+        val rnd = Random(3)
+        repeat(20) { round ->
+            val items = List(200) { testItem(it + 1L, isVideo = rnd.nextInt(4) == 0) }
+            val where = items.filter { rnd.nextInt(3) == 0 }.associate { it.id to GeoPoint(rnd.nextDouble() * 100 - 50, rnd.nextDouble() * 300 - 150) }
+            val read = items.filter { rnd.nextInt(2) == 0 }.map { it.id }.toSet() + where.keys
+            val built = MapPoints.of(items, locate = { where[it.id] }, known = { it.id in read })
+            val s = built.summary
+            assertEquals("round $round", items.size, s.total)
+            assertEquals("round $round", s.total, s.located + s.unlocated + s.unread)
+            assertEquals("round $round", where.size, s.located)
+            // One rule for the chip and the page: what the page lists is exactly what the chip counts, and none of it has a place.
+            assertEquals("round $round", s.unlocated, built.unlocated.size)
+            assertTrue(built.unlocated.none { it.id in where })
+            assertTrue("round $round: an unread photo is on no list", built.unlocated.all { it.isVideo || it.id in read })
+            assertEquals("round $round", s.unread, items.count { !it.isVideo && it.id !in read && it.id !in where })
+        }
+    }
+
+    @Test
+    fun theSummarySaysWhenThereIsNothingToShow() {
+        assertTrue(MapSummary(10, 0, 4, 6).reading)
         assertTrue(!MapSummary(10, 0, 10, 0).reading)
-        assertEquals(MapSummary(0, 0, 0, 0), MapPoints.of(emptyList(), { null }, { true }).summary)
+        val none = MapPoints.of(emptyList(), { null }, { true })
+        assertEquals(MapSummary(0, 0, 0, 0), none.summary)
+        assertTrue(none.unlocated.isEmpty())
     }
 
     @Test

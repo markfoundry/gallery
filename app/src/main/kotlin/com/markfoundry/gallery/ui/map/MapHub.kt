@@ -42,8 +42,8 @@ class MapData internal constructor(
     val clusters: MapClusters,
     val bounds: GeoBounds?,
     val canRead: Boolean,
-    /** The library without hidden albums: every item the counts speak of. */
-    internal val visible: List<MediaItem>,
+    /** The items the "no location" count is of (videos, and photos read with no place in them), for the page it opens. */
+    internal val unlocated: List<MediaItem>,
     internal val source: MapSource,
 )
 
@@ -60,7 +60,7 @@ internal object MapHub {
         val visible = Albums.visibleItems(items, hidden)
         val built = MapPoints.of(visible, locate = { table[it.id] }, known = { table.knows(it) })
         val clusters = before?.clusters?.withPoints(built.points) ?: MapClusters(built.points)
-        return MapData(built.points, built.summary, clusters, built.points.bounds(), canRead, visible, source).also { last = it }
+        return MapData(built.points, built.summary, clusters, built.points.bounds(), canRead, built.unlocated, source).also { last = it }
     }
 
     /** The newest build in this process: a screen that opens later starts from it instead of from nothing. */

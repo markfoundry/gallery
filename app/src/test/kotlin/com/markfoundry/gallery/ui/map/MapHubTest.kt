@@ -38,6 +38,9 @@ class MapHubTest {
         assertEquals(1, data.summary.unread)
         assertEquals(2, data.summary.unlocated) // the photo without GPS and the video
         assertEquals(data.summary.total, data.summary.located + data.summary.unlocated + data.summary.unread)
+        // The "no location" page lists what its chip counts: the photo without GPS and the video, not the one still unread.
+        assertEquals(setOf(2L, 5L), data.unlocated.map { it.id }.toSet())
+        assertEquals(data.summary.unlocated, data.unlocated.size)
         assertTrue(data.bounds != null)
     }
 

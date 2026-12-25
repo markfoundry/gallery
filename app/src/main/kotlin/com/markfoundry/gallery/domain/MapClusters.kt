@@ -29,8 +29,11 @@ data class MapSummary(val total: Int, val located: Int, val unlocated: Int, val 
     val reading: Boolean get() = unread > 0
 }
 
-/** [points] and the [summary] of the items they came from. */
-class MapBuild(val points: MapPoints, val summary: MapSummary)
+/**
+ * [points] and the [summary] of the items they came from, and the [unlocated] items themselves: the list behind the
+ * summary's `unlocated` count, so the number a person is shown and the page it opens cannot disagree.
+ */
+class MapBuild(val points: MapPoints, val summary: MapSummary, val unlocated: List<MediaItem>)
 
 /**
  * The photos that have a place, as parallel arrays (no object per photo: a 50k library is 600 KB here). [fingerprint]
@@ -81,7 +84,8 @@ class MapPoints(val ids: LongArray, val lat: FloatArray, val lon: FloatArray) {
         /**
          * The map's view of [items]: every item with a [locate]d place in item order, and the counts of the rest. A
          * photo that is not [known] to the place index and has no place yet is "unread" (the index reads photos, never
-         * videos, so a video without a place is "unlocated").
+         * videos, so a video without a place is "unlocated"). The unlocated ones are kept, in item order: a video, or a
+         * photo the index has read and found no place in.
          */
         fun of(items: List<MediaItem>, locate: (MediaItem) -> GeoPoint?, known: (MediaItem) -> Boolean): MapBuild {
             val ids = LongArray(items.size)
@@ -89,6 +93,7 @@ class MapPoints(val ids: LongArray, val lat: FloatArray, val lon: FloatArray) {
             val lon = FloatArray(items.size)
             var located = 0
             var unread = 0
+            val unlocated = ArrayList<MediaItem>()
             for (item in items) {
                 val place = locate(item)
                 when {
@@ -99,17 +104,18 @@ class MapPoints(val ids: LongArray, val lat: FloatArray, val lon: FloatArray) {
                         located++
                     }
                     !item.isVideo && !known(item) -> unread++
+                    else -> unlocated += item
                 }
             }
             val points = if (located == 0) EMPTY else MapPoints(ids.copyOf(located), lat.copyOf(located), lon.copyOf(located))
-            return MapBuild(points, MapSummary(items.size, located, items.size - located - unread, unread))
+            return MapBuild(points, MapSummary(items.size, located, unlocated.size, unread), unlocated)
         }
     }
 }
 
 /**
  * One zoom of the map: the photos grouped by the cells of a world grid, a cluster each. Clusters are in cell order
- * (north to south, west to east). [lat] and [lon] are where a cluster is drawn, the mean of its photos; [count] how many
+ * (south to north, west to east: a cell's number is its row from the south pole times the columns, plus its column). [lat] and [lon] are where a cluster is drawn, the mean of its photos; [count] how many
  * there are. [members] gives a cluster's photo ids without scanning the library.
  */
 class ClusterLevel internal constructor(

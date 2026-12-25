@@ -456,11 +456,9 @@ private fun resolve(vm: LibraryViewModel, data: MapData, ref: ClusterRef): Resol
     return Resolved(ClusterInfo(items.size, MapText.coordinates(lat, lon), dates), items, lat, lon, level.bounds(index))
 }
 
-/** The photos and videos the map has no place for, in the person's own sort. */
-private fun noPlaceItems(data: MapData, settings: AppSettings): List<MediaItem> {
-    val located = data.points.ids.toHashSet()
-    return Sorting.apply(data.visible.filter { it.id !in located }, settings.sortKey, settings.sortDescending)
-}
+/** The photos and videos the map has no place for (the ones its "no location" count is of), in the person's own sort. Call on a background thread. */
+private fun noPlaceItems(data: MapData, settings: AppSettings): List<MediaItem> =
+    Sorting.apply(data.unlocated, settings.sortKey, settings.sortDescending)
 
 private fun encodeRef(ref: ClusterRef) = "${ref.z}/${ref.key}"
 
