@@ -41,6 +41,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | People consent | Yes | Emulator |
 | People grid, person page, review, people settings, outside entries | Yes | Code (People off on the emulator; turning it on would scan) |
 | Vault: setup, PIN pad, unlock and lockout counter, home, import, export, viewer, recovery | Yes | Code (the Vault is FLAG_SECURE, screenshots come out black) |
+| Cut out subject (viewer > More): always-dark tool, kit slider, chip, tonal buttons, loader, snackbar; empty states | Yes | Emulator, debug build, Dot not yet checked (see CUTOUT.md) |
 | Settings main, Grid (switches, direction cards), Theme and colour | Yes | Emulator |
 | Settings: App look, Privacy, Backup, other rows | Yes | Code |
 | Settings: Smart search page (paragraph, model files, index, indexing switches), Privacy row | Yes | Emulator, dark |
