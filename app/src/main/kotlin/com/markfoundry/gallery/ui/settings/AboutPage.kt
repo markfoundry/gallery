@@ -118,7 +118,7 @@ fun LicencesLink(shape: Shape, flash: Boolean, onOpen: () -> Unit) {
     val groups = remember { OpenSourceLicences.byLicence() }
     NavRow(
         "Open source licences",
-        "${OpenSourceLicences.all.size} libraries under ${groups.size} licences, and the Smart search model",
+        "${OpenSourceLicences.all.size} libraries under ${groups.size} licences, and ${OpenSourceLicences.models.size} models",
         shape,
         onClick = onOpen,
         icon = Icons.Outlined.Gavel,
