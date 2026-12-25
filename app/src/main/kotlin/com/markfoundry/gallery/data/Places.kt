@@ -6,6 +6,11 @@ import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.domain.GeoPoint
 import com.markfoundry.gallery.domain.MediaFormat
 import com.markfoundry.gallery.domain.Trip
+import com.markfoundry.gallery.perf.JobPriority
+import com.markfoundry.gallery.perf.Pacing
+import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.ScanGate
+import com.markfoundry.gallery.perf.ScanJob
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -21,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /*
  * Offline places for Memories (design 5.37, BUILDERS4: no network, so no geocoder).
@@ -324,18 +330,39 @@ class PlaceIndex private constructor(private val app: Context) {
         val keep = items.mapTo(HashSet(items.size)) { it.id }
         var table = _table.value
         val read = HashMap<Long, LocationTable.Entry>()
-        for (item in items) {
-            // A newer list arrived: stop here; the next pass starts from what was read.
-            if (pending != null) break
-            if (item.isVideo || table.knows(item)) continue
-            read[item.id] = readEntry(item)
-            if (read.size >= BATCH) {
-                table = table.merge(read, keep)
-                read.clear()
-                publish(table)
+        // The gate and the pacer are taken at the first photo that has to be read, so a pass with nothing new costs nothing.
+        var lease: ScanGate.Lease? = null
+        var pacing: Pacing = Pacing.NONE
+        var yielded = false
+        try {
+            for (item in items) {
+                // A newer list arrived: stop here; the next pass starts from what was read.
+                if (pending != null) break
+                if (item.isVideo || table.knows(item)) continue
+                if (lease == null) {
+                    // One heavy scan at a time (Perf.gate); a scan the user started waits for it, never the reverse.
+                    val held = runBlocking { Perf.acquire(JOB) } ?: break
+                    lease = held
+                    pacing = Perf.pacing(JOB) { pending != null || held.shouldYield() }
+                }
+                read[item.id] = readEntry(item)
+                if (read.size >= BATCH) {
+                    table = table.merge(read, keep)
+                    read.clear()
+                    publish(table)
+                }
+                if (!pacing.between()) {
+                    yielded = lease?.shouldYield() == true
+                    break
+                }
             }
+        } finally {
+            lease?.close()
+            Perf.finished(JOB)
         }
         if (read.isNotEmpty() || table.hasOthers(keep)) publish(table.merge(read, keep))
+        // A "Scan now" took the gate: the rest is read once it is done.
+        if (yielded && pending == null) synchronized(lock) { pending = items }
     }
 
     private fun publish(table: LocationTable) {
@@ -365,6 +392,8 @@ class PlaceIndex private constructor(private val app: Context) {
     companion object {
         /** Photos read between saves (and between rebuilds of the trips). */
         private const val BATCH = 1_000
+
+        private val JOB = ScanJob("Places", JobPriority.USER)
 
         /** One low-priority thread: the scan never competes with the grid's thumbnail loads. */
         private val worker = Executors.newSingleThreadExecutor { r ->
