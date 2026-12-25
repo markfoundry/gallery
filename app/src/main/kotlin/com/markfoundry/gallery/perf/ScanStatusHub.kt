@@ -35,38 +35,74 @@ object ScanStateCodec {
  * What every heavy scan is doing right now, by name, for the line under its Settings entry ("Paused: phone is warm",
  * "Waiting: Smart search is scanning"). Pure: [persist] saves the pause (the Android side writes a file) and [clock] is
  * wall time in ms.
+ *
+ * - The saved pause is read through [loadSaved] only when a scan needs it (to continue a backoff, or to clear it), never
+ *   while a screen merely shows the lines: the first reader of the hub is on the main thread.
+ * - The file holds a pause only while a scan is paused: any report that is not "paused", from any scan, removes it.
+ * - A name can be used by two runs at once (an automatic pass making way for "Scan now"). A run takes the line with
+ *   [take] and is its owner; reports and clears from a run that is no longer the owner are ignored, so a finishing
+ *   automatic pass never wipes the line of the "Scan now" that replaced it.
  */
-class ScanStatusHub(saved: SavedPause?, private val persist: (SavedPause?) -> Unit, private val clock: () -> Long) {
+class ScanStatusHub(private val loadSaved: () -> SavedPause?, private val persist: (SavedPause?) -> Unit, private val clock: () -> Long) {
+    constructor(saved: SavedPause?, persist: (SavedPause?) -> Unit, clock: () -> Long) : this({ saved }, persist, clock)
+
     private val _conditions = MutableStateFlow<Map<String, ScanCondition>>(emptyMap())
     val conditions: StateFlow<Map<String, ScanCondition>> = _conditions.asStateFlow()
+    private val owners = HashMap<String, Any?>()
 
-    private var pause: SavedPause? = saved
-    private val startedWith = saved
-
-    @Synchronized
-    fun report(job: String, c: ScanCondition, backoffMs: Long = 0) {
-        val old = _conditions.value[job]
-        if (c != old) _conditions.value = _conditions.value + (job to c)
-        when (c) {
-            is ScanCondition.Paused -> {
-                val current = pause
-                val since = if (current != null && current.reason == c.reason && clock() - current.sinceMs < RECENT_MS && old is ScanCondition.Paused) current.sinceMs else clock()
-                val next = SavedPause(c.reason, since, backoffMs)
-                if (next != current) {
-                    pause = next
-                    persist(next)
-                }
+    private val startedWith: SavedPause? by lazy(loadSaved)
+    private var pauseLoaded = false
+    private var pauseValue: SavedPause? = null
+    private var pause: SavedPause?
+        get() {
+            if (!pauseLoaded) {
+                pauseValue = startedWith
+                pauseLoaded = true
             }
-            ScanCondition.Running, ScanCondition.Idle -> if (old is ScanCondition.Paused) clearPause()
-            else -> Unit
+            return pauseValue
         }
+        set(v) {
+            pauseValue = v
+            pauseLoaded = true
+        }
+
+    /** Becomes the owner of [job]'s line with [c] (a run that starts, or queues). */
+    @Synchronized
+    fun take(job: String, owner: Any?, c: ScanCondition, backoffMs: Long = 0) {
+        owners[job] = owner
+        apply(job, c, backoffMs)
+    }
+
+    /** [c] for [job]. Ignored when [owner] is given and is not the line's owner (a run that was replaced). */
+    @Synchronized
+    fun report(job: String, c: ScanCondition, backoffMs: Long = 0, owner: Any? = null) {
+        if (owner != null && job in owners && owners[job] !== owner) return
+        apply(job, c, backoffMs)
     }
 
     @Synchronized
-    fun clear(job: String) {
+    fun clear(job: String, owner: Any? = null) {
+        if (owner != null && job in owners && owners[job] !== owner) return
+        owners.remove(job)
         val old = _conditions.value[job]
         if (old != null) _conditions.value = _conditions.value - job
         if (old is ScanCondition.Paused) clearPause()
+    }
+
+    private fun apply(job: String, c: ScanCondition, backoffMs: Long) {
+        val old = _conditions.value[job]
+        if (c != old) _conditions.value = _conditions.value + (job to c)
+        if (c is ScanCondition.Paused) {
+            val current = pause
+            val since = if (current != null && current.reason == c.reason && clock() - current.sinceMs < RECENT_MS && old is ScanCondition.Paused) current.sinceMs else clock()
+            val next = SavedPause(c.reason, since, backoffMs)
+            if (next != current) {
+                pause = next
+                persist(next)
+            }
+        } else {
+            clearPause()
+        }
     }
 
     fun line(job: String): String? = _conditions.value[job]?.let(ScanStatusText::line)

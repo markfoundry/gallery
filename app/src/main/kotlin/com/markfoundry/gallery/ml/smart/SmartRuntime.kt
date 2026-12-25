@@ -9,6 +9,7 @@ import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.Pacing
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.ScanJob
+import com.markfoundry.gallery.perf.ScanRunner
 import com.markfoundry.gallery.perf.ScanThreads
 import com.markfoundry.gallery.settings.DurableJson
 import com.markfoundry.gallery.settings.SettingsStore
@@ -229,8 +230,17 @@ class SmartRuntime private constructor(private val app: Context) {
     /**
      * One pass. A manual one stops an automatic one that is running and takes over; an automatic one finding another
      * pass running does nothing. [isStopped]: WorkManager stopped the work (constraints, Pause, the system's time limit).
+     * [waitMs]: how long to wait for the one-heavy-scan-at-a-time gate (see [Perf.gated]); [onStart] runs once the gate is
+     * held, before anything is read (the worker goes foreground there, so a scan that only waits never shows a notice).
+     * STOPPED also means "the phone said pause" for an automatic pass, which ends at once and is tried again later.
      */
-    suspend fun runScan(manual: Boolean, isStopped: () -> Boolean, onProgress: (SmartProgress) -> Unit = {}): SmartOutcome {
+    suspend fun runScan(
+        manual: Boolean,
+        isStopped: () -> Boolean,
+        waitMs: Long? = ScanRunner.BY_PRIORITY,
+        onStart: suspend () -> Unit = {},
+        onProgress: (SmartProgress) -> Unit = {},
+    ): SmartOutcome {
         enabled = SettingsStore(app).flow.value.smartSearchEnabled
         val job = ScanJob(JOB, if (manual) JobPriority.MANUAL else JobPriority.AUTOMATIC, onlyWhileCharging = SettingsStore(app).flow.value.smartSearchCharging)
         if (manual) {
@@ -239,52 +249,71 @@ class SmartRuntime private constructor(private val app: Context) {
         } else if (paused) {
             return SmartOutcome.DONE
         }
-        // One heavy scan at a time across the app (Perf.gate): People, Cleanup and Places wait for this one, and it for them.
-        val lease = try {
-            Perf.acquire(job)
+        var skipped = false
+        var ran = false
+        try {
+            // One heavy scan at a time across the app (Perf.gate): People, Cleanup and Places wait for this one, and it for them.
+            return Perf.gated(
+                job,
+                waitMs = waitMs,
+                busy = {
+                    if (skipped) {
+                        SmartOutcome.DONE
+                    } else {
+                        Log.i(TAG, "runScan: another scan holds the phone, trying again later")
+                        SmartOutcome.STOPPED
+                    }
+                },
+                enter = {
+                    preempt = false
+                    if (manual) {
+                        scanLock.lock()
+                        setPaused(false)
+                        true
+                    } else if (paused || !scanLock.tryLock()) {
+                        skipped = true
+                        false
+                    } else {
+                        true
+                    }
+                },
+                leave = { scanLock.unlock() },
+            ) { run ->
+                ran = true
+                enabled = SettingsStore(app).flow.value.smartSearchEnabled
+                onStart()
+                val scanner = { pacing: Pacing ->
+                    SmartScanner(
+                        enabled = { enabled },
+                        hasAccess = { MediaAccess.current(app) != Access.NONE },
+                        modelsReady = { readyNow && verify(listOf(SmartModelFiles.VISION, SmartModelFiles.PREPROCESSOR)) },
+                        store = ::store,
+                        library = { readSmartLibrary(app) },
+                        thumbs = MediaStoreThumbs(app),
+                        openModel = { OrtImageModel(OrtClipSession.open(File(modelsDir, SmartModelFiles.VISION.name), SmartTuning.SCAN_THREADS)) },
+                        pacing = pacing,
+                    )
+                }
+                // On the scan thread (background priority, so ONNX's pool is too).
+                withContext(ScanThreads.dispatcher) {
+                    val stop = { isStopped() || halt || (!manual && (preempt || paused)) || !isActive || run.shouldYield() }
+                    val pacing = run.pacing(stop)
+                    if (!pacing.mayStart()) {
+                        SmartOutcome.STOPPED
+                    } else {
+                        scanner(pacing).run(manual, shouldStop = stop) { p ->
+                            _progress.value = p
+                            onProgress(p)
+                        }
+                    }
+                }.also { Log.i(TAG, "runScan: $it") }
+            }
         } finally {
             preempt = false
-        }
-        if (lease == null) {
-            Log.i(TAG, "runScan: another scan holds the phone, trying again later")
-            return SmartOutcome.STOPPED
-        }
-        if (manual) {
-            scanLock.lock()
-            setPaused(false)
-        } else if (paused || !scanLock.tryLock()) {
-            lease.close()
-            Perf.finished(job)
-            return SmartOutcome.DONE
-        }
-        try {
-            enabled = SettingsStore(app).flow.value.smartSearchEnabled
-            val scanner = { pacing: Pacing ->
-                SmartScanner(
-                    enabled = { enabled },
-                    hasAccess = { MediaAccess.current(app) != Access.NONE },
-                    modelsReady = { readyNow && verify(listOf(SmartModelFiles.VISION, SmartModelFiles.PREPROCESSOR)) },
-                    store = ::store,
-                    library = { readSmartLibrary(app) },
-                    thumbs = MediaStoreThumbs(app),
-                    openModel = { OrtImageModel(OrtClipSession.open(File(modelsDir, SmartModelFiles.VISION.name), SmartTuning.SCAN_THREADS)) },
-                    pacing = pacing,
-                )
+            if (ran) {
+                refreshIndex()
+                _version.update { it + 1 }
             }
-            // On the scan thread (background priority, so ONNX's pool is too).
-            return withContext(ScanThreads.dispatcher) {
-                val stop = { isStopped() || halt || (!manual && (preempt || paused)) || !isActive || lease.shouldYield() }
-                scanner(Perf.pacing(job, stop)).run(manual, shouldStop = stop) { p ->
-                    _progress.value = p
-                    onProgress(p)
-                }
-            }.also { Log.i(TAG, "runScan: $it") }
-        } finally {
-            scanLock.unlock()
-            lease.close()
-            Perf.finished(job)
-            refreshIndex()
-            _version.update { it + 1 }
         }
     }
 

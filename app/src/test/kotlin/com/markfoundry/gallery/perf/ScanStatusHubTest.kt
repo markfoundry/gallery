@@ -9,6 +9,8 @@ class ScanStatusHubTest {
     private val saved = ArrayList<SavedPause?>()
 
     private fun hub(initial: SavedPause? = null) = ScanStatusHub(initial, { saved += it }, { now })
+    private val owner1 = Any()
+    private val owner2 = Any()
 
     @Test
     fun eachScanHasItsOwnLineAndNothingToSayWhileItRunsFine() {
@@ -68,5 +70,80 @@ class ScanStatusHubTest {
         assertNull(ScanStateCodec.decode("{\"version\":1,\"reason\":\"ON_FIRE\",\"since\":5,\"backoff\":5}"))
         // A newer file is not read.
         assertNull(ScanStateCodec.decode("{\"version\":2,\"reason\":\"THERMAL\",\"since\":5,\"backoff\":5}"))
+    }
+
+    // --- The saved pause goes whenever the scan is no longer paused, by whatever road ---
+
+    @Test
+    fun theSavedPauseGoesWhenAPausedScanIsOnlySlowedAndStaysGoneWhenItThenRuns() {
+        val hub = hub()
+        hub.report("Smart search", ScanCondition.Paused(Reason.LOW_MEMORY), backoffMs = 5_000)
+        hub.report("Smart search", ScanCondition.Slowed(Reason.LOW_MEMORY))
+        assertNull(saved.last())
+        val writes = saved.size
+        hub.report("Smart search", ScanCondition.Running)
+        assertEquals("nothing left to clear", writes, saved.size)
+    }
+
+    @Test
+    fun theSavedPauseGoesWhenAPausedScanIsWaitingForTheGateOrIdle() {
+        val a = hub()
+        a.report("Smart search", ScanCondition.Paused(Reason.THERMAL), backoffMs = 5_000)
+        a.report("Smart search", ScanCondition.Waiting("People"))
+        assertNull(saved.last())
+        val b = hub()
+        b.report("Smart search", ScanCondition.Paused(Reason.THERMAL), backoffMs = 5_000)
+        b.report("Smart search", ScanCondition.Idle)
+        assertNull(saved.last())
+    }
+
+    @Test
+    fun aPauseSavedByAnEarlierRunGoesAsSoonAsAScanReportsItRuns() {
+        val hub = hub(SavedPause(Reason.THERMAL, sinceMs = now - 1_000, backoffMs = 20_000))
+        hub.report("People", ScanCondition.Running)
+        assertEquals(listOf<SavedPause?>(null), saved)
+    }
+
+    // --- Two runs under one name (an automatic pass and the Scan now that took over) ---
+
+    @Test
+    fun aRunThatIsNoLongerTheOwnerCannotClearOrChangeTheLineOfTheOneThatTookOver() {
+        val hub = hub()
+        hub.take("Smart search", owner1, ScanCondition.Running)
+        hub.take("Smart search", owner2, ScanCondition.Waiting("People"))
+        hub.report("Smart search", ScanCondition.Paused(Reason.THERMAL), backoffMs = 5_000, owner = owner1)
+        assertEquals(ScanCondition.Waiting("People"), hub.conditions.value["Smart search"])
+        hub.clear("Smart search", owner1)
+        assertEquals(ScanCondition.Waiting("People"), hub.conditions.value["Smart search"])
+        hub.report("Smart search", ScanCondition.Running, owner = owner2)
+        assertEquals(ScanCondition.Running, hub.conditions.value["Smart search"])
+        hub.clear("Smart search", owner2)
+        assertNull(hub.conditions.value["Smart search"])
+    }
+
+    @Test
+    fun differentNamesNeverTouchEachOther() {
+        val hub = hub()
+        hub.take("Smart search", owner1, ScanCondition.Waiting("People"))
+        hub.take("People", owner2, ScanCondition.Running)
+        hub.clear("People", owner2)
+        assertEquals(ScanCondition.Waiting("People"), hub.conditions.value["Smart search"])
+    }
+
+    // --- Nothing reads the file until a scan needs it (the first reader of the hub is a screen on the main thread) ---
+
+    @Test
+    fun theSavedFileIsNotReadWhileTheLinesAreShown() {
+        var reads = 0
+        val hub = ScanStatusHub({ reads++; null }, { saved += it }, { now })
+        hub.conditions.value
+        hub.line("Smart search")
+        hub.clear("Smart search")
+        assertEquals(0, reads)
+        hub.resumeBackoffMs()
+        assertEquals(1, reads)
+        hub.report("Smart search", ScanCondition.Paused(Reason.THERMAL), backoffMs = 5_000)
+        hub.report("Smart search", ScanCondition.Running)
+        assertEquals("read once", 1, reads)
     }
 }

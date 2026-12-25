@@ -9,7 +9,6 @@ import com.markfoundry.gallery.domain.Trip
 import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.Pacing
 import com.markfoundry.gallery.perf.Perf
-import com.markfoundry.gallery.perf.ScanGate
 import com.markfoundry.gallery.perf.ScanJob
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -26,7 +25,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
 /*
  * Offline places for Memories (design 5.37, BUILDERS4: no network, so no geocoder).
@@ -260,6 +258,52 @@ class LocationTable private constructor(
 }
 
 /**
+ * One pass of the location index, pure (the file, EXIF and the pacer come in as functions): reads the photos [start] does
+ * not know, newest first, [batch] at a time with a save after each, and stops when the pacer says so (the phone said pause,
+ * or a newer list arrived). What was read is always saved.
+ */
+internal object PlacePass {
+    /** Photos read between saves (and between rebuilds of the trips). */
+    const val BATCH = 1_000
+
+    fun hasWork(items: List<MediaItem>, table: LocationTable): Boolean = items.any { !it.isVideo && !table.knows(it) }
+
+    fun run(
+        items: List<MediaItem>,
+        start: LocationTable,
+        read: (MediaItem) -> LocationTable.Entry,
+        pacing: Pacing,
+        newerArrived: () -> Boolean,
+        save: (LocationTable) -> Unit,
+        batch: Int = BATCH,
+    ): LocationTable {
+        val keep = items.mapTo(HashSet(items.size)) { it.id }
+        var table = start
+        val got = HashMap<Long, LocationTable.Entry>()
+        // Asked before anything is read: a phone that is to be left alone costs nothing.
+        if (pacing.mayStart()) {
+            for (item in items) {
+                // A newer list arrived: stop here; the next pass starts from what was read.
+                if (newerArrived()) break
+                if (item.isVideo || table.knows(item)) continue
+                got[item.id] = read(item)
+                if (got.size >= batch) {
+                    table = table.merge(got, keep)
+                    got.clear()
+                    save(table)
+                }
+                if (!pacing.between()) break
+            }
+        }
+        if (got.isNotEmpty() || table.hasOthers(keep)) {
+            table = table.merge(got, keep)
+            save(table)
+        }
+        return table
+    }
+}
+
+/**
  * The location index on this phone: loads its file, then reads the EXIF GPS of photos it has not seen, newest first,
  * one at a time on a background thread, saving as it goes. Never throws. Without ACCESS_MEDIA_LOCATION it deletes its
  * file and stays empty (it would only hold redacted, empty locations). One instance per process.
@@ -327,42 +371,17 @@ class PlaceIndex private constructor(private val app: Context) {
             }
             return
         }
-        val keep = items.mapTo(HashSet(items.size)) { it.id }
-        var table = _table.value
-        val read = HashMap<Long, LocationTable.Entry>()
-        // The gate and the pacer are taken at the first photo that has to be read, so a pass with nothing new costs nothing.
-        var lease: ScanGate.Lease? = null
-        var pacing: Pacing = Pacing.NONE
-        var yielded = false
-        try {
-            for (item in items) {
-                // A newer list arrived: stop here; the next pass starts from what was read.
-                if (pending != null) break
-                if (item.isVideo || table.knows(item)) continue
-                if (lease == null) {
-                    // One heavy scan at a time (Perf.gate); a scan the user started waits for it, never the reverse.
-                    val held = runBlocking { Perf.acquire(JOB) } ?: break
-                    lease = held
-                    pacing = Perf.pacing(JOB) { pending != null || held.shouldYield() }
-                }
-                read[item.id] = readEntry(item)
-                if (read.size >= BATCH) {
-                    table = table.merge(read, keep)
-                    read.clear()
-                    publish(table)
-                }
-                if (!pacing.between()) {
-                    yielded = lease?.shouldYield() == true
-                    break
-                }
-            }
-        } finally {
-            lease?.close()
-            Perf.finished(JOB)
+        val start = _table.value
+        // Places is input and output bound and runs on its own thread, so it is paced but never takes the gate (it would
+        // otherwise queue behind, or push out, a scan that needs the CPU). It still obeys the battery, heat and memory
+        // rules of an unattended pass; when the phone says pause it stops and the next sync (the next time the app opens
+        // a screen that needs places) goes on from what was saved. A pass with nothing new to read costs nothing.
+        val newer = { pending != null }
+        if (PlacePass.hasWork(items, start)) {
+            Perf.paced(JOB, newer) { pacing -> PlacePass.run(items, start, ::readEntry, pacing, newer, ::publish) }
+        } else {
+            PlacePass.run(items, start, ::readEntry, Pacing.NONE, newer, ::publish)
         }
-        if (read.isNotEmpty() || table.hasOthers(keep)) publish(table.merge(read, keep))
-        // A "Scan now" took the gate: the rest is read once it is done.
-        if (yielded && pending == null) synchronized(lock) { pending = items }
     }
 
     private fun publish(table: LocationTable) {
@@ -390,10 +409,8 @@ class PlaceIndex private constructor(private val app: Context) {
     }
 
     companion object {
-        /** Photos read between saves (and between rebuilds of the trips). */
-        private const val BATCH = 1_000
-
-        private val JOB = ScanJob("Places", JobPriority.USER)
+        /** Not a user's scan: it runs by itself whenever a screen needs places, so it obeys an unattended pass's rules. */
+        private val JOB = ScanJob("Places", JobPriority.AUTOMATIC)
 
         /** One low-priority thread: the scan never competes with the grid's thumbnail loads. */
         private val worker = Executors.newSingleThreadExecutor { r ->

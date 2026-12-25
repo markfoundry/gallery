@@ -2,7 +2,6 @@ package com.markfoundry.gallery.perf
 
 import android.app.Activity
 import android.app.Application
-import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
@@ -11,20 +10,23 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Window
 import com.markfoundry.gallery.settings.DurableJson
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The phone-friendliness layer every heavy scan goes through (docs/EFFICIENCY.md): one gate so scans never stack, one
  * pacer per scan that sleeps to the CPU budget and pauses for heat, memory and battery, and the status line Settings shows.
  *
  * ```
- * Perf.acquire(job)?.use { lease ->                       // one scan at a time (null: waited too long, try later)
- *     withContext(ScanThreads.dispatcher) {            // background priority
- *         val pacing = Perf.pacing(job) { lease.shouldYield() || stopped }
- *         scanner.run(pacing = pacing)                 // pacing.between() after every photo
+ * Perf.gated(job, busy = { Outcome.STOPPED }) { run ->        // one scan at a time; releases everything, whatever happens
+ *     withContext(ScanThreads.dispatcher) {                  // background priority; never call Perf.gated from it
+ *         val pacing = run.pacing { run.shouldYield() || stopped }
+ *         scanner.run(pacing = pacing)                       // pacing.between() after every unit of work
  *     }
  * }
  * ```
@@ -40,11 +42,6 @@ object Perf {
     /** A cached battery and memory reading is good for this long (they are IPCs; a scan asks once per photo). */
     private const val SAMPLE_MS = 1_500L
 
-    /** An automatic scan queued behind another gives up after this long and is retried later (WorkManager). */
-    const val AUTOMATIC_WAIT_MS = 5 * 60_000L
-
-    val gate = ScanGate()
-
     private lateinit var app: Application
     private var ready = false
 
@@ -54,40 +51,57 @@ object Perf {
 
     @Volatile private var lastInputMs = 0L
     private val thermal by lazy { ThermalMonitor(app) }
-    val memory: MemoryGuard by lazy { MemoryGuard(app) }
+    private val memoryLazy = lazy { MemoryGuard(app) }
+    val memory: MemoryGuard get() = memoryLazy.value
     private val power by lazy { app.getSystemService(PowerManager::class.java) }
     private val stateFile by lazy { File(app.noBackupFilesDir, "perf/scan-state.json") }
 
-    /** What every scan is doing, by name, for the Settings lines. */
-    val status: ScanStatusHub by lazy {
-        ScanStatusHub(
-            saved = try {
-                stateFile.takeIf { it.isFile }?.readText().let(ScanStateCodec::decode)
-            } catch (_: Exception) {
-                null
-            },
-            persist = ::saveState,
-            clock = System::currentTimeMillis,
+    private val runner: ScanRunner by lazy {
+        ScanRunner(
+            gate = ScanGate(),
+            // The file is read only when a scan needs it (never while a screen shows the lines on the main thread).
+            status = ScanStatusHub(
+                loadSaved = {
+                    try {
+                        if (ready) stateFile.takeIf { it.isFile }?.readText().let(ScanStateCodec::decode) else null
+                    } catch (_: Exception) {
+                        null
+                    }
+                },
+                persist = ::saveState,
+                clock = System::currentTimeMillis,
+            ),
+            pacingFactory = ::makePacing,
         )
     }
+
+    val gate: ScanGate get() = runner.gate
+
+    /** What every scan is doing, by name, for the Settings lines. */
+    val status: ScanStatusHub get() = runner.status
 
     private var cached: DeviceState? = null
     private var cachedAt = 0L
 
-    /** Called once from `Application.onCreate`: counts visible activities, nothing else. */
+    /** Called once from `Application.onCreate`: counts visible activities and hears touches; nothing else. */
     fun init(application: Application) {
         app = application
         ready = true
         application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+                TouchListener.install(activity.window)
+            }
+
             override fun onActivityStarted(activity: Activity) {
                 started.incrementAndGet()
+                // The user is back: a memory trim from before says nothing about now.
+                if (memoryLazy.isInitialized()) memory.resetTrims()
             }
 
             override fun onActivityStopped(activity: Activity) {
                 started.decrementAndGet()
             }
 
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
             override fun onActivityResumed(activity: Activity) = Unit
             override fun onActivityPaused(activity: Activity) = Unit
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
@@ -95,7 +109,10 @@ object Perf {
         })
     }
 
-    /** From `MainActivity.dispatchTouchEvent`: a finger is on the app. Allocation-free. */
+    /**
+     * A finger is on the app. Allocation-free. Heard through a wrapper around the activity window's callback
+     * ([TouchListener]); a Dialog, a bottom sheet or a popup has a window of its own that is not heard (docs/EFFICIENCY.md).
+     */
     fun noteInput() {
         lastInputMs = SystemClock.elapsedRealtime()
     }
@@ -118,6 +135,7 @@ object Perf {
         val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
         val fresh = DeviceState(
             thermalStatus = thermal.status,
+            thermalHeadroom = thermal.headroom(now),
             memory = try {
                 memory.pressure()
             } catch (e: Exception) {
@@ -136,22 +154,27 @@ object Perf {
     }
 
     /**
-     * The gate for [job]: a manual or screen scan waits as long as it takes (its status line says who it waits for); an
-     * automatic one gives up after [AUTOMATIC_WAIT_MS] and returns null, so a WorkManager pass does not sit on a job slot.
-     * Close the lease when the scan ends or yields.
+     * Runs [body] holding the gate for [job] (see [ScanRunner.gated]); an automatic job that cannot get it within
+     * [waitMs] returns [busy]. Must not be called on [ScanThreads.dispatcher] (the scan thread: a wait there would
+     * block the scan that holds the gate).
      */
-    suspend fun acquire(job: ScanJob): ScanGate.Lease? {
-        gate.tryAcquire(job)?.let { return it }
-        if (!ready) return gate.acquire(job)
-        status.report(job.name, ScanCondition.Waiting(gate.state.value.holder?.name ?: "Another scan"))
-        val lease = if (job.priority == JobPriority.AUTOMATIC) withTimeoutOrNull(AUTOMATIC_WAIT_MS) { gate.acquire(job) } else gate.acquire(job)
-        if (lease == null) status.clear(job.name) else status.report(job.name, ScanCondition.Running)
-        return lease
-    }
+    suspend fun <R> gated(
+        job: ScanJob,
+        waitMs: Long? = ScanRunner.BY_PRIORITY,
+        busy: () -> R,
+        enter: suspend () -> Boolean = { true },
+        leave: suspend () -> Unit = {},
+        body: suspend (ScanRunner.Run) -> R,
+    ): R = runner.gated(job, waitMs, busy, enter, leave, body)
 
-    /** A pacer for [job] that stops when [shouldStop] says so. Start it right before the first photo. */
-    fun pacing(job: ScanJob, shouldStop: () -> Boolean): Pacing {
+    /** For a scan that needs no gate but obeys the budget (Places). Blocking; call it off the main thread. */
+    fun <R> paced(job: ScanJob, shouldStop: () -> Boolean, body: (Pacing) -> R): R = runner.paced(job, shouldStop, body)
+
+    private fun makePacing(job: ScanJob, owner: Any, shouldStop: () -> Boolean): Pacing {
         if (!ready) return Pacing.NONE
+        // An interrupt (the executor is shutting down) ends this pass. The thread's flag is not set again: that would make
+        // the next sleep on the thread (the next pass) return at once; this pacer remembers it instead.
+        val interrupted = AtomicBoolean(false)
         return ScanPacer(
             job = job,
             state = ::deviceState,
@@ -161,26 +184,45 @@ object Perf {
                 try {
                     Thread.sleep(ms)
                 } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
+                    interrupted.set(true)
                 }
             },
-            shouldStop = shouldStop,
-            report = { c, backoff -> status.report(job.name, c, backoff) },
+            shouldStop = { interrupted.get() || shouldStop() },
+            report = { c, backoff -> status.report(job.name, c, backoff, owner) },
             backoff = Backoff(startMs = status.resumeBackoffMs() ?: 5_000L),
         ).also { it.begin() }
     }
 
-    /** The scan of [job] ended or paused for good: nothing to say about it any more. */
-    fun finished(job: ScanJob) {
-        if (ready) status.clear(job.name)
-    }
-
     private fun saveState(p: SavedPause?) {
+        if (!ready) return
         try {
             stateFile.parentFile?.mkdirs()
             if (p == null) stateFile.delete() else DurableJson.write(stateFile, ScanStateCodec.encode(p))
         } catch (e: Exception) {
             Log.w(TAG, "saveState: not saved", e)
+        }
+    }
+}
+
+/**
+ * Hears every touch on an activity's window, wrapping the window's callback, so the app needs no override in its
+ * activities. A window of its own (Dialog, ModalBottomSheet, Popup) is not covered.
+ */
+internal class TouchListener private constructor(private val base: Window.Callback) : Window.Callback by base {
+    override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
+        Perf.noteInput()
+        return base.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
+        Perf.noteInput()
+        return base.dispatchKeyEvent(event)
+    }
+
+    companion object {
+        fun install(window: Window) {
+            val current = window.callback ?: return
+            if (current !is TouchListener) window.callback = TouchListener(current)
         }
     }
 }

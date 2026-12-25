@@ -18,7 +18,7 @@ class LazySessionTest {
 
     private var t = 0L
     private val made = ArrayList<Fake>()
-    private fun session(idleMs: Long = 45_000, open: () -> Fake = { Fake().also { made += it } }) = LazySession(idleMs, { t }, open)
+    private fun session(idleMs: Long = 45_000, minOpenMs: Long = 0, open: () -> Fake = { Fake().also { made += it } }) = LazySession(idleMs, { t }, minOpenMs, open)
 
     @Test
     fun itOpensOnFirstUseOnceAndKeepsTheSameSession() {
@@ -122,5 +122,33 @@ class LazySessionTest {
         s.closeNow()
         assertFalse(s.closeIfIdle())
         assertEquals(0, made.size)
+    }
+
+    // --- A session that was just opened is not closed again at once (no 100 MB open/close every few seconds) ---
+
+    @Test
+    fun aSessionOpenedASecondAgoIsNotClosedByThePauseHandlerButAnEmergencyCloseStillWorks() {
+        val s = session(idleMs = 0, minOpenMs = 60_000)
+        s.use { }
+        t = 5_000
+        assertFalse("open for 5 s only", s.closeIfIdle(minIdleMs = 0))
+        assertTrue(s.isOpen)
+        t = 60_001
+        assertTrue(s.closeIfIdle(minIdleMs = 0))
+        assertFalse(s.isOpen)
+        s.use { }
+        t = 61_000
+        s.closeNow()
+        assertFalse("closeNow is for the end of a pass and for real shortage", s.isOpen)
+    }
+
+    @Test
+    fun theOpenTimeIsCountedFromTheLastOpenNotTheLastUse() {
+        val s = session(idleMs = 0, minOpenMs = 60_000)
+        s.use { }
+        t = 59_000
+        s.use { }
+        t = 61_000
+        assertTrue("opened 61 s ago", s.closeIfIdle(minIdleMs = 0))
     }
 }

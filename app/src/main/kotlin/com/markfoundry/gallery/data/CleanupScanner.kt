@@ -106,6 +106,18 @@ data class CleanupReport(
     /** Every category is finished. */
     val complete: Boolean get() = ready.size == CleanupKind.entries.size
 
+    companion object {
+        /**
+         * Screenshots and large files, which need only what MediaStore already says (no file is read): ready the moment the
+         * screen opens, without waiting for the one-heavy-scan-at-a-time gate that the hashing needs.
+         */
+        fun metadataOnly(items: List<MediaItem>) = CleanupReport(
+            screenshots = CleanupLists.screenshots(items),
+            large = CleanupLists.large(items),
+            ready = setOf(CleanupKind.SCREENSHOTS, CleanupKind.LARGE),
+        )
+    }
+
     /**
      * This report as the library is now ([library] by id): items that left it (trashed, deleted, hidden) are dropped,
      * every item is the library's current copy, a set left with one item disappears, and sets whose key is in
@@ -196,11 +208,7 @@ class CleanupScanner(
         onProgress: (ScanProgress) -> Unit = {},
     ): CleanupReport {
         lastReads = 0
-        var partial = CleanupReport(
-            screenshots = CleanupLists.screenshots(items),
-            large = CleanupLists.large(items),
-            ready = setOf(CleanupKind.SCREENSHOTS, CleanupKind.LARGE),
-        )
+        var partial = CleanupReport.metadataOnly(items)
         onPartial(partial)
         val gens = source.generations()
         val records = HashMap(store.loadAll())

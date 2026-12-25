@@ -261,26 +261,27 @@ class CleanupEngine private constructor(context: Context) {
             _state.update { it.copy(running = true, error = null) }
             val scan = ScanJob(JOB, JobPriority.USER)
             try {
+                // Screenshots and large files need no hashing: they show at once, even while another scan holds the gate.
+                _state.update { s -> if (s.report == null) s.copy(report = CleanupReport.metadataOnly(items)) else s }
                 var report: CleanupReport? = null
                 while (report == null) {
                     // One heavy scan at a time (Perf.gate). A "Scan now" elsewhere takes the gate: this scan waits for it and
                     // goes on from the records it saved (every 50 files).
-                    val lease = Perf.acquire(scan) ?: continue
-                    try {
-                        report = withContext(ScanThreads.dispatcher) {
-                            val running = coroutineContext[Job]
-                            val pacing = Perf.pacing(scan) { running?.isActive == false || lease.shouldYield() }
-                            CleanupScanner(source, store, pacing = pacing).scan(
-                                items,
-                                onProgress = { p -> _state.update { it.copy(progress = p) } },
-                                // A finished earlier report stays until this one finishes (5.46: keep the previous state).
-                                onPartial = { partial -> _state.update { s -> if (s.report?.complete == true) s else s.copy(report = partial) } },
-                            )
+                    report = Perf.gated(scan, busy = { null }) { run ->
+                        try {
+                            withContext(ScanThreads.dispatcher) {
+                                val running = coroutineContext[Job]
+                                val pacing = run.pacing { running?.isActive == false || run.shouldYield() }
+                                CleanupScanner(source, store, pacing = pacing).scan(
+                                    items,
+                                    onProgress = { p -> _state.update { it.copy(progress = p) } },
+                                    // A finished earlier report stays until this one finishes (5.46: keep the previous state).
+                                    onPartial = { partial -> _state.update { s -> if (s.report?.complete == true) s else s.copy(report = partial) } },
+                                )
+                            }
+                        } catch (_: ScanYielded) {
+                            null
                         }
-                    } catch (_: ScanYielded) {
-                        Perf.finished(scan)
-                    } finally {
-                        lease.close()
                     }
                 }
                 _state.update { it.copy(report = report, running = false) }
@@ -288,8 +289,6 @@ class CleanupEngine private constructor(context: Context) {
                 throw e
             } catch (e: Exception) {
                 _state.update { it.copy(running = false, error = "CleanupEngine.start: ${e.message}") }
-            } finally {
-                Perf.finished(scan)
             }
         }
     }
