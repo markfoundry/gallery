@@ -125,7 +125,7 @@ object PrivacyReport {
         Stored(StoreGroup.CHOICES, Folder.FILES, "search_prefs.json", "Notes you closed in Search"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "memories.json", "Memories you hid and their covers"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "onboarding.json", "Whether photo access was refused before"),
-        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "share", "Copies made to share without location; the next such share removes any over a day old"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "share", "Copies made to share (a photo without its location, or a cut-out PNG); the next share removes any over a day old"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "motion", "Motion Photo clips while they play, only the latest few"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "edit-save-*", "An edit while it is saved, as a copy or over the original"),
         // Owner request 12-25: "Replace original", "Write to the file" and "Remove location" (OriginalBackups).

@@ -70,6 +70,7 @@ Change one of a look's settings and it becomes Custom, so your tweaks are kept. 
 - A strip of thumbnails above the toolbar lets you jump along. You can turn it off.
 - Videos start muted. Choose Off, Muted or With sound.
 - GIFs and animated WebP play. Motion Photos play their moving part.
+- **Cut out subject** (More menu): lifts the person, pet or object out of the background on the phone. Preview it on see-through, white, black or colour, soften the edge, add a white sticker border, then share it as a PNG, save it as a new PNG copy or copy it. The original is never changed.
 
 ### Editing
 
@@ -297,7 +298,7 @@ Only the copyright holder, Priyanshu Garg, can do those things or give permissio
 
 ### Third-party credits
 
-Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
+Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, Cut out subject uses U-2-Net small, and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
 
 ### Contributing
 
