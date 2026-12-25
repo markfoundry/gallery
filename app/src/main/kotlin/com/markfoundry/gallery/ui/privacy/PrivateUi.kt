@@ -38,6 +38,8 @@ object PrivateText {
     const val ALBUM_ACTION = "Blur thumbnails"
     const val ALBUM_ACTION_OFF = "Unblur thumbnails"
     const val ALBUM_SUPPORT = "Hides pictures from a glance. Not security"
+    const val IN_VIEWER = "Blur also in the viewer until tapped"
+    const val IN_VIEWER_WHY = "A photo from a blurred folder opens blurred. Tap it to show it"
 
     fun foldersLine(count: Int): String = if (count == 1) "1 folder is blurred" else "$count folders are blurred"
     fun shownLine(shown: Boolean): String = if (shown) "Shown until you leave" else "Blurred again when you leave"
@@ -85,7 +87,10 @@ fun PrivateFoldersRows(ctx: PageContext, flash: Boolean, onOpenVault: (() -> Uni
                 RowContent("No folder is blurred", "Touch and hold a folder in Library and choose ${PrivateText.ALBUM_ACTION}", icon = Icons.Outlined.BlurOn)
             }
         } else {
-            val rows = keys.size + 1
+            // Simple mode hides the registry's own "Blur also in the viewer" row (it is an Advanced setting), so the card
+            // carries the same switch once a folder is blurred: the choice sits where the blurring is.
+            val viewerRow = !ctx.advanced
+            val rows = keys.size + 1 + if (viewerRow) 1 else 0
             keys.forEachIndexed { i, key ->
                 SegmentedListItem(
                     headline = names.getValue(key),
@@ -97,7 +102,7 @@ fun PrivateFoldersRows(ctx: PageContext, flash: Boolean, onOpenVault: (() -> Uni
             }
             val shown = folders.revealed
             RowSurface(
-                segmentShape(rows - 1, rows),
+                segmentShape(keys.size, rows),
                 highlight = flash,
                 onClick = {
                     note = null
@@ -108,6 +113,20 @@ fun PrivateFoldersRows(ctx: PageContext, flash: Boolean, onOpenVault: (() -> Uni
             ) {
                 RowContent("Show blurred folders", note ?: PrivateText.shownLine(shown), icon = Icons.Outlined.Visibility) {
                     SettingSwitch(shown, enabled = true, onChange = null)
+                }
+            }
+            if (viewerRow) {
+                val inViewer = ctx.settings.blurInViewer
+                RowSurface(
+                    segmentShape(rows - 1, rows),
+                    highlight = false,
+                    onClick = { ctx.onChange { it.copy(blurInViewer = !inViewer) } },
+                    role = Role.Switch,
+                    semantics = { toggleableState = ToggleableState(inViewer) },
+                ) {
+                    RowContent(PrivateText.IN_VIEWER, PrivateText.IN_VIEWER_WHY, icon = Icons.Outlined.BlurOn) {
+                        SettingSwitch(inViewer, enabled = true, onChange = null)
+                    }
                 }
             }
         }
