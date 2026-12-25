@@ -451,6 +451,32 @@ class TagsTest {
         assertNotEquals(lib.entryOf(moved)!!.fileId, ops.filterIsInstance<TagOp.PutFile>().single().file.fileId)
     }
 
+    @Test
+    fun inOneBulkEditTwoPhotosNeverResolveToTheSameEntry() {
+        // y's entry was saved under id 7. After a rebuild y has id 12 and a different new photo has id 7 and the same size.
+        val y = item(7, name = "y.jpg", size = 500, path = "DCIM/Camera/")
+        val (l, beach) = made(TagLibrary.EMPTY, "beach")
+        val lib = tagged(l, beach, y)
+        val y2 = y.copy(id = 12)
+        val newcomer = item(7, name = "n.jpg", size = 500, path = "DCIM/Camera/")
+        // The newcomer comes first, as it would in a newest-first selection; y still gets its own entry and tags.
+        val edited = lib.setStars(listOf(newcomer, y2), 4)
+        val puts = edited.ops.filterIsInstance<TagOp.PutFile>().map { it.file }
+        assertEquals(2, puts.size)
+        assertEquals(2, puts.map { it.fileId }.toSet().size)
+        assertEquals(2, edited.library.entries.size)
+        assertEquals(listOf("beach"), edited.library.tagsOf(y2).map { it.name })
+        assertEquals(4, edited.library.starsOf(y2))
+        assertTrue(edited.library.tagsOf(newcomer).isEmpty())
+        assertEquals(4, edited.library.starsOf(newcomer))
+        assertEquals(lib.entryOf(y2)!!.fileId, edited.library.entryOf(y2)!!.fileId)
+        // And its Undo puts both back: y keeps its tag and loses the stars, the newcomer has nothing again.
+        val back = edited.library.undo(edited.undo!!)!!.library
+        assertEquals(1, back.entries.size)
+        assertEquals(0, back.starsOf(y2))
+        assertEquals(listOf("beach"), back.tagsOf(y2).map { it.name })
+    }
+
     // --- Taking changes back ---
 
     @Test

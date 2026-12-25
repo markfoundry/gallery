@@ -180,19 +180,52 @@ class TagLibrary private constructor(
      * The entry for the file with this id and print: first the entry whose folder, name and size are the file's (the one that
      * also has its id when several do), then the entry that was last seen under this id and is still that file by the id rule.
      */
-    private fun find(id: Long, path: String, name: String, size: Long): TaggedFile? {
+    private fun find(id: Long, path: String, name: String, size: Long): TaggedFile? =
+        byPrint(id, path, name, size, exactId = false, skip = null) ?: byIdRule(id, path, name, size, skip = null)
+
+    /** The entry with this folder, name and size, not one of [skip]; with [exactId] only one that also has this id. */
+    private fun byPrint(id: Long, path: String, name: String, size: Long, exactId: Boolean, skip: Set<Long>?): TaggedFile? {
         if (files.isEmpty()) return null
-        val ix = index
         var first: TaggedFile? = null
-        ix.byNameSize[NameSize(name, size)]?.let { same ->
+        index.byNameSize[NameSize(name, size)]?.let { same ->
             for (f in same) {
-                if (!SameFile.byPrint(f.key.name, f.key.path, f.key.size, name, path, size)) continue
+                if ((skip != null && f.fileId in skip) || !SameFile.byPrint(f.key.name, f.key.path, f.key.size, name, path, size)) continue
                 if (f.key.id == id) return f
-                if (first == null) first = f
+                if (!exactId && first == null) first = f
             }
         }
-        if (first != null) return first
-        return ix.byMedia[id]?.firstOrNull { SameFile.byId(it.key.name, it.key.path, it.key.size, name, path, size) }
+        return first
+    }
+
+    /** The entry last seen under this id that is still that file by [SameFile.byId], not one of [skip]. */
+    private fun byIdRule(id: Long, path: String, name: String, size: Long, skip: Set<Long>?): TaggedFile? {
+        if (files.isEmpty()) return null
+        return index.byMedia[id]?.firstOrNull { (skip == null || it.fileId !in skip) && SameFile.byId(it.key.name, it.key.path, it.key.size, name, path, size) }
+    }
+
+    /**
+     * The entries of [items] for an edit, each entry for at most one of them: every photo's own entry (print and id) first, then
+     * entries that only match by print, then by the id rule. A photo that only matches an entry already taken by another gets
+     * none (the edit makes it a new one), so one bulk edit can never write two photos into one entry.
+     */
+    private fun resolveForEdit(items: List<MediaItem>): Array<TaggedFile?> {
+        val found = arrayOfNulls<TaggedFile>(items.size)
+        if (files.isEmpty()) return found
+        val claimed = HashSet<Long>()
+        for (pass in 0..2) {
+            for (i in items.indices) {
+                if (found[i] != null) continue
+                val item = items[i]
+                val e = when (pass) {
+                    0 -> byPrint(item.id, item.relativePath, item.name, item.sizeBytes, exactId = true, skip = claimed)
+                    1 -> byPrint(item.id, item.relativePath, item.name, item.sizeBytes, exactId = false, skip = claimed)
+                    else -> byIdRule(item.id, item.relativePath, item.name, item.sizeBytes, skip = claimed)
+                } ?: continue
+                found[i] = e
+                claimed += e.fileId
+            }
+        }
+        return found
     }
 
     /** Each item's entry, or null; one pass. */
@@ -378,11 +411,11 @@ class TagLibrary private constructor(
         val ops = ArrayList<TagOp>()
         val forgotten = ArrayList<Long>()
         val deltas = ArrayList<FileDelta>()
-        val seen = HashSet<Long>()
         var nextFile = nextFileId
-        for (item in items) {
-            if (!seen.add(item.id)) continue
-            val old = entryOf(item)
+        val distinct = items.distinctBy { it.id }
+        val resolved = resolveForEdit(distinct)
+        for ((i, item) in distinct.withIndex()) {
+            val old = resolved[i]
             if (old == null && onlyKnown) continue
             val key = TagKey.of(item)
             val edited = change((old ?: TaggedFile(nextFile, key)).copy(key = key, missingSinceMs = 0))
