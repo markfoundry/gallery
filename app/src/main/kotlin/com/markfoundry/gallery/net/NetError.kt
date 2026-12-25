@@ -1,0 +1,42 @@
+package com.markfoundry.gallery.net
+
+import java.io.IOException
+
+/**
+ * Why a model download could not even start or carry on, as a type the screens and the worker can act on. Thrown by the
+ * gateway ([ModelGateway]) and by the transport; each one says whether trying again later can help ([retryable]).
+ * Two errors are equal when they are the same kind with the same message, so tests can compare them.
+ */
+sealed class NetError(message: String, cause: Throwable? = null) : IOException(message, cause) {
+    /** The switch for this model is off: no connection was opened. */
+    class ConsentRequired(val modelId: String) : NetError("Downloads are not allowed for $modelId")
+
+    /** The address is not a web address at all, or has a user name in it. */
+    class BadUrl : NetError("The address is not valid")
+
+    /** Anything but https. */
+    class InsecureUrl(val scheme: String?) : NetError("Only https addresses are allowed (not ${scheme ?: "none"})")
+
+    /** The host is not one of the sources in the catalogue (or a documented CDN host of one). */
+    class HostNotAllowed(val host: String) : NetError("$host is not an allowed download source")
+
+    class TooManyRedirects : NetError("The server redirected too many times")
+
+    /** The server answered with something other than the file. */
+    class HttpStatus(val code: Int) : NetError("The server answered $code")
+
+    /** The connection failed or broke: offline, a timeout, a reset, a certificate that did not check out. */
+    class Unreachable(cause: Throwable) : NetError("The connection failed: ${cause.message ?: cause.javaClass.simpleName}", cause)
+
+    /** Whether the same request can work later: a broken connection or a busy server, never a refusal or a missing file. */
+    val retryable: Boolean
+        get() = when (this) {
+            is Unreachable -> true
+            is HttpStatus -> code == 408 || code == 429 || code in 500..599
+            else -> false
+        }
+
+    override fun equals(other: Any?): Boolean = other is NetError && other::class == this::class && other.message == message
+
+    override fun hashCode(): Int = javaClass.hashCode() * 31 + (message?.hashCode() ?: 0)
+}

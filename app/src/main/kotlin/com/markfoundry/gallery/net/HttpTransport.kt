@@ -1,0 +1,37 @@
+package com.markfoundry.gallery.net
+
+import java.io.Closeable
+import java.io.IOException
+import java.io.InputStream
+
+/** One answer: the status, the headers the downloader reads, and the body (only for a 2xx answer). Close it when done. */
+class HttpResponse(
+    val code: Int,
+    private val headers: Map<String, String>,
+    val body: InputStream?,
+    private val onClose: () -> Unit = {},
+) : Closeable {
+    /** The address this answer came from (after redirects); set by the gateway. */
+    var finalUrl: String = ""
+        internal set
+
+    fun header(name: String): String? = headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+    override fun close() {
+        try {
+            body?.close()
+        } catch (_: IOException) {
+            // Closing a half-read body can fail; there is nothing left to do with it.
+        }
+        onClose()
+    }
+}
+
+/**
+ * Sends one GET and returns its answer, without following redirects. The only implementation that opens a connection is
+ * [JdkTransport]; the gateway and the downloader see only this, so tests can count requests (zero means no socket).
+ */
+interface HttpTransport {
+    @Throws(NetError::class)
+    fun get(url: String, headers: Map<String, String>): HttpResponse
+}
