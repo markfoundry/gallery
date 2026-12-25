@@ -2,6 +2,9 @@
 
 Which screens and components follow the Dot look (DESIGN-DOT), and how that was checked. "Emulator" means seen on
 the stax_test emulator in Dot (light, and dark where noted) on 25 Dec 2026. "Code" means read and compiled only.
+The emulator build predates the last review fixes (one vault snackbar call site, the manage-media sheet handle and
+heading, memory card placeholders, seek bar value reads, two Standard heading guards, the folder row role); those are
+code only.
 
 Every Dot change sits behind `LocalUiStyle.current.isDot` or a kit wrapper, so the other looks render as before.
 `DotKitGuardTest` fails when a screen imports a guarded Material component (sheets, dialogs, menus, pickers, sliders,
@@ -69,7 +72,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Editor top bar, Save flow and its dialog; Edit date option rows | Owned by the save-options work; allow-listed until it lands |
 | Date picker mode toggle (filled pencil) | Drawn inside Material's picker, no slot |
 | Editor canvas rounded corners (`EditorCanvas.kt`) | Outside the tool panels this pass could touch |
-| Dialog titles and button labels | Sans and sentence case; would belong in the `AlertDialog` wrapper |
+| Dialog titles and button labels | Titles stay sans; button case is mixed (some call sites use `dotCase`, others not). Belongs in the `AlertDialog` wrapper |
 | People: review overflow menu, name field shape, page transitions under the shutter | Material internals or out of this pass |
 | Vault headlines, About card | Long sentences stay sans |
 | Fast scroller bubble | `FastScroller.kt` is perf-tuned and was left alone |
