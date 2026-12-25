@@ -133,14 +133,16 @@ class MediaStoreScanSource(context: Context) : ScanSource {
 
     override fun generations(): Map<Long, Long> {
         val out = HashMap<Long, Long>()
-        val args = Bundle().apply {
-            putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, MediaQuery.SELECTION)
+        fun args(selection: String) = Bundle().apply {
+            putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
             putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
         }
-        resolver.query(
-            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
-            arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.GENERATION_MODIFIED), args, null,
-        )?.use { c -> while (c.moveToNext()) out[c.getLong(0)] = c.getLong(1) }
+        MediaQuery.both(null, MediaQuery.liveGate) {
+            resolver.query(
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL),
+                arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.GENERATION_MODIFIED), args(it), null,
+            )
+        }?.use { c -> while (c.moveToNext()) out[c.getLong(0)] = c.getLong(1) }
         return out
     }
 

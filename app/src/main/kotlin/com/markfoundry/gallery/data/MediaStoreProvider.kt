@@ -25,7 +25,8 @@ class MediaStoreProvider(context: Context) : MediaProvider {
     }
 
     override fun readAll(window: Int, onWindow: (List<IndexRow>) -> Unit, onProgress: (read: Int, total: Int) -> Unit): List<IndexRow>? =
-        // Newest files first, so a first build's first window holds what the top of the grid shows.
+        // Newest files first, so a first build's first window holds what the top of the grid shows (typed rows come
+        // first, then the few untyped ones, each half newest first).
         query(IndexRowReader.PROJECTION, "Index.readAll.query", sort = "${C.DATE_MODIFIED} DESC") { c ->
             val reader = IndexRowReader(c, HiddenFolders.primary())
             val total = c.count
@@ -66,14 +67,14 @@ class MediaStoreProvider(context: Context) : MediaProvider {
     }
 
     private fun <T> query(projection: Array<String>, section: String, extra: String? = null, extraArgs: List<String> = emptyList(), sort: String? = null, read: (Cursor) -> T): T? = try {
-        traced(section) { app.contentResolver.query(uri, projection, args(extra, extraArgs, sort), null)?.filled() }?.use(read)
+        traced(section) { MediaQuery.both(extra, MediaQuery.liveGate) { app.contentResolver.query(uri, projection, args(it, extraArgs, sort), null) }?.filled() }?.use(read)
     } catch (e: Exception) {
         Log.w(TAG, "query: $section failed", e)
         null
     }
 
-    private fun args(extra: String?, extraArgs: List<String>, sort: String?) = Bundle().apply {
-        putString(ContentResolver.QUERY_ARG_SQL_SELECTION, MediaQuery.selection(extra))
+    private fun args(selection: String, extraArgs: List<String>, sort: String?) = Bundle().apply {
+        putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
         if (extraArgs.isNotEmpty()) putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, extraArgs.toTypedArray())
         putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
         if (sort != null) putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER, sort)

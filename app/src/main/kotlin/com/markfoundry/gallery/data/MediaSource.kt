@@ -42,15 +42,18 @@ object MediaSource {
 
     /** The library, or [MediaRead.Failed] when it could not be read. Use this wherever an empty answer would delete something. */
     fun read(context: Context, trashed: Boolean = false): MediaRead {
-        val args = Bundle().apply {
-            putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, MediaQuery.SELECTION)
+        fun args(selection: String) = Bundle().apply {
+            putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
             putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
         }
         val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val name = if (trashed) "MediaSource.trashed" else "MediaSource.live"
         // The query section ends when the first window of rows is filled; the rest of the read is the row loop.
         val dates = DateOverrideStore.get(context).flow.value
-        return readCursor(dates, HiddenFolders.primary()) { traced("$name.query") { context.contentResolver.query(uri, projection, args, null)?.filled() } }
+        val gate = if (trashed) MediaQuery.trashGate else MediaQuery.liveGate
+        return readCursor(dates, HiddenFolders.primary()) {
+            traced("$name.query") { MediaQuery.both(null, gate) { context.contentResolver.query(uri, projection, args(it), null) }?.filled() }
+        }
     }
 
     /**

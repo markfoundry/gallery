@@ -1,31 +1,121 @@
 package com.markfoundry.gallery.data
 
+import android.database.Cursor
 import com.markfoundry.gallery.domain.FormatKind
+import java.lang.reflect.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class MediaQueryTest {
     @Test
-    fun theSelectionKeepsTheTypedRowsAndAddsUntypedPhotosAndVideosOnly() {
-        val s = MediaQuery.SELECTION
-        assertTrue(s, s.startsWith("media_type IN (1, 3) OR (media_type = 0 AND "))
+    fun theLibraryIsTheTypedQueryAsBeforePlusAnUntypedOne() {
+        // The typed half is main's query, word for word: one query with both halves (an OR, or IN (0, 1, 3)) made
+        // MediaStore's answer several times slower on the emulator (docs/PERFORMANCE.md).
+        assertEquals("media_type IN (1, 3)", MediaQuery.TYPED)
+        val s = MediaQuery.UNTYPED
+        assertTrue(s, s.startsWith("media_type = 0 AND "))
         assertTrue(s, "mime_type LIKE 'image/%'" in s && "mime_type LIKE 'video/%'" in s)
-        // Audio (2), playlists (4), subtitles (5) and documents (6) are never asked for; neither is a bare mime test
-        // (a type-2 row with a video MIME type would come back otherwise).
+        // Audio (2), playlists (4), subtitles (5) and documents (6) are never asked for.
         assertFalse(s, "audio" in s)
-        assertFalse(s, Regex("""^\s*mime_type""").containsMatchIn(s))
         // Hidden folders and files (a name starting with a dot) stay out, as MediaStore keeps them out of its typed rows.
         assertTrue(s, "relative_path NOT LIKE '.%'" in s && "relative_path NOT LIKE '%/.%'" in s && "_display_name NOT LIKE '.%'" in s)
     }
 
     @Test
-    fun anExtraConditionIsAndedWithTheWholeSelection() {
-        // Without the brackets, "a OR b AND c" would let every typed row through.
-        assertEquals("(${MediaQuery.SELECTION}) AND _id IN (?)", MediaQuery.selection("_id IN (?)"))
-        assertEquals(MediaQuery.SELECTION, MediaQuery.selection(null))
+    fun anExtraConditionIsAndedWithEachHalf() {
+        assertEquals(listOf("(${MediaQuery.TYPED}) AND _id IN (?)", "(${MediaQuery.UNTYPED}) AND _id IN (?)"), MediaQuery.selections("_id IN (?)"))
+        assertEquals(listOf(MediaQuery.TYPED, MediaQuery.UNTYPED), MediaQuery.selections(null))
+    }
+
+    @Test
+    fun bothHalvesAreReadOrTheReadFails() {
+        val typed = FakeCursor()
+        val untyped = FakeCursor()
+        val asked = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        assertNotNull(MediaQuery.both(null) { sel -> asked += sel; if (sel == MediaQuery.TYPED) typed.cursor else untyped.cursor })
+        assertEquals(setOf(MediaQuery.TYPED, MediaQuery.UNTYPED), asked)
+        assertFalse(typed.closed || untyped.closed)
+
+        // Either half missing: no library (a half-read library would look like deletions), and nothing left open.
+        val a = FakeCursor()
+        assertNull(MediaQuery.both(null) { sel -> if (sel == MediaQuery.TYPED) a.cursor else null })
+        assertTrue(a.closed)
+        val b = FakeCursor()
+        assertNull(MediaQuery.both(null) { sel -> if (sel == MediaQuery.TYPED) null else b.cursor })
+        assertTrue(b.closed)
+    }
+
+    @Test
+    fun aFailingHalfClosesTheOtherAndIsNotSwallowed() {
+        for (failing in listOf(MediaQuery.TYPED, MediaQuery.UNTYPED)) {
+            val other = FakeCursor()
+            try {
+                MediaQuery.both(null) { sel -> if (sel == failing) error("provider died") else other.cursor }
+                fail("the exception is not swallowed")
+            } catch (e: IllegalStateException) {
+                assertEquals("provider died", e.message)
+                assertTrue(failing, other.closed)
+            }
+        }
+    }
+
+    @Test
+    fun theUntypedHalfIsAskedAgainOnlyAMinuteAfterAReadFoundNone() {
+        var now = 1_000L
+        val gate = UntypedGate(MediaQuery.UNTYPED_RECHECK_MS) { now }
+        assertTrue("a new process always asks", gate.ask())
+        gate.saw(0)
+        assertFalse(gate.ask())
+        now += MediaQuery.UNTYPED_RECHECK_MS - 1
+        assertFalse(gate.ask())
+        now += 1
+        assertTrue(gate.ask())
+        gate.saw(2)
+        now += 10 * MediaQuery.UNTYPED_RECHECK_MS
+        assertTrue("while untyped rows exist every read asks", gate.ask())
+        gate.saw(2)
+        assertTrue(gate.ask())
+    }
+
+    @Test
+    fun aClosedGateRunsOnlyTheTypedQueryAndAWholeReadSetsIt() {
+        var now = 0L
+        val gate = UntypedGate(MediaQuery.UNTYPED_RECHECK_MS) { now }
+        val asked = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val none = FakeCursor(count = 0)
+        assertNotNull(MediaQuery.both(null, gate) { sel -> asked += sel; if (sel == MediaQuery.TYPED) FakeCursor().cursor else none.cursor })
+        assertEquals(2, asked.size)
+        assertFalse("no untyped row: the gate closes", gate.ask())
+
+        asked.clear()
+        val typed = FakeCursor()
+        assertTrue(MediaQuery.both(null, gate) { sel -> asked += sel; typed.cursor } === typed.cursor)
+        assertEquals(listOf(MediaQuery.TYPED), asked)
+
+        // A fetch by id (an extra condition) says nothing about the whole library.
+        now += MediaQuery.UNTYPED_RECHECK_MS
+        MediaQuery.both("_id IN (?)", gate) { FakeCursor(count = 0).cursor }
+        assertTrue(gate.ask())
+        MediaQuery.both(null, gate) { sel -> if (sel == MediaQuery.TYPED) FakeCursor().cursor else FakeCursor(count = 1).cursor }
+        now += 10 * MediaQuery.UNTYPED_RECHECK_MS
+        assertTrue(gate.ask())
+    }
+
+    private class FakeCursor(private val count: Int = 0) {
+        @Volatile var closed = false
+        val cursor: Cursor = Proxy.newProxyInstance(Cursor::class.java.classLoader, arrayOf(Cursor::class.java)) { _, m, _ ->
+            when (m.name) {
+                "close" -> { closed = true; null }
+                "isClosed" -> closed
+                "getCount" -> count
+                else -> null
+            }
+        } as Cursor
     }
 
     @Test
