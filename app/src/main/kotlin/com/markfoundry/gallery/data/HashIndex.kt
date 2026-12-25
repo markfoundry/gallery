@@ -148,10 +148,8 @@ class MediaStoreScanSource(context: Context) : ScanSource {
     override fun open(item: MediaItem): InputStream? =
         resolver.openInputStream(if (canLocate) MediaStore.setRequireOriginal(item.uri) else item.uri)
 
-    override fun thumbnail(item: MediaItem): Raster? = try {
+    override fun thumbnail(item: MediaItem): Raster? = decodeOrNull {
         resolver.loadThumbnail(item.uri, Size(256, 256), null).let { bmp -> bmp.toRaster().also { bmp.recycle() } }
-    } catch (_: Exception) {
-        null
     }
 
     override fun hasLocation(item: MediaItem): Boolean {

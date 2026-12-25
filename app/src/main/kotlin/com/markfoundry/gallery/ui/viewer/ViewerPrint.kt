@@ -68,6 +68,9 @@ internal object ViewerPrint {
                 callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
             } catch (e: Exception) {
                 callback.onWriteFailed(e.message)
+            } catch (e: OutOfMemoryError) {
+                // formats: a photo too large to decode for printing fails the print, not the app.
+                callback.onWriteFailed(e.message)
             } finally {
                 pdf.close()
             }
