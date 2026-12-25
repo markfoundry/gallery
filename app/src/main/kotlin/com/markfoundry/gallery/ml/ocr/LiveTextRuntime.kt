@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.ml.ocr
 
 import android.content.Context
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.data.SqliteTextIndexStore
 import com.markfoundry.gallery.data.TextCounts
 import com.markfoundry.gallery.domain.Snippet

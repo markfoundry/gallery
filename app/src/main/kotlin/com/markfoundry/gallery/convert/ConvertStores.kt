@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.convert
 
 import android.content.Context
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.OrganizeStores

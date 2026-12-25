@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.settings
 
 import android.content.Context
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors

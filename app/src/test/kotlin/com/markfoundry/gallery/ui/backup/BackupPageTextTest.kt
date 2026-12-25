@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.backup
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupWorkState
 import java.util.Locale
 import org.junit.Assert.assertEquals
@@ -27,7 +28,7 @@ class BackupPageTextTest {
         assertEquals("Connected, 112 GB free", BackupPageText.destination(DestState.CONNECTED, 112_000_000_000L, us))
         assertEquals("Connected", BackupPageText.destination(DestState.CONNECTED, null, us))
         assertEquals("Not connected. Plug it in to back up.", BackupPageText.destination(DestState.NOT_CONNECTED, null, us))
-        assertEquals("Photos can no longer write here. Choose it again.", BackupPageText.destination(DestState.NO_ACCESS, null, us))
+        assertEquals("${AppInfo.NAME} can no longer write here. Choose it again.", BackupPageText.destination(DestState.NO_ACCESS, null, us))
         assertEquals("Checking", BackupPageText.destination(DestState.CHECKING, null, us))
     }
 

@@ -6,7 +6,7 @@ import android.database.Cursor
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns as C
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 
 /**
  * MediaStore for the library index. Every read uses the same selection as [MediaSource] (photos and videos, the trash

@@ -67,7 +67,7 @@ object OpenSourceLicences {
     val models = listOf(
         Library("CLIP ViT-B/32, image and text models (Smart search)", "OpenAI; int8 ONNX export by Xenova on Hugging Face", Licence.MIT_CLIP, emptyList()),
         Library("YuNet face detector (People)", "Shiqi Yu, via the OpenCV Zoo", Licence.MIT_YUNET, emptyList()),
-        Library("SFace face recognizer (People)", "OpenCV Zoo", Licence.APACHE_2, emptyList()),
+        Library("SFace face model (People)", "OpenCV Zoo", Licence.APACHE_2, emptyList()),
         Library("PP-OCRv4 text detector and recognizer (Live Text)", "PaddlePaddle authors (PaddleOCR)", Licence.APACHE_2_PADDLEOCR, emptyList()),
         Library("PP-OCRv4 ONNX conversion (Live Text)", "RapidOCR (RapidAI)", Licence.APACHE_2_RAPIDOCR, emptyList()),
         Library("U-2-Net small, subject cut-out (Cut out subject)", "Xuebin Qin and the U-2-Net authors; ONNX file by the rembg project", Licence.APACHE_2, emptyList()),

@@ -10,7 +10,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.Menu

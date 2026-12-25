@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.models
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.ml.CatalogModel
 import com.markfoundry.gallery.ml.FailureKind
 import com.markfoundry.gallery.ml.ModelCatalog
@@ -137,9 +138,9 @@ class ModelsTextTest {
 
     @Test
     fun theSettingsRowsExplainTheSwitches() {
-        assertEquals("Off. Photos asks before it downloads each model file.", ModelsText.allowLine(allowAll = false, allowed = 0))
-        assertEquals("Off. Photos asks before it downloads each model file. Allowed so far: 2.", ModelsText.allowLine(allowAll = false, allowed = 2))
-        assertTrue(ModelsText.allowLine(allowAll = true, allowed = 0).startsWith("On. Photos downloads the model files its features need, from the sources named in Privacy"))
+        assertEquals("Off. ${AppInfo.NAME} asks before it downloads each model file.", ModelsText.allowLine(allowAll = false, allowed = 0))
+        assertEquals("Off. ${AppInfo.NAME} asks before it downloads each model file. Allowed so far: 2.", ModelsText.allowLine(allowAll = false, allowed = 2))
+        assertTrue(ModelsText.allowLine(allowAll = true, allowed = 0).startsWith("On. ${AppInfo.NAME} downloads the model files its features need, from the sources named in Privacy"))
         assertEquals("Off. Downloads wait for Wi-Fi.", ModelsText.mobileLine(false))
         assertEquals("On. Downloads may use mobile data, but never while roaming.", ModelsText.mobileLine(true))
         // The master switch, said plainly: off withdraws every permission given on a sheet too.

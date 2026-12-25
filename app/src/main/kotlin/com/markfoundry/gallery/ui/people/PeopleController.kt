@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.ui.people
 
 import android.app.Application
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.markfoundry.gallery.data.Access

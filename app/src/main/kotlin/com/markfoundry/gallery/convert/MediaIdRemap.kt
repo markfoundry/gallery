@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.convert
 
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.data.DateKey
 import com.markfoundry.gallery.data.DateOverrides
 import com.markfoundry.gallery.data.SameFile

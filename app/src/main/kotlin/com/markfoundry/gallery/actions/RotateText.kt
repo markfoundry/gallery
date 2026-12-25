@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.edit.SaveNote
 
 /** What the snackbar and the dialog say about a rotate, in plain words (owner request 12-25). */
@@ -55,7 +56,7 @@ object RotateText {
         return Offer(
             kind = OfferKind.HEIC_COPY,
             title = "Rotate as a new HEIC copy?",
-            body = "Photos can't turn this HEIC by its rotation flag, because of how the file is built. " +
+            body = "${AppInfo.NAME} can't turn this HEIC by its rotation flag, because of how the file is built. " +
                 "It can save a rotated copy that is encoded again, at about the same size, but the copy loses what the encoder " +
                 "does not carry: an HDR gain map or tone map, depth and other extra images, the embedded thumbnail, colours beyond 8-bit sRGB, " +
                 "and other metadata such as XMP and maker notes.$location " +

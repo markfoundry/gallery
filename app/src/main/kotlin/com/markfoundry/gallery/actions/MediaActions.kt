@@ -10,7 +10,7 @@ import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -167,7 +167,7 @@ class MediaActions internal constructor(
             }
         } ?: RotateOutcome(WriteResult.CANCELLED, RotateText.stillRotating())
 
-    private fun rotateEngine(port: Rotating = Rotating()) = RotateEngine(port) { where, e -> Log.w(TAG, "rotate: $where: ${e.javaClass.simpleName}: ${e.message}") }
+    private fun rotateEngine(port: Rotating = Rotating()) = RotateEngine(port) { where, e -> Log.w(TAG, "rotate: $where", e) }
 
     /**
      * Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. The

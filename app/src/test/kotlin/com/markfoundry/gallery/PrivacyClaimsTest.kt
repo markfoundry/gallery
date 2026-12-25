@@ -23,7 +23,7 @@ class PrivacyClaimsTest {
     private val repo = File("..")
     private val main = File("src/main")
 
-    private val sentence = "Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."
+    private val sentence = "${AppInfo.NAME} can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."
 
     /** Pages the user or a reviewer reads. Dated review records (docs/REVIEW-*) say what main was at that commit and are not here. */
     private val documents = listOf(
@@ -147,7 +147,7 @@ class PrivacyClaimsTest {
             "Cancel in the app deletes what was fetched so far; Pause keeps it.",
             "WelcomeFact(\"Nothing is sent\", \"x\")",
             "The only requests are for model files you chose, to huggingface.co or github.com.",
-            "Photos can download from huggingface.co or github.com.",
+            "${AppInfo.NAME} can download from huggingface.co or github.com.",
             "It waits for Wi-Fi and a battery that is not low.",
             "A download that is not finished is kept here as .part and .part.json files",
         )
@@ -222,10 +222,10 @@ class PrivacyClaimsTest {
     @Test
     fun theTestScansSeeWhatTheyShould() {
         assertTrue(hits("x", "The app has no internet permission.").isNotEmpty())
-        assertTrue(hits("x", "Internet | **Not asked for.** Photos cannot connect to anything").isNotEmpty())
+        assertTrue(hits("x", "Internet | **Not asked for.** ${AppInfo.NAME} cannot connect to anything").isNotEmpty())
         assertTrue(hits("x", "No network connection of any kind.").isNotEmpty())
         assertTrue(hits("x", "<li class=\"no\">Internet <span>Not requested</span></li>").isNotEmpty())
         assertTrue(hits("x", sentence).isEmpty())
-        assertTrue(hits("x", "Photos goes online only to download model files you choose.").isEmpty())
+        assertTrue(hits("x", "${AppInfo.NAME} goes online only to download model files you choose.").isEmpty())
     }
 }

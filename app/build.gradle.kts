@@ -2,12 +2,42 @@ import com.android.build.api.artifact.SingleArtifact
 import com.markfoundry.gallerybuild.ManifestPolicy
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// The Play upload key. tools/play/make-upload-key.sh (run by the owner) writes the gitignored keystore.properties at the repo
+// root, with the keys storeFile (absolute path), storePassword, keyAlias and keyPassword; no key material is ever in the repo.
+// Without it `assembleRelease` still works (signed with the debug key, for the emulator and for measuring) and says so, but
+// `bundleRelease`, the file Play takes, fails with a message until the key is there.
+val uploadKeyFile = rootProject.file("keystore.properties")
+val uploadKeyProblem: String? = if (!uploadKeyFile.isFile) {
+    "keystore.properties not found at ${uploadKeyFile.path}"
+} else {
+    val found = Properties().apply { uploadKeyFile.inputStream().use { load(it) } }
+    val missing = listOf("storeFile", "storePassword", "keyAlias", "keyPassword").filter { found.getProperty(it).isNullOrBlank() }
+    when {
+        missing.isNotEmpty() -> "keystore.properties has no value for ${missing.joinToString()}"
+        !File(found.getProperty("storeFile")).isFile -> "keystore.properties names a storeFile that does not exist"
+        else -> null
+    }
+}
+val uploadKey: Properties? = if (uploadKeyProblem == null) Properties().apply { uploadKeyFile.inputStream().use { load(it) } } else null
+
+// The app's version for the store: gradle.properties (appVersionCode, appVersionName). Bump both there, see docs/play/BUILD-AND-RELEASE.md.
+val appVersionCodeValue = providers.gradleProperty("appVersionCode").get().toInt()
+val appVersionNameValue = providers.gradleProperty("appVersionName").get()
+
+// The app's name (gradle.properties, appName): the launcher label as the generated string app_name, and AppInfo.NAME / AppInfo.SLUG for the texts.
+val appNameValue = providers.gradleProperty("appName").get()
+val appNameIsFinalValue = providers.gradleProperty("appNameIsFinal").get().toBooleanStrict()
+val appSlugValue = appNameValue.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+check(Regex("""[\p{L}\p{N}][\p{L}\p{N} ._-]*""").matches(appNameValue)) { "appName in gradle.properties may hold letters, digits, spaces, dots, dashes and underscores only: $appNameValue" }
+check(appSlugValue.isNotEmpty()) { "appName in gradle.properties needs at least one letter or digit" }
 
 android {
     namespace = "com.markfoundry.gallery"
@@ -18,21 +48,41 @@ android {
         // 30 = Android 11: trash/delete/write requests, MediaStore generation numbers, loadThumbnail.
         minSdk = 30
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCodeValue
+        versionName = appVersionNameValue
+        resValue("string", "app_name", appNameValue)
+        buildConfigField("String", "APP_NAME", "\"$appNameValue\"")
+        buildConfigField("String", "APP_SLUG", "\"$appSlugValue\"")
+        buildConfigField("boolean", "APP_NAME_IS_FINAL", "$appNameIsFinalValue")
         // ONNX Runtime ships ~75 MB of native code for four ABIs; every phone this runs on (Android 11+) is arm64.
-        // The App Bundle route (Play) would split by ABI on its own; a sideloaded APK needs this.
+        // Kept for the bundle too: the .aab carries arm64-v8a native code only.
         ndk { abiFilters += "arm64-v8a" }
+    }
+
+    if (uploadKey != null) {
+        signingConfigs.create("upload") {
+            storeFile = File(uploadKey.getProperty("storeFile"))
+            storePassword = uploadKey.getProperty("storePassword")
+            keyAlias = uploadKey.getProperty("keyAlias")
+            keyPassword = uploadKey.getProperty("keyPassword")
+        }
     }
 
     buildTypes {
         release {
-            // No release key yet: signed with the debug key, local use only.
-            signingConfig = signingConfigs.getByName("debug")
+            // The upload key when keystore.properties is there, else the debug key (local use only, see requireUploadKey below).
+            signingConfig = signingConfigs.getByName(if (uploadKey != null) "upload" else "debug")
+            // Play shows native crash frames by function name when the bundle carries the symbol table.
+            ndk { debugSymbolLevel = "SYMBOL_TABLE" }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
+        resValues = true
     }
 
     compileOptions {
@@ -44,6 +94,8 @@ android {
     androidResources { noCompress += "onnx" }
 
     packaging {
+        // Native libraries stay uncompressed in the APK and are page aligned (16 KB), so Android 15+ maps them from the file.
+        jniLibs { useLegacyPackaging = false }
         // BouncyCastle's post-quantum parameter tables (Picnic): 1.2 MB the Argon2id vault never reads.
         resources.excludes += "org/bouncycastle/pqc/**"
     }
@@ -117,6 +169,37 @@ abstract class MergedManifestPermissionCheck : DefaultTask() {
         }
     }
 }
+
+/**
+ * The Play artefact needs the upload key: `bundleRelease` stops here, before anything is compiled, unless keystore.properties is
+ * complete (or Android Studio's "Generate Signed Bundle" passes its own key). `-Pplay.localBundle=true` builds the bundle with the
+ * debug key for inspection only (tools/play/verify-release.sh uses it and reports the signing check as FAIL); Play rejects it.
+ * `assembleRelease` without the key prints a warning instead.
+ */
+val requireUploadKey = tasks.register("requireUploadKey") {
+    group = "verification"
+    description = "Fails bundleRelease without the Play upload key; warns on assembleRelease without it."
+    val problem = uploadKeyProblem
+    val studioKey = providers.gradleProperty("android.injected.signing.store.file").isPresent
+    val localBundle = providers.gradleProperty("play.localBundle").orNull == "true"
+    onlyIf { gradle.taskGraph.hasTask(":app:bundleRelease") || gradle.taskGraph.hasTask(":app:assembleRelease") }
+    doLast {
+        if (problem == null || studioKey) return@doLast
+        if (gradle.taskGraph.hasTask(":app:bundleRelease")) {
+            if (!localBundle) {
+                throw GradleException(
+                    "bundleRelease needs the Play upload key: $problem.\n" +
+                        "Create it with `tools/play/make-upload-key.sh` (it asks for the passwords and writes keystore.properties),\n" +
+                        "or pass -Pplay.localBundle=true to build a debug-signed bundle for inspection only (Play rejects it).",
+                )
+            }
+            logger.warn("WARNING: -Pplay.localBundle=true: this bundle is signed with the DEBUG key. Inspection only, Play rejects it.")
+        } else {
+            logger.warn("WARNING: assembleRelease is signed with the DEBUG key ($problem). Fine for the emulator, never for sharing.")
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(requireUploadKey) }
 
 androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
@@ -195,7 +278,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.11.2")
     // People: background face scan (Apache-2.0).
     implementation("androidx.work:work-runtime-ktx:2.11.2")
-    // People: runs the YuNet and SFace face models on the device (MIT). Models are not bundled, see docs/models.md.
+    // People: runs the face models (bundled in assets/models/) and the downloaded models on the device (MIT), see docs/models.md.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     implementation("com.google.crypto.tink:tink-android:1.24.0") // Vault streaming AEAD (Apache-2.0)
     implementation("org.bouncycastle:bcprov-jdk18on:1.79") // Vault PIN KDF, pure-Java Argon2id (MIT)

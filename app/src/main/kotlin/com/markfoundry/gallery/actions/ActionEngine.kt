@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.MediaItem
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -205,7 +206,7 @@ object ActionText {
      * themselves.
      */
     fun lostAnswer(waiting: Boolean, asked: Boolean, allowed: Boolean): String? =
-        if (!waiting && asked && allowed) "Nothing changed: Photos restarted while Android was asking. Try again." else null
+        if (!waiting && asked && allowed) "Nothing changed: ${AppInfo.NAME} restarted while Android was asking. Try again." else null
 
     fun progress(kind: BulkKind, done: Int, total: Int): String = when (kind) {
         BulkKind.TRASH -> "Moving $done of $total to Trash"

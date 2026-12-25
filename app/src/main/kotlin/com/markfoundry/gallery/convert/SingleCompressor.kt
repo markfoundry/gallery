@@ -7,7 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.provider.MediaStore
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.cameraDateMs

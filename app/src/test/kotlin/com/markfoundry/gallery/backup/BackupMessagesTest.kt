@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup
 
+import com.markfoundry.gallery.AppInfo
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -52,7 +53,7 @@ class BackupMessagesTest {
     @Test
     fun aTakenBackGrantAsksToChooseAgain() {
         val m = say(BackupEnd.NoAccess)!!
-        assertEquals("Photos can no longer write to Backup drive", m.title)
+        assertEquals("${AppInfo.NAME} can no longer write to Backup drive", m.title)
         assertEquals("Android took the permission back. Choose the folder or drive again.", m.body)
     }
 
@@ -96,6 +97,6 @@ class BackupMessagesTest {
     fun aFullPhoneAWriteProtectedDriveAndNoPhotoAccessAreNotCalledADisconnectedDrive() {
         assertEquals("Not enough room on this phone", say(BackupEnd.PhoneFull)!!.title)
         assertEquals("Backup drive is write-protected", say(BackupEnd.ReadOnly)!!.title)
-        assertEquals("Photos cannot read your photos and videos", say(BackupEnd.NoLibraryAccess)!!.title)
+        assertEquals("${AppInfo.NAME} cannot read your photos and videos", say(BackupEnd.NoLibraryAccess)!!.title)
     }
 }

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.settings
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.TextCounts
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ml.ocr.TextIndexTuning
@@ -17,7 +18,7 @@ object LiveTextText {
     const val LIMITS = "It reads printed Chinese and English only. It does not read handwriting or Hindi yet, and text that is upside down is missed. " +
         "In small English print it sometimes leaves out the spaces between words."
     const val PRIVACY = "Nothing leaves this phone. Live Text never sends a photo or a word. Its two model files (about 16 MB) are downloaded once, after you say yes, and then run on this phone."
-    const val STORED = "The words it finds are kept in the app's own storage, as plain text that only Photos can open. " +
+    const val STORED = "The words it finds are kept in the app's own storage, as plain text that only ${AppInfo.NAME} can open. " +
         "Photos in the Trash, in hidden albums and in the Vault are never read."
 
     /** The honest paragraph at the top of the page, with how long a first pass over [photos] takes. */

@@ -10,6 +10,7 @@ import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.LocalUris
 import java.io.IOException
 
@@ -36,7 +37,7 @@ private class LocalOnlyDataSource(private val context: Context) : DataSource {
 
     override fun open(dataSpec: DataSpec): Long {
         val scheme = dataSpec.uri.scheme
-        if (!LocalUris.isLocal(scheme)) throw IOException("Photos plays files on this phone only (not $scheme)")
+        if (!LocalUris.isLocal(scheme)) throw IOException("${AppInfo.NAME} plays files on this phone only (not $scheme)")
         val next: DataSource = if (scheme == "content") ContentDataSource(context) else FileDataSource()
         listeners.forEach(next::addTransferListener)
         source = next

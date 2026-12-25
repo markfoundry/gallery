@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.viewer.convert
 
+import com.markfoundry.gallery.AppInfo
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -62,7 +63,7 @@ internal object SingleSheetText {
     const val MEASURING = "Measuring the new size"
     const val NO_HEIC = "This phone can't make HEIC. The JPG stays as it is."
     const val NO_MEMORY = "This picture is too large for this phone's memory at this size. Pick a smaller size."
-    const val NOT_COMPRESSIBLE = "Photos can't compress this file."
+    const val NOT_COMPRESSIBLE = "${AppInfo.NAME} can't compress this file."
     const val NOTHING_TO_SHRINK = "This file has no quality setting and is already smaller than every size here."
     const val REMOVE_LOCATION = "Remove location"
     const val SAVE_COPY = "Save a copy"

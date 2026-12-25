@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.ui.drives
 
 import android.content.Context
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager

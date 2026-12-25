@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.testItem
 import java.io.File
@@ -160,7 +161,7 @@ class ActionEngineTest {
         // Review 1225b, P2 14: the activity was recreated (or the process died) while Android asked; the new screen
         // gets the answer but nothing is waiting to do the write.
         val lost = ActionText.lostAnswer(waiting = false, asked = true, allowed = true)
-        assertEquals("Nothing changed: Photos restarted while Android was asking. Try again.", lost)
+        assertEquals("Nothing changed: ${AppInfo.NAME} restarted while Android was asking. Try again.", lost)
         assertEquals(null, ActionText.lostAnswer(waiting = true, asked = true, allowed = true))
         assertEquals("declined: the user knows", null, ActionText.lostAnswer(waiting = false, asked = true, allowed = false))
         assertEquals("a Trash or Favorites dialog does the change itself", null, ActionText.lostAnswer(waiting = false, asked = false, allowed = true))

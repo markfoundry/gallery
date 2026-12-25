@@ -61,6 +61,12 @@ class NetworkOnlyInNetTest {
     /** Files that may hold a web address of a model host: the catalogue, and nothing else. */
     private val catalogue = "ml/ModelCatalog.kt"
 
+    /**
+     * The privacy policy address (Settings > About > Privacy policy). The app hands it to the browser with ACTION_VIEW: the user
+     * leaves the app, and the app opens no connection. `PrivacyLinksTest` checks that this file holds one https address and nothing else.
+     */
+    private val privacyLink = "ui/settings/PrivacyLinks.kt"
+
     private val address = Regex("""https?://[^\s"')]+""")
 
     private fun code(source: String): List<Pair<Int, String>> = SourceScan.codeLines(source)
@@ -188,7 +194,7 @@ class NetworkOnlyInNetTest {
 
     @Test
     fun webAddressesAreOnlyInTheCatalogueAndTheGateway() {
-        val found = appSources().filterNot { (rel, _) -> rel.startsWith(net) || rel == catalogue }.flatMap { (rel, f) ->
+        val found = appSources().filterNot { (rel, _) -> rel.startsWith(net) || rel == catalogue || rel == privacyLink }.flatMap { (rel, f) ->
             code(f.readText()).flatMap { (n, line) ->
                 address.findAll(line).map { it.value }.filter { a -> addressAllowed.none { (prefix, _) -> a.startsWith(prefix) } }.map { "$rel:$n: $it" }.toList()
             }

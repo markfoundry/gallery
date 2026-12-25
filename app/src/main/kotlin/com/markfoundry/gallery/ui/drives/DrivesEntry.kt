@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.ui.drives
 
 import android.net.Uri
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupLedger
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupTargetIds
@@ -231,7 +232,7 @@ private fun DriveList(
                 Icons.Outlined.Usb,
                 "No drives or folders yet",
                 Modifier.padding(padding),
-                body = "Choose a USB drive, memory card or any folder. Photos can then show its photos and videos and copy the ones you pick to this phone. It never changes anything on the drive.",
+                body = "Choose a USB drive, memory card or any folder. ${AppInfo.NAME} can then show its photos and videos and copy the ones you pick to this phone. It never changes anything on the drive.",
                 actionLabel = "Add a drive or folder",
                 onAction = { pick.launch(null) },
             )
@@ -243,7 +244,7 @@ private fun DriveList(
             ) {
                 item(key = "intro") {
                     Text(
-                        "Photos shows what is in these and copies what you pick to this phone. It never changes anything on a drive.",
+                        "${AppInfo.NAME} shows what is in these and copies what you pick to this phone. It never changes anything on a drive.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.s),

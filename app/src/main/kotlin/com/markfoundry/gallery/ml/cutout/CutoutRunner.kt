@@ -2,7 +2,7 @@ package com.markfoundry.gallery.ml.cutout
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.data.MediaItem
 import kotlin.system.measureTimeMillis
 

@@ -10,7 +10,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.provider.MediaStore
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import androidx.exifinterface.media.ExifInterface
 import androidx.heifwriter.HeifWriter
 import com.markfoundry.gallery.data.MediaItem
@@ -67,7 +67,7 @@ internal object RotateEncoders {
             if (heic) heic(app, turned, carried) else BitmapEncoder(app.cacheDir, turned, format, carried)
         } catch (e: Throwable) {
             // Out of memory included: the original is untouched and the screen offers the way on.
-            Log.w(TAG, "create: ${item.id} (${item.mime}) as ${format.name}: ${e.javaClass.simpleName}: ${e.message}")
+            Log.w(TAG, "create: ${item.id} (${item.mime}) as ${format.name}", e)
             null
         }
     }
@@ -100,7 +100,7 @@ internal object RotateEncoders {
             }
             ExifPayload.fromJpeg(tmp.readBytes())
         } catch (e: Exception) {
-            Log.w(TAG, "exifBlock: ${e.javaClass.simpleName}: ${e.message}")
+            Log.w(TAG, "exifBlock", e)
             null
         } finally {
             tmp.delete()
@@ -133,7 +133,7 @@ internal object RotateEncoders {
                 }
                 out
             } catch (e: Throwable) {
-                Log.w(TAG, "encode: ${format.name} at $quality: ${e.javaClass.simpleName}: ${e.message}")
+                Log.w(TAG, "encode: ${format.name} at $quality", e)
                 out.delete()
                 null
             }
@@ -166,7 +166,7 @@ internal object RotateEncoders {
                 }
                 out
             } catch (e: Throwable) {
-                Log.w(TAG, "encode: HEIC at $quality: ${e.javaClass.simpleName}: ${e.message}")
+                Log.w(TAG, "encode: HEIC at $quality", e)
                 out.delete()
                 null
             }
@@ -234,7 +234,7 @@ internal object RotateEncoders {
             bitmap.recycle()
         }
     } catch (e: Throwable) {
-        Log.w(TAG, "probe: ${file.name}: ${e.javaClass.simpleName}: ${e.message}")
+        Log.w(TAG, "probe", e)
         null
     }
 

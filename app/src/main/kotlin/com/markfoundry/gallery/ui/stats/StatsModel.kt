@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.ui.stats
 
 import android.content.Context
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable

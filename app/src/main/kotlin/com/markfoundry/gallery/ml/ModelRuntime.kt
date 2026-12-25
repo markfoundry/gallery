@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.ml
 
 import android.content.Context
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.ml.smart.ModelPhase
 import com.markfoundry.gallery.ml.smart.SmartRuntime
 import com.markfoundry.gallery.ml.smart.SmartScheduler

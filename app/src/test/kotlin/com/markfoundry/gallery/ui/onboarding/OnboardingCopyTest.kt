@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.onboarding
 
+import com.markfoundry.gallery.AppInfo
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,9 +32,17 @@ class OnboardingCopyTest {
     }
 
     @Test
+    fun theWelcomeCountsTheLooksTheAppHas() {
+        // The text said "Four Looks" for a while after the fifth (Dot) arrived.
+        val words = mapOf(3 to "Three", 4 to "Four", 5 to "Five", 6 to "Six", 7 to "Seven")
+        val shape = OnboardingCopy.FACTS.single { it.title == "Yours to shape" }.body
+        assertTrue(shape, shape.startsWith("${words.getValue(com.markfoundry.gallery.settings.LookPresets.all.size)} Looks"))
+    }
+
+    @Test
     fun theWelcomeHasThreeFacts() {
         assertEquals(listOf("Nothing of yours is sent", "Trash first", "Yours to shape"), OnboardingCopy.FACTS.map { it.title })
-        assertEquals("Photos goes online only to download model files you choose. Never your photos or data.", OnboardingCopy.FACTS.first().body)
+        assertEquals("${AppInfo.NAME} goes online only to download model files you choose. Never your photos or data.", OnboardingCopy.FACTS.first().body)
         assertEquals("Your photos stay on this phone", OnboardingCopy.HEADLINE.replace('\n', ' '))
     }
 
@@ -41,7 +50,7 @@ class OnboardingCopyTest {
     fun theSheetNamesTheAppFromItsResource() {
         val body = OnboardingCopy.sheetBody("Loupe")
         assertTrue(body.endsWith("Allow media management and Loupe can do it in one tap."))
-        assertFalse(body.contains("Photos can"))
+        assertFalse(body.contains("${AppInfo.NAME} can"))
     }
 
     @Test

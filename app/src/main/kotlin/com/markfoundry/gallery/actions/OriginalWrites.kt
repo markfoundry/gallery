@@ -9,7 +9,7 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import androidx.exifinterface.media.ExifInterface
 import coil3.SingletonImageLoader
 import com.markfoundry.gallery.data.DateChange

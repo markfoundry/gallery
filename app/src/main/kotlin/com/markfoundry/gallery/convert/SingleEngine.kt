@@ -4,7 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.os.Process
 import android.provider.MediaStore
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.actions.ActionStatus
 import com.markfoundry.gallery.actions.LibraryCopies
 import com.markfoundry.gallery.actions.MediaActions
@@ -285,7 +285,7 @@ class SingleEngine private constructor(private val app: Context) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                Log.e(TAG, "start: ${kind.name} failed", e)
+                Log.e(TAG, "start: $kind failed", e)
                 say(if (kind == SingleText.Kind.CONVERT) SingleText.CONVERT_FAILED else SingleText.COMPRESS_FAILED)
             } finally {
                 _state.value = State()

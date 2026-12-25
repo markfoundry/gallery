@@ -2,7 +2,7 @@ package com.markfoundry.gallery.perf
 
 import android.content.Context
 import android.os.PowerManager
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 
 /**
  * The phone's thermal status (`PowerManager.THERMAL_STATUS_*`, 0 none to 6 shutdown), kept up to date by Android's

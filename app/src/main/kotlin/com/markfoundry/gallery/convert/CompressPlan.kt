@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.convert
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.edit.ExifCarry
 import com.markfoundry.gallery.edit.ReplaceBlock
 import com.markfoundry.gallery.settings.SaveEditMode
@@ -75,7 +76,7 @@ object CompressPlan {
     /** The copy's line under "Save a copy": the date goes into the file, the location only when it is read, and not when the owner removes it. */
     fun copyLine(name: String, stripLocation: Boolean, canReadLocation: Boolean): String = "$name next to the original. " + when {
         stripLocation -> "The date is kept and the location is removed."
-        !canReadLocation -> "The date is kept. The location is not: Photos is not allowed to read photo locations."
+        !canReadLocation -> "The date is kept. The location is not: ${AppInfo.NAME} is not allowed to read photo locations."
         else -> "Date and location are kept."
     }
 

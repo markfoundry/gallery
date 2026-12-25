@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelConsent
 import java.io.File
@@ -111,7 +112,7 @@ class PrivacyReportTest {
     fun theStatementIsReadFromTheRealPermissionList() {
         val on = PrivacyReport.statement(merged)
         assertEquals("Internet only for model downloads", on.title)
-        assertEquals("Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier.", on.body)
+        assertEquals("${AppInfo.NAME} can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier.", on.body)
         assertTrue(on.connects)
         val off = PrivacyReport.statement(merged - PrivacyReport.INTERNET)
         assertEquals("No internet permission", off.title)

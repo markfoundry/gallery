@@ -59,6 +59,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
@@ -247,7 +248,7 @@ fun AlbumDetailScreen(
                     Icons.Outlined.PhotoAlbum,
                     "This album is gone",
                     Modifier.padding(padding).appear(),
-                    body = "It was deleted. Its photos are still in Photos.",
+                    body = "It was deleted. Its photos are still in ${AppInfo.NAME}.",
                     actionLabel = "Back",
                     onAction = onBack,
                 )
@@ -270,7 +271,7 @@ fun AlbumDetailScreen(
                     Icons.Outlined.PhotoAlbum,
                     "This album is empty",
                     Modifier.padding(padding).appear(),
-                    body = "Select photos anywhere in Photos, then choose Add to album.",
+                    body = "Select photos anywhere in ${AppInfo.NAME}, then choose Add to album.",
                 )
                 shown.isEmpty() -> EmptyState(Icons.Outlined.FolderOpen, "This album is empty", Modifier.padding(padding).appear())
                 else -> MediaGrid(

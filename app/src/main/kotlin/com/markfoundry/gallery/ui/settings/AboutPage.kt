@@ -6,19 +6,24 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Copyright
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Gavel
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.settings.OpenSourceLicences
 import com.markfoundry.gallery.ui.components.IconWell
@@ -49,10 +55,14 @@ import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Version, the working name, the licence and the network promise. Nothing here opens a link. */
+/**
+ * Version, the licence, what stays on this phone, the network promise and, once [PrivacyLinks.POLICY_URL] is set, the privacy
+ * policy. That row is the only link: it leaves the app for the browser (ACTION_VIEW), the app opens no connection for it.
+ */
 @Composable
 fun AboutCard(facts: PackageFacts, shape: Shape, flash: Boolean) {
     val name = stringResource(R.string.app_name)
+    val context = LocalContext.current
     RowSurface(shape, highlight = flash) {
         Column(Modifier.padding(Spacing.cardPadding)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
@@ -62,17 +72,32 @@ fun AboutCard(facts: PackageFacts, shape: Shape, flash: Boolean) {
                     Text("Version ${facts.versionName} (${facts.versionCode})", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            AboutLine(Icons.AutoMirrored.Outlined.Label, "Working name", "\"$name\" is a working name. The final name is chosen before the store release.")
-            AboutLine(
-                Icons.Outlined.Gavel, "Licence",
-                "PolyForm Strict 1.0.0. Free for personal and other noncommercial use. Sharing copies and making changed versions are not allowed.",
-            )
-            AboutLine(Icons.Outlined.Copyright, "Copyright", "Copyright (c) 2026 Priyanshu Garg")
-            AboutLine(
-                Icons.Outlined.CloudDownload, "Network",
-                "No links, no update checks, no account. The only connection Photos makes is a model download you allowed.",
-            )
+            if (!AppInfo.NAME_IS_FINAL) AboutLine(Icons.AutoMirrored.Outlined.Label, AboutText.WORKING_NAME_TITLE, AboutText.WORKING_NAME)
+            AboutLine(Icons.Outlined.Gavel, AboutText.LICENCE_TITLE, AboutText.LICENCE)
+            AboutLine(Icons.Outlined.Copyright, "Copyright", AboutText.COPYRIGHT)
+            AboutLine(Icons.Outlined.PhoneAndroid, AboutText.ON_PHONE_TITLE, AboutText.ON_PHONE)
+            AboutLine(Icons.Outlined.CloudDownload, "Network", AboutText.network(PrivacyLinks.shown))
+            if (PrivacyLinks.shown) {
+                AboutLink(Icons.Outlined.PrivacyTip, AboutText.POLICY_TITLE, AboutText.POLICY) { PrivacyLinks.open(context) }
+            }
         }
+    }
+}
+
+/** One line of the card that opens something outside the app: 48 dp tall at least, announced as a button that opens the browser. */
+@Composable
+private fun AboutLink(icon: ImageVector, title: String, text: String, onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = Spacing.m).heightIn(min = Spacing.touchTarget)
+            .clickable(role = Role.Button, onClickLabel = AboutText.POLICY_OPENS, onClick = onOpen),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -93,7 +118,7 @@ fun LicencesLink(shape: Shape, flash: Boolean, onOpen: () -> Unit) {
     val groups = remember { OpenSourceLicences.byLicence() }
     NavRow(
         "Open source licences",
-        "${OpenSourceLicences.all.size} libraries under ${groups.size} licences, and the Smart search model",
+        "${OpenSourceLicences.all.size} libraries under ${groups.size} licences, and ${OpenSourceLicences.models.size} models",
         shape,
         onClick = onOpen,
         icon = Icons.Outlined.Gavel,
@@ -110,7 +135,7 @@ fun LicenceTexts(flash: Boolean) {
     val groups = remember { OpenSourceLicences.byLicence() }
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupGap)) {
         Text(
-            "Photos is built with these libraries. Each one is used under the licence shown with it.",
+            "${AppInfo.NAME} is built with these libraries. Each one is used under the licence shown with it.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = Spacing.xs),

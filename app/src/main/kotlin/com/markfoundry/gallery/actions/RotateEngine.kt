@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.FormatSniffer
 import java.io.Closeable
@@ -223,7 +224,7 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
                 if (plan.reason == HeifLayout.SEQUENCE) return RotateOutcome(WriteResult.FAILED, "HEIC image sequences can't be rotated here: only the first frame would be kept.")
                 // Never a weaker copy on its own: the user is told what the encode loses and says yes first.
                 log("heif", HeifUnsupported(plan.reason))
-                return RotateOutcome(WriteResult.FAILED, "Photos can't turn this HEIC by its rotation flag.", RotateText.heicOffer(port.canReadLocation))
+                return RotateOutcome(WriteResult.FAILED, "${AppInfo.NAME} can't turn this HEIC by its rotation flag.", RotateText.heicOffer(port.canReadLocation))
             }
             plan as HeifRotate.Plan.Ok
             // What the phone shows of the original: if it shows nothing, a turned file cannot be checked either.
@@ -423,7 +424,7 @@ class RotateEngine(private val port: RotatePort, private val log: (where: String
             temp.delete()
         } ?: return failed()
         val expected = shown.turned(degrees)
-        val encoder = port.encoder(item, degrees, format) ?: return offer(item, name, "Photos could not turn this $name photo without changing its format.")
+        val encoder = port.encoder(item, degrees, format) ?: return offer(item, name, "${AppInfo.NAME} could not turn this $name photo without changing its format.")
         encoder.use {
             val lossy = format == ReencodeFormat.WEBP_LOSSY || format == ReencodeFormat.HEIC
             val found: File? = if (lossy) {

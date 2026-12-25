@@ -102,7 +102,7 @@ class ConvertRun(
                 one(e.planned, o, quality)
             } catch (x: Exception) {
                 // Not a crash (those end the process and the next run recovers): roll this photo back now.
-                log("run: ${e.sourceId} failed: $x")
+                log("run: ${e.sourceId} failed: ${x.javaClass.simpleName}")
                 rollBack(e.sourceId)
                 0L
             }

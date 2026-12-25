@@ -3,7 +3,7 @@ package com.markfoundry.gallery.backup
 import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.net.Uri
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.markfoundry.gallery.data.Access

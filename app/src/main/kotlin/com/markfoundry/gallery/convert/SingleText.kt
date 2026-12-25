@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.convert
 
+import com.markfoundry.gallery.AppInfo
+
 /** The lines of the single-photo tools, in one place so the sheet, the snackbar and TalkBack say the same. */
 object SingleText {
     enum class Kind { CONVERT, COMPRESS }
@@ -10,7 +12,7 @@ object SingleText {
     const val COMPRESS_FAILED = "Could not compress. Nothing was changed."
     const val LEFTOVERS = "The last conversion still has something to put right (a tag or album could not move back yet). Try again in a moment."
     const val UNDO_BUSY = "Another conversion is running. Try Undo again when it ends."
-    const val NO_ACTIONS = "Photos cannot ask Android to move the JPG to Trash from here. Open the photo again and retry, or keep the JPG."
+    val NO_ACTIONS = "${AppInfo.NAME} cannot ask Android to move the JPG to Trash from here. Open the photo again and retry, or keep the JPG."
 
     /**
      * What a conversion run did. [name] is the new file's name when exactly one was made. [trashed]: JPGs now in Trash.

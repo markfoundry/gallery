@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOn
 import androidx.compose.material.icons.outlined.Replay10
 import androidx.compose.material.icons.outlined.Share
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -189,7 +190,7 @@ fun AudioEntry(onBack: () -> Unit) {
                         Icons.Outlined.MusicOff,
                         "Allow audio",
                         Modifier.padding(padding),
-                        body = "Photos lists your music, recordings and voice notes only if you allow it. Nothing leaves this phone.",
+                        body = "${AppInfo.NAME} lists your music, recordings and voice notes only if you allow it. Nothing leaves this phone.",
                         actionLabel = if (state == AudioAccess.State.DENIED) "Allow audio" else "Open settings",
                         onAction = {
                             if (state == AudioAccess.State.DENIED) {

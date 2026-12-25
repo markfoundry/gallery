@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.editor
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.actions.ReplaceProblem
 import com.markfoundry.gallery.edit.AdjustParam
 import com.markfoundry.gallery.edit.FilterSpec
@@ -76,7 +77,7 @@ object EditorCopy {
     fun replaceFailed(problem: ReplaceProblem): String = when (problem) {
         ReplaceProblem.RESTORED -> "Could not replace the original. It is as it was."
         ReplaceProblem.SAVED_AS_COPY -> "Could not replace the original. Its old version was saved as a copy next to it."
-        ReplaceProblem.KEPT_IN_APP -> "Could not replace the original. Its old version is kept in Photos for an hour: try Restore original."
+        ReplaceProblem.KEPT_IN_APP -> "Could not replace the original. Its old version is kept in ${AppInfo.NAME} for an hour: try Restore original."
         ReplaceProblem.NO_SPACE -> "Not enough free space for a backup of the original. Nothing changed."
         ReplaceProblem.LOCATION_HIDDEN -> ReplaceBlock.LOCATION_HIDDEN.text
         ReplaceProblem.COULD_NOT_ASK -> "Android could not ask to change this photo. Nothing changed."

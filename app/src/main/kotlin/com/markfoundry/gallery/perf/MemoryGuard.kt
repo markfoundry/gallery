@@ -3,7 +3,7 @@ package com.markfoundry.gallery.perf
 import android.app.ActivityManager
 import android.content.Context
 import android.os.SystemClock
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 

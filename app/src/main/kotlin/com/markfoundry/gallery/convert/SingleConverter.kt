@@ -9,7 +9,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.actions.BackupState
 import com.markfoundry.gallery.actions.OpenSource
 import com.markfoundry.gallery.actions.OriginalBackups

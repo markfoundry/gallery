@@ -3,6 +3,7 @@ package com.markfoundry.gallery.backup
 import android.content.Context
 import android.database.sqlite.SQLiteException
 import android.net.Uri
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupPlanner
@@ -190,13 +191,13 @@ object BackupMessages {
                 },
             )
             BackupEnd.NoAccess -> BackupMessage(
-                BackupMessage.Tone.ERROR, "Photos can no longer write to ${if (dest.isBlank()) "the drive" else name}",
+                BackupMessage.Tone.ERROR, "${AppInfo.NAME} can no longer write to ${if (dest.isBlank()) "the drive" else name}",
                 "Android took the permission back. Choose the folder or drive again.",
             )
             BackupEnd.VaultImportOpen -> vaultHold()
             BackupEnd.PhoneFull -> BackupMessage(
                 BackupMessage.Tone.ERROR, "Not enough room on this phone",
-                "Photos needs a little room on this phone to keep its list of what is copied. " +
+                "${AppInfo.NAME} needs a little room on this phone to keep its list of what is copied. " +
                     (if (r.copied > 0) "${files(r.copied)} ${were(r.copied)} copied before it ran out. " else "") +
                     "Free up some space and back up again to go on.",
             )
@@ -205,7 +206,7 @@ object BackupMessages {
                 "Switch off the lock on the card or drive, then back up again. Or choose another folder or drive.",
             )
             BackupEnd.NoLibraryAccess -> BackupMessage(
-                BackupMessage.Tone.ERROR, "Photos cannot read your photos and videos",
+                BackupMessage.Tone.ERROR, "${AppInfo.NAME} cannot read your photos and videos",
                 "Allow Photos to see photos and videos in the phone's settings, then back up again.",
             )
             BackupEnd.Stopped -> BackupMessage(

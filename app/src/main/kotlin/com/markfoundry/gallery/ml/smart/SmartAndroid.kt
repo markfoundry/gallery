@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import android.util.Size
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaRead

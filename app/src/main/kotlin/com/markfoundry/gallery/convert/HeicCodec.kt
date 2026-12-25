@@ -11,7 +11,7 @@ import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import androidx.heifwriter.HeifWriter
 import com.markfoundry.gallery.settings.DurableJson
 import java.io.Closeable

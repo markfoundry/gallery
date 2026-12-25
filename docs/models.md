@@ -19,10 +19,10 @@ on the emulator with the debug-only fake models of section 8, which invent faces
 
 ## 1. The two files (not in the repository)
 
-Nothing was downloaded. **The owner must approve fetching these files** before anyone adds them. Until
-then People shows "Face models are not installed" after consent (a full page: what is missing, that
-nothing was scanned, and "Turn off People"), no scan runs, and no face database or key is created: the
-engine opens its store only with consent AND models whose status is READY (`PeopleRuntime.engine`).
+The owner approved these two files on 25 Dec 2026 and they are bundled. If one is missing or does not match its pin,
+People shows "Face models are not installed" after consent (a full page: what is missing, that nothing was
+scanned, and "Turn off People"), no scan runs, and no face database or key is created: the engine opens its
+store only with consent AND models whose status is READY (`PeopleRuntime.engine`).
 
 | | Face detector | Face recognizer |
 |---|---|---|
@@ -299,17 +299,18 @@ notification can be seen. The real pipeline around them runs: decoding, quality 
 clusterer, the encrypted store, the worker and its notification. Remove the flag (or `pm clear`) to get
 back to the real "models not installed" state.
 
-## 9. Unverified until the real models run (review 25 Dec, P1 12)
+## 9. Unverified until the real models run on a phone (review 25 Dec, P1 12)
 
-People has never seen a real face. Until every box below is ticked on a phone with the approved files,
-the only state a release build can reach is "Face models are not installed":
-- `ModelFiles.DETECTOR_SHA256` and `RECOGNIZER_SHA256` are null, so `ModelFiles.approved` is false and
-  `ModelFiles.status` returns MISSING without reading any file, even one dropped into assets
-  (pinned by `ModelIoTest.thisBuildHasNoApprovedModelsSoNotInstalledIsTheOnlyState`).
-- The engine opens no face database unless the status is READY, so nothing is scanned or stored.
-- The only other way in is the debug fake models of section 8: debug builds only, behind a flag file.
-  A release APK has no `DebugFaceModels` class (check with `apkanalyzer dex packages` on the release APK
-  before each release).
+The two face models are bundled in `assets/models/` and pinned by SHA-256 (`ModelFiles.DETECTOR_SHA256` and
+`RECOGNIZER_SHA256`, approved by the owner on 25 Dec 2026; `ModelIoTest` fails the build when a bundled file differs from
+its pin), so a release build reaches READY and People can run. What nobody has checked is how well: until every box
+below is ticked on a phone, the shapes, the colour order and every threshold are guesses.
+- `ModelFiles.status` reads a file only when its pin is set and the file matches it; a swapped or damaged file is BROKEN,
+  not trusted (review 25 Dec, P1 12).
+- The engine opens no face database unless the status is READY, and People is off until the user turns it on, so nothing is
+  scanned or stored before that.
+- The debug fake models of section 8 are the only other way in: debug builds only, behind a flag file. A release APK has no
+  `DebugFaceModels` class (`tools/play/verify-release.sh` fails when a debug-only class is in the release mapping).
 
 Checklist, in order. Each item is something no test on this machine can show.
 

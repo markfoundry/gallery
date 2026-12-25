@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.settings
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.ml.smart.ModelPhase
 import com.markfoundry.gallery.ml.smart.SmartIndexState
 import com.markfoundry.gallery.ml.smart.SmartModelState
@@ -52,7 +53,7 @@ class SmartSearchTextTest {
         assertEquals("Waiting for the model files.", line(ready = false))
         assertEquals("Smart search is off. The index is kept (700 KB).", line(enabled = false))
         assertEquals("Turn on Smart search to start.", line(enabled = false, i = SmartIndexState()))
-        assertTrue(line(i = SmartIndexState(newer = true)).startsWith("Made by a newer version of Photos"))
+        assertTrue(line(i = SmartIndexState(newer = true)).startsWith("Made by a newer version of ${AppInfo.NAME}"))
     }
 
     @Test
@@ -88,11 +89,11 @@ class SmartSearchTextTest {
     @Test
     fun theWordsNeverSayThereIsNoInternetAndNameTheDownload() {
         assertEquals(
-            "Your photos and searches never leave this phone. Photos goes online only to download the model files, and only after you say yes.",
+            "Your photos and searches never leave this phone. ${AppInfo.NAME} goes online only to download the model files, and only after you say yes.",
             SmartSearchText.PRIVACY,
         )
         val about = SmartSearchText.about(1000)
-        assertTrue(about, about.contains("Photos downloads the model files (about 150 MB) after you say yes, or you can add them from a folder"))
+        assertTrue(about, about.contains("${AppInfo.NAME} downloads the model files (about 150 MB) after you say yes, or you can add them from a folder"))
         assertFalse(about.contains("add the model files yourself"))
         for (text in listOf(SmartSearchText.PRIVACY, about, SmartSearchText.ENGLISH)) assertFalse(text, text.contains("no internet", ignoreCase = true))
     }

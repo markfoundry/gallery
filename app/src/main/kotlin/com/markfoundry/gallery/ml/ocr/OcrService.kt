@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.ml.ocr
 
 import android.content.Context
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.ml.ArgbImage
 import com.markfoundry.gallery.ml.BundledOrDownloaded
 import com.markfoundry.gallery.ml.ModelCatalog

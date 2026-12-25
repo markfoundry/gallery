@@ -3,7 +3,7 @@ package com.markfoundry.gallery.ml
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.database.sqlite.SQLiteDatabase
-import android.util.Log
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.Pacing
 import java.io.File
 

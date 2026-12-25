@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.settings
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ml.smart.ModelPhase
 import com.markfoundry.gallery.ml.smart.SmartIndexState
@@ -17,7 +18,7 @@ enum class SmartAction { SCAN_NOW, PAUSE, RESUME, NONE }
 /** Everything the Smart search page needs to say, from the state. Pure, so the copy and the rules are unit tested. */
 object SmartSearchText {
     const val ENGLISH = "Search in English. Smart search does not read text in photos, and it does not know people's names, places or artworks."
-    const val PRIVACY = "Your photos and searches never leave this phone. Photos goes online only to download the model files, and only after you say yes."
+    const val PRIVACY = "Your photos and searches never leave this phone. ${AppInfo.NAME} goes online only to download the model files, and only after you say yes."
     const val DOWNLOAD = "Download (about 150 MB)"
 
     /** The honest paragraph at the top of the page, with how long a first scan of [photos] takes. */
@@ -30,9 +31,9 @@ object SmartSearchText {
         } else {
             "A first scan takes a few minutes for every thousand photos, then new ones are added in moments."
         }
-        return "Type what you are looking for, like bike, juice or Christmas tree, and Photos finds the pictures that " +
+        return "Type what you are looking for, like bike, juice or Christmas tree, and ${AppInfo.NAME} finds the pictures that " +
             "show it. A model on this phone looks at a small copy of each photo once and keeps 512 numbers that describe " +
-            "it. Photos downloads the model files (about 150 MB) after you say yes, or you can add them from a folder. $scan"
+            "it. ${AppInfo.NAME} downloads the model files (about 150 MB) after you say yes, or you can add them from a folder. $scan"
     }
 
     fun modelState(m: SmartModelState): String = when (m.phase) {
@@ -80,7 +81,7 @@ object SmartSearchText {
         val counted = if (p.total > 0) SmartNotices.counted(p, locale) else null
         val size = if (index.bytes > 0) SizeFormat.bytes(index.bytes, locale) else null
         return when {
-            index.newer -> "Made by a newer version of Photos, so it is left as it is. Delete the index to start again."
+            index.newer -> "Made by a newer version of ${AppInfo.NAME}, so it is left as it is. Delete the index to start again."
             !enabled -> if (index.vectors > 0) "Smart search is off. The index is kept (${size ?: "empty"})." else "Turn on Smart search to start."
             !ready -> "Waiting for the model files."
             work.running -> listOfNotNull(counted ?: "Getting ready", SmartNotices.timeLeft(p)).joinToString(". ")

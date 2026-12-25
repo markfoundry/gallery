@@ -1,8 +1,8 @@
 package com.markfoundry.gallery.ml.smart
 
 import android.content.Context
-import android.util.Log
 import androidx.work.BackoffPolicy
+import com.markfoundry.gallery.log.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy

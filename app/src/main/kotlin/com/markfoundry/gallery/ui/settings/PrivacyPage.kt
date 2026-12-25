@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.ml.ModelCatalog
@@ -287,7 +288,7 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
         // Model downloads (owner decision 12-25): every model on this phone and its size; they can be deleted above.
         val modelsWhy = when {
             d == null -> "..."
-            d.models.isEmpty() -> "None downloaded. Photos asks before it downloads one"
+            d.models.isEmpty() -> "None downloaded. ${AppInfo.NAME} asks before it downloads one"
             else -> d.models.joinToString(", ") { (title, bytes) -> "$title ${Formatter.formatShortFileSize(context, bytes)}" }
         }
         InfoRow(
@@ -298,7 +299,7 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
         val textWhy = when {
             d == null -> "..."
             (d.bytes[PrivacyReport.StoreGroup.LIVE_TEXT] ?: 0L) == 0L -> "Nothing read yet. Nothing is stored"
-            else -> "The words found in your photos, as plain text only Photos can open. Made on this phone; nothing is sent anywhere"
+            else -> "The words found in your photos, as plain text only ${AppInfo.NAME} can open. Made on this phone; nothing is sent anywhere"
         }
         NavRow(
             "Live Text", textWhy, segmentShape(5, rows), onClick = { ctx.actions.openPage(Page.LIVE_TEXT, null) },
@@ -313,7 +314,7 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
             size(PrivacyReport.StoreGroup.TEMPORARY), Icons.Outlined.ContentCopy, segmentShape(7, rows), false,
         )
         Text(
-            "Not backed up by Android. Uninstalling Photos removes all of it.",
+            "Not backed up by Android. Uninstalling ${AppInfo.NAME} removes all of it.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = Spacing.xs, top = Spacing.xs),
