@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.map
 
+import com.markfoundry.gallery.bestMeanMs
 import com.markfoundry.gallery.domain.ClusterLevel
 import com.markfoundry.gallery.domain.MapClusters
 import com.markfoundry.gallery.domain.MapPoints
@@ -58,5 +59,19 @@ class MapHitTest {
         // The dot is 20 px; 25 px away is a miss with 4 px of slop and a hit with 10.
         assertEquals(-1, MapHit.at(level, view, w, h, x + 25f, y, 4f, 60f) { 20f })
         assertEquals(i, MapHit.at(level, view, w, h, x + 25f, y, 10f, 60f) { 20f })
+    }
+
+    @Test
+    fun aTapIsLookedUpInsideAFrameOnA50kLibrary() {
+        val rnd = java.util.Random(5)
+        val n = 50_000
+        val big = MapClusters(MapPoints(LongArray(n) { it + 1L }, FloatArray(n) { (rnd.nextDouble() * 160 - 80).toFloat() }, FloatArray(n) { (rnd.nextDouble() * 360 - 180).toFloat() }))
+        val level = big.level(9)
+        // Measured 0.002 ms with 5,000 clusters; the allocation of the scratch array is part of it. A quarter of a millisecond is the limit.
+        val v = MapView(0.0, 0.0, 3.0)
+        var hit = -2
+        val ms = bestMeanMs { hit = MapHit.at(level, v, w, h, 540f, 1000f, 24f, 60f) { 30f } }
+        assertTrue("a tap took $ms ms", ms < 0.25)
+        assertTrue(hit >= -1)
     }
 }

@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,15 +49,42 @@ class LandMaskTest {
     }
 
     @Test
-    fun theWorldWrapsAndTheEdgesAreCells() {
+    fun longitudeWrapsAndCellEdgesBelongToTheRightCell() {
+        // 8 x 4 cells of 45 degrees. Land: all of row 0 (north), and in row 1 only column 0 (-180 to -135). Rows 2 and 3 are water.
+        val m = LandMask.decode(encode(8, 4) { r, c -> r == 0 || (r == 1 && c == 0) })!!
+        // 180 east is the same meridian as 180 west: the first column, not the last one (which is water in row 1).
+        assertTrue("-180", m.isLand(20.0, -180.0))
+        assertTrue("180 wraps to column 0", m.isLand(20.0, 180.0))
+        assertFalse("just west of 180 east is the last column", m.isLand(20.0, 179.9))
+        assertFalse("just west of -180 is the last column too", m.isLand(20.0, -180.1))
+        assertTrue("a whole turn round", m.isLand(20.0, 540.0))
+        assertTrue("a whole turn the other way", m.isLand(20.0, -540.0))
+        assertFalse("column 1 is water", m.isLand(20.0, -134.0))
+        // The poles are the first and last row, and latitudes past them stay there.
+        assertTrue("north pole", m.isLand(90.0, 10.0))
+        assertTrue("past the north pole", m.isLand(95.0, 10.0))
+        assertFalse("south pole", m.isLand(-90.0, 10.0))
+        assertFalse("past the south pole", m.isLand(-95.0, 10.0))
+        // A row owns its north edge and not its south edge: 45 north is the top of row 1 (water at column 4), 0 the top of row 2.
+        assertTrue("just north of the 45th parallel is row 0", m.isLand(45.01, 0.0))
+        assertFalse("the 45th parallel itself is row 1", m.isLand(45.0, 0.0))
+        assertTrue("row 1, column 0", m.isLand(0.01, -170.0))
+        assertFalse("the equator itself is row 2", m.isLand(0.0, -170.0))
+    }
+
+    @Test
+    fun theShippedMaskWrapsAtTheAntimeridianLikeTheMapDoes() {
+        // Chukotka at 66 north: land just west of 180 east (cell 1439), water just east of 180 west (cell 0). Where the
+        // two differ, a wrap into the wrong column shows as the wrong answer.
         val m = mask()
-        assertEquals(m.isLand(-80.0, -180.0), m.isLand(-80.0, 180.0))
-        assertEquals(m.isLand(10.0, 20.0), m.isLand(10.0, 380.0))
-        assertEquals(m.isLand(10.0, 20.0), m.isLand(10.0, -340.0))
-        // The poles are the first and last row, not out of range.
-        assertEquals(m.isLand(89.9, 0.0), m.isLand(90.0, 0.0))
-        assertEquals(m.isLand(-89.9, 0.0), m.isLand(-90.0, 0.0))
-        assertTrue("south pole", m.isLand(-90.0, 10.0))
+        assertTrue("179.9 east", m.isLand(66.0, 179.9))
+        assertFalse("179.9 west", m.isLand(66.0, -179.9))
+        assertFalse("180 is the first column", m.isLand(66.0, 180.0))
+        assertFalse("-180 is the first column", m.isLand(66.0, -180.0))
+        assertTrue("a hair west of -180 is the last column", m.isLand(66.0, -180.1))
+        assertFalse("a whole turn round", m.isLand(66.0, 540.0))
+        // At 67 north it is land on both sides.
+        assertTrue(m.isLand(67.0, 179.9) && m.isLand(67.0, -179.9) && m.isLand(67.0, 180.0))
     }
 
     @Test
@@ -113,6 +141,7 @@ class LandMaskTest {
         // Level 0 is the mask itself; a level past the last that divides evenly stays one cell wide.
         assertEquals(8, m.level(0).cols)
         assertEquals(1, m.level(3).cols)
-        assertEquals(m.level(1), m.level(1))
+        assertSame("made once", m.level(1), m.level(1))
+        assertSame("past the last level is the last level", m.level(LandMask.MAX_LEVEL), m.level(99))
     }
 }

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.domain
 
+import com.markfoundry.gallery.bestMeanMs
 import com.markfoundry.gallery.bestTimeMs
 import com.markfoundry.gallery.testItem
 import java.util.Random
@@ -210,23 +211,26 @@ class MapClustersTest {
             }
         }
         val points = MapPoints(LongArray(n) { it + 1L }, lat, lon)
-        var perLevel = 0L
-        val buildMs = bestTimeMs {
-            val c = MapClusters(points)
-            val t = System.nanoTime()
-            for (z in 0..MapClusters.MAX_LEVEL) assertEquals(n, totalOf(c.level(z)))
-            perLevel = (System.nanoTime() - t) / 1_000_000 / (MapClusters.MAX_LEVEL + 1)
-        }
-        assertTrue("all ${MapClusters.MAX_LEVEL + 1} levels of 50k photos took $buildMs ms (about $perLevel ms each)", buildMs < 1_500)
-        // A tap on a big cluster reads its photos without scanning the library again.
+        // Budgets (MapPerf.kt says how they are set). Measured on the development machine: 3 to 7 ms to build one level
+        // of 50k photos, 77 ms for all sixteen; a level is built off the main thread the first time a zoom needs it.
+        val oneLevelMs = (0..MapClusters.MAX_LEVEL).maxOf { z -> bestTimeMs { MapClusters(points).level(z) } }
+        assertTrue("one level of 50k photos took up to $oneLevelMs ms", oneLevelMs < 100)
+        val allMs = bestTimeMs { val c = MapClusters(points); for (z in 0..MapClusters.MAX_LEVEL) assertEquals(n, totalOf(c.level(z))) }
+        assertTrue("all ${MapClusters.MAX_LEVEL + 1} levels of 50k photos took $allMs ms", allMs < 600)
+
         val c = MapClusters(points)
+        // A tap on a big cluster reads its photos without scanning the library again (measured 0.02 ms for 3,800 photos).
         val level = c.level(6)
         val biggest = (0 until level.size).maxBy { level.count[it] }
-        val membersMs = bestTimeMs { assertEquals(level.count[biggest], level.members(biggest).size) }
-        assertTrue("members took $membersMs ms", membersMs < 50)
+        val membersMs = bestMeanMs { assertEquals(level.count[biggest], level.members(biggest).size) }
+        assertTrue("members took $membersMs ms", membersMs < 1.0)
+
+        // What every frame asks: the clusters on screen, from the cell rows the view touches (measured 0.01 ms for 146 of
+        // 1,734 clusters; a quarter of a millisecond would already be a sixtieth of a frame on a phone).
         val out = IntArray(level.size)
-        val cullMs = bestTimeMs { repeat(60) { level.inBounds(GeoBounds(-30.0, -20.0, 60.0, 40.0), 1.0, out) } }
-        assertTrue("60 viewport queries took $cullMs ms", cullMs < 100)
+        var inView = 0
+        val cullMs = bestMeanMs { inView = level.inBounds(GeoBounds(-30.0, -20.0, 60.0, 40.0), 1.0, out) }
+        assertTrue("a viewport query found $inView clusters in $cullMs ms", inView > 0 && cullMs < 0.25)
     }
 
     @Test

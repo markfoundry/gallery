@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.ui.map
 
-import com.markfoundry.gallery.bestTimeMs
+import com.markfoundry.gallery.bestMeanMs
 import java.io.File
 import java.util.Random
 import org.junit.Assert.assertEquals
@@ -102,17 +102,33 @@ class LandDotsTest {
     }
 
     @Test
+    fun theDensestViewAPhoneDrawsCullsWellInsideAFrame() {
+        // 1080 x 2400 px, land dots at the closest spacing the map keeps (4 dp, 10.5 px at 2.625 px/dp): over 20,000 dots.
+        // Measured 0.09 ms on the development machine; the limit, 0.5 ms, is about a thirtieth of a 60 Hz frame (MapPerf.kt).
+        val w = 1080f
+        val h = 2400f
+        val view = MapView(lat = 20.0, lon = 20.0, scale = 42.0).clamped(w, h, 6000.0)
+        val grid = mask.level(0)
+        val out = FloatArray(2 * 120_000)
+        var n = 0
+        val ms = bestMeanMs { n = LandDots.collect(grid, view, w, h, 40f, out) }
+        assertTrue("$n dots", n > 15_000)
+        assertTrue("collecting $n dots took $ms ms", ms < 0.5)
+    }
+
+    @Test
     fun aViewOfMoreThanThirtyThousandLandDotsCullsFast() {
-        // Denser than the screen ever draws (it keeps dots 11 px or more apart): 0.25 degree cells 3 px apart on a tablet canvas.
+        // Denser than the screen ever draws (it keeps dots 11 px or more apart): 0.25 degree cells 3 px apart on a tablet
+        // canvas, the buffer full at 120,000 dots. Measured 0.7 ms; limited to a quarter of a frame.
         val w = 1600f
         val h = 2400f
         val view = MapView(lat = 20.0, lon = 20.0, scale = 12.0).clamped(w, h, 6000.0)
         val grid = mask.level(0)
         val out = FloatArray(2 * 120_000)
         var n = 0
-        val ms = bestTimeMs { n = LandDots.collect(grid, view, w, h, 40f, out) }
+        val ms = bestMeanMs { n = LandDots.collect(grid, view, w, h, 40f, out) }
         assertTrue("$n dots", n > 30_000)
-        assertTrue("collecting $n dots took $ms ms", ms < 60)
+        assertTrue("collecting $n dots took $ms ms", ms < 4.0)
     }
 
     @Test

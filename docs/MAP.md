@@ -91,13 +91,20 @@ lost: the counts of every level add up to the number of located photos (a test, 
   photos at the same places (an order-free fingerprint) keeps every level; anything else starts empty, so only the levels
   the view then visits are built again (the one on screen, first). That is the "incremental" part: a favourite toggled,
   a photo renamed or the list reloaded rebuilds nothing; a new located photo rebuilds the level you are looking at.
-- `MapHub` keeps the newest result in the process, so the Library card and the Map screen share one build.
+- A level is built outside any lock and published once (`AtomicReferenceArray`): a thread that wants another level never
+  waits behind a build it did not ask for. Callers asking for the same level at the same moment may each build it (a few
+  ms); they all get the one that was kept. The screens only ask from `Dispatchers.Default`.
+- `MapHub` keeps the newest result while a screen that draws from it is on (the Library card, the Map screen count
+  themselves in and out), so one opening while the other is open starts from it. The last screen to leave drops it: it
+  holds the library's items and need not outlive them.
 
 ## No location
 
 Every library item is counted once: **located** (a place in the index), **unlocated** (a photo whose file has no GPS, or a
 video) and **unread** (a photo the index has not reached yet). The three add up to the total. The Map screen shows "N
-with no location" as a chip that opens a photo grid of exactly those, and "Reading places, N left" while the index works.
+with no location" as a chip that opens a photo grid of exactly those (one rule builds the count and the list, in
+`MapPoints.of`: a video, or a photo the index has read with no place in it), and "Reading places, N left" while the index
+works. Photos not read yet are on neither: they are in the "left" count and appear on the map or the page as they are read.
 Nothing is lost or hidden by the map. **Videos are not read for places** (docs/places.md: a container parse costs about
 ten times a photo's), so they are always "no location"; the page says so.
 
@@ -115,7 +122,8 @@ ten times a photo's), so they are always "no location"; the page says so.
 A bottom sheet (the app's `ModalBottomSheet`; Dot form under Dot): "128 photos", the place rounded to a tenth of a degree
 ("12.4° N, 75.7° E": **never a name**, the place names need an offline file this build does not ship, docs/places.md) and
 the month range, a strip of the newest 30 (a tap opens the photo), "Open all 128" and "Zoom in" (pulls a big cluster
-apart by fitting its own photos). The map eases the dot into the part of the screen above the sheet. "Open all" is a page
+apart by fitting its own photos, and never zooms out: from a map already deeper than that fit it goes a step in; it is
+hidden when the cluster's photos are less than a pixel apart at the deepest zoom, so no zoom could separate them). The map eases the dot into the part of the screen above the sheet. "Open all" is a page
 inside the entry with the normal `MediaGrid` (selection, share, trash with Undo and the rest through `MediaActions`).
 Pages keep their own back stack; the view, the page and the selected dot survive rotation.
 
@@ -127,13 +135,30 @@ Text is the app's own type, so it follows the font scale; count labels sit insid
 
 ## Tests
 
-`LandMaskTest` (decode, known points, lake and edge cases, wrap, share of land), `MapViewTest` (projection both ways, pan,
-zoom around a point, clamping, bounds, fit), `MapViewStateTest`, `LandDotsTest` (every dot on land and on the canvas,
-culling equals a brute force over random views, a 30k+ dot view culls in under 60 ms), `MapClustersTest` (merge at zoom,
-no photo lost at any level, members, edges and the antimeridian, fingerprints, `withPoints`, the builder's counts, a 50k
-perf test), `MapDotsTest` (dot size, labels, tap hit test, coordinates, dates), `MapHubTest` (hidden albums, no
-permission, reuse), `MapAccessTest` (the places TalkBack is offered). Host JVM numbers on this machine: all 16 levels of 50k photos in well under 100 ms (the test allows
-1.5 s), 60 viewport queries of a 50k level in a few ms, 30k land dots collected in about 5 ms.
+`LandMaskTest` (decode, known points, lake and edge cases, wrap at the antimeridian and the poles on a synthetic mask and on
+the shipped one, share of land), `MapViewTest` (projection both ways, pan, zoom around a point, clamping, bounds, fit),
+`MapViewStateTest` (including a fling run on a fake frame clock), `MapControllerTest` (framing, never zooming out),
+`LandDotsTest` (every dot on land and on the canvas, culling equals a brute force over random views, frame budgets),
+`MapClustersTest` (merge at zoom, no photo lost at any level, members, edges and the antimeridian, fingerprints,
+`withPoints`, the builder's counts and the no-location list, concurrent builds, budgets), `MapDotsTest` (dot size,
+labels, coordinates, dates), `MapHitTest` (a tap after a level change, slop, a 50k tap budget), `LabelCacheTest`,
+`MapHubTest` (hidden albums, no permission, reuse, dropping the last build), `MapAccessTest` (the places TalkBack is
+offered). `tools/test_land_mask.py` (`python3 -B tools/test_land_mask.py`) checks the rasteriser: a vertex on a row
+centre is counted once.
+
+Budgets (`MapPerf.kt` explains how they are set). Measured on the development machine, JIT warm, then given about 10x:
+
+| Work | Measured | Limit |
+|---|---|---|
+| Land cull, 21k dots (densest phone view) | 0.09 ms | 0.5 ms |
+| Land cull, 120k dots (full buffer, tablet) | 0.7 ms | 4 ms |
+| Clusters on screen (`inBounds`), 50k photos | 0.01 ms | 0.25 ms |
+| A tap lookup (`MapHit.at`), 50k photos | 0.002 ms | 0.25 ms |
+| Photos of the biggest cluster (3,800) | 0.02 ms | 1 ms |
+| One level of 50k photos, built off the main thread | 3 to 7 ms | 100 ms |
+| All 16 levels | 77 ms | 600 ms |
+
+A phone core is several times slower than this machine, so the per-frame rows leave a 60 Hz frame (16.7 ms) mostly free.
 
 ## UNVERIFIED (nothing here was tuned on a real library or phone)
 
