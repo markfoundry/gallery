@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -72,9 +73,16 @@ import com.markfoundry.gallery.ui.components.MediaGrid
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.CircularWavyProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.PushedTitle
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dottedBorder
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.components.rememberSelectionState
+import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.tabular
 import com.markfoundry.gallery.vault.ExportOutcome
 import com.markfoundry.gallery.vault.FileImportResult
@@ -93,7 +101,7 @@ internal fun VaultPicker(library: List<MediaItem>, settings: AppSettings, onBack
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text("Add to Vault") },
+            title = { if (LocalUiStyle.current.isDot) PushedTitle("Add to Vault") else Text("Add to Vault") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Outlined.Close, contentDescription = "Close") } },
             actions = {
                 Button(
@@ -101,7 +109,7 @@ internal fun VaultPicker(library: List<MediaItem>, settings: AppSettings, onBack
                     enabled = selection.active,
                     modifier = Modifier.padding(end = Spacing.s),
                 ) {
-                    AnimatedContent(selection.count, transitionSpec = { motion.rollUp() }, label = "addCount") { n -> Text(if (n == 0) "Add" else "Add $n") }
+                    AnimatedContent(selection.count, transitionSpec = { motion.rollUp() }, label = "addCount") { n -> Text(dotCase(if (n == 0) "Add" else "Add $n")) }
                 }
             },
             scrollBehavior = scroll,
@@ -193,7 +201,7 @@ internal fun VaultTaskPage(
         }
         Column(Modifier.padding(Spacing.screenMargin), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             if (running) {
-                OutlinedButton(onClick = ::stop, modifier = Modifier.fillMaxWidth().heightIn(min = VaultSizes.button)) { Text("Stop") }
+                OutlinedButton(onClick = ::stop, modifier = Modifier.fillMaxWidth().heightIn(min = VaultSizes.button)) { Text(dotCase("Stop")) }
             } else {
                 FinishedButtons(task, controller, onOpenTrash, onDone, onTryAgain)
             }
@@ -259,7 +267,7 @@ private fun ProgressRing(fraction: Float, running: Boolean, ok: Boolean, kind: T
             label = "ringCentre",
         ) { busy ->
             if (busy) {
-                Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.headlineMedium.tabular)
+                Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.headlineMedium.tabular.monoIfDot())
             } else {
                 Icon(
                     if (ok) Icons.Outlined.CheckCircle else Icons.Outlined.WarningAmber,
@@ -282,7 +290,7 @@ private fun Running(task: Task, kind: TaskKind) {
                 Text(if (p == null) "Getting ready" else VaultCopy.moving(p.total), style = MaterialTheme.typography.headlineSmall)
                 if (p != null) {
                     AnimatedContent(VaultCopy.ofTotal(p.processed, p.total), transitionSpec = { motion.rollUp() }, label = "ofTotal") { text ->
-                        Text(text, style = MaterialTheme.typography.titleMedium.tabular)
+                        Text(text, style = MaterialTheme.typography.titleMedium.tabular.monoIfDot())
                     }
                     Text(
                         p.currentName.orEmpty(),
@@ -318,7 +326,7 @@ private fun Bytes(kind: TaskKind, done: Long, total: Long) {
     if (total > 0) {
         Text(
             "${VaultCopy.size(done)} of ${VaultCopy.size(total)}",
-            style = MaterialTheme.typography.titleMedium.tabular,
+            style = MaterialTheme.typography.titleMedium.tabular.monoIfDot(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -342,14 +350,21 @@ private fun CheckRow(label: String, count: Int, total: Int) {
             transitionSpec = { scaleIn(motion.spatialFast(), initialScale = 0.5f) + fadeIn(motion.effectsFast()) togetherWith fadeOut(motion.effectsFast()) },
             label = "check",
         ) { on ->
-            Icon(
-                if (on) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                contentDescription = if (on) "Done" else null,
-                tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-            )
+            if (!on && LocalUiStyle.current.isDot) {
+                // Dot: "this could be" is a dotted ring (DESIGN-DOT 3.3), in the icon's 24 dp box.
+                Box(Modifier.size(Spacing.icon), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(DotSizes.checkRing).dottedBorder(MaterialTheme.colorScheme.outline, CircleShape))
+                }
+            } else {
+                Icon(
+                    if (on) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = if (on) "Done" else null,
+                    tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                )
+            }
         }
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Text(count.toString(), style = MaterialTheme.typography.bodyLarge.tabular)
+        Text(count.toString(), style = MaterialTheme.typography.bodyLarge.tabular.monoIfDot())
     }
 }
 
@@ -384,11 +399,11 @@ private fun FinishedButtons(task: Task, controller: VaultController, onOpenTrash
                 onOpenTrash()
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = VaultSizes.button),
-        ) { Text("Open Trash") }
+        ) { Text(dotCase("Open Trash")) }
     }
     if (retry) {
         VaultButton("Try again", onTryAgain)
-        TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+        TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text(dotCase("Done")) }
     } else {
         VaultButton("Done", onDone)
     }

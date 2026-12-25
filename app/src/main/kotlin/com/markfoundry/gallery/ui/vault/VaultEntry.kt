@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.SettingsStore
+import com.markfoundry.gallery.ui.components.dot.OnBlack
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
@@ -117,13 +118,16 @@ fun VaultScreens(
                     }
                 }
             }
-            SnackbarHost(
-                session.snackbars,
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(bottom = session.snackbarLift),
-            )
+            // Over the black viewer, Dot messages take the dark scheme (one call site, so a shown message stays put).
+            OnBlack(active = session.overBlack) {
+                SnackbarHost(
+                    session.snackbars,
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(bottom = session.snackbarLift),
+                )
+            }
         }
     }
 }

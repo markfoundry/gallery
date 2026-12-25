@@ -46,6 +46,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import com.markfoundry.gallery.ui.components.dot.DotField
 import com.markfoundry.gallery.ui.components.dot.DotPictograms
+import com.markfoundry.gallery.ui.components.dot.PushedTitle
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.components.IconWell
@@ -105,6 +108,9 @@ internal class VaultSession {
     /** How far above the navigation bar inset messages sit, so they clear the page's own bottom parts. */
     var snackbarLift by mutableStateOf(Spacing.m)
 
+    /** The always-black viewer is open: messages take the Dot dark scheme there ([OnBlack]), or they would be black on black. */
+    var overBlack by mutableStateOf(false)
+
     suspend fun say(message: String) {
         snackbars.currentSnackbarData?.dismiss()
         snackbars.showSnackbar(message)
@@ -126,7 +132,7 @@ internal fun WarningCard(body: String, modifier: Modifier = Modifier, title: Str
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        shape = GalleryShape.l,
+        shape = containerShape(GalleryShape.l),
         modifier = modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
     ) {
         Row(Modifier.padding(Spacing.cardPadding), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -156,12 +162,17 @@ internal fun VaultTopRow(nav: ToolbarAction?, modifier: Modifier = Modifier, cou
         if (nav != null) ToolbarIconButton(nav)
         Box(Modifier.weight(1f)) {
             if (title != null) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = Spacing.xs).semantics { heading() },
-                )
+                // Dot: a pushed screen's title in dot type (mono when it is long), as in every top bar.
+                if (LocalUiStyle.current.isDot) {
+                    PushedTitle(title, Modifier.padding(horizontal = Spacing.xs))
+                } else {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = Spacing.xs).semantics { heading() },
+                    )
+                }
             }
         }
         if (counter != null) {
@@ -218,7 +229,7 @@ internal fun VaultHeadline(
 @Composable
 internal fun VaultButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: (@Composable RowScope.() -> Unit)? = null) {
     Button(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = VaultSizes.button)) {
-        if (content != null) content() else Text(label)
+        if (content != null) content() else Text(dotCase(label))
     }
 }
 

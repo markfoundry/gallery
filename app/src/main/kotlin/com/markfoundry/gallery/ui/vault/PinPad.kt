@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,10 +66,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.PRESS_SCALE_KEY
+import com.markfoundry.gallery.ui.components.dot.DotCounter
+import com.markfoundry.gallery.ui.components.dot.DotType
+import com.markfoundry.gallery.ui.components.dot.mono
 import com.markfoundry.gallery.ui.components.pressScale
+import com.markfoundry.gallery.ui.theme.DotSizes
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.theme.tabular
 import kotlinx.coroutines.launch
 
@@ -186,9 +193,12 @@ private fun DigitKey(digit: Char, size: Dp, enabled: Boolean, modifier: Modifier
     val interaction = remember { MutableInteractionSource() }
     val fontScale = LocalDensity.current.fontScale
     val base = MaterialTheme.typography.headlineMedium
-    val style = remember(base, fontScale) {
+    val dot = LocalUiStyle.current.isDot
+    val style = remember(base, fontScale, dot) {
         base.copy(fontWeight = FontWeight.Normal, fontSize = minOf(base.fontSize.value, KEY_DIGIT_MAX_SP / fontScale).sp, textAlign = TextAlign.Center)
+            .let { if (dot) it.mono() else it }
     }
+    // Dot (DESIGN-DOT 5, "Keypad key"): an outlined circle with a mono digit, no fill.
     Surface(
         onClick = {
             haptics.perform(HapticFeedbackType.VirtualKey)
@@ -196,7 +206,8 @@ private fun DigitKey(digit: Char, size: Dp, enabled: Boolean, modifier: Modifier
         },
         enabled = enabled,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (dot) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = if (dot) BorderStroke(DotSizes.outline, MaterialTheme.colorScheme.outline) else null,
         interactionSource = interaction,
         modifier = modifier.size(size).pressScale(interaction, PRESS_SCALE_KEY),
     ) {
@@ -209,6 +220,7 @@ private fun IconKey(key: KeypadKey, size: Dp, enabled: Boolean, modifier: Modifi
     val haptics = LocalHaptics.current
     val interaction = remember { MutableInteractionSource() }
     val tint = if (key.tint == KeyTint.PRIMARY) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val dot = LocalUiStyle.current.isDot
     Surface(
         onClick = {
             haptics.perform(HapticFeedbackType.VirtualKey)
@@ -218,6 +230,7 @@ private fun IconKey(key: KeypadKey, size: Dp, enabled: Boolean, modifier: Modifi
         shape = CircleShape,
         color = Color.Transparent,
         contentColor = tint,
+        border = if (dot) BorderStroke(DotSizes.outline, MaterialTheme.colorScheme.outline) else null,
         interactionSource = interaction,
         modifier = modifier.size(size).pressScale(interaction, PRESS_SCALE_KEY),
     ) {
@@ -283,7 +296,26 @@ internal fun PinLayout(
 
 /** The line under the dots. A countdown keeps one content key while its digits tick, so it does not cross-fade each second. */
 @Immutable
-private data class PinLine(val text: String?, val error: Boolean, val speech: String?)
+private data class PinLine(val text: String?, val error: Boolean, val speech: String?, val countdown: String? = null)
+
+/**
+ * Dot (DESIGN-DOT 5, "Vault unlock"): the lockout's time left as dot.hero digits ([value], "0:30"), with the sentence
+ * under it in mono. TalkBack hears [speech] only (the same 30, 10 and 0 second points as the sentence did), so the
+ * sentence below is hidden from it and the ticking never speaks.
+ */
+@Composable
+private fun LockoutReadout(value: String, sentence: String, speech: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        DotCounter(value, DotType.hero, color = MaterialTheme.colorScheme.onSurface, spoken = speech, live = true, fallback = MaterialTheme.typography.headlineMedium)
+        Text(
+            sentence,
+            style = MaterialTheme.typography.bodySmall.tabular.mono(),
+            color = MaterialTheme.colorScheme.error,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = Spacing.s).clearAndSetSemantics {},
+        )
+    }
+}
 
 /** What a PIN page does with a complete PIN. */
 internal sealed interface PinVerdict {
@@ -312,6 +344,7 @@ internal fun PinPrompt(
     status: String? = null,
     statusIsError: Boolean = false,
     statusSpeech: String? = null,
+    statusCountdown: String? = null,
     locked: Boolean = false,
     leading: KeypadKey? = null,
     startError: String? = null,
@@ -319,6 +352,7 @@ internal fun PinPrompt(
 ) {
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
+    val dot = LocalUiStyle.current.isDot
     val scope = rememberCoroutineScope()
     val entry = remember { PinEntry() }
     val shake = remember { PinShake() }
@@ -369,13 +403,15 @@ internal fun PinPrompt(
                 val line = if (showStatus) status else error ?: helper
                 val isError = if (showStatus) statusIsError else error != null
                 AnimatedContent(
-                    targetState = PinLine(line, isError, if (showStatus) statusSpeech else null),
-                    contentKey = { it.copy(text = if (it.speech != null) null else it.text) },
+                    targetState = PinLine(line, isError, if (showStatus) statusSpeech else null, if (showStatus && dot) statusCountdown else null),
+                    contentKey = { it.copy(text = if (it.speech != null) null else it.text, countdown = null) },
                     transitionSpec = { fadeIn(motion.effects()) togetherWith fadeOut(motion.effectsFast()) },
                     label = "pinLine",
                     modifier = Modifier.padding(top = Spacing.m).heightIn(min = Spacing.l),
                 ) { shown ->
-                    if (shown.text != null) {
+                    if (shown.text != null && shown.countdown != null && shown.speech != null) {
+                        LockoutReadout(shown.countdown, shown.text, shown.speech)
+                    } else if (shown.text != null) {
                         Text(
                             shown.text,
                             style = MaterialTheme.typography.bodySmall.tabular,

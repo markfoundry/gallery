@@ -25,6 +25,15 @@ class VaultCopyTest {
     }
 
     @Test
+    fun theDotLockoutCounterIsAClockRoundedUpToTheSecond() {
+        assertEquals("0:30", VaultCopy.countdown(30_000))
+        assertEquals("2:05", VaultCopy.countdown(125_000))
+        assertEquals("0:01", VaultCopy.countdown(1))
+        assertEquals("10:00", VaultCopy.countdown(600_000))
+        assertEquals("0:00", VaultCopy.countdown(0))
+    }
+
+    @Test
     fun aFinishedImportStatesWhereTheOriginalsAre() {
         assertEquals(listOf("24 items are in the Vault", VaultCopy.TRASH_NOTE), VaultCopy.importSummary(ImportResult(moved = 24)))
     }
