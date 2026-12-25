@@ -159,7 +159,7 @@ the phone. Privacy page: a Live Text row with the size of the index. Everything 
 - `TextIndexStore` (interface) and `SqliteTextIndexStore`; `TextScanner`; `OcrEngine(detector, recognizer, alphabet)`.
 - `AppSettings`: `liveTextEnabled`, `liveTextIndex`, `liveTextCharging` at the end of the constructor and of the JSON.
 - `Results(...)` in `ui/search/SearchResults.kt` gained three optional parameters (`textMatches`, `textSearch`, `onOpenText`).
-- The foreground notice id is 4109 and the channel `live_text_index` (Smart search and People have their own).
+- The foreground notice id is 4110 (4109 went to the HEIC run's end notice on main) and the channel `live_text_index` (Smart search and People have their own).
 - Merging with another branch that touches the shared lists: all additions are at the end of their lists, in their own block.
 
 ## 8. Tuning and what is UNVERIFIED

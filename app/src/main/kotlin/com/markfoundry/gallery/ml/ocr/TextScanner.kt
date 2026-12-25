@@ -170,7 +170,7 @@ object TextNotices {
     const val CHANNEL_ID = "live_text_index"
     const val CHANNEL_NAME = "Live Text indexing"
     const val CHANNEL_DESCRIPTION = "Progress of Live Text indexing you started. Shown only while it runs."
-    const val NOTIFICATION_ID = 4109
+    const val NOTIFICATION_ID = 4110
     const val TITLE = "Indexing text in photos"
 
     private fun nf(locale: Locale) = NumberFormat.getIntegerInstance(locale)
