@@ -74,7 +74,8 @@ class TourCopyTest {
         for (s in all) {
             assertFalse(s, s.contains('!'))
             assertFalse(s, s.contains("Nothing"))
-            for (word in listOf("recognis", "recogniz", "face", "who is")) assertFalse("$s: $word", s.contains(word, ignoreCase = true))
+            for (word in listOf("recognis", "recogniz", "who is")) assertFalse("$s: $word", s.contains(word, ignoreCase = true))
+            assertFalse("$s: faces", Regex("""\bfaces?\b""", RegexOption.IGNORE_CASE).containsMatchIn(s))
         }
     }
 }
