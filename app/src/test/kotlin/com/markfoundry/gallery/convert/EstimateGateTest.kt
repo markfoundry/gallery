@@ -32,6 +32,15 @@ class EstimateGateTest {
     }
 
     @Test
+    fun samplesOfZeroBytesGiveNoRatioNotANaN() {
+        // A file that reads as 0 bytes: 0 / 0 is NaN, and the Convert text rounds this ratio to a percentage (NaN cannot be rounded).
+        val d = QualityLadder.decide(QualityPreset.HIGH) { List(6) { SampleResult(0, 0.99, 0) } }
+        assertNull(d.ratio)
+        assertNull(d.ratioAtFloor)
+        assertEquals(0L, d.savingFor(10 * mb))
+    }
+
+    @Test
     fun theLadderKeepsGoingWhenTheSamplesLookTheSameButTheHeicIsNotSmaller() {
         // Seen on the emulator: small, easy photos reach the floor at the first quality but their HEIC is bigger than the JPG;
         // only the bigger photos get smaller, and only from the next quality up. Stopping at the first would hide that.
