@@ -144,7 +144,7 @@ class VaultStore internal constructor(
         }
         if (fromIndex == null || fromIndex.size != byUuid.size || fromIndex.any { it.uuid !in byUuid }) rebuilt = true
         publish(byUuid.values)
-        if (rebuilt) flushIndex()
+        if (rebuilt) flushIndexIfRoom()
 
         // Files of an item with a .meta on disk are never removed here, even when that .meta does not decrypt.
         // Half-written atomic replacements (*.tmp) are never read, so they always go.
@@ -271,13 +271,24 @@ class VaultStore internal constructor(
             metaFile(uuid).delete()
         }
         publish(_items.value.filter { it.uuid !in gone })
-        flushIndex()
+        flushIndexIfRoom()
         for (uuid in gone) discard(uuid)
     }
 
     /** Removes every file of an item that was never committed (or was just removed). */
     internal fun discard(uuid: String) {
         for (f in listOf(partFile(uuid), mediaFile(uuid), thumbFile(uuid))) f.delete()
+    }
+
+    /**
+     * The index is only a cache of the `.meta` files: when it cannot be written (a full disk) the items stay as they are in
+     * memory and the next [load] rebuilds it. Opening the Vault, or deleting from it to make room, must not fail for that.
+     */
+    private fun flushIndexIfRoom() {
+        try {
+            flushIndex()
+        } catch (_: IOException) {
+        }
     }
 
     fun flushIndex() {

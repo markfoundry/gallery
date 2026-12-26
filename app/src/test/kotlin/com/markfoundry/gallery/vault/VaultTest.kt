@@ -44,8 +44,8 @@ class VaultTest {
 
     @Test
     fun aWriteThatFailsDuringSetupThrowsAndARetryWithTheSameDraftCompletesIt() {
-        // 1 = the key file, 3 = the settings file, 4 = the item index (2, the attempt note, is allowed to fail: see the throttle).
-        for (failAt in listOf(1, 3, 4)) {
+        // 1 = the key file, 3 = the settings file. (2, the attempt note, and 4, the item index, may fail without stopping setup.)
+        for (failAt in listOf(1, 3)) {
             val e = TestEnv()
             try {
                 val v = e.vault()
@@ -468,6 +468,19 @@ class VaultTest {
         assertEquals(Vault.PinGated.Denied(UnlockResult.NoSpace), v.newRecoveryCode("135790"))
         env.durability.failSync = null
         assertEquals(Vault.PinGated.Done(Unit), v.confirmPin("135790"))
+    }
+
+    @Test
+    fun aStaleIndexOnAFullDiskDoesNotStopTheRecoveryCodeFromOpeningTheVault() {
+        val (v, code) = env.created()
+        val lib = FakeLibrary()
+        kotlinx.coroutines.runBlocking { v.importer(lib, lib) { Long.MAX_VALUE }.start(listOf(lib.add(7, bytesOf(1_000, 7)))) }
+        v.lock()
+        File(env.dir, "vault/index.bin").delete()
+        env.durability.failSync = { true }
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text)) // the rebuilt index cannot be written: it must not crash
+        assertEquals(listOf("IMG_7.jpg"), v.store!!.items.value.map { it.name })
+        env.durability.failSync = null
     }
 
     @Test

@@ -194,6 +194,34 @@ class VaultStoreTest {
     }
 
     @Test
+    fun aStaleIndexOnAFullDiskStillLoadsTheItems() {
+        val (a, b) = listOf(put(bytesOf(100, 25)), put(bytesOf(100, 26)))
+        File(dir, VaultStore.INDEX).delete() // the cache is gone: load must rebuild it
+        env.durability.failSync = { true } // and the disk cannot take the rebuilt one
+        val reopened = VaultStore(dir, "vault-1", keys, env.durability)
+        val report = reopened.load()
+        env.durability.failSync = null
+        assertEquals(setOf(a.uuid, b.uuid), reopened.items.value.map { it.uuid }.toSet())
+        assertTrue(report.rebuiltIndex)
+        assertTrue(reopened.verify(a.uuid))
+        VaultStore(dir, "vault-1", keys, env.durability).load() // room again: the next load writes it
+        assertTrue(File(dir, VaultStore.INDEX).isFile)
+    }
+
+    @Test
+    fun deletingOnAFullDiskStillRemovesTheItemsAndTheNextLoadFixesTheIndex() {
+        val (a, b) = listOf(put(bytesOf(100, 27)), put(bytesOf(100, 28)))
+        env.durability.failSync = { true }
+        store.remove(listOf(a.uuid)) // freeing space is what the person is doing: no crash
+        env.durability.failSync = null
+        assertEquals(listOf(b.uuid), store.items.value.map { it.uuid })
+        assertTrue(dir.listFiles()!!.none { it.name.startsWith(a.uuid) })
+        val reopened = VaultStore(dir, "vault-1", keys, env.durability)
+        reopened.load()
+        assertEquals(listOf(b.uuid), reopened.items.value.map { it.uuid }) // the stale index does not bring it back
+    }
+
+    @Test
     fun aClosedStoreRefusesEverything() {
         val a = put(bytesOf(100, 17))
         store.close()
