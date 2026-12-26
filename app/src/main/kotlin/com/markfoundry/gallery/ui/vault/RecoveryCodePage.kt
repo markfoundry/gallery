@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,8 @@ internal fun RecoveryCodePage(
     confirmLabel: String,
     onConfirm: (lastFour: String) -> Unit,
     modifier: Modifier = Modifier,
+    /** The confirm is being written: the button stays off so a second tap cannot run it again. */
+    busy: Boolean = false,
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -97,8 +100,11 @@ internal fun RecoveryCodePage(
     val pickerHold = remember(vault) { PickerHold(vault) }
     SideEffect { session.snackbarLift = AboveButton }
 
+    // A hold left over when the page goes (the picker or the other app never came back) is dropped with it.
+    DisposableEffect(pickerHold) { onDispose { pickerHold.release() } }
+
     fun copy() {
-        SensitiveClip.copy(context, activity, "Recovery code", code.text)
+        pickerHold.copyingOut { SensitiveClip.copy(context, activity, "Recovery code", code.text) }
         scope.launch { session.say(VaultCopy.COPIED) }
     }
 
@@ -201,7 +207,7 @@ internal fun RecoveryCodePage(
         VaultButton(
             confirmLabel,
             onClick = { onConfirm(typed) },
-            enabled = matches,
+            enabled = matches && !busy,
             modifier = Modifier
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = Spacing.screenMargin, vertical = Spacing.m),

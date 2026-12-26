@@ -41,7 +41,26 @@ class ActionEngineTest {
         }
 
         override fun setFavorite(item: MediaItem, favorite: Boolean) = item.id !in refuse
-        override fun delete(item: MediaItem) = item.id !in refuse
+        override fun delete(item: MediaItem): Boolean {
+            if (item.id in refuse) return false
+            deleted += item.id
+            return true
+        }
+
+        /** What was deleted for good, in order. */
+        val deleted: MutableList<Long> = Collections.synchronizedList(ArrayList())
+
+        /** The Trash cannot be read (no cursor, a provider error). */
+        var trashReadFails = false
+
+        /** Runs while the Trash is read (a test cancels the action here). */
+        var onRead: () -> Unit = {}
+
+        override fun stillTrashed(items: List<MediaItem>): Set<Long> {
+            onRead()
+            if (trashReadFails) throw java.io.IOException("no cursor")
+            return items.mapNotNullTo(HashSet()) { it.id.takeIf { id -> id in trashed } }
+        }
     }
 
     private class FakeScreen : ActionUi {
@@ -50,6 +69,7 @@ class ActionEngineTest {
         val progress = ArrayList<ActionProgress?>()
         var stopped: Triple<BulkKind, List<Long>, Int>? = null
         var shared: List<Prepared>? = null
+        var trashUnreadable = 0
 
         override fun request(kind: BulkKind, items: List<MediaItem>) {
             requests += kind to items.map { it.id }
@@ -69,6 +89,10 @@ class ActionEngineTest {
 
         override fun share(prepared: List<Prepared>) {
             shared = prepared
+        }
+
+        override fun trashUnreadable() {
+            trashUnreadable++
         }
     }
 
@@ -154,6 +178,104 @@ class ActionEngineTest {
         engine(failing, second, scope).run(BulkKind.TRASH, items(3))!!.join()
         assertEquals(listOf(BulkKind.TRASH to listOf(2L)), second.requests)
         assertEquals("Could not move to Trash. Try fewer items at once.", ActionText.couldNotAsk(BulkKind.TRASH))
+    }
+
+    /** The Trash screen's list was read before "Restore all": photos 1 and 2 were restored since, 3 is still in the Trash. */
+    private fun trashWithTwoRestored(canManage: Boolean = true): Pair<FakeLibrary, FakeScreen> {
+        val library = FakeLibrary(canManage = canManage).apply { trashed += listOf(1L, 2L, 3L) }
+        return library to FakeScreen()
+    }
+
+    @Test
+    fun emptyTrashAfterRestoreAllDeletesOnlyWhatIsStillInTheTrash() = runBlocking {
+        val (library, screen) = trashWithTwoRestored()
+        val engine = engine(library, screen, scope)
+        engine.run(BulkKind.RESTORE, items(2))!!.join()
+        engine.run(BulkKind.DELETE, items(3), onlyStillTrashed = true)!!.join()
+        assertEquals(listOf(3L), library.deleted) // the restored photos 1 and 2 are live: not touched
+        assertEquals(2, screen.changed) // once per action
+    }
+
+    @Test
+    fun theSameDeleteWithoutTheCheckWouldHaveDeletedTheRestoredPhotos() = runBlocking {
+        val (library, screen) = trashWithTwoRestored()
+        val engine = engine(library, screen, scope)
+        engine.run(BulkKind.RESTORE, items(2))!!.join()
+        engine.run(BulkKind.DELETE, items(3))!!.join() // a caller that does not ask for the check (the viewer's missing-file removal)
+        assertEquals(listOf(1L, 2L, 3L), library.deleted)
+    }
+
+    @Test
+    fun withoutMediaManagementTheDeleteDialogListsOnlyWhatIsStillInTheTrash() = runBlocking {
+        val (library, screen) = trashWithTwoRestored(canManage = false)
+        library.trashed -= listOf(1L, 2L) // the restore dialog was answered
+        engine(library, screen, scope).run(BulkKind.DELETE, items(3), onlyStillTrashed = true)!!.join()
+        assertEquals(listOf(BulkKind.DELETE to listOf(3L)), screen.requests)
+        assertTrue(library.deleted.isEmpty())
+    }
+
+    @Test
+    fun ifEverythingWasRestoredTheDeleteIsANoOpAndAsksNoOne() = runBlocking {
+        val (library, screen) = trashWithTwoRestored(canManage = false)
+        library.trashed.clear()
+        engine(library, screen, scope).run(BulkKind.DELETE, items(3), onlyStillTrashed = true)!!.join()
+        assertTrue(screen.requests.isEmpty())
+        assertTrue(library.deleted.isEmpty())
+        assertEquals(1, screen.changed)
+    }
+
+    @Test
+    fun ifTheTrashCannotBeReadNoItemIsDeletedAndTheScreenSaysSo() = runBlocking {
+        val (library, screen) = trashWithTwoRestored()
+        library.trashReadFails = true
+        var told = false
+        engine(library, screen, scope).run(BulkKind.DELETE, items(3), onlyStillTrashed = true) { told = true }!!.join()
+        assertTrue(library.deleted.isEmpty())
+        assertTrue(screen.requests.isEmpty())
+        assertEquals(1, screen.trashUnreadable) // its own message, not "Deleted 0 of 3 items"
+        assertNull(screen.stopped)
+        assertFalse(told)
+        assertEquals(1, screen.changed)
+        assertEquals("Could not read the Trash, so no items were deleted.", ActionText.TRASH_UNREADABLE)
+    }
+
+    @Test
+    fun aCancelWhileTheTrashIsBeingReadIsStillAStopNotAnUnreadableTrash() = runBlocking {
+        val (library, screen) = trashWithTwoRestored()
+        lateinit var job: kotlinx.coroutines.Job
+        library.onRead = { job.cancel() }
+        job = engine(library, screen, scope).run(BulkKind.DELETE, items(3), onlyStillTrashed = true)!!
+        job.join()
+        assertTrue(library.deleted.isEmpty())
+        assertEquals(0, screen.trashUnreadable)
+        assertEquals(Triple(BulkKind.DELETE, emptyList<Long>(), 3), screen.stopped)
+    }
+
+    @Test
+    fun theCallerLearnsWhichItemsAreReallyGoingBeforeAnyIsDeleted() = runBlocking {
+        val (library, screen) = trashWithTwoRestored()
+        val engine = engine(library, screen, scope)
+        engine.run(BulkKind.RESTORE, items(2))!!.join()
+        val calls = ArrayList<Pair<List<Long>, List<Long>>>()
+        engine.run(BulkKind.DELETE, items(3), onlyStillTrashed = true) { going -> calls += going.map { it.id } to library.deleted.toList() }!!.join()
+        assertEquals(listOf(listOf(3L) to emptyList<Long>()), calls) // only 3, and nothing deleted yet
+    }
+
+    @Test
+    fun aDeleteThatDoesNotCheckTheTrashReportsNoFilteredList() = runBlocking {
+        val (library, screen) = trashWithTwoRestored()
+        var calls = 0
+        engine(library, screen, scope).run(BulkKind.DELETE, items(3)) { calls++ }!!.join()
+        assertEquals(0, calls)
+        assertEquals(listOf(1L, 2L, 3L), library.deleted)
+    }
+
+    @Test
+    fun theTrashCheckAppliesToDeletesOnly() = runBlocking {
+        val library = FakeLibrary() // nothing is in the Trash
+        val screen = FakeScreen()
+        engine(library, screen, scope).run(BulkKind.TRASH, items(2), onlyStillTrashed = true)!!.join()
+        assertEquals(listOf(1L, 2L), library.trashed.toList())
     }
 
     @Test

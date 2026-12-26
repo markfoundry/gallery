@@ -70,7 +70,13 @@ class VaultController(
     suspend fun changePin(currentPin: String?, pin: String, confirm: String): Vault.PinChange =
         withContext(io) { vault.changePin(currentPin, pin, confirm) }
 
-    suspend fun newRecoveryCode(currentPin: String): Vault.PinGated<RecoveryCode> = withContext(io) { vault.newRecoveryCode(currentPin) }
+    suspend fun newRecoveryCode(currentPin: String): Vault.PinGated<RecoveryDraft> = withContext(io) { vault.newRecoveryCode(currentPin) }
+
+    suspend fun confirmRecoveryCode(draft: RecoveryDraft, lastFour: String): Boolean = withContext(io) { vault.confirmRecoveryCode(draft, lastFour) }
+
+    suspend fun pendingCodeNote(): Vault.CodeNote? = withContext(io) { vault.pendingCodeNote() }
+
+    suspend fun clearCodeNote(shown: Vault.CodeNote) = withContext(io) { vault.clearCodeNote(shown) }
 
     suspend fun confirmPin(currentPin: String): Vault.PinGated<Unit> = withContext(io) { vault.confirmPin(currentPin) }
 
@@ -122,8 +128,20 @@ class VaultController(
     /** "Export a copy": verified plain copies of [items] go to the library; the vault keeps its own. */
     fun copyOut(items: List<VaultItem>, writer: LibraryWriter) = writeOut(items, writer, keepInVault = true)
 
-    /** Deletes [items] for good (there is no Trash in the vault), off the main thread. */
-    suspend fun delete(items: List<VaultItem>) = withContext(io) { vault.store?.remove(items.map { it.uuid }) }
+    /**
+     * Deletes [items] for good (there is no Trash in the vault), off the main thread. False when the vault locked before it
+     * finished (the pressed Home during a large delete): it stops quietly, the items not reached stay, and the caller says
+     * nothing about a result. [beforeEach] is a test hook, see [VaultStore.remove].
+     */
+    suspend fun delete(items: List<VaultItem>, beforeEach: (uuid: String) -> Unit = {}): Boolean = withContext(io) {
+        val store = vault.store ?: return@withContext false
+        try {
+            store.remove(items.map { it.uuid }, beforeEach)
+            true
+        } catch (_: VaultLockedException) {
+            false
+        }
+    }
 
     private fun writeOut(items: List<VaultItem>, writer: LibraryWriter, keepInVault: Boolean) = launchTask {
         val store = vault.store ?: return@launchTask

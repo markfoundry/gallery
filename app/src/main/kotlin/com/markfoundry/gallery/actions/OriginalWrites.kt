@@ -16,9 +16,11 @@ import com.markfoundry.gallery.data.DateChange
 import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.fileDateMs
+import com.markfoundry.gallery.isOutOfSpace
 import com.markfoundry.gallery.ui.thumbs.ThumbVersions
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +50,19 @@ class DateWriteResult internal constructor(
 ) {
     /** Anything changed that Undo can put back: a file, a copy, or a date in Photos. */
     val undoable: Boolean get() = outcome.undo.isNotEmpty() || cleared.count > 0 || kept.count > 0 || copyDates.count > 0
+}
+
+/**
+ * [OriginalPort.copyOriginal] into [to], with the failure said as a [ReplaceProblem] instead of thrown (null: it was copied). A file
+ * that went away between opening the info sheet and the tap, or access taken back, is [ReplaceProblem.GONE]; a copy that ran out of
+ * room in the cache is [ReplaceProblem.NO_SPACE]. Either used to escape as an exception and end the viewer.
+ */
+internal fun OriginalPort.copyOriginalOrProblem(item: MediaItem, to: File): ReplaceProblem? = try {
+    if (copyOriginal(item, to)) null else ReplaceProblem.GONE
+} catch (e: IOException) {
+    if (e.isOutOfSpace()) ReplaceProblem.NO_SPACE else ReplaceProblem.GONE
+} catch (_: SecurityException) {
+    ReplaceProblem.GONE
 }
 
 /** How "Remove location" went. */
@@ -173,7 +188,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         val temp = File(app.cacheDir, "location-${System.nanoTime()}")
         try {
             if (!canReadLocation) return@withContext LocationOutcome.Failed(ReplaceProblem.LOCATION_HIDDEN)
-            if (!phone.copyOriginal(item, temp)) return@withContext LocationOutcome.Failed(ReplaceProblem.GONE)
+            phone.copyOriginalOrProblem(item, temp)?.let { return@withContext LocationOutcome.Failed(it) }
             val length = temp.length()
             when (val plan = FileSource(temp).use { LocationStrip.plan(it) }) {
                 StripPlan.Clean -> return@withContext LocationOutcome.NoneFound

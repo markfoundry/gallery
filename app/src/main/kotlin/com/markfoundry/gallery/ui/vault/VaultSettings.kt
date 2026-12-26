@@ -44,6 +44,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.SegmentedList
@@ -54,7 +56,7 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.vault.AutoLock
 import com.markfoundry.gallery.vault.PinRules
-import com.markfoundry.gallery.vault.RecoveryCode
+import com.markfoundry.gallery.vault.RecoveryDraft
 import com.markfoundry.gallery.vault.UnlockResult
 import com.markfoundry.gallery.vault.Vault
 import com.markfoundry.gallery.vault.VaultConfig
@@ -73,7 +75,8 @@ private sealed interface SettingsPage {
 
     data object NewCodePin : SettingsPage
 
-    class NewCode(val code: RecoveryCode) : SettingsPage
+    /** The new code is in memory only: the old one works until [Vault.confirmRecoveryCode] writes it. */
+    class NewCode(val draft: RecoveryDraft) : SettingsPage
 
     data object DeletePin : SettingsPage
 }
@@ -90,12 +93,14 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
     val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val appName = stringResource(R.string.app_name)
     val vault = controller.vault
     var page by remember { mutableStateOf<SettingsPage>(SettingsPage.Main) }
     var biometricOn by remember { mutableStateOf(vault.biometricOn) }
     var choose by remember { mutableStateOf<Choice?>(null) }
     var leaveNewCode by remember { mutableStateOf(false) }
+    val savingCode = remember { OneAtATime() }
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     val biometricReady = remember { vault.hasBiometricHardware && strongBiometricReady(context) }
 
@@ -113,7 +118,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
     fun back() {
         when (val p = page) {
             SettingsPage.Main -> onBack()
-            is SettingsPage.NewCode -> leaveNewCode = true
+            is SettingsPage.NewCode -> if (!savingCode.busy) leaveNewCode = true // not while the new code is being written
             is SettingsPage.ChangePin -> page = if (p.step == 0) SettingsPage.Main else p.copy(step = p.step - 1)
             else -> page = SettingsPage.Main
         }
@@ -220,6 +225,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                                 }
                                 is Vault.PinChange.Refused -> PinVerdict.Rejected(VaultCopy.pinProblem(r.problem))
                                 is Vault.PinChange.Denied -> denied(r.reason)
+                                is Vault.PinChange.NotSaved -> PinVerdict.Rejected(VaultCopy.pinNotSaved(r.outOfSpace))
                             }
                         },
                         header = { VaultHeadline(Icons.Outlined.LockReset, VaultCopy.NEW_PIN_AGAIN) },
@@ -239,14 +245,25 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                     label = VaultCopy.CURRENT_PIN,
                 )
                 is SettingsPage.NewCode -> RecoveryCodePage(
-                    code = p.code,
+                    code = p.draft.code,
                     vault = vault,
                     session = session,
                     confirmLabel = "Done",
-                    onConfirm = {
-                        haptics.perform(HapticFeedbackType.Confirm)
-                        page = SettingsPage.Main
-                        say("New recovery code is ready. The old one no longer works.")
+                    busy = savingCode.busy,
+                    onConfirm = { lastFour ->
+                        // The new code is written only now. A second tap while the first is writing is ignored.
+                        scope.launch {
+                            val r = savingCode.run { controller.confirmRecoveryCode(p.draft, lastFour) } ?: return@launch
+                            if (r.getOrDefault(false)) {
+                                haptics.perform(HapticFeedbackType.Confirm)
+                                page = SettingsPage.Main
+                                // Told only if the message was seen: a lock, or the app left while it showed, keeps the note for the next unlock.
+                                session.say(VaultCopy.NEW_CODE_SAVED)
+                                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) controller.clearCodeNote(Vault.CodeNote.Saved)
+                            } else {
+                                say(VaultCopy.NEW_CODE_NOT_SAVED)
+                            }
+                        }
                     },
                 )
                 SettingsPage.DeletePin -> PinPrompt(
@@ -295,6 +312,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
             confirmButton = {
                 TextButton(onClick = {
                     leaveNewCode = false
+                    vault.dropRecoveryDraft() // left on purpose: no "was not saved" note after the next unlock
                     page = SettingsPage.Main
                 }) { Text("Leave") }
             },

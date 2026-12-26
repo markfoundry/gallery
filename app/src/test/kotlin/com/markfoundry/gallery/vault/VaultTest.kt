@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.vault
 
 import java.io.File
+import java.io.IOException
+import java.security.ProviderException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,6 +41,87 @@ class VaultTest {
         assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour))
         assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour))
         assertTrue(v.state.value is VaultState.Open)
+    }
+
+    @Test
+    fun aWriteThatFailsDuringSetupThrowsAndARetryWithTheSameDraftCompletesIt() {
+        // 1 = the key file, 3 = the settings file. (2, the attempt note, and 4, the item index, may fail without stopping setup.)
+        for (failAt in listOf(1, 3)) {
+            val e = TestEnv()
+            try {
+                val v = e.vault()
+                val draft = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
+                var syncs = 0
+                e.durability.failSync = { ++syncs == failAt } // a nearly full disk: this one write fails
+                assertThrows("write $failAt", IOException::class.java) { v.finishSetup(draft, draft.recoveryCode.lastFour) }
+                assertFalse("write $failAt", v.state.value is VaultState.Open)
+                val keysFile = File(e.dir, "vault/keys.json")
+                val written = if (keysFile.exists()) keysFile.readBytes().toList() else null
+                assertTrue("write $failAt", v.finishSetup(draft, draft.recoveryCode.lastFour)) // the same draft, the disk has room now
+                assertTrue("write $failAt", v.state.value is VaultState.Open)
+                if (written != null) assertEquals("the retry makes no new keys", written, keysFile.readBytes().toList())
+                v.lock()
+                assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+                v.lock()
+                assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.recoveryCode.text))
+            } finally {
+                e.cleanup()
+            }
+        }
+    }
+
+    @Test
+    fun aSetupWhoseAttemptNoteOrItemIndexCannotBeWrittenStillCompletes() {
+        // 2 = the attempt note, 4 = the item index: both can be made again later, so setup finishes and the vault opens.
+        for (failAt in listOf(2, 4)) {
+            val e = TestEnv()
+            try {
+                val v = e.vault()
+                val draft = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
+                var syncs = 0
+                e.durability.failSync = { ++syncs == failAt }
+                assertTrue("write $failAt", v.finishSetup(draft, draft.recoveryCode.lastFour))
+                e.durability.failSync = null
+                assertTrue("write $failAt", v.state.value is VaultState.Open)
+                v.lock()
+                assertEquals("write $failAt", UnlockResult.Opened, v.unlockWithPin("135790"))
+                v.lock()
+                assertEquals("write $failAt", UnlockResult.Opened, v.unlockWithRecoveryCode(draft.recoveryCode.text))
+            } finally {
+                e.cleanup()
+            }
+        }
+    }
+
+    @Test
+    fun aNewDraftAfterAFailedSetupReplacesTheHalfWrittenVault() {
+        // The key file was written, a later write failed, and the person went Back (the draft is gone) or the page was recreated.
+        val v = env.vault()
+        val a = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
+        var syncs = 0
+        env.durability.failSync = { ++syncs == 3 } // the settings file
+        assertThrows(IOException::class.java) { v.finishSetup(a, a.recoveryCode.lastFour) }
+        env.durability.failSync = null
+        assertTrue(v.exists())
+        assertFalse(v.state.value is VaultState.Open)
+        val b = (v.beginSetup("246802", "246802") as SetupStart.Ready).draft
+        assertTrue(v.finishSetup(b, b.recoveryCode.lastFour))
+        v.lock()
+        assertTrue(v.unlockWithPin("135790") is UnlockResult.WrongPin) // the first attempt's PIN and code are gone
+        assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(a.recoveryCode.text))
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("246802"))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(b.recoveryCode.text))
+    }
+
+    @Test
+    fun aRepeatConfirmAfterTheVaultLockedDoesNotOpenItWithoutThePin() {
+        val v = env.vault()
+        val draft = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
+        assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour))
+        v.lock()
+        assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour)) // a late second tap
+        assertTrue(v.state.value is VaultState.Locked)
     }
 
     @Test
@@ -114,6 +197,49 @@ class VaultTest {
         assertEquals(VaultState.NotSetUp, v.state.value)
         assertTrue(v.dir.list()!!.isEmpty())
         assertEquals(UnlockResult.NotSetUp, v.unlockWithRecoveryCode(code.text))
+    }
+
+    private fun Vault.nineWrongTriesWithEraseOn() {
+        updateConfig { it.copy(wipeAfterFailures = 10) }
+        lock()
+        repeat(9) {
+            env.clock.advance(AttemptThrottle.MAX_WAIT_MS)
+            assertTrue(unlockWithPin("000001") is UnlockResult.WrongPin)
+        }
+    }
+
+    @Test
+    fun aCountThatCouldNotBeClearedOnAFullDiskIsNotBroughtBackByARestartToWipeTheVault() {
+        val (v, code) = env.created()
+        v.nineWrongTriesWithEraseOn()
+        env.durability.failSync = { true } // the disk is full
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text)) // the owner proved who they are; the zero cannot be written
+        env.durability.failSync = null
+        assertEquals(0, (env.vault().state.value as VaultState.Locked).failures) // the app dies right here: still zero, not nine
+        assertEquals(Vault.PinChange.Changed, v.changePin(null, "246813", "246813"))
+        val restarted = env.vault() // the process died: a new Vault over the same folder
+        assertEquals(0, (restarted.state.value as VaultState.Locked).failures)
+        env.clock.advance(AttemptThrottle.MAX_WAIT_MS)
+        assertTrue(restarted.unlockWithPin("000001") is UnlockResult.WrongPin) // one typo: not the tenth try, so not a wipe
+        assertTrue(restarted.exists())
+    }
+
+    @Test
+    fun theNewPinClearsACountThatNoOtherStepCouldClear() {
+        val (v, code) = env.created()
+        v.nineWrongTriesWithEraseOn()
+        env.durability.failSync = { true }
+        env.durability.failRemove = true // not even deleting the file works
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text))
+        env.durability.failSync = null
+        env.durability.failRemove = false
+        assertEquals(9, (env.vault().state.value as VaultState.Locked).failures) // the file still says nine
+        assertEquals(Vault.PinChange.Changed, v.changePin(null, "246813", "246813")) // a new PIN: the count goes with the old one
+        val restarted = env.vault()
+        assertEquals(0, (restarted.state.value as VaultState.Locked).failures)
+        env.clock.advance(AttemptThrottle.MAX_WAIT_MS)
+        assertTrue(restarted.unlockWithPin("000001") is UnlockResult.WrongPin)
+        assertTrue(restarted.exists())
     }
 
     @Test
@@ -390,12 +516,359 @@ class VaultTest {
     }
 
     @Test
-    fun aNewRecoveryCodeReplacesTheOldOne() {
+    fun withAFullDiskEveryPinTryIsRefusedAndNoTryIsCounted() {
+        val (v, _) = env.created()
+        v.lock()
+        env.durability.failSync = { true } // attempts.json cannot be written
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        repeat(10) { assertEquals(UnlockResult.NotRecorded(outOfSpace = true), v.unlockWithPin("000001")) } // no free tries, and no wipe either way
+        assertEquals(UnlockResult.NotRecorded(outOfSpace = true), v.unlockWithPin("135790")) // even the right PIN: it could not be counted first
+        assertEquals(0, (v.state.value as VaultState.Locked).failures)
+        env.durability.failSync = null
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+    }
+
+    @Test
+    fun withEraseOnAFullDiskRefusesTheTenthWrongPinInsteadOfErasingAndTheSameTryErasesOnceThereIsRoom() {
+        val (v, _) = env.created()
+        v.nineWrongTriesWithEraseOn() // erase after 10 wrong PINs is on and the count stands at nine
+        env.clock.advance(AttemptThrottle.MAX_WAIT_MS)
+        env.durability.failSync = { true } // the disk is full: the tenth try cannot be counted
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        repeat(3) { assertEquals(UnlockResult.NotRecorded(outOfSpace = true), v.unlockWithPin("000001")) } // refused, so not counted and not erased
+        assertTrue(v.exists())
+        assertEquals(9, (v.state.value as VaultState.Locked).failures)
+        env.durability.failSync = null
+        assertEquals(UnlockResult.Wiped, v.unlockWithPin("000001")) // with room the very same try is counted, and it is the tenth
+        assertEquals(VaultState.NotSetUp, v.state.value)
+        assertFalse(v.exists())
+    }
+
+    @Test
+    fun aPinTryThatCannotBeRecordedForAnotherReasonIsRefusedWithItsOwnWords() {
+        val (v, _) = env.created()
+        v.lock()
+        env.durability.failSync = { true } // an I/O error
+        assertEquals(UnlockResult.NotRecorded(outOfSpace = false), v.unlockWithPin("135790"))
+        env.durability.failSync = null
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+    }
+
+    @Test
+    fun withAFullDiskTheSettingsPinChecksAreRefusedToo() {
+        val (v, _) = env.created()
+        env.durability.failSync = { true }
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        assertEquals(Vault.PinGated.Denied(UnlockResult.NotRecorded(outOfSpace = true)), v.confirmPin("135790"))
+        assertEquals(Vault.PinGated.Denied(UnlockResult.NotRecorded(outOfSpace = true)), v.newRecoveryCode("135790"))
+        env.durability.failSync = null
+        assertEquals(Vault.PinGated.Done(Unit), v.confirmPin("135790"))
+    }
+
+    @Test
+    fun aStaleIndexOnAFullDiskDoesNotStopTheRecoveryCodeFromOpeningTheVault() {
+        val (v, code) = env.created()
+        val lib = FakeLibrary()
+        kotlinx.coroutines.runBlocking { v.importer(lib, lib) { Long.MAX_VALUE }.start(listOf(lib.add(7, bytesOf(1_000, 7)))) }
+        v.lock()
+        File(env.dir, "vault/index.bin").delete()
+        env.durability.failSync = { true }
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text)) // the rebuilt index cannot be written: it must not crash
+        assertEquals(listOf("IMG_7.jpg"), v.store!!.items.value.map { it.name })
+        env.durability.failSync = null
+    }
+
+    @Test
+    fun aNewPinThatCannotBeWrittenAfterARecoveryOpenIsRefusedNotACrashAndRetries() {
+        val (v, code) = env.created()
+        v.lock()
+        env.durability.failSync = { true }
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text))
+        val before = keysHash()
+        assertEquals(Vault.PinChange.NotSaved(outOfSpace = false), v.changePin(null, "246813", "246813"))
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        assertEquals(Vault.PinChange.NotSaved(outOfSpace = true), v.changePin(null, "246813", "246813")) // the page says to free up space
+        assertEquals(before, keysHash())
+        assertTrue((v.state.value as VaultState.Open).mustChangePin) // still asked for a new PIN
+        env.durability.failSync = null
+        assertEquals(Vault.PinChange.Changed, v.changePin(null, "246813", "246813"))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("246813"))
+    }
+
+    /** The phone's key, which can be told to fail when the PIN wrapper is sealed again. */
+    private class FlakyDeviceKey(private val real: DeviceKey) : DeviceKey by real {
+        var failSeal: (() -> Throwable)? = null
+
+        override fun seal(plain: ByteArray, ad: ByteArray): ByteArray {
+            failSeal?.let { throw it() }
+            return real.seal(plain, ad)
+        }
+    }
+
+    @Test
+    fun aKeystoreThatCannotSealTheNewPinIsRefusedNotACrashAndNoFileWasWritten() {
+        val flaky = FlakyDeviceKey(env.device)
+        val v = Vault(File(env.dir, "vault"), VaultPlatform(flaky, env.bio, Argon2id, TEST_KDF_PARAMS, env.clock, env.durability))
+        val draft = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
+        assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.recoveryCode.text))
+        val before = keysHash()
+        for (failure in listOf<() -> Throwable>({ ProviderException("could not generate the device key") }, { KeyUnavailableException("device key missing") }, { java.security.GeneralSecurityException("keystore") })) {
+            flaky.failSeal = failure
+            assertEquals(Vault.PinChange.NotSaved(outOfSpace = false), v.changePin(null, "246813", "246813"))
+            assertEquals(before, keysHash())
+        }
+        flaky.failSeal = null
+        assertEquals(Vault.PinChange.Changed, v.changePin(null, "246813", "246813"))
+    }
+
+    @Test
+    fun withAFullDiskTheRecoveryCodeStillOpensTheVault() {
+        val (v, code) = env.created()
+        v.lock()
+        env.durability.failSync = { true }
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        assertEquals(UnlockResult.NotRecorded(outOfSpace = true), v.unlockWithPin("135790"))
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text)) // not throttled, so nothing to write first
+        assertTrue((v.state.value as VaultState.Open).mustChangePin)
+        env.durability.failSync = null
+    }
+
+    private fun keysHash() = File(env.dir, "vault/keys.json").inputStream().use { sha256Hex(it) }
+
+    private fun Vault.draft(pin: String = "135790") = (newRecoveryCode(pin) as Vault.PinGated.Done).value
+
+    @Test
+    fun aNewRecoveryCodeReplacesTheOldOneOnceConfirmed() {
         val (v, old) = env.created()
-        val fresh = (v.newRecoveryCode("135790") as Vault.PinGated.Done).value
+        val draft = v.draft()
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
         v.lock()
         assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(old.text))
-        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(fresh.text))
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.code.text))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+    }
+
+    @Test
+    fun theOldCodeAndThePinKeepWorkingUntilTheNewCodeIsConfirmed() {
+        val (v, old) = env.created()
+        val before = keysHash()
+        val draft = v.draft()
+        assertEquals(before, keysHash()) // making the code writes no key file
+        assertEquals(Vault.PinGated.Done(Unit), v.confirmPin("135790"))
+        v.lock()
+        assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(draft.code.text)) // not active yet
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(old.text))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        assertEquals(before, keysHash())
+    }
+
+    @Test
+    fun leavingThePageBeforeConfirmingLeavesTheKeyFileBytesIdentical() {
+        val (v, old) = env.created()
+        val file = File(env.dir, "vault/keys.json")
+        val bytes = file.readBytes()
+        v.draft() // shown, then the page is left (Home, rotation, auto-lock): the draft is dropped
+        v.lock()
+        assertEquals(bytes.toList(), file.readBytes().toList())
+        assertFalse(File(env.dir, "vault/keys.json.tmp").exists())
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(old.text))
+    }
+
+    @Test
+    fun aWrongLastFourLeavesTheKeyFileAlone() {
+        val (v, old) = env.created()
+        val draft = v.draft()
+        val before = keysHash()
+        val wrong = if (draft.code.lastFour == "0000") "1111" else "0000"
+        assertFalse(v.confirmRecoveryCode(draft, wrong))
+        assertEquals(before, keysHash())
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(old.text))
+    }
+
+    @Test
+    fun aFailedWriteKeepsTheOldWrapperAndCanBeTriedAgain() {
+        val (v, old) = env.created()
+        val draft = v.draft()
+        val before = keysHash()
+        env.durability.failSync = { true }
+        assertFalse(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        env.durability.failSync = null
+        assertEquals(before, keysHash())
+        assertEquals(Vault.PinGated.Done(Unit), v.confirmPin("135790"))
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour)) // the disk freed up: same draft, same code
+        v.lock()
+        assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(old.text))
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.code.text))
+    }
+
+    @Test
+    fun afterAFailedWriteTheOldCodeAndThePinStillOpenTheVault() {
+        val (v, old) = env.created()
+        val draft = v.draft()
+        env.durability.failSync = { true }
+        assertFalse(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        env.durability.failSync = null
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(old.text))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+    }
+
+    @Test
+    fun aSecondConfirmOfTheSameCodeIsHarmlessAndDoesNotWriteAgain() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        val written = keysHash()
+        env.durability.failSync = { true } // a second write would fail: it must not try
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        env.durability.failSync = null
+        assertEquals(written, keysHash())
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.code.text))
+    }
+
+    @Test
+    fun aLockBetweenTheTwoStepsDropsTheNewCode() {
+        val (v, old) = env.created()
+        val draft = v.draft()
+        val before = keysHash()
+        v.lock()
+        assertFalse(v.confirmRecoveryCode(draft, draft.code.lastFour)) // locked
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        assertFalse(v.confirmRecoveryCode(draft, draft.code.lastFour)) // unlocked again: still a new session
+        assertEquals(before, keysHash())
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(old.text))
+    }
+
+    @Test
+    fun theNewCodeKeepsAPinOrFingerprintChangedAfterItWasMade() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        assertEquals(Vault.PinChange.Changed, v.changePin("135790", "246813", "246813"))
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("246813")) // the newer PIN wrapper was not written back
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.code.text))
+    }
+
+    @Test
+    fun theDraftNeverPrintsTheCode() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        assertEquals("RecoveryDraft(hidden)", draft.toString()) // a plain class would print Class@hash: pinned so the override cannot go
+        assertEquals("PendingRecovery(hidden)", draft.pending.toString())
+        for (group in draft.code.groups) assertFalse(draft.toString().contains(group) || draft.pending.toString().contains(group))
+    }
+
+    private val noteFile get() = File(env.dir, "vault/code.note")
+
+    @Test
+    fun aShownNewCodeLeavesANoteThatLastsUntilItIsClearedEvenAfterTheAppIsKilled() {
+        val (v, _) = env.created()
+        assertNull(v.pendingCodeNote())
+        v.draft()
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        assertEquals(Vault.CodeNote.Unsaved, v.pendingCodeNote())
+        assertEquals(Vault.CodeNote.Unsaved, v.pendingCodeNote()) // reading it does not use it up: a lock before it shows keeps it
+        val restarted = env.vault() // the process died with the page open: a new Vault object reads the same folder
+        assertEquals(UnlockResult.Opened, restarted.unlockWithPin("135790"))
+        assertEquals(Vault.CodeNote.Unsaved, restarted.pendingCodeNote())
+        restarted.clearCodeNote(Vault.CodeNote.Unsaved)
+        assertNull(restarted.pendingCodeNote())
+        assertNull(env.vault().pendingCodeNote())
+    }
+
+    @Test
+    fun theNoteHoldsOneWordAndNeverTheCode() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        val text = noteFile.readText()
+        assertEquals("unsaved", text)
+        assertFalse(draft.code.groups.any { text.contains(it) })
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        assertEquals("saved", noteFile.readText())
+    }
+
+    @Test
+    fun aSavedNewCodeLeavesASavedNoteUntilTheMessageWasShown() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        v.lock() // the lock landed before the page said "New recovery code is ready"
+        val restarted = env.vault()
+        assertEquals(UnlockResult.Opened, restarted.unlockWithPin("135790"))
+        assertEquals(Vault.CodeNote.Saved, restarted.pendingCodeNote())
+        restarted.clearCodeNote(Vault.CodeNote.Unsaved) // another kind of note was shown: this one still waits
+        assertEquals(Vault.CodeNote.Saved, restarted.pendingCodeNote())
+        restarted.clearCodeNote(Vault.CodeNote.Saved)
+        assertNull(restarted.pendingCodeNote())
+    }
+
+    @Test
+    fun leavingOnPurposeLeavesNoNoteAndLeavesASavedOneAlone() {
+        val (v, _) = env.created()
+        v.draft()
+        v.dropRecoveryDraft() // the Leave button
+        assertNull(v.pendingCodeNote())
+        v.lock()
+        assertNull(env.vault().pendingCodeNote())
+        val saved = v.apply { unlockWithPin("135790") }.draft()
+        assertTrue(v.confirmRecoveryCode(saved, saved.code.lastFour))
+        v.dropRecoveryDraft() // a stale call after the commit must not hide that the old code stopped working
+        assertEquals(Vault.CodeNote.Saved, v.pendingCodeNote())
+    }
+
+    @Test
+    fun aFailedWriteKeepsTheNoteForALockThatFollows() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        env.durability.failSync = { true }
+        assertFalse(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        env.durability.failSync = null
+        v.lock()
+        assertEquals(Vault.CodeNote.Unsaved, env.vault().pendingCodeNote())
+    }
+
+    @Test
+    fun aNoteThatCannotBeWrittenNeverFailsTheCommitAndNeverLeavesTheOldNote() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        var syncs = 0
+        env.durability.failSync = { ++syncs == 2 } // 1 = the key file, 2 = the note
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        env.durability.failSync = null
+        // "not saved" would be wrong now: the old code no longer works. No note is better than that one.
+        assertNull(v.pendingCodeNote())
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.code.text))
+    }
+
+    @Test
+    fun aNoteWithOtherWordsIsIgnored() {
+        val (v, _) = env.created()
+        noteFile.writeText("something else")
+        assertNull(v.pendingCodeNote())
+    }
+
+    @Test
+    fun deletingTheVaultForgetsANote() {
+        val (v, _) = env.created()
+        v.draft()
+        v.lock()
+        v.unlockWithPin("135790")
+        assertEquals(Vault.PinGated.Done(Unit), v.deleteVault("135790"))
+        assertNull(v.pendingCodeNote())
+        assertFalse(noteFile.exists())
     }
 
     @Test

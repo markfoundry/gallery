@@ -2,6 +2,7 @@ package com.markfoundry.gallery.vault
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -9,6 +10,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -121,6 +123,47 @@ class VaultControllerTest {
         c.await()
         assertEquals(VaultController.Task.Idle, c.task.value) // nothing started, nothing to report
         assertTrue(lib.inLibrary(1))
+    }
+
+    private fun threeItems(c: VaultController, vault: Vault): List<VaultItem> {
+        val lib = FakeLibrary()
+        c.import(listOf(lib.add(1, bytesOf(1_000, 1)), lib.add(2, bytesOf(1_000, 2)), lib.add(3, bytesOf(1_000, 3))), lib, lib) { Long.MAX_VALUE }
+        c.await()
+        return vault.store!!.items.value.also { assertEquals(3, it.size) }
+    }
+
+    @Test
+    fun deletingEverythingReportsDone() {
+        val (vault, _) = env.created()
+        val c = VaultController(vault, scope)
+        val items = threeItems(c, vault)
+        assertTrue(runBlocking { c.delete(items) })
+        assertTrue(vault.store!!.items.value.isEmpty())
+    }
+
+    @Test
+    fun aLockDuringALargeDeleteStopsQuietlyAndLeavesTheRest() {
+        val (vault, _) = env.created()
+        val c = VaultController(vault, scope)
+        val items = threeItems(c, vault)
+        var reached = 0
+        // Home pressed during the delete: the vault locks after the first item.
+        val done = runBlocking { c.delete(items) { if (reached++ == 1) vault.lock() } }
+        assertFalse(done) // no crash, and no "Deleted" message for the caller to show
+        assertEquals(UnlockResult.Opened, vault.unlockWithPin("135790"))
+        assertEquals(items.drop(1).map { it.uuid }.toSet(), vault.store!!.items.value.map { it.uuid }.toSet())
+        assertTrue(File(env.dir, "vault").list()!!.none { it.startsWith(items.first().uuid) })
+    }
+
+    @Test
+    fun deletingAfterTheVaultLockedIsANoOpAndDoesNotCrash() {
+        val (vault, _) = env.created()
+        val c = VaultController(vault, scope)
+        val items = threeItems(c, vault)
+        vault.lock()
+        assertFalse(runBlocking { c.delete(items) })
+        assertEquals(UnlockResult.Opened, vault.unlockWithPin("135790"))
+        assertEquals(3, vault.store!!.items.value.size)
     }
 
     @Test

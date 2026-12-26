@@ -89,6 +89,7 @@ import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.OriginalsTrasher
+import com.markfoundry.gallery.vault.Vault
 import com.markfoundry.gallery.vault.VaultConfig
 import com.markfoundry.gallery.vault.VaultController
 import com.markfoundry.gallery.vault.VaultController.Task
@@ -179,8 +180,8 @@ internal fun VaultHome(
     fun delete(doomed: List<VaultItem>): Boolean = idle().also { ok ->
         if (ok) {
             scope.launch {
-                controller.delete(doomed)
-                session.say(VaultCopy.deleted(doomed.size))
+                // False: the Vault locked on the way (Home during a large delete). It stops there and says nothing.
+                if (controller.delete(doomed)) session.say(VaultCopy.deleted(doomed.size))
             }
         }
     }
@@ -194,6 +195,22 @@ internal fun VaultHome(
         }
     }
 
+    // A new recovery code was shown or saved and the Vault locked before the person was told (Home, a call, the app was killed):
+    // told now, in a dialog that stays until OK, and forgotten only then.
+    var codeNote by remember { mutableStateOf<Vault.CodeNote?>(null) }
+    LaunchedEffect(Unit) { codeNote = controller.pendingCodeNote() }
+    codeNote?.let { note ->
+        val told = {
+            codeNote = null
+            scope.launch { controller.clearCodeNote(note) }
+            Unit
+        }
+        AlertDialog(
+            onDismissRequest = told,
+            text = { Text(VaultCopy.codeNote(note)) },
+            confirmButton = { TextButton(onClick = told) { Text("OK") } },
+        )
+    }
     // Items handed over by "Move to Vault" start as soon as the vault is open.
     LaunchedEffect(Unit) { startImport(VaultInbox.shared.take()) }
     // Fingerprint unlock asked for during setup, or turned off because fingerprints changed: offer it once.

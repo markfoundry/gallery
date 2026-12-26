@@ -1,10 +1,13 @@
 package com.markfoundry.gallery.vault
 
+import com.markfoundry.gallery.isOutOfSpace
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.GeneralSecurityException
+import java.security.ProviderException
 import javax.crypto.Cipher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -83,6 +86,12 @@ sealed interface UnlockResult {
     /** The phone's key for the PIN is gone or the PIN data is damaged: only the recovery code opens it now. */
     data object PinUnavailable : UnlockResult
 
+    /**
+     * This PIN try could not be counted (its note could not be written), so it was not made. The recovery code still opens the
+     * Vault. [outOfSpace]: the phone is full; else the write failed some other way.
+     */
+    data class NotRecorded(val outOfSpace: Boolean) : UnlockResult
+
     /** Wipe-after-failures was on and the limit was reached: the vault is gone. */
     data object Wiped : UnlockResult
 
@@ -109,9 +118,31 @@ sealed interface SetupStart {
 
 /** A vault that exists only in memory until [Vault.finishSetup]: closing setup early leaves nothing on disk. */
 class SetupDraft internal constructor(internal val pin: String, internal val keys: VaultKeys, val recoveryCode: RecoveryCode) {
-    /** [Vault.finishSetup] wrote the vault from this draft: a repeat confirm (two quick taps) is then a no-op. The vault keeps no reference to the draft. */
+    /**
+     * [Vault.finishSetup] wrote the key file from this draft. A repeat (a retry after a later step failed) then finishes the steps
+     * that are left and never makes new keys. The vault keeps no reference to the draft.
+     */
     @Volatile
     internal var committed: Boolean = false
+
+    /** Every step of setup is done and the vault is open: a repeat confirm (two quick taps, or one after a lock) is a no-op. */
+    @Volatile
+    internal var finished: Boolean = false
+}
+
+/**
+ * A new recovery code that exists only in memory until [Vault.confirmRecoveryCode]: the old code and the PIN keep working
+ * and the key file is unchanged until then. Closing the page, or a lock, drops it. The vault keeps no reference to it.
+ */
+class RecoveryDraft internal constructor(internal val pending: KeyHierarchy.PendingRecovery, internal val sessionId: String) {
+    val code: RecoveryCode get() = pending.code
+
+    /** [Vault.confirmRecoveryCode] wrote it: a repeat confirm (two quick taps) is then a no-op. */
+    @Volatile
+    internal var committed: Boolean = false
+
+    /** Never prints the code. */
+    override fun toString() = "RecoveryDraft(hidden)"
 }
 
 sealed interface BiometricStart {
@@ -149,6 +180,7 @@ class Vault(
     private val hierarchy = KeyHierarchy(File(dir, "keys.json"), platform)
     private val configFile = File(dir, "vault.json")
     private val journalFile = File(dir, "import.journal")
+    private val codeNoteFile = File(dir, "code.note")
     private val throttle = AttemptThrottle(File(dir, "attempts.json"), platform.clock, platform.durability)
     private val lockListeners = mutableListOf<() -> Unit>()
     private var biometricInvalidated = false
@@ -186,20 +218,29 @@ class Vault(
         return SetupStart.Ready(SetupDraft(pin, VaultKeys.generate(), RecoveryCode.generate()))
     }
 
-    /** Step 3: the user typed the code's last 4 characters. Writes the vault and opens it. False when they do not match. */
+    /**
+     * Step 3: the user typed the code's last 4 characters. Writes the vault and opens it. False when they do not match.
+     * Throws an [IOException] when a write fails (a full disk): call again with the same draft to finish. The key file is
+     * written once; a retry after it was written does the steps that are left, with the same keys.
+     */
     @Synchronized
     fun finishSetup(draft: SetupDraft, typedLastFour: String): Boolean {
         if (!draft.recoveryCode.matchesLastFour(typedLastFour)) return false
         // A second tap on "Create Vault" while the first was still deriving keys: the vault this draft made is already here.
-        if (draft.committed && hierarchy.exists()) return true
-        check(!hierarchy.exists()) { "a vault already exists" }
-        dir.mkdirs()
-        dir.listFiles()?.forEach { it.delete() } // leftovers of a deleted vault
-        hierarchy.create(draft.keys, draft.pin, draft.recoveryCode)
+        if (draft.finished && hierarchy.exists()) return true
+        if (!(draft.committed && hierarchy.exists())) {
+            // A key file with the state still NotSetUp is what an earlier call of this process wrote before a later step failed
+            // (the draft was dropped by Back, or the page was recreated): nothing was ever opened from it, so it is cleared below.
+            check(!hierarchy.exists() || _state.value == VaultState.NotSetUp) { "a vault already exists" }
+            dir.mkdirs()
+            dir.listFiles()?.forEach { it.delete() } // leftovers of a deleted vault
+            hierarchy.create(draft.keys, draft.pin, draft.recoveryCode)
+            draft.committed = true
+        }
         throttle.reset()
         saveConfig(VaultConfig())
         open(draft.keys, mustChangePin = false)
-        draft.committed = true
+        draft.finished = true
         return true
     }
 
@@ -308,6 +349,12 @@ class Vault(
 
         /** The current PIN was not accepted (WrongPin, Wait, PinUnavailable or Wiped). */
         data class Denied(val reason: UnlockResult) : PinChange
+
+        /**
+         * The new PIN could not be written, so nothing changed: the old PIN, or the recovery-code open, still stands. Try again.
+         * [outOfSpace]: the phone is full (the page says to free up space); else the Keystore or the file failed some other way.
+         */
+        data class NotSaved(val outOfSpace: Boolean) : PinChange
     }
 
     /** An action that needs the current PIN even while open: done, or why the PIN was refused. */
@@ -329,7 +376,17 @@ class Vault(
             val c = checkPin(currentPin.orEmpty())
             if (c is PinCheck.Bad) return PinChange.Denied(c.result)
         }
-        hierarchy.changePin(open.store.keys(), pin)
+        try {
+            hierarchy.changePin(open.store.keys(), pin)
+        } catch (e: IOException) {
+            return PinChange.NotSaved(e.isOutOfSpace())
+        } catch (e: GeneralSecurityException) { // the phone's key is gone: sealing makes a new one, and can fail
+            return PinChange.NotSaved(e.isOutOfSpace())
+        } catch (e: ProviderException) { // the Keystore could not make or use the key (a full disk)
+            return PinChange.NotSaved(e.isOutOfSpace())
+        }
+        // Whoever changes the PIN has proved who they are (the old PIN, or the recovery code): no count from before may survive.
+        throttle.reset()
         _state.value = open.copy(mustChangePin = false)
         return PinChange.Changed
     }
@@ -367,15 +424,76 @@ class Vault(
     val biometricOn: Boolean get() = hierarchy.biometricIv() != null
 
     /**
-     * Replaces the recovery code and returns the new one, to show once. Needs the current PIN: whoever holds an
-     * unlocked phone must not be able to swap the owner's way back in. Older export files keep the old code.
+     * Step 1 of a new recovery code: makes it in memory and returns it, to show once. Needs the current PIN: whoever holds
+     * an unlocked phone must not be able to swap the owner's way back in. The old code keeps working and the key file is
+     * unchanged until [confirmRecoveryCode].
      */
     @Synchronized
-    fun newRecoveryCode(currentPin: String): PinGated<RecoveryCode> {
+    fun newRecoveryCode(currentPin: String): PinGated<RecoveryDraft> {
         val open = requireOpen()
         return when (val c = checkPin(currentPin)) {
-            is PinCheck.Good -> PinGated.Done(hierarchy.rotateRecovery(open.store.keys()))
+            is PinCheck.Good -> PinGated.Done(RecoveryDraft(hierarchy.prepareRecovery(open.store.keys()), open.store.sessionId)).also { writeCodeNote(CodeNote.Unsaved) }
             is PinCheck.Bad -> PinGated.Denied(c.result)
+        }
+    }
+
+    /**
+     * What the recovery-code page left for the person to be told after the next unlock. It is a file, so a lock, a call or the
+     * app being killed with the page open still gets told. The file holds one word, never the code.
+     */
+    enum class CodeNote(internal val word: String) {
+        /** A new code was shown and not saved: the old one still works. */
+        Unsaved("unsaved"),
+
+        /** A new code was saved and the old one stopped working: the vault locked before the person was told. */
+        Saved("saved"),
+    }
+
+    /** The note waiting to be shown, or null. It does not know whether the page is still open: ask when a vault opens. */
+    @Synchronized
+    fun pendingCodeNote(): CodeNote? = try {
+        if (codeNoteFile.exists()) CodeNote.entries.firstOrNull { it.word == codeNoteFile.readText().trim() } else null
+    } catch (_: IOException) {
+        null
+    }
+
+    /** The person was told [shown]: forgets it. A newer, different note is kept. */
+    @Synchronized
+    fun clearCodeNote(shown: CodeNote) {
+        if (pendingCodeNote() == shown) platform.durability.remove(codeNoteFile)
+    }
+
+    /** The person chose to leave the new-code page without saving it: that is no surprise, so no note after the next unlock. */
+    fun dropRecoveryDraft() = clearCodeNote(CodeNote.Unsaved)
+
+    /** Best effort: the note is a courtesy, so a write that fails (a full phone) must not fail what it belongs to. */
+    private fun writeCodeNote(note: CodeNote) {
+        platform.durability.remove(codeNoteFile) // first: a note that cannot be replaced must not be left saying the old thing
+        try {
+            platform.durability.writeAtomically(codeNoteFile, note.word.toByteArray())
+        } catch (_: IOException) {
+        }
+    }
+
+    /**
+     * Step 2: the user typed the new code's last 4 characters, so it was saved somewhere. Writes it, and the old code stops
+     * working; older export files keep the old code. False when the 4 characters do not match, when the vault locked since
+     * [draft] was made (a lock drops it), or when the write failed: the old code still works and this can be tried again.
+     * A repeat for a draft that was written is true and writes nothing.
+     */
+    @Synchronized
+    fun confirmRecoveryCode(draft: RecoveryDraft, typedLastFour: String): Boolean {
+        if (!draft.code.matchesLastFour(typedLastFour)) return false
+        if (draft.committed) return true
+        val open = _state.value as? VaultState.Open ?: return false
+        if (open.store.sessionId != draft.sessionId) return false
+        return try {
+            hierarchy.commitRecovery(draft.pending)
+            draft.committed = true
+            writeCodeNote(CodeNote.Saved)
+            true
+        } catch (_: IOException) {
+            false
         }
     }
 
@@ -516,9 +634,11 @@ class Vault(
 
     /** The one place a PIN is checked: throttled, counted before the check, and subject to wipe-after-failures. */
     private fun checkPin(pin: String): PinCheck {
-        val gate = throttle.begin()
-        if (gate is AttemptThrottle.Gate.Wait) return PinCheck.Bad(UnlockResult.Wait(gate.remainingMs))
-        val count = (gate as AttemptThrottle.Gate.Open).failuresIncludingThis
+        val count = when (val gate = throttle.begin()) {
+            is AttemptThrottle.Gate.Wait -> return PinCheck.Bad(UnlockResult.Wait(gate.remainingMs))
+            is AttemptThrottle.Gate.NotRecorded -> return PinCheck.Bad(UnlockResult.NotRecorded(gate.outOfSpace))
+            is AttemptThrottle.Gate.Open -> gate.failuresIncludingThis
+        }
         return try {
             PinCheck.Good(hierarchy.openWithPin(pin)).also { throttle.succeeded() }
         } catch (_: WrongSecretException) {

@@ -82,6 +82,9 @@ interface Durability {
     fun syncFile(out: FileOutputStream)
     fun syncDir(dir: File)
 
+    /** Deletes [file]; false when it could not be. Needs no free space, so it works when a write does not. */
+    fun remove(file: File): Boolean = file.delete()
+
     object Jvm : Durability {
         override fun syncFile(out: FileOutputStream) = out.fd.sync()
 

@@ -6,6 +6,7 @@ import com.markfoundry.gallery.vault.ImportResult
 import com.markfoundry.gallery.vault.MoveOutResult
 import com.markfoundry.gallery.vault.SpaceShortfall
 import com.markfoundry.gallery.vault.UnlockResult
+import com.markfoundry.gallery.vault.Vault
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,6 +17,12 @@ import java.time.ZoneId
 import java.util.Locale
 
 class VaultCopyTest {
+    @Test
+    fun eachNoteAfterUnlockSaysWhichRecoveryCodeWorks() {
+        assertEquals("The new recovery code was not saved. Your old one still works.", VaultCopy.codeNote(Vault.CodeNote.Unsaved))
+        assertEquals("New recovery code is ready. The old one no longer works.", VaultCopy.codeNote(Vault.CodeNote.Saved))
+    }
+
     @Test
     fun waitsReadInSecondsThenWholeMinutes() {
         assertEquals("Try again in 30 seconds", VaultCopy.waitText(30_000))
@@ -55,10 +62,22 @@ class VaultCopyTest {
     }
 
     @Test
+    fun aPinTryRefusedOnAFullPhoneSaysWhatToDo() {
+        assertEquals("Free up space to try your PIN, or use your recovery code", VaultCopy.unlockMessage(UnlockResult.NotRecorded(outOfSpace = true)))
+        assertEquals("Could not record this try. Try again.", VaultCopy.unlockMessage(UnlockResult.NotRecorded(outOfSpace = false))) // another cause
+    }
+
+    @Test
+    fun aNewPinThatCouldNotBeSavedSaysToFreeUpSpaceOnlyWhenThatIsTheCause() {
+        assertEquals("Could not save the new PIN. Free up space and try again.", VaultCopy.pinNotSaved(outOfSpace = true))
+        assertEquals("Could not save the new PIN. Try again.", VaultCopy.pinNotSaved(outOfSpace = false))
+    }
+
+    @Test
     fun noClaimWordsAppear() {
         val all = listOf(
             VaultCopy.uninstallWarning("Photos"), VaultCopy.exportWarning("Photos"), VaultCopy.RECOVERY_INTRO,
-            VaultCopy.exportMessage(ExportOutcome.Saved(1, 1)), VaultCopy.unlockMessage(UnlockResult.WrongCode)!!,
+            VaultCopy.exportMessage(ExportOutcome.Saved(1, 1)), VaultCopy.unlockMessage(UnlockResult.WrongCode)!!, VaultCopy.unlockMessage(UnlockResult.NotRecorded(true))!!, VaultCopy.unlockMessage(UnlockResult.NotRecorded(false))!!,
         ).joinToString(" ").lowercase()
         for (word in listOf("secure", "safe", "military", "unbreakable")) assertFalse(word, all.contains(word))
     }

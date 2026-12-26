@@ -60,6 +60,71 @@ class ThrottleAndLockTest {
     }
 
     @Test
+    fun aTryThatCannotBeWrittenDownIsRefusedAndNeverCounted() {
+        val t = throttle()
+        t.fail(4)
+        env.durability.failSync = { true } // the disk is full: the note of this try cannot be written
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        assertEquals(AttemptThrottle.Gate.NotRecorded(outOfSpace = true), t.begin())
+        assertEquals(AttemptThrottle.Gate.NotRecorded(outOfSpace = true), t.begin()) // as often as asked: no try is ever made
+        assertEquals(4, t.failures)
+        env.durability.failSync = null
+        assertEquals(AttemptThrottle.Gate.Open(5), t.begin()) // room again: this one try is counted, once
+    }
+
+    @Test
+    fun aTryThatCannotBeWrittenForAnotherReasonIsRefusedToo() {
+        val t = throttle()
+        env.durability.failSync = { true } // an I/O error, not a full disk
+        assertEquals(AttemptThrottle.Gate.NotRecorded(outOfSpace = false), t.begin())
+        assertEquals(0, t.failures)
+    }
+
+    @Test
+    fun killingTheAppOnAFullDiskGivesNoFreshTries() {
+        val t = throttle()
+        t.fail(5)
+        env.clock.advance(30_000) // the wait is over: the next try is due
+        env.durability.failSync = { true }
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        assertEquals(AttemptThrottle.Gate.NotRecorded(outOfSpace = true), t.begin())
+        val restarted = throttle() // the app was killed and started again over the same file
+        assertEquals(5, restarted.failures)
+        assertEquals(AttemptThrottle.Gate.NotRecorded(outOfSpace = true), restarted.begin())
+        assertEquals(5, throttle().failures)
+        env.durability.failSync = null
+        assertEquals(AttemptThrottle.Gate.Open(6), restarted.begin()) // counted on top of the five, not from zero
+    }
+
+    @Test
+    fun aClearThatCannotBeWrittenDeletesTheFileSoARestartLoadsZero() {
+        val t = throttle()
+        t.fail(3)
+        env.durability.failSync = { true } // the disk is full: the zero cannot be written
+        t.succeeded() // never throws
+        assertEquals(0, t.failures)
+        assertFalse(file.exists()) // deleting needs no room, and a missing file loads as zero
+        assertEquals(0, throttle().failures)
+        env.durability.failSync = null
+        t.fail(2)
+        env.durability.failSync = { true }
+        t.reset() // the same for a reset
+        assertEquals(0, throttle().failures)
+    }
+
+    @Test
+    fun aFileThatCannotBeDeletedEitherNeverThrowsAndKeepsTheStricterCount() {
+        val t = throttle()
+        t.fail(3)
+        env.durability.failSync = { true }
+        env.durability.failRemove = true
+        t.succeeded()
+        t.reset()
+        assertEquals(0, t.failures)
+        assertEquals(3, throttle().failures) // nothing could be changed on disk: never a lower count than the file holds
+    }
+
+    @Test
     fun successClearsTheCount() {
         val t = throttle()
         t.fail(3)

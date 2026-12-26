@@ -104,13 +104,58 @@ class KeyHierarchyTest {
     }
 
     @Test
-    fun aNewRecoveryCodeRetiresTheOldOne() {
+    fun aNewRecoveryCodeRetiresTheOldOneWhenCommitted() {
         val data = VaultKeys.generate()
         val old = RecoveryCode.generate()
         keys.create(data, "135790", old)
-        val fresh = keys.rotateRecovery(data)
+        val pending = keys.prepareRecovery(data)
+        keys.commitRecovery(pending)
         assertThrows(WrongSecretException::class.java) { keys.openWithRecovery(old) }
-        assertNotNull(keys.openWithRecovery(fresh))
+        assertNotNull(keys.openWithRecovery(pending.code))
+        assertNotNull(keys.openWithPin("135790"))
+    }
+
+    @Test
+    fun preparingANewRecoveryCodeLeavesTheFileAndTheOldCodeAlone() {
+        val data = VaultKeys.generate()
+        val old = RecoveryCode.generate()
+        keys.create(data, "135790", old)
+        val bytes = file.readBytes()
+        val pending = keys.prepareRecovery(data)
+        assertEquals(bytes.toList(), file.readBytes().toList())
+        assertNotNull(keys.openWithRecovery(old))
+        assertThrows(WrongSecretException::class.java) { keys.openWithRecovery(pending.code) }
+    }
+
+    @Test
+    fun aFailedCommitKeepsTheOldWrapper() {
+        val data = VaultKeys.generate()
+        val old = RecoveryCode.generate()
+        keys.create(data, "135790", old)
+        val bytes = file.readBytes()
+        val pending = keys.prepareRecovery(data)
+        env.durability.failSync = { true }
+        assertThrows(IOException::class.java) { keys.commitRecovery(pending) }
+        env.durability.failSync = null
+        assertEquals(bytes.toList(), file.readBytes().toList())
+        assertNotNull(keys.openWithRecovery(old))
+    }
+
+    @Test
+    fun aCodeMadeForAnotherVaultIsNotWritten() {
+        val data = VaultKeys.generate()
+        keys.create(data, "135790", RecoveryCode.generate())
+        val pending = keys.prepareRecovery(data)
+        val other = TestEnv()
+        try {
+            val elsewhere = KeyHierarchy(File(other.dir, "keys.json"), other.platform)
+            elsewhere.create(data, "135790", RecoveryCode.generate())
+            val bytes = File(other.dir, "keys.json").readBytes()
+            assertThrows(IOException::class.java) { elsewhere.commitRecovery(pending) }
+            assertEquals(bytes.toList(), File(other.dir, "keys.json").readBytes().toList())
+        } finally {
+            other.cleanup()
+        }
     }
 
     @Test

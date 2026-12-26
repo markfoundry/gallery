@@ -82,6 +82,7 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
     var first by remember { mutableStateOf("") }
     var mismatch by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf<SetupDraft?>(null) }
+    val creating = remember { OneAtATime() }
     var askStop by remember { mutableStateOf(false) }
     val biometricReady = remember { controller.vault.hasBiometricHardware && strongBiometricReady(context) }
     var biometric by remember { mutableStateOf(true) }
@@ -94,12 +95,14 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
         }
     }
 
-    fun back() = when (step) {
-        SetupStep.CHOOSE -> askStop = true
-        SetupStep.CONFIRM -> step = SetupStep.CHOOSE
-        SetupStep.CODE -> {
-            draft = null
-            step = SetupStep.CONFIRM
+    fun back() {
+        when (step) {
+            SetupStep.CHOOSE -> askStop = true
+            SetupStep.CONFIRM -> step = SetupStep.CHOOSE
+            SetupStep.CODE -> if (!creating.busy) { // while Create Vault writes, Back would drop the draft it is finishing
+                draft = null
+                step = SetupStep.CONFIRM
+            }
         }
     }
     BackHandler(onBack = ::back)
@@ -175,9 +178,15 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
                             vault = controller.vault,
                             session = session,
                             confirmLabel = VaultCopy.CREATE,
+                            busy = creating.busy,
                             onConfirm = { lastFour ->
+                                // Deriving the keys takes a moment: a second tap while it runs is ignored. A write that fails (a
+                                // full disk) keeps the draft, and the next tap finishes the setup.
                                 scope.launch {
-                                    if (controller.finishSetup(d, lastFour)) {
+                                    val r = creating.run { controller.finishSetup(d, lastFour) } ?: return@launch
+                                    if (r.isFailure) {
+                                        session.say(VaultCopy.CREATE_FAILED)
+                                    } else if (r.getOrThrow()) {
                                         session.justCreated = true
                                         session.enrollBiometric = biometricReady && biometric
                                     }
@@ -261,6 +270,7 @@ internal fun NewPinFlow(controller: VaultController, onClose: () -> Unit) {
                             }
                             is Vault.PinChange.Refused -> PinVerdict.Rejected(VaultCopy.pinProblem(r.problem))
                             is Vault.PinChange.Denied -> PinVerdict.Rejected(VaultCopy.unlockMessage(r.reason) ?: VaultCopy.PIN_MISMATCH)
+                            is Vault.PinChange.NotSaved -> PinVerdict.Rejected(VaultCopy.pinNotSaved(r.outOfSpace))
                         }
                     },
                     header = { VaultHeadline(Icons.Outlined.LockReset, VaultCopy.CONFIRM_TITLE) },

@@ -7,6 +7,7 @@ import com.markfoundry.gallery.vault.ImportResult
 import com.markfoundry.gallery.vault.MoveOutResult
 import com.markfoundry.gallery.vault.PinRules
 import com.markfoundry.gallery.vault.UnlockResult
+import com.markfoundry.gallery.vault.Vault
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -53,11 +54,18 @@ object VaultCopy {
         return "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}"
     }
 
+    /** A PIN try is refused while its count cannot be written: the recovery code is not counted, so it still works. */
+    const val NO_SPACE_PIN = "Free up space to try your PIN, or use your recovery code"
+    const val NOT_RECORDED_PIN = "Could not record this try. Try again."
+    fun pinNotSaved(outOfSpace: Boolean) =
+        if (outOfSpace) "Could not save the new PIN. Free up space and try again." else "Could not save the new PIN. Try again."
+
     fun unlockMessage(r: UnlockResult): String? = when (r) {
         UnlockResult.Opened, UnlockResult.NotSetUp -> null
         is UnlockResult.WrongPin -> if (r.waitMs > 0) "Wrong PIN. ${waitText(r.waitMs)}." else "Wrong PIN"
         is UnlockResult.Wait -> waitText(r.remainingMs)
         UnlockResult.PinUnavailable -> "This phone can no longer check your PIN. Use your recovery code."
+        is UnlockResult.NotRecorded -> if (r.outOfSpace) NO_SPACE_PIN else NOT_RECORDED_PIN
         UnlockResult.Wiped -> "Too many wrong PINs. The Vault was deleted."
         is UnlockResult.BadCode -> "That code has a typo. Check each group of 4."
         UnlockResult.WrongCode -> "That recovery code does not open this Vault."
@@ -178,10 +186,19 @@ object VaultCopy {
     const val RECOVERY_TITLE = "Save your recovery code"
     const val CONFIRM_LAST_FOUR = "Type the last 4 characters to confirm you saved it"
     const val CREATE = "Create Vault"
+    const val CREATE_FAILED = "Could not create the Vault. Free up some space and try again."
     const val RECOVERY_FILE_NAME = "${AppInfo.SLUG}-vault-recovery.txt"
     const val RECOVERY_SAVED = "Saved the recovery code to a file"
     const val NEW_CODE_LEAVE = "Leave without saving the new code?"
-    const val NEW_CODE_LEAVE_BODY = "The old code no longer works. Without this one, only your PIN opens the Vault."
+    const val NEW_CODE_LEAVE_BODY = "Your old code still works. No change was made."
+    const val NEW_CODE_UNSAVED = "The new recovery code was not saved. Your old one still works."
+    const val NEW_CODE_SAVED = "New recovery code is ready. The old one no longer works."
+    fun codeNote(note: Vault.CodeNote): String = when (note) {
+        Vault.CodeNote.Unsaved -> NEW_CODE_UNSAVED
+        Vault.CodeNote.Saved -> NEW_CODE_SAVED
+    }
+
+    const val NEW_CODE_NOT_SAVED = "Could not save the new code. Your old code still works. Try again."
 
     /** The text of "Save as file": the code, the date and one line saying what it is. */
     fun recoveryFile(code: String, createdMs: Long, appName: String, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()) =

@@ -174,11 +174,15 @@ internal fun TrashScreen(
 
     fun deleteNow(items: List<MediaItem>) {
         if (items.isEmpty()) return
-        actions.deletePermanently(items)
+        // What really goes is known once the engine has looked at the Trash (a Restore all that is still running keeps its photos).
+        var deleting: Int? = null
+        actions.deletePermanently(items, onlyStillTrashed = true) { going -> deleting = going.size }
         selection.clear()
         afterLeaving(items) {
+            val count = deleting
+            if (count == null || count == 0) return@afterLeaving // all of them were restored: no deletion to report
             snackbar.currentSnackbarData?.dismiss()
-            snackbar.showSnackbar(Trash.deletedMessage(items.size))
+            snackbar.showSnackbar(Trash.deletedMessage(count))
         }
     }
 
