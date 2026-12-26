@@ -47,6 +47,8 @@ android {
         applicationId = "com.markfoundry.gallery"
         // 30 = Android 11: trash/delete/write requests, MediaStore generation numbers, loadThumbnail.
         minSdk = 30
+        // OldTargetApi: 36 is Play's minimum and what the app is reviewed for (docs/play/BUILD-AND-RELEASE.md); raising it means reading API 37's behaviour changes first.
+        //noinspection OldTargetApi
         targetSdk = 36
         versionCode = appVersionCodeValue
         versionName = appVersionNameValue
@@ -56,6 +58,7 @@ android {
         buildConfigField("boolean", "APP_NAME_IS_FINAL", "$appNameIsFinalValue")
         // ONNX Runtime ships ~75 MB of native code for four ABIs; every phone this runs on (Android 11+) is arm64.
         // Kept for the bundle too: the .aab carries arm64-v8a native code only.
+        //noinspection ChromeOsAbiSupport
         ndk { abiFilters += "arm64-v8a" }
     }
 
