@@ -50,17 +50,17 @@ object CutoutRunner {
     /** The part of [pass1] under [press] (or the biggest one), or null when the press found none. Needs no model. */
     fun choose(pass1: CutoutResult, press: PressPoint?): Int? = SubjectEngine { throw IllegalStateException("choose needs no model") }.choose(pass1, press)
 
-    /** Part [label] of [pass1] as a subject of its own (pass 2 on a crop of [preview] when it is worth it): from the cache, else the model. */
-    fun subject(context: Context, item: MediaItem, pass1: CutoutResult, label: Int, preview: Bitmap, cancelled: () -> Boolean): CutoutResult {
+    /** Part [part] of [pass1] as a subject of its own (pass 2 on a crop of [preview] when it is worth it): from the cache, else the model. */
+    fun subject(context: Context, item: MediaItem, pass1: CutoutResult, part: Int, preview: Bitmap, cancelled: () -> Boolean): CutoutResult {
         val key = key(item)
-        cache.subject(key, label)?.let {
-            Log.i(TAG, "subject: id=${item.id} part=$label from the cache")
+        cache.subject(key, part)?.let {
+            Log.i(TAG, "subject: id=${item.id} part=$part from the cache")
             return it
         }
         var result: CutoutResult? = null
-        val ran = measureTimeMillis { result = engine(context).subject(pass1, label, BitmapPixelSource(preview), cancelled) }
-        Log.i(TAG, "subject: id=${item.id} part=$label in $ran ms, layers=${result?.layers?.size}")
-        cache.putSubject(key, label, result!!)
+        val ran = measureTimeMillis { result = engine(context).subject(pass1, part, BitmapPixelSource(preview), cancelled) }
+        Log.i(TAG, "subject: id=${item.id} part=$part in $ran ms, layers=${result?.layers?.size}")
+        cache.putSubject(key, part, result!!)
         return result!!
     }
 

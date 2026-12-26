@@ -24,6 +24,9 @@ internal class CutoutOutputs(
     /** The saved copy landed in a folder that is not blurred although the photo's is (blurfix2). */
     private val sayCopyNote: (CopyNote) -> Unit,
 ) {
+    /** A line for the snackbar (a failure the caller found out about itself). */
+    fun tell(text: String) = say(text)
+
     /** Opens the share sheet with [file]; the person is told if no sheet could open. Always true: the file was made. */
     fun share(file: File): Boolean {
         if (!CutoutExport.share(context, file)) say(CutoutText.COULD_NOT_SHARE)
