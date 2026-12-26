@@ -176,7 +176,8 @@ object FormatSniffer {
     }
 
     private fun svg(b: ByteArray): Boolean {
-        val head = str(b, 0, minOf(b.size, 512)).trimStart('﻿', ' ', '\n', '\r', '\t')
+        // The bytes are read as Latin-1, so a UTF-8 byte-order mark (EF BB BF) shows as three characters, not as U+FEFF.
+        val head = str(b, 0, minOf(b.size, 512)).removePrefix("\u00EF\u00BB\u00BF").trimStart('\uFEFF', ' ', '\n', '\r', '\t')
         return (head.startsWith("<?xml") || head.startsWith("<svg") || head.startsWith("<!DOCTYPE svg")) && "<svg" in head
     }
 
