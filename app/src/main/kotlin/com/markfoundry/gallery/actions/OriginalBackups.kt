@@ -119,6 +119,18 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     }
 
     /**
+     * The write is done and checked, and an earlier replace of the same photo still has its backup ([previous]): that backup holds the
+     * camera original and the pending copy only the first edit. The older file stays, its note now names the new bytes, and the hour
+     * starts again, so Undo still brings back the original. False when the older file is gone.
+     */
+    @Synchronized
+    fun keepOlder(id: Long, previous: BackupNote, target: Fingerprint): Boolean {
+        pendingFile(id).delete()
+        if (!keptFile(id).isFile) return false
+        return DurableJson.write(noteFile(id), previous.copy(target = target, state = BackupState.KEPT, atMs = now()).toJson())
+    }
+
+    /**
      * The write did not happen, or the original is back as it was: the pending copy goes. [previous] is the note of
      * a kept backup from an earlier replace, written back so its Undo still works.
      */

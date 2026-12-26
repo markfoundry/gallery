@@ -199,7 +199,12 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 val after = runCatching { port.fingerprint(item) }.getOrNull()
                 // Exactly the new bytes and it opens: done, even when closing the file threw after the last byte.
                 if (after == target && port.originalDecodes(item)) {
-                    if (keep) backups.keep(item.id) else backups.drop(item.id, previous)
+                    when {
+                        !keep -> backups.drop(item.id, previous)
+                        // A second replace inside the hour: the kept file is the camera original, the pending copy only the first edit.
+                        previous != null && backups.keepOlder(item.id, previous, target) -> Unit
+                        else -> backups.keep(item.id)
+                    }
                     port.changed(item)
                     return ReplaceOutcome.Replaced(item, undoable = keep)
                 }

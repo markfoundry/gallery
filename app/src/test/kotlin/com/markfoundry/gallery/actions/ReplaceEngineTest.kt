@@ -111,6 +111,23 @@ class ReplaceEngineTest {
     }
 
     @Test
+    fun aSecondReplaceInsideTheHourStillKeepsTheCameraOriginalForUndo() {
+        // Replace, then Remove location (or another edit) on the same photo: the kept file used to become edit one and the original was gone.
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = true), replace())
+        now += 10 * 60_000L
+        val second = ByteArray(2_000) { (it * 5 + 3).toByte() }
+        val r = runBlocking { engine.replace(item, File(dir, "second.jpg").apply { writeBytes(second) }) }
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = true), r)
+        assertArrayEquals(second, phone.original.readBytes())
+        assertArrayEquals("the backup is still the camera original", old, backups.keptFile(item.id).readBytes())
+        assertEquals(Fingerprint.of(File(dir, "second.jpg")), backups.note(item.id)!!.target)
+        assertEquals("the hour starts again", now, backups.note(item.id)!!.atMs)
+        assertTrue(runBlocking { engine.undo(item) } is ReplaceOutcome.Replaced)
+        assertArrayEquals(old, phone.original.readBytes())
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
     fun aWriteThatDiesHalfWayPutsTheOriginalBackAndNeverLeavesItTruncated() {
         phone.dieAfter = 1_000
         val r = replace()
