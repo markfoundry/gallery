@@ -62,6 +62,13 @@ enum class SaveEditMode { ASK, COPY, REPLACE }
 enum class VideoAutoplay { OFF, MUTED, WITH_SOUND }
 
 /**
+ * Which launcher icon the app shows (docs/ICON.md, "Light and dark"). DARK is the icon the app has always had and the default: nothing
+ * is switched. LIGHT is its light sibling. SYSTEM follows the phone's theme (not the app's Theme setting): see [com.markfoundry.gallery.icon.AppIconPolicy].
+ * Stored by name.
+ */
+enum class AppIconChoice { DARK, LIGHT, SYSTEM }
+
+/**
  * Every visual and behavioural choice lives here, with a default on each field.
  * Stored as one JSON file. [SCHEMA_VERSION] only goes up; [fromJson] reads old files (see [SettingsMigration])
  * and falls back to defaults. To add a setting: add the field with a default, write it in [toJson], read it in
@@ -165,6 +172,8 @@ data class AppSettings(
     val liveTextEnabled: Boolean = true,
     val liveTextIndex: Boolean = true,
     val liveTextCharging: Boolean = true,
+    // App icon (26 Dec), additive. DARK is the icon that ships; the other two switch the launcher entry (icon/AppIconSwitcher).
+    val appIcon: AppIconChoice = AppIconChoice.DARK,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -238,6 +247,7 @@ data class AppSettings(
         .put("liveTextEnabled", liveTextEnabled)
         .put("liveTextIndex", liveTextIndex)
         .put("liveTextCharging", liveTextCharging)
+        .put("appIcon", appIcon.name)
         .toString()
 
     companion object {
@@ -345,6 +355,7 @@ data class AppSettings(
             liveTextEnabled = o.optBoolean("liveTextEnabled", d.liveTextEnabled),
             liveTextIndex = o.optBoolean("liveTextIndex", d.liveTextIndex),
             liveTextCharging = o.optBoolean("liveTextCharging", d.liveTextCharging),
+            appIcon = enumOr(o.optString("appIcon"), d.appIcon),
         )
 
         internal inline fun <reified E : Enum<E>> enumOr(name: String, fallback: E): E =

@@ -277,4 +277,6 @@ So A (Ink) differs on 2 of 4 with a different ground, and B (Day) on 2 of 4 with
 
 By eye: A2 (Ink / Afterglow). It keeps the many-coloured look the owner pinned, has the highest contrast and score of the four, and the dark ground is one more step away from the white-tile photo icons. B2 is the pick if the tile must be white.
 
+**26 Dec 2026:** A2 (Ink / Afterglow) is the app's icon, and B2 (Day / Daybreak) shipped as its light sibling: the app now has a user-selectable alternate launcher icon (`docs/ICON.md`, "Light and dark"), which section 6 said it did not have.
+
 Scoring change made here: a pair flagged too close now gets 0.25 on the distance criterion (before, the flag only kept it out of the ranking), so flagged scores in the picker are lower than in section 5. Pairs after this trial: 3,999, of which 360 are flagged.

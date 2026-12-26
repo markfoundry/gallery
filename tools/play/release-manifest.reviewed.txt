@@ -26,8 +26,14 @@ permission android.permission.WAKE_LOCK
 permission com.markfoundry.gallery.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
 #
 # exported <component> [guarded-by=<permission>]
-#   The three activities other apps may start (open with, share-in, picker). The library components are exported by their libraries and
-#   can only be started by the system or by `adb` (they need BIND_JOB_SERVICE or DUMP, which only the system and the shell hold).
+#   The activities other apps may start: open with, share-in and the picker, and the launcher entries. The two launcher entries are
+#   `<activity-alias>` components of MainActivity (Settings > Theme and colour > App icon switches between them: exactly one is enabled; they
+#   carry only MAIN + LAUNCHER, which the launcher uses and nothing else reaches). MainActivity itself has no intent filter any more and stays
+#   exported as it was, so an old home-screen shortcut or `am start -n` that names it keeps working. The library components are exported by
+#   their libraries and can only be started by the system or by `adb` (they need BIND_JOB_SERVICE or DUMP, which only the system and the
+#   shell hold).
+exported com.markfoundry.gallery.LauncherDark
+exported com.markfoundry.gallery.LauncherLight
 exported com.markfoundry.gallery.MainActivity
 exported com.markfoundry.gallery.ui.open.OpenWithActivity
 exported com.markfoundry.gallery.ui.open.PickActivity

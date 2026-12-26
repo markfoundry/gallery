@@ -28,6 +28,8 @@ Code state read: main aa92dc7 (manifest; the model catalogue in `ml/ModelCatalog
 | `<package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Added by an androidx library so the app can talk to itself. Other apps cannot hold it | none | No | None |
 | `RECEIVE_BOOT_COMPLETED` | Removed from the merged manifest on purpose (`tools:node="remove"`) | n/a | n/a | n/a |
 
+**Exported components (26 Dec 2026).** The "App icon" setting adds no permission. It splits the launcher entry into two exported `<activity-alias>` components of `MainActivity`, `LauncherDark` (enabled) and `LauncherLight` (disabled until chosen); the app enables one and disables the other (`icon/AppIconSwitcher.kt`). They carry the MAIN and LAUNCHER filter only, which a launcher uses and no other app can use to reach anything the launcher could not. `MainActivity` keeps `exported="true"` (it has no intent filter now). The reviewed list is `tools/play/release-manifest.reviewed.txt`; `verify-release.sh` fails on any difference.
+
 No location permission (`ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`), no contacts, no camera, no microphone, no phone, no SMS, no `QUERY_ALL_PACKAGES`, no `MANAGE_EXTERNAL_STORAGE`, no exact alarms, no full-screen intent. The release build has a check (`checkReleaseMergedManifest`) that fails on any permission outside an allow-list, so a library cannot add one by accident. Playtech owns that check.
 
 ## 2. Photo and video permissions declaration (`READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`)

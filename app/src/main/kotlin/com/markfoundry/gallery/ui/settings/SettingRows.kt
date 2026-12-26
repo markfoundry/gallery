@@ -86,6 +86,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -583,8 +584,10 @@ private fun StepButton(icon: ImageVector, description: String, enabled: Boolean,
 
 /**
  * The segmented control of design 6.4: a `surfaceContainerHigh` track, the selected segment a `surface` thumb with a
- * 1 dp shadow that slides with the fast spatial spring. Segments share the width; when the labels do not fit (large
- * text, four options) the control scrolls instead of clipping. Each segment is a 48 dp tall radio button.
+ * 1 dp shadow that slides with the fast spatial spring. Segments share the width equally; when one label is too long for
+ * its equal share but all of them fit side by side, the spare width is shared out instead (a long label next to two short
+ * ones is not cut, and nothing scrolls); when they do not fit at all (large text, four options) the control scrolls
+ * instead of clipping. Each segment is a 48 dp tall radio button.
  * Dot (DESIGN-DOT 5, 7.D9): an outlined capsule, the selected segment inverted with no shadow, hopping in 3 steps.
  */
 @Composable
@@ -600,6 +603,8 @@ fun SegmentedChoice(
     val motion = LocalMotion.current
     val density = LocalDensity.current
     val dot = LocalUiStyle.current.isDot
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelLarge
     val bounds = remember(labels.size) { mutableStateListOf<Pair<Int, Int>>().apply { repeat(labels.size) { add(0 to 0) } } }
     BoxWithConstraints(
         modifier
@@ -610,6 +615,12 @@ fun SegmentedChoice(
             .padding(horizontal = Spacing.xs),
     ) {
         val min = maxWidth / labels.size.coerceAtLeast(1)
+        // What each label needs on one line, with its padding.
+        val shown = labels.map { dotCase(it) }
+        val natural = remember(shown, labelStyle, density, measurer) {
+            shown.map { with(density) { measurer.measure(it, labelStyle, maxLines = 1).size.width.toDp() } + Spacing.sm * 2 }
+        }
+        val fixed = SegmentWidths.fixed(natural.map { it.value }, maxWidth.value)
         Box(Modifier.horizontalScroll(rememberScrollState()), contentAlignment = Alignment.CenterStart) {
             val target = bounds.getOrNull(selected)
             if (target != null && target.second > 0) {
@@ -629,13 +640,13 @@ fun SegmentedChoice(
                     .selectableGroup()
                     .semantics { if (description != null) contentDescription = description },
             ) {
-                labels.forEachIndexed { i, label ->
+                labels.indices.forEach { i ->
                     val on = i == selected
                     val onColor = if (dot) c.surface else c.onSurface
                     val color by animateColorAsState(if (on) onColor else c.onSurfaceVariant, if (dot) motion.ratchet(HOP_STEPS, HOP_MS) else motion.effects(), label = "segment")
                     Box(
                         Modifier
-                            .widthIn(min = min)
+                            .then(if (fixed == null) Modifier.widthIn(min = min) else Modifier.width(fixed[i].dp))
                             .height(Spacing.touchTarget)
                             .onPlaced { bounds[i] = it.positionInParent().x.roundToInt() to it.size.width }
                             .clip(CircleShape)
@@ -643,11 +654,28 @@ fun SegmentedChoice(
                             .padding(horizontal = Spacing.sm),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(dotCase(label), style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1, overflow = TextOverflow.Visible)
+                        Text(shown[i], style = labelStyle, color = color, maxLines = 1, overflow = TextOverflow.Visible)
                     }
                 }
             }
         }
+    }
+}
+
+/** How the segments of a [SegmentedChoice] share its width. Units are the caller's (dp). */
+internal object SegmentWidths {
+    /**
+     * [natural]: what each label needs on one line, padding included; [available]: the width of the track. Null means "equal shares,
+     * and a segment whose label needs more grows to fit" (labels that fit their share, or labels that do not fit at all: the control
+     * then scrolls). A list means one label is too long for its equal share but all of them fit side by side: every segment gets its
+     * natural width plus an equal part of what is spare, so the control fills the track and nothing is cut or scrolls.
+     */
+    fun fixed(natural: List<Float>, available: Float): List<Float>? {
+        if (natural.isEmpty()) return null
+        val equal = available / natural.size
+        if (natural.all { it <= equal }) return null
+        val spare = (available - natural.sum()) / natural.size
+        return if (spare < 0f) null else natural.map { it + spare }
     }
 }
 

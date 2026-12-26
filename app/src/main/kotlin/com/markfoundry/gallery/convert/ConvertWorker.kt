@@ -3,7 +3,6 @@ package com.markfoundry.gallery.convert
 import android.Manifest
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -20,6 +19,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.R
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -148,10 +148,6 @@ internal object ConvertNotifications {
         NotificationManagerCompat.from(context).createNotificationChannel(channel)
     }
 
-    private fun openApp(context: Context): PendingIntent? {
-        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-        } ?: return null
-        return PendingIntent.getActivity(context, 1, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    }
+    private fun openApp(context: Context): PendingIntent =
+        PendingIntent.getActivity(context, 1, AppLaunch.intent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 }

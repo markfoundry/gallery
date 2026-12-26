@@ -15,9 +15,22 @@ class AppSettingsTest {
             tileShape = TileShape.TALL, lookBase = Look.MINIMAL, vaultLockAfterSec = 60, onboardingDone = true, peopleEnabled = true,
             gridDirection = GridDirection.BOTTOM_UP, uiStyle = UiStyle.DOT, saveEditMode = SaveEditMode.REPLACE,
             smartSearchEnabled = true, smartSearchCharging = false, smartSearchAuto = false,
-            videoAutoplayMode = VideoAutoplay.WITH_SOUND, previewStrip = false,
+            videoAutoplayMode = VideoAutoplay.WITH_SOUND, previewStrip = false, appIcon = AppIconChoice.SYSTEM,
         )
         assertEquals(s, AppSettings.fromJson(s.toJson()))
+    }
+
+    @Test
+    fun theAppIconIsAdditiveAndDefaultsToTheDarkIconThatShips() {
+        // 26 Dec: a file from before the key reads Dark (nothing is ever switched for it); an unknown value reads Dark too.
+        assertEquals(4, AppSettings.SCHEMA_VERSION)
+        assertEquals(AppIconChoice.DARK, AppSettings().appIcon)
+        val before = JSONObject(AppSettings(themeMode = ThemeMode.DARK).toJson()).apply { remove("appIcon") }.toString()
+        assertEquals(AppSettings(themeMode = ThemeMode.DARK), AppSettings.fromJson(before))
+        assertEquals(AppIconChoice.DARK, AppSettings.fromJson("""{"appIcon":"PURPLE"}""").appIcon)
+        assertEquals(AppIconChoice.DARK, AppSettings.fromJson("""{"appIcon":3}""").appIcon)
+        for (choice in AppIconChoice.entries) assertEquals(choice, AppSettings.fromJson("""{"schemaVersion":4,"appIcon":"${choice.name}"}""").appIcon)
+        assertEquals(AppIconChoice.DARK, load(v2Defaults).appIcon)
     }
 
     @Test

@@ -85,7 +85,7 @@ adb logcat -b crash -d      # must show nothing for the app
 The name is NOT final. The launcher label, every screen text, the texts the unit tests compare them with, and the start of the Vault file names come from one line. Nothing has been renamed yet.
 
 1. `appName=` in `gradle.properties`, and `appNameIsFinal=true` (that removes the "Working name" row from Settings > About). Letters, digits, spaces, dots, dashes and underscores only. `AppInfo.NAME` and `AppInfo.SLUG` (the lowercase form, `photos`) follow from it, and so does the launcher label: the string `app_name` is generated from the same line, there is no `app_name` in `strings.xml`.
-2. Replace the launcher icon (`app/src/main/res/mipmap-anydpi/ic_launcher.xml` and `drawable/ic_launcher_foreground.xml`).
+2. Replace the launcher icons: the dark one and its light sibling (`app/src/main/res/mipmap-anydpi/ic_launcher.xml` and `ic_launcher_light.xml`, their layers in `drawable-nodpi/`, and the shared themed layer `drawable/ic_launcher_monochrome.xml`). Recipes: `docs/ICON.md`.
 3. Run the tests. `AppInfoTest` fails on a screen text that spells the old name out, so a new text cannot slip in; the texts in the unit tests use `${AppInfo.NAME}` too, so a rename needs no test edit.
 4. Do the rows of the table below by hand.
 

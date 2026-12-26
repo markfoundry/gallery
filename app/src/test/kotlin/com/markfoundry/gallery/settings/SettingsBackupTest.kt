@@ -32,6 +32,22 @@ class SettingsBackupTest {
     }
 
     @Test
+    fun theAppIconIsBackedUpAndRestoredAsWords() {
+        val mine = defaults.copy(appIcon = AppIconChoice.SYSTEM)
+        assertEquals("SYSTEM", JSONObject(SettingsBackup.export(mine)).getJSONObject("settings").getString("appIcon"))
+        val r = ok(SettingsBackup.parse(SettingsBackup.export(mine), defaults))
+        assertEquals(AppIconChoice.SYSTEM, r.settings.appIcon)
+        assertEquals(1, r.changed)
+        assertEquals(listOf(SettingsBackup.Change("appIcon", "App icon", "Dark", "Match phone theme")), SettingsBackup.changes(defaults, mine))
+        // A backup from before the setting, or with a value this version does not know, leaves the phone's choice alone.
+        val light = defaults.copy(appIcon = AppIconChoice.LIGHT)
+        assertEquals(AppIconChoice.LIGHT, ok(SettingsBackup.parse("""{"settings":{"amoled":true}}""", light)).settings.appIcon)
+        val odd = ok(SettingsBackup.parse("""{"settings":{"appIcon":"PURPLE"}}""", light))
+        assertEquals(AppIconChoice.LIGHT, odd.settings.appIcon)
+        assertTrue(odd.notes.toString(), odd.notes.single().startsWith("App icon:"))
+    }
+
+    @Test
     fun settingsNothingReadsAreLeftOutOfTheExport() {
         val mine = defaults.copy(peopleEnabled = true, vaultLockAfterSec = 60, vaultBiometric = true, trashRetentionDays = 14)
         val settings = JSONObject(SettingsBackup.export(mine)).getJSONObject("settings")

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The light sibling of ic_launcher: Bloom sunrise on the Day tile with the Daybreak bloom (docs/ICON.md, "Light and dark"). Shown by the
+     LauncherLight alias only. The colour layers are rendered images (tools/icon3d/light.sh), kept once in drawable-nodpi; the themed layer is
+     the same vector as the dark icon's: a one-colour icon follows the wallpaper, not this pair. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_light_background" />
+    <foreground android:drawable="@drawable/ic_launcher_light_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+</adaptive-icon>

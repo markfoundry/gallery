@@ -59,15 +59,40 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Gallery">
 
+        <!-- The app itself. It has no launcher entry of its own: the two aliases below are the entries, and only one is enabled
+             (icon/AppIconSwitcher, docs/ICON.md "Light and dark"). Still exported, as it was when it carried the launcher filter:
+             an old home-screen shortcut or `am start -n` that names it keeps working. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
-            android:exported="true">
+            android:exported="true" />
+
+        <!-- The launcher entries. Exactly one is enabled at a time; the app enables one and then disables the other, so it always has one.
+             Dark is the default and the icon the app has always had, so a phone that never changes the "App icon" setting is never switched. -->
+        <activity-alias
+            android:name=".LauncherDark"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherLight"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_light"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- formats: "Open with" for photos, videos and audio and share-in of photos and videos, from content: and
              file: Uris. Reads only what the sender granted; never takes a persistable grant. -->

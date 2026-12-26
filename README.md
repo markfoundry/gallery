@@ -65,7 +65,7 @@ Settings > App look changes the whole app in one tap.
 - **Minimal:** almost no chrome.
 - **Dot:** black, white and one red, with dot-matrix dates and counters the app draws itself.
 
-Change one of a look's settings and it becomes Custom, so your tweaks are kept. The theme can follow the system or stay light, dark or pure black. Pick one of seven accent colours, or use your wallpaper's colours on Android 12 and newer.
+Change one of a look's settings and it becomes Custom, so your tweaks are kept. The theme can follow the system or stay light, dark or pure black. Pick one of seven accent colours, or use your wallpaper's colours on Android 12 and newer. The launcher icon can stay dark (the default), be light, or follow the phone's theme; it changes when you leave the app (Settings > Theme and colour > App icon).
 
 ### Photo viewer
 

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- "Leaf bloom" on the Persimmon tile. The colour layers are rendered images (tools/icon3d/apply.sh 1 round5 Persimmon White), kept once in drawable-nodpi. -->
+<!-- The dark icon, the default: Bloom sunrise on the Ink tile with the Afterglow bloom (tools/icon3d/apply.sh 6 round5 Ink Afterglow). Its light sibling
+     is ic_launcher_light. The colour layers are rendered images, kept once in drawable-nodpi. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_launcher_background" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
