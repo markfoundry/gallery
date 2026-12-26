@@ -21,7 +21,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What [OriginalWrites] borrows from [MediaActions]: its write access and its system dialog. */
@@ -87,25 +91,36 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         get() = app.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     /** Writes [file] over [item] and keeps the old bytes for Undo ([undoReplace]) for an hour. */
-    suspend fun replace(item: MediaItem, file: File): ReplaceOutcome = withContext(Dispatchers.IO) { engine.replace(item, file, keep = true) }
+    suspend fun replace(item: MediaItem, file: File): ReplaceOutcome =
+        withContext(Dispatchers.IO) { engine.replace(item, file, keep = true) }.also { if (it is ReplaceOutcome.Replaced && it.undoable) sweepLater() }
 
     suspend fun undoReplace(item: MediaItem): ReplaceOutcome = withContext(Dispatchers.IO) { engine.undo(item) }
 
     fun canUndo(id: Long): Boolean = engine.canUndo(id)
 
-    /** What [item] holds now, read only when a kept backup of it exists: the "before" of an in-place write of this app that makes no backup (a turn). */
-    suspend fun fingerprintIfBackupKept(item: MediaItem): Fingerprint? =
-        withContext(Dispatchers.IO) { if (engine.canUndo(item.id)) runCatching { phone.fingerprint(item) }.getOrNull() else null }
+    /** A kept backup under an hour old, or a write of [id] that was not finished: the editor and Compress save a copy instead of writing over it. */
+    fun holdsOriginal(id: Long): Boolean = backups.holdsOriginal(id, System.currentTimeMillis())
 
-    /** After such a write: the kept backup follows the new bytes ([ReplaceEngine.followWrite]). */
-    suspend fun followInPlaceWrite(item: MediaItem, before: Fingerprint) {
-        withContext(Dispatchers.IO) { runCatching { engine.followWrite(item, before) } }
+    /** [write], an in-place rewrite of [item] by this app that makes no backup (a turn): the photo is locked and a kept backup follows it ([ReplaceEngine.writeInPlace]). */
+    suspend fun <T> writeInPlace(item: MediaItem, write: suspend () -> T): T = engine.writeInPlace(item, write)
+
+    /** Kept backups an hour old go: when the app comes to the foreground, and an hour after a backup is made ([sweepLater]). */
+    suspend fun sweepExpired() {
+        withContext(Dispatchers.IO) { runCatching { engine.sweepExpired() } }
+    }
+
+    private fun sweepLater() {
+        sweeper.launch {
+            delay(OriginalBackups.KEEP_MS + SWEEP_GRACE_MS)
+            runCatching { engine.sweepExpired() }
+        }
     }
 
     /** Once per process: old backups go and writes the app died in are put right ([ReplaceEngine.recover]). */
     suspend fun recoverOnce() {
-        if (!recovered.compareAndSet(false, true)) return
-        val fixed = withContext(Dispatchers.IO) { runCatching { engine.recover() }.getOrDefault(0) }
+        if (recovered.get()) return
+        // Set after the work, not before: a screen that is cancelled first must not skip the recovery for the whole process.
+        val fixed = withContext(Dispatchers.IO) { runCatching { engine.recover() } }.onSuccess { recovered.set(true) }.getOrDefault(0)
         if (fixed > 0) Log.w(TAG, "recoverOnce: put $fixed interrupted writes right")
     }
 
@@ -148,8 +163,13 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
     /**
      * Removes where [item] was taken: [DateSaveMode.WRITE_FILE] blanks it in the original ([LocationStrip], in place,
      * every other byte kept) by the replace protocol, with Undo for an hour; [DateSaveMode.COPY] adds a copy without it.
+     * The photo stays locked ([PhotoWriteLocks]) from the read to the end of the write, so a turn or another write cannot slip in between
+     * and be written over by bytes that were cut from the photo as it was before.
      */
-    suspend fun removeLocation(item: MediaItem, mode: DateSaveMode): LocationOutcome = withContext(Dispatchers.IO) {
+    suspend fun removeLocation(item: MediaItem, mode: DateSaveMode): LocationOutcome =
+        PhotoWriteLocks.withLock(item.id) { removeLocationLocked(item, mode) }.also { if (it is LocationOutcome.Removed && it.undoable) sweepLater() }
+
+    private suspend fun removeLocationLocked(item: MediaItem, mode: DateSaveMode): LocationOutcome = withContext(Dispatchers.IO) {
         val temp = File(app.cacheDir, "location-${System.nanoTime()}")
         try {
             if (!canReadLocation) return@withContext LocationOutcome.Failed(ReplaceProblem.LOCATION_HIDDEN)
@@ -342,6 +362,12 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         private const val TAG = "OriginalWrites"
         private const val BUFFER = 256 * 1024
         private val recovered = AtomicBoolean(false)
+
+        /** Past the hour by a little, so the backup is surely old when the sweep reads it. */
+        private const val SWEEP_GRACE_MS = 5_000L
+
+        /** Waits out the hour of each kept backup; the work is a few file reads, and it is lost with the process (the next start sweeps). */
+        private val sweeper = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }
 

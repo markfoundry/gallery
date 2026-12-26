@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import com.markfoundry.gallery.log.Log
-import com.markfoundry.gallery.actions.BackupState
 import com.markfoundry.gallery.actions.OpenSource
 import com.markfoundry.gallery.actions.OriginalBackups
 import com.markfoundry.gallery.actions.PfdSource
@@ -76,9 +75,7 @@ object KeptBackups {
     fun ids(context: Context): Set<Long> {
         val now = System.currentTimeMillis()
         val backups = OriginalBackups(File(context.applicationContext.noBackupFilesDir, OriginalBackups.DIR))
-        return backups.dir.listFiles()?.mapNotNull { f -> f.name.removeSuffix(".orig").takeIf { f.name.endsWith(".orig") }?.toLongOrNull() }
-            ?.filterTo(HashSet()) { id -> backups.note(id)?.let { it.state == BackupState.KEPT && now - it.atMs in 0 until OriginalBackups.KEEP_MS } == true }
-            ?: emptySet()
+        return backups.protectedIds(now)
     }
 }
 
