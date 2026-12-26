@@ -91,6 +91,7 @@ import com.markfoundry.gallery.edit.ReplaceBlock
 import com.markfoundry.gallery.edit.ReplaceRules
 import com.markfoundry.gallery.edit.ResetScope
 import com.markfoundry.gallery.edit.SavedCopy
+import com.markfoundry.gallery.icon.HoldIconSwitch
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.SaveEditMode
 import com.markfoundry.gallery.ui.components.EmptyState
@@ -138,6 +139,9 @@ fun EditorScreen(
 ) {
     // blurfix2: the editor is a route of its own, so the viewer's hold is gone while it shows (docs/PRIVATE-BLUR.md).
     SecureViewerPage(item, covered = false)
+    // The whole route, not only a save: the edit history, a slider or markup stroke in progress, a save or replace running in the
+    // session, and "Restore original" all die with the task a launcher icon change removes (docs/ICON.md).
+    HoldIconSwitch("editor")
     EditorTheme(settings) { handBack ->
         Surface(modifier.fillMaxSize(), color = EditorBackground, contentColor = MaterialTheme.colorScheme.onSurface) {
             val session: EditorSession = viewModel(key = "editor-${item.id}") { EditorSession(createSavedStateHandle()) }

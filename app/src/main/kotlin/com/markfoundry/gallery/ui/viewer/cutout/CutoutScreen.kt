@@ -92,6 +92,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.icon.HoldIconSwitch
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelRuntime
 import com.markfoundry.gallery.ml.ModelUi
@@ -148,6 +149,8 @@ internal fun CutoutScreen(
 ) {
     // blurfix2: Cut out is a screen over the viewer; it shows the photo sharp, so the window is held for a marked folder.
     SecureViewerPage(item, covered = false)
+    // The model run, the PNG write and the share all live in this screen's scope, which a launcher icon change removes with the task.
+    HoldIconSwitch("cutout")
     EditorTheme(settings) { handBack ->
         val close = { handBack(); onClose() }
         BackHandler(onBack = close)

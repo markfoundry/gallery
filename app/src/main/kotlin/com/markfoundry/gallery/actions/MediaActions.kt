@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.MediaStore
+import com.markfoundry.gallery.icon.IconSwitchHold
 import com.markfoundry.gallery.log.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -129,7 +130,11 @@ class MediaActions internal constructor(
      * goes out as it is and the user reads "Location kept on N items".
      */
     fun share(items: List<MediaItem>, stripLocation: Boolean) {
-        engine.run(BulkKind.SHARE, items, stripLocation)
+        // Preparing the copies (location removed) can take a while, and the sheet opens from this activity when it is done: the icon
+        // switch waits for that (docs/ICON.md).
+        val hold = IconSwitchHold.take("share")
+        val job = engine.run(BulkKind.SHARE, items, stripLocation)
+        if (job == null) hold.release() else job.invokeOnCompletion { hold.release() }
     }
 
     /**
@@ -173,8 +178,8 @@ class MediaActions internal constructor(
      * Copies the file into [folder] (a relative path such as "Pictures/Trips/"), location included when readable. The
      * copy carries only a date the user set or the camera recorded ([fileDateMs]), never an estimate.
      */
-    suspend fun copyTo(item: MediaItem, folder: String): WriteResult = withContext(Dispatchers.IO) {
-        if (copyInto(item, folder)) WriteResult.DONE else WriteResult.FAILED
+    suspend fun copyTo(item: MediaItem, folder: String): WriteResult = IconSwitchHold.during("copy to folder") {
+        withContext(Dispatchers.IO) { if (copyInto(item, folder)) WriteResult.DONE else WriteResult.FAILED }
     }
 
     private fun copyInto(item: MediaItem, folder: String): Boolean {
@@ -196,12 +201,13 @@ class MediaActions internal constructor(
      * Download/ or Documents/ (see [moveTo]). A copy needs no dialog: the copies are the app's own. [stop] (checked
      * between items) cancels; [progress] counts.
      */
-    suspend fun transferAll(items: List<MediaItem>, folder: String, move: Boolean, stop: () -> Boolean, progress: (Int) -> Unit): FolderOutcome {
-        val transfer = FolderTransfer(Folders(), Dispatchers.IO)
-        val outcome = if (move) transfer.move(items, folder, stop, progress) else transfer.copy(items, folder, stop, progress)
-        withContext(Dispatchers.Main.immediate) { changed() }
-        return outcome
-    }
+    suspend fun transferAll(items: List<MediaItem>, folder: String, move: Boolean, stop: () -> Boolean, progress: (Int) -> Unit): FolderOutcome =
+        IconSwitchHold.during("move or copy to folder") {
+            val transfer = FolderTransfer(Folders(), Dispatchers.IO)
+            val outcome = if (move) transfer.move(items, folder, stop, progress) else transfer.copy(items, folder, stop, progress)
+            withContext(Dispatchers.Main.immediate) { changed() }
+            outcome
+        }
 
     /** MediaStore for [FolderTransfer]. */
     private inner class Folders : FolderPort {
@@ -221,8 +227,8 @@ class MediaActions internal constructor(
      * the file. Not offered for Download/ or Documents/ ([MediaFolders]): moving a photo there through the Files
      * table moved the file but left its row behind (seen on the emulator).
      */
-    suspend fun moveTo(item: MediaItem, folder: String): WriteResult = withWriteAccess(item) {
-        if (setFolder(item, folder)) WriteResult.DONE else WriteResult.FAILED
+    suspend fun moveTo(item: MediaItem, folder: String): WriteResult = IconSwitchHold.during("move to folder") {
+        withWriteAccess(item) { if (setFolder(item, folder)) WriteResult.DONE else WriteResult.FAILED }
     }
 
     private fun setFolder(item: MediaItem, folder: String): Boolean {
