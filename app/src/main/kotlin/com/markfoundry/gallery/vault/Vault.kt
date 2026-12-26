@@ -186,6 +186,8 @@ class Vault(
     @Synchronized
     fun finishSetup(draft: SetupDraft, typedLastFour: String): Boolean {
         if (!draft.recoveryCode.matchesLastFour(typedLastFour)) return false
+        // A second tap on "Create Vault" while the first was still deriving keys: the vault this draft made is already here.
+        if (draft === created && hierarchy.exists()) return true
         check(!hierarchy.exists()) { "a vault already exists" }
         dir.mkdirs()
         dir.listFiles()?.forEach { it.delete() } // leftovers of a deleted vault
@@ -193,8 +195,12 @@ class Vault(
         throttle.reset()
         saveConfig(VaultConfig())
         open(draft.keys, mustChangePin = false)
+        created = draft
         return true
     }
+
+    /** The draft whose [finishSetup] wrote the vault that is on disk now (null after a restart: a new process has no draft). */
+    private var created: SetupDraft? = null
 
     // ---- Unlock and lock ----
 
