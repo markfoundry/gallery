@@ -33,6 +33,11 @@ class SaveFlowTest {
         assertEquals("Save", EditorCopy.SAVE)
         assertTrue(EditorCopy.replaceFailed(ReplaceProblem.RESTORED).contains("It is as it was"))
         assertTrue(EditorCopy.replaceFailed(ReplaceProblem.SAVED_AS_COPY).contains("saved as a copy next to it"))
-        assertTrue(EditorCopy.replaceFailed(ReplaceProblem.KEPT_IN_APP).contains("Restore original"))
+        // Restore original is not offered while the write is unfinished (the backup is not undoable yet): the text says what happens instead.
+        val kept = EditorCopy.replaceFailed(ReplaceProblem.KEPT_IN_APP)
+        assertTrue(kept.contains("old version is kept in"))
+        assertTrue(kept.contains("put right the next time the app opens"))
+        assertFalse(kept.contains("Restore original"))
+        assertTrue(EditorCopy.replaceFailed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY).contains("saved as a copy next to it"))
     }
 }
