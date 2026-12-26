@@ -1085,6 +1085,31 @@ class ReplaceEngineTest {
     }
 
     @Test
+    fun aRecoveryThatCouldNotWriteItsNoteKeepsTheWritesOwnBackupForItsOwnHour() {
+        val second = firstReplaceThenSecondBytes()
+        // The second change begins 50 minutes after the first edit and dies after its last byte.
+        now = 1_000_000L + 50 * 60_000L
+        phone.dieAfterLastByte = true
+        died { runBlocking { engine.replace(item, second) } }
+        phone.dieAfterLastByte = false
+        val began = backups.note(item.id)!!.atMs
+        // Fifteen minutes later the camera original's hour is over and the write's is not. Recovery makes the first edit the kept file, and the
+        // disk is too full to write the note.
+        now = 1_000_000L + OriginalBackups.KEEP_MS + 5 * 60_000L
+        File(backups.dir, "${item.id}.json.tmp").apply { mkdir() }.let { File(it, "x").writeText("x") }
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        assertFalse(backups.pendingFile(item.id).exists())
+        assertArrayEquals("the kept file is the first edit, this write's own backup", new, backups.keptFile(item.id).readBytes())
+        assertEquals("it is on the write's hour", began + OriginalBackups.KEEP_MS, backups.nextExpiryMs())
+        runBlocking { ExpirySweeper.sweepOnce(backups) }
+        assertArrayEquals("the earlier original's hour does not take it", new, backups.keptFile(item.id).readBytes())
+        now = began + OriginalBackups.KEEP_MS
+        runBlocking { ExpirySweeper.sweepOnce(backups) }
+        assertFalse("its own hour does", backups.keptFile(item.id).exists())
+    }
+
+    @Test
     fun aChainedWriteRecoveredAfterBothHoursAreOverLeavesNothingBehind() {
         val second = firstReplaceThenSecondBytes()
         phone.dieAfterLastByte = true

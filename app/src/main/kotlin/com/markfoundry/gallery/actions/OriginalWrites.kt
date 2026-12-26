@@ -21,9 +21,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -390,7 +388,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         private val recovered = AtomicBoolean(false)
 
         /** Waits out the hour of each kept backup; the work is a few file reads, and it is lost with the process (the next start sweeps). */
-        private val expiryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val expiryScope = ExpirySweeper.processScope()
         private val expiry = ExpirySweeper(expiryScope)
     }
 }

@@ -187,7 +187,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         return when {
             note.state == BackupState.KEPT -> note.atMs + KEEP_MS
             !pendingFile(id).isFile && note.keep -> note.atMs + KEEP_MS
-            note.older != null -> note.older.atMs + KEEP_MS
+            note.older != null && pendingFile(id).isFile -> note.older.atMs + KEEP_MS
             else -> null
         }
     }
@@ -342,7 +342,9 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         when {
             note.state == BackupState.KEPT -> if (!keptFile(id).isFile) forget(id) else kept(id)
             !pendingFile(id).isFile && note.keep && hourOver(note.atMs) -> finishKeep(id)
-            note.older != null && keptFile(id).isFile && hourOver(note.older.atMs) -> keptFile(id).delete()
+            // With the pending copy there, the kept file is the earlier original; without it the kept file is this write's own backup
+            // (a recovery made it the kept file and could not write the note), and that one has its own hour.
+            note.older != null && pendingFile(id).isFile && keptFile(id).isFile && hourOver(note.older.atMs) -> keptFile(id).delete()
         }
     }
 
