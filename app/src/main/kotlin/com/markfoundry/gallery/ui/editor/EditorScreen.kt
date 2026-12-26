@@ -80,6 +80,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.markfoundry.gallery.actions.ReplaceProblem
 import com.markfoundry.gallery.actions.ShellActions
 import com.markfoundry.gallery.actions.rememberMediaActions
+import com.markfoundry.gallery.convert.KeptBackups
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.edit.AdjustParam
 import com.markfoundry.gallery.edit.EditOp
@@ -305,11 +306,14 @@ private fun EditorContent(
         tool = next
     }
 
-    /** Why this photo cannot be replaced (5.11's notes decide it: motion, HDR, see-through), or null. */
+    // The one-hour backup of this photo, if an earlier Replace left one: a second Replace would take its place and the first original would be lost.
+    val backupKept = remember(item.id) { item.id in KeptBackups.ids(context) }
+
+    /** Why this photo cannot be replaced (5.11's notes decide it: motion, HDR, see-through, a backup still kept), or null. */
     fun replaceBlock(): ReplaceBlock? {
         val r = ready ?: return null
         val canLocate = context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
-        return ReplaceRules.block(item.mime, r.preview.features, r.preview.hasAlpha, canLocate)
+        return ReplaceRules.block(item.mime, r.preview.features, r.preview.hasAlpha, canLocate, backupKept = backupKept)
     }
 
     fun save() {
