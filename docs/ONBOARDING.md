@@ -65,7 +65,9 @@ the three downloads is queued, running or failed, or for four seconds after they
 
 | State | Words |
 |---|---|
-| Queued, no Wi-Fi | "Smart features wait for Wi-Fi" ("wait for a connection" when there is no network at all) |
+| Queued, phone on mobile data or offline, mobile data not allowed | "Smart features wait for Wi-Fi" |
+| Queued, mobile data allowed, no network at all | "Smart features wait for a connection" |
+| Queued, a usable network is there (just asked for, Doze, between retries) | "Smart features wait to start" (the row never blames the network when the phone reads Wi-Fi, or any network with mobile data allowed) |
 | Downloading | "Getting smart features", a thin progress line and the percent |
 | Paused (battery low) | "Paused while the battery is low" |
 | Done | "Smart features are ready", fades after about four seconds (with TalkBack on it stays until Hide) |
