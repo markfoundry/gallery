@@ -109,6 +109,9 @@ class SingleEngine private constructor(private val app: Context) {
 
         data object TooBig : Measured
 
+        /** The decoder could not read the photo (truncated or damaged): the sheet says so. */
+        data object Unreadable : Measured
+
         data class Refused(val why: RunGate.Entry) : Measured
     }
 
@@ -223,7 +226,7 @@ class SingleEngine private constructor(private val app: Context) {
         val entry = gate.enterUnlessOtherSide(RunGate.Who.SINGLE, MEASURE_WAIT_MS)
         if (entry != RunGate.Entry.ENTERED) return Measured.Refused(entry)
         try {
-            return session.estimate(preset, resize)?.let { Measured.Bytes(it) } ?: Measured.TooBig
+            return guardedMeasure(onFailure = { Log.w(TAG, "measure: the photo could not be read", it) }) { session.estimate(preset, resize) }
         } finally {
             gate.leave(RunGate.Who.SINGLE)
         }
