@@ -266,7 +266,6 @@ internal class LiftFlow<P : PixelSource, A : Any>(
         slot.clear()
         host.forget(item)
         if (kept?.held?.item?.id == item.id) kept = null
-        discardMade()
         if (isActive(item.id)) dismiss(immediate = true)
     }
 

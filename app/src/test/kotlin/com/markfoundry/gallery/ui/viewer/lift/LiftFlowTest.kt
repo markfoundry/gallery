@@ -293,6 +293,8 @@ class LiftFlowTest {
     @Test
     fun aPhotoTheAppRotatedInPlaceIsNotLiftedFromTheOldPicture() {
         val w = world(photo)
+        // Even if the model's memory kept the old answer (a forget that missed it): the write count is part of its key.
+        w.forgetClearsCache = false
         val f = flow(w)
         f.press(photo, press, 0.5f, 0.5f)
         f.dismiss(immediate = true)
