@@ -112,6 +112,18 @@ class DecontaminatorTest {
     }
 
     @Test
+    fun aStickerGetsTheSameEdgeColoursOverItsWhiteBorder() {
+        val f = Fringe(w = 60, h = 24)
+        val plain = CutoutRender(f.source, f.alpha, featherAmount = 0f, sticker = false)
+        val sticker = CutoutRender(f.source, f.alpha, featherAmount = 0f, sticker = true)
+        val border = Sticker.outlineRadius(f.w, f.h)
+        val a = IntArray(plain.width).also { plain.readRow(10, it) }
+        val b = IntArray(sticker.width).also { sticker.readRow(10 + border, it) }
+        // Up to one pixel from the subject the border is fully white, so the sticker pixel is the plain one laid over white.
+        for (x in 26..29) assertEquals("pixel $x", Compositing.over(a[x], Compositing.WHITE), b[x + border])
+    }
+
+    @Test
     fun softeningTheEdgeStillCarriesTheSubjectColourOutIntoTheNewFringe() {
         val f = Fringe(w = 400, h = 8)
         val sharp = CutoutRender(f.source, f.alpha, featherAmount = 0f, sticker = false)

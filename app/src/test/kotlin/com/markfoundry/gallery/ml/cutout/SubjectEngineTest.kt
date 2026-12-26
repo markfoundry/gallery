@@ -74,6 +74,10 @@ class SubjectEngineTest {
         // 12 px to the right of the small rectangle (x = 640): well inside 0.015 of the 800 px long side (12 px), at its edge.
         assertNotNull(engine.choose(pass1, PressPoint(648f / 800, 260f / 600, 0.03f)))
         assertNull(engine.choose(pass1, PressPoint(700f / 800, 260f / 600, 0.03f)))
+        // 30 px right of the rectangle is out of a 24 px slop (it is 12 cells of 2.5 px; a cell measured by the photo's height would be 22 px).
+        assertNull(engine.choose(pass1, PressPoint(670f / 800, 260f / 600, 0.03f)))
+        // 20 px above it, with the same slop, is in (the same share of the photo's long side, measured the same way on the short side).
+        assertNotNull(engine.choose(pass1, PressPoint(580f / 800, 180f / 600, 0.03f)))
     }
 
     @Test
