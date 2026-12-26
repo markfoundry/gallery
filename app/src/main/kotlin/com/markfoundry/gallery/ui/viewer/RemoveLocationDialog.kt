@@ -22,6 +22,7 @@ import com.markfoundry.gallery.actions.OriginalWrites
 import com.markfoundry.gallery.actions.ReplaceOutcome
 import com.markfoundry.gallery.actions.ReplaceProblem
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.icon.IconSwitchHold
 import com.markfoundry.gallery.settings.SaveEditMode
 import com.markfoundry.gallery.ui.dates.SaveChoiceRows
 import com.markfoundry.gallery.ui.dates.SaveOption
@@ -96,13 +97,17 @@ internal fun RemoveLocationDialog(preferred: SaveEditMode, onDismiss: () -> Unit
     )
 }
 
-/** Runs the removal and says how it went in the viewer's snackbar, with Undo: the old file back, or the copy to Trash. */
+/**
+ * Runs the removal and says how it went in the viewer's snackbar, with Undo: the old file back, or the copy to Trash. This runs in the
+ * viewer's own scope, which dies with the activity, so each write holds the launcher icon switch while it runs (docs/ICON.md); the
+ * snackbar, which can stay for many seconds, does not.
+ */
 internal suspend fun removeLocationAndSay(item: MediaItem, mode: DateSaveMode, writes: OriginalWrites, snackbars: SnackbarHostState) {
-    val r = writes.removeLocation(item, mode)
+    val r = IconSwitchHold.during("remove location") { writes.removeLocation(item, mode) }
     val undo: (suspend () -> String)? = when (r) {
-        is LocationOutcome.Removed -> if (r.undoable) ({ RemoveLocationText.undone(writes.undoReplace(item)) }) else null
+        is LocationOutcome.Removed -> if (r.undoable) ({ RemoveLocationText.undone(IconSwitchHold.during("undo remove location") { writes.undoReplace(item) }) }) else null
         is LocationOutcome.Copied -> ({
-            writes.trashCopies(listOf(r.copy))
+            IconSwitchHold.during("undo remove location") { writes.trashCopies(listOf(r.copy)) }
             RemoveLocationText.COPY_TRASHED
         })
         else -> null

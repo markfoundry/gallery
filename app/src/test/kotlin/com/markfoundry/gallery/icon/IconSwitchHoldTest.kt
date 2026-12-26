@@ -147,6 +147,16 @@ class IconSwitchHoldTest {
         // The date write (in the dialog's scope: several photos, with progress and Cancel).
         val dates = source("ui/dates/DateEditDialog.kt")
         assertTrue(Regex("""IconSwitchHold\.during\("date write"\) \{ files\.writeDates\(""").containsMatchIn(dates))
+        // The removal of the location in the viewer's scope: the write, and each of the two undo writes (not the snackbar between them).
+        val removal = source("ui/viewer/RemoveLocationDialog.kt")
+        val say = removal.substring(removal.indexOf("suspend fun removeLocationAndSay("))
+        assertTrue(Regex("""val r = IconSwitchHold\.during\("remove location"\) \{ writes\.removeLocation\(item, mode\) \}""").containsMatchIn(say))
+        assertTrue(Regex("""IconSwitchHold\.during\("undo remove location"\) \{ writes\.undoReplace\(item\) \}""").containsMatchIn(say))
+        assertTrue(Regex("""IconSwitchHold\.during\("undo remove location"\) \{ writes\.trashCopies\(listOf\(r\.copy\)\) \}""").containsMatchIn(say))
+        assertEquals("no write outside a hold", 3, Regex("""IconSwitchHold\.during\(""").findAll(say).count())
+        assertEquals(1, Regex("""writes\.removeLocation\(""").findAll(say).count())
+        assertEquals(1, Regex("""writes\.undoReplace\(""").findAll(say).count())
+        assertEquals(1, Regex("""writes\.trashCopies\(""").findAll(say).count())
         // A Vault task.
         val vault = source("vault/VaultController.kt")
         val launch = vault.substring(vault.indexOf("private fun launchTask("))
