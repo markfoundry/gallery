@@ -56,6 +56,14 @@ class ReplaceRulesTest {
     }
 
     @Test
+    fun onlyTheHourOfUndoIsATemporaryReason() {
+        assertTrue(ReplaceBlock.UNDO_PENDING.temporary)
+        for (b in ReplaceBlock.entries - ReplaceBlock.UNDO_PENDING) assertFalse(b.name, b.temporary)
+        // It names any change in place, not only a replace: Remove location and Compress make the same backup.
+        assertFalse(ReplaceBlock.UNDO_PENDING.text.contains("Replaced"))
+    }
+
+    @Test
     fun onlyADateFromTheFilesLastChangeIsKeptInPhotosAfterAReplace() {
         val modified = testItem(1).copy(dateSource = DateSource.MODIFIED)
         assertEquals(modified.takenMs, ReplaceRules.keepDate(modified))

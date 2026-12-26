@@ -25,6 +25,7 @@ import com.markfoundry.gallery.edit.EditStack
 import com.markfoundry.gallery.edit.EditState
 import com.markfoundry.gallery.edit.ImageTooLargeException
 import com.markfoundry.gallery.edit.IntRaster
+import com.markfoundry.gallery.edit.ReplaceBlock
 import com.markfoundry.gallery.edit.ReplaceRules
 import com.markfoundry.gallery.edit.Replacement
 import com.markfoundry.gallery.edit.Resample
@@ -95,6 +96,12 @@ internal enum class SaveFlow {
             SaveEditMode.COPY -> COPY
             SaveEditMode.REPLACE -> if (replaceBlocked) ASK else REPLACE
         }
+
+        /**
+         * Whether the choice sheet offers "Always do this". Not while the only reason for a copy is the one-hour backup: ticking it
+         * there would switch the setting for good because of something that is over in an hour.
+         */
+        fun canRemember(settingsReachable: Boolean, block: ReplaceBlock?): Boolean = settingsReachable && block?.temporary != true
     }
 }
 

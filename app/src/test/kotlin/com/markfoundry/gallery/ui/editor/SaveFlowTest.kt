@@ -1,8 +1,10 @@
 package com.markfoundry.gallery.ui.editor
 
 import com.markfoundry.gallery.actions.ReplaceProblem
+import com.markfoundry.gallery.edit.ReplaceBlock
 import com.markfoundry.gallery.settings.SaveEditMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -16,6 +18,14 @@ class SaveFlowTest {
         assertEquals(SaveFlow.REPLACE, SaveFlow.start(SaveEditMode.REPLACE, replaceBlocked = false))
         // A photo that cannot be replaced shows the choice, with its reason, rather than failing silently.
         assertEquals(SaveFlow.ASK, SaveFlow.start(SaveEditMode.REPLACE, replaceBlocked = true))
+    }
+
+    @Test
+    fun alwaysDoThisIsNotOfferedWhenTheOnlyReasonForACopyIsTheHourOfUndo() {
+        assertTrue(SaveFlow.canRemember(settingsReachable = true, block = null))
+        assertTrue(SaveFlow.canRemember(settingsReachable = true, block = ReplaceBlock.HEIC))
+        assertFalse(SaveFlow.canRemember(settingsReachable = true, block = ReplaceBlock.UNDO_PENDING))
+        assertFalse(SaveFlow.canRemember(settingsReachable = false, block = null))
     }
 
     @Test

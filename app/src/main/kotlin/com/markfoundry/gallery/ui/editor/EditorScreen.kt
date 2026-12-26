@@ -477,7 +477,7 @@ private fun EditorContent(
     if (askSave) {
         SaveChoiceSheet(
             block = replaceBlock(),
-            canRemember = onSettings != null,
+            canRemember = SaveFlow.canRemember(onSettings != null, replaceBlock()),
             onDismiss = { askSave = false },
             onSave = { choice, always ->
                 askSave = false

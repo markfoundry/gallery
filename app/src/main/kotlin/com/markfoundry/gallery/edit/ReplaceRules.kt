@@ -6,7 +6,7 @@ import com.markfoundry.gallery.data.MediaItem
 import java.util.Locale
 
 /** Why "Replace original" is not offered for a photo; [text] is the one line the save choice shows under it. */
-enum class ReplaceBlock(val text: String) {
+enum class ReplaceBlock(val text: String, val temporary: Boolean = false) {
     HEIC("HEIC photos are saved as a copy. ${AppInfo.NAME} cannot write HEIC files."),
     AVIF("AVIF photos are saved as a copy. ${AppInfo.NAME} cannot write AVIF files."),
     GIF("GIFs are saved as a copy. Only the first frame would be kept."),
@@ -17,7 +17,8 @@ enum class ReplaceBlock(val text: String) {
     LOCATION_HIDDEN("To replace, allow ${AppInfo.NAME} to read photo locations. Without it the location would be lost."),
     ANIMATED("Animated pictures are saved as a copy. Replacing would keep only the first frame."),
     SAMSUNG_DATA("Photos with Samsung edit history or camera data are saved as a copy. Replacing would drop it."),
-    UNDO_PENDING("Replaced within the hour already. Another replace would lose that original, so save a copy."),
+    /** Passes by itself within the hour, so it is no reason to change the "When saving an edit" setting for good. */
+    UNDO_PENDING("This photo was changed in place within the hour and Undo still holds its first version, so save a copy.", temporary = true),
 }
 
 /** The encoding a replaced original is written in: always its own format, so its name and type stay true. */
