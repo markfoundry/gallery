@@ -97,6 +97,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
     var biometricOn by remember { mutableStateOf(vault.biometricOn) }
     var choose by remember { mutableStateOf<Choice?>(null) }
     var leaveNewCode by remember { mutableStateOf(false) }
+    val savingCode = remember { OneAtATime() }
     var confirmDelete by remember { mutableStateOf<String?>(null) }
     val biometricReady = remember { vault.hasBiometricHardware && strongBiometricReady(context) }
 
@@ -114,7 +115,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
     fun back() {
         when (val p = page) {
             SettingsPage.Main -> onBack()
-            is SettingsPage.NewCode -> leaveNewCode = true
+            is SettingsPage.NewCode -> if (!savingCode.busy) leaveNewCode = true // not while the new code is being written
             is SettingsPage.ChangePin -> page = if (p.step == 0) SettingsPage.Main else p.copy(step = p.step - 1)
             else -> page = SettingsPage.Main
         }
@@ -240,36 +241,26 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                     header = { VaultHeadline(Icons.Outlined.Key, VaultCopy.NEW_CODE_ROW, body = VaultCopy.NEW_CODE_ROW_BODY) },
                     label = VaultCopy.CURRENT_PIN,
                 )
-                is SettingsPage.NewCode -> {
-                    var saving by remember(p.draft) { mutableStateOf(false) }
-                    RecoveryCodePage(
-                        code = p.draft.code,
-                        vault = vault,
-                        session = session,
-                        confirmLabel = "Done",
-                        busy = saving,
-                        onConfirm = { lastFour ->
-                            // The new code is written only now. A second tap while the first is writing is ignored.
-                            if (!saving) {
-                                saving = true
-                                scope.launch {
-                                    val saved = try {
-                                        controller.confirmRecoveryCode(p.draft, lastFour)
-                                    } finally {
-                                        saving = false
-                                    }
-                                    if (saved) {
-                                        haptics.perform(HapticFeedbackType.Confirm)
-                                        page = SettingsPage.Main
-                                        say(VaultCopy.NEW_CODE_SAVED)
-                                    } else {
-                                        say(VaultCopy.NEW_CODE_NOT_SAVED)
-                                    }
-                                }
+                is SettingsPage.NewCode -> RecoveryCodePage(
+                    code = p.draft.code,
+                    vault = vault,
+                    session = session,
+                    confirmLabel = "Done",
+                    busy = savingCode.busy,
+                    onConfirm = { lastFour ->
+                        // The new code is written only now. A second tap while the first is writing is ignored.
+                        scope.launch {
+                            val r = savingCode.run { controller.confirmRecoveryCode(p.draft, lastFour) } ?: return@launch
+                            if (r.getOrDefault(false)) {
+                                haptics.perform(HapticFeedbackType.Confirm)
+                                page = SettingsPage.Main
+                                say(VaultCopy.NEW_CODE_SAVED)
+                            } else {
+                                say(VaultCopy.NEW_CODE_NOT_SAVED)
                             }
-                        },
-                    )
-                }
+                        }
+                    },
+                )
                 SettingsPage.DeletePin -> PinPrompt(
                     onPin = { pin ->
                         when (val r = controller.confirmPin(pin)) {
