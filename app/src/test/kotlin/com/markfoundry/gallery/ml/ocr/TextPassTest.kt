@@ -70,6 +70,7 @@ class TextPassTest {
         onManualStart = { lifted++ },
         isStopped = isStopped,
         hold = { vault },
+        heldByVault = { "held" },
         onStart = { events += "start:${runner.gate.state.value.holder?.name}" },
         scanContext = scanContext,
         skipped = { "skipped" },
@@ -223,18 +224,59 @@ class TextPassTest {
     // --- An unfinished import into the Vault ---
 
     @Test
-    fun anImportIntoTheVaultStopsAPassBeforeItStartsAndWhileItRuns() = run {
+    fun aScanNowWhileAnImportIsOpenTakesNoGateNeverGoesToTheForegroundIsNotRetriedAndSaysWhy() = run {
+        vault = true
+        // A scan that runs holds the gate: a pass that took its place in line (at the top, for a Scan now) would make it give way, and
+        // with `waitMs = null` would wait here for ever.
+        val other = runner.gate.acquire(people)
+        var scanned = false
+        assertEquals("held", pass(now, waitMs = null) { _, _ -> scanned = true; "ran" })
+        assertFalse(scanned)
+        assertTrue("the worker was not asked to go to the foreground", events.isEmpty())
+        assertEquals("the index was not un-paused by a Scan now that did nothing", 0, lifted)
+        assertFalse("the scan that holds the gate was not asked to give way", other.shouldYield())
+        assertFalse("and no pass was stopped for it", control.preempt)
+        assertEquals("the page says why nothing happens", ScanCondition.VaultImport, line())
+        assertEquals(WorkerVerdict.SUCCESS, TextPass.verdict(TextOutcome.VAULT_IMPORT_OPEN, periodic = false))
+        other.close()
+        // The import is over: the next pass runs as usual and the line goes with it.
+        vault = false
+        assertEquals("ran", pass(now))
+        assertNull(line())
+    }
+
+    @Test
+    fun anAutomaticPassWhileAnImportIsOpenDoesNothingAtOnceAndSaysWhy() = run {
         vault = true
         var scanned = false
-        assertEquals("the pass does not start while photos are being added to the Vault", "stopped", pass(auto) { _, _ -> scanned = true; "ran" })
+        assertEquals("held", pass(auto) { _, _ -> scanned = true; "ran" })
         assertFalse(scanned)
-        vault = false
-        pass(auto) { _, stop ->
+        assertTrue(events.isEmpty())
+        assertNull("no gate was taken", runner.gate.state.value.holder)
+        assertEquals(ScanCondition.VaultImport, line())
+    }
+
+    @Test
+    fun aPausedIndexLeavesAnAutomaticPassNothingToSayAboutAnImport() = run {
+        vault = true
+        paused = true
+        assertEquals("skipped", pass(auto))
+        assertNull(line())
+    }
+
+    @Test
+    fun anImportThatBeginsDuringAPassStopsItAtTheNextPhotoAndTheLineSaysWhyWhileTheRetryIsQueued() = run {
+        val out = pass(auto) { _, stop ->
             assertFalse(stop())
             vault = true
             assertTrue("an import that starts mid-pass stops it at the next photo", stop())
-            "ran"
+            "stopped by the import"
         }
+        assertEquals("stopped by the import", out)
+        assertEquals(ScanCondition.VaultImport, line())
+        assertNull(runner.gate.state.value.holder)
+        // The retry finds the import still open: it ends there, not retried.
+        assertEquals("held", pass(auto))
     }
 
     @Test
@@ -247,7 +289,7 @@ class TextPassTest {
         }
         val out = TextPass.run(
             control, waitingRunner, now,
-            paused = { false }, waitMs = null, onManualStart = { }, isStopped = { false }, hold = { vault }, onStart = { },
+            paused = { false }, waitMs = null, onManualStart = { }, isStopped = { false }, hold = { vault }, heldByVault = { "held" }, onStart = { },
             scanContext = EmptyCoroutineContext, skipped = { "skipped" }, gateBusy = { "busy" }, stopped = { "stopped" }, closeModels = { },
         ) { pacing, _ -> if (pacing.between()) "went on" else "stopped by the wait" }
         assertEquals("stopped by the wait", out)
@@ -297,6 +339,14 @@ class TextPassTest {
         }
     }
 
+    @Test
+    fun aPassThatCannotGetTheGateBecauseAnotherPassOfLiveTextHoldsItDoesNotMakeThePageSayItWaitsForItself() = run {
+        val running = runner.gate.acquire(auto)
+        assertEquals("busy", pass(now, waitMs = 30))
+        assertNull("no \"Waiting: Live Text is scanning\" under Live Text", line())
+        running.close()
+    }
+
     // --- What the worker tells WorkManager ---
 
     @Test
@@ -305,7 +355,8 @@ class TextPassTest {
             assertEquals("$o", WorkerVerdict.RETRY, TextPass.verdict(o, periodic = false))
             assertEquals("$o: the daily pass needs an idle phone, so no back-off: a catch-up pass", WorkerVerdict.CATCH_UP, TextPass.verdict(o, periodic = true))
         }
-        for (o in listOf(TextOutcome.DONE, TextOutcome.NOT_ENABLED, TextOutcome.NO_ACCESS, TextOutcome.MODEL_FAILED)) {
+        // An open Vault import is not retried: it would only find it open again, for as long as the Trash dialog stays cancelled.
+        for (o in listOf(TextOutcome.DONE, TextOutcome.NOT_ENABLED, TextOutcome.NO_ACCESS, TextOutcome.MODEL_FAILED, TextOutcome.VAULT_IMPORT_OPEN)) {
             assertEquals("$o", WorkerVerdict.SUCCESS, TextPass.verdict(o, periodic = true))
         }
     }

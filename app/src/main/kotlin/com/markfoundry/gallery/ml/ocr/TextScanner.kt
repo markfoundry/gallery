@@ -49,8 +49,11 @@ data class TextProgress(val phase: TextPhase, val done: Int = 0, val total: Int 
     }
 }
 
-/** LIBRARY_UNREADABLE and STOPPED are retried later from the checkpoint; the rest wait for something to change. */
-enum class TextOutcome { NOT_ENABLED, NO_ACCESS, MODEL_FAILED, DONE, STOPPED, LIBRARY_UNREADABLE }
+/**
+ * LIBRARY_UNREADABLE and STOPPED are retried later from the checkpoint; the rest wait for something to change.
+ * VAULT_IMPORT_OPEN: photos are being added to the Vault, nothing was read; the daily pass or the next new-photos pass goes on after it.
+ */
+enum class TextOutcome { NOT_ENABLED, NO_ACCESS, MODEL_FAILED, DONE, STOPPED, LIBRARY_UNREADABLE, VAULT_IMPORT_OPEN }
 
 /**
  * One indexing pass, resumable (the shape of People's [com.markfoundry.gallery.ml.Scanner]): forget what left the scannable

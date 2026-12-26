@@ -38,6 +38,16 @@ class TextWiringGuardTest {
         return src.substring(open, SourceScan.close(src, open) + 1)
     }
 
+    /** The braces of the first [marker] (`finally {`) after [from]: scopes a pin to one block of a long function. */
+    private fun blockAfter(src: String, from: String, marker: String): String {
+        val at = src.indexOf(from)
+        assertTrue("$from not found", at >= 0)
+        val m = src.indexOf(marker, at)
+        assertTrue("$marker not found after $from", m >= 0)
+        val open = m + marker.length - 1
+        return src.substring(open, SourceScan.close(src, open) + 1)
+    }
+
     private fun needs(rel: String, vararg snippets: String) = needsIn(code(rel), rel, *snippets)
 
     private fun needsIn(src: String, where: String, vararg snippets: String) {
@@ -81,7 +91,15 @@ class TextWiringGuardTest {
 
     @Test
     fun theRuntimeRefreshesTheIndexOnlyForAPassThatRan() {
-        needs("ml/ocr/LiveTextRuntime.kt", "ran = true", "if (ran) {", "refreshIndex()", "_version.update { it + 1 }")
+        val src = code("ml/ocr/LiveTextRuntime.kt")
+        // (deleteIndex has the same two calls: only the end of runScan is the pin.)
+        needsIn(blockAfter(src, "suspend fun runScan(", "finally {"), "the finally of runScan", "if (ran) {", "refreshIndex()", "_version.update { it + 1 }")
+        needsIn(src, "LiveTextRuntime", "ran = true")
+    }
+
+    @Test
+    fun aPassThatFindsAVaultImportOpenEndsWithAResultThatIsNotRetried() {
+        needs("ml/ocr/LiveTextRuntime.kt", "heldByVault = {", "TextOutcome.VAULT_IMPORT_OPEN")
     }
 
     // --- LiveTextScanWorker and LiveTextScheduler ---
@@ -124,10 +142,12 @@ class TextWiringGuardTest {
             "OrtOcrRunner.create(detector, OrtTuning.BACKGROUND_THREADS)",
             "OrtOcrRunner.create(recognizerBytes, OrtTuning.BACKGROUND_THREADS)",
             "closes.incrementAndGet()",
-            "fun closeNow() {",
-            "fun releaseIfIdle() {",
             "session.use(block)",
         )
+        val src = code("ml/ocr/OcrService.kt")
+        // The bodies, not only the signatures: a close that does nothing is a leak.
+        needsIn(body(src, "fun closeNow()"), "closeNow", "session.closeNow()")
+        needsIn(body(src, "fun releaseIfIdle()"), "releaseIfIdle", "session.closeIfIdle(0)")
     }
 
     @Test
@@ -144,6 +164,10 @@ class TextWiringGuardTest {
             "rememberScanStatusLine(LiveTextRuntime.JOB)",
             "val held = rememberScanHeldBack(LiveTextRuntime.JOB)",
             "retrying = held",
+            // The Vault line goes once the import is over.
+            "val vaultHeld = rememberScanCondition(LiveTextRuntime.JOB) == ScanCondition.VaultImport",
+            "VaultImportHold.isOpen(context)",
+            "Perf.status.clearIf(LiveTextRuntime.JOB, ScanCondition.VaultImport)",
         )
     }
 }

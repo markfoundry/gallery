@@ -136,6 +136,10 @@ class LiveTextRuntime private constructor(private val app: Context) {
                 onManualStart = { setPaused(false) },
                 isStopped = isStopped,
                 hold = vaultOpen,
+                heldByVault = {
+                    Log.i(TAG, "runScan: photos are being added to the Vault, nothing to do")
+                    TextOutcome.VAULT_IMPORT_OPEN
+                },
                 onStart = {
                     ran = true
                     onStart()
