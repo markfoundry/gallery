@@ -117,11 +117,14 @@ class TextScanner(
                         onProgress(TextProgress(TextPhase.IDLE, done + records.size, total, rate, manual))
                         return TextOutcome.STOPPED
                     }
+                    // Counted BEFORE the read: a memory trim that lands during it closes the models once the read in progress ends, and that
+                    // close must count as one the next photo has to reopen after (taking the count after the read would hide it).
+                    val closuresBefore = modelClosures()
                     when (val read = read(recognizer, item.photoId, item.version, shouldStop)) {
                         is Read.Done -> {
                             records += read.record
                             released = false
-                            closuresAtRead = modelClosures()
+                            closuresAtRead = closuresBefore
                         }
                         Read.Cancelled, Read.ModelFailed -> {
                             store.put(records)

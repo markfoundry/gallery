@@ -247,6 +247,18 @@ class TextScannerTest {
     }
 
     @Test
+    fun aTrimThatClosesTheModelsWhileAPhotoIsBeingReadCountsForTheNextPhotosFailedReopen() {
+        var closures = 0L
+        // The trim lands during the second photo's read (the read finishes, the close is counted at its end); the third photo
+        // finds the models closed and cannot open them again. The count after that read already holds the close, so only the count
+        // from before it tells that this was a failed reopen and not a broken model.
+        val rec = FakeRecognizer { if (it == 1) closures++; "x" }.apply { fail = { if (it == 2) ModelLoadException("OCR: reopen failed") else null } }
+        val out = scanner(FakeLibrary(items(4, 3, 2, 1)), rec, pacing = FakePacing(), checkpoint = 4, modelClosures = { closures }).run()
+        assertEquals("tried again next time, not reported as broken models", TextOutcome.STOPPED, out)
+        assertEquals("what was read before is kept", setOf(4L, 3L), store.records.keys)
+    }
+
+    @Test
     fun modelsThatNeverClosedAndBreakAreStillBroken() {
         val rec = FakeRecognizer { "x" }.apply { fail = { if (it == 2) ModelLoadException("ONNX: boom") else null } }
         assertEquals(TextOutcome.MODEL_FAILED, scanner(FakeLibrary(items(4, 3, 2, 1)), rec, pacing = FakePacing(), checkpoint = 4, modelClosures = { 5L }).run())
