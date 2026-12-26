@@ -131,4 +131,61 @@ class Pass2GateTest {
         assertFalse(v.accepted)
         assertEquals(0, v.label)
     }
+
+    @Test
+    fun theJudgedPartIsTheOneThatOverlapsThePickNotTheCropsBiggest() {
+        // A child (the pick, crop cells 0..6 by 0..10) and an adult beside it (10..20 by 0..20, the crop's biggest part), 4 cells apart.
+        val pass1 = block(10, 10, 16, 20)
+        val answer = BooleanArray(400)
+        for (y in 0 until 10) for (x in 0 until 6) answer[y * 20 + x] = true
+        for (y in 0 until 20) for (x in 10 until 20) answer[y * 20 + x] = true
+        val v = Pass2Gate.judge(pass1, grid, 400, 400, PixelRect(100, 100, 300, 300), matteOf(answer), 20)
+        assertTrue("the child is the part judged", v.accepted)
+        assertEquals(1f, v.iou, 1e-6f)
+        assertEquals("not the adult", 1, v.label)
+        assertEquals(60, v.labeling.area(v.label))
+    }
+
+    @Test
+    fun aNeighbourThatTouchesThePickIsCutOffAtTheGrownPickNotBroughtIn() {
+        // The pick is 6 x 10 crop cells; pass 2 has it merged with a neighbour to its right, one part 16 x 10.
+        val pass1 = block(10, 10, 16, 20)
+        val merged = BooleanArray(400)
+        for (y in 0 until 10) for (x in 0 until 16) merged[y * 20 + x] = true
+        val v = Pass2Gate.judge(pass1, grid, 400, 400, PixelRect(100, 100, 300, 300), matteOf(merged), 20)
+        // The pick grown by 2 cells reaches x < 8: the part is 8 x 10, IoU 60 / 80.
+        assertEquals(60f / 80f, v.iou, 1e-5f)
+        assertTrue(v.accepted)
+        assertEquals(1f, v.matte[5 * 20 + 7], 0f)
+        assertEquals("beyond the grown pick the neighbour is gone", 0f, v.matte[5 * 20 + 8], 0f)
+        assertEquals(0f, v.matte[5 * 20 + 12], 0f)
+    }
+
+    @Test
+    fun theReachIsTwoCellsOfPassOneMeasuredOnTheCropsOwnGrid() {
+        // Photo 400, grid 40 (a pass-1 cell is 10 px). A crop of 200 px on 20 cells (10 px a cell): 2 cells. A crop of 100 px on 20 cells (5 px a cell): 4.
+        assertEquals(2, Pass2Gate.growCells(grid, 400, 400, PixelRect(100, 100, 300, 300), 20))
+        assertEquals(4, Pass2Gate.growCells(grid, 400, 400, PixelRect(100, 100, 200, 200), 20))
+        // A wide crop of a tall photo: the tighter axis decides.
+        assertEquals(4, Pass2Gate.growCells(grid, 400, 400, PixelRect(0, 0, 200, 100), 20))
+        // The pass-1 cells in the pick of a smaller crop are twice as many crop cells: the reach follows.
+        val pass1 = block(10, 10, 13, 20)
+        val wide = BooleanArray(400)
+        for (y in 0 until 20) for (x in 0 until 14) wide[y * 20 + x] = true
+        val v = Pass2Gate.judge(pass1, grid, 400, 400, PixelRect(100, 100, 200, 200), matteOf(wide), 20)
+        assertEquals("pick is crop cells 0..6, grown by 4", 1f, v.matte[5 * 20 + 9], 0f)
+        assertEquals(0f, v.matte[5 * 20 + 10], 0f)
+    }
+
+    @Test
+    fun whenTwoPartsOverlapThePickEquallyTheBiggerIsJudged() {
+        // The pick is crop cells 0..6 by 0..10. Part 1 (0..2 by 0..10, 20 cells) and part 2 (3..5 by 0..15, 30 cells) each overlap it by 20.
+        val pass1 = block(10, 10, 16, 20)
+        val answer = BooleanArray(400)
+        for (y in 0 until 10) for (x in 0 until 2) answer[y * 20 + x] = true
+        for (y in 0 until 15) for (x in 3 until 5) answer[y * 20 + x] = true
+        val v = Pass2Gate.judge(pass1, grid, 400, 400, PixelRect(100, 100, 300, 300), matteOf(answer), 20)
+        assertEquals(2, v.label)
+        assertEquals(30, v.labeling.area(2))
+    }
 }

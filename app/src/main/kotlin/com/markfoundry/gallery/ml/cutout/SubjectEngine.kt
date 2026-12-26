@@ -130,7 +130,8 @@ class SubjectEngine(private val model: MatteModel) {
     /**
      * Part [label] of [pass1] as a subject of its own, seen in [source] (the photo at the size the lift works at). Pass 2 runs the
      * model again on a crop of [source] around the part, unless the crop is nearly the whole photo; its answer replaces pass 1's
-     * inside the crop only if its biggest part matches the picked one ([Pass2Gate]), and then only that part is kept.
+     * inside the crop only if its part that overlaps the picked one most matches it ([Pass2Gate]), and then only that part is kept,
+     * cut to the pick grown by a few cells.
      */
     fun subject(pass1: CutoutResult, label: Int, source: PixelSource, cancelled: () -> Boolean = Matte.NEVER): CutoutResult {
         val grid = CutoutSizing.MODEL_SIZE
@@ -150,7 +151,7 @@ class SubjectEngine(private val model: MatteModel) {
             crop.top.toFloat() / source.height,
             crop.right.toFloat() / source.width,
             crop.bottom.toFloat() / source.height,
-            PickedMatte.of(second.matte, verdict.labeling, only),
+            PickedMatte.of(verdict.matte, verdict.labeling, only),
         )
         return pass1.withLayers(first + refined)
     }

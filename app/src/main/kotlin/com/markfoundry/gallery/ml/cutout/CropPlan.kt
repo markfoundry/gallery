@@ -63,11 +63,14 @@ object CropPlan {
 /** What pass 2 found, and whether it is trusted. */
 class Pass2Verdict(
     val accepted: Boolean,
-    /** How well pass 2's biggest part matches the part pass 1 picked (0 to 1). */
+    /** How well the pass-2 part that overlaps the pick most matches the part pass 1 picked (0 to 1). */
     val iou: Float,
+    /** The parts of [matte]. */
     val labeling: Labeling,
-    /** Pass 2's biggest part (0 when it found none). */
+    /** The pass-2 part that overlaps the pick most (0 when none overlaps it). */
     val label: Int,
+    /** Pass 2's matte with everything beyond the pick grown by a few cells set to 0 (a neighbour that touches the subject is not brought in). */
+    val matte: FloatArray,
 )
 
 /** The rule that decides whether pass 2's answer replaces pass 1's for the crop. */
@@ -105,13 +108,35 @@ object Pass2Gate {
         return out
     }
 
-    /** Judges pass 2's [matte] (on the crop's grid) against pass 1's picked part. */
+    /**
+     * How far pass 2 may reach beyond pass 1's pick, in the crop's cells: the rim of [PickedMatte] (2 cells of pass 1, the model's own
+     * uncertainty at an edge) measured on the crop's grid, where a cell is smaller by the crop's share of the photo.
+     */
+    fun growCells(grid: Int, photoW: Int, photoH: Int, crop: PixelRect, cropGrid: Int): Int {
+        val ratioX = photoW.toDouble() / grid / (crop.width.toDouble() / cropGrid)
+        val ratioY = photoH.toDouble() / grid / (crop.height.toDouble() / cropGrid)
+        return Math.ceil(PickedMatte.RIM * maxOf(ratioX, ratioY) - 1e-9).toInt()
+    }
+
+    /**
+     * Judges pass 2's [matte] (on the crop's grid) against pass 1's picked part. Pass 2 is cut to the pick grown by [growCells]
+     * (what a better edge can move by; a neighbour that touches the subject is outside it), and the part of what is left that
+     * overlaps the pick most is the one judged (not the crop's biggest part, which may be the adult beside the child that was picked).
+     */
     fun judge(pass1Pick: BooleanArray, grid: Int, photoW: Int, photoH: Int, crop: PixelRect, matte: FloatArray, cropGrid: Int): Pass2Verdict {
-        val lab = ConnectedComponents.label(SubjectPicker.mask(matte), cropGrid, cropGrid)
-        var biggest = 0
-        for (l in 1..lab.count) if (biggest == 0 || lab.area(l) > lab.area(biggest)) biggest = l
-        if (biggest == 0) return Pass2Verdict(false, 0f, lab, 0)
-        val overlap = iou(pass1InCrop(pass1Pick, grid, photoW, photoH, crop, cropGrid), lab.maskOf(biggest))
-        return Pass2Verdict(overlap >= MIN_IOU, overlap, lab, biggest)
+        val pick = pass1InCrop(pass1Pick, grid, photoW, photoH, crop, cropGrid)
+        val reach = Morphology.dilate(pick, cropGrid, cropGrid, growCells(grid, photoW, photoH, crop, cropGrid))
+        val kept = FloatArray(matte.size) { if (reach[it]) matte[it] else 0f }
+        val lab = ConnectedComponents.label(SubjectPicker.mask(kept), cropGrid, cropGrid)
+        val overlap = IntArray(lab.count + 1)
+        for (i in pick.indices) if (pick[i]) overlap[lab.labels[i]]++
+        var best = 0
+        for (l in 1..lab.count) {
+            if (overlap[l] == 0) continue
+            if (best == 0 || overlap[l] > overlap[best] || (overlap[l] == overlap[best] && lab.area(l) > lab.area(best))) best = l
+        }
+        if (best == 0) return Pass2Verdict(false, 0f, lab, 0, kept)
+        val agreement = iou(pick, lab.maskOf(best))
+        return Pass2Verdict(agreement >= MIN_IOU, agreement, lab, best, kept)
     }
 }
