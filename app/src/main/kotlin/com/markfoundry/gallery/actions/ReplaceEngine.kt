@@ -218,12 +218,34 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
      */
     suspend fun backupFor(item: MediaItem): BackupPlan {
         val plan = PhotoWriteLocks.tryWithLock(item.id) {
+            // Without the right to read the location the photo reads back redacted: it would look changed whatever it is.
+            if (!port.canReadLocation) return@tryWithLock BackupPlan.UNKNOWN
             if (!settleUnfinished(item.id)) return@tryWithLock BackupPlan.UNKNOWN
             val note = backups.peekKept(item.id) ?: return@tryWithLock BackupPlan.NEW
             if (runCatching { port.fingerprint(item) }.getOrNull() == note.target) BackupPlan.CHAINED else BackupPlan.NONE
         }
         return plan ?: BackupPlan.UNKNOWN
     }
+
+    /**
+     * What [undo] of [item] would do now, for the words the screen says before it asks (the editor's Restore original). It follows
+     * [undo]'s own branches and answers [UndoPlan.UNKNOWN] wherever Undo would stop or only clear the backup. Reads the photo and the
+     * kept file, so not on the main thread.
+     */
+    suspend fun undoPlan(item: MediaItem): UndoPlan = PhotoWriteLocks.tryWithLock(item.id) {
+        if (!port.canReadLocation) return@tryWithLock UndoPlan.UNKNOWN
+        if (!settleUnfinished(item.id)) return@tryWithLock UndoPlan.UNKNOWN
+        val note = backups.peekKept(item.id) ?: return@tryWithLock UndoPlan.UNKNOWN
+        val kept = backups.keptFile(item.id)
+        if (Fingerprint.of(kept) != note.original) return@tryWithLock UndoPlan.UNKNOWN
+        val now = runCatching { port.fingerprint(item) }.getOrNull() ?: return@tryWithLock UndoPlan.UNKNOWN
+        when {
+            now == note.original -> UndoPlan.UNKNOWN
+            now == note.target -> UndoPlan.PUTS_BACK
+            runCatching { FileSource(kept).use { LocationStrip.plan(it) } }.getOrNull() is StripPlan.Strip -> UndoPlan.SAVES_COPY_WITH_LOCATION
+            else -> UndoPlan.SAVES_COPY
+        }
+    } ?: UndoPlan.UNKNOWN
 
     /**
      * Kept backups an hour old go (the original of a photo, with its location, is not kept past what the dialog promised). A write that was
@@ -549,6 +571,21 @@ internal object VerifiedCopy {
         runCatching { remove(handle) }
         return false
     }
+}
+
+/** What Undo of a photo does now ([ReplaceEngine.undoPlan]). */
+enum class UndoPlan {
+    /** The photo still holds what the replace wrote: the original is written over it. */
+    PUTS_BACK,
+
+    /** The photo changed since: the original is saved as a new item instead, and it holds a location, which the copy keeps. */
+    SAVES_COPY_WITH_LOCATION,
+
+    /** The same, and the original holds no location this app finds. */
+    SAVES_COPY,
+
+    /** Anything else (nothing kept, no location access, the photo cannot be read, another write is busy, the photo already is the original). */
+    UNKNOWN,
 }
 
 /** What a replace made now does about the photo's backup ([ReplaceEngine.backupFor]). */

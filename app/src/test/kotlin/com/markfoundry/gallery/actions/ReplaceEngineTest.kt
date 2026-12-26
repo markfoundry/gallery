@@ -1658,6 +1658,90 @@ class ReplaceEngineTest {
     }
 
     @Test
+    fun theBackupPlanIsUnknownWithoutTheRightToReadTheLocation() {
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = true), replace())
+        phone.canReadLocation = false
+        assertEquals("the photo would read back redacted and look changed: nothing can be promised", BackupPlan.UNKNOWN, runBlocking { engine.backupFor(item) })
+        phone.canReadLocation = true
+        assertEquals(BackupPlan.CHAINED, runBlocking { engine.backupFor(item) })
+    }
+
+    private fun undoPlan() = runBlocking { engine.undoPlan(item) }
+
+    @Test
+    fun anUndoPlanOfAPhotoStillHoldingTheEditPutsTheOriginalBackAndSavesNoCopy() {
+        assertEquals("nothing kept, nothing promised", UndoPlan.UNKNOWN, undoPlan())
+        replace()
+        assertEquals(UndoPlan.PUTS_BACK, undoPlan())
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = false), runBlocking { engine.undo(item) })
+        assertTrue(phone.copies.isEmpty())
+    }
+
+    @Test
+    fun anUndoPlanOfAChangedPhotoSavesACopyAndSaysWithItsLocationOnlyWhenTheOriginalHoldsOne() {
+        phone.original.writeBytes(MetadataFixtures.jpeg())
+        replace()
+        phone.original.writeBytes(ByteArray(4_000) { (it * 3 + 9).toByte() })
+        assertEquals(UndoPlan.SAVES_COPY_WITH_LOCATION, undoPlan())
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY), runBlocking { engine.undo(item) })
+        assertTrue("and it does: the copy carries the location", phone.copies.single().second.let { LocationStrip.plan(ArraySource(it)) } is StripPlan.Strip)
+    }
+
+    @Test
+    fun anUndoPlanOfAChangedPhotoWhoseOriginalHoldsNoLocationSavesACopyWithoutPromisingOne() {
+        phone.original.writeBytes(MetadataFixtures.jpeg(exif = MetadataFixtures.tiff(little = false, gps = false), xmp = null))
+        replace()
+        phone.original.writeBytes(ByteArray(4_000) { (it * 3 + 9).toByte() })
+        assertEquals(UndoPlan.SAVES_COPY, undoPlan())
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY), runBlocking { engine.undo(item) })
+    }
+
+    @Test
+    fun anUndoPlanOfAPhotoThatAlreadyIsTheOriginalPromisesNothingBecauseUndoOnlyClearsTheBackup() {
+        replace()
+        phone.original.writeBytes(old)
+        assertEquals(UndoPlan.UNKNOWN, undoPlan())
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = false), runBlocking { engine.undo(item) })
+        assertTrue(phone.copies.isEmpty())
+    }
+
+    @Test
+    fun anUndoPlanIsUnknownWhereUndoWouldStop() {
+        replace()
+        phone.canReadLocation = false
+        assertEquals("no location access", UndoPlan.UNKNOWN, undoPlan())
+        phone.canReadLocation = true
+        assertEquals(UndoPlan.PUTS_BACK, undoPlan())
+        val photo = phone.original.readBytes()
+        phone.original.delete()
+        assertEquals("the photo cannot be read", UndoPlan.UNKNOWN, undoPlan())
+        phone.original.writeBytes(photo)
+        backups.keptFile(item.id).writeBytes(byteArrayOf(1, 2, 3))
+        assertEquals("a damaged backup is never written over a photo", UndoPlan.UNKNOWN, undoPlan())
+    }
+
+    @Test
+    fun anUndoPlanIsUnknownWhileAnotherWriteHoldsThePhoto() {
+        replace()
+        runBlocking {
+            val inside = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val holder = launch(Dispatchers.Default) { PhotoWriteLocks.withLock(item.id) { inside.complete(Unit); release.await() } }
+            withTimeout(10_000) { inside.await() }
+            assertEquals(UndoPlan.UNKNOWN, withTimeout(10_000) { engine.undoPlan(item) })
+            release.complete(Unit)
+            holder.join()
+        }
+    }
+
+    @Test
+    fun anUndoPlanSettlesAnInterruptedKeepFirstAsUndoDoes() {
+        firstReplaceLeftWithoutItsNote()
+        assertEquals(UndoPlan.PUTS_BACK, undoPlan())
+        assertEquals(BackupState.KEPT, backups.note(item.id)!!.state)
+    }
+
+    @Test
     fun copyNamesKeepTheExtension() {
         assertEquals("IMG_1_original.jpg", CopyNames.original("IMG_1.jpg"))
         assertEquals("clip_copy.mp4", CopyNames.copy("clip.mp4"))

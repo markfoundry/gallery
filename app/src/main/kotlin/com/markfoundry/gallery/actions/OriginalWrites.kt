@@ -97,6 +97,9 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
 
     fun canUndo(id: Long): Boolean = engine.canUndo(id)
 
+    /** What Undo of [item] would do now, for the editor's label ([ReplaceEngine.undoPlan]). Reads files: off the main thread. */
+    suspend fun undoPlan(item: MediaItem): UndoPlan = withContext(Dispatchers.IO) { engine.undoPlan(item) }
+
     /** What a Remove location of [item] now would do about its backup, for the words the dialog says ([ReplaceEngine.backupFor]). Reads the photo: off the main thread. */
     suspend fun backupFor(item: MediaItem): BackupPlan = withContext(Dispatchers.IO) { engine.backupFor(item) }.also { sweepLater() }
 

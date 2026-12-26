@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.editor
 
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.actions.ReplaceProblem
+import com.markfoundry.gallery.actions.UndoPlan
 import com.markfoundry.gallery.edit.AdjustParam
 import com.markfoundry.gallery.edit.FilterSpec
 import com.markfoundry.gallery.edit.InkTool
@@ -72,8 +73,18 @@ object EditorCopy {
     const val ORIGINAL_BACK_ALL = "Original put back, with the changes made after your edit taken back too"
     const val RESTORE_ORIGINAL = "Restore original"
 
-    /** The photo changed after the backup was made: the original is not put over it, it is saved next to it, with the location it had. */
+    /** The photo changed after the backup was made: the original is not put over it, it is saved next to it, with the location it has. */
     const val RESTORE_ORIGINAL_AS_COPY = "Save original as a copy, with its location"
+
+    /** The same, for an original that holds no location. */
+    const val RESTORE_ORIGINAL_AS_COPY_PLAIN = "Save original as a copy"
+
+    /** What the menu says for what Undo would do ([UndoPlan]): only what is true. */
+    fun restoreLabel(plan: UndoPlan): String = when (plan) {
+        UndoPlan.SAVES_COPY_WITH_LOCATION -> RESTORE_ORIGINAL_AS_COPY
+        UndoPlan.SAVES_COPY -> RESTORE_ORIGINAL_AS_COPY_PLAIN
+        UndoPlan.PUTS_BACK, UndoPlan.UNKNOWN -> RESTORE_ORIGINAL
+    }
     const val REPLACE_DECLINED = "Nothing changed. Android was not allowed to change this photo."
     const val UNDO_GONE = "The original is no longer kept. Nothing changed."
 
