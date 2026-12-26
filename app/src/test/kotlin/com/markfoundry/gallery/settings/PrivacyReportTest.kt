@@ -150,6 +150,13 @@ class PrivacyReportTest {
     }
 
     @Test
+    fun theOriginalsRowSaysWhatStaysWhenAWriteCannotBeSettled() {
+        val what = PrivacyReport.stored.single { it.path == "originals" }.what
+        assertTrue(what.contains("an hour after the edit was written"))
+        assertTrue("an original that could not be settled stays until it can: the text says so", what.contains("could not be settled") && what.contains("stays until it can"))
+    }
+
+    @Test
     fun theStoredListNamesTheDownloadedModelsAndTheConsentFile() {
         val paths = PrivacyReport.stored.associate { (it.folder to it.path) to it }
         assertTrue(paths.containsKey(PrivacyReport.Folder.NO_BACKUP to "models"))
