@@ -15,7 +15,7 @@ class OriginalWritesArmingTest {
 
     /** The text of the member that starts with `fun [<T> ]name(`, up to the next member at the same indent. */
     private fun member(name: String): String {
-        val start = Regex("""\n    (?:suspend )?fun (?:<T> )?$name\(""").find(code)?.range?.first ?: error("no entry point $name in OriginalWrites")
+        val start = Regex("""\n    (?:private )?(?:suspend )?fun (?:<T> )?$name\(""").find(code)?.range?.first ?: error("no entry point $name in OriginalWrites")
         val next = Regex("""\n    (?:suspend |private |internal |fun |val |var |companion |@)""").find(code, start + 5)?.range?.first ?: code.length
         return code.substring(start, next)
     }
@@ -31,5 +31,12 @@ class OriginalWritesArmingTest {
     fun noEntryPointArmsOnlyAfterAnOutcomeThatKeepsAnOriginal() {
         val conditional = Regex("""if \([^\n]*\)[ \t]*sweepLater\(\)""").findAll(code).map { it.value }.toList()
         assertEquals("sweepLater() is called unconditionally", emptyList<String>(), conditional)
+    }
+
+    @Test
+    fun removeLocationWritesOnlyBytesCutFromThePhotoAsItStillIs() {
+        val text = member("removeLocationLocked")
+        assertTrue("the bytes it cuts from are fingerprinted when read", text.contains("val basedOn = Fingerprint.of(temp)"))
+        assertTrue("and the replace refuses when the photo holds anything else by then", text.contains("basedOn = basedOn"))
     }
 }

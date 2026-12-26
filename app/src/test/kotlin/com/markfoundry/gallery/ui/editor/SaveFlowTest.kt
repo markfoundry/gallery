@@ -40,6 +40,8 @@ class SaveFlowTest {
         assertTrue(kept.contains("put back, or saved as a copy next to the photo if that is not possible"))
         assertFalse(kept.contains("Restore original"))
         assertTrue(EditorCopy.replaceFailed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY).contains("saved as a copy next to it"))
+        val stale = EditorCopy.replaceFailed(ReplaceProblem.STALE)
+        assertTrue("a refused stale write says nothing was written and to try again", stale.contains("Nothing was written") && stale.contains("Try again"))
         val saved = EditorCopy.replaceFailed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY)
         assertTrue("it says the copy is the original as it was", saved.contains("The copy is the original as it was"))
         assertFalse("it does not promise a location an original may not have", saved.contains("where the photo was taken"))

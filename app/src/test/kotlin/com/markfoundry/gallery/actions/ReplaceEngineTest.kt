@@ -1484,6 +1484,41 @@ class ReplaceEngineTest {
         assertArrayEquals(new, phone.copies.single().second)
     }
 
+    /**
+     * A date written into the file, or Remove location, is cut from the bytes the photo holds when it is read. An unfinished write of the photo
+     * (here a put-back cut at 4,000 bytes, the photo left half-written) is put right inside the replace, so the bytes are stale by then.
+     */
+    private fun aChangeCutFromAHalfWrittenPhoto(keep: Boolean) {
+        editWhosePutBackWasCutShort()
+        val halfWritten = phone.original.readBytes()
+        val stale = File(dir, "stale.jpg").apply { writeBytes(halfWritten.copyOf(halfWritten.size - 1) + byteArrayOf(42)) }
+        val basedOn = Fingerprint.of(halfWritten.inputStream())
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.STALE), runBlocking { engine.replace(item, stale, keep = keep, basedOn = basedOn) })
+        assertArrayEquals("the original is back, whole, and nothing stale went over it", old, phone.original.readBytes())
+        assertTrue("only the put-back was written", phone.writes.none { it.contentEquals(stale.readBytes()) })
+        assertTrue("nothing is left half done", backups.dir.listFiles()!!.isEmpty())
+        // The caller reads the photo again: made from the original, the change goes through.
+        val again = File(dir, "again.jpg").apply { writeBytes(old.copyOf(old.size - 1) + byteArrayOf(43)) }
+        val r = runBlocking { engine.replace(item, again, keep = keep, basedOn = Fingerprint.of(old.inputStream())) }
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = keep), r)
+        assertArrayEquals(again.readBytes(), phone.original.readBytes())
+    }
+
+    @Test
+    fun aDateWrittenFromAHalfWrittenPhotoIsRefusedAndTheOriginalIsNotLost() = aChangeCutFromAHalfWrittenPhoto(keep = false)
+
+    @Test
+    fun aLocationRemovedFromAHalfWrittenPhotoIsRefusedAndTheOriginalIsNotLost() = aChangeCutFromAHalfWrittenPhoto(keep = true)
+
+    @Test
+    fun aChangeMadeFromTheBytesThePhotoStillHoldsAfterASettleGoesThrough() {
+        firstReplaceLeftWithoutItsNote()
+        val basedOn = Fingerprint.of(phone.original)
+        val dated = File(dir, "dated.jpg").apply { writeBytes(new.copyOf(new.size - 1) + byteArrayOf(44)) }
+        // The interrupted keep is finished first and the photo is as it was read: nothing is stale.
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = true), runBlocking { engine.replace(item, dated, keep = true, basedOn = basedOn) })
+    }
+
     @Test
     fun aRecoveryThatIsCancelledWhileItWaitsForAPhotoIsCancelledNotSwallowed() {
         editWhosePutBackWasCutShort()

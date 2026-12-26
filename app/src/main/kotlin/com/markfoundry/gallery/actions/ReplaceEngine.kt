@@ -74,6 +74,9 @@ enum class ReplaceProblem {
     /** The write failed or did not read back: the original was put back as it was. */
     RESTORED,
 
+    /** The new file was made from bytes the photo no longer holds (an unfinished write of it was put right first, or another app saved it): nothing was written. */
+    STALE,
+
     /** The write failed and the original could not be put back: its bytes were saved as a new item. */
     SAVED_AS_COPY,
 
@@ -131,14 +134,17 @@ sealed interface ReplaceOutcome {
 class ReplaceEngine(private val port: OriginalPort, private val backups: OriginalBackups) {
     /**
      * Writes [newFile] over [item]'s file. [ask]: false makes a write the app may not do return [ReplaceOutcome.NeedsAccess]
-     * instead of opening the system dialog (a batch asks once for all its items first).
+     * instead of opening the system dialog (a batch asks once for all its items first). [basedOn]: when [newFile] was made from the photo's
+     * own bytes (a date written into it, its location removed), the fingerprint of the bytes it was made from: the write is refused
+     * ([ReplaceProblem.STALE]) when the photo holds anything else by the time it is locked and settled (an unfinished write of it was put
+     * right first, or another app saved it), so bytes cut from a half-written photo never go over the original.
      */
-    suspend fun replace(item: MediaItem, newFile: File, keep: Boolean = true, ask: Boolean = true): ReplaceOutcome {
+    suspend fun replace(item: MediaItem, newFile: File, keep: Boolean = true, ask: Boolean = true, basedOn: Fingerprint? = null): ReplaceOutcome {
         // Without ACCESS_MEDIA_LOCATION the bytes read are a copy with the location blanked: writing them back would lose it.
         if (!port.canReadLocation) return ReplaceOutcome.Failed(ReplaceProblem.LOCATION_HIDDEN)
         if (!newFile.isFile || newFile.length() <= 0L || !port.decodes(newFile, item.mime)) return ReplaceOutcome.Failed(ReplaceProblem.BAD_OUTPUT)
         val target = Fingerprint.of(newFile)
-        return swap(item, newFile, target, keep, ask)
+        return swap(item, newFile, target, keep, ask, basedOn)
     }
 
     /**
@@ -442,14 +448,16 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         if (older != null) backups.drop(id, older.copy(target = now ?: older.target)) else backups.forget(id)
     }
 
-    private suspend fun swap(item: MediaItem, newFile: File, target: Fingerprint, keep: Boolean, ask: Boolean): ReplaceOutcome =
-        PhotoWriteLocks.withLock(item.id) { swapLocked(item, newFile, target, keep, ask) }
+    private suspend fun swap(item: MediaItem, newFile: File, target: Fingerprint, keep: Boolean, ask: Boolean, basedOn: Fingerprint? = null): ReplaceOutcome =
+        PhotoWriteLocks.withLock(item.id) { swapLocked(item, newFile, target, keep, ask, basedOn) }
 
-    private suspend fun swapLocked(item: MediaItem, newFile: File, target: Fingerprint, keep: Boolean, ask: Boolean): ReplaceOutcome {
+    private suspend fun swapLocked(item: MediaItem, newFile: File, target: Fingerprint, keep: Boolean, ask: Boolean, basedOn: Fingerprint?): ReplaceOutcome {
         // A write note still here is a write this process (or the last) did not finish, and it carries the only record of the earlier backup:
         // settle it first. If it cannot be settled the state is uncertain and nothing is written (safe over clever).
         if (!settleUnfinished(item.id)) return ReplaceOutcome.Failed(ReplaceProblem.UNSETTLED)
         val before = runCatching { port.fingerprint(item) }.getOrNull() ?: return ReplaceOutcome.Failed(ReplaceProblem.GONE)
+        // The settle above may have put the original back over a half-written photo the new file was cut from.
+        if (basedOn != null && before != basedOn) return ReplaceOutcome.Failed(ReplaceProblem.STALE)
         if (before == target) return ReplaceOutcome.Replaced(item, undoable = false)
         if (port.freeBytes() < before.size + SPARE_BYTES) return ReplaceOutcome.Failed(ReplaceProblem.NO_SPACE)
         val previous = backups.kept(item.id)

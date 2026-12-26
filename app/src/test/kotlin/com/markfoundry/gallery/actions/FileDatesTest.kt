@@ -79,7 +79,11 @@ class FileDatesTest {
 
         override fun pixelKey(file: File, mime: String): String? = FileSource(file).use { JpegOrientation.pixelHash(it) }
 
-        override suspend fun replace(item: MediaItem, file: File): ReplaceOutcome {
+        /** What the last write said it was made from. */
+        val basedOn = HashMap<Long, Fingerprint>()
+
+        override suspend fun replace(item: MediaItem, file: File, basedOn: Fingerprint): ReplaceOutcome {
+            this.basedOn[item.id] = basedOn
             if (!mayWrite(item)) return ReplaceOutcome.NeedsAccess
             if (item.id in failIds) return ReplaceOutcome.Failed(ReplaceProblem.RESTORED)
             file.copyTo(files.getValue(item.id), overwrite = true)
@@ -133,6 +137,14 @@ class FileDatesTest {
         }
         assertEquals(listOf(a), result.written)
         assertEquals("the dates went into the turned file, not into bytes read before it", 99.toByte(), phone.files.getValue(1).readBytes().last())
+    }
+
+    @Test
+    fun aDateWriteSaysWhichBytesItWasMadeFromSoAStaleOneIsRefused() {
+        val a = jpeg(1)
+        val read = phone.files.getValue(1).readBytes()
+        write(listOf(a))
+        assertEquals("the photo as it was read, before any tag was written into the copy", Fingerprint.of(read.inputStream()), phone.basedOn.getValue(1))
     }
 
     @Test

@@ -185,6 +185,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         try {
             if (!canReadLocation) return@withContext LocationOutcome.Failed(ReplaceProblem.LOCATION_HIDDEN)
             if (!phone.copyOriginal(item, temp)) return@withContext LocationOutcome.Failed(ReplaceProblem.GONE)
+            val basedOn = Fingerprint.of(temp)
             val length = temp.length()
             when (val plan = FileSource(temp).use { LocationStrip.plan(it) }) {
                 StripPlan.Clean -> return@withContext LocationOutcome.NoneFound
@@ -197,7 +198,8 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
                 withContext(Dispatchers.Main.immediate) { gate.changed() }
                 return@withContext LocationOutcome.Copied(copy)
             }
-            when (val r = engine.replace(item, temp, keep = true)) {
+            // Made from the bytes just read: refused when an unfinished write of the photo was put right in between (the bytes are stale).
+            when (val r = engine.replace(item, temp, keep = true, basedOn = basedOn)) {
                 is ReplaceOutcome.Replaced -> LocationOutcome.Removed(r.undoable)
                 ReplaceOutcome.Declined, ReplaceOutcome.NeedsAccess -> LocationOutcome.Declined
                 is ReplaceOutcome.Failed -> LocationOutcome.Failed(r.problem)
@@ -368,7 +370,8 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         override fun pixelKey(file: File, mime: String): String? =
             if (mime.equals("image/jpeg", true) || mime.equals("image/jpg", true)) FileSource(file).use { JpegOrientation.pixelHash(it) } else null
 
-        override suspend fun replace(item: MediaItem, file: File): ReplaceOutcome = engine.replace(item, file, keep = false, ask = false)
+        override suspend fun replace(item: MediaItem, file: File, basedOn: Fingerprint): ReplaceOutcome =
+            engine.replace(item, file, keep = false, ask = false, basedOn = basedOn)
 
         override fun dateTaken(item: MediaItem): Long? =
             resolver.query(item.uri, arrayOf(MediaStore.MediaColumns.DATE_TAKEN), null, null)?.use { c ->
