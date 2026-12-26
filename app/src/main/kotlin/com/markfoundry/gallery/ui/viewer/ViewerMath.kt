@@ -137,7 +137,16 @@ internal object SheetMath {
  * The size the viewer asks the decoder for, from the page's measured box. Null until the page has a size: the request used to go out
  * as 1 x 1 first, which Coil turns into a 0 px side for any photo wider than 2:1 or taller (every phone screenshot), the decoder
  * throws, and the page showed "This PNG file looks damaged or incomplete" over a good photo, whenever the request beat the layout.
+ * Every request for the full-size picture is made through [request], so none can go out before the page is measured.
  */
 internal object ViewerDecodeSize {
-    fun of(boxWidth: Int, boxHeight: Int): Pair<Int, Int>? = if (boxWidth > 0 && boxHeight > 0) boxWidth to boxHeight else null
+    /** The first layout pass hands over 0, and a clamped 1: a side this small is not a measured page (a real one is hundreds of px). */
+    const val MIN_SIDE_PX = 16
+
+    fun of(boxWidth: Int, boxHeight: Int): Pair<Int, Int>? =
+        if (boxWidth >= MIN_SIDE_PX && boxHeight >= MIN_SIDE_PX) boxWidth to boxHeight else null
+
+    /** What [build] makes at the measured size, or null (and [build] is not called) while the page has none. */
+    fun <R : Any> request(boxWidth: Int, boxHeight: Int, build: (width: Int, height: Int) -> R): R? =
+        of(boxWidth, boxHeight)?.let { (w, h) -> build(w, h) }
 }

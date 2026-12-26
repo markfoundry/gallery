@@ -305,19 +305,19 @@ internal fun ZoomableImage(
     val boxH = state.container.height.toInt()
     // Not before the page is measured: a 1 x 1 request makes Coil ask the decoder for a 0 px side on any photo wider than 2:1 or taller
     // (every phone screenshot), the decoder throws, and the page then says "damaged or incomplete" for good (onError below).
-    val decodeSize = ViewerDecodeSize.of(boxW, boxH)
-    val request = remember(item.id, item.modifiedSec, decodeSize) {
-        if (decodeSize == null) return@remember null
-        ImageRequest.Builder(context)
-            .data(item.uri)
-            .size(decodeSize.first, decodeSize.second)
-            .memoryCacheKeyExtra("modified", item.modifiedSec.toString())
-            // A screen-sized photo is up to 10 MB, and as a hardware bitmap it counts as Graphics: a dozen of them would push the
-            // grid's thumbnails out of the shared memory cache. The grid's tiles and the thumbnail below stay cached.
-            .memoryCachePolicy(CachePolicy.DISABLED)
-            .crossfade(if (motion.reduced) 0 else CROSSFADE_MS)
-            .apply { if (FormatSupport.mayAnimate(item.mime, item.name)) decoderFactory(AnimatedImageDecoder.Factory()) }
-            .build()
+    val request = remember(item.id, item.modifiedSec, boxW, boxH) {
+        ViewerDecodeSize.request(boxW, boxH) { w, h ->
+            ImageRequest.Builder(context)
+                .data(item.uri)
+                .size(w, h)
+                .memoryCacheKeyExtra("modified", item.modifiedSec.toString())
+                // A screen-sized photo is up to 10 MB, and as a hardware bitmap it counts as Graphics: a dozen of them would push the
+                // grid's thumbnails out of the shared memory cache. The grid's tiles and the thumbnail below stay cached.
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .crossfade(if (motion.reduced) 0 else CROSSFADE_MS)
+                .apply { if (FormatSupport.mayAnimate(item.mime, item.name)) decoderFactory(AnimatedImageDecoder.Factory()) }
+                .build()
+        }
     }
     // The grid's tile bitmap is already in memory: it is the first frame, while the larger thumbnail loads behind it.
     val gridKey = remember(item.id) { gridThumbKey(context, item) }

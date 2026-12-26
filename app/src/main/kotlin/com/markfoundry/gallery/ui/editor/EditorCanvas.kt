@@ -52,6 +52,7 @@ import com.markfoundry.gallery.edit.SourceFrame
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.viewer.ViewerDecodeSize
 import com.markfoundry.gallery.ui.viewer.viewerSharedBounds
 
 /** Canvas zoom and pan (pinch in every tool but Crop, 5.11). */
@@ -139,8 +140,7 @@ internal fun EditorCanvas(
                 // Compare is an instant swap: the original replaces the picture with no fade.
                 showOriginal && original != null -> Image(original, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
                 img != null -> FadingImage(img, fadeKey)
-                else -> 
-CachedPhoto(item, (iw * view.fit).toInt(), (ih * view.fit).toInt())
+                else -> CachedPhoto(item, (iw * view.fit).toInt(), (ih * view.fit).toInt())
             }
         }
 
@@ -241,14 +241,17 @@ private fun FadingImage(img: ImageBitmap, key: Any?) {
 @Composable
 private fun CachedPhoto(item: MediaItem, wPx: Int, hPx: Int) {
     val context = LocalContext.current
+    // Not before the canvas has a size: a 1 x 1 request fails to decode on a photo wider than 2:1 (see ViewerDecodeSize), and wastes the work.
     val request = remember(item.id, item.modifiedSec, wPx, hPx) {
-        ImageRequest.Builder(context)
-            .data(item.uri)
-            .size(wPx.coerceAtLeast(1), hPx.coerceAtLeast(1))
-            .memoryCacheKeyExtra("modified", item.modifiedSec.toString())
-            .build()
+        ViewerDecodeSize.request(wPx, hPx) { w, h ->
+            ImageRequest.Builder(context)
+                .data(item.uri)
+                .size(w, h)
+                .memoryCacheKeyExtra("modified", item.modifiedSec.toString())
+                .build()
+        }
     }
-    AsyncImage(request, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+    if (request != null) AsyncImage(request, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
 }
 
 private const val FILTER_FADE_MS = 120
