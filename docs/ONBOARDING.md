@@ -25,7 +25,7 @@ Answers to the step:
 
 | Answer | What is written | What happens |
 |---|---|---|
-| **Download on Wi-Fi** | `smartFeaturesAsked` = true, `smartSearchEnabled` = true; the consent of each of the three models (the same `accept` as the consent sheet, per-model key) | The three downloads are queued: Cutout, OCR, then CLIP (smallest first), one at a time |
+| **Download on Wi-Fi** | `smartFeaturesAsked` = true, `smartSearchEnabled` = true; the consent of each of the three models (the same `accept` as the consent sheet, per-model key) | The three downloads are queued, smallest first (Cutout, OCR, then CLIP); they then run side by side, each as its own work |
 | **Not now**, or system Back | `smartFeaturesAsked` = true, nothing else | Nothing is allowed or queued. The features still work as before: each asks on its own sheet when used |
 | Details | nothing | A read-only sheet: each model, its files with their sizes and the start of each SHA-256 (the first 12 characters, as on the consent sheet), the hosts, what is sent and what is checked |
 
@@ -75,10 +75,9 @@ Tapping it opens Settings > Privacy (Downloaded models). The X (Hide) hides it u
 most four times a second; nothing runs while there is no download. It reads the same state as Settings (`ModelUi` and the
 work state), so there is one truth. Calm colours, never the error colour.
 
-One download at a time: each model keeps its own unique work (so the per-model rows in Settings still work), and
-`DownloadTurns` (in-process, pure) lets them go smallest first with one notification. If the process dies, WorkManager starts the
-three works again and they run without waiting for each other: still correct, only no longer one at a time. A model that is
-stopped for Wi-Fi or battery keeps its place; one that fails for good or is cancelled gives its turn up.
+The three downloads are queued together, smallest first in the order they are enqueued, and then run side by side: each model
+keeps its own unique work (so the per-model rows in Settings still work) and the row adds them up. A model that fails for good or
+is cancelled drops out of the sum; one that is stopped for Wi-Fi or battery keeps its place.
 
 ## The tour
 
@@ -135,7 +134,7 @@ it downloads from the real host.
 
 ## Tests
 
-`SmartSetupTest`, `SmartSetupCopyTest`, `OnboardingStateTest`, `OnboardingCopyTest`, `DownloadTurnsTest`, `SmartRowStateTest`,
+`SmartSetupTest`, `SmartSetupCopyTest`, `OnboardingStateTest`, `OnboardingCopyTest`, `SmartRowStateTest`,
 `TourPlanTest`, `TourCopyTest`, `TourTimelineTest`, and the settings tests for the three keys (`AppSettingsTest`,
 `SettingsBackupTest`, `SettingsRegistryTest`). `MlPurityTest` keeps `ml/` free of Android classes; `PrivacyClaimsTest` keeps the
 words true (a line that names the two hosts must also say the download servers they hand over to).

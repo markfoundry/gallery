@@ -226,13 +226,9 @@ fun rememberOnboarding(
                 }
             },
             hide = { bannerDismissed = true },
-            answerSmart = { answer ->
-                // The settings part first: it ends the step on this frame. The disk and WorkManager part runs off the main thread.
-                latestOnSettings(SmartSetup.settingsFor(answer))
-                scope.launch(Dispatchers.IO) {
-                    runtime.applySetup(SmartSetup.plan(answer, ModelCatalog.all) { runtime.store.diskState(it) is ModelDisk.Ready })
-                }
-            },
+            // The consent is written first and the settings part ("asked", Smart search on) only after it, on the runtime's own
+            // scope: the step cannot end with a yes that recorded nothing, and it does not depend on this screen staying.
+            answerSmart = { answer -> runtime.applySetup(answer) { latestOnSettings(SmartSetup.settingsFor(answer)) } },
         )
     }
 }

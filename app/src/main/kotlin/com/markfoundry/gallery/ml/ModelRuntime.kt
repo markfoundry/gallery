@@ -42,9 +42,6 @@ class ModelRuntime private constructor(private val app: Context) {
     private val disk = MutableStateFlow(0L)
     private val cancelling = ConcurrentHashMap.newKeySet<String>()
 
-    /** Who downloads next when the setup step queued several models: one at a time, smallest first ([DownloadTurns]). */
-    val turns = DownloadTurns()
-
     init {
         // Turning downloads off (or withdrawing one model) stops what is running for it: no connection outlives its consent.
         scope.launch {
@@ -67,8 +64,6 @@ class ModelRuntime private constructor(private val app: Context) {
         val c = consent.flow.value
         if (!c.allows(model.consentKey)) return false
         if (!ModelDownloadGuard.mayStart(model, SmartRuntime.get(app).models.value.phase == ModelPhase.INSTALLING)) return false
-        // Someone asked for this model by name (its own sheet, "Download now on mobile data"): it does not wait behind the queue.
-        if (mobileOnce) turns.drop(model.id)
         cancelling.remove(model.id)
         ModelDownloadScheduler.enqueue(app, model, ModelNetwork.needed(c.mobileData, mobileOnce), replaceRunning)
         return true
@@ -81,20 +76,23 @@ class ModelRuntime private constructor(private val app: Context) {
     }
 
     /**
-     * The setup step's answer (see [SmartSetup.plan]): the consent change first, as each model's own sheet would have written
-     * it, then the models that are not on the phone, queued smallest first and downloaded one after another. The settings part
-     * of the plan is the caller's (it owns the settings file).
+     * The setup step's answer (see [SmartSetup.plan]), on this runtime's own scope so it finishes even if the screen that asked
+     * is gone: the consent change first, as each model's own sheet would have written it, then [afterConsent] (the caller's
+     * settings part: "asked", and Smart search on), then the models that are not on the phone are queued, smallest first in
+     * the order of the enqueue (each has its own work, so they run side by side).
      */
-    fun applySetup(plan: SetupPlan) {
-        consent.update(plan.consent)
-        turns.queue(plan.enqueue.map { it.id })
-        for (model in plan.enqueue) if (!download(model)) turns.drop(model.id)
-        Log.i(TAG, "applySetup: queued=${plan.enqueue.size}")
+    fun applySetup(answer: SetupAnswer, afterConsent: () -> Unit) {
+        scope.launch {
+            val plan = SmartSetup.plan(answer, ModelCatalog.all) { store.diskState(it) is ModelDisk.Ready }
+            consent.update(plan.consent)
+            afterConsent()
+            for (model in plan.enqueue) download(model)
+            Log.i(TAG, "applySetup: queued=${plan.enqueue.size}")
+        }
     }
 
     /** Cancel: stops the work and deletes everything unfinished. */
     fun cancel(model: CatalogModel) {
-        turns.drop(model.id)
         cancelling.add(model.id)
         ModelDownloadScheduler.cancel(app, model)
         store.clearPartials(model)
