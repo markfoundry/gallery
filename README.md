@@ -295,7 +295,7 @@ Only if you ask. Library > Back up photos copies new photos to a USB drive, memo
 Without it, Android shows a confirmation each time an app moves, deletes or edits a photo. With it, Photos can do that in one tap. It is optional. Deleted items still go to Trash for 30 days.
 
 **Will it delete or change my originals?**
-Not unless you ask. Delete moves things to Trash, where they wait 30 days. Edits save as a copy unless you pick Replace original. Replace original, Write to the file and Remove location keep an exact backup first, check the result, and let you undo. Change a photo in place a second time within the hour and Undo still goes back to the original from before the first change. Moving a photo to the Vault sends the original to Trash only after the encrypted copy is checked.
+Not unless you ask. Delete moves things to Trash, where they wait 30 days. Edits save as a copy unless you pick Replace original. Replace original, Write to the file and Remove location keep an exact backup first, check the result, and let you undo. Change a photo in place a second time within the hour and Undo still goes back to the original from before the first change. If another app changed the photo in between, Undo says so and changes nothing. A kept original is deleted an hour after it was made, also in an app that stays open. Moving a photo to the Vault sends the original to Trash only after the encrypted copy is checked.
 
 **What happens if I forget the Vault code?**
 If you forget your PIN, use the recovery code you saved when you set up the Vault. If you lose both, nobody can open the Vault, the maker of the app included. There is no reset and no back door. An export file opens with the recovery code or its passphrase.
