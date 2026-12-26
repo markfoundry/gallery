@@ -462,8 +462,10 @@ private fun StatusCard(
                 if (work.active) {
                     Text(BackupPageText.progress(work), style = MaterialTheme.typography.bodyMedium)
                     // "Paused: phone is warm", "Slowed: low memory" (perf/ScanBudget): why a run that has begun or is queued is not moving.
-                    // After the app's process died the lines are gone but the retry is still queued: the saved pause says why again.
-                    LaunchedEffect(Unit) { if (Perf.isReady) withContext(Dispatchers.IO) { Perf.status.restore(BackupPass.JOB) } }
+                    // After the app's process died the lines are gone but the retry is still queued: what the phone says now is why.
+                    LaunchedEffect(Unit) {
+                        withContext(Dispatchers.IO) { Perf.pauseNow(BackupPass.job(auto = true))?.let { Perf.status.showIfAbsent(BackupPass.JOB, it) } }
+                    }
                     rememberScanCondition(BackupPass.JOB)?.let(BackupPageText::pausedLine)?.let { line ->
                         Text(
                             line,

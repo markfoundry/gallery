@@ -264,10 +264,11 @@ not the user's). Whoever called it, the worker answers `Result.retry()` and Work
 on from the ledger. The card says why until then (`BackupPageText.pausedLine`): heat and low memory pass by themselves ("Paused:
 phone is warm. It will continue on its own."), but battery saver and a low battery do not, and a retry that finds them still
 there waits longer each time, so those two say what to change ("Paused: battery saver is on. Turn off battery saver to back up
-now." / "Paused: battery is low. Charge the phone to back up now."). The line lives in memory; so that a card opened after the
-app's process died does not show "Getting ready" and Stop with no reason, the hub saves the pause with the scan's name in its one
-small state file and the card brings it back (`ScanStatusHub.restore`, a pause of Backup's own, at most 6 hours old, and only while
-a run is queued or running). A run asks before it reads the library,
+now." / "Paused: battery is low. Charge the phone to back up now."). Turning battery saver off does not start the run at once: the
+queued retry runs when its back-off ends (Stop, then Back up now, starts one now). The line lives in memory; so that a card opened
+after the app's process died does not show "Getting ready" and Stop with no reason, the card asks the phone's state as it is now
+(`Perf.pauseNow`, the same rules a run follows) and shows that pause when no line exists (`ScanStatusHub.showIfAbsent`; the pause
+file is not used: it is one file for every scan and holds only the last one's pause). A run asks before it reads the library,
 lists the drive or shows its notification (`BackupPass.deferred`), so on a phone that is to be left alone it ends at once and
 costs nothing. No code of the worker sleeps: the only waiting is the pacer's CPU-budget sleep between two files (1 s slices
 that look for Stop, a Vault import and the destination changing).

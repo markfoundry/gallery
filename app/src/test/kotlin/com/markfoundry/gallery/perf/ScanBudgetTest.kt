@@ -116,13 +116,11 @@ class ScanBudgetTest {
     fun theStatusLineSaysWhatIsHappeningInPlainWords() {
         assertNull(ScanStatusText.line(ScanCondition.Idle))
         assertNull(ScanStatusText.line(ScanCondition.Running))
-        assertTrue(ScanStatusText.heldBack(ScanCondition.Paused(Reason.THERMAL)))
-        assertTrue(ScanStatusText.heldBack(ScanCondition.Paused(Reason.BATTERY_SAVER)))
         assertTrue(ScanStatusText.heldBack(ScanCondition.Waiting("Smart search")))
         assertTrue(ScanStatusText.heldBack(ScanCondition.VaultImport))
-        // The charger and a low battery are what the work's own constraint lines say ("Waits for the charger. Turn off Only while charging").
-        assertFalse(ScanStatusText.heldBack(ScanCondition.Paused(Reason.NOT_CHARGING)))
-        assertFalse(ScanStatusText.heldBack(ScanCondition.Paused(Reason.LOW_BATTERY)))
+        // A pause under a queued Scan now is an automatic pass's, left behind: the work's own constraint lines say why it is queued
+        // ("Waits for the charger. Turn off Only while charging"), so no pause reason counts as a retry.
+        for (r in Reason.entries) assertFalse("$r", ScanStatusText.heldBack(ScanCondition.Paused(r)))
         assertFalse(ScanStatusText.heldBack(ScanCondition.Running))
         assertFalse(ScanStatusText.heldBack(ScanCondition.Slowed(Reason.THERMAL)))
         assertFalse(ScanStatusText.heldBack(null))
@@ -170,5 +168,16 @@ class ScanBudgetTest {
         assertEquals(Reason.THERMAL, d.reason)
         assertEquals(Verdict.RUN, ScanBudget.decide(DeviceState(thermalStatus = Thermal.NONE, thermalHeadroom = 0.5f), autoAnyPower).verdict)
         assertEquals(Verdict.RUN, ScanBudget.decide(DeviceState(thermalHeadroom = Float.NaN), autoAnyPower).verdict)
+    }
+
+    @Test
+    fun thePauseAJobIsInRightNowIsWhatTheBudgetWouldSayAndNothingWhenItWouldRun() {
+        val job = ScanJob("Backup", JobPriority.MANUAL, unattended = true)
+        assertEquals(ScanCondition.Paused(Reason.BATTERY_SAVER), ScanBudget.pauseNow(DeviceState(batterySaver = true), job))
+        assertEquals(ScanCondition.Paused(Reason.LOW_BATTERY), ScanBudget.pauseNow(DeviceState(charging = false, batteryPercent = 12), job))
+        assertEquals(ScanCondition.Paused(Reason.THERMAL), ScanBudget.pauseNow(DeviceState(thermalStatus = Thermal.SEVERE), job))
+        assertNull("a phone that is fine, and one that is only slowed, is not a pause", ScanBudget.pauseNow(DeviceState(), job))
+        assertNull(ScanBudget.pauseNow(DeviceState(thermalStatus = Thermal.LIGHT), job))
+        assertNull("a Scan now that is attended ignores the battery", ScanBudget.pauseNow(DeviceState(batterySaver = true), ScanJob("Backup", JobPriority.MANUAL, unattended = false)))
     }
 }

@@ -19,7 +19,7 @@ fun rememberScanCondition(job: String): ScanCondition? {
     return all[job]
 }
 
-/** Whether [job] is paused or waits for another scan: its status line says why, and a queued retry is not waiting for the charger. */
+/** Whether [job] waited for another scan or was stopped by a Vault import: its status line says why its queued retry is not running yet. */
 @Composable
 fun rememberScanHeldBack(job: String): Boolean {
     if (!Perf.isReady) return false

@@ -124,7 +124,7 @@ the last photo),
 unattended, so the battery rules apply to it and a pause ends the run and retries instead of waiting in the process), the stop
 ends the run at a file boundary as Stopped, the Vault-import hold is part of the pacer's stop test, no pacer call after the last
 file, turning "Back up when I open the app" off cancels a waiting automatic run; the card says what to change for a battery-saver
-or low-battery pause, and the saved pause carries the scan's name so the card can say why again after a restart). Each of those pieces is a pure class with unit tests for
+or low-battery pause, and a card opened after a restart shows the pause the phone's state gives now). Each of those pieces is a pure class with unit tests for
 the lease, the status line and the order of events; copy that split.
 
 ## 3. What was found (and what each fix is worth)

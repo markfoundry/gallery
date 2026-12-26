@@ -141,8 +141,9 @@ from its still. Results are kept in memory, by photo and modified time, 24 at a 
   then finds the journal and ends as above. The pacer is not asked after the last photo of a pass, so a pass that finishes
   does not end in a pause. A pass that could not get the gate ("Scan now" waits 20 s for it) shows "Waiting: People is
   scanning" (not "Waits for the charger", and nothing when the holder is a Live Text pass) and the page says "Will try again in a
-  few minutes" until WorkManager's retry; a pause for the charger or a low battery is not worded that way, the constraint lines
-  ("Waits for the charger. Turn off Only while charging") say it better. A
+  few minutes" until WorkManager's retry; a "Paused: ..." line never counts as a reason for a queued Scan now (it is attended and
+  waits in the process, so a pause left under it is an automatic pass's), and the constraint lines ("Waits for the charger. Turn
+  off Only while charging") say why it is queued. A
   memory trim closes the models from a background thread (closing takes the session's lock, which a model load holds for about a
   second, and Android calls the trim on the main thread); a pass whose next read has to reopen them and fails, because they were
   closed meanwhile (the close is counted: `OcrService.closeCount`, compared with the count from BEFORE the last good read, so a
