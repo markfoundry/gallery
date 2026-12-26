@@ -1,8 +1,11 @@
 package com.markfoundry.gallery.icon
 
+import android.app.Activity
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.PowerManager
 import com.markfoundry.gallery.log.Log
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -20,9 +23,10 @@ interface LauncherComponents {
  * disabled after it, so the app is never without a launcher entry, and a call that finds the state already right makes no change.
  * Never throws: a package manager that refuses is logged (class and place, no text) and the icon stays as it was.
  *
- * WHEN to call it matters: disabling the entry that started the running task makes Android close that task (seen on Android 15: the
- * app goes to the home screen, `DONT_KILL_APP` or not). So it is called from `MainActivity.onStop`, when the app has left the screen,
- * never while it is in front ([syncInBackground]; a guard test pins it).
+ * WHEN to call it matters: disabling the entry that started the running task makes Android remove that whole task (seen on Android 15:
+ * the app goes to the home screen, `DONT_KILL_APP` or not; a document picker on top of it goes too). So it is called from
+ * `MainActivity.onStop` only, and only when the user has left the app ([onActivityStopped], [AppIconPolicy.mayApplyOnStop]); a guard test
+ * pins both.
  */
 class AppIconSwitcher(private val components: LauncherComponents) {
     enum class Outcome { UNCHANGED, SWITCHED, FAILED }
@@ -52,8 +56,25 @@ class AppIconSwitcher(private val components: LauncherComponents) {
 
         private val SYNC = IconSync(Executors.newSingleThreadExecutor { r -> Thread(r, "app-icon").apply { isDaemon = true } })
 
-        /** The switch off the main thread. Called when the app leaves the screen (see the class comment), never while it is in front. */
-        fun syncInBackground(context: Context, target: Launcher) = SYNC.request(target, PackageLauncherComponents(context.applicationContext))
+        /**
+         * Called from `MainActivity.onStop` with the entry the setting and the phone's theme want. Switches (off the main thread) only when
+         * [AppIconPolicy.mayApplyOnStop] says the user has left the app; a stop for any other reason leaves the switch pending for the next one.
+         */
+        fun onActivityStopped(activity: Activity, target: Launcher) {
+            val interactive = activity.getSystemService(PowerManager::class.java)?.isInteractive ?: false
+            val topIsMain = taskTopIs(activity)
+            if (!AppIconPolicy.mayApplyOnStop(activity.isFinishing, activity.isChangingConfigurations, interactive, topIsMain)) return
+            SYNC.request(target, PackageLauncherComponents(activity.applicationContext))
+        }
+
+        /** Whether the activity on top of this activity's task is the activity itself; false when it cannot be told (then nothing is switched). */
+        private fun taskTopIs(activity: Activity): Boolean = try {
+            val task = activity.getSystemService(ActivityManager::class.java)?.appTasks?.firstOrNull { it.taskInfo?.taskId == activity.taskId }
+            task?.taskInfo?.topActivity?.className == activity.javaClass.name
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "taskTopIs: could not read the task", e)
+            false
+        }
     }
 }
 

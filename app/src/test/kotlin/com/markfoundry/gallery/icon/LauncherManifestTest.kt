@@ -103,19 +103,46 @@ class LauncherManifestTest {
 
     @Test
     fun theIconChangesOnlyInOnStopNeverWhileTheAppIsInFront() {
-        // Disabling the entry that started the running task makes Android close that task (seen on Android 15), so a change made in
+        // Disabling the entry that started the running task makes Android remove that task (seen on Android 15), so a change made in
         // front of the user, at the start or in an effect, would throw them out of the app. The one call is in MainActivity.onStop.
-        val callers = SourceScan.files().filter { (rel, f) -> rel != "icon/AppIconSwitcher.kt" && Regex("""\bAppIconSwitcher\b|\bIconSync\b|\bsyncInBackground\b""").containsMatchIn(SourceScan.code(f).lines().filterNot { it.trimStart().startsWith("import ") }.joinToString("\n")) }
+        val callers = SourceScan.files().filter { (rel, f) ->
+            rel != "icon/AppIconSwitcher.kt" && Regex("""\bAppIconSwitcher\b|\bIconSync\b""")
+                .containsMatchIn(SourceScan.code(f).lines().filterNot { it.trimStart().startsWith("import ") }.joinToString("\n"))
+        }
         assertEquals(listOf("MainActivity.kt"), callers.map { it.first })
         val text = SourceScan.code(callers.single().second)
-        val calls = Regex("""AppIconSwitcher\.syncInBackground""").findAll(text).toList()
-        assertEquals(1, calls.size)
+        assertEquals(1, Regex("""AppIconSwitcher\.onActivityStopped""").findAll(text).count())
         val stop = text.indexOf("override fun onStop()")
         assertTrue("MainActivity has onStop", stop >= 0)
         val body = text.substring(text.indexOf('{', stop), SourceScan.close(text, text.indexOf('{', stop)))
-        assertTrue("the call is inside onStop", body.contains("AppIconSwitcher.syncInBackground"))
-        assertTrue("and not while the activity is only changing configuration", body.contains("isChangingConfigurations"))
+        assertTrue("the call is inside onStop", body.contains("AppIconSwitcher.onActivityStopped"))
         for (forbidden in listOf("LaunchedEffect", "DisposableEffect", "rememberCoroutineScope", "lifecycleScope")) assertFalse(forbidden, text.contains(forbidden))
+    }
+
+    @Test
+    fun theStopGlueAsksThePolicyBeforeItSwitchesAndWatchesTheScreenAndTheTask() {
+        // A stop that is the app going into a picker of its own task, or the screen going off, must not switch (it removes the task).
+        val glue = SourceScan.code(File("src/main/kotlin/com/markfoundry/gallery/icon/AppIconSwitcher.kt"))
+        val start = glue.indexOf("fun onActivityStopped(")
+        assertTrue(start >= 0)
+        val body = glue.substring(glue.indexOf('{', start), SourceScan.close(glue, glue.indexOf('{', start)))
+        for (needed in listOf("AppIconPolicy.mayApplyOnStop(", "isInteractive", "isFinishing", "isChangingConfigurations", "taskTopIs(")) assertTrue(needed, body.contains(needed))
+        assertTrue("the policy is asked with the real facts and a no returns", Regex("""if \(!AppIconPolicy\.mayApplyOnStop\(activity\.isFinishing, activity\.isChangingConfigurations, interactive, topIsMain\)\) return""").containsMatchIn(body))
+        assertTrue(Regex("""val interactive = .*\.isInteractive \?: false""").containsMatchIn(body))
+        assertTrue(Regex("""val topIsMain = taskTopIs\(activity\)""").containsMatchIn(body))
+        assertTrue("the switch is requested after the policy says yes", body.indexOf("mayApplyOnStop(") < body.indexOf("SYNC.request("))
+        assertTrue(glue.contains("appTasks") && glue.contains("topActivity"))
+    }
+
+    @Test
+    fun theWantedEntryFollowsThePhonesThemeNotTheAppsThemeSetting() {
+        // "Match phone theme": isSystemInDarkTheme() reads the activity's configuration, which only the phone changes (the app's own Theme
+        // setting is applied in Compose, never through AppCompatDelegate or a configuration override).
+        val main = SourceScan.code(File("src/main/kotlin/com/markfoundry/gallery/MainActivity.kt"))
+        assertTrue(Regex("""AppIconPolicy\.target\(settings\.appIcon,\s*isSystemInDarkTheme\(\)\)""").containsMatchIn(main))
+        assertFalse(main.contains("themeMode"))
+        val hits = SourceScan.files().filter { (_, f) -> Regex("""setDefaultNightMode|setApplicationNightMode|AppCompatDelegate|createConfigurationContext""").containsMatchIn(SourceScan.code(f)) }.map { it.first }
+        assertEquals(emptyList<String>(), hits)
     }
 
     @Test

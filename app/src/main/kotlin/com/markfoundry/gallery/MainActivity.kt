@@ -46,8 +46,8 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         // statsblur: blurred folders that were shown for this session are blurred again once the app leaves the screen.
         PrivateBlur.global.onBackground()
-        // The icon changes only now, with the app off the screen: disabling the entry that started the running task makes Android close
-        // that task, so doing it in front of the user would throw them out of the app (AppIconSwitcher).
-        if (!isChangingConfigurations) wantedLauncher?.let { AppIconSwitcher.syncInBackground(applicationContext, it) }
+        // The icon changes only when the user has left the app: disabling the entry that started the running task makes Android remove
+        // that whole task (a picker on top of it too), so doing it in front of the user would throw them out of the app (AppIconSwitcher).
+        wantedLauncher?.let { AppIconSwitcher.onActivityStopped(this, it) }
     }
 }
