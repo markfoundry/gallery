@@ -37,6 +37,7 @@ class SkipRulesTest {
         assertEquals(SkipReason.MADE_BY_EDITOR, SkipRules.quick(jpg(name = "IMG_1_edit.jpg"), ctx))
         assertEquals(SkipReason.MADE_BY_EDITOR, SkipRules.quick(jpg(name = "IMG_1_edit3.jpg"), ctx))
         assertEquals(SkipReason.MADE_BY_EDITOR, SkipRules.quick(jpg(name = "IMG_1_original.JPG"), ctx))
+        assertEquals("the copy a chained write saves is the editor's too", SkipReason.MADE_BY_EDITOR, SkipRules.quick(jpg(name = "IMG_1_earlier.jpg"), ctx))
         assertEquals(SkipReason.MADE_BY_EDITOR, SkipRules.quick(jpg(name = "IMG_1_rotated.jpg"), ctx))
         assertNull(SkipRules.quick(jpg(name = "IMG_1_editorial.jpg"), ctx))
         assertEquals(SkipReason.HEIC_EXISTS, SkipRules.quick(jpg(name = "IMG_9.jpg"), ctx.copy(heicNames = setOf(SkipRules.heicKey("DCIM/Camera/", "IMG_9.HEIC")))))
