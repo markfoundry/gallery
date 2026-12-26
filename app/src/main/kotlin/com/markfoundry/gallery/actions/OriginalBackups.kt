@@ -143,6 +143,15 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     }
 
     /**
+     * The photo was rewritten in place by this app after [previous] was made (a date written into the file, a turn): the kept note
+     * follows to the new bytes, with its hour and its original as they were, so a later replace still chains onto it and keeps the
+     * camera original. False when the kept file is gone or the note could not be written.
+     */
+    @Synchronized
+    fun retarget(id: Long, previous: BackupNote, target: Fingerprint): Boolean =
+        keptFile(id).isFile && DurableJson.write(noteFile(id), previous.copy(target = target).toJson())
+
+    /**
      * The earlier backup a write of [note] must not lose: the note it carries, while that kept file is still there, is exactly what the
      * note says and is not an hour old yet. Null when there is none (the write then replaces the kept file, as before).
      */

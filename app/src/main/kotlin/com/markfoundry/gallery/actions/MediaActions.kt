@@ -164,7 +164,10 @@ class MediaActions internal constructor(
     private suspend fun rotating(item: MediaItem, block: suspend (Rotating) -> RotateOutcome): RotateOutcome =
         ROTATE_FLIGHT.run {
             val port = Rotating()
+            // A kept backup of this photo (an earlier Replace original) follows a turn in place, so a later replace still keeps the camera original.
+            val before = runCatching { originals.fingerprintIfBackupKept(item) }.getOrNull()
             block(port).landedIn(port.landed).also { out ->
+                before?.let { runCatching { originals.followInPlaceWrite(item, it) } }
                 RotateRules.dateToKeep(out.result, item)?.let { ms ->
                     runCatching { DateOverrideStore.get(app).set(listOf(item to ms), estimated = setOf(item.id)) }
                         .onFailure { Log.w(TAG, "rotating: could not keep the date of ${item.id}", it) }

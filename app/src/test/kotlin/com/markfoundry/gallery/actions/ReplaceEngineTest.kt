@@ -304,6 +304,82 @@ class ReplaceEngineTest {
         assertArrayEquals(other, phone.original.readBytes())
     }
 
+    private val dated = ByteArray(3_100) { (it * 11 + 2).toByte() }
+
+    private fun secondReplaceAfterwards(): ByteArray {
+        val second = File(dir, "afterwards.jpg").apply { writeBytes(ByteArray(2_500) { (it * 17 + 5).toByte() }) }
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = true), runBlocking { engine.replace(item, second) })
+        return second.readBytes()
+    }
+
+    @Test
+    fun aDateWrittenIntoThePhotoKeepsTheChainSoTheNextReplaceKeepsTheCameraOriginal() {
+        firstReplaceThenSecondBytes()
+        // Edit date, Write to the file: this app rewrites the photo (no Undo of its own) and the kept backup follows.
+        val datedFile = File(dir, "dated.jpg").apply { writeBytes(dated) }
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = false), runBlocking { engine.replace(item, datedFile, keep = false) })
+        assertEquals(Fingerprint.of(datedFile), backups.note(item.id)!!.target)
+        assertArrayEquals(old, backups.keptFile(item.id).readBytes())
+        assertFalse(backups.pendingFile(item.id).exists())
+        // Remove location (or another edit) afterwards: the camera original is still the kept file.
+        secondReplaceAfterwards()
+        assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun aDateWriteTheAppDiedInAfterTheLastByteKeepsTheChainToo() {
+        val second = firstReplaceThenSecondBytes()
+        val datedFile = File(dir, "dated.jpg").apply { writeBytes(dated) }
+        secondReplaceStartedWriting(datedFile)
+        phone.original.writeBytes(dated)
+        runBlocking { engine.recover(now) }
+        secondReplaceAfterwards()
+        assertCameraOriginalStillUndoable()
+        assertTrue(second.isFile)
+    }
+
+    @Test
+    fun aTurnInPlaceIsFollowedByTheKeptBackupSoTheNextReplaceKeepsTheCameraOriginal() {
+        firstReplaceThenSecondBytes()
+        val before = Fingerprint.of(phone.original)
+        phone.original.writeBytes(dated)
+        engine.followWrite(item, before)
+        assertEquals(Fingerprint.of(File(dir, "dated.jpg").apply { writeBytes(dated) }), backups.note(item.id)!!.target)
+        assertEquals("the hour does not restart for a turn", 1_000_000L, backups.note(item.id)!!.atMs)
+        secondReplaceAfterwards()
+        assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun aChangeFromAnotherAppIsNotFollowedAndAnUnchangedPhotoIsLeftAlone() {
+        firstReplaceThenSecondBytes()
+        val target = backups.note(item.id)!!.target
+        // Another app changed it first: what this app saw "before" is not what the backup was made for.
+        phone.original.writeBytes(ByteArray(4_000) { (it * 3 + 9).toByte() })
+        val other = Fingerprint.of(phone.original)
+        phone.original.writeBytes(dated)
+        engine.followWrite(item, other)
+        assertEquals(target, backups.note(item.id)!!.target)
+        // A turn that did not change the bytes (put back, or refused) moves nothing.
+        phone.original.writeBytes(new)
+        engine.followWrite(item, Fingerprint.of(phone.original))
+        assertEquals(target, backups.note(item.id)!!.target)
+    }
+
+    @Test
+    fun anUndoTheAppDiedInAfterTheLastByteLeavesNothingToUndo() {
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = true), replace())
+        val older = backups.kept(item.id)!!
+        // Undo was writing the kept original back; it landed, and the app died before the files were cleared.
+        backups.prepare(item.id)!!.writeBytes(phone.original.readBytes())
+        backups.begin(BackupNote(item.id, false, item.mime, item.name, item.relativePath, Fingerprint.of(phone.original), older.original, BackupState.WRITING, 0, older = older))
+        phone.original.writeBytes(old)
+        runBlocking { engine.recover(now) }
+        assertFalse(engine.canUndo(item.id))
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+        assertArrayEquals(old, phone.original.readBytes())
+    }
+
     @Test
     fun aWriteThatDiesHalfWayPutsTheOriginalBackAndNeverLeavesItTruncated() {
         phone.dieAfter = 1_000

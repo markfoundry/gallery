@@ -93,6 +93,15 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
 
     fun canUndo(id: Long): Boolean = engine.canUndo(id)
 
+    /** What [item] holds now, read only when a kept backup of it exists: the "before" of an in-place write of this app that makes no backup (a turn). */
+    suspend fun fingerprintIfBackupKept(item: MediaItem): Fingerprint? =
+        withContext(Dispatchers.IO) { if (engine.canUndo(item.id)) runCatching { phone.fingerprint(item) }.getOrNull() else null }
+
+    /** After such a write: the kept backup follows the new bytes ([ReplaceEngine.followWrite]). */
+    suspend fun followInPlaceWrite(item: MediaItem, before: Fingerprint) {
+        withContext(Dispatchers.IO) { runCatching { engine.followWrite(item, before) } }
+    }
+
     /** Once per process: old backups go and writes the app died in are put right ([ReplaceEngine.recover]). */
     suspend fun recoverOnce() {
         if (!recovered.compareAndSet(false, true)) return

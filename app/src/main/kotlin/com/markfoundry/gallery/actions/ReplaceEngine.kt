@@ -142,6 +142,17 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         return outcome.copy(pastEarlierReplace = note.chained)
     }
 
+    /**
+     * This app rewrote [item] in place without a backup of its own (a turn, [OriginalWrites.followInPlaceWrite]): [before] is what it held
+     * just before. A kept backup that was made for exactly those bytes follows to the new ones, so a later replace still chains onto it
+     * and keeps the camera original. A change from another app is not followed: the kept file is then no longer this photo's history.
+     */
+    fun followWrite(item: MediaItem, before: Fingerprint) {
+        val note = backups.kept(item.id)?.takeIf { it.target == before } ?: return
+        val now = runCatching { port.fingerprint(item) }.getOrNull() ?: return
+        if (now != before) backups.retarget(item.id, note, now)
+    }
+
     /** Whether [id]'s last replace can still be undone. */
     fun canUndo(id: Long): Boolean = backups.kept(id) != null
 
@@ -162,7 +173,12 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             val older = backups.olderOf(note)
             fun settle() = if (older != null) backups.drop(note.id, older) else backups.forget(note.id)
             when {
-                now == note.target -> if (older != null) backups.keepOlder(note.id, older, note.target) else backups.keep(note.id)
+                // An Undo that landed (the bytes are the kept file's own): nothing is left to undo.
+                now == note.target -> when {
+                    older == null -> backups.keep(note.id)
+                    older.original == note.target -> backups.forget(note.id)
+                    else -> backups.keepOlder(note.id, older, note.target)
+                }
                 now == note.original -> settle()
                 // Unreadable now (a card that is out, the provider restarting): the backup waits for a later start.
                 now == null -> if (nowMs - note.atMs > ABANDON_MS) settle()
@@ -233,7 +249,9 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 if (after == target && port.originalDecodes(item)) {
                     val kept = when {
                         !keep -> {
-                            backups.drop(item.id, previous)
+                            // A date written into a photo that has an earlier backup: that backup follows the new bytes (Undo of it also
+                            // drops the date, as it always did), so a later replace still chains onto it.
+                            backups.drop(item.id, if (older != null) older.copy(target = target) else previous)
                             false
                         }
                         // A second replace inside the hour: the kept file is the camera original, the pending copy only the first edit.
