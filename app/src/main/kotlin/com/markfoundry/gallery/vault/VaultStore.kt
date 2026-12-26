@@ -258,10 +258,18 @@ class VaultStore internal constructor(
         if (flush) flushIndex()
     }
 
-    /** Deletes items for good: metadata first (the item leaves the vault), then its files. */
-    fun remove(uuids: Collection<String>) {
+    /**
+     * Deletes items for good: metadata first (the item leaves the vault), then its files. A lock that lands on the way
+     * ends it with [VaultLockedException] at the next item: the items not reached stay in the vault, and the files of those
+     * already gone, with the stale index, are cleared by the next [load]. [beforeEach] runs before each item (tests lock here).
+     */
+    fun remove(uuids: Collection<String>, beforeEach: (uuid: String) -> Unit = {}) {
         val gone = uuids.toSet()
-        for (uuid in gone) metaFile(uuid).delete()
+        for (uuid in gone) {
+            beforeEach(uuid)
+            keys() // locked: stop here, before this item's metadata goes
+            metaFile(uuid).delete()
+        }
         publish(_items.value.filter { it.uuid !in gone })
         flushIndex()
         for (uuid in gone) discard(uuid)

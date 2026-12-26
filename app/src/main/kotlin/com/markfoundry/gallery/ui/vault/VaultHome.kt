@@ -179,8 +179,8 @@ internal fun VaultHome(
     fun delete(doomed: List<VaultItem>): Boolean = idle().also { ok ->
         if (ok) {
             scope.launch {
-                controller.delete(doomed)
-                session.say(VaultCopy.deleted(doomed.size))
+                // False: the Vault locked on the way (Home during a large delete). It stops there and says nothing.
+                if (controller.delete(doomed)) session.say(VaultCopy.deleted(doomed.size))
             }
         }
     }

@@ -170,6 +170,30 @@ class VaultStoreTest {
     }
 
     @Test
+    fun aLockDuringARemoveStopsItAndLeavesTheItemsNotReached() {
+        val (a, b, c) = listOf(put(bytesOf(100, 20)), put(bytesOf(100, 21)), put(bytesOf(100, 22)))
+        assertThrows(VaultLockedException::class.java) {
+            store.remove(listOf(a.uuid, b.uuid, c.uuid)) { if (it == b.uuid) store.close() } // the vault locks before the second
+        }
+        assertFalse(store.hasMeta(a.uuid))
+        assertTrue(store.hasMeta(b.uuid))
+        assertTrue(store.hasMeta(c.uuid))
+        assertTrue(store.mediaFile(b.uuid).isFile)
+    }
+
+    @Test
+    fun theNextLoadClearsWhatAnInterruptedRemoveLeftAndKeepsTheRest() {
+        val (a, b) = listOf(put(bytesOf(100, 23)), put(bytesOf(100, 24)))
+        assertThrows(VaultLockedException::class.java) { store.remove(listOf(a.uuid, b.uuid)) { if (it == b.uuid) store.close() } }
+        val reopened = VaultStore(dir, "vault-1", keys, env.durability)
+        val report = reopened.load()
+        assertEquals(listOf(b.uuid), reopened.items.value.map { it.uuid }) // the stale index does not bring the first back
+        assertTrue(report.removedLeftovers >= 1)
+        assertTrue(dir.listFiles()!!.none { it.name.startsWith(a.uuid) })
+        assertTrue(reopened.verify(b.uuid))
+    }
+
+    @Test
     fun aClosedStoreRefusesEverything() {
         val a = put(bytesOf(100, 17))
         store.close()
