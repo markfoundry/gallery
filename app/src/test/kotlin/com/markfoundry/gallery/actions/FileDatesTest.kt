@@ -6,8 +6,13 @@ import java.io.File
 import java.nio.file.Files
 import java.time.ZoneId
 import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -106,6 +111,29 @@ class FileDatesTest {
 
     private fun write(items: List<MediaItem>, mode: DateSaveMode = DateSaveMode.WRITE_FILE, stop: () -> Boolean = { false }, progress: (Int) -> Unit = {}) =
         runBlocking { dates.write(items.map { it to newMs }, mode, zone, stop, progress) }
+
+    @Test
+    fun aDateWriteWaitsForAnotherWriteOfTheSamePhotoAndThenReadsTheFileAsItIsAfterIt() {
+        val a = jpeg(1)
+        // What a turn leaves in the file (the bytes after the picture are never touched by a date write, so this survives it).
+        val turned = phone.files.getValue(1).readBytes().also { it[it.size - 1] = 99 }
+        val result = runBlocking {
+            val inside = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val turn = launch(Dispatchers.Default) { PhotoWriteLocks.withLock(1L) { inside.complete(Unit); release.await() } }
+            withTimeout(10_000) { inside.await() }
+            val write = async(Dispatchers.Default) { dates.write(listOf(a to newMs), DateSaveMode.WRITE_FILE, zone, { false }, {}) }
+            delay(300)
+            assertFalse("the date write waits for the turn", write.isCompleted)
+            // The turn finishes: the file is no longer the one that was there when the date write was asked for.
+            phone.files.getValue(1).writeBytes(turned)
+            release.complete(Unit)
+            turn.join()
+            withTimeout(10_000) { write.await() }
+        }
+        assertEquals(listOf(a), result.written)
+        assertEquals("the dates went into the turned file, not into bytes read before it", 99.toByte(), phone.files.getValue(1).readBytes().last())
+    }
 
     @Test
     fun aCameraJpegGetsItsDatesInPlaceAndUndoPutsTheFileBackByteForByte() {

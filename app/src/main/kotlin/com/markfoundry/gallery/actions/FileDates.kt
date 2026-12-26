@@ -296,7 +296,12 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
      * The tags [tagsFor] gives for the file's own (its offset is kept) into a copy of the original, checked, then over
      * the original. [record]: return the old values for Undo.
      */
-    private suspend fun intoFile(item: MediaItem, tagsFor: (Map<String, String>) -> Map<String, String?>, record: Boolean): Pair<Result, DateUndo?> {
+    private suspend fun intoFile(item: MediaItem, tagsFor: (Map<String, String>) -> Map<String, String?>, record: Boolean): Pair<Result, DateUndo?> =
+        // The photo stays locked from the read of its bytes to the end of the write: a turn in between would be written over by bytes cut from the
+        // photo as it was before it.
+        PhotoWriteLocks.withLock(item.id) { intoFileLocked(item, tagsFor, record) }
+
+    private suspend fun intoFileLocked(item: MediaItem, tagsFor: (Map<String, String>) -> Map<String, String?>, record: Boolean): Pair<Result, DateUndo?> {
         val temp = port.temp()
         try {
             if (!port.copyOriginal(item, temp)) return Result.FAILED to null

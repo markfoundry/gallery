@@ -66,4 +66,28 @@ class PhotoWriteLocksTest {
         }
         assertTrue(withTimeout(10_000) { PhotoWriteLocks.withLock(6L) { true } })
     }
+
+    @Test
+    fun aTryNeverWaitsForAPhotoAnotherWriteHoldsAndRunsWhenItIsFree() = runBlocking {
+        val inside = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = launch(Dispatchers.Default) { PhotoWriteLocks.withLock(7L) { inside.complete(Unit); release.await() } }
+        withTimeout(10_000) { inside.await() }
+        assertEquals(null, withTimeout(10_000) { PhotoWriteLocks.tryWithLock(7L) { "ran" } })
+        assertEquals("another photo is free", "ran", withTimeout(10_000) { PhotoWriteLocks.tryWithLock(8L) { "ran" } })
+        release.complete(Unit)
+        holder.join()
+        assertEquals("ran", withTimeout(10_000) { PhotoWriteLocks.tryWithLock(7L) { "ran" } })
+    }
+
+    @Test
+    fun aTryInsideTheHoldersOwnWriteRunsAndAFailureInsideReleasesThePhoto() = runBlocking {
+        assertEquals("nested", withTimeout(10_000) { PhotoWriteLocks.withLock(9L) { PhotoWriteLocks.tryWithLock(9L) { "nested" } } })
+        try {
+            PhotoWriteLocks.tryWithLock(10L) { error("failed") }
+        } catch (_: IllegalStateException) {
+            // expected
+        }
+        assertTrue(withTimeout(10_000) { PhotoWriteLocks.withLock(10L) { true } })
+    }
 }

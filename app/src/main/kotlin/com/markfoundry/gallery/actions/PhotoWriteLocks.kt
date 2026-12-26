@@ -30,4 +30,17 @@ object PhotoWriteLocks {
         val mutex = locks.getOrPut(id) { Mutex() }
         return mutex.withLock { withContext(Held((held?.ids ?: emptySet()) + id)) { block() } }
     }
+
+    /** [withLock] that does not wait: null when another write holds the photo (a sweep skips it and takes it at the next one). */
+    suspend fun <T : Any> tryWithLock(id: Long, block: suspend () -> T): T? {
+        val held = coroutineContext[Held.Key]
+        if (held != null && id in held.ids) return block()
+        val mutex = locks.getOrPut(id) { Mutex() }
+        if (!mutex.tryLock()) return null
+        try {
+            return withContext(Held((held?.ids ?: emptySet()) + id)) { block() }
+        } finally {
+            mutex.unlock()
+        }
+    }
 }

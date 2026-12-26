@@ -44,7 +44,6 @@ import com.markfoundry.gallery.vault.VaultInbox
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +73,6 @@ class MediaActions internal constructor(
 ) {
     private val resolver = context.contentResolver
     private val app = context.applicationContext
-    private var waiting: CompletableDeferred<Boolean>? = null
 
     private val canReadLocation: Boolean
         get() = context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -178,7 +176,7 @@ class MediaActions internal constructor(
             val port = Rotating()
             // The photo is locked from the turn to the follow-up of a kept backup (an earlier Replace original), so no other write slips in
             // between and a later replace still keeps the camera original (OriginalWrites.writeInPlace).
-            originals.writeInPlace(item) { block(port) }.landedIn(port.landed).also { out ->
+            originals.writeInPlace(item, refused = { RotateOutcome(WriteResult.FAILED, RotateText.unsettled()) }) { block(port) }.landedIn(port.landed).also { out ->
                 RotateRules.dateToKeep(out.result, item)?.let { ms ->
                     runCatching { DateOverrideStore.get(app).set(listOf(item to ms), estimated = setOf(item.id)) }
                         .onFailure { Log.w(TAG, "rotating: could not keep the date of ${item.id}", it) }
@@ -278,12 +276,12 @@ class MediaActions internal constructor(
     /** Any system dialog this launched answered. */
     internal fun onSystemResult(ok: Boolean) {
         answered++
-        ActionText.lostAnswer(waiting = waiting != null, asked = asking?.value == true, allowed = ok)?.let { text ->
+        // The wait may have been started by another MediaActions (the screen was recreated while Android was asking): the answer is the process's.
+        val wasWaiting = DIALOG.answer(ok)
+        ActionText.lostAnswer(waiting = wasWaiting, asked = asking?.value == true, allowed = ok)?.let { text ->
             status()?.message(text) ?: Toast.makeText(context, text, Toast.LENGTH_LONG).show()
         }
         asking?.value = false
-        waiting?.complete(ok)
-        waiting = null
         changed()
         onAnswered?.invoke()
     }
@@ -302,15 +300,13 @@ class MediaActions internal constructor(
      */
     private suspend fun askWrite(items: List<MediaItem>): Boolean? {
         val request = runCatching { MediaStore.createWriteRequest(resolver, items.map { it.uri }) }.getOrNull() ?: return null
-        val answer = CompletableDeferred<Boolean>()
+        val answer = DIALOG.open()
         val shown = withContext(Dispatchers.Main.immediate) {
-            waiting?.complete(false)
-            waiting = answer
             runCatching { launch(request.intentSender) }.isSuccess.also { ok ->
-                if (ok) asking?.value = true else waiting = null
+                if (ok) asking?.value = true else DIALOG.close(answer)
             }
         }
-        return if (shown) answer.await() else null
+        return if (shown) DIALOG.await(answer) else null
     }
 
     private fun collectionOf(item: MediaItem): Uri =
@@ -538,6 +534,9 @@ class MediaActions internal constructor(
         /** One rotate at a time over the whole app, on the app's scope (see [rotateOutcome]). */
         val ROTATE_FLIGHT by lazy { RotateFlight(SCOPE, Dispatchers.IO) }
         val FILES: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+
+        /** The write dialog's answer, one for the process: see [DialogAnswer]. */
+        private val DIALOG = DialogAnswer()
 
         /** Bulk actions outlive the screen that started them (trash from the viewer, then close it). */
         val SCOPE = CoroutineScope(

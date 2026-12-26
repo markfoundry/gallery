@@ -29,6 +29,7 @@ object SingleUndo {
     const val JPG_NOT_THERE = "The JPG is not in the library, so the HEIC stays."
     const val NOT_DELETED = "Could not delete the new file."
     const val NOT_PUT_BACK = "Could not put the original back."
+    const val SAVED_AS_COPY = "The photo was changed since, so the original was saved as a copy next to it instead."
 
     sealed interface Step {
         /** The JPG is out of Trash: asked for only when it is in Trash when this runs; it must be in the library after. */
@@ -62,7 +63,7 @@ object SingleUndo {
     }
 
     /** What putting the original back did: [DONE_WITH_LATER] when later changes of the same photo (a removed location) were taken back with it. */
-    enum class PutBack { FAILED, DONE, DONE_WITH_LATER }
+    enum class PutBack { FAILED, DONE, DONE_WITH_LATER, SAVED_AS_COPY }
 
     class Report(val done: Boolean, val text: String)
 
@@ -108,6 +109,7 @@ object SingleUndo {
                 }
                 is Step.PutOriginalBack -> when (port.putOriginalBack(step.id)) {
                     PutBack.FAILED -> return Report(false, NOT_PUT_BACK)
+                    PutBack.SAVED_AS_COPY -> return Report(false, SAVED_AS_COPY)
                     PutBack.DONE_WITH_LATER -> withLater = true
                     PutBack.DONE -> Unit
                 }

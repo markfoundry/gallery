@@ -126,9 +126,22 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     @Synchronized
     fun keep(id: Long): Boolean {
         val note = note(id) ?: return false
+        // Without the pending copy nothing replaces the kept file: it is never deleted for nothing.
+        if (!pendingFile(id).isFile) return false
         val kept = keptFile(id)
         kept.delete()
         if (!pendingFile(id).renameTo(kept)) return false
+        return DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT, atMs = now()).toJson())
+    }
+
+    /**
+     * [keep] was interrupted after the pending copy became the kept file and before the note said so (a kill, or a note that could not be
+     * written): when the kept file is exactly the original the write note names, the note becomes the kept one. False otherwise (nothing changes).
+     */
+    @Synchronized
+    fun finishKeep(id: Long): Boolean {
+        val note = note(id)?.takeIf { it.state == BackupState.WRITING && !pendingFile(id).isFile } ?: return false
+        if (!keptFile(id).isFile || Fingerprint.of(keptFile(id)) != note.original) return false
         return DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT, atMs = now()).toJson())
     }
 
