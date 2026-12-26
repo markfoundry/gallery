@@ -220,7 +220,9 @@ class Vault(
         // A second tap on "Create Vault" while the first was still deriving keys: the vault this draft made is already here.
         if (draft.finished && hierarchy.exists()) return true
         if (!(draft.committed && hierarchy.exists())) {
-            check(!hierarchy.exists()) { "a vault already exists" }
+            // A key file with the state still NotSetUp is what an earlier call of this process wrote before a later step failed
+            // (the draft was dropped by Back, or the page was recreated): nothing was ever opened from it, so it is cleared below.
+            check(!hierarchy.exists() || _state.value == VaultState.NotSetUp) { "a vault already exists" }
             dir.mkdirs()
             dir.listFiles()?.forEach { it.delete() } // leftovers of a deleted vault
             hierarchy.create(draft.keys, draft.pin, draft.recoveryCode)

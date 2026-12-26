@@ -70,6 +70,27 @@ class VaultTest {
     }
 
     @Test
+    fun aNewDraftAfterAFailedSetupReplacesTheHalfWrittenVault() {
+        // The key file was written, a later write failed, and the person went Back (the draft is gone) or the page was recreated.
+        val v = env.vault()
+        val a = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
+        var syncs = 0
+        env.durability.failSync = { ++syncs == 3 } // the settings file
+        assertThrows(IOException::class.java) { v.finishSetup(a, a.recoveryCode.lastFour) }
+        env.durability.failSync = null
+        assertTrue(v.exists())
+        assertFalse(v.state.value is VaultState.Open)
+        val b = (v.beginSetup("246802", "246802") as SetupStart.Ready).draft
+        assertTrue(v.finishSetup(b, b.recoveryCode.lastFour))
+        v.lock()
+        assertTrue(v.unlockWithPin("135790") is UnlockResult.WrongPin) // the first attempt's PIN and code are gone
+        assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(a.recoveryCode.text))
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("246802"))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(b.recoveryCode.text))
+    }
+
+    @Test
     fun aRepeatConfirmAfterTheVaultLockedDoesNotOpenItWithoutThePin() {
         val v = env.vault()
         val draft = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
