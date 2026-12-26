@@ -71,6 +71,9 @@ object EditorCopy {
     const val ORIGINAL_BACK = "Original put back"
     const val ORIGINAL_BACK_ALL = "Original put back, with the changes made after your edit taken back too"
     const val RESTORE_ORIGINAL = "Restore original"
+
+    /** The photo changed after the backup was made: the original is not put over it, it is saved next to it, with the location it had. */
+    const val RESTORE_ORIGINAL_AS_COPY = "Save original as a copy, with its location"
     const val REPLACE_DECLINED = "Nothing changed. Android was not allowed to change this photo."
     const val UNDO_GONE = "The original is no longer kept. Nothing changed."
 
@@ -80,9 +83,9 @@ object EditorCopy {
         ReplaceProblem.SAVED_AS_COPY -> "Could not replace the original. Its old version was saved as a copy next to it."
         ReplaceProblem.KEPT_IN_APP -> "Could not replace the original. Its old version is kept in ${AppInfo.NAME}. The next time the app opens it is put back, or saved as a copy next to the photo if that is not possible."
         ReplaceProblem.NO_SPACE -> "Not enough free space for a backup of the original. Nothing changed."
-        ReplaceProblem.CHANGED_SINCE -> "This photo was changed since your last edit of it, so the old version was not put over it, and a copy of it could not be saved either. Nothing changed."
+        ReplaceProblem.CHANGED_SINCE -> "This photo was changed since your last edit of it, so the old version was not put over it, and a copy of it could not be saved either. Nothing changed. Free some storage space, then try Undo again within the hour."
         ReplaceProblem.ORIGINAL_SAVED_AS_COPY -> "This photo was changed since your last edit of it, so the old version was saved as a copy next to it instead. The copy keeps where the photo was taken. The photo is as it is."
-        ReplaceProblem.UNSETTLED -> "An earlier change of this photo is not finished and could not be put right. Nothing changed. Free some storage space, open the app again and try once more."
+        ReplaceProblem.UNSETTLED -> "An earlier change of this photo is not finished and could not be put right yet. Nothing changed. Check that the photo can be read (card in, location access on) and that there is free space, then open the app again and try once more."
         ReplaceProblem.LOCATION_HIDDEN -> ReplaceBlock.LOCATION_HIDDEN.text
         ReplaceProblem.COULD_NOT_ASK -> "Android could not ask to change this photo, or the question went unanswered. Nothing changed. Try again."
         ReplaceProblem.GONE -> "The original could not be read. Nothing changed."

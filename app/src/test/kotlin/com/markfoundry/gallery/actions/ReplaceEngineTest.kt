@@ -147,10 +147,13 @@ class ReplaceEngineTest {
 
         override fun saveAsCopy(item: MediaItem, file: File, name: String): Boolean {
             if (!saveWorks) return false
-            val landed = if (saveLandsWrong) Fingerprint(file.length(), "00".repeat(32)) else Fingerprint.of(file)
-            if (!CopyCheck.holds(file, landed)) return false
-            copies += name to file.readBytes()
-            return true
+            // The same decision the phone takes (VerifiedCopy): a copy is kept only when it reads back equal, else it is removed again.
+            return VerifiedCopy.save(
+                file,
+                insert = { (name to file.readBytes()).also { copies += it } },
+                readBack = { copy -> if (saveLandsWrong) Fingerprint(copy.second.size.toLong(), "00".repeat(32)) else Fingerprint.of(copy.second.inputStream()) },
+                remove = { copy -> copies.remove(copy) },
+            )
         }
 
         override fun changed(item: MediaItem) {
@@ -295,7 +298,8 @@ class ReplaceEngineTest {
         val second = firstReplaceThenSecondBytes()
         secondReplaceStartedWriting(second)
         phone.original.writeBytes(second.readBytes())
-        now += OriginalBackups.KEEP_MS
+        // The camera original's hour is over, the hour of the write that landed is not.
+        now += OriginalBackups.KEEP_MS - 5 * 60_000L
         runBlocking { engine.recover(now) }
         // The camera original was past its hour: the write that landed keeps the first edit, as a replace of a photo with no backup does.
         assertArrayEquals(new, backups.keptFile(item.id).readBytes())
@@ -949,11 +953,13 @@ class ReplaceEngineTest {
     }
 
     /** A first replace that landed, whose pending copy became the kept file, and whose note could not be saved (a kill there leaves the same disk). */
-    private fun firstReplaceLeftWithoutItsNote() {
-        phone.onWrite = { File(backups.dir, "${item.id}.json.tmp").mkdir() }
+    private fun firstReplaceLeftWithoutItsNote(diskStaysFull: Boolean = false) {
+        // The note's temp name is taken by a folder that cannot be removed (a failed write removes an empty one): the disk stays "full" until
+        // the test frees it.
+        phone.onWrite = { File(backups.dir, "${item.id}.json.tmp").apply { mkdir() }.let { File(it, "x").writeText("x") } }
         assertEquals(ReplaceOutcome.Replaced(item, undoable = false), replace())
         phone.onWrite = null
-        File(backups.dir, "${item.id}.json.tmp").delete()
+        if (!diskStaysFull) File(backups.dir, "${item.id}.json.tmp").deleteRecursively()
         assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
         assertFalse(backups.pendingFile(item.id).exists())
         assertArrayEquals(old, backups.keptFile(item.id).readBytes())
@@ -991,6 +997,129 @@ class ReplaceEngineTest {
     }
 
     @Test
+    fun aKeepThatCannotBeFinishedBecauseTheDiskIsStillFullNeverDeletesTheOriginal() {
+        firstReplaceLeftWithoutItsNote(diskStaysFull = true)
+        // Resume, sweep, the next write and Undo all try to settle it, and none of them can write the note: none may take that for "nothing there".
+        assertEquals(0, runBlocking { restart().recover(now) })
+        runBlocking { engine.sweepExpired() }
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.UNSETTLED), runBlocking { engine.undo(item) })
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.UNSETTLED), runBlocking { engine.replace(item, File(dir, "again.jpg").apply { writeBytes(ByteArray(2_500) { (it * 17 + 5).toByte() }) }) })
+        assertArrayEquals("the camera original survives", old, backups.keptFile(item.id).readBytes())
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        // Room again: it settles.
+        File(backups.dir, "${item.id}.json.tmp").deleteRecursively()
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertEquals(BackupState.KEPT, backups.note(item.id)!!.state)
+        assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun aKeepThatCannotBeFinishedAndAPhotoAnotherAppChangedStillKeepTheOriginal() {
+        firstReplaceLeftWithoutItsNote(diskStaysFull = true)
+        phone.original.writeBytes(ByteArray(4_000) { (it * 3 + 9).toByte() })
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertArrayEquals(old, backups.keptFile(item.id).readBytes())
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        File(backups.dir, "${item.id}.json.tmp").deleteRecursively()
+        runBlocking { restart().recover(now) }
+        assertEquals(BackupState.KEPT, backups.note(item.id)!!.state)
+        assertArrayEquals(old, backups.keptFile(item.id).readBytes())
+    }
+
+    @Test
+    fun aWriteKilledAfterTheLastByteAndRecoveredDaysLaterDoesNotKeepTheOriginalForANewHour() {
+        phone.dieAfterLastByte = true
+        died { replace() }
+        phone.dieAfterLastByte = false
+        now += 3 * 24 * 60 * 60_000L
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertTrue("an original three days old is not offered for Undo", backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aWriteKilledAfterTheLastByteAndRecoveredWithinTheHourKeepsTheHourItBeganIn() {
+        phone.dieAfterLastByte = true
+        died { replace() }
+        phone.dieAfterLastByte = false
+        val began = backups.note(item.id)!!.atMs
+        now += 20 * 60_000L
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertEquals(began, backups.note(item.id)!!.atMs)
+        assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun aChainedWriteKilledAfterTheLastByteKeepsTheHourItBeganIn() {
+        val second = firstReplaceThenSecondBytes()
+        phone.dieAfterLastByte = true
+        died { runBlocking { engine.replace(item, second) } }
+        phone.dieAfterLastByte = false
+        val began = backups.note(item.id)!!.atMs
+        now += 10 * 60_000L
+        runBlocking { restart().recover(now) }
+        assertEquals("the chained backup keeps the hour of the write, not the hour of the recovery", began, backups.note(item.id)!!.atMs)
+    }
+
+    @Test
+    fun aPhotoAnotherAppSavedWholeAfterACutShortWriteIsNotWrittenOverAndTheOriginalIsKept() {
+        phone.dieMidWrite = true
+        died { replace() }
+        phone.dieMidWrite = false
+        // The write left the photo cut short; then another app saved a whole photo, longer than anything the write could have left.
+        val other = ByteArray(4_000) { (it * 3 + 9).toByte() }
+        phone.original.writeBytes(other)
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertArrayEquals("the other app's photo is not overwritten", other, phone.original.readBytes())
+        assertTrue(phone.copies.isEmpty())
+        assertArrayEquals("what was there before our write is kept", old, backups.keptFile(item.id).readBytes())
+        assertEquals(BackupState.KEPT, backups.note(item.id)!!.state)
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY), runBlocking { engine.undo(item) })
+        assertArrayEquals(old, phone.copies.single().second)
+    }
+
+    @Test
+    fun withoutTheRightToReadTheLocationAnUnfinishedWriteIsLeftAloneAndWaits() {
+        val second = firstReplaceThenSecondBytes()
+        phone.dieMidWrite = true
+        died { runBlocking { engine.replace(item, second) } }
+        phone.dieMidWrite = false
+        val cutShort = phone.original.readBytes()
+        phone.canReadLocation = false
+        assertEquals(0, runBlocking { restart().recover(now) })
+        runBlocking { engine.sweepExpired() }
+        assertEquals("backupFor cannot promise anything", BackupPlan.UNKNOWN, runBlocking { engine.backupFor(item) })
+        assertArrayEquals("a photo that reads back redacted is not judged or rewritten", cutShort, phone.original.readBytes())
+        assertTrue(phone.copies.isEmpty())
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        assertTrue(backups.pendingFile(item.id).exists())
+        phone.canReadLocation = true
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals(new, phone.original.readBytes())
+    }
+
+    @Test
+    fun theCopyDecisionKeepsACopyOnlyWhenItReadsBackEqualAndRemovesAnyOtherThatWasInserted() {
+        val file = File(dir, "orig.bin").apply { writeBytes(old) }
+        val removed = ArrayList<String>()
+        assertTrue(VerifiedCopy.save(file, insert = { "a" }, readBack = { Fingerprint.of(file) }, remove = { removed += it }))
+        assertFalse(VerifiedCopy.save(file, insert = { "b" }, readBack = { Fingerprint(1, "00".repeat(32)) }, remove = { removed += it }))
+        assertFalse(VerifiedCopy.save(file, insert = { "c" }, readBack = { null }, remove = { removed += it }))
+        assertFalse(VerifiedCopy.save(file, insert = { "d" }, readBack = { error("unreadable") }, remove = { removed += it }))
+        assertFalse(VerifiedCopy.save(file, insert = { null }, readBack = { Fingerprint.of(file) }, remove = { removed += "never" }))
+        assertFalse(VerifiedCopy.save(file, insert = { "e" }, readBack = { null }, remove = { error("cannot remove") }))
+        assertEquals(listOf("b", "c", "d"), removed)
+    }
+
+    @Test
+    fun aKeptNoteWhoseFileIsGoneIsDeletedBySweepsAndIsNotWaitedFor() {
+        replace()
+        backups.keptFile(item.id).delete()
+        assertNull("a dead note is not an hour to wait for", backups.nextExpiryMs())
+        backups.expire(item.id)
+        assertNull(backups.note(item.id))
+    }
+
+    @Test
     fun aKeepFinishedPastTheHourGoesInsteadOfKeepingTheOriginalLonger() {
         firstReplaceLeftWithoutItsNote()
         now += OriginalBackups.KEEP_MS
@@ -1021,9 +1150,14 @@ class ReplaceEngineTest {
         )
         phone.original.writeBytes(second.readBytes())
         assertEquals(0, runBlocking { restart().recover(now) })
-        assertEquals(Fingerprint.of(second), backups.note(item.id)!!.target)
+        // As in a write made now: the backup stays as it was (its note still names the first edit, which the photo no longer is), so Undo of it
+        // saves the camera original as a copy instead of writing it over bytes it was not made for; the other app's version is not kept.
+        assertEquals(older, backups.note(item.id))
         assertArrayEquals("the camera original is still the kept file", old, backups.keptFile(item.id).readBytes())
-        assertCameraOriginalStillUndoable()
+        assertFalse(backups.pendingFile(item.id).exists())
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY), runBlocking { engine.undo(item) })
+        assertArrayEquals(old, phone.copies.single().second)
+        assertArrayEquals(second.readBytes(), phone.original.readBytes())
     }
 
     @Test
@@ -1212,16 +1346,16 @@ class ReplaceEngineTest {
         assertArrayEquals("the kept file is not deleted for nothing", old, backups.keptFile(item.id).readBytes())
         // Its bytes are not the original the write note names: nothing is finished.
         backups.keptFile(item.id).writeBytes(byteArrayOf(9, 9))
-        assertFalse(backups.finishKeep(item.id))
+        assertEquals(OriginalBackups.Finish.NOTHING, backups.finishKeep(item.id))
         assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
         // With a pending copy beside it, it is keep() that finishes the job, not this.
         backups.keptFile(item.id).writeBytes(old)
         backups.pendingFile(item.id).writeBytes(old)
-        assertFalse(backups.finishKeep(item.id))
+        assertEquals(OriginalBackups.Finish.NOTHING, backups.finishKeep(item.id))
         backups.pendingFile(item.id).delete()
         val began = backups.note(item.id)!!.atMs
         now += 20 * 60_000L
-        assertTrue(backups.finishKeep(item.id))
+        assertEquals(OriginalBackups.Finish.DONE, backups.finishKeep(item.id))
         assertEquals(BackupState.KEPT, backups.note(item.id)!!.state)
         assertEquals("a late recovery does not give the original a new hour", began, backups.note(item.id)!!.atMs)
     }

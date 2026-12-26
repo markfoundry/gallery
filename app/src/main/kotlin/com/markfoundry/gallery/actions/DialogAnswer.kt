@@ -41,6 +41,9 @@ internal class DialogAnswer(private val timeoutMs: Long = TIMEOUT_MS) {
         waiting?.complete(false)
         waiting = it
         ended = Ended.NONE
+        // A write dialog opening means the app is in front: a Trash or Restore dialog whose launcher is gone will never answer, and its mark
+        // must not take this dialog's answer.
+        other = false
     }
 
     /** A dialog that is not a write dialog is about to be shown: the next answer is its own, not a write's. */

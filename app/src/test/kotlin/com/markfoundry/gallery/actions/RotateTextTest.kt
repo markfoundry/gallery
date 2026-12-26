@@ -15,6 +15,14 @@ class RotateTextTest {
     }
 
     @Test
+    fun aRefusedTurnSaysNothingChangedAndWhatToCheck() {
+        val text = RotateText.unsettled()
+        assertTrue(text.contains("Nothing changed"))
+        assertTrue("the card or the location access may be the cause, not only space", text.contains("card in, location access on"))
+        assertFalse("no 'try again in a moment' for something that does not clear", text.contains("moment"))
+    }
+
+    @Test
     fun aCopySaysItsFormat() {
         assertEquals("Saved a rotated copy as HEIC", RotateText.copySaved("HEIC"))
         assertEquals("Saved a rotated copy as PNG", RotateText.copySaved("PNG"))

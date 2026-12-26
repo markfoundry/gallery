@@ -77,6 +77,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.markfoundry.gallery.actions.BackupPlan
 import com.markfoundry.gallery.actions.ReplaceProblem
 import com.markfoundry.gallery.actions.ShellActions
 import com.markfoundry.gallery.actions.rememberMediaActions
@@ -175,12 +176,16 @@ private fun EditorContent(
     fun writes() = ShellActions.current?.originals ?: local.originals
     var askSave by rememberSaveable { mutableStateOf(false) }
     var canRestore by remember { mutableStateOf(false) }
+    var restoreAsCopy by remember { mutableStateOf(false) }
     var backupHeld by remember { mutableStateOf(false) }
     LaunchedEffect(item.id, session.saving == null) {
+        val w = writes()
         withContext(Dispatchers.IO) {
-            canRestore = writes().canUndo(item.id)
-            backupHeld = writes().holdsOriginal(item.id)
+            canRestore = w.canUndo(item.id)
+            backupHeld = w.holdsOriginal(item.id)
         }
+        // The photo changed after the backup was made: Restore original cannot put it over the photo, so it says it saves a copy (with its location).
+        restoreAsCopy = canRestore && w.backupFor(item) == BackupPlan.NONE
     }
 
     val ready = session.load as? EditorLoad.Ready
@@ -383,6 +388,7 @@ private fun EditorContent(
                 onReset = { session.push(EditOp.Reset(tool.scope)) },
                 onSave = ::save,
                 onRestore = if (canRestore && enabled) ({ session.restore(item, writes()) }) else null,
+                restoreLabel = if (restoreAsCopy) EditorCopy.RESTORE_ORIGINAL_AS_COPY else EditorCopy.RESTORE_ORIGINAL,
             )
         }
         val canvas: @Composable (Modifier) -> Unit = { m ->
@@ -532,6 +538,7 @@ private fun TopBar(
     onReset: () -> Unit,
     onSave: () -> Unit,
     onRestore: (() -> Unit)? = null,
+    restoreLabel: String = EditorCopy.RESTORE_ORIGINAL,
 ) {
     val motion = LocalMotion.current
     Box(Modifier.fillMaxWidth().height(EditorMetrics.topBarHeight).padding(horizontal = Spacing.s)) {
@@ -572,7 +579,7 @@ private fun TopBar(
                     )
                     if (onRestore != null) {
                         DropdownMenuItem(
-                            text = { Text(EditorCopy.RESTORE_ORIGINAL) },
+                            text = { Text(restoreLabel) },
                             leadingIcon = { Icon(Icons.Outlined.SettingsBackupRestore, contentDescription = null) },
                             onClick = {
                                 menu = false

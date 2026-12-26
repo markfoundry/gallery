@@ -19,20 +19,27 @@ internal class ExpirySweeper(
     @Volatile
     private var job: Job? = null
 
-    /** Starts (or restarts) the timer for [folder]; does nothing when it holds no kept backup. */
-    fun arm(folder: OriginalBackups) {
+    /** Starts (or restarts) the timer for [folder]; false (nothing started) when it holds no kept backup. */
+    @Synchronized
+    fun arm(folder: OriginalBackups): Boolean {
         job?.cancel()
-        if (folder.nextExpiryMs() == null) return
+        if (folder.nextExpiryMs() == null) return false
         job = scope.launch {
             while (true) {
                 val next = folder.nextExpiryMs() ?: break
                 delay(maxOf(0L, next - now()) + graceMs)
-                for (id in folder.ids()) PhotoWriteLocks.withLock(id) { folder.expire(id) }
+                sweepOnce(folder)
             }
         }
+        return true
     }
 
     companion object {
+        /** Deletes every kept backup past its hour, each under its photo's lock (waiting for a write that holds it); also the work the job of [OriginalsExpiryWorker] does. */
+        suspend fun sweepOnce(folder: OriginalBackups) {
+            for (id in folder.ids()) PhotoWriteLocks.withLock(id) { folder.expire(id) }
+        }
+
         /** Past the hour by a little, so the backup is surely old when the sweep reads it. */
         const val GRACE_MS = 5_000L
     }

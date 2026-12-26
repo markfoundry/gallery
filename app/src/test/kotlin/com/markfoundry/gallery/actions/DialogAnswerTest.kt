@@ -38,7 +38,7 @@ class DialogAnswerTest {
         assertNull(withTimeout(5_000) { dialog.await(wait) })
         assertFalse(dialog.isWaiting)
         assertEquals(DialogAnswer.Delivered.TOO_LATE, dialog.answer(true))
-        // Only the first late answer is "too late"; after it nobody is waiting for anything.
+        // The end is remembered until the next dialog opens, so a second answer is told the same.
         assertEquals(DialogAnswer.Delivered.TOO_LATE, dialog.answer(true))
     }
 
@@ -110,5 +110,15 @@ class DialogAnswerTest {
         dialog.answer(true)
         assertTrue(wait.isCompleted)
         assertEquals(DialogAnswer.Delivered.NOBODY, dialog.answer(false))
+    }
+
+    @Test
+    fun aMarkLeftByAnotherDialogThatNeverAnsweredDoesNotTakeTheNextWriteDialogsAnswer() = runBlocking {
+        val dialog = DialogAnswer()
+        // A Trash dialog whose launcher was disposed (the screen left) never answers, and its mark stays.
+        dialog.openedOther()
+        val wait = dialog.open()
+        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true))
+        assertEquals(true, withTimeout(5_000) { dialog.await(wait) })
     }
 }
