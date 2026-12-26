@@ -161,7 +161,7 @@ class RendererTest {
     fun spillRasterRoundTripsAndRendersLikeMemory() {
         val dir = Files.createTempDirectory("spill").toFile()
         try {
-            val spill = SpillRaster.create(File(dir, "s.px"), src.width, src.height)
+            val spill = SpillRaster.create(File(dir, "s.px"), src.width, src.height) { _, _ -> }
             spill.use {
                 // Written in uneven bands, as the decoder does.
                 var y = 0
@@ -183,7 +183,7 @@ class RendererTest {
     fun spillFlattensTransparencyOntoWhite() {
         val dir = Files.createTempDirectory("spill").toFile()
         try {
-            SpillRaster.create(File(dir, "a.px"), 2, 1).use { s ->
+            SpillRaster.create(File(dir, "a.px"), 2, 1) { _, _ -> }.use { s ->
                 s.writeRows(0, intArrayOf(0x00000000, 0x80FF0000.toInt()), 0, 1)
                 assertEquals(Pixels.rgb(255, 255, 255), s.argb(0, 0))
                 assertEquals(Pixels.rgb(255, 127, 127), s.argb(1, 0))

@@ -70,9 +70,9 @@ class SpillRaster private constructor(
         /**
          * [reserve] sets the file's blocks aside (the phone's `posix_fallocate`) and throws an IOException when the disk cannot hold
          * them. Without it the file is sparse and a full disk shows up as SIGBUS, which kills the app, on the first write into a
-         * mapped page. The default does nothing, so this file stays free of Android classes.
+         * mapped page. There is no default, so a caller cannot leave it out by accident (and this file stays free of Android classes).
          */
-        fun create(file: File, width: Int, height: Int, reserve: (RandomAccessFile, Long) -> Unit = { _, _ -> }): SpillRaster {
+        fun create(file: File, width: Int, height: Int, reserve: (RandomAccessFile, Long) -> Unit): SpillRaster {
             require(width > 0 && height > 0) { "SpillRaster.create: empty size" }
             val size = bytesFor(width, height)
             require(size <= Int.MAX_VALUE) { "SpillRaster.create: ${width}x$height is too large to map" }

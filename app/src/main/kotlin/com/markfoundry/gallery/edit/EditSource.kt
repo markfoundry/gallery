@@ -8,14 +8,9 @@ import android.graphics.ImageDecoder
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
-import android.system.ErrnoException
-import android.system.Os
-import android.system.OsConstants
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileInputStream
-import java.io.IOException
-import java.io.RandomAccessFile
 
 /** A screen-size copy of the photo to edit on, plus what the editor needs to know about the file. */
 class EditPreview(
@@ -203,16 +198,3 @@ fun Bitmap.toRaster(): IntRaster {
 }
 
 fun IntRaster.toBitmap(): Bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
-
-/**
- * Sets the temp file's blocks aside so a full disk fails here as an IOException (the save says it could not save) and not as a
- * SIGBUS on the first write into a mapped page. Any other refusal (a file system without fallocate) is ignored: the file is
- * then sparse, as before.
- */
-internal fun reserveOnDisk(file: RandomAccessFile, bytes: Long) {
-    try {
-        Os.posix_fallocate(file.fd, 0L, bytes)
-    } catch (e: ErrnoException) {
-        if (e.errno == OsConstants.ENOSPC || e.errno == OsConstants.EDQUOT) throw IOException("SpillRaster: no room for $bytes bytes", e)
-    }
-}
