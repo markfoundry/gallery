@@ -109,6 +109,8 @@ class SettingsActions(
     val clearSearches: () -> Unit,
     /** index3: asks to rebuild the library index (the screen confirms first). */
     val rebuildIndex: () -> Unit = {},
+    /** setupdl: starts the app tour on the Photos grid; null when the screen is not inside the app (then the row does nothing). */
+    val startTour: (() -> Unit)? = null,
 )
 
 /** Everything a page draws from: the values, the phone, the mode, the row to flash, and how to change things. */
@@ -253,6 +255,7 @@ private fun CardRow(card: CardEntry, shape: Shape, ctx: PageContext) {
         c.backup -> BackupButtons(flash, ctx.fileWork, ctx.actions.saveFile, ctx.actions.restoreFile)
         c.resetAll -> ResetAllButton(flash, ctx.actions.resetAll)
         c.about -> AboutCard(ctx.facts, shape, flash)
+        c.takeTour -> TakeTourRow(ctx.settings, shape, flash, onStart = { ctx.actions.startTour?.invoke() })
         c.licences -> LicencesLink(shape, flash, onOpen = { ctx.actions.openPage(Page.LICENCES, null) })
         c.licenceTexts -> LicenceTexts(flash)
         c.smartAbout -> SmartAboutCard(ctx, shape, flash)

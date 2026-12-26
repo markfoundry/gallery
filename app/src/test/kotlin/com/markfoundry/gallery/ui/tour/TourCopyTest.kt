@@ -1,5 +1,10 @@
 package com.markfoundry.gallery.ui.tour
 
+import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.settings.Env
+import com.markfoundry.gallery.settings.Page
+import com.markfoundry.gallery.settings.SettingsIndex
+import com.markfoundry.gallery.settings.SettingsRegistry
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -77,5 +82,21 @@ class TourCopyTest {
             for (word in listOf("recognis", "recogniz", "who is")) assertFalse("$s: $word", s.contains(word, ignoreCase = true))
             assertFalse("$s: faces", Regex("""\bfaces?\b""", RegexOption.IGNORE_CASE).containsMatchIn(s))
         }
+    }
+
+    @Test
+    fun theAboutRowIsTheReplayOfTheTour() {
+        val card = SettingsRegistry.Cards.takeTour
+        assertEquals(TourCopy.ABOUT_TITLE, card.title)
+        assertEquals(Page.ABOUT, card.page)
+        // About, then the tour, then the licences.
+        val about = SettingsIndex.layout.getValue(Page.ABOUT).flatMap { it.keys }
+        assertEquals(listOf("about", "takeTour", "licences"), about)
+        // It opens the app's own screen, so it shows only where the settings can reach routes; a search for it finds it there.
+        val phone = Env(sdk = 36, canOpenRoutes = true)
+        for (word in listOf("tour", "tips", "walkthrough")) {
+            assertTrue(word, SettingsRegistry.search(word, AppSettings(), phone).any { it.key == "takeTour" })
+        }
+        assertFalse(SettingsRegistry.visible(card, AppSettings(), phone.copy(canOpenRoutes = false)))
     }
 }
