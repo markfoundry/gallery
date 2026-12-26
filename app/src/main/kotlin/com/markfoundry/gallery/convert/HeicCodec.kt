@@ -29,7 +29,12 @@ class HeicCodec : Closeable {
     private val thread = HandlerThread("heic-convert").apply { start() }
     private val handler = Handler(thread.looper)
 
-    /** Encodes an I420 [frame] of [width] x [height] (even) into [out], with [exif] (`Exif\0\0` + TIFF) when given. */
+    /**
+     * Encodes an I420 [frame] of [width] x [height] (even) into [out], with [exif] (`Exif\0\0` + TIFF) when given.
+     * RestrictedApi: `close()` is `AutoCloseable.close` of the public [HeifWriter], but the library inherits it from its base class
+     * `WriterBase`, which it marks `@RestrictTo(LIBRARY)` as a whole; there is no other way to release the writer.
+     */
+    @Suppress("RestrictedApi")
     fun encode(frame: ByteArray, width: Int, height: Int, quality: Int, exif: ByteArray?, out: File) {
         out.delete()
         val writer = HeifWriter.Builder(out.path, width, height, HeifWriter.INPUT_MODE_BUFFER)

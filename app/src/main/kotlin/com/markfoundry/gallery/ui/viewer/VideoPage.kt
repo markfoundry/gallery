@@ -93,6 +93,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import coil3.compose.AsyncImage
@@ -295,6 +296,7 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
     fun seekBy(deltaMs: Long) = seekTo(positionMs + deltaMs)
 
     /** Scrubbing (design 5.8): pause, show frames as the thumb moves (nearest key frame is fast), resume after. */
+    @androidx.annotation.OptIn(UnstableApi::class) // SeekParameters is media3's UnstableApi
     fun scrubTo(ms: Long) {
         val p = player ?: return
         if (!scrubbing) {
@@ -306,6 +308,7 @@ internal class ViewerVideo(private val context: Context, muted: Boolean, loop: B
         seekTo(ms)
     }
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     fun endScrub() {
         val p = player ?: return
         if (!scrubbing) return

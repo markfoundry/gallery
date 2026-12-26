@@ -147,6 +147,9 @@ internal object RotateEncoders {
         private val thread = HandlerThread("rotate-heic").apply { start() }
         private val handler = Handler(thread.looper)
 
+        // RestrictedApi: `close()` is `AutoCloseable.close` of the public HeifWriter, inherited from a base class the library marks
+        // `@RestrictTo(LIBRARY)` as a whole (same as in convert/HeicCodec); there is no other way to release the writer.
+        @Suppress("RestrictedApi")
         override fun encode(quality: Int): File? {
             val out = File(cache, "rotate-enc-${System.nanoTime()}.heic")
             return try {

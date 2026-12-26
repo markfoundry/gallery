@@ -3,12 +3,12 @@ package com.markfoundry.gallery.ui.open
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.MainActivity
 import com.markfoundry.gallery.data.Access
@@ -41,7 +41,7 @@ class OpenWithActivity : ComponentActivity() {
 
     /** A library item goes to the main screen's pager; true when it did (this activity is then done). */
     private fun handOver(incoming: List<Incoming>): Boolean {
-        if (intent.action != Intent.ACTION_VIEW || incoming.size != 1 || intent.getBooleanExtra(EXTRA_STANDALONE, false)) return false
+        if (intent.action != Intent.ACTION_VIEW || incoming.size != 1 || runCatching { intent.getBooleanExtra(EXTRA_STANDALONE, false) }.getOrDefault(false)) return false
         val item = incoming.single()
         val id = OpenRequests.mediaStoreId(item.uri) ?: return false
         if (MediaAccess.current(this) != Access.FULL) return false
@@ -54,18 +54,16 @@ class OpenWithActivity : ComponentActivity() {
         return true
     }
 
-    private fun streams(intent: Intent): List<String> = buildList {
-        if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)?.let { add(it.toString()) }
-            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)?.forEach { add(it.toString()) }
-        } else {
-            @Suppress("DEPRECATION")
-            when (val s = runCatching { intent.extras?.get(Intent.EXTRA_STREAM) }.getOrNull()) {
-                is Uri -> add(s.toString())
-                is ArrayList<*> -> s.filterIsInstance<Uri>().forEach { add(it.toString()) }
-            }
+    /**
+     * The Uris in EXTRA_STREAM, one or a list. [IntentCompat] reads them the same way on every Android version (the platform's typed
+     * getters only from Android 14); an extra of another type, or one that holds a class this app does not have (reading it throws), counts as none.
+     */
+    private fun streams(intent: Intent): List<String> = runCatching {
+        buildList {
+            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let { add(it.toString()) }
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.filterIsInstance<Uri>()?.forEach { add(it.toString()) }
         }
-    }
+    }.getOrDefault(emptyList())
 
     private fun clip(clip: ClipData?): List<String> =
         if (clip == null) emptyList() else (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri?.toString() }

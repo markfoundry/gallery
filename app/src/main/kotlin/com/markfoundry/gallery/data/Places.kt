@@ -422,6 +422,7 @@ class PlaceIndex private constructor(private val app: Context) {
             }
         }.asCoroutineDispatcher()
 
+        @Suppress("StaticFieldLeak") // holds the application context only, never an Activity
         @Volatile private var instance: PlaceIndex? = null
 
         fun get(context: Context): PlaceIndex = instance ?: synchronized(this) {

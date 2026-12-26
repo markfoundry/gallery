@@ -72,6 +72,14 @@ class FormatSnifferTest {
     }
 
     @Test
+    fun svgAfterAUtf8ByteOrderMarkIsStillSvg() {
+        // Editors on Windows save an SVG with EF BB BF in front; the sniffer reads bytes as Latin-1, so the mark arrives as three characters.
+        val svg = bytes(intArrayOf(0xEF, 0xBB, 0xBF), "<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\">")
+        assertSame(FormatSupport.SVG, FormatSniffer.sniff(svg).format)
+        assertSame(FormatSupport.SVG, FormatSniffer.sniff(bytes(intArrayOf(0xEF, 0xBB, 0xBF), "  <svg viewBox=\"0 0 1 1\"></svg>")).format)
+    }
+
+    @Test
     fun gifAnimationIsCountedFromItsFrames() {
         assertEquals(true, FormatSniffer.sniff(gif(3)).animated)
         assertEquals(false, FormatSniffer.sniff(gif(1)).animated)

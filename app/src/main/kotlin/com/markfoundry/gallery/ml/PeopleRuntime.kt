@@ -100,6 +100,7 @@ class PeopleRuntime private constructor(private val app: Context) {
         private const val TAG = "People"
         private const val DEBUG_MODELS = "com.markfoundry.gallery.ml.DebugFaceModels"
 
+        @Suppress("StaticFieldLeak") // holds the application context only, never an Activity
         @Volatile
         private var instance: PeopleRuntime? = null
 

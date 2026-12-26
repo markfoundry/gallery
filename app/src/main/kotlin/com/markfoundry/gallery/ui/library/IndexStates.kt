@@ -40,7 +40,7 @@ internal object ReadingText {
  */
 @Composable
 internal fun ReadingLine(progress: IndexProgress?, modifier: Modifier = Modifier) {
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
     val text = ReadingText.of(progress, locale)
     val margin = modifier.padding(start = Spacing.screenMargin, end = Spacing.screenMargin, bottom = Spacing.s)
     if (LocalUiStyle.current.isDot) {

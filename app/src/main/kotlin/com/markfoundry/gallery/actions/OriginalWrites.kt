@@ -338,6 +338,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
 
 /** The shell's [MediaActions], which outlives every screen: an Undo after its screen closed asks through it. */
 internal object ShellActions {
+    @Suppress("StaticFieldLeak") // set while the shell is composed and cleared in its onDispose (rememberMediaActions), so it never outlives the Activity
     @Volatile
     var current: MediaActions? = null
 }

@@ -98,6 +98,7 @@ private const val SHEET_FOCUS = 0.26f
  * them, then calls [onBack]. [onOpen] is the shell's viewer opener.
  */
 @Composable
+@Suppress("ModifierParameter") // style rule only: its one call (AppRoot.kt) already names the optional parameters
 fun MapEntry(
     vm: LibraryViewModel,
     settings: AppSettings,

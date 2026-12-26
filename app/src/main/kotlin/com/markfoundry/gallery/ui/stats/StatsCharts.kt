@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -97,7 +98,7 @@ internal fun CalendarBody(
         return
     }
     val selected = year?.takeIf { it in years } ?: years.first()
-    val locale = Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
     val first = remember(locale) { WeekFields.of(locale).firstDayOfWeek }
     val grid = remember(selected, days, first) { StatsHeatmap.of(selected, days, first) }
     val levels = remember(days) { HeatLevels.of(days.map { it.count }) }

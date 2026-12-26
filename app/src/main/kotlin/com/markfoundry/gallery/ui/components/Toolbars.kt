@@ -192,6 +192,7 @@ private fun GalleryFloatingToolbar(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@Suppress("ModifierParameter") // style rule only: 57 call sites, and moving modifier first would break the one that passes tint by position
 fun ToolbarIconButton(action: ToolbarAction, tint: Color = Color.Unspecified, modifier: Modifier = Modifier) {
     val content = when {
         action.destructive -> MaterialTheme.colorScheme.error

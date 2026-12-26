@@ -68,12 +68,15 @@ class Decision private constructor(val preset: QualityPreset, val rounds: List<R
 
     /** Bytes of HEIC per byte of JPG over the samples that passed, or null when none did. */
     val ratio: Double?
-        get() = passedResults.takeIf { it.isNotEmpty() }?.let { p -> p.sumOf { it.heicBytes!! }.toDouble() / p.sumOf { it.jpgBytes } }
+        get() = passedResults.takeIf { it.isNotEmpty() }?.let { p -> shareOf(p.sumOf { it.heicBytes!! }, p.sumOf { it.jpgBytes }) }
 
     /** The same over the samples that merely look the same: how big this phone's HEIC is at the quality that matches. */
     val ratioAtFloor: Double?
         get() = results.filter { it.reachedFloor(preset) && it.heicBytes != null }.takeIf { it.isNotEmpty() }
-            ?.let { r -> r.sumOf { it.heicBytes!! }.toDouble() / r.sumOf { it.jpgBytes } }
+            ?.let { r -> shareOf(r.sumOf { it.heicBytes!! }, r.sumOf { it.jpgBytes }) }
+
+    /** [heic] per [jpg] byte; null when there are no JPG bytes (0 / 0 is NaN, which the Convert text cannot round to a percentage). */
+    private fun shareOf(heic: Long, jpg: Long): Double? = if (jpg > 0) heic.toDouble() / jpg else null
 
     val verdict: GateVerdict
         get() = when {

@@ -288,7 +288,8 @@ internal object SensitiveClip {
     fun shouldClear(ours: Stamp, current: Stamp?, canSee: Boolean): Boolean = if (!canSee) true else current == ours
 
     fun copy(context: Context, activity: Activity?, label: String, text: String) {
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        // From the application context: the clear timer below is kept in this object, and a service made for an Activity holds that Activity.
+        val clipboard = context.applicationContext.getSystemService(ClipboardManager::class.java)
         val clip = ClipData.newPlainText(label, text)
         clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
         clipboard.setPrimaryClip(clip)

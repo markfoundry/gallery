@@ -9,7 +9,11 @@ import android.os.Build
 enum class Access { NONE, PARTIAL, FULL }
 
 object MediaAccess {
-    /** One request covers every Android version; unused permissions are simply not asked for. */
+    /**
+     * One request covers every Android version; unused permissions are simply not asked for. InlinedApi: READ_MEDIA_* are string
+     * constants that the compiler copies in, and each is used only under its own `sdk >=` branch.
+     */
+    @Suppress("InlinedApi")
     fun permissionsToRequest(sdk: Int = Build.VERSION.SDK_INT): Array<String> = buildList {
         when {
             sdk >= 34 -> {
@@ -27,7 +31,8 @@ object MediaAccess {
         add(Manifest.permission.ACCESS_MEDIA_LOCATION)
     }.toTypedArray()
 
-    /** Check again every time the app resumes: the user can change this in system settings at any moment. */
+    /** Check again every time the app resumes: the user can change this in system settings at any moment. InlinedApi: as above. */
+    @Suppress("InlinedApi")
     fun current(context: Context, sdk: Int = Build.VERSION.SDK_INT): Access {
         fun has(p: String) = context.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
         return when {

@@ -81,10 +81,11 @@ class PickActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val extra = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toList().orEmpty()
+        // An extra of the caller's own class makes every read of the extras throw here: such a request is read as one with none.
+        val extra = runCatching { intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)?.toList() }.getOrNull().orEmpty()
         val type = intent.type
         val kinds = OpenRequests.pickKinds(type, extra)
-        val multiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+        val multiple = runCatching { intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) }.getOrDefault(false)
         val wanted: (MediaItem) -> Boolean = { item ->
             (if (item.isVideo) FormatKind.VIDEO else FormatKind.IMAGE) in kinds && OpenRequests.accepts(item.mime, type, extra)
         }

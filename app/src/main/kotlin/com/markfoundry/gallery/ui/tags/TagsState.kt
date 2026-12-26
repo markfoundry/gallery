@@ -95,6 +95,7 @@ fun rememberTagLibrary(): TagLibrary {
  * that held tagged photos is not mounted, and a read with Trash but no library counts as a failed read.
  */
 @Composable
+@Suppress("ComposableNaming") // returns nothing, so the guidelines want a capital letter; the rename also changes its one caller in AppRoot.kt
 fun rememberTagReconcile(vm: LibraryViewModel) {
     val store = rememberTagStore() ?: return
     LaunchedEffect(store, vm) {

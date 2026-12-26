@@ -46,6 +46,7 @@
          is removed from the merged manifest. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
 
+    <!-- UnusedAttribute: enableOnBackInvokedCallback is read by Android 13+ and ignored below it (minSdk is 30), which is intended. -->
     <application
         android:name=".GalleryApp"
         android:allowBackup="false"
@@ -57,7 +58,8 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Gallery">
+        android:theme="@style/Theme.Gallery"
+        tools:ignore="UnusedAttribute">
 
         <!-- The app itself. It has no launcher entry of its own: the two aliases below are the entries, and only one is enabled
              (icon/AppIconSwitcher, docs/ICON.md "Light and dark"). Still exported, as it was when it carried the launcher filter:

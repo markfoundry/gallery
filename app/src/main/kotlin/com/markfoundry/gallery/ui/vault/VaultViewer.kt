@@ -545,7 +545,7 @@ private fun VaultInfo(item: VaultItem) {
  * One player for the viewer, reading through [VaultDataSource]: the stored file is decrypted as ExoPlayer reads it,
  * into its own buffers, with no plain copy on disk. Only the settled page's video is loaded.
  */
-@OptIn(UnstableApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 @Stable
 private class VaultPlayer(context: Context, store: VaultStore) {
     private val player: ExoPlayer = ExoPlayer.Builder(context)
