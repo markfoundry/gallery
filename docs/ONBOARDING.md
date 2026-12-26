@@ -138,7 +138,15 @@ it downloads from the real host.
 `SettingsBackupTest`, `SettingsRegistryTest`). `MlPurityTest` keeps `ml/` free of Android classes; `PrivacyClaimsTest` keeps the
 words true (a line that names the two hosts must also say the download servers they hand over to).
 
-## Not verified here
+## Checked and not checked
 
-A real download from the real hosts (the emulator is kept off the network), the finished "Smart features are ready" state with
-all three models, TalkBack on a phone, and the Dot look on the S24 were not seen on a real phone.
+Seen on the emulator (arm64, Android 15, 26 Dec 2026) with Wi-Fi and mobile data off, so nothing could download: the first run
+from a cleared app (welcome, permission, the step with its Details sheet, Download on Wi-Fi, the media management sheet, the grid
+with the status row waiting for Wi-Fi and then paused on a low battery, the group line under Settings > Privacy > Downloaded
+models), the upgrader launch (flags reset, step shown once), Not now, all four tour stops, the replay from Settings > About
+(and from the settings search), the Dot look in dark, landscape, a large font (1.5), reduced motion, and a rotation in the middle
+of the tour. The Live Text and Cutout files were copied into the app's model folder to see a model that is already here.
+
+Not checked: a real download from the real hosts, the status row while it is downloading with a moving percent and when all
+three are ready or one failed (the logic is unit tested), the "wait for a connection" wording, TalkBack on a phone, the default
+look in dark, and any real phone.
