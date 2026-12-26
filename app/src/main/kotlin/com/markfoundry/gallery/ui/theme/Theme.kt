@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
 import android.provider.Settings
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateDpAsState
@@ -36,7 +37,8 @@ import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.ThemeMode
 import com.markfoundry.gallery.settings.UiStyle
 
-/** Wallpaper ("dynamic") colours exist on Android 12 and newer. */
+/** Wallpaper ("dynamic") colours exist on Android 12 and newer. [ChecksSdkIntAtLeast] tells lint that a call is the API 31 check. */
+@ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)
 fun dynamicColorAvailable(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= Build.VERSION_CODES.S
 
 /** True when the app is drawn dark with these settings. */

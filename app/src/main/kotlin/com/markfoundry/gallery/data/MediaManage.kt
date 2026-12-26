@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.Settings
+import androidx.annotation.ChecksSdkIntAtLeast
 
 enum class ManageStatus { UNSUPPORTED, ALLOWED, NOT_ALLOWED }
 
@@ -15,6 +16,7 @@ enum class ManageStatus { UNSUPPORTED, ALLOWED, NOT_ALLOWED }
  * the system confirmation dialogs, so every feature still works.
  */
 object MediaManage {
+    @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)
     fun supported(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= Build.VERSION_CODES.S
 
     fun isGranted(context: Context): Boolean = supported() && MediaStore.canManageMedia(context)
