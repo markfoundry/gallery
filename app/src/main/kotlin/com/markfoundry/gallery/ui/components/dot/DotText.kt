@@ -201,6 +201,8 @@ private class DotTextNode(
         return layout(w, h) { placeable.place(0, 0) }
     }
 
+    // UnclosedTrace: nothing between the two calls throws except a crash of the draw itself, which ends the process, trace or no trace.
+    @Suppress("UnclosedTrace")
     override fun ContentDrawScope.draw() {
         Trace.beginSection(TRACE_DOT_TEXT)
         val shown = layout.revealed(reveal())
