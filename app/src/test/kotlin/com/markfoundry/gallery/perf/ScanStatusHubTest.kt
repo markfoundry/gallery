@@ -41,6 +41,18 @@ class ScanStatusHubTest {
     }
 
     @Test
+    fun aPauseOfAnotherScanIsNotThisOnesStart() {
+        val hub = hub()
+        hub.report("People", ScanCondition.Paused(Reason.THERMAL), backoffMs = 5_000)
+        now += 1_000
+        hub.report("Backup", ScanCondition.Paused(Reason.THERMAL), backoffMs = 5_000)
+        now += 1_000
+        // People is still paused for the same reason, but the file now holds Backup's pause: its start is not People's.
+        hub.report("People", ScanCondition.Paused(Reason.THERMAL), backoffMs = 10_000)
+        assertEquals(SavedPause(Reason.THERMAL, sinceMs = now, backoffMs = 10_000, job = "People"), saved.last())
+    }
+
+    @Test
     fun reportingTheSameThingTwiceWritesNothingNew() {
         val hub = hub()
         hub.report("Smart search", ScanCondition.Running)
@@ -91,7 +103,7 @@ class ScanStatusHubTest {
     fun aPausedLineIsNotPutBackOverALineThatIsThereOrFromAnOldOrNamelessPause() {
         val fresh = SavedPause(Reason.THERMAL, sinceMs = now - 60_000, backoffMs = 5_000, job = "Backup")
         val shown = hub(fresh)
-        shown.report("Backup", ScanCondition.Running)
+        shown.report("Backup", ScanCondition.Paused(Reason.THERMAL), backoffMs = 5_000)
         assertEquals("a line already shown is newer than the file", false, shown.restore("Backup"))
         assertEquals(false, hub(fresh.copy(sinceMs = now - ScanStatusHub.RESTORE_MS - 1)).restore("Backup"))
         assertEquals(false, hub(fresh.copy(job = null)).restore("Backup"))
