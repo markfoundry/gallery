@@ -37,6 +37,8 @@ import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
 import com.markfoundry.gallery.ui.theme.isDot
+import com.markfoundry.gallery.ui.tour.tourTarget
+import com.markfoundry.gallery.ui.tour.tourTargetForTab
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 
@@ -58,6 +60,7 @@ fun DockedNavBar(
             NavigationBarItem(
                 selected = selected,
                 onClick = { onSelect(item) },
+                modifier = Modifier.tourTarget(tourTargetForTab(item.key)),
                 icon = { Icon(if (selected && !dot) item.selectedIcon else item.icon, contentDescription = if (showsLabel(labels, selected)) null else item.label) },
                 label = if (labels == NavLabels.NEVER) null else ({ NavLabel(item.label, dot) }),
                 alwaysShowLabel = labels == NavLabels.ALWAYS,
@@ -88,6 +91,7 @@ fun NavRail(
             NavigationRailItem(
                 selected = selected,
                 onClick = { onSelect(item) },
+                modifier = Modifier.tourTarget(tourTargetForTab(item.key)),
                 icon = { Icon(if (selected && !dot) item.selectedIcon else item.icon, contentDescription = if (showsLabel(labels, selected)) null else item.label) },
                 label = if (labels == NavLabels.NEVER) null else ({ NavLabel(item.label, dot) }),
                 alwaysShowLabel = labels == NavLabels.ALWAYS,

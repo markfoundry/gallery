@@ -141,6 +141,8 @@ import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.privacy.PrivateRevealRow
 import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
+import com.markfoundry.gallery.ui.tour.TourTarget
+import com.markfoundry.gallery.ui.tour.tourTarget
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import com.markfoundry.gallery.ui.audio.AudioLibraryRow // formats
@@ -522,7 +524,7 @@ private fun Tools(
     if (LocalUiStyle.current.isDot) {
         val tools = listOf(
             Tool(Icons.Outlined.Face, "People", people, onPeople),
-            Tool(Icons.Outlined.Lock, "Vault", vault, onVault),
+            Tool(Icons.Outlined.Lock, "Vault", vault, onVault, target = TourTarget.VAULT_TOOL),
             Tool(Icons.Outlined.CleaningServices, "Cleanup", cleanup, onCleanup),
             Tool(Icons.Outlined.Delete, "Trash", trash, onTrash),
             Tool(Icons.Outlined.Sell, "Tags", tags, onTags), // tags
@@ -536,7 +538,7 @@ private fun Tools(
     Column(Modifier.hiddenHeading("Tools"), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
             ToolCard(Icons.Outlined.Face, "People", onPeople, Modifier.weight(1f).fillMaxHeight(), status = people)
-            ToolCard(Icons.Outlined.Lock, "Vault", onVault, Modifier.weight(1f).fillMaxHeight(), status = vault)
+            ToolCard(Icons.Outlined.Lock, "Vault", onVault, Modifier.weight(1f).fillMaxHeight().tourTarget(TourTarget.VAULT_TOOL), status = vault)
         }
         Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
             ToolCard(Icons.Outlined.CleaningServices, "Cleanup", onCleanup, Modifier.weight(1f).fillMaxHeight(), status = cleanup)

@@ -29,6 +29,8 @@ import com.markfoundry.gallery.ui.components.dot.DotType
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.tour.TourTarget
+import com.markfoundry.gallery.ui.tour.tourTarget
 
 /**
  * A Library tool (People, Vault, Cleanup, Trash): a filled `surfaceContainer` card with a 40 dp icon well, a title and
@@ -76,7 +78,7 @@ fun ToolCard(
 
 /** One Library tool for [ToolGroup]. */
 @Immutable
-data class Tool(val icon: ImageVector, val title: String, val status: String?, val onClick: () -> Unit)
+data class Tool(val icon: ImageVector, val title: String, val status: String?, val onClick: () -> Unit, val target: TourTarget? = null)
 
 /**
  * The Dot form of the Library tools (DESIGN-DOT 5, "tool cards"): one outlined group of rows, each an outlined icon,
@@ -93,7 +95,7 @@ fun ToolGroup(tools: List<Tool>, modifier: Modifier = Modifier) {
 @Composable
 private fun ToolRow(tool: Tool, shape: Shape) {
     val scheme = MaterialTheme.colorScheme
-    Surface(onClick = tool.onClick, shape = shape.forDot(), color = Color.Transparent, modifier = Modifier.fillMaxWidth().dotSegmentOutline(shape)) {
+    Surface(onClick = tool.onClick, shape = shape.forDot(), color = Color.Transparent, modifier = Modifier.fillMaxWidth().tourTarget(tool.target).dotSegmentOutline(shape)) {
         Row(
             Modifier
                 .heightIn(min = LocalLookTokens.current.listItemMinHeight)

@@ -55,6 +55,8 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalThemeFlags
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.tour.tourTarget
+import com.markfoundry.gallery.ui.tour.tourTargetForTab
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -185,6 +187,7 @@ private fun NavPill(item: NavItem, selected: Boolean, showLabel: Boolean, hop: C
             .height(Spacing.touchTarget)
             .widthIn(min = BarSizes.navItemMinWidth)
             .then(if (hop != null && selected) Modifier.onPlaced { hop.moveTo(it.positionInParent().x, it.size.width.toFloat()) } else Modifier)
+            .tourTarget(tourTargetForTab(item.key))
             .clip(GalleryShape.full)
             .background(background)
             .selectable(selected = selected, onClick = onClick, role = Role.Tab)
