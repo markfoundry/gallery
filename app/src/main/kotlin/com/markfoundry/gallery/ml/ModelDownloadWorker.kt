@@ -2,7 +2,6 @@ package com.markfoundry.gallery.ml
 
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ServiceInfo
 import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
@@ -20,6 +19,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.net.DownloadFailure
@@ -100,9 +100,6 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             .setShowBadge(false)
             .build()
         NotificationManagerCompat.from(context).createNotificationChannel(channel)
-        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-        }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_model_download)
             .setContentTitle(ModelNotices.title(model?.title))
@@ -113,7 +110,7 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .apply { launch?.let { setContentIntent(PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)) } }
+            .setContentIntent(PendingIntent.getActivity(context, 0, AppLaunch.intent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             // The system's own cancel: the part is kept, so tapping Download later carries on from there.
             .addAction(0, ModelNotices.PAUSE, WorkManager.getInstance(context).createCancelPendingIntent(id))
             .build()

@@ -2,7 +2,6 @@ package com.markfoundry.gallery.ui.drives
 
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ServiceInfo
 import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
@@ -13,6 +12,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.backup.BackupNotice
 import com.markfoundry.gallery.backup.BackupThrottle
@@ -100,10 +100,8 @@ class DriveCopyWorker(context: Context, params: WorkerParameters) : CoroutineWor
 
 /** The copy's progress notification: its own quiet channel, counts only, a Stop action, and a tap opens the app. */
 internal class DriveCopyNotifier(private val context: Context, workId: UUID) {
-    private val open: PendingIntent? = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
-        launch.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-        PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    }
+    private val open: PendingIntent =
+        PendingIntent.getActivity(context, 0, AppLaunch.intent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     private val stop: PendingIntent = WorkManager.getInstance(context).createCancelPendingIntent(workId)
 
     init {

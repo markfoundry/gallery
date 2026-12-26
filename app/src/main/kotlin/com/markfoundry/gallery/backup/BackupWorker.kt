@@ -2,7 +2,6 @@ package com.markfoundry.gallery.backup
 
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import com.markfoundry.gallery.log.Log
@@ -19,6 +18,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
@@ -210,7 +210,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
  * channel and both intents are made once for a run; each update only builds the text and the bar.
  */
 internal class BackupNotifier(private val context: Context, workId: UUID) {
-    private val open: PendingIntent? = openApp(context)
+    private val open: PendingIntent = openApp(context)
     private val stop: PendingIntent = WorkManager.getInstance(context).createCancelPendingIntent(workId)
 
     init {
@@ -239,12 +239,8 @@ internal class BackupNotifier(private val context: Context, workId: UUID) {
         return ForegroundInfo(BackupNotices.NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     }
 
-    private fun openApp(context: Context): PendingIntent? {
-        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-        } ?: return null
-        return PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    }
+    private fun openApp(context: Context): PendingIntent =
+        PendingIntent.getActivity(context, 0, AppLaunch.intent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 }
 
 /**
