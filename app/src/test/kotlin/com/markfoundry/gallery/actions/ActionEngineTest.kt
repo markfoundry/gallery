@@ -160,11 +160,17 @@ class ActionEngineTest {
     fun anAllowedWriteDialogWhoseAskerWasLostSaysNothingChanged() {
         // Review 1225b, P2 14: the activity was recreated (or the process died) while Android asked; the new screen
         // gets the answer but nothing is waiting to do the write.
-        val lost = ActionText.lostAnswer(waiting = false, asked = true, allowed = true)
-        assertEquals("Nothing changed: ${AppInfo.NAME} restarted while Android was asking. Try again.", lost)
-        assertEquals(null, ActionText.lostAnswer(waiting = true, asked = true, allowed = true))
-        assertEquals("declined: the user knows", null, ActionText.lostAnswer(waiting = false, asked = true, allowed = false))
-        assertEquals("a Trash or Favorites dialog does the change itself", null, ActionText.lostAnswer(waiting = false, asked = false, allowed = true))
+        val lost = ActionText.lostAnswer(DialogAnswer.Delivered.NOBODY, asked = true, allowed = true)
+        assertEquals("Nothing changed: ${AppInfo.NAME} was closed or restarted while Android was asking. Try again.", lost)
+        assertEquals(
+            "a write that gave up after the time says so",
+            "Nothing changed: Android was asked too long ago and ${AppInfo.NAME} had stopped waiting. Try again.",
+            ActionText.lostAnswer(DialogAnswer.Delivered.TOO_LATE, asked = true, allowed = true),
+        )
+        assertEquals(null, ActionText.lostAnswer(DialogAnswer.Delivered.TO_WAITER, asked = true, allowed = true))
+        assertEquals("another dialog's answer is not a lost write", null, ActionText.lostAnswer(DialogAnswer.Delivered.NOT_A_WRITE, asked = true, allowed = true))
+        assertEquals("declined: the user knows", null, ActionText.lostAnswer(DialogAnswer.Delivered.NOBODY, asked = true, allowed = false))
+        assertEquals("a Trash or Favorites dialog does the change itself", null, ActionText.lostAnswer(DialogAnswer.Delivered.NOBODY, asked = false, allowed = true))
     }
 
     @Test

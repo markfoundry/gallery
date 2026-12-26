@@ -201,12 +201,17 @@ object ActionText {
 
     /**
      * After a system write dialog answered: what to say when the app asked ([asked], kept across a recreated screen)
-     * and the user [allowed] it, but nothing was [waiting] to make the change any more (the activity was recreated or
-     * the process died while the dialog was up). Null otherwise: Trash, Restore and Favorites dialogs make the change
-     * themselves.
+     * and the user [allowed] it, but nothing was waiting to make the change any more ([delivered]: the screen was closed or recreated, the
+     * process died, or the write had given up waiting). Null otherwise: Trash, Restore and Favorites dialogs make the change themselves.
      */
-    fun lostAnswer(waiting: Boolean, asked: Boolean, allowed: Boolean): String? =
-        if (!waiting && asked && allowed) "Nothing changed: ${AppInfo.NAME} restarted while Android was asking. Try again." else null
+    internal fun lostAnswer(delivered: DialogAnswer.Delivered, asked: Boolean, allowed: Boolean): String? {
+        if (!asked || !allowed) return null
+        return when (delivered) {
+            DialogAnswer.Delivered.TO_WAITER, DialogAnswer.Delivered.NOT_A_WRITE -> null
+            DialogAnswer.Delivered.TOO_LATE -> "Nothing changed: Android was asked too long ago and ${AppInfo.NAME} had stopped waiting. Try again."
+            DialogAnswer.Delivered.NOBODY -> "Nothing changed: ${AppInfo.NAME} was closed or restarted while Android was asking. Try again."
+        }
+    }
 
     fun progress(kind: BulkKind, done: Int, total: Int): String = when (kind) {
         BulkKind.TRASH -> "Moving $done of $total to Trash"

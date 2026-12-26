@@ -268,8 +268,8 @@ class MediaActions internal constructor(
     internal fun onSystemResult(ok: Boolean) {
         answered++
         // The wait may have been started by another MediaActions (the screen was recreated while Android was asking): the answer is the process's.
-        val wasWaiting = DIALOG.answer(ok)
-        ActionText.lostAnswer(waiting = wasWaiting, asked = asking?.value == true, allowed = ok)?.let { text ->
+        val delivered = DIALOG.answer(ok)
+        ActionText.lostAnswer(delivered, asked = asking?.value == true, allowed = ok)?.let { text ->
             status()?.message(text) ?: Toast.makeText(context, text, Toast.LENGTH_LONG).show()
         }
         asking?.value = false
@@ -331,6 +331,7 @@ class MediaActions internal constructor(
                     BulkKind.SHARE -> error("share needs no request")
                 }
                 launch(pending.intentSender)
+                DIALOG.openedOther()
             }
             // No dialog could open (the screen went, or too many items for one request): nothing changed, and the
             // user is told so instead of nothing happening.
