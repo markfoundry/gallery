@@ -43,7 +43,12 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
     override suspend fun doWork(): Result {
         val model = ModelCatalog.byId(inputData.getString(KEY_MODEL).orEmpty()) ?: return Result.failure()
         val runtime = ModelRuntime.get(applicationContext)
-        if (!runtime.consent.flow.value.allows(model.consentKey)) return Result.failure(WorkFailure(FailureKind.NO_CONSENT).toData())
+        if (!runtime.consent.flow.value.allows(model.consentKey)) {
+            runtime.turns.done(model.id)
+            return Result.failure(WorkFailure(FailureKind.NO_CONSENT).toData())
+        }
+        // Models queued together by the setup step go one at a time, smallest first; a model on its own never waits here.
+        runtime.turns.await(model.id)
         val foreground = goForeground(model, 0, model.totalBytes)
         var lastPublished = 0L
         val downloader = ModelDownloader(runtime.gateway())
@@ -70,6 +75,7 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
         return when (result) {
             DownloadResult.Done -> {
                 runtime.modelsChanged(model)
+                runtime.turns.done(model.id)
                 Log.i(TAG, "doWork: ${model.id} downloaded and verified")
                 Result.success()
             }
@@ -78,10 +84,17 @@ class ModelDownloadWorker(context: Context, params: WorkerParameters) : Coroutin
                 Log.w(TAG, "doWork: ${model.id} stopped: ${f::class.simpleName}")
                 runtime.modelsChanged(model)
                 when {
-                    f is DownloadFailure.Cancelled -> Result.failure()
+                    f is DownloadFailure.Cancelled -> {
+                        runtime.turns.done(model.id)
+                        Result.failure()
+                    }
+                    // Stopped by the system or failed in a way worth another try: the work comes back, and keeps its turn.
                     f is DownloadFailure.Paused -> Result.retry()
                     ModelRetry.decide(f, runAttemptCount) == ModelRetry.Decision.RETRY -> Result.retry()
-                    else -> Result.failure(WorkFailure.of(f).toData())
+                    else -> {
+                        runtime.turns.done(model.id)
+                        Result.failure(WorkFailure.of(f).toData())
+                    }
                 }
             }
         }
