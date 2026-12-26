@@ -49,7 +49,7 @@ All of it is in the app's private storage, which other apps cannot read. Android
 
 | File | Folder | What it holds |
 |---|---|---|
-| `settings.json` | files | Settings |
+| `settings.json` | files | Settings, and whether the first-run steps (the question about the smart features, the tour) were shown |
 | `album_prefs.json` | files | Pinned, hidden and sorted albums |
 | `virtual_albums.json` | files | Albums you make and the photos in them |
 | `date_overrides.json` | files | Dates you set with "In Photos only" (those files are not changed) |
@@ -113,6 +113,7 @@ Photos has the `INTERNET` permission for one reason: to fetch model files that a
 **You decide first.**
 
 - **Allow model downloads** (Settings > Privacy) is off. While it is off, the app asks on a sheet the first time a feature needs a file. Download allows that one model only. Not now, Back or tapping outside allows nothing and queues nothing.
+- **The first start asks once, for all three.** After the photo permission, one step says that the smart features (Smart search, Live Text and Cut out subject) need three sets of model files, how much that is in all (worked out from the list below, about 175 MB), and that they download on Wi-Fi from the hosts below (on mobile data only if you have allowed that in Settings > Privacy; the button then says Download). The yes button, Download on Wi-Fi, gives the same permission as Download on each model's own sheet, for those three models, and turns Smart search on; it does not turn on Allow model downloads. Not now allows nothing and queues nothing, and the step is not shown again (the files can still be added later from Settings, or when a feature asks). A Details link on that step lists every file with its size, the start of its SHA-256 fingerprint and its host. People is not part of it and downloads nothing.
 - Turning Allow model downloads on lets Photos download the models its features need without asking. Turning it off again withdraws the permissions you gave on earlier sheets and stops anything running.
 - While nothing is allowed, the code refuses before it opens a socket.
 

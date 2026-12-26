@@ -82,7 +82,7 @@ object SettingsIndex {
             g(null, c.liveTextIndexCard),
         ),
         Page.BACKUP to listOf(g(null, c.backup), g(null, c.resetAll)),
-        Page.ABOUT to listOf(g(null, c.about), g(null, c.licences)),
+        Page.ABOUT to listOf(g(null, c.about), g(null, c.takeTour), g(null, c.licences)),
         Page.LICENCES to listOf(g(null, c.licenceTexts)),
     )
 

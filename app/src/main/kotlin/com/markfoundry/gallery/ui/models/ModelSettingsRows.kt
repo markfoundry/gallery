@@ -2,6 +2,9 @@ package com.markfoundry.gallery.ui.models
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DataObject
@@ -37,6 +40,7 @@ import com.markfoundry.gallery.ml.smart.ModelPhase
 import com.markfoundry.gallery.ml.smart.SmartRuntime
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.settings.RowContent
@@ -140,11 +144,30 @@ fun DownloadedModelsRows(flash: Boolean) {
         ModelRow(m, ui, rememberModelSizes(m, ui).value)
     }.filter { it.model === ModelCatalog.CLIP || it.model === ModelCatalog.CUTOUT || it.ui !is ModelUi.Missing || it.sizes.total > 0 }
     val here = rows.sumOf { it.sizes.total }
-    val count = rows.size + if (here > 0) 1 else 0
+    // While the setup's queue runs: one line on top with the sum of the three ("Getting smart features 43%, 75 MB of about 175 MB").
+    val group by rememberSmartRow { models -> models.forEach(downloads::request) }.current
+    val queue = group?.takeIf { it.kind == SmartRowKind.DOWNLOADING || it.kind == SmartRowKind.PAUSED || it.kind == SmartRowKind.WAITING }
+    val head = if (queue != null) 1 else 0
+    val count = head + rows.size + if (here > 0) 1 else 0
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
+        if (queue != null) {
+            RowSurface(segmentShape(0, count), highlight = flash) {
+                RowContent(
+                    SmartRowText.label(queue) + (SmartRowText.percent(queue)?.let { "   $it" } ?: ""),
+                    SmartRowText.groupLine(queue, locale),
+                    icon = Icons.Outlined.CloudDownload,
+                )
+                if (queue.kind != SmartRowKind.WAITING) {
+                    LinearProgressIndicator(
+                        progress = { queue.percent / 100f },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.listItemHorizontal).padding(bottom = Spacing.sm),
+                    )
+                }
+            }
+        }
         rows.forEachIndexed { i, row ->
             val m = row.model
-            RowSurface(segmentShape(i, count), highlight = flash && i == 0) {
+            RowSurface(segmentShape(i + head, count), highlight = flash && i == 0 && head == 0) {
                 // Files being copied in from a folder (Smart search): no Download until that is done.
                 val held = !ModelDownloadGuard.mayStart(m, sideloading)
                 RowContent(m.title, if (held) ModelsText.COPYING_FILES else ModelsText.stateLine(row.ui, m, row.sizes.onDisk, locale, row.sizes.partial), icon = Icons.Outlined.DataObject)
@@ -155,7 +178,7 @@ fun DownloadedModelsRows(flash: Boolean) {
             }
         }
         if (here > 0) {
-            RowSurface(segmentShape(rows.size, count), onClick = { deleting = ALL }, role = Role.Button) {
+            RowSurface(segmentShape(head + rows.size, count), onClick = { deleting = ALL }, role = Role.Button) {
                 val n = rows.count { it.sizes.total > 0 }
                 RowContent(ModelsText.DELETE_ALL, "$n ${if (n == 1) "model" else "models"}, ${SizeFormat.bytes(here, locale)}", icon = Icons.Outlined.DeleteOutline)
             }

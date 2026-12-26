@@ -174,6 +174,14 @@ data class AppSettings(
     val liveTextCharging: Boolean = true,
     // App icon (26 Dec), additive. DARK is the icon that ships; the other two switch the launcher entry (icon/AppIconSwitcher).
     val appIcon: AppIconChoice = AppIconChoice.DARK,
+    // First-run setup (setupdl, 26 Dec), additive bookkeeping like onboardingDone: kept out of settings backups, kept by
+    // "Reset all settings" (SettingsRegistry.internalKeys, SettingsBackup.keepBookkeeping).
+    /** The "one download for the smart features" step was answered (Download or Not now), or had nothing to ask. Never shown again. */
+    val smartFeaturesAsked: Boolean = false,
+    /** The "Take the tour" card on the first Photos grid was closed. */
+    val tourOfferDismissed: Boolean = false,
+    /** The tour was finished or skipped once. */
+    val tourSeen: Boolean = false,
 ) {
     fun toJson(): String = JSONObject()
         .put("schemaVersion", SCHEMA_VERSION)
@@ -248,6 +256,9 @@ data class AppSettings(
         .put("liveTextIndex", liveTextIndex)
         .put("liveTextCharging", liveTextCharging)
         .put("appIcon", appIcon.name)
+        .put("smartFeaturesAsked", smartFeaturesAsked)
+        .put("tourOfferDismissed", tourOfferDismissed)
+        .put("tourSeen", tourSeen)
         .toString()
 
     companion object {
@@ -356,6 +367,9 @@ data class AppSettings(
             liveTextIndex = o.optBoolean("liveTextIndex", d.liveTextIndex),
             liveTextCharging = o.optBoolean("liveTextCharging", d.liveTextCharging),
             appIcon = enumOr(o.optString("appIcon"), d.appIcon),
+            smartFeaturesAsked = o.optBoolean("smartFeaturesAsked", d.smartFeaturesAsked),
+            tourOfferDismissed = o.optBoolean("tourOfferDismissed", d.tourOfferDismissed),
+            tourSeen = o.optBoolean("tourSeen", d.tourSeen),
         )
 
         internal inline fun <reified E : Enum<E>> enumOr(name: String, fallback: E): E =

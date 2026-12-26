@@ -181,7 +181,10 @@ private val DEFAULTS = AppSettings()
 /** Every setting, in screen order. Adding a field to [AppSettings] without an entry here fails a unit test. */
 object SettingsRegistry {
     /** JSON keys that are bookkeeping, not settings: never shown, exported or imported. */
-    val internalKeys = setOf("schemaVersion", "manageMediaPrompted", "onboardingDone", "lookBase")
+    val internalKeys = setOf(
+        "schemaVersion", "manageMediaPrompted", "onboardingDone", "lookBase",
+        "smartFeaturesAsked", "tourOfferDismissed", "tourSeen",
+    )
 
     /**
      * Settings a newer one replaced, kept in the file and in backups so older versions still read them. Nothing reads
@@ -777,6 +780,11 @@ object SettingsRegistry {
             "about", "About ${AppInfo.NAME}", "Version, licence and the working name", Page.ABOUT,
             listOf("version", "build", "licence", "license", "polyform", "name", "copyright", "about"),
         )
+        // The app tour (setupdl): a few tips, replayed from here; the first run only offers it on the Photos grid.
+        val takeTour = CardEntry(
+            "takeTour", "Take the tour", "A few tips, about 20 seconds", Page.ABOUT,
+            listOf("tour", "tips", "walkthrough", "guide", "help", "how to", "intro", "welcome", "lift", "zoom", "vault"), needsRoutes = true,
+        )
         val licences = CardEntry(
             "licences", "Open source licences", "The libraries inside the app", Page.ABOUT,
             listOf("licence", "license", "open source", "libraries", "third party", "credits"),
@@ -818,7 +826,7 @@ object SettingsRegistry {
         )
         val all = listOf(
             lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, internetUse, allowDownloads, downloadOnMobile, downloadedModels, permissions, onDevice,
-            clearRecentSearches, backup, resetAll, about, licences, licenceTexts, rebuildIndex,
+            clearRecentSearches, backup, resetAll, about, takeTour, licences, licenceTexts, rebuildIndex,
             smartAbout, smartModels, smartIndex,
             privateFolders,
             liveTextAbout, liveTextIndexCard, liveTextModel,

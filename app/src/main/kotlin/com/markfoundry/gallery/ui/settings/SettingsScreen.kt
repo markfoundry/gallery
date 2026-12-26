@@ -191,6 +191,7 @@ fun SettingsScreen(
     onBack: (() -> Unit)? = null,
     startPage: String? = null,
     onOpenRoute: ((String) -> Unit)? = null,
+    onStartTour: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -328,7 +329,7 @@ fun SettingsScreen(
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.refresh() }
 
-    val actions = remember(onOpenRoute) {
+    val actions = remember(onOpenRoute, onStartTour) {
         SettingsActions(
             openPage = ::openPage,
             applyLook = ::applyLook,
@@ -346,6 +347,7 @@ fun SettingsScreen(
                 snack("Recent searches cleared", "Undo") { searches.update { before } }
             },
             rebuildIndex = { dialog = SettingsDialog.RebuildIndex },
+            startTour = onStartTour,
         )
     }
     // index3: a rebuild says how it ended once it has (design 5.46 snackbar rules).

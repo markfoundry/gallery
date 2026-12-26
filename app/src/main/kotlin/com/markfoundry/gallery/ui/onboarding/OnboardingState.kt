@@ -49,6 +49,12 @@ data class OnboardingMemory(val refusedBefore: Boolean = false) {
  * @property managePrompted `AppSettings.manageMediaPrompted`: the one-time offer was answered, or the choice was made elsewhere.
  * @property onboardingDone `AppSettings.onboardingDone`: the welcome has led to a library once.
  * @property bannerDismissed the partial-access banner was swiped away in this session.
+ * @property smartFeaturesAsked `AppSettings.smartFeaturesAsked`: the "one download for the smart features" step was answered.
+ * @property tourOfferDismissed `AppSettings.tourOfferDismissed`: the "Take the tour" card was closed.
+ * @property tourSeen `AppSettings.tourSeen`: the tour was finished or skipped once.
+ * @property smartModelsLeft some model is neither on the phone nor allowed yet ([com.markfoundry.gallery.ml.SmartSetup.toAsk]
+ *   is not empty); null while that is still being read, so nothing is offered on a guess.
+ * @property tourRunning the tour is on screen now.
  */
 data class OnboardingState(
     val access: Access,
@@ -58,6 +64,11 @@ data class OnboardingState(
     val managePrompted: Boolean = false,
     val onboardingDone: Boolean = false,
     val bannerDismissed: Boolean = false,
+    val smartFeaturesAsked: Boolean = false,
+    val tourOfferDismissed: Boolean = false,
+    val tourSeen: Boolean = false,
+    val smartModelsLeft: Boolean? = null,
+    val tourRunning: Boolean = false,
 ) {
     /** The welcome and what its button does, or null when the library can show. Shown whenever access is NONE. */
     val welcome: WelcomeAction?
@@ -70,9 +81,33 @@ data class OnboardingState(
     /** "Showing n selected photos" at the top of the grid, until swiped away for the session. */
     val showPartialBanner: Boolean get() = access == Access.PARTIAL && !bannerDismissed
 
-    /** The one-time media-management sheet, asked only once a grid is on screen ([gridShown]). */
+    /**
+     * The "One download for the smart features" step, shown once: after the photo permission result (the library is read
+     * behind it), and, for a person who already had the app (`onboardingDone` before this step existed), at the next launch
+     * when some model is still missing. No record is kept of a "Not now" on a single model's sheet, so a model that was only
+     * ever declined there counts as missing; answering this step (either way) ends the question for good.
+     */
+    val offerSmartFeatures: Boolean get() = access != Access.NONE && !smartFeaturesAsked && smartModelsLeft == true
+
+    /** Write `smartFeaturesAsked` without asking: there is nothing left to ask (every model is on the phone or allowed). */
+    val markSmartFeaturesAsked: Boolean get() = access != Access.NONE && !smartFeaturesAsked && smartModelsLeft == false
+
+    /** The step is not in the way: answered, or nothing to ask. False while it is still being worked out. */
+    private val smartStepSettled: Boolean get() = smartFeaturesAsked || smartModelsLeft == false
+
+    /**
+     * The one-time media-management sheet, asked only once a grid is on screen ([gridShown]), after the smart features step
+     * and never on top of the tour (it comes 600 ms after the tour ends or is skipped).
+     */
     fun offerManageMedia(gridShown: Boolean): Boolean =
-        gridShown && access != Access.NONE && manage == ManageStatus.NOT_ALLOWED && !managePrompted
+        gridShown && access != Access.NONE && manage == ManageStatus.NOT_ALLOWED && !managePrompted && smartStepSettled && !tourRunning
+
+    /**
+     * The small "Take the tour" card at the top of the Photos grid: until it is closed or the tour has been taken, never while
+     * the smart features step or the tour is up. It is an offer: nothing starts by itself.
+     */
+    fun offerTourCard(gridShown: Boolean): Boolean =
+        gridShown && access != Access.NONE && smartStepSettled && !tourRunning && !tourSeen && !tourOfferDismissed
 
     /** Write `onboardingDone`: the library is reachable (also when access was granted before the first launch). */
     val markOnboardingDone: Boolean get() = access != Access.NONE && !onboardingDone

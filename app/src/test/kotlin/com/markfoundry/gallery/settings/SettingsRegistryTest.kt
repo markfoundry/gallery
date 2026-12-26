@@ -18,7 +18,10 @@ class SettingsRegistryTest {
         assertEquals("duplicate keys", registryKeys.size, registryKeys.toSet().size)
         // A new AppSettings field without an entry fails here; so does an entry whose field was removed.
         assertEquals(SettingsRegistry.jsonSettingKeys(), registryKeys.toSet())
-        assertEquals(setOf("schemaVersion", "manageMediaPrompted", "onboardingDone", "lookBase"), SettingsRegistry.internalKeys)
+        assertEquals(
+            setOf("schemaVersion", "manageMediaPrompted", "onboardingDone", "lookBase", "smartFeaturesAsked", "tourOfferDismissed", "tourSeen"),
+            SettingsRegistry.internalKeys,
+        )
     }
 
     @Test

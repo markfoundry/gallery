@@ -18,6 +18,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -31,11 +32,18 @@ import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaManage
+import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelDisk
+import com.markfoundry.gallery.ml.ModelRuntime
+import com.markfoundry.gallery.ml.SetupAnswer
+import com.markfoundry.gallery.ml.SmartSetup
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionEasing
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** `onboarding.json` in app-private storage: the [OnboardingMemory]. One instance per process. */
 internal object OnboardingStore {
@@ -60,6 +68,7 @@ class Onboarding internal constructor(
     private val openAppSettings: () -> Unit,
     private val answerManage: (allow: Boolean) -> Unit,
     private val hide: () -> Unit,
+    private val answerSmart: (SetupAnswer) -> Unit,
 ) {
     val state: OnboardingState get() = current()
 
@@ -85,13 +94,16 @@ class Onboarding internal constructor(
     fun allowManageMedia() = answerManage(true)
 
     fun declineManageMedia() = answerManage(false)
+
+    /** The smart features step: Download allows every model and queues them, Not now (and Back) only records that it was asked. */
+    fun answerSmartFeatures(answer: SetupAnswer) = answerSmart(answer)
 }
 
 /**
  * Everything the first run needs from Android, in one place: the photo-access request and its result, what Android says
  * about asking again (rationale, re-read on every resume), `onboarding.json`, the two settings it writes
- * (`onboardingDone`, `manageMediaPrompted`) and its snackbars on [snackbar]. Call [onAccessChanged] to reload the
- * library after a result (the view model's refresh).
+ * (`onboardingDone`, `manageMediaPrompted`, `smartFeaturesAsked`) and its snackbars on [snackbar]. Call [onAccessChanged] to
+ * reload the library after a result (the view model's refresh). [tourRunning]: the tour is on screen (nothing else is offered then).
  */
 @Composable
 fun rememberOnboarding(
@@ -101,6 +113,7 @@ fun rememberOnboarding(
     onSettings: ((AppSettings) -> AppSettings) -> Unit,
     snackbar: SnackbarHostState,
     onAccessChanged: () -> Unit,
+    tourRunning: Boolean = false,
 ): Onboarding {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -117,6 +130,19 @@ fun rememberOnboarding(
     val latestOnAccessChanged by rememberUpdatedState(onAccessChanged)
     val scope = rememberCoroutineScope()
 
+    // The smart features step: whether any model is neither on the phone nor allowed. Read only while the step could still be
+    // asked (access given, not answered), consent first, so a model that is allowed is never hashed; null until it is known.
+    val runtime = remember(context) { ModelRuntime.get(context) }
+    val consent by runtime.consent.flow.collectAsStateWithLifecycle()
+    val stepPossible = access != Access.NONE && !settings.smartFeaturesAsked
+    val modelsLeft by produceState<Boolean?>(null, stepPossible, consent) {
+        value = if (!stepPossible) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { SmartSetup.toAsk(ModelCatalog.all, consent) { runtime.store.diskState(it) is ModelDisk.Ready }.isNotEmpty() }
+        }
+    }
+
     val state = OnboardingState(
         access = access,
         rationale = rationale,
@@ -125,6 +151,11 @@ fun rememberOnboarding(
         managePrompted = settings.manageMediaPrompted,
         onboardingDone = settings.onboardingDone,
         bannerDismissed = bannerDismissed,
+        smartFeaturesAsked = settings.smartFeaturesAsked,
+        tourOfferDismissed = settings.tourOfferDismissed,
+        tourSeen = settings.tourSeen,
+        smartModelsLeft = modelsLeft,
+        tourRunning = tourRunning,
     )
     val current by rememberUpdatedState(state)
 
@@ -158,9 +189,16 @@ fun rememberOnboarding(
     }
     val markDone = state.markOnboardingDone
     val markManage = state.markManagePrompted
-    LaunchedEffect(markDone, markManage) {
-        if (markDone || markManage) {
-            latestOnSettings { s -> s.copy(onboardingDone = s.onboardingDone || markDone, manageMediaPrompted = s.manageMediaPrompted || markManage) }
+    val markSmart = state.markSmartFeaturesAsked
+    LaunchedEffect(markDone, markManage, markSmart) {
+        if (markDone || markManage || markSmart) {
+            latestOnSettings { s ->
+                s.copy(
+                    onboardingDone = s.onboardingDone || markDone,
+                    manageMediaPrompted = s.manageMediaPrompted || markManage,
+                    smartFeaturesAsked = s.smartFeaturesAsked || markSmart,
+                )
+            }
         }
     }
     val previousAccess = remember { mutableStateOf(access) }
@@ -188,6 +226,9 @@ fun rememberOnboarding(
                 }
             },
             hide = { bannerDismissed = true },
+            // The consent is written first and the settings part ("asked", Smart search on) only after it, on the runtime's own
+            // scope: the step cannot end with a yes that recorded nothing, and it does not depend on this screen staying.
+            answerSmart = { answer -> runtime.applySetup(answer) { latestOnSettings(SmartSetup.settingsFor(answer)) } },
         )
     }
 }

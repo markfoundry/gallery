@@ -158,7 +158,7 @@ object PrivacyReport {
         Stored(StoreGroup.INDEXES, Folder.FILES, "places/locations.bin", "Where photos were taken, read from the photos, for Trips"),
         // WorkManager keeps its database in no_backup/ from Android 6 on (this app needs 11).
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "androidx.work.workdb", "Android's list of background work, for a scan, a backup or a model download you start"),
-        Stored(StoreGroup.CHOICES, Folder.FILES, "settings.json", "Settings"),
+        Stored(StoreGroup.CHOICES, Folder.FILES, "settings.json", "Settings, and whether the first-run steps (the question about the smart features, the tour) were shown"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "album_prefs.json", "Pinned, hidden and sorted albums"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "virtual_albums.json", "Albums you make and the photos in them"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "date_overrides.json", "Dates you set with \"In ${AppInfo.NAME} only\" (those files are not changed)"),

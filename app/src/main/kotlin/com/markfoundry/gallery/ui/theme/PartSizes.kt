@@ -127,3 +127,40 @@ internal object DotTileSizes {
     val openRing: Dp = 18.dp
     val ringDot: Dp = 2.dp
 }
+
+/** The first-run smart features step (setupdl): its art, its pinned button and its small parts. */
+object SetupSizes {
+    /** The art is this tall (in dp) on a 780 dp tall phone, in the mockup's units: 160 high for a 320 wide drawing. */
+    const val ART_WIDTH = 320f
+    const val ART_HEIGHT = 170f
+    const val ART_CORNER = 18f
+    val pillHeight: Dp = 32.dp
+    val artShadow: Dp = 6.dp
+    val lineGap: Dp = 6.dp
+    val detailsSheetMaxHeight: Dp = 560.dp
+}
+
+/** The status row at the top of the Photos grid and the group line in Settings (setupdl). */
+object StatusRowSizes {
+    /** The thin progress line under the row's text. */
+    val line: Dp = 3.dp
+    val icon: Dp = 20.dp
+}
+
+/** The tour: coach card, dots, spotlight and the demos (setupdl). */
+object TourSizes {
+    val cardMaxWidth: Dp = 360.dp
+    val nextPillHeight: Dp = 40.dp
+    val dot: Dp = 6.dp
+    val dotCurrentWidth: Dp = 18.dp
+    val dotGap: Dp = 6.dp
+    val ringStroke: Dp = 2.dp
+    val ringPad: Dp = 6.dp
+    val ringCorner: Dp = 20.dp
+    val liftRise: Dp = 6.dp
+    val pressRing: Dp = 64.dp
+    val actionChipHeight: Dp = 36.dp
+    val demoPicture: Dp = 280.dp
+    val tapRing: Dp = 48.dp
+    val offerIcon: Dp = 24.dp
+}

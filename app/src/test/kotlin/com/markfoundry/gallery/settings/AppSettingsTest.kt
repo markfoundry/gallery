@@ -16,8 +16,31 @@ class AppSettingsTest {
             gridDirection = GridDirection.BOTTOM_UP, uiStyle = UiStyle.DOT, saveEditMode = SaveEditMode.REPLACE,
             smartSearchEnabled = true, smartSearchCharging = false, smartSearchAuto = false,
             videoAutoplayMode = VideoAutoplay.WITH_SOUND, previewStrip = false, appIcon = AppIconChoice.SYSTEM,
+            smartFeaturesAsked = true, tourOfferDismissed = true, tourSeen = true,
         )
         assertEquals(s, AppSettings.fromJson(s.toJson()))
+    }
+
+    @Test
+    fun theSetupFlagsAreAdditiveAndDefaultToNotYetDone() {
+        // 26 Dec (setupdl): a file from before the keys reads "not asked, not offered, not seen", without a schema bump.
+        assertEquals(4, AppSettings.SCHEMA_VERSION)
+        val d = AppSettings()
+        assertEquals(false, d.smartFeaturesAsked)
+        assertEquals(false, d.tourOfferDismissed)
+        assertEquals(false, d.tourSeen)
+        val before = JSONObject(AppSettings(themeMode = ThemeMode.DARK).toJson()).apply {
+            remove("smartFeaturesAsked")
+            remove("tourOfferDismissed")
+            remove("tourSeen")
+        }.toString()
+        assertEquals(AppSettings(themeMode = ThemeMode.DARK), AppSettings.fromJson(before))
+        // Each flag is its own key.
+        assertEquals(AppSettings(smartFeaturesAsked = true), AppSettings.fromJson("""{"smartFeaturesAsked":true}"""))
+        assertEquals(AppSettings(tourOfferDismissed = true), AppSettings.fromJson("""{"tourOfferDismissed":true}"""))
+        assertEquals(AppSettings(tourSeen = true), AppSettings.fromJson("""{"tourSeen":true}"""))
+        // Anything that is not a boolean reads "not yet".
+        assertEquals(AppSettings(), AppSettings.fromJson("""{"smartFeaturesAsked":"yes","tourSeen":1}"""))
     }
 
     @Test

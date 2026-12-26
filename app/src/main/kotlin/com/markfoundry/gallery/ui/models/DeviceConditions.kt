@@ -1,0 +1,48 @@
+package com.markfoundry.gallery.ui.models
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+/** The network the phone is on right now, as far as the downloads care: an unmetered one (what they wait for), another one, or none. */
+enum class Connection { WIFI, MOBILE, NONE }
+
+/**
+ * What WorkManager's two constraints for a model download wait on, read from the phone: an unmetered network and a battery
+ * that is not low. WorkManager does not say which one a queued download is waiting for, so the screens ask the phone
+ * (the same two facts WorkManager's own trackers read). Nothing here polls: a value is read when asked for, and the
+ * battery is a flow of the system's own "low" and "okay" broadcasts that exists only while someone collects it.
+ */
+object DeviceConditions {
+    fun connection(context: Context): Connection {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return Connection.NONE
+        val caps = manager.getNetworkCapabilities(manager.activeNetwork) ?: return Connection.NONE
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return Connection.NONE
+        return if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) Connection.WIFI else Connection.MOBILE
+    }
+
+    /** The system's "battery low" state (WorkManager's `requiresBatteryNotLow` waits while it is true; API 28 and up has the flag). */
+    fun batteryLow(context: Context): Boolean =
+        context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false) == true
+
+    /** The battery state now, then every change the system announces. Registered while collected, nothing otherwise. */
+    fun batteryLowFlow(context: Context): Flow<Boolean> = callbackFlow {
+        val app = context.applicationContext
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, intent: Intent) {
+                trySend(intent.action == Intent.ACTION_BATTERY_LOW)
+            }
+        }
+        app.registerReceiver(receiver, IntentFilter().apply { addAction(Intent.ACTION_BATTERY_LOW); addAction(Intent.ACTION_BATTERY_OKAY) })
+        trySend(batteryLow(app))
+        awaitClose { app.unregisterReceiver(receiver) }
+    }.distinctUntilChanged()
+}

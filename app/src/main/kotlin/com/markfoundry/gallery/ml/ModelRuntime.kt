@@ -75,6 +75,20 @@ class ModelRuntime private constructor(private val app: Context) {
         download(model, mobileOnce)
     }
 
+    /**
+     * The setup step's answer (see [SmartSetup.plan]), on this runtime's own scope so it finishes even if the screen that asked
+     * is gone: the consent change first, as each model's own sheet would have written it, then [afterConsent] (the caller's
+     * settings part: "asked", and Smart search on), then the models that are not on the phone are queued, smallest first in
+     * the order of the enqueue (each has its own work, so they run side by side).
+     */
+    fun applySetup(answer: SetupAnswer, afterConsent: () -> Unit) {
+        scope.launch {
+            val plan = SmartSetup.plan(answer, ModelCatalog.all) { store.diskState(it) is ModelDisk.Ready }
+            SmartSetup.apply(plan, consent::update, afterConsent) { download(it) }
+            Log.i(TAG, "applySetup: queued=${plan.enqueue.size}")
+        }
+    }
+
     /** Cancel: stops the work and deletes everything unfinished. */
     fun cancel(model: CatalogModel) {
         cancelling.add(model.id)

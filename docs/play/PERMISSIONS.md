@@ -56,7 +56,7 @@ Why the Android photo picker is not sufficient:
 
 When asked how the permission is requested:
 
-> At first start, after a welcome screen that says what the app does and that nothing is sent anywhere. The system permission dialog follows. If the user declines, the app shows a page that explains how to turn access on in Android settings.
+> At first start, after a welcome screen that says what the app does and that nothing is sent anywhere. The system permission dialog follows, then one screen that asks, once, whether to download the files for the smart features on Wi-Fi (Download on Wi-Fi or Not now; nothing downloads before the tap). If the user declines the permission, the app shows a page that explains how to turn access on in Android settings.
 
 ## 3. Permissions no Play page names: say why, in case a reviewer asks
 
@@ -105,7 +105,7 @@ All five run through one WorkManager service declared as `dataSync` in the manif
 | 1 | People: Scan now | The user taps Scan now (People) | `ml/ScanWorker.kt` | `manual` is true |
 | 2 | Smart search: Scan now | The user taps Scan now (Smart search) | `ml/smart/SmartScanWorker.kt` | `manual` is true |
 | 3 | JPG to HEIC conversion | The user taps Convert (Cleanup) | `convert/ConvertWorker.kt` | Always, it is user-started |
-| 4 | Model download | The user taps Download on the consent sheet, or turned on Allow model downloads | `ml/ModelDownloadWorker.kt` | The download runs as foreground work when Android allows it |
+| 4 | Model download | The user taps Download on the consent sheet or on Download on Wi-Fi in the first-start step that lists the three models, or turned on Allow model downloads | `ml/ModelDownloadWorker.kt` | The download runs as foreground work when Android allows it |
 | 5 | Back up now (`feat/usbbackup`, not merged yet) | The user taps Back up now | `backup/BackupWorker.kt` | User-started |
 
 If Android refuses the foreground start (work began in the background, or the 6-hour budget is used), the code catches it and carries on as plain background work, resuming from its checkpoint later (`goForeground()` in `ScanWorker` and `SmartScanWorker`).
@@ -138,7 +138,7 @@ The form wants one entry for the type `dataSync`. Choose the use case "Local pro
 
 **Use case 4: model download:**
 
-> After the user taps Download on a sheet that names the files, their sizes and where they come from (or turns on Allow model downloads), the app downloads the AI model files that a feature needs (about 150 MB for Smart search, about 15 MB for Live Text, 4.6 MB for Cutout) over Wi-Fi, with a progress notification and Pause and Cancel actions. The download resumes where it stopped, and each file is checked against a fixed size and SHA-256 before it is used. Only the file is requested; none of the user's data is sent.
+> After the user taps Download on a sheet that names the files, their sizes and where they come from, or Download on Wi-Fi on the first-start screen that asks about all three together (or turns on Allow model downloads), the app downloads the AI model files that a feature needs (about 150 MB for Smart search, about 15 MB for Live Text, 4.6 MB for Cutout) over Wi-Fi, with a progress notification and Pause and Cancel actions. The download resumes where it stopped, and each file is checked against a fixed size and SHA-256 before it is used. Only the file is requested; none of the user's data is sent.
 
 **Use case 5: Back up now:**
 
@@ -184,7 +184,7 @@ Extra take for Android 14+: grant only a few photos and show the "Showing N sele
 
 ### Script D: Foreground service, Smart search Scan now and model download (about 85 s)
 
-1. 0:00 Open Settings > Smart search, off. Turn it on. A sheet names the model files, their sizes (about 150 MB), where they come from (huggingface.co) and what is sent (nothing of the user's).
+1. 0:00 Open Settings > Smart search, off (record this on a fresh install where the first-start question was answered Not now: Download on Wi-Fi there turns Smart search on and starts the downloads). Turn it on. A sheet names the model files, their sizes (about 150 MB), where they come from (huggingface.co) and what is sent (nothing of the user's).
 2. 0:20 Tap Download. Show the notification with progress and the Pause and Cancel actions. Pull down the shade.
 3. 0:35 Tap Pause, then resume. Say: "The download resumes where it stopped."
 4. 0:45 (Live Text and Cutout use the same sheet, the same notification and the same Pause and Cancel, with smaller sizes. Mention it in one sentence; do not film them separately.) When it finishes, tap "Scan now" for the index. Show the notification with the progress count.
