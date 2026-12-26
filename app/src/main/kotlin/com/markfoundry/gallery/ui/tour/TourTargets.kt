@@ -13,6 +13,13 @@ import androidx.compose.ui.layout.onGloballyPositioned
 /** The parts of the real screens the tour points at. */
 enum class TourTarget { SEARCH_TAB, VAULT_TOOL }
 
+/** The target of a stop: the search tip points at the Search tab, the Vault tip at the Vault tool; the two viewer tips at nothing (they play on their own stage). */
+fun tourTargetForStop(stop: TourStop): TourTarget? = when (stop) {
+    TourStop.SEARCH -> TourTarget.SEARCH_TAB
+    TourStop.VAULT -> TourTarget.VAULT_TOOL
+    TourStop.LIFT, TourStop.ZOOM -> null
+}
+
 /** The tab key of the Search tab (`Route.SEARCH`: a test keeps the two equal, so a renamed route cannot silently lose its spotlight). */
 const val SEARCH_TAB_KEY = "search"
 

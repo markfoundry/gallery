@@ -120,4 +120,36 @@ class TourPlanTest {
         assertTrue(TourFlow.start(full) is TourPhase.On)
         assertEquals(seen, TourFlow.ended(seen))
     }
+
+    @Test
+    fun aTourSurvivesARotation() {
+        val phase = TourFlow.next(TourFlow.start(full))
+        val back = TourFlow.restore(TourFlow.save(phase))
+        assertEquals(phase, back)
+        assertEquals(1, (back as TourPhase.On).state.index)
+        assertEquals(full, back.state.stops)
+    }
+
+    @Test
+    fun offIsSavedAsNothingAndReadsBackAsOff() {
+        assertEquals(emptyList<Int>(), TourFlow.save(TourPhase.Off))
+        assertEquals(TourPhase.Off, TourFlow.restore(emptyList()))
+    }
+
+    @Test
+    fun aDamagedSavedTourIsOffAndNeverACrash() {
+        assertEquals(TourPhase.Off, TourFlow.restore(listOf(0)))
+        assertEquals(TourPhase.Off, TourFlow.restore(listOf(2, 0, 1)))
+        assertEquals(TourPhase.Off, TourFlow.restore(listOf(-1, 0, 1)))
+        assertEquals(TourPhase.Off, TourFlow.restore(listOf(0, 0, 9)))
+        assertEquals(TourPhase.Off, TourFlow.restore(listOf(0, -3)))
+    }
+
+    @Test
+    fun theSearchAndVaultTipsPointAtTheirScreensAndTheViewerTipsAtNothing() {
+        assertEquals(TourTarget.SEARCH_TAB, tourTargetForStop(TourStop.SEARCH))
+        assertEquals(TourTarget.VAULT_TOOL, tourTargetForStop(TourStop.VAULT))
+        assertNull(tourTargetForStop(TourStop.LIFT))
+        assertNull(tourTargetForStop(TourStop.ZOOM))
+    }
 }

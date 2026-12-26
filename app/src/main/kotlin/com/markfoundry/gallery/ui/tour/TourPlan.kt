@@ -68,4 +68,20 @@ object TourFlow {
 
     /** The card's X: no more offers, the tour itself stays one tap away in Settings > About. */
     fun cardClosed(settings: AppSettings): AppSettings = settings.copy(tourOfferDismissed = true)
+
+    /**
+     * The tour as numbers, for a rotation or a process restart in the middle of it: the stop on screen first, then the stops
+     * (by position in [TourStop]). Off is an empty list.
+     */
+    fun save(phase: TourPhase): List<Int> = when (phase) {
+        TourPhase.Off -> emptyList()
+        is TourPhase.On -> listOf(phase.state.index) + phase.state.stops.map(TourStop::ordinal)
+    }
+
+    /** The phase [save] wrote; anything that does not read back as a tour (a stale or damaged value) is Off, never a crash. */
+    fun restore(saved: List<Int>): TourPhase {
+        val index = saved.firstOrNull() ?: return TourPhase.Off
+        val stops = saved.drop(1).map { TourStop.entries.getOrNull(it) ?: return TourPhase.Off }
+        return if (stops.isEmpty() || index !in stops.indices) TourPhase.Off else TourPhase.On(TourState(stops, index))
+    }
 }
