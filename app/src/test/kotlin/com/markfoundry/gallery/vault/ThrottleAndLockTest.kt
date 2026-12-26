@@ -87,14 +87,31 @@ class ThrottleAndLockTest {
     }
 
     @Test
-    fun clearingTheCountOnAFullDiskNeverThrowsAndTheStricterCountComesBackAfterARestart() {
+    fun aClearThatCannotBeWrittenDeletesTheFileSoARestartLoadsZero() {
+        val t = throttle()
+        t.fail(3)
+        env.durability.failSync = { true } // the disk is full: the zero cannot be written
+        t.succeeded() // never throws
+        assertEquals(0, t.failures)
+        assertFalse(file.exists()) // deleting needs no room, and a missing file loads as zero
+        assertEquals(0, throttle().failures)
+        env.durability.failSync = null
+        t.fail(2)
+        env.durability.failSync = { true }
+        t.reset() // the same for a reset
+        assertEquals(0, throttle().failures)
+    }
+
+    @Test
+    fun aFileThatCannotBeDeletedEitherNeverThrowsAndKeepsTheStricterCount() {
         val t = throttle()
         t.fail(3)
         env.durability.failSync = { true }
+        env.durability.failRemove = true
         t.succeeded()
         t.reset()
         assertEquals(0, t.failures)
-        assertEquals(3, throttle().failures) // the file still holds the older count: never a lower one
+        assertEquals(3, throttle().failures) // nothing could be changed on disk: never a lower count than the file holds
     }
 
     @Test

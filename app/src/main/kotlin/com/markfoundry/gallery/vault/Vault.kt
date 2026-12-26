@@ -380,6 +380,8 @@ class Vault(
         } catch (_: IOException) {
             return PinChange.NotSaved
         }
+        // Whoever changes the PIN has proved who they are (the old PIN, or the recovery code): no count from before may survive.
+        throttle.reset()
         _state.value = open.copy(mustChangePin = false)
         return PinChange.Changed
     }

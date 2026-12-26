@@ -175,6 +175,49 @@ class VaultTest {
         assertEquals(UnlockResult.NotSetUp, v.unlockWithRecoveryCode(code.text))
     }
 
+    private fun Vault.nineWrongTriesWithEraseOn() {
+        updateConfig { it.copy(wipeAfterFailures = 10) }
+        lock()
+        repeat(9) {
+            env.clock.advance(AttemptThrottle.MAX_WAIT_MS)
+            assertTrue(unlockWithPin("000001") is UnlockResult.WrongPin)
+        }
+    }
+
+    @Test
+    fun aCountThatCouldNotBeClearedOnAFullDiskIsNotBroughtBackByARestartToWipeTheVault() {
+        val (v, code) = env.created()
+        v.nineWrongTriesWithEraseOn()
+        env.durability.failSync = { true } // the disk is full
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text)) // the owner proved who they are; the zero cannot be written
+        env.durability.failSync = null
+        assertEquals(0, (env.vault().state.value as VaultState.Locked).failures) // the app dies right here: still zero, not nine
+        assertEquals(Vault.PinChange.Changed, v.changePin(null, "246813", "246813"))
+        val restarted = env.vault() // the process died: a new Vault over the same folder
+        assertEquals(0, (restarted.state.value as VaultState.Locked).failures)
+        env.clock.advance(AttemptThrottle.MAX_WAIT_MS)
+        assertTrue(restarted.unlockWithPin("000001") is UnlockResult.WrongPin) // one typo: not the tenth try, so not a wipe
+        assertTrue(restarted.exists())
+    }
+
+    @Test
+    fun theNewPinClearsACountThatNothingElseCouldClear() {
+        val (v, code) = env.created()
+        v.nineWrongTriesWithEraseOn()
+        env.durability.failSync = { true }
+        env.durability.failRemove = true // not even deleting the file works
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text))
+        env.durability.failSync = null
+        env.durability.failRemove = false
+        assertEquals(9, (env.vault().state.value as VaultState.Locked).failures) // the file still says nine
+        assertEquals(Vault.PinChange.Changed, v.changePin(null, "246813", "246813")) // a new PIN: the count goes with the old one
+        val restarted = env.vault()
+        assertEquals(0, (restarted.state.value as VaultState.Locked).failures)
+        env.clock.advance(AttemptThrottle.MAX_WAIT_MS)
+        assertTrue(restarted.unlockWithPin("000001") is UnlockResult.WrongPin)
+        assertTrue(restarted.exists())
+    }
+
     @Test
     fun theRecoveryCodeOpensAndForcesANewPin() {
         val (v, code) = env.created()

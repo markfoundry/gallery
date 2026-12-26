@@ -88,12 +88,20 @@ class AttemptThrottle internal constructor(
 
     /**
      * Clearing the count (a right PIN, a reset) or restarting a wait after the clock moved back changes memory first, then
-     * the file. When that write fails the file keeps the older, stricter count: a restart of the app brings it back, never
-     * a lower one. These must not throw: they run when the Vault is built, wiped and unlocked.
+     * the file. These must not throw: they run when the Vault is built, wiped and unlocked. When a restart of the wait
+     * cannot be written the file keeps the older, stricter count. A CLEARED count that cannot be written must not come back
+     * after a restart (the owner proved who they are; a stale 9 of 10 would then wipe the Vault on one typo), so the file is
+     * deleted instead, which needs no room: [load] reads a missing file as zero.
      */
     private fun save(s: State) {
         state = s
-        write(s)
+        if (!write(s) && s.failures == 0) removeFile()
+    }
+
+    private fun removeFile() {
+        durability.remove(file)
+        durability.remove(File(file.path + ".tmp")) // what the failed write left
+        file.parentFile?.let(durability::syncDir)
     }
 
     /** False when the file could not be written (the old file is still whole). */
