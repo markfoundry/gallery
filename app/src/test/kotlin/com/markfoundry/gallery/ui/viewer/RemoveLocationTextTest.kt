@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.viewer
 
+import com.markfoundry.gallery.actions.BackupPlan
 import com.markfoundry.gallery.actions.DateSaveMode
 import com.markfoundry.gallery.actions.LocationOutcome
 import com.markfoundry.gallery.actions.NewCopy
@@ -8,6 +9,7 @@ import com.markfoundry.gallery.actions.ReplaceProblem
 import com.markfoundry.gallery.settings.SaveEditMode
 import com.markfoundry.gallery.testItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -24,11 +26,23 @@ class RemoveLocationTextTest {
 
     @Test
     fun theDialogSaysUndoTakesBackAnEarlierEditWhenOneIsStillUndoable() {
-        val plain = RemoveLocationText.options(chain = false).first()
-        val chained = RemoveLocationText.options(chain = true).first()
+        val plain = RemoveLocationText.options(BackupPlan.NEW).first()
+        val chained = RemoveLocationText.options(BackupPlan.CHAINED).first()
         assertEquals(RemoveLocationText.FROM_FILE_LINE, plain.line)
         assertEquals(RemoveLocationText.FROM_FILE_CHAIN_LINE, chained.line)
         assertTrue(chained.line.contains("earlier edit"))
+    }
+
+    @Test
+    fun theDialogSaysPlainlyWhenThisStepHasNoUndoAndPromisesNothingWhenItDoesNotKnow() {
+        val none = RemoveLocationText.options(BackupPlan.NONE).first().line
+        val unsure = RemoveLocationText.options(BackupPlan.UNKNOWN).first().line
+        assertEquals(RemoveLocationText.FROM_FILE_NO_UNDO_LINE, none)
+        assertTrue(none.contains("Undo for this step is not available"))
+        assertFalse("no hour of Undo is promised", none.contains("Undo works for an hour"))
+        assertEquals(RemoveLocationText.FROM_FILE_UNSURE_LINE, unsure)
+        assertFalse(unsure.contains("Undo works for an hour"))
+        assertFalse(unsure.contains("earlier edit"))
     }
 
     @Test

@@ -136,14 +136,24 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
 
     /**
      * [keep] was interrupted after the pending copy became the kept file and before the note said so (a kill, or a note that could not be
-     * written): when the kept file is exactly the original the write note names, the note becomes the kept one. False otherwise (nothing changes).
+     * written): when the kept file is exactly the original the write note names, the note becomes the kept one, with the hour the original
+     * was taken at (the write note's), so a late recovery never extends how long a photo's location is kept; one already past the hour goes.
+     * False when there is nothing to finish (nothing changes).
      */
     @Synchronized
     fun finishKeep(id: Long): Boolean {
         val note = note(id)?.takeIf { it.state == BackupState.WRITING && !pendingFile(id).isFile } ?: return false
         if (!keptFile(id).isFile || Fingerprint.of(keptFile(id)) != note.original) return false
-        return DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT, atMs = now()).toJson())
+        if (now() - note.atMs >= KEEP_MS || now() < note.atMs) {
+            forget(id)
+            return true
+        }
+        return DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT).toJson())
     }
+
+    /** When the first kept backup expires (the hour of the oldest one), for the timer that deletes it; null with none. */
+    @Synchronized
+    fun nextExpiryMs(): Long? = ids().mapNotNull { note(it)?.takeIf { n -> n.state == BackupState.KEPT } }.minOfOrNull { it.atMs + KEEP_MS }
 
     /**
      * The write is done and checked, and an earlier replace of the same photo still has its backup ([previous]): that backup holds the

@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.markfoundry.gallery.actions.BackupPlan
 import com.markfoundry.gallery.actions.DateSaveMode
 import com.markfoundry.gallery.actions.LocationOutcome
 import com.markfoundry.gallery.actions.OriginalWrites
@@ -38,6 +39,8 @@ internal object RemoveLocationText {
     const val FROM_FILE = "Remove from the file"
     const val FROM_FILE_LINE = "Where it was taken is blanked in the file itself, everything else kept. Undo works for an hour."
     const val FROM_FILE_CHAIN_LINE = "Where it was taken is blanked in the file itself, everything else kept. Undo works for an hour, and it also takes back your earlier edit of this photo."
+    const val FROM_FILE_NO_UNDO_LINE = "Where it was taken is blanked in the file itself, everything else kept. Undo for this step is not available: the photo changed after your last edit."
+    const val FROM_FILE_UNSURE_LINE = "Where it was taken is blanked in the file itself, everything else kept. Undo is offered afterwards when it is available."
     const val COPY = "Save a copy without it"
     const val COPY_LINE = "A new copy next to the original has no location. The original keeps it."
     const val SAVE_COPY = "Save copy"
@@ -66,9 +69,20 @@ internal object RemoveLocationText {
         ReplaceOutcome.Declined, ReplaceOutcome.NeedsAccess -> EditorCopy.REPLACE_DECLINED
     }
 
-    /** [chain]: an earlier edit of this photo is still undoable, and Undo of this removal goes back past it ([ReplaceOutcome.Replaced.pastEarlierReplace]). */
-    fun options(chain: Boolean = false): List<SaveOption<DateSaveMode>> = listOf(
-        SaveOption(DateSaveMode.WRITE_FILE, FROM_FILE, if (chain) FROM_FILE_CHAIN_LINE else FROM_FILE_LINE),
+    /**
+     * [plan]: what the removal does about the photo's backup ([BackupPlan]): its own Undo, an Undo that also goes back past an earlier edit
+     * ([ReplaceOutcome.Replaced.pastEarlierReplace]), none (the photo changed after the backup was made), or not known yet.
+     */
+    fun options(plan: BackupPlan = BackupPlan.NEW): List<SaveOption<DateSaveMode>> = listOf(
+        SaveOption(
+            DateSaveMode.WRITE_FILE, FROM_FILE,
+            when (plan) {
+                BackupPlan.NEW -> FROM_FILE_LINE
+                BackupPlan.CHAINED -> FROM_FILE_CHAIN_LINE
+                BackupPlan.NONE -> FROM_FILE_NO_UNDO_LINE
+                BackupPlan.UNKNOWN -> FROM_FILE_UNSURE_LINE
+            },
+        ),
         SaveOption(DateSaveMode.COPY, COPY, COPY_LINE),
     )
 }
@@ -82,7 +96,7 @@ internal fun SaveEditMode.locationStart(): DateSaveMode = if (this == SaveEditMo
  * hide the place everywhere it reads it (map, trips, search, share) for one file.
  */
 @Composable
-internal fun RemoveLocationDialog(preferred: SaveEditMode, chain: Boolean, onDismiss: () -> Unit, onPick: (DateSaveMode) -> Unit) {
+internal fun RemoveLocationDialog(preferred: SaveEditMode, plan: BackupPlan, onDismiss: () -> Unit, onPick: (DateSaveMode) -> Unit) {
     var mode by rememberSaveable { mutableStateOf(preferred.locationStart()) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -90,7 +104,7 @@ internal fun RemoveLocationDialog(preferred: SaveEditMode, chain: Boolean, onDis
         title = { Text(RemoveLocationText.TITLE) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                SaveChoiceRows(RemoveLocationText.options(chain), mode, onSelect = { mode = it })
+                SaveChoiceRows(RemoveLocationText.options(plan), mode, onSelect = { mode = it })
             }
         },
         confirmButton = {

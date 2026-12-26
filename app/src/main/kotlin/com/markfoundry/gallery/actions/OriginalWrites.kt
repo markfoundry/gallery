@@ -26,8 +26,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What [OriginalWrites] borrows from [MediaActions]: its write access and its system dialog. */
@@ -113,8 +111,8 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
 
     fun canUndo(id: Long): Boolean = engine.canUndo(id)
 
-    /** A Remove location of [item] now would chain onto its kept backup (Undo takes back the earlier edit too). Reads the photo: off the main thread. */
-    fun chainsOnto(item: MediaItem): Boolean = engine.chainsOnto(item)
+    /** What a Remove location of [item] now would do about its backup, for the words the dialog says ([ReplaceEngine.backupFor]). Reads the photo: off the main thread. */
+    suspend fun backupFor(item: MediaItem): BackupPlan = withContext(Dispatchers.IO) { engine.backupFor(item) }
 
     /** A kept backup under an hour old, or a write of [id] that was not finished: the editor and Compress save a copy instead of writing over it. */
     fun holdsOriginal(id: Long): Boolean = backups.holdsOriginal(id, System.currentTimeMillis())
@@ -125,15 +123,12 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
     /** Kept backups an hour old go: when the app comes to the foreground, and an hour after a backup is made ([sweepLater]). */
     suspend fun sweepExpired() {
         withContext(Dispatchers.IO) { runCatching { engine.sweepExpired() } }
+        sweepLater()
     }
 
+    /** The timer for the first kept backup that is still to expire (a backup made now, or one a settled write left): [ExpirySweeper]. */
     private fun sweepLater() {
-        // Only the backups are captured: the engine reaches the Activity through its port, and this waits an hour.
-        val folder = backups
-        sweeper.launch {
-            delay(OriginalBackups.KEEP_MS + SWEEP_GRACE_MS)
-            runCatching { for (id in folder.ids()) PhotoWriteLocks.tryWithLock(id) { folder.expire(id) } }
-        }
+        expiry.arm(backups)
     }
 
     /** Once per process: old backups go and writes the app died in are put right ([ReplaceEngine.recover]). */
@@ -142,6 +137,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         // Set after the work, not before: a screen that is cancelled first must not skip the recovery for the whole process.
         val fixed = withContext(Dispatchers.IO) { runCatching { engine.recover() } }.onSuccess { recovered.set(true) }.getOrDefault(0)
         if (fixed > 0) Log.w(TAG, "recoverOnce: put $fixed interrupted writes right")
+        sweepLater()
     }
 
     /**
@@ -235,9 +231,9 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         if (item.isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
 
     /** [file] as a new item next to [item] (or in Pictures/ or Movies/ when its folder will not take it). */
-    private fun insert(item: MediaItem, file: File, name: String, takenMs: Long): NewCopy? {
+    private fun insert(item: MediaItem, file: File, name: String, takenMs: Long, durable: Boolean = false): NewCopy? {
         val fallback = if (item.isVideo) "Movies/" else "Pictures/"
-        val uri = LibraryCopies.insert(app, collectionOf(item), name, item.mime, listOf(item.relativePath, fallback), takenMs, file) ?: return null
+        val uri = LibraryCopies.insert(app, collectionOf(item), name, item.mime, listOf(item.relativePath, fallback), takenMs, file, durable) ?: return null
         val (stored, path) = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH), null, null)
             ?.use { c -> if (c.moveToFirst()) (c.getString(0) ?: name) to (c.getString(1) ?: item.relativePath) else null } ?: (name to item.relativePath)
         return NewCopy(ContentUris.parseId(uri), item.isVideo, stored, path, file.length())
@@ -317,7 +313,16 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
 
         override fun freeBytes(): Long = app.noBackupFilesDir.usableSpace
 
-        override fun saveAsCopy(item: MediaItem, file: File, name: String): Boolean = insert(item, file, name, 0L) != null
+        override fun saveAsCopy(item: MediaItem, file: File, name: String): Boolean {
+            // The backup this copy stands in for is deleted on a true: written through to storage, counted, and read back from the library.
+            val copy = insert(item, file, name, 0L, durable = true) ?: return false
+            val uri = uriOf(copy.id, copy.isVideo)
+            val back = runCatching { resolver.openInputStream(if (canReadLocation) MediaStore.setRequireOriginal(uri) else uri)?.use(Fingerprint::of) }.getOrNull()
+            if (CopyCheck.holds(file, back)) return true
+            runCatching { resolver.delete(uri, null, null) }.onFailure { Log.w(TAG, "saveAsCopy: could not remove a copy that did not match", it) }
+            Log.w(TAG, "saveAsCopy: the copy did not read back equal, so it was removed and the backup stays")
+            return false
+        }
 
         override fun changed(item: MediaItem) {
             // The uri stays: new thumbnail keys, and the old pictures leave memory. Then the library reads the row again
@@ -383,11 +388,8 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         private const val BUFFER = 256 * 1024
         private val recovered = AtomicBoolean(false)
 
-        /** Past the hour by a little, so the backup is surely old when the sweep reads it. */
-        private const val SWEEP_GRACE_MS = 5_000L
-
         /** Waits out the hour of each kept backup; the work is a few file reads, and it is lost with the process (the next start sweeps). */
-        private val sweeper = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val expiry = ExpirySweeper(CoroutineScope(SupervisorJob() + Dispatchers.IO))
     }
 }
 
