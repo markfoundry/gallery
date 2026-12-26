@@ -121,13 +121,16 @@ class MediaActions internal constructor(
 
     /**
      * Removes the files for good. Call only from the trash screen, or after the user confirmed. [onlyStillTrashed]: the Trash
-     * screen's list can be older than the Trash (Restore all just ran), so only what is still in the Trash when this runs goes.
+     * screen's list can be older than the Trash (Restore all just ran), so only what is still in the Trash when this runs goes;
+     * [onDeleting] then gets those items (before any is deleted), and only they go on the recently-deleted list.
      */
-    fun deletePermanently(items: List<MediaItem>, onlyStillTrashed: Boolean = false) {
-        // albums3: albums of the user's own drop these at their next reconcile instead of after the grace. An id that is
-        // still a live photo is kept by that reconcile, so one that was restored first is not hurt by being listed.
-        OrganizeStores.recentlyDeleted.add(items.map { it.id })
-        engine.run(BulkKind.DELETE, items, onlyStillTrashed = onlyStillTrashed)
+    fun deletePermanently(items: List<MediaItem>, onlyStillTrashed: Boolean = false, onDeleting: (List<MediaItem>) -> Unit = {}) {
+        // albums3: albums of the user's own drop these at their next reconcile instead of after the grace.
+        if (!onlyStillTrashed) OrganizeStores.recentlyDeleted.add(items.map { it.id })
+        engine.run(BulkKind.DELETE, items, onlyStillTrashed = onlyStillTrashed) { going ->
+            if (onlyStillTrashed) OrganizeStores.recentlyDeleted.add(going.map { it.id })
+            onDeleting(going)
+        }
     }
 
     /**
@@ -360,6 +363,8 @@ class MediaActions internal constructor(
         override fun progress(progress: ActionProgress?) {
             status()?.progress(progress)
         }
+
+        override fun trashUnreadable() = say(ActionText.TRASH_UNREADABLE)
 
         override fun stopped(kind: BulkKind, done: List<MediaItem>, total: Int) {
             val text = ActionText.stopped(kind, done.size, total) ?: return

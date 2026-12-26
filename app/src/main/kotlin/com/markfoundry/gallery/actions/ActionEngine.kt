@@ -55,6 +55,9 @@ interface ActionUi {
 
     /** The share sheet, once every item is ready. */
     fun share(prepared: List<Prepared>)
+
+    /** A permanent delete that checks the Trash could not read it, so it deleted none ([ActionEngine.run] `onlyStillTrashed`). */
+    fun trashUnreadable()
 }
 
 /**
@@ -79,27 +82,49 @@ class ActionEngine(
     /**
      * [onlyStillTrashed] (a permanent delete of what the Trash screen showed): once this action's turn comes, only the items
      * that are still in the Trash are deleted. A Restore all that ran first, or another app, may have taken some out since the
-     * screen's list was read, and those are live photos now. If the Trash cannot be read, nothing is deleted.
+     * screen's list was read, and those are live photos now. If the Trash cannot be read, nothing is deleted
+     * ([ActionUi.trashUnreadable]). [onFiltered] gets the items that are really going, before any is deleted, for whatever
+     * must follow the real list and not the screen's (a "Deleted N" count, the recently-deleted ids).
      */
-    fun run(kind: BulkKind, items: List<MediaItem>, stripLocation: Boolean = false, onlyStillTrashed: Boolean = false): Job? {
+    fun run(
+        kind: BulkKind,
+        items: List<MediaItem>,
+        stripLocation: Boolean = false,
+        onlyStillTrashed: Boolean = false,
+        onFiltered: (List<MediaItem>) -> Unit = {},
+    ): Job? {
         if (items.isEmpty()) return null
         return scope.launch {
             LOCK.withLock {
-                if (kind == BulkKind.SHARE) share(items, stripLocation) else write(kind, items, onlyStillTrashed && kind == BulkKind.DELETE)
+                if (kind == BulkKind.SHARE) share(items, stripLocation) else write(kind, items, onlyStillTrashed && kind == BulkKind.DELETE, onFiltered)
             }
         }
     }
 
-    private suspend fun write(kind: BulkKind, wanted: List<MediaItem>, onlyStillTrashed: Boolean) {
+    private suspend fun write(kind: BulkKind, wanted: List<MediaItem>, onlyStillTrashed: Boolean, onFiltered: (List<MediaItem>) -> Unit) {
         var items = wanted
+        var unreadable = false
         val done = ArrayList<MediaItem>(items.size)
         val refused = ArrayList<MediaItem>()
         val stopped = try {
             if (onlyStillTrashed) {
-                val trashed = withContext(io) { port.stillTrashed(wanted) }
-                items = wanted.filter { it.id in trashed }
+                val trashed = try {
+                    withContext(io) { port.stillTrashed(wanted) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (trashed == null) {
+                    unreadable = true
+                } else {
+                    items = wanted.filter { it.id in trashed }
+                    onFiltered(items)
+                }
             }
-            if (port.canManage) {
+            if (unreadable) {
+                // Nothing to write: the Trash could not be read.
+            } else if (port.canManage) {
                 chunked(kind, items) { item -> if (direct(kind, item)) done += item else refused += item }
             } else {
                 refused += items
@@ -114,6 +139,10 @@ class ActionEngine(
         finish {
             ui.progress(null)
             when {
+                unreadable -> {
+                    ui.changed()
+                    ui.trashUnreadable()
+                }
                 stopped -> {
                     ui.changed()
                     ui.stopped(kind, done, items.size)
@@ -241,6 +270,9 @@ object ActionText {
         BulkKind.DELETE -> "Could not delete. Try fewer items at once."
         BulkKind.SHARE -> "Could not share. Try fewer items at once."
     }
+
+    /** A permanent delete from the Trash screen whose Trash could not be read: it deleted none. */
+    const val TRASH_UNREADABLE = "Could not read the Trash, so no items were deleted."
 
     /** After Cancel: what was done, so the user knows where it stopped. Null for a share (nothing was sent). */
     fun stopped(kind: BulkKind, done: Int, total: Int): String? = when (kind) {
