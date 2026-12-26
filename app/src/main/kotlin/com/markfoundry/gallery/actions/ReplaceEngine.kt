@@ -326,20 +326,15 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             else -> {
                 // Our own writes leave a start of a file (they truncate, then write from the start): of the new bytes (up to the target's
                 // length) or, when putting the original back was cut short, of the pending copy (up to the original's). Anything else is
-                // another app's save: it is not written over, and what was there before our write stays as the kept original instead.
+                // another app's save: it is not written over, and what was there before our write is saved as a copy next to it instead.
                 when (foreignSave(item, note, pending, now)) {
                     null -> return false
                     true -> {
-                        // The pending copy is the only complete copy of what was there before our write. It stays as the kept original while
-                        // that hour lasts; any other way it goes (a date write, a chained write, an hour that is over), it is saved as a copy
-                        // first, and when that cannot be done the note waits for a later start.
-                        val becomesKept = note.keep && older == null && !backups.hourOver(note.atMs)
-                        if (!becomesKept && !port.saveAsCopy(item, pending, CopyNames.original(item.name))) return false
-                        when {
-                            note.keep && older == null -> keepFromRecovery(note)
-                            older != null -> backups.drop(note.id, older)
-                            else -> backups.forget(note.id)
-                        }
+                        // The pending copy is the only complete copy of what was there before our write, and the photo is another app's now.
+                        // It is saved as a copy next to the photo before it goes, at any hour (a hidden kept file would be deleted without
+                        // a word, and the failed write promised a put-back or a copy); when that cannot be done the note waits for a later start.
+                        if (!saveCopy(item, pending, chained = note.older != null)) return false
+                        if (older != null) backups.drop(note.id, older) else backups.forget(note.id)
                         return false
                     }
                     false -> Unit
@@ -347,7 +342,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 val back = runCatching { port.overwrite(item, pending) }.isSuccess && port.fingerprint(item) == note.original
                 if (back) {
                     settle()
-                } else if (port.saveAsCopy(item, pending, CopyNames.original(item.name))) {
+                } else if (saveCopy(item, pending, chained = note.older != null)) {
                     // Without write access the half-written photo stays; the first edit is saved as a copy, and the earlier backup follows the photo.
                     settleBroken(note.id, older, runCatching { port.fingerprint(item) }.getOrNull())
                 }
@@ -357,6 +352,13 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         }
         return false
     }
+
+    /**
+     * [file] as a new item next to [item] (verified by the port), false when that failed or threw. With [chained] the file is what an earlier
+     * edit left, not the camera original, and the name says so.
+     */
+    private fun saveCopy(item: MediaItem, file: File, chained: Boolean): Boolean =
+        runCatching { port.saveAsCopy(item, file, if (chained) CopyNames.earlier(item.name) else CopyNames.original(item.name)) }.getOrDefault(false)
 
     /**
      * Whether the photo [now] is another app's save rather than what one of our own writes (or the put-back of the original) left: true,
@@ -520,7 +522,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 return ReplaceOutcome.Failed(ReplaceProblem.RESTORED)
             }
         }
-        val saved = runCatching { port.saveAsCopy(item, pending, CopyNames.original(item.name)) }.getOrDefault(false)
+        val saved = saveCopy(item, pending, chained = previous != null)
         // The photo is not what the earlier backup was made for any more (it holds what the failed write left): the backup follows it.
         if (saved) settleBroken(item.id, previous, runCatching { port.fingerprint(item) }.getOrNull())
         port.changed(item)
@@ -615,6 +617,9 @@ enum class BackupPlan {
 object CopyNames {
     /** "IMG_1.jpg" -> "IMG_1_original.jpg": the original's bytes, saved when it could not be put back. */
     fun original(name: String): String = suffixed(name, "_original")
+
+    /** "IMG_1.jpg" -> "IMG_1_earlier.jpg": the photo as an earlier edit left it, saved when a later change of it could not be settled. */
+    fun earlier(name: String): String = suffixed(name, "_earlier")
 
     /** "IMG_1.jpg" -> "IMG_1_copy.jpg" (MediaStore numbers it when the name is taken). */
     fun copy(name: String): String = suffixed(name, "_copy")
