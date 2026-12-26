@@ -242,8 +242,10 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         when {
             now == note.original -> UndoPlan.UNKNOWN
             now == note.target -> UndoPlan.PUTS_BACK
-            runCatching { FileSource(kept).use { LocationStrip.plan(it) } }.getOrNull() is StripPlan.Strip -> UndoPlan.SAVES_COPY_WITH_LOCATION
-            else -> UndoPlan.SAVES_COPY
+            // Only a file read whole and found clean has no location to keep: one this app cannot read the location of (an unknown
+            // format, a note it cannot parse, a read that failed) keeps whatever it holds in the copy.
+            runCatching { FileSource(kept).use { LocationStrip.plan(it) } }.getOrNull() == StripPlan.Clean -> UndoPlan.SAVES_COPY
+            else -> UndoPlan.SAVES_COPY_WITH_LOCATION
         }
     } ?: UndoPlan.UNKNOWN
 
@@ -584,10 +586,10 @@ enum class UndoPlan {
     /** The photo still holds what the replace wrote: the original is written over it. */
     PUTS_BACK,
 
-    /** The photo changed since: the original is saved as a new item instead, and it holds a location, which the copy keeps. */
+    /** The photo changed since: the original is saved as a new item instead, and the copy keeps its location (it holds one, or this app cannot tell that it holds none). */
     SAVES_COPY_WITH_LOCATION,
 
-    /** The same, and the original holds no location this app finds. */
+    /** The same, and the original was read whole and holds no location. */
     SAVES_COPY,
 
     /** Anything else (nothing kept, no location access, the photo cannot be read, another write is busy, the photo already is the original). */

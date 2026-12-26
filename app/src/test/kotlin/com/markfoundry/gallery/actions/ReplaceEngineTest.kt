@@ -1815,6 +1815,14 @@ class ReplaceEngineTest {
     }
 
     @Test
+    fun anUndoPlanOfAnOriginalWhoseLocationThisAppCannotReadStillSaysWithItsLocation() {
+        // Bytes in no format this app reads (a damaged or unknown file): the copy keeps whatever they hold, and the label does not say otherwise.
+        replace()
+        phone.original.writeBytes(ByteArray(4_000) { (it * 3 + 9).toByte() })
+        assertEquals(UndoPlan.SAVES_COPY_WITH_LOCATION, undoPlan())
+    }
+
+    @Test
     fun anUndoPlanOfAPhotoThatAlreadyIsTheOriginalPromisesNothingBecauseUndoOnlyClearsTheBackup() {
         replace()
         phone.original.writeBytes(old)
