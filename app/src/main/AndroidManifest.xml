@@ -68,7 +68,11 @@
             android:exported="true" />
 
         <!-- The launcher entries. Exactly one is enabled at a time; the app enables one and then disables the other, so it always has one.
-             Dark is the default and the icon the app has always had, so a phone that never changes the "App icon" setting is never switched. -->
+             Dark is the default and the icon the app has always had. Updating from a build before the "App icon" setting moved the launcher
+             entry once (from .MainActivity to .LauncherDark); after that the entry never changes unless the user opts in.
+             FROZEN: the names .LauncherDark and .LauncherLight must never be renamed or removed. The package manager keeps each one's
+             enabled or disabled state across updates, longer than any manifest: a renamed or dropped alias can leave a phone with no launcher
+             entry at all (docs/ICON.md, "Frozen alias names"; LauncherManifestTest pins the two names). -->
         <activity-alias
             android:name=".LauncherDark"
             android:enabled="true"

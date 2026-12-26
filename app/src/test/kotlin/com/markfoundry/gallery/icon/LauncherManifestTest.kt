@@ -65,6 +65,25 @@ class LauncherManifestTest {
     }
 
     @Test
+    fun theAliasNamesAreFrozen() {
+        // The package manager keeps each alias's enabled state across updates, so a rename or a removal can leave a phone with no launcher
+        // entry (docs/ICON.md, "Frozen alias names"). The names are literals here ON PURPOSE: a rename of the manifest, Launcher and the
+        // reviewed list together must still fail this.
+        val dark = "com.markfoundry.gallery.LauncherDark"
+        val light = "com.markfoundry.gallery.LauncherLight"
+        assertEquals(dark, Launcher.DARK.alias)
+        assertEquals(light, Launcher.LIGHT.alias)
+        assertEquals(setOf("$packageName.LauncherDark", "$packageName.LauncherLight"), setOf(dark, light))
+        val aliases = components("activity-alias").map { it.android("name") }
+        assertTrue(".LauncherDark" in aliases && ".LauncherLight" in aliases)
+        val reviewed = File("../tools/play/release-manifest.reviewed.txt").readLines().map { it.trim() }
+        assertTrue("exported $dark" in reviewed && "exported $light" in reviewed)
+        // The rule is written where the next person changes the manifest, and in the doc.
+        assertTrue(manifestFile.readText().contains("FROZEN"))
+        assertTrue(File("../docs/ICON.md").readText().contains("Frozen alias names"))
+    }
+
+    @Test
     fun bothAliasesOpenMainActivityWithTheAppsLabelAndTheirOwnIcon() {
         val byName = entries.associateBy { it.android("name") }
         for ((name, icon) in mapOf(".LauncherDark" to "ic_launcher", ".LauncherLight" to "ic_launcher_light")) {
