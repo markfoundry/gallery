@@ -61,6 +61,22 @@ class ContourTest {
     }
 
     @Test
+    fun twoPixelsThatTouchOnlyAtACornerAreOneShapeOnlyIfTheMiddleOfTheirCellIsIn() {
+        fun grid(a: Int, b: Int, anti: Boolean) = ByteArray(6 * 6).also {
+            // Two bright pixels on a diagonal of one cell; the two others of that cell have value b.
+            if (!anti) {
+                it[2 * 6 + 2] = a.toByte(); it[3 * 6 + 3] = a.toByte(); it[2 * 6 + 3] = b.toByte(); it[3 * 6 + 2] = b.toByte()
+            } else {
+                it[2 * 6 + 3] = a.toByte(); it[3 * 6 + 2] = a.toByte(); it[2 * 6 + 2] = b.toByte(); it[3 * 6 + 3] = b.toByte()
+            }
+        }
+        for (anti in listOf(false, true)) {
+            assertEquals("middle out (average 127), anti=$anti", 2, Contour.trace(grid(255, 0, anti), 6, 6, tolerance = 0f).size)
+            assertEquals("middle in (average 187), anti=$anti", 1, Contour.trace(grid(255, 120, anti), 6, 6, tolerance = 0f).size)
+        }
+    }
+
+    @Test
     fun nothingGivesNoLoops() {
         assertTrue(Contour.trace(ByteArray(100), 10, 10).isEmpty())
     }
