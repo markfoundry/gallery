@@ -60,7 +60,8 @@ internal fun EditorTheme(settings: AppSettings?, content: @Composable (handBack:
             else -> {
                 val accent = EditorSchemes.accentForLightPrimary(outer.primary.toArgb())
                 val wallpaperLight = if (accent == null && dynamicColorAvailable()) dynamicLightColorScheme(context) else null
-                if (wallpaperLight != null && wallpaperLight.primary == outer.primary) {
+                // The check is repeated (wallpaperLight is only ever set when it holds) so lint sees the API 31 guard on the call below.
+                if (dynamicColorAvailable() && wallpaperLight != null && wallpaperLight.primary == outer.primary) {
                     galleryColorScheme(AppSettings.DEFAULT_ACCENT, dark = true, amoled = false, wallpaper = dynamicDarkColorScheme(context), neutralSurfaces = true)
                 } else {
                     galleryColorScheme(accent ?: AppSettings.DEFAULT_ACCENT, dark = true, amoled = false, wallpaper = null, neutralSurfaces = true)
