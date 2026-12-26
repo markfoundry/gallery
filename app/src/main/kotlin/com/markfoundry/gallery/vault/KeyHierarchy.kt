@@ -170,12 +170,28 @@ internal class KeyHierarchy(private val file: File, private val platform: VaultP
         platform.biometric?.delete()
     }
 
-    /** Replaces the recovery code. Export files made before keep opening with the old code. */
-    fun rotateRecovery(keys: VaultKeys): RecoveryCode {
+    /** A recovery code made in memory with its wrapper: the file does not know it until [commitRecovery]. */
+    class PendingRecovery internal constructor(val vaultId: String, val wrap: RecoveryWrap, val code: RecoveryCode) {
+        /** Never prints the code or the wrapper. */
+        override fun toString() = "PendingRecovery(hidden)"
+    }
+
+    /** Makes a new recovery code and its wrapper for [keys] without writing anything: the old code keeps working. */
+    fun prepareRecovery(keys: VaultKeys): PendingRecovery {
         val w = read()
         val code = RecoveryCode.generate()
-        write(w.copy(recovery = withBundle(keys) { recoveryWrap(w.vaultId, it, code) }))
-        return code
+        return PendingRecovery(w.vaultId, withBundle(keys) { recoveryWrap(w.vaultId, it, code) }, code)
+    }
+
+    /**
+     * Makes [pending] the recovery wrapper, in the same atomic file replace as every other change: a crash or a failed
+     * write leaves the old wrapper. The other wrappers are read again here, so a PIN or fingerprint change since
+     * [prepareRecovery] is kept. Export files made before keep opening with the old code.
+     */
+    fun commitRecovery(pending: PendingRecovery) {
+        val w = read()
+        if (w.vaultId != pending.vaultId) throw IOException("the new recovery code was made for another vault")
+        write(w.copy(recovery = pending.wrap))
     }
 
     /** Overwrites and deletes the wrappers, then the device and biometric keys: the data keys are gone for good. */

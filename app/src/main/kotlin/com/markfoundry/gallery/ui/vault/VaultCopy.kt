@@ -181,7 +181,9 @@ object VaultCopy {
     const val RECOVERY_FILE_NAME = "${AppInfo.SLUG}-vault-recovery.txt"
     const val RECOVERY_SAVED = "Saved the recovery code to a file"
     const val NEW_CODE_LEAVE = "Leave without saving the new code?"
-    const val NEW_CODE_LEAVE_BODY = "The old code no longer works. Without this one, only your PIN opens the Vault."
+    const val NEW_CODE_LEAVE_BODY = "Your old code still works. No change was made."
+    const val NEW_CODE_SAVED = "New recovery code is ready. The old one no longer works."
+    const val NEW_CODE_NOT_SAVED = "Could not save the new code. Your old code still works. Try again."
 
     /** The text of "Save as file": the code, the date and one line saying what it is. */
     fun recoveryFile(code: String, createdMs: Long, appName: String, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()) =

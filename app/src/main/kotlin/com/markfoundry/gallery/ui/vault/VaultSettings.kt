@@ -54,7 +54,7 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.vault.AutoLock
 import com.markfoundry.gallery.vault.PinRules
-import com.markfoundry.gallery.vault.RecoveryCode
+import com.markfoundry.gallery.vault.RecoveryDraft
 import com.markfoundry.gallery.vault.UnlockResult
 import com.markfoundry.gallery.vault.Vault
 import com.markfoundry.gallery.vault.VaultConfig
@@ -73,7 +73,8 @@ private sealed interface SettingsPage {
 
     data object NewCodePin : SettingsPage
 
-    class NewCode(val code: RecoveryCode) : SettingsPage
+    /** The new code is in memory only: the old one works until [Vault.confirmRecoveryCode] writes it. */
+    class NewCode(val draft: RecoveryDraft) : SettingsPage
 
     data object DeletePin : SettingsPage
 }
@@ -238,17 +239,35 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                     header = { VaultHeadline(Icons.Outlined.Key, VaultCopy.NEW_CODE_ROW, body = VaultCopy.NEW_CODE_ROW_BODY) },
                     label = VaultCopy.CURRENT_PIN,
                 )
-                is SettingsPage.NewCode -> RecoveryCodePage(
-                    code = p.code,
-                    vault = vault,
-                    session = session,
-                    confirmLabel = "Done",
-                    onConfirm = {
-                        haptics.perform(HapticFeedbackType.Confirm)
-                        page = SettingsPage.Main
-                        say("New recovery code is ready. The old one no longer works.")
-                    },
-                )
+                is SettingsPage.NewCode -> {
+                    var saving by remember(p.draft) { mutableStateOf(false) }
+                    RecoveryCodePage(
+                        code = p.draft.code,
+                        vault = vault,
+                        session = session,
+                        confirmLabel = "Done",
+                        onConfirm = { lastFour ->
+                            // The new code is written only now. A second tap while the first is writing is ignored.
+                            if (!saving) {
+                                saving = true
+                                scope.launch {
+                                    val saved = try {
+                                        controller.confirmRecoveryCode(p.draft, lastFour)
+                                    } finally {
+                                        saving = false
+                                    }
+                                    if (saved) {
+                                        haptics.perform(HapticFeedbackType.Confirm)
+                                        page = SettingsPage.Main
+                                        say(VaultCopy.NEW_CODE_SAVED)
+                                    } else {
+                                        say(VaultCopy.NEW_CODE_NOT_SAVED)
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
                 SettingsPage.DeletePin -> PinPrompt(
                     onPin = { pin ->
                         when (val r = controller.confirmPin(pin)) {

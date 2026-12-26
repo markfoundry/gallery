@@ -2,6 +2,7 @@ package com.markfoundry.gallery.vault
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.GeneralSecurityException
@@ -112,6 +113,21 @@ class SetupDraft internal constructor(internal val pin: String, internal val key
     /** [Vault.finishSetup] wrote the vault from this draft: a repeat confirm (two quick taps) is then a no-op. The vault keeps no reference to the draft. */
     @Volatile
     internal var committed: Boolean = false
+}
+
+/**
+ * A new recovery code that exists only in memory until [Vault.confirmRecoveryCode]: the old code and the PIN keep working
+ * and the key file is unchanged until then. Closing the page, or a lock, drops it. The vault keeps no reference to it.
+ */
+class RecoveryDraft internal constructor(internal val pending: KeyHierarchy.PendingRecovery, internal val sessionId: String) {
+    val code: RecoveryCode get() = pending.code
+
+    /** [Vault.confirmRecoveryCode] wrote it: a repeat confirm (two quick taps) is then a no-op. */
+    @Volatile
+    internal var committed: Boolean = false
+
+    /** Never prints the code. */
+    override fun toString() = "RecoveryDraft(hidden)"
 }
 
 sealed interface BiometricStart {
@@ -367,15 +383,37 @@ class Vault(
     val biometricOn: Boolean get() = hierarchy.biometricIv() != null
 
     /**
-     * Replaces the recovery code and returns the new one, to show once. Needs the current PIN: whoever holds an
-     * unlocked phone must not be able to swap the owner's way back in. Older export files keep the old code.
+     * Step 1 of a new recovery code: makes it in memory and returns it, to show once. Needs the current PIN: whoever holds
+     * an unlocked phone must not be able to swap the owner's way back in. The old code keeps working and the key file is
+     * unchanged until [confirmRecoveryCode].
      */
     @Synchronized
-    fun newRecoveryCode(currentPin: String): PinGated<RecoveryCode> {
+    fun newRecoveryCode(currentPin: String): PinGated<RecoveryDraft> {
         val open = requireOpen()
         return when (val c = checkPin(currentPin)) {
-            is PinCheck.Good -> PinGated.Done(hierarchy.rotateRecovery(open.store.keys()))
+            is PinCheck.Good -> PinGated.Done(RecoveryDraft(hierarchy.prepareRecovery(open.store.keys()), open.store.sessionId))
             is PinCheck.Bad -> PinGated.Denied(c.result)
+        }
+    }
+
+    /**
+     * Step 2: the user typed the new code's last 4 characters, so it was saved somewhere. Writes it, and the old code stops
+     * working; older export files keep the old code. False when the 4 characters do not match, when the vault locked since
+     * [draft] was made (a lock drops it), or when the write failed: the old code still works and this can be tried again.
+     * A repeat for a draft that was written is true and writes nothing.
+     */
+    @Synchronized
+    fun confirmRecoveryCode(draft: RecoveryDraft, typedLastFour: String): Boolean {
+        if (!draft.code.matchesLastFour(typedLastFour)) return false
+        if (draft.committed) return true
+        val open = _state.value as? VaultState.Open ?: return false
+        if (open.store.sessionId != draft.sessionId) return false
+        return try {
+            hierarchy.commitRecovery(draft.pending)
+            draft.committed = true
+            true
+        } catch (_: IOException) {
+            false
         }
     }
 

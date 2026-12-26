@@ -70,7 +70,9 @@ class VaultController(
     suspend fun changePin(currentPin: String?, pin: String, confirm: String): Vault.PinChange =
         withContext(io) { vault.changePin(currentPin, pin, confirm) }
 
-    suspend fun newRecoveryCode(currentPin: String): Vault.PinGated<RecoveryCode> = withContext(io) { vault.newRecoveryCode(currentPin) }
+    suspend fun newRecoveryCode(currentPin: String): Vault.PinGated<RecoveryDraft> = withContext(io) { vault.newRecoveryCode(currentPin) }
+
+    suspend fun confirmRecoveryCode(draft: RecoveryDraft, lastFour: String): Boolean = withContext(io) { vault.confirmRecoveryCode(draft, lastFour) }
 
     suspend fun confirmPin(currentPin: String): Vault.PinGated<Unit> = withContext(io) { vault.confirmPin(currentPin) }
 

@@ -389,13 +389,136 @@ class VaultTest {
         assertTrue(v.state.value is VaultState.Locked)
     }
 
+    private fun keysHash() = File(env.dir, "vault/keys.json").inputStream().use { sha256Hex(it) }
+
+    private fun Vault.draft(pin: String = "135790") = (newRecoveryCode(pin) as Vault.PinGated.Done).value
+
     @Test
-    fun aNewRecoveryCodeReplacesTheOldOne() {
+    fun aNewRecoveryCodeReplacesTheOldOneOnceConfirmed() {
         val (v, old) = env.created()
-        val fresh = (v.newRecoveryCode("135790") as Vault.PinGated.Done).value
+        val draft = v.draft()
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
         v.lock()
         assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(old.text))
-        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(fresh.text))
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.code.text))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+    }
+
+    @Test
+    fun theOldCodeAndThePinKeepWorkingUntilTheNewCodeIsConfirmed() {
+        val (v, old) = env.created()
+        val before = keysHash()
+        val draft = v.draft()
+        assertEquals(before, keysHash()) // making the code writes no key file
+        assertEquals(Vault.PinGated.Done(Unit), v.confirmPin("135790"))
+        v.lock()
+        assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(draft.code.text)) // not active yet
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(old.text))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        assertEquals(before, keysHash())
+    }
+
+    @Test
+    fun leavingThePageBeforeConfirmingLeavesTheKeyFileBytesIdentical() {
+        val (v, old) = env.created()
+        val file = File(env.dir, "vault/keys.json")
+        val bytes = file.readBytes()
+        v.draft() // shown, then the page is left (Home, rotation, auto-lock): the draft is dropped
+        v.lock()
+        assertEquals(bytes.toList(), file.readBytes().toList())
+        assertFalse(File(env.dir, "vault/keys.json.tmp").exists())
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(old.text))
+    }
+
+    @Test
+    fun aWrongLastFourWritesNothing() {
+        val (v, old) = env.created()
+        val draft = v.draft()
+        val before = keysHash()
+        val wrong = if (draft.code.lastFour == "0000") "1111" else "0000"
+        assertFalse(v.confirmRecoveryCode(draft, wrong))
+        assertEquals(before, keysHash())
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(old.text))
+    }
+
+    @Test
+    fun aFailedWriteKeepsTheOldWrapperAndCanBeTriedAgain() {
+        val (v, old) = env.created()
+        val draft = v.draft()
+        val before = keysHash()
+        env.durability.failSync = { true }
+        assertFalse(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        env.durability.failSync = null
+        assertEquals(before, keysHash())
+        assertEquals(Vault.PinGated.Done(Unit), v.confirmPin("135790"))
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour)) // the disk freed up: same draft, same code
+        v.lock()
+        assertEquals(UnlockResult.WrongCode, v.unlockWithRecoveryCode(old.text))
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.code.text))
+    }
+
+    @Test
+    fun afterAFailedWriteTheOldCodeAndThePinStillOpenTheVault() {
+        val (v, old) = env.created()
+        val draft = v.draft()
+        env.durability.failSync = { true }
+        assertFalse(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        env.durability.failSync = null
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(old.text))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+    }
+
+    @Test
+    fun aSecondConfirmOfTheSameCodeIsHarmlessAndWritesNothing() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        val written = keysHash()
+        env.durability.failSync = { true } // a second write would fail: it must not try
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        env.durability.failSync = null
+        assertEquals(written, keysHash())
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.code.text))
+    }
+
+    @Test
+    fun aLockBetweenTheTwoStepsDropsTheNewCode() {
+        val (v, old) = env.created()
+        val draft = v.draft()
+        val before = keysHash()
+        v.lock()
+        assertFalse(v.confirmRecoveryCode(draft, draft.code.lastFour)) // locked
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        assertFalse(v.confirmRecoveryCode(draft, draft.code.lastFour)) // unlocked again: still a new session
+        assertEquals(before, keysHash())
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(old.text))
+    }
+
+    @Test
+    fun theNewCodeKeepsAPinOrFingerprintChangedAfterItWasMade() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        assertEquals(Vault.PinChange.Changed, v.changePin("135790", "246813", "246813"))
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("246813")) // the newer PIN wrapper was not written back
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.code.text))
+    }
+
+    @Test
+    fun theDraftNeverPrintsTheCode() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        assertFalse(draft.toString().contains(draft.code.text.take(4)))
+        assertFalse(draft.pending.toString().contains(draft.code.lastFour))
     }
 
     @Test
