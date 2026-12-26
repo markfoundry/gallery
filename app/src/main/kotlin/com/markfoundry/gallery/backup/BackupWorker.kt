@@ -341,19 +341,26 @@ object BackupScheduler {
 
     /**
      * "When I open the app" was turned off: an automatic start that is only waiting (its retry, or the battery) is cancelled. One
-     * that is running is left to finish its work; its own retry ends at the worker's check of the setting. Off the main thread.
+     * that is running is left to finish its work (its own retry ends at the worker's check of the setting); the one exception is a
+     * start that begins in the instant between the look and the cancel, which then stops at its next chunk like any cancelled run:
+     * data safe, the ledger holds every file so far. The "Paused" line is Backup's alone, for both pieces of work: it goes with the
+     * cancelled start only when no "Back up now" is queued or running under it. Off the main thread.
      */
     fun cancelWaitingAutomatic(context: Context) {
         val app = context.applicationContext
         scope.launch {
             val wm = WorkManager.getInstance(app)
-            val waiting = wm.getWorkInfosForUniqueWork(UNIQUE_AUTO).get().any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
-            if (waiting) {
-                wm.cancelUniqueWork(UNIQUE_AUTO)
-                Perf.status.clear(BackupPass.JOB)
-            }
+            if (!waiting(wm.getWorkInfosForUniqueWork(UNIQUE_AUTO).get().map { it.state })) return@launch
+            wm.cancelUniqueWork(UNIQUE_AUTO)
+            if (clearsLine(wm.getWorkInfosForUniqueWork(UNIQUE_NOW).get().map { it.state })) Perf.status.clear(BackupPass.JOB)
         }
     }
+
+    /** Whether any piece of work with these [states] is only waiting to start (queued, or blocked behind another). */
+    internal fun waiting(states: List<WorkInfo.State>): Boolean = states.any { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED }
+
+    /** Whether the "Paused" line may go with a cancelled automatic start: not while a "Back up now" with these [states] is queued or running. */
+    internal fun clearsLine(nowStates: List<WorkInfo.State>): Boolean = !waiting(nowStates) && nowStates.none { it == WorkInfo.State.RUNNING }
 
     /** "Stop": what was copied stays, and the next run goes on from there. */
     fun stop(context: Context) {

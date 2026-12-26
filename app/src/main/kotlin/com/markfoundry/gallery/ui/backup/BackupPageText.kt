@@ -5,6 +5,9 @@ import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupText
 import com.markfoundry.gallery.domain.SizeFormat
+import com.markfoundry.gallery.perf.Reason
+import com.markfoundry.gallery.perf.ScanCondition
+import com.markfoundry.gallery.perf.ScanStatusText
 import java.util.Locale
 
 /** Whether the chosen destination can be written to right now. */
@@ -38,8 +41,20 @@ object BackupPageText {
         return "${SizeFormat.count(w.done.coerceIn(0, w.total), locale)} of ${SizeFormat.count(w.total, locale)} files$bytes"
     }
 
-    /** The scan status line under the progress: a pause says that the backup goes on by itself ("Paused: phone is warm. It will continue on its own."). */
-    fun pausedLine(line: String): String = if (line.startsWith("Paused")) "$line. It will continue on its own." else line
+    /**
+     * The scan status line under the progress, with what the user can do about a pause. Heat and low memory pass by themselves
+     * ("Paused: phone is warm. It will continue on its own."); battery saver and a low battery do not (the run is tried again
+     * after longer and longer waits, up to hours, and only starts once they are gone), so they say what to change. Null: nothing to say.
+     */
+    fun pausedLine(c: ScanCondition): String? {
+        val line = ScanStatusText.line(c) ?: return null
+        if (c !is ScanCondition.Paused) return line
+        return when (c.reason) {
+            Reason.BATTERY_SAVER -> "$line. Turn off battery saver to back up now."
+            Reason.LOW_BATTERY -> "$line. Charge the phone to back up now."
+            else -> "$line. It will continue on its own."
+        }
+    }
 
     /** How far the bar goes: by bytes when they are known (one big video should not read as one file of many), else by files. */
     fun fraction(w: BackupWorkState): Float = when {

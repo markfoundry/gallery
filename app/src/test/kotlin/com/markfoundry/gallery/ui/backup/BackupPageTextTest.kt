@@ -2,8 +2,11 @@ package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupWorkState
+import com.markfoundry.gallery.perf.Reason
+import com.markfoundry.gallery.perf.ScanCondition
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -77,9 +80,18 @@ class BackupPageTextTest {
     }
 
     @Test
-    fun aPausedLineSaysTheBackupGoesOnByItselfAndOtherLinesAreLeftAlone() {
-        assertEquals("Paused: phone is warm. It will continue on its own.", BackupPageText.pausedLine("Paused: phone is warm"))
-        assertEquals("Paused: battery saver is on. It will continue on its own.", BackupPageText.pausedLine("Paused: battery saver is on"))
-        assertEquals("Slowed: low memory", BackupPageText.pausedLine("Slowed: low memory"))
+    fun aPauseForHeatOrMemoryGoesByItselfAndOneForTheBatteryNamesWhatToChange() {
+        assertEquals("Paused: phone is warm. It will continue on its own.", BackupPageText.pausedLine(ScanCondition.Paused(Reason.THERMAL)))
+        assertEquals("Paused: low memory. It will continue on its own.", BackupPageText.pausedLine(ScanCondition.Paused(Reason.LOW_MEMORY)))
+        // The retries come after longer and longer waits and run only once these are gone: "on its own" would be false for someone who keeps them.
+        assertEquals("Paused: battery saver is on. Turn off battery saver to back up now.", BackupPageText.pausedLine(ScanCondition.Paused(Reason.BATTERY_SAVER)))
+        assertEquals("Paused: battery is low. Charge the phone to back up now.", BackupPageText.pausedLine(ScanCondition.Paused(Reason.LOW_BATTERY)))
+    }
+
+    @Test
+    fun otherLinesAreLeftAloneAndARunningScanHasNothingToSay() {
+        assertEquals("Slowed: low memory", BackupPageText.pausedLine(ScanCondition.Slowed(Reason.LOW_MEMORY)))
+        assertEquals("Waiting: Smart search is scanning", BackupPageText.pausedLine(ScanCondition.Waiting("Smart search")))
+        assertNull(BackupPageText.pausedLine(ScanCondition.Running))
     }
 }

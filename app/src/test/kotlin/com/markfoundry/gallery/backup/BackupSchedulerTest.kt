@@ -1,7 +1,10 @@
 package com.markfoundry.gallery.backup
 
+import androidx.work.WorkInfo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -20,5 +23,24 @@ class BackupSchedulerTest {
     fun theTagOfBothIsTheOneStopAndThePageFollow() {
         assertEquals("photo-backup-now", BackupScheduler.TAG)
         assertNotEquals(BackupScheduler.TAG, BackupScheduler.uniqueFor(auto = true))
+    }
+
+    @Test
+    fun aStartIsWaitingWhileItIsQueuedOrBlockedAndNotWhileItRunsOrIsOver() {
+        assertTrue(BackupScheduler.waiting(listOf(WorkInfo.State.ENQUEUED)))
+        assertTrue(BackupScheduler.waiting(listOf(WorkInfo.State.SUCCEEDED, WorkInfo.State.BLOCKED)))
+        assertFalse("a running copy is never cancelled by the switch", BackupScheduler.waiting(listOf(WorkInfo.State.RUNNING)))
+        assertFalse(BackupScheduler.waiting(listOf(WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED, WorkInfo.State.FAILED)))
+        assertFalse(BackupScheduler.waiting(emptyList()))
+    }
+
+    @Test
+    fun theSharedPausedLineGoesWithACancelledStartOnlyWhenNoBackUpNowIsQueuedOrRunning() {
+        assertTrue(BackupScheduler.clearsLine(emptyList()))
+        assertTrue(BackupScheduler.clearsLine(listOf(WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED)))
+        // A queued "Back up now" that was deferred owns the line as much as the start that was cancelled.
+        assertFalse(BackupScheduler.clearsLine(listOf(WorkInfo.State.ENQUEUED)))
+        assertFalse(BackupScheduler.clearsLine(listOf(WorkInfo.State.BLOCKED)))
+        assertFalse(BackupScheduler.clearsLine(listOf(WorkInfo.State.RUNNING)))
     }
 }
