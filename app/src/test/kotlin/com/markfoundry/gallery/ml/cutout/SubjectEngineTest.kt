@@ -169,26 +169,43 @@ class SubjectEngineTest {
     }
 
     @Test
-    fun theWholeMatteDropsSpecksButKeepsEverySubject() {
-        val s = scene()
-        val engine = SubjectEngine(RedModel())
-        val whole = engine.whole(engine.matte(s.source))
-        assertEquals(255, alphaAt(whole, s, 200, 300))
-        assertEquals(255, alphaAt(whole, s, 580, 260))
-        assertEquals(0, alphaAt(whole, s, 703, 23))
-    }
-
-    @Test
-    fun noPressPicksTheBiggestSubject() {
+    fun withoutAPickTheCutOutIsTheModelsWholeAnswerAsItIs() {
         val s = scene()
         val engine = SubjectEngine(RedModel())
         val pass1 = engine.matte(s.source)
-        val label = engine.choose(pass1, null)!!
-        assertEquals(pass1.labeling.area(label), (1..pass1.labeling.count).maxOf { pass1.labeling.area(it) })
+        // Nothing is cut away from pass 1 itself (the Cut out screen with no pick uses it as it is): both subjects and the speck are in it...
+        assertEquals(null, pass1.layers)
+        assertEquals(255, alphaAt(pass1, s, 200, 300))
+        assertEquals(255, alphaAt(pass1, s, 580, 260))
+        assertEquals("the speck stays", 255, alphaAt(pass1, s, 703, 23))
+        // ...while a pick keeps its own part only.
+        val label = engine.choose(pass1, PressPoint(580f / 800, 260f / 600, 0.015f))!!
+        val picked = engine.subject(pass1, label, s.source)
+        assertEquals(255, alphaAt(picked, s, 580, 260))
+        assertEquals(0, alphaAt(picked, s, 200, 300))
+        assertEquals(0, alphaAt(picked, s, 703, 23))
     }
 
     @Test
-    fun aSmallPocketInsideTheSubjectIsClosedButABigGapIsKept() {
+    fun withoutAPickAThinThingAndAGapBetweenPartsAreKept() {
+        // A block with a leash: a 4 px wide red line, 60 px long, leaving it; and a ring (a red block with a 40 x 40 window).
+        val s = Scene(800, 600, red, blue, intArrayOf(100, 100, 300, 300), intArrayOf(300, 198, 360, 202), intArrayOf(500, 100, 700, 300))
+        val ring = IntArray(s.w * s.h) { s.pixels[it] }
+        for (y in 180 until 220) for (x in 560 until 640) ring[y * s.w + x] = blue
+        val source = object : PixelSource {
+            override val width = s.w
+            override val height = s.h
+            override fun readRows(firstRow: Int, rows: Int, into: IntArray) = System.arraycopy(ring, firstRow * s.w, into, 0, rows * s.w)
+        }
+        val engine = SubjectEngine(RedModel())
+        val pass1 = engine.matte(source)
+        val all = pass1.alpha(s.w, s.h)
+        assertEquals("the window of the ring is open: its background is not filled", 0, all[200 * s.w + 600].toInt() and 0xFF)
+        assertTrue("the leash is still there: ${all[200 * s.w + 330].toInt() and 0xFF}", (all[200 * s.w + 330].toInt() and 0xFF) > 100)
+    }
+
+    @Test
+    fun aPressedPartGetsItsSmallPocketsClosed() {
         // A red block with a 3 x 3 pixel blue hole (about one matte cell) and a big blue window.
         val s = Scene(800, 600, red, blue, intArrayOf(100, 100, 700, 500))
         val holey = IntArray(s.w * s.h) { s.pixels[it] }
@@ -200,9 +217,19 @@ class SubjectEngineTest {
             override fun readRows(firstRow: Int, rows: Int, into: IntArray) = System.arraycopy(holey, firstRow * s.w, into, 0, rows * s.w)
         }
         val engine = SubjectEngine(RedModel())
-        val whole = engine.whole(engine.matte(source))
-        assertEquals("the speck of blue is closed", 255, whole.alpha(s.w, s.h)[301 * s.w + 301].toInt() and 0xFF)
-        assertEquals("the big window stays open", 0, whole.alpha(s.w, s.h)[200 * s.w + 520].toInt() and 0xFF)
+        val pass1 = engine.matte(source)
+        val picked = engine.subject(pass1, engine.choose(pass1, PressPoint(0.3f, 0.6f, 0.015f))!!, source)
+        assertEquals("the speck of blue is closed", 255, picked.alpha(s.w, s.h)[301 * s.w + 301].toInt() and 0xFF)
+        assertEquals("the big window stays open", 0, picked.alpha(s.w, s.h)[200 * s.w + 520].toInt() and 0xFF)
+    }
+
+    @Test
+    fun noPressPicksTheBiggestSubject() {
+        val s = scene()
+        val engine = SubjectEngine(RedModel())
+        val pass1 = engine.matte(s.source)
+        val label = engine.choose(pass1, null)!!
+        assertEquals(pass1.labeling.area(label), (1..pass1.labeling.count).maxOf { pass1.labeling.area(it) })
     }
 
     @Test

@@ -63,7 +63,4 @@ object CutoutRunner {
         cache.putSubject(key, part, result!!)
         return result!!
     }
-
-    /** Every part that is not a speck, with its pockets closed: what the Cut out screen shows without a pick. */
-    fun whole(pass1: CutoutResult): CutoutResult = SubjectEngine { throw IllegalStateException("whole needs no model") }.whole(pass1)
 }

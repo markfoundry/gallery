@@ -111,13 +111,6 @@ class SubjectEngine(private val model: MatteModel) {
     /** Pass 1: the model on the whole photo. */
     fun matte(source: PixelSource, cancelled: () -> Boolean = Matte.NEVER, onStage: (CutoutStage) -> Unit = {}): CutoutResult = engine.run(source, cancelled, onStage)
 
-    /** The Cut out screen's default: every part that is not a speck, with its pockets closed. Unchanged when nothing is big enough. */
-    fun whole(pass1: CutoutResult): CutoutResult {
-        val keep = SubjectPicker.keepers(pass1.labeling)
-        if (keep.none { it }) return pass1
-        return pass1.withLayers(listOf(MatteLayer(0f, 0f, 1f, 1f, PickedMatte.of(pass1.matte, pass1.labeling, keep))))
-    }
-
     /** The part of [pass1] under [press], or the biggest one without a press (what "Lift subject" does for a screen reader); null when there is none. */
     fun choose(pass1: CutoutResult, press: PressPoint?): Int? {
         val lab = pass1.labeling

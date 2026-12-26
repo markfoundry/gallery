@@ -131,7 +131,7 @@ internal class CutoutSession(
                     return@launch
                 }
                 val found = withContext(Dispatchers.Default) {
-                    if (label != null) CutoutRunner.subject(context, item, whole, label, preview, cancelled) else CutoutRunner.whole(whole)
+                    if (label != null) CutoutRunner.subject(context, item, whole, label, preview, cancelled) else whole // no pick: everything the model found, as it is
                 }
                 result = found
                 // The first picture is drawn before the screen switches, so the reveal never shows an empty frame.
