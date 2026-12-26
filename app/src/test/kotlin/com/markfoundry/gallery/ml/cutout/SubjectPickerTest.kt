@@ -51,19 +51,21 @@ class SubjectPickerTest {
     }
 
     @Test
-    fun specksAreNeverASubjectEvenUnderTheFinger() {
-        // 40 x 40 = 1600 cells: 0.3% is 4.8 cells. A 2 x 2 speck (4 cells) is dropped, a 3 x 2 part (6 cells) is kept.
+    fun aSpeckIsASubjectOnlyWhenTheFingerIsOnIt() {
+        // 40 x 40 = 1600 cells: 0.3% is 4.8 cells. A 2 x 2 speck (4 cells) is below it, a 3 x 2 part (6 cells) is above.
         val l = grid(intArrayOf(2, 2, 4, 4), intArrayOf(20, 20, 23, 22), intArrayOf(30, 30, 38, 38))
-        assertNull("a press on the speck, nothing else near", pick(l, 3f, 3f, 2f))
+        assertEquals("on the speck: it is what is lifted", 1, pick(l, 3f, 3f, 2f))
+        assertNull("next to the speck, within the slop: nothing", pick(l, 5.5f, 3f, 2f))
         assertEquals(2, pick(l, 21f, 21f, 2f))
         val keep = SubjectPicker.keepers(l)
-        assertEquals(listOf(false, false, true, true), keep.toList())
+        assertEquals("the speck is still not a keeper", listOf(false, false, true, true), keep.toList())
     }
 
     @Test
-    fun aPressOnASpeckNextToARealSubjectPicksTheSubjectWithinTheSlop() {
+    fun aPressBesideASpeckNextToARealSubjectPicksTheSubjectWithinTheSlop() {
         val l = grid(intArrayOf(2, 2, 4, 4), intArrayOf(6, 2, 16, 12))
-        assertEquals(2, pick(l, 3f, 3f, 4f))
+        assertEquals(2, pick(l, 4.5f, 3f, 4f))
+        assertEquals("on the speck itself, the speck", 1, pick(l, 3f, 3f, 4f))
     }
 
     @Test

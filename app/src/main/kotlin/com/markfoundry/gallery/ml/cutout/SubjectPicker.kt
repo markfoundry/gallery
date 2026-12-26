@@ -36,7 +36,7 @@ object SubjectPicker {
     /**
      * The part under a press at ([x], [y]) in cells (0 to the grid's width and height). One cell measures [cellW] x [cellH] in
      * whatever unit [slop] is in (the photo's pixels, or a fraction of its long side). The part nearest the press within [slop]
-     * wins (a press inside a part is at distance 0, so that part); else null. Equally near parts: the bigger, then the lower label.
+     * wins (a press inside a part is at distance 0, so that part); else null. A part under [MIN_SHARE] counts only when the press is on it. Equally near parts: the bigger, then the lower label.
      */
     fun choose(lab: Labeling, x: Float, y: Float, cellW: Float, cellH: Float, slop: Float): Int? {
         if (lab.count == 0 || cellW <= 0f || cellH <= 0f) return null
@@ -52,7 +52,8 @@ object SubjectPicker {
         for (yy in max(0, cy - ry)..min(h - 1, cy + ry)) {
             for (xx in max(0, cx - rx)..min(w - 1, cx + rx)) {
                 val l = lab.labels[yy * w + xx]
-                if (l == 0 || !keep[l]) continue
+                // A speck is never picked by being near; it is when the finger is on it (a small thing, zoomed in on).
+                if (l == 0 || (!keep[l] && !(xx == cx && yy == cy))) continue
                 // The press to the nearest point of this cell, in the photo's unit.
                 val dx = max(max(xx - x, x - (xx + 1)), 0f) * cellW
                 val dy = max(max(yy - y, y - (yy + 1)), 0f) * cellH
