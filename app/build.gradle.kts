@@ -69,6 +69,10 @@ android {
     }
 
     buildTypes {
+        // Spike branch only: the debug build installs beside the real one (own package, own data) instead of over it.
+        debug {
+            applicationIdSuffix = ".spike"
+        }
         release {
             // The upload key when keystore.properties is there, else the debug key (local use only, see requireUploadKey below).
             signingConfig = signingConfigs.getByName(if (uploadKey != null) "upload" else "debug")

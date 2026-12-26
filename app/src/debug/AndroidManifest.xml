@@ -27,5 +27,11 @@
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:theme="@style/Theme.Gallery" />
+        <!-- Spike (branch spike/promptseg, never merged): EdgeTAM, SlimSAM and u2netp on a folder of pictures. Needs DUMP, which only adb's shell holds. -->
+        <activity
+            android:name=".spike.PromptSegHarnessActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@style/Theme.Gallery" />
     </application>
 </manifest>
