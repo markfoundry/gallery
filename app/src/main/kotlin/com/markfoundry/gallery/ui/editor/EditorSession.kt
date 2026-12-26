@@ -37,6 +37,7 @@ import com.markfoundry.gallery.settings.SaveEditMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -261,7 +262,9 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
                 Log.w(TAG, "EditorSession.replace: out of memory for ${item.id}", e)
                 SaveResult.of(e)
             } finally {
-                withContext(Dispatchers.IO) { rendered?.dir?.deleteRecursively() }
+                // NonCancellable: when the screen goes away mid-replace this coroutine is cancelled, and a plain withContext would throw
+                // here before the render folder was deleted (and before `saving` was cleared).
+                withContext(NonCancellable + Dispatchers.IO) { rendered?.dir?.deleteRecursively() }
                 saving = null
             }
         }
