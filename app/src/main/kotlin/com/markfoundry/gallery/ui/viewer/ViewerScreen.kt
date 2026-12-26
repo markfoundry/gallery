@@ -699,12 +699,12 @@ private fun ViewerContent(
                     modifier = pageModifier,
                     onOpenWith = { if (!ViewerIntents.openWith(context, item)) say("No app on this phone can open this") }, // formats
                     onShare = { actions.share(listOf(item), settings.stripLocationOnShare) }, // formats
-                    // Motion Photos keep hold-to-play (and the probe is asynchronous: until it answers, a press and hold may lift).
-                    onLiftSubject = if (isCurrent && lift.supports(item) && !motionPhotos.isMotion(item.id)) ({ lift.liftMain(item) }) else null,
+                    // Motion Photos keep hold-to-play; until the probe has answered for a photo the lift stays off, so a hold is never taken from the clip.
+                    onLiftSubject = if (isCurrent && lift.supports(item) && !motionPhotos.mayBeMotion(item.id)) ({ lift.liftMain(item) }) else null,
                     overlay = {
                         MotionOverlay(item, motionPhotos, video)
                         LiveTextOverlay(item, live, zoom)
-                        SubjectLiftOverlay(item, lift, zoom, enabled = isCurrent && lift.supports(item) && !motionPhotos.isMotion(item.id))
+                        SubjectLiftOverlay(item, lift, zoom, enabled = isCurrent && lift.supports(item) && !motionPhotos.mayBeMotion(item.id))
                     },
                 )
             }
