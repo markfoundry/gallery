@@ -84,6 +84,7 @@ import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.domain.CollectionKind
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.NavBarStyle
+import com.markfoundry.gallery.settings.Page
 import com.markfoundry.gallery.settings.StartTab
 import com.markfoundry.gallery.ui.albums.AlbumDetailScreen
 import com.markfoundry.gallery.ui.albums.AlbumHubSheets
@@ -121,6 +122,7 @@ import com.markfoundry.gallery.ui.memories.MemoriesEntry
 import com.markfoundry.gallery.ui.memories.MemoryStrip
 import com.markfoundry.gallery.ui.onboarding.LibraryLoading
 import com.markfoundry.gallery.ui.onboarding.ManageMediaOffer
+import com.markfoundry.gallery.ui.models.SmartFeaturesRow
 import com.markfoundry.gallery.ui.onboarding.PartialAccessBanner
 import com.markfoundry.gallery.ui.onboarding.PermissionGate
 import com.markfoundry.gallery.ui.onboarding.SmartFeaturesGate
