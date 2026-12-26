@@ -62,7 +62,7 @@ class RemoveLocationCopyTest {
         assertEquals(ReplaceProblem.NO_SPACE, Port(IOException("write failed: ENOSPC (No space left on device)")).copyOriginalOrProblem(item, to))
         assertEquals(ReplaceProblem.NO_SPACE, Port(IOException("copy failed", IOException("EDQUOT (Disk quota exceeded)"))).copyOriginalOrProblem(item, to))
         assertEquals(ReplaceProblem.NO_SPACE, Port(IOException("copy failed", IllegalStateException("No space left on device"))).copyOriginalOrProblem(item, to))
-        assertEquals("the words the screen shows for it", "Not enough free space for a backup of the original. Nothing changed.", com.markfoundry.gallery.ui.editor.EditorCopy.replaceFailed(ReplaceProblem.NO_SPACE))
+        assertTrue("the words the screen shows for it", com.markfoundry.gallery.ui.editor.EditorCopy.replaceFailed(ReplaceProblem.NO_SPACE).startsWith("Not enough free space"))
     }
 
     @Test

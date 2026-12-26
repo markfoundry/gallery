@@ -449,7 +449,7 @@ class VaultTest {
     }
 
     @Test
-    fun withAFullDiskEveryPinTryIsRefusedAndNothingIsCounted() {
+    fun withAFullDiskEveryPinTryIsRefusedAndNoTryIsCounted() {
         val (v, _) = env.created()
         v.lock()
         env.durability.failSync = { true } // attempts.json cannot be written

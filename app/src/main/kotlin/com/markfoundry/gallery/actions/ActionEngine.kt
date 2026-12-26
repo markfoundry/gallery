@@ -123,7 +123,7 @@ class ActionEngine(
                 }
             }
             if (unreadable) {
-                // Nothing to write: the Trash could not be read.
+                // No write is needed: the Trash could not be read.
             } else if (port.canManage) {
                 chunked(kind, items) { item -> if (direct(kind, item)) done += item else refused += item }
             } else {
