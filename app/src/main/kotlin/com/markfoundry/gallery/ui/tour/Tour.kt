@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.tour
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -48,21 +49,19 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
-import com.markfoundry.gallery.ml.ModelCatalog
+import com.markfoundry.gallery.ml.ModelDisk
 import com.markfoundry.gallery.ml.ModelRuntime
-import com.markfoundry.gallery.ml.ModelUi
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerAction
-import com.markfoundry.gallery.ui.models.rememberModelUi
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.TourSizes
 import com.markfoundry.gallery.ui.theme.isDot
-import androidx.compose.runtime.collectAsState
-import androidx.compose.ui.platform.LocalContext
 
 /**
  * Where the tour is, kept across a rotation. Starting, going on and leaving it are one call each; the screens read [phase]
@@ -102,19 +101,14 @@ fun rememberTourController(): TourController {
 
 /**
  * The stops the tour has right now, worked out from what is true now (a model allowed or on the phone), not from what was
- * answered once: asking again later, or deleting a model, changes the plan the next time the tour starts.
+ * answered once: asking again later, or deleting a model, changes the plan the next time the tour starts. Read when it is
+ * needed (a tap on Take the tour, or the About page), consent first, on a background thread: a model that is allowed is never
+ * looked for on disk, because that hashes its files.
  */
-@Composable
-fun rememberTourStops(settings: AppSettings): () -> List<TourStop> {
-    val context = LocalContext.current
-    val consent = remember(context) { ModelRuntime.get(context).consent.flow }.collectAsState().value
-    val cutout = rememberModelUi(ModelCatalog.CUTOUT).value
-    val clip = rememberModelUi(ModelCatalog.CLIP).value
-    return {
-        val lift = TourPlan.available(consent.allows(ModelCatalog.CUTOUT.consentKey), cutout is ModelUi.Ready)
-        val search = TourPlan.searchAvailable(TourPlan.available(consent.allows(ModelCatalog.CLIP.consentKey), clip is ModelUi.Ready), settings)
-        TourPlan.stops(lift, search)
-    }
+suspend fun tourStopsNow(context: Context, settings: AppSettings): List<TourStop> = withContext(Dispatchers.IO) {
+    val runtime = ModelRuntime.get(context)
+    val consent = runtime.consent.flow.value
+    TourPlan.stopsNow(settings, consented = { consent.allows(it.consentKey) }, onDisk = { runtime.store.diskState(it) is ModelDisk.Ready })
 }
 
 /**

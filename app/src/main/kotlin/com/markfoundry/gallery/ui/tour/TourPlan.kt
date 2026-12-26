@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.ui.tour
 
+import com.markfoundry.gallery.ml.CatalogModel
+import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.settings.AppSettings
 
 /** The four tips of the app tour, in the order they are shown. */
@@ -12,8 +14,13 @@ enum class TourStop { LIFT, ZOOM, SEARCH, VAULT }
  * changes the plan the next time the tour starts (the replay in Settings), because it is worked out from what is true now.
  */
 object TourPlan {
-    /** "A model is on its way or here": its consent exists (the download is queued or running under it) or its files are on the phone. */
-    fun available(consented: Boolean, ready: Boolean): Boolean = consented || ready
+    /**
+     * A model is on its way or here: its consent exists (the download is queued or running under it) or its files are on the
+     * phone. Asked in that order and lazily, so the files of a model that is allowed are never opened (checking them hashes
+     * them) and nothing is read for a tip the settings already rule out.
+     */
+    fun available(model: CatalogModel, consented: (CatalogModel) -> Boolean, onDisk: (CatalogModel) -> Boolean): Boolean =
+        consented(model) || onDisk(model)
 
     fun stops(liftAvailable: Boolean, searchAvailable: Boolean): List<TourStop> = buildList {
         if (liftAvailable) add(TourStop.LIFT)
@@ -22,8 +29,14 @@ object TourPlan {
         add(TourStop.VAULT)
     }
 
-    /** The search tip also needs the Smart search switch on: with it off, searching by what is in a photo does not work. */
-    fun searchAvailable(clipAvailable: Boolean, settings: AppSettings): Boolean = clipAvailable && settings.smartSearchEnabled
+    /**
+     * The stops for what is true now: the lift tip needs the Cutout model, the search tip the Smart search model and the Smart
+     * search switch on (with it off, searching by what is in a photo does not work).
+     */
+    fun stopsNow(settings: AppSettings, consented: (CatalogModel) -> Boolean, onDisk: (CatalogModel) -> Boolean): List<TourStop> = stops(
+        liftAvailable = available(ModelCatalog.CUTOUT, consented, onDisk),
+        searchAvailable = settings.smartSearchEnabled && available(ModelCatalog.CLIP, consented, onDisk),
+    )
 }
 
 /** Where the tour is: [index] is the stop on screen. */

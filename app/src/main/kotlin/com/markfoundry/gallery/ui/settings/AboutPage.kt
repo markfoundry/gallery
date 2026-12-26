@@ -44,8 +44,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.R
+import com.markfoundry.gallery.ml.ModelRuntime
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.OpenSourceLicences
 import com.markfoundry.gallery.ui.components.IconWell
@@ -55,7 +57,7 @@ import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.tour.TourCopy
-import com.markfoundry.gallery.ui.tour.rememberTourStops
+import com.markfoundry.gallery.ui.tour.tourStopsNow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -119,10 +121,13 @@ private fun AboutLine(icon: ImageVector, title: String, text: String) {
 /** About's replay of the app tour: how many tips there are for this phone right now (it follows the models), then the tour. */
 @Composable
 fun TakeTourRow(settings: AppSettings, shape: Shape, flash: Boolean, onStart: () -> Unit) {
-    val stops = rememberTourStops(settings)
+    val context = LocalContext.current
+    val consent by remember(context) { ModelRuntime.get(context).consent.flow }.collectAsStateWithLifecycle()
+    // How many tips there are for this phone right now (it follows the models); a general line until that is read.
+    val count by produceState<Int?>(null, settings.smartSearchEnabled, consent) { value = tourStopsNow(context, settings).size }
     NavRow(
         TourCopy.ABOUT_TITLE,
-        TourCopy.aboutSubtitle(stops().size),
+        count?.let(TourCopy::aboutSubtitle) ?: TourCopy.ABOUT_SUBTITLE_UNKNOWN,
         shape,
         onClick = onStart,
         icon = Icons.Outlined.Lightbulb,

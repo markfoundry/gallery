@@ -19,8 +19,9 @@ object TourCopy {
     const val CARD_BODY = "A few tips, about 20 seconds."
     const val CARD_CLOSE = "Close"
 
-    /** The row in Settings > About. */
+    /** The row in Settings > About, and its line until the number of tips is known (the same words as its search entry). */
     const val ABOUT_TITLE = "Take the tour"
+    const val ABOUT_SUBTITLE_UNKNOWN = "A few tips, about 20 seconds"
 
     /** The lift demo's four actions (the same words as the viewer's own). */
     val LIFT_ACTIONS = listOf("Copy", "Share", "Save", "Edit")

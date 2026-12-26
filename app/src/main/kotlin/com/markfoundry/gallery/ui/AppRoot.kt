@@ -137,7 +137,7 @@ import com.markfoundry.gallery.ui.tour.TourPhase
 import com.markfoundry.gallery.ui.tour.TourStop
 import com.markfoundry.gallery.ui.tour.TourTargets
 import com.markfoundry.gallery.ui.tour.rememberTourController
-import com.markfoundry.gallery.ui.tour.rememberTourStops
+import com.markfoundry.gallery.ui.tour.tourStopsNow
 import com.markfoundry.gallery.ui.vault.VaultEntry
 import com.markfoundry.gallery.ui.search.SearchTab
 import com.markfoundry.gallery.ui.settings.SettingsScreen
@@ -254,7 +254,6 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
     // setupdl: the tour is offered on the first Photos grid and replayed from Settings > About; nothing starts it by itself.
     val tour = rememberTourController()
     val tourTargets = remember { TourTargets() }
-    val tourStops = rememberTourStops(settings)
     val onboarding = rememberOnboarding(access, canManage, settings, onSettings, messages, onAccessChanged = vm::refresh, tourRunning = tour.running)
     // Access can change in system settings and photos change while we are away (only then does it load again).
     LifecycleResumeEffect(Unit) {
@@ -313,7 +312,10 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
 
     // The tour plays over the Photos grid (the effect below brings it there, from Settings too), and the Vault tip over the
     // Library tab where the Vault is; it leaves you on Photos.
-    fun startTour() = tour.start(tourStops())
+    val scope = rememberCoroutineScope()
+    fun startTour() {
+        scope.launch { tour.start(tourStopsNow(context, settings)) }
+    }
 
     fun endTour() {
         onSettings(TourFlow::ended)

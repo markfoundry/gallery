@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.ui.tour
 
+import com.markfoundry.gallery.ml.CatalogModel
+import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.settings.AppSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,19 +36,46 @@ class TourPlanTest {
         }
     }
 
+    private val smartOn = AppSettings(smartSearchEnabled = true)
+
+    private fun stopsNow(
+        settings: AppSettings = smartOn,
+        allowed: Set<CatalogModel> = emptySet(),
+        here: Set<CatalogModel> = emptySet(),
+        asked: MutableList<String> = mutableListOf(),
+    ) = TourPlan.stopsNow(
+        settings,
+        consented = { it in allowed },
+        onDisk = { asked += it.id; it in here },
+    )
+
     @Test
     fun aModelIsOnItsWayWhenItIsHereOrAllowed() {
-        assertTrue(TourPlan.available(consented = true, ready = false))
-        assertTrue(TourPlan.available(consented = false, ready = true))
-        assertTrue(TourPlan.available(consented = true, ready = true))
-        assertFalse(TourPlan.available(consented = false, ready = false))
+        val lift = TourStop.LIFT
+        assertTrue(lift in stopsNow(allowed = setOf(ModelCatalog.CUTOUT)))
+        assertTrue(lift in stopsNow(here = setOf(ModelCatalog.CUTOUT)))
+        assertFalse(lift in stopsNow())
+        val search = TourStop.SEARCH
+        assertTrue(search in stopsNow(allowed = setOf(ModelCatalog.CLIP)))
+        assertTrue(search in stopsNow(here = setOf(ModelCatalog.CLIP)))
+        assertFalse(search in stopsNow())
     }
 
     @Test
     fun theSearchTipNeedsSmartSearchOn() {
-        assertTrue(TourPlan.searchAvailable(clipAvailable = true, settings = AppSettings(smartSearchEnabled = true)))
-        assertFalse("the person turned it off", TourPlan.searchAvailable(clipAvailable = true, settings = AppSettings(smartSearchEnabled = false)))
-        assertFalse(TourPlan.searchAvailable(clipAvailable = false, settings = AppSettings(smartSearchEnabled = true)))
+        val clip = setOf(ModelCatalog.CLIP)
+        assertTrue(TourStop.SEARCH in stopsNow(smartOn, allowed = clip))
+        assertFalse("the person turned it off", TourStop.SEARCH in stopsNow(AppSettings(smartSearchEnabled = false), allowed = clip, here = clip))
+    }
+
+    @Test
+    fun theFilesOfAnAllowedModelAreNeverOpenedAndNoneAreForAHiddenTip() {
+        // Opening a model's files hashes them (155 MB for Smart search): only a model that is not allowed is looked for.
+        val asked = mutableListOf<String>()
+        stopsNow(allowed = setOf(ModelCatalog.CUTOUT, ModelCatalog.CLIP), asked = asked)
+        assertEquals(emptyList<String>(), asked)
+        stopsNow(AppSettings(smartSearchEnabled = false), asked = asked)
+        assertEquals("only the cutout model is looked for with Smart search off", listOf(ModelCatalog.CUTOUT.id), asked)
     }
 
     // The state machine

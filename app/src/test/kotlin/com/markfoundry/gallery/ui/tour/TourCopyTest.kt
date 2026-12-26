@@ -88,6 +88,7 @@ class TourCopyTest {
     fun theAboutRowIsTheReplayOfTheTour() {
         val card = SettingsRegistry.Cards.takeTour
         assertEquals(TourCopy.ABOUT_TITLE, card.title)
+        assertEquals("the line before the count is known is the search entry's own", card.summary, TourCopy.ABOUT_SUBTITLE_UNKNOWN)
         assertEquals(Page.ABOUT, card.page)
         // About, then the tour, then the licences.
         val about = SettingsIndex.layout.getValue(Page.ABOUT).flatMap { it.keys }
