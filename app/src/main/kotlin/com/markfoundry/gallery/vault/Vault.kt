@@ -108,7 +108,11 @@ sealed interface SetupStart {
 }
 
 /** A vault that exists only in memory until [Vault.finishSetup]: closing setup early leaves nothing on disk. */
-class SetupDraft internal constructor(internal val pin: String, internal val keys: VaultKeys, val recoveryCode: RecoveryCode)
+class SetupDraft internal constructor(internal val pin: String, internal val keys: VaultKeys, val recoveryCode: RecoveryCode) {
+    /** [Vault.finishSetup] wrote the vault from this draft: a repeat confirm (two quick taps) is then a no-op. The vault keeps no reference to the draft. */
+    @Volatile
+    internal var committed: Boolean = false
+}
 
 sealed interface BiometricStart {
     /** Show BiometricPrompt with this cipher in a CryptoObject, then call [Vault.unlockWithBiometric]. */
@@ -186,6 +190,8 @@ class Vault(
     @Synchronized
     fun finishSetup(draft: SetupDraft, typedLastFour: String): Boolean {
         if (!draft.recoveryCode.matchesLastFour(typedLastFour)) return false
+        // A second tap on "Create Vault" while the first was still deriving keys: the vault this draft made is already here.
+        if (draft.committed && hierarchy.exists()) return true
         check(!hierarchy.exists()) { "a vault already exists" }
         dir.mkdirs()
         dir.listFiles()?.forEach { it.delete() } // leftovers of a deleted vault
@@ -193,6 +199,7 @@ class Vault(
         throttle.reset()
         saveConfig(VaultConfig())
         open(draft.keys, mustChangePin = false)
+        draft.committed = true
         return true
     }
 

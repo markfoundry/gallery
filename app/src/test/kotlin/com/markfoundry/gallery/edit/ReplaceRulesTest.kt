@@ -15,7 +15,7 @@ class ReplaceRulesTest {
     @Test
     fun jpegPngAndWebpCanBeReplacedInTheirOwnFormat() {
         for (mime in listOf("image/jpeg", "image/jpg", "image/png", "image/webp", "IMAGE/JPEG")) {
-            assertNull(mime, ReplaceRules.block(mime, plain, hasAlpha = false, canReadLocation = true))
+            assertNull(mime, ReplaceRules.block(mime, plain, hasAlpha = false, canReadLocation = true, backupKept = false))
         }
         assertEquals(ReplaceFormat.JPEG, ReplaceRules.format("image/jpeg"))
         assertEquals(ReplaceFormat.PNG, ReplaceRules.format("image/png"))
@@ -29,30 +29,38 @@ class ReplaceRulesTest {
 
     @Test
     fun formatsThatCannotBeWrittenBackFaithfullyAreCopyOnlyWithTheirReason() {
-        assertEquals(ReplaceBlock.HEIC, ReplaceRules.block("image/heic", plain, false, true))
-        assertEquals(ReplaceBlock.HEIC, ReplaceRules.block("image/heif", plain, false, true))
-        assertEquals(ReplaceBlock.AVIF, ReplaceRules.block("image/avif", plain, false, true))
-        assertEquals(ReplaceBlock.GIF, ReplaceRules.block("image/gif", plain, false, true))
-        assertEquals(ReplaceBlock.OTHER_FORMAT, ReplaceRules.block("image/x-adobe-dng", plain, false, true))
-        assertEquals(ReplaceBlock.MOTION_PHOTO, ReplaceRules.block("image/jpeg", MediaFeatures(motionPhoto = true), false, true))
-        assertEquals(ReplaceBlock.ULTRA_HDR, ReplaceRules.block("image/jpeg", MediaFeatures(ultraHdr = true), false, true))
-        assertEquals(ReplaceBlock.TRANSPARENCY, ReplaceRules.block("image/png", plain, hasAlpha = true, canReadLocation = true))
-        assertEquals(ReplaceBlock.LOCATION_HIDDEN, ReplaceRules.block("image/jpeg", plain, hasAlpha = false, canReadLocation = false))
+        assertEquals(ReplaceBlock.HEIC, ReplaceRules.block("image/heic", plain, false, true, backupKept = false))
+        assertEquals(ReplaceBlock.HEIC, ReplaceRules.block("image/heif", plain, false, true, backupKept = false))
+        assertEquals(ReplaceBlock.AVIF, ReplaceRules.block("image/avif", plain, false, true, backupKept = false))
+        assertEquals(ReplaceBlock.GIF, ReplaceRules.block("image/gif", plain, false, true, backupKept = false))
+        assertEquals(ReplaceBlock.OTHER_FORMAT, ReplaceRules.block("image/x-adobe-dng", plain, false, true, backupKept = false))
+        assertEquals(ReplaceBlock.MOTION_PHOTO, ReplaceRules.block("image/jpeg", MediaFeatures(motionPhoto = true), false, true, backupKept = false))
+        assertEquals(ReplaceBlock.ULTRA_HDR, ReplaceRules.block("image/jpeg", MediaFeatures(ultraHdr = true), false, true, backupKept = false))
+        assertEquals(ReplaceBlock.TRANSPARENCY, ReplaceRules.block("image/png", plain, hasAlpha = true, canReadLocation = true, backupKept = false))
+        assertEquals(ReplaceBlock.LOCATION_HIDDEN, ReplaceRules.block("image/jpeg", plain, hasAlpha = false, canReadLocation = false, backupKept = false))
         // Each reason is one honest sentence pair that says what happens instead.
         for (b in ReplaceBlock.entries) assertTrue(b.name, b.text.endsWith(".") && b.text.length < 110)
     }
 
     @Test
     fun whatOnlyTheOpenedFileShowsAlsoBlocksAReplace() {
-        // Defaults keep every existing caller as it was; the extra facts block in the order of what is lost.
-        assertEquals(ReplaceBlock.ANIMATED, ReplaceRules.block("image/webp", plain, false, true, animated = true))
-        assertEquals(ReplaceBlock.ANIMATED, ReplaceRules.block("image/png", MediaFeatures(motionPhoto = true), false, true, animated = true))
-        assertEquals(ReplaceBlock.ULTRA_HDR, ReplaceRules.block("image/jpeg", plain, false, true, hasGainmap = true))
-        assertEquals(ReplaceBlock.SAMSUNG_DATA, ReplaceRules.block("image/jpeg", plain, false, true, samsungData = true))
+        // The extra facts block in the order of what is lost.
+        assertEquals(ReplaceBlock.ANIMATED, ReplaceRules.block("image/webp", plain, false, true, animated = true, backupKept = false))
+        assertEquals(ReplaceBlock.ANIMATED, ReplaceRules.block("image/png", MediaFeatures(motionPhoto = true), false, true, animated = true, backupKept = false))
+        assertEquals(ReplaceBlock.ULTRA_HDR, ReplaceRules.block("image/jpeg", plain, false, true, hasGainmap = true, backupKept = false))
+        assertEquals(ReplaceBlock.SAMSUNG_DATA, ReplaceRules.block("image/jpeg", plain, false, true, samsungData = true, backupKept = false))
         assertEquals(ReplaceBlock.UNDO_PENDING, ReplaceRules.block("image/jpeg", plain, false, true, backupKept = true))
         // A location Photos cannot read is still said last of the blocks.
         assertEquals(ReplaceBlock.UNDO_PENDING, ReplaceRules.block("image/jpeg", plain, false, false, backupKept = true))
         assertNull(ReplaceRules.block("image/jpeg", plain, false, true, animated = false, hasGainmap = false, samsungData = false, backupKept = false))
+    }
+
+    @Test
+    fun onlyTheHourOfUndoIsATemporaryReason() {
+        assertTrue(ReplaceBlock.UNDO_PENDING.temporary)
+        for (b in ReplaceBlock.entries - ReplaceBlock.UNDO_PENDING) assertFalse(b.name, b.temporary)
+        // It names any change in place, not only a replace: Remove location and Compress make the same backup.
+        assertFalse(ReplaceBlock.UNDO_PENDING.text.contains("Replaced"))
     }
 
     @Test

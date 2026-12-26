@@ -186,7 +186,8 @@ fun AlbumsTab(
     val own by (hub?.store?.flow ?: remember { MutableStateFlow(VirtualAlbums()) }).collectAsStateWithLifecycle()
     val mine = hub?.mine.orEmpty()
     val albums = remember(folders, mine) { folders + mine }
-    val all by vm.items.collectAsStateWithLifecycle()
+    val allState = vm.items.collectAsStateWithLifecycle()
+    val all by allState
     val trashed by vm.trashed.collectAsStateWithLifecycle()
     val visible = remember(all, prefs.hidden) { Albums.visibleItems(all.orEmpty(), prefs.hidden) }
     // Kept across visits (a new load is a new list): switching back to Library does not count the library again.
@@ -206,7 +207,7 @@ fun AlbumsTab(
     val haptics = LocalHaptics.current
     val actions = rememberMediaActions(onChanged = vm::refresh, onOpenVault = { onOpenRoute(Route.VAULT) })
     val snackbar = remember { SnackbarHostState() }
-    val undoTrash = rememberTrashUndo(snackbar, actions) { all }
+    val undoTrash = rememberTrashUndo(snackbar, actions, allState)
     val scope = rememberCoroutineScope()
     val grid = rememberLazyGridState()
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()

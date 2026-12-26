@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -285,7 +286,7 @@ fun SelectionActionsHost(
 ) {
     val scope = rememberCoroutineScope()
     // Favourites say so once the list shows the change (a system dialog may come first).
-    val favorites = rememberTrashUndo(snackbar, actions) { items }
+    val favorites = rememberTrashUndo(snackbar, actions, rememberUpdatedState(items))
     SelectionChrome(
         selection = selection,
         items = items,

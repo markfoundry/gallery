@@ -65,7 +65,8 @@ internal fun StatsPhotosScreen(
 ) {
     val context = LocalContext.current
     val prefs by remember(context) { OrganizeStores.albumPrefs(context) }.flow.collectAsStateWithLifecycle()
-    val all by vm.items.collectAsStateWithLifecycle()
+    val allState = vm.items.collectAsStateWithLifecycle()
+    val all by allState
     val zone = remember { ZoneId.systemDefault() }
     val today = remember(zone) { StatsCompute.epochDayOf(System.currentTimeMillis(), zone) }
     val shown by produceState<List<MediaItem>?>(null, slice, all, prefs.hidden) {
@@ -79,7 +80,7 @@ internal fun StatsPhotosScreen(
     val grid = rememberLazyGridState()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbar = remember { SnackbarHostState() }
-    val undo = rememberTrashUndo(snackbar, actions) { all }
+    val undo = rememberTrashUndo(snackbar, actions, allState)
     val items = shown.orEmpty()
 
     Scaffold(

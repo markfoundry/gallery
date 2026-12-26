@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.LibraryViewModel
@@ -65,6 +66,8 @@ fun MemoriesEntry(
     val context = LocalContext.current
     val store = remember(context) { MemoriesHub.prefs(context) }
     val book = rememberMemoryBook(vm)
+    // Snapshot state, not `vm.items.value`: the Trash snackbar waits on snapshotFlow, which a plain StateFlow read never wakes.
+    val library = vm.items.collectAsStateWithLifecycle()
     var stack by rememberSaveable(startId, startHidden) {
         mutableStateOf(
             when {
@@ -139,7 +142,7 @@ fun MemoriesEntry(
                             resolving = resolving,
                             settings = settings,
                             actions = media,
-                            library = { vm.items.value },
+                            library = library,
                             snackbar = snackbar,
                             onOpen = onOpen,
                             onBack = ::pop,

@@ -8,6 +8,7 @@ import com.markfoundry.gallery.actions.ReplaceProblem
 import com.markfoundry.gallery.settings.SaveEditMode
 import com.markfoundry.gallery.testItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** "Remove location" (owner request 12-25): two choices, the copy first unless the user always replaces. */
@@ -22,6 +23,15 @@ class RemoveLocationTextTest {
     }
 
     @Test
+    fun theDialogSaysUndoTakesBackAnEarlierEditWhenOneIsStillUndoable() {
+        val plain = RemoveLocationText.options(chain = false).first()
+        val chained = RemoveLocationText.options(chain = true).first()
+        assertEquals(RemoveLocationText.FROM_FILE_LINE, plain.line)
+        assertEquals(RemoveLocationText.FROM_FILE_CHAIN_LINE, chained.line)
+        assertTrue(chained.line.contains("earlier edit"))
+    }
+
+    @Test
     fun everyOutcomeSaysWhatHappened() {
         assertEquals("Location removed from the file", RemoveLocationText.result(LocationOutcome.Removed(undoable = true)))
         assertEquals("Saved a copy without the location", RemoveLocationText.result(LocationOutcome.Copied(NewCopy(9, false, "c.jpg", "DCIM/", 1))))
@@ -33,6 +43,11 @@ class RemoveLocationTextTest {
             RemoveLocationText.result(LocationOutcome.Failed(ReplaceProblem.NO_SPACE)),
         )
         assertEquals("Location put back", RemoveLocationText.undone(ReplaceOutcome.Replaced(testItem(1), undoable = false)))
+        // Undo of a removal that came after an edit of the same photo puts the camera original back: the edit goes too, and it says so.
+        assertEquals(
+            "Original from before your edit is back, with its location",
+            RemoveLocationText.undone(ReplaceOutcome.Replaced(testItem(1), undoable = false, pastEarlierReplace = true)),
+        )
         assertEquals("The original is no longer kept. Nothing changed.", RemoveLocationText.undone(ReplaceOutcome.Failed(ReplaceProblem.GONE)))
     }
 }

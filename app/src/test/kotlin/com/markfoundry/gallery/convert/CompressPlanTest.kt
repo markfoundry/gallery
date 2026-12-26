@@ -113,9 +113,9 @@ class CompressPlanTest {
         val plain = com.markfoundry.gallery.edit.MediaFeatures()
         assertEquals(
             com.markfoundry.gallery.edit.ReplaceBlock.LOCATION_HIDDEN,
-            com.markfoundry.gallery.edit.ReplaceRules.block("image/jpeg", plain, false, CompressPlan.locationReadable(false, false)),
+            com.markfoundry.gallery.edit.ReplaceRules.block("image/jpeg", plain, false, CompressPlan.locationReadable(false, false), backupKept = false),
         )
-        assertNull(com.markfoundry.gallery.edit.ReplaceRules.block("image/jpeg", plain, false, CompressPlan.locationReadable(false, true)))
+        assertNull(com.markfoundry.gallery.edit.ReplaceRules.block("image/jpeg", plain, false, CompressPlan.locationReadable(false, true), backupKept = false))
     }
 
     @Test

@@ -5,6 +5,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -88,11 +89,13 @@ private suspend fun SnackbarHostState.showFor(message: String, action: String?, 
     }
 }
 
-/** [library] must read snapshot state (for example a collected StateFlow) so the wait sees the reload. */
+/**
+ * [library] is Compose state (what `collectAsStateWithLifecycle()` returns, or `rememberUpdatedState(list)`), because the wait is a
+ * `snapshotFlow` that wakes only when a state it read changes. A plain `StateFlow.value` read is not a [State], so it does not compile.
+ */
 @Composable
-fun rememberTrashUndo(host: SnackbarHostState, actions: MediaActions, library: () -> List<MediaItem>?): TrashUndo {
+fun rememberTrashUndo(host: SnackbarHostState, actions: MediaActions, library: State<List<MediaItem>?>): TrashUndo {
     val scope = rememberCoroutineScope()
     val latestActions = rememberUpdatedState(actions)
-    val latestLibrary = rememberUpdatedState(library)
-    return remember(host, scope) { TrashUndo(host, scope, { latestActions.value }, { latestLibrary.value() }) }
+    return remember(host, scope, library) { TrashUndo(host, scope, { latestActions.value }, { library.value }) }
 }

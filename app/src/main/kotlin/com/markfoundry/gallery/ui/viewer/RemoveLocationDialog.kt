@@ -37,12 +37,14 @@ internal object RemoveLocationText {
     const val TITLE = "Remove location"
     const val FROM_FILE = "Remove from the file"
     const val FROM_FILE_LINE = "Where it was taken is blanked in the file itself, everything else kept. Undo works for an hour."
+    const val FROM_FILE_CHAIN_LINE = "Where it was taken is blanked in the file itself, everything else kept. Undo works for an hour, and it also takes back your earlier edit of this photo."
     const val COPY = "Save a copy without it"
     const val COPY_LINE = "A new copy next to the original has no location. The original keeps it."
     const val SAVE_COPY = "Save copy"
     const val CANCEL = "Cancel"
     const val UNDO = "Undo"
     const val PUT_BACK = "Location put back"
+    const val PUT_BACK_PAST_EDIT = "Original from before your edit is back, with its location"
     const val COPY_TRASHED = "Copy moved to Trash"
 
     fun result(o: LocationOutcome): String = when (o) {
@@ -59,13 +61,14 @@ internal object RemoveLocationText {
 
     /** What Undo of "Remove from the file" did (the same words as the editor's Undo of a replace when it fails). */
     fun undone(o: ReplaceOutcome): String = when (o) {
-        is ReplaceOutcome.Replaced -> PUT_BACK
+        is ReplaceOutcome.Replaced -> if (o.pastEarlierReplace) PUT_BACK_PAST_EDIT else PUT_BACK
         is ReplaceOutcome.Failed -> if (o.problem == ReplaceProblem.GONE) EditorCopy.UNDO_GONE else EditorCopy.replaceFailed(o.problem)
         ReplaceOutcome.Declined, ReplaceOutcome.NeedsAccess -> EditorCopy.REPLACE_DECLINED
     }
 
-    fun options(): List<SaveOption<DateSaveMode>> = listOf(
-        SaveOption(DateSaveMode.WRITE_FILE, FROM_FILE, FROM_FILE_LINE),
+    /** [chain]: an earlier edit of this photo is still undoable, and Undo of this removal goes back past it ([ReplaceOutcome.Replaced.pastEarlierReplace]). */
+    fun options(chain: Boolean = false): List<SaveOption<DateSaveMode>> = listOf(
+        SaveOption(DateSaveMode.WRITE_FILE, FROM_FILE, if (chain) FROM_FILE_CHAIN_LINE else FROM_FILE_LINE),
         SaveOption(DateSaveMode.COPY, COPY, COPY_LINE),
     )
 }
@@ -79,7 +82,7 @@ internal fun SaveEditMode.locationStart(): DateSaveMode = if (this == SaveEditMo
  * hide the place everywhere it reads it (map, trips, search, share) for one file.
  */
 @Composable
-internal fun RemoveLocationDialog(preferred: SaveEditMode, onDismiss: () -> Unit, onPick: (DateSaveMode) -> Unit) {
+internal fun RemoveLocationDialog(preferred: SaveEditMode, chain: Boolean, onDismiss: () -> Unit, onPick: (DateSaveMode) -> Unit) {
     var mode by rememberSaveable { mutableStateOf(preferred.locationStart()) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -87,7 +90,7 @@ internal fun RemoveLocationDialog(preferred: SaveEditMode, onDismiss: () -> Unit
         title = { Text(RemoveLocationText.TITLE) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                SaveChoiceRows(RemoveLocationText.options(), mode, onSelect = { mode = it })
+                SaveChoiceRows(RemoveLocationText.options(chain), mode, onSelect = { mode = it })
             }
         },
         confirmButton = {

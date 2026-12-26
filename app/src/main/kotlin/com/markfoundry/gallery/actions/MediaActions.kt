@@ -23,11 +23,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
@@ -45,6 +47,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -164,7 +167,9 @@ class MediaActions internal constructor(
     private suspend fun rotating(item: MediaItem, block: suspend (Rotating) -> RotateOutcome): RotateOutcome =
         ROTATE_FLIGHT.run {
             val port = Rotating()
-            block(port).landedIn(port.landed).also { out ->
+            // The photo is locked from the turn to the follow-up of a kept backup (an earlier Replace original), so no other write slips in
+            // between and a later replace still keeps the camera original (OriginalWrites.writeInPlace).
+            originals.writeInPlace(item) { block(port) }.landedIn(port.landed).also { out ->
                 RotateRules.dateToKeep(out.result, item)?.let { ms ->
                     runCatching { DateOverrideStore.get(app).set(listOf(item to ms), estimated = setOf(item.id)) }
                         .onFailure { Log.w(TAG, "rotating: could not keep the date of ${item.id}", it) }
@@ -558,6 +563,12 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             onDispose { if (ShellActions.current === actions) ShellActions.current = null }
         }
         LaunchedEffect(actions) { actions.originals.recoverOnce() }
+        // A process that stays alive for days still drops each kept original an hour after it was made (it holds the photo's location).
+        val sweeper = rememberCoroutineScope()
+        LifecycleResumeEffect(actions) {
+            sweeper.launch { actions.originals.sweepExpired() }
+            onPauseOrDispose { }
+        }
     }
     return actions
 }

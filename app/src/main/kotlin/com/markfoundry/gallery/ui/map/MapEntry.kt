@@ -404,13 +404,14 @@ private fun MapListScreen(
     onOpen: (List<MediaItem>, Int) -> Unit,
     onBack: () -> Unit,
 ) {
-    val library by vm.items.collectAsStateWithLifecycle()
+    val libraryState = vm.items.collectAsStateWithLifecycle()
+    val library by libraryState
     val byId by vm.itemsById.collectAsStateWithLifecycle()
     // The grid shows what is still in the library: a photo trashed from here leaves the page.
     val items = remember(all, byId) { all?.filter { it.id in byId } }
     val selection = rememberSelectionState()
     val snackbar = remember { SnackbarHostState() }
-    val undo = rememberTrashUndo(snackbar, actions) { library }
+    val undo = rememberTrashUndo(snackbar, actions, libraryState)
     val grid = rememberLazyGridState()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(

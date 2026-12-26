@@ -2,7 +2,6 @@ package com.markfoundry.gallery.convert
 
 import android.content.Context
 import com.markfoundry.gallery.log.Log
-import com.markfoundry.gallery.actions.BackupState
 import com.markfoundry.gallery.actions.OriginalBackups
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.OrganizeStores
@@ -137,10 +136,7 @@ class ConvertEngine private constructor(private val app: Context) {
         val budget = HeicBudget.pixels(Runtime.getRuntime().maxMemory(), DecodeBudget.forTotalMemory(Saver.totalMemory(app)))
         val backups = OriginalBackups(File(app.noBackupFilesDir, OriginalBackups.DIR))
         // Read only: the editor's own OriginalBackups deletes expired ones.
-        val kept = backups.dir.listFiles()?.mapNotNull { f -> f.name.removeSuffix(".orig").takeIf { f.name.endsWith(".orig") }?.toLongOrNull() }
-            ?.filterTo(HashSet()) { id ->
-                backups.note(id)?.let { it.state == BackupState.KEPT && nowMs - it.atMs in 0 until OriginalBackups.KEEP_MS } == true
-            } ?: emptySet()
+        val kept = backups.protectedIds(nowMs)
         return QuickContext(nowMs, onlyOlderThanWeek = false, pixelBudget = budget, keptBackups = kept, heicNames = heicNames(all))
     }
 

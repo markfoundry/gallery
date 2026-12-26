@@ -98,7 +98,8 @@ fun CollectionScreen(
     val context = LocalContext.current
     val store = remember(context) { OrganizeStores.albumPrefs(context) }
     val prefs by store.flow.collectAsStateWithLifecycle()
-    val all by vm.items.collectAsStateWithLifecycle()
+    val allState = vm.items.collectAsStateWithLifecycle()
+    val all by allState
     val (sortKey, grouping) = collectionLayout(kind)
     val base = remember(kind, all, prefs.hidden) {
         Sorting.apply(Albums.collection(kind, Albums.visibleItems(all.orEmpty(), prefs.hidden)), sortKey, descending = true)
@@ -115,7 +116,7 @@ fun CollectionScreen(
     val grid = rememberLazyGridState()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbar = remember { SnackbarHostState() }
-    val undo = rememberTrashUndo(snackbar, actions) { all }
+    val undo = rememberTrashUndo(snackbar, actions, allState)
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),

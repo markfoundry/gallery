@@ -113,7 +113,8 @@ fun PhotosTab(
     onSettings: ((AppSettings) -> AppSettings) -> Unit = {},
     topContent: (@Composable () -> Unit)? = null,
 ) {
-    val all by vm.items.collectAsStateWithLifecycle()
+    val allState = vm.items.collectAsStateWithLifecycle()
+    val all by allState
     val access by vm.access.collectAsStateWithLifecycle()
     val syncing by vm.syncing.collectAsStateWithLifecycle()
     val index by vm.indexStatus.collectAsStateWithLifecycle()
@@ -122,7 +123,7 @@ fun PhotosTab(
     val selection = rememberSelectionState()
     val grid = rememberLazyGridState()
     val snackbar = remember { SnackbarHostState() }
-    val snackbars = rememberTrashUndo(snackbar, actions) { all }
+    val snackbars = rememberTrashUndo(snackbar, actions, allState)
     val direction = settings.gridDirection
     val bottomUp = direction == GridDirection.BOTTOM_UP
     // A bottom-up grid opens at its newest end with photos under the bar, so the title starts collapsed (tinted).

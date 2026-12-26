@@ -109,6 +109,15 @@ class SingleEngine private constructor(private val app: Context) {
 
         data object TooBig : Measured
 
+        /** The decoder could not read the photo (truncated or damaged): the sheet says so. */
+        data object Unreadable : Measured
+
+        /** The photo is gone (deleted, trashed) or the app may no longer open it. */
+        data object Gone : Measured
+
+        /** Something else failed (the encoder, the provider): nothing is known about the photo. */
+        data object Failed : Measured
+
         data class Refused(val why: RunGate.Entry) : Measured
     }
 
@@ -223,7 +232,7 @@ class SingleEngine private constructor(private val app: Context) {
         val entry = gate.enterUnlessOtherSide(RunGate.Who.SINGLE, MEASURE_WAIT_MS)
         if (entry != RunGate.Entry.ENTERED) return Measured.Refused(entry)
         try {
-            return session.estimate(preset, resize)?.let { Measured.Bytes(it) } ?: Measured.TooBig
+            return guardedMeasure(onFailure = { Log.w(TAG, "measure: no size", it) }) { session.estimate(preset, resize) }
         } finally {
             gate.leave(RunGate.Who.SINGLE)
         }
@@ -671,10 +680,13 @@ class SingleEngine private constructor(private val app: Context) {
             return library.delete(id)
         }
 
-        override suspend fun putOriginalBack(id: Long): Boolean {
-            val item = replaced[id] ?: return false
-            val writes = actions?.originals ?: return false
-            return writes.undoReplace(item) is ReplaceOutcome.Replaced
+        override suspend fun putOriginalBack(id: Long): SingleUndo.PutBack {
+            val item = replaced[id] ?: return SingleUndo.PutBack.FAILED
+            val writes = actions?.originals ?: return SingleUndo.PutBack.FAILED
+            return when (val r = writes.undoReplace(item)) {
+                is ReplaceOutcome.Replaced -> if (r.pastEarlierReplace) SingleUndo.PutBack.DONE_WITH_LATER else SingleUndo.PutBack.DONE
+                else -> SingleUndo.PutBack.FAILED
+            }
         }
     }
 

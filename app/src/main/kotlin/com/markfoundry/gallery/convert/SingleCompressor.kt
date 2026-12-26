@@ -38,8 +38,8 @@ class CompressFacts(
     val animated: Boolean = false,
     /** What Samsung's trailer holds (edit history, camera data, a portrait's blur data), null when there is none. */
     val samsung: SamsungTrailer.Kind? = null,
-    /** The editor's one-hour backup of this photo exists: a second replace would take its place. */
-    val backupKept: Boolean = false,
+    /** The editor's one-hour backup of this photo exists (or a write of it was not finished): the copy is saved instead of a replace. */
+    val backupKept: Boolean,
     /** Photos may read photo locations: without it a copy's bytes come without them. */
     val canReadLocation: Boolean = true,
 ) {

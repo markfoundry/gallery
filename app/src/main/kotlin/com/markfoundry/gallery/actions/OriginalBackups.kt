@@ -46,6 +46,16 @@ data class BackupNote(
     val target: Fingerprint,
     val state: BackupState,
     val atMs: Long,
+    /**
+     * Set while a write ([BackupState.WRITING]) runs over a photo that still has a kept backup from an earlier replace: that backup's
+     * note, whatever the photo holds now. The file `{id}.orig` is that backup, and an interrupted write must never delete it
+     * ([OriginalBackups.olderOf]); whether the new write chains onto it is decided where the write ends: only when that backup's `target` is what the photo held before ([original]).
+     */
+    val older: BackupNote? = null,
+    /** False for a write that makes no backup of its own (a date written into the file): a landed one leaves the earlier backup as it was. */
+    val keep: Boolean = true,
+    /** The kept file holds the photo from before an earlier replace too (a second replace chained onto it): Undo goes back past that edit as well. */
+    val chained: Boolean = false,
 ) {
     /** The item as far as a replace needs it (its uri, name and folder). */
     val item: MediaItem
@@ -58,7 +68,8 @@ data class BackupNote(
         .put("version", VERSION).put("id", id).put("video", isVideo).put("mime", mime).put("name", name).put("path", relativePath)
         .put("originalSize", original.size).put("originalSha", original.sha256)
         .put("targetSize", target.size).put("targetSha", target.sha256)
-        .put("state", state.name).put("at", atMs)
+        .put("state", state.name).put("at", atMs).put("chained", chained).put("keep", keep)
+        .apply { if (older != null) put("older", JSONObject(older.toJson())) }
         .toString()
 
     companion object {
@@ -73,6 +84,7 @@ data class BackupNote(
                 original = Fingerprint(o.getLong("originalSize"), o.getString("originalSha")),
                 target = Fingerprint(o.getLong("targetSize"), o.getString("targetSha")),
                 state = BackupState.valueOf(o.getString("state")), atMs = o.getLong("at"),
+                older = o.optJSONObject("older")?.let { fromJson(it.toString()) }, chained = o.optBoolean("chained"), keep = o.optBoolean("keep", true),
             )
         } catch (_: Exception) {
             null
@@ -84,8 +96,10 @@ data class BackupNote(
  * The copies of originals that "Replace original" and "Write to the file" make before they overwrite a photo, in
  * `no_backup/originals/` (app-private, never backed up, never cleared by the system like the cache). Per item id:
  * `{id}.pending` while a write runs, `{id}.orig` once it is done (what Undo puts back), and `{id}.json`, the note
- * that says which is which. A kept backup lasts [KEEP_MS]; [sweep] (at start, before each replace) deletes older
- * ones and hands back the notes of writes the app died in the middle of, so they can be checked and put right.
+ * that says which is which. A kept backup lasts [KEEP_MS]: [kept] deletes an older one when it is read, [sweepExpired] (when the
+ * app comes to the foreground, and an hour after each kept backup) deletes the ones nobody read, and [sweep] (at start) also hands back the
+ * notes of writes the app died in the middle of, so they can be checked and put right. A write note ([BackupState.WRITING]) is never
+ * hidden by any of that: it is settled, or the next write of that photo refuses ([ReplaceEngine]).
  */
 class OriginalBackups(val dir: File, private val now: () -> Long = System::currentTimeMillis) {
     fun pendingFile(id: Long) = File(dir, "$id.pending")
@@ -119,14 +133,57 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     }
 
     /**
+     * The write is done and checked, and an earlier replace of the same photo still has its backup ([previous]): that backup holds the
+     * camera original and the pending copy only the first edit. The older file stays, its note now names the new bytes, and the hour
+     * starts again, so Undo still brings back the original. The pending copy goes last, after the new note is on disk: a note that
+     * cannot be written, or a death in between, leaves both files and the write note for the next start ([ReplaceEngine.recover]).
+     * False when the older file is gone or the note could not be written.
+     */
+    @Synchronized
+    fun keepOlder(id: Long, previous: BackupNote, target: Fingerprint): Boolean {
+        if (!keptFile(id).isFile) return false
+        if (!DurableJson.write(noteFile(id), previous.copy(target = target, state = BackupState.KEPT, atMs = now(), older = null, chained = true).toJson())) return false
+        pendingFile(id).delete()
+        return true
+    }
+
+    /**
+     * The photo was rewritten in place by this app after [previous] was made (a date written into the file, a turn): the kept note
+     * follows to the new bytes, with its hour and its original as they were, so a later replace still chains onto it and keeps the
+     * camera original. False when the kept file is gone or the note could not be written.
+     */
+    @Synchronized
+    fun retarget(id: Long, previous: BackupNote, target: Fingerprint): Boolean {
+        // Compare and set: the note is read again here, and changed only while it is still the kept note [previous] was read from. A write that
+        // began in between (its write note is on disk now) or a newer kept note is never overwritten with a stale copy.
+        val current = note(id) ?: return false
+        if (current.state != BackupState.KEPT || current.target != previous.target || current.original != previous.original) return false
+        return keptFile(id).isFile && DurableJson.write(noteFile(id), current.copy(target = target).toJson())
+    }
+
+    /**
+     * The earlier backup a write of [note] must not lose: the note it carries, while that kept file is still there, is exactly what the
+     * note says and is not an hour old yet. Null when there is none (the write then replaces the kept file, as before).
+     */
+    @Synchronized
+    fun olderOf(note: BackupNote): BackupNote? {
+        val older = note.older ?: return null
+        if (now() - older.atMs >= KEEP_MS || now() < older.atMs) return null
+        val kept = keptFile(note.id)
+        if (!kept.isFile || runCatching { Fingerprint.of(kept) }.getOrNull() != older.original) return null
+        return older
+    }
+
+    /**
      * The write did not happen, or the original is back as it was: the pending copy goes. [previous] is the note of
      * a kept backup from an earlier replace, written back so its Undo still works.
      */
     @Synchronized
     fun drop(id: Long, previous: BackupNote?) {
-        pendingFile(id).delete()
         if (previous != null && previous.state == BackupState.KEPT && keptFile(id).isFile) {
-            DurableJson.write(noteFile(id), previous.toJson())
+            // The note first, then the pending copy goes: a death in between leaves the write note with its copy, which the next start puts
+            // right. The other order left a write note with no copy, and nothing to say what the photo should hold.
+            if (DurableJson.write(noteFile(id), previous.toJson())) pendingFile(id).delete()
         } else {
             forget(id)
         }
@@ -141,6 +198,13 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         File(dir, "$id.json.tmp").delete()
     }
 
+    /** [kept] that deletes nothing: for readers that do not hold the photo's lock ([sweepExpired] and the writes delete the old ones). */
+    @Synchronized
+    fun peekKept(id: Long): BackupNote? {
+        val note = note(id)?.takeIf { it.state == BackupState.KEPT && keptFile(id).isFile } ?: return null
+        return note.takeIf { now() - it.atMs < KEEP_MS && now() >= it.atMs }
+    }
+
     /** The kept backup of [id] while it is younger than [KEEP_MS] (an older one is deleted here). */
     @Synchronized
     fun kept(id: Long): BackupNote? {
@@ -152,28 +216,58 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         return note
     }
 
+    /** The item ids that have any file in the folder. */
+    @Synchronized
+    fun ids(): List<Long> = dir.listFiles()?.mapNotNull { it.name.substringBefore('.').toLongOrNull() }?.toSortedSet()?.toList().orEmpty()
+
+    /**
+     * Puts the files of [id] in order: a damaged note, an expired or file-less kept backup and a stray pending copy go. Returns the note when
+     * it is still in [BackupState.WRITING]: a write that was not finished (its pending copy may be gone; [ReplaceEngine.recover] looks at
+     * the photo and settles it, the earlier backup following whatever the photo holds).
+     */
+    @Synchronized
+    fun sweepOne(id: Long): BackupNote? {
+        val note = note(id)
+        when {
+            note == null -> forget(id)
+            note.state == BackupState.WRITING -> return note
+            kept(id) == null -> forget(id)
+            else -> pendingFile(id).delete()
+        }
+        return null
+    }
+
+    /**
+     * The photos whose original this folder still needs, at [nowMs]: a kept backup under an hour old, and any write note (an unfinished write
+     * is never treated as "nothing here"). Read only, for the screens that must not write over such a photo (Compress, Convert, the editor).
+     */
+    fun protectedIds(nowMs: Long): Set<Long> = ids().filterTo(HashSet()) { holdsOriginal(it, nowMs) }
+
+    /** [protectedIds] for one photo. */
+    fun holdsOriginal(id: Long, nowMs: Long): Boolean =
+        note(id)?.let { it.state == BackupState.WRITING || nowMs - it.atMs in 0 until KEEP_MS } == true
+
+    /** Names that are no item's (a temp file left by a crash). */
+    @Synchronized
+    fun sweepStrays() {
+        dir.listFiles()?.filter { it.name.substringBefore('.').toLongOrNull() == null }?.forEach { it.delete() }
+    }
+
     /**
      * Deletes kept backups older than [KEEP_MS], damaged notes and files no note explains. Returns the notes still in
      * [BackupState.WRITING] whose pending copy is there: writes the app did not finish.
      */
     @Synchronized
     fun sweep(): List<BackupNote> {
-        val files = dir.listFiles() ?: return emptyList()
-        val interrupted = ArrayList<BackupNote>()
-        val ids = files.mapNotNull { it.name.substringBefore('.').toLongOrNull() }.toSortedSet()
-        for (id in ids) {
-            val note = note(id)
-            when {
-                note == null -> forget(id)
-                note.state == BackupState.WRITING && pendingFile(id).isFile -> interrupted += note
-                note.state == BackupState.WRITING -> forget(id)
-                kept(id) == null -> forget(id)
-                else -> pendingFile(id).delete()
-            }
-        }
-        // Names that are no item's (a temp file left by a crash).
-        files.filter { it.name.substringBefore('.').toLongOrNull() == null }.forEach { it.delete() }
+        val interrupted = ids().mapNotNull(::sweepOne)
+        sweepStrays()
         return interrupted
+    }
+
+    /** Deletes the kept backup of [id] when it is an hour old ([kept] does it); a write note is left alone. */
+    @Synchronized
+    fun expire(id: Long) {
+        if (note(id)?.state == BackupState.KEPT) kept(id)
     }
 
     /** Bytes the folder holds now. */

@@ -182,7 +182,8 @@ fun SearchTab(
     val prefsNow by searchPrefs.flow.collectAsStateWithLifecycle()
     val albumStore = remember(context) { OrganizeStores.albumPrefs(context) }
     val albumPrefs by albumStore.flow.collectAsStateWithLifecycle()
-    val all by vm.items.collectAsStateWithLifecycle()
+    val allState = vm.items.collectAsStateWithLifecycle()
+    val all by allState
     val albums by vm.albums.collectAsStateWithLifecycle()
     // albums3: albums the user made are found by name and work as the folder filter (hidden ones are not searched).
     val mine = LocalAlbumHub.current?.mine.orEmpty()
@@ -241,7 +242,7 @@ fun SearchTab(
     val selection = rememberSelectionState()
     val grid = rememberLazyGridState()
     val start = rememberLazyListState()
-    val undo = rememberTrashUndo(snackbar, actions) { all }
+    val undo = rememberTrashUndo(snackbar, actions, allState)
 
     val terms = remember(text, filters, names) { QueryParser.parse(text) + filters.terms { names[it] ?: it } }
     // People (people3): a person's name finds their photos too (design 5.22).

@@ -32,6 +32,28 @@ class VaultTest {
     }
 
     @Test
+    fun aSecondConfirmOfTheSameDraftIsHarmless() {
+        // Two quick taps on "Create Vault": the second call used to fail the "a vault already exists" check and end the app.
+        val v = env.vault()
+        val draft = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
+        assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour))
+        assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour))
+        assertTrue(v.state.value is VaultState.Open)
+    }
+
+    @Test
+    fun anotherDraftStillCannotWriteOverAVault() {
+        val (v, _) = env.created()
+        val other = (v.beginSetup("246802", "246802") as SetupStart.Ready).draft
+        try {
+            v.finishSetup(other, other.recoveryCode.lastFour)
+            org.junit.Assert.fail("a second vault must not be written over the first")
+        } catch (e: IllegalStateException) {
+            assertTrue(v.state.value is VaultState.Open)
+        }
+    }
+
+    @Test
     fun setupRefusesWeakAndMismatchedPins() {
         val v = env.vault()
         assertEquals(SetupStart.Refused(PinRules.Problem.TOO_SIMPLE), v.beginSetup("123456", "123456"))

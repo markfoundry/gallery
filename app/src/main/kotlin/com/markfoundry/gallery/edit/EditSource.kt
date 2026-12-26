@@ -90,7 +90,7 @@ object EditSource {
             regionDecoder(resolver, uri)?.let { dec ->
                 try {
                     val frame = SourceFrame(dec.width, dec.height, orientation(resolver, uri))
-                    val spill = SpillRaster.create(file, dec.width, dec.height)
+                    val spill = SpillRaster.create(file, dec.width, dec.height, ::reserveOnDisk)
                     try {
                         val rows = (BAND_PIXELS / dec.width).coerceIn(16, dec.height)
                         val buf = IntArray(dec.width * rows)
@@ -120,7 +120,7 @@ object EditSource {
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
         try {
-            val spill = SpillRaster.create(file, bitmap.width, bitmap.height)
+            val spill = SpillRaster.create(file, bitmap.width, bitmap.height, ::reserveOnDisk)
             val buf = IntArray(bitmap.width)
             for (y in 0 until bitmap.height) {
                 bitmap.getPixels(buf, 0, bitmap.width, 0, y, bitmap.width, 1)

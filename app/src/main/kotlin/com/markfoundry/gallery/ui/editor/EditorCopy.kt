@@ -69,6 +69,7 @@ object EditorCopy {
     const val ALWAYS_LINE = "Change it later in Settings, Viewer, When saving an edit."
     const val REPLACED = "Replaced original"
     const val ORIGINAL_BACK = "Original put back"
+    const val ORIGINAL_BACK_ALL = "Original put back, with the changes made after your edit taken back too"
     const val RESTORE_ORIGINAL = "Restore original"
     const val REPLACE_DECLINED = "Nothing changed. Android was not allowed to change this photo."
     const val UNDO_GONE = "The original is no longer kept. Nothing changed."
@@ -79,6 +80,7 @@ object EditorCopy {
         ReplaceProblem.SAVED_AS_COPY -> "Could not replace the original. Its old version was saved as a copy next to it."
         ReplaceProblem.KEPT_IN_APP -> "Could not replace the original. Its old version is kept in ${AppInfo.NAME} for an hour: try Restore original."
         ReplaceProblem.NO_SPACE -> "Not enough free space for a backup of the original. Nothing changed."
+        ReplaceProblem.CHANGED_SINCE -> "This photo was changed by something else since, so the old version was not put back. Nothing changed."
         ReplaceProblem.LOCATION_HIDDEN -> ReplaceBlock.LOCATION_HIDDEN.text
         ReplaceProblem.COULD_NOT_ASK -> "Android could not ask to change this photo. Nothing changed."
         ReplaceProblem.GONE -> "The original could not be read. Nothing changed."

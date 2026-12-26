@@ -140,7 +140,8 @@ fun AlbumDetailScreen(
     val store = remember(context) { OrganizeStores.albumPrefs(context) }
     val prefs by store.flow.collectAsStateWithLifecycle()
     val albums by vm.albums.collectAsStateWithLifecycle()
-    val all by vm.items.collectAsStateWithLifecycle()
+    val allState = vm.items.collectAsStateWithLifecycle()
+    val all by allState
     // An album the user made comes from the shell's hub (null until it has worked the albums out).
     val hub = LocalAlbumHub.current
     val own = VirtualAlbums.isKey(albumKey)
@@ -176,7 +177,7 @@ fun AlbumDetailScreen(
     val grid = rememberLazyGridState()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val snackbar = remember { SnackbarHostState() }
-    val undo = rememberTrashUndo(snackbar, actions) { all }
+    val undo = rememberTrashUndo(snackbar, actions, allState)
     var dialog by remember { mutableStateOf<DetailDialog?>(null) }
     BackHandler(enabled = searching && !selection.active) {
         query.clearText()

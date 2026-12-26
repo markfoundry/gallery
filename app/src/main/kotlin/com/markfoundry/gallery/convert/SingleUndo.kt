@@ -23,6 +23,7 @@ object SingleUndo {
     const val UNDONE_DELETED = "Undone. The new file is deleted."
     const val UNDONE_TRASHED = "Undone. The JPG is back and the HEIC is deleted."
     const val UNDONE_REPLACE = "Undone. The original is back."
+    const val UNDONE_REPLACE_ALL = "Undone. The original is back, with the changes made after it taken back too."
     const val NOT_BACK = "Could not bring the JPG back from Trash. The HEIC stays."
     const val NOT_MOVED_BACK = "The JPG is back, but its tags or albums could not move back to it, so the HEIC stays."
     const val JPG_NOT_THERE = "The JPG is not in the library, so the HEIC stays."
@@ -57,8 +58,11 @@ object SingleUndo {
         /** Deletes a file the app made; true when it is gone. */
         fun delete(id: Long): Boolean
 
-        suspend fun putOriginalBack(id: Long): Boolean
+        suspend fun putOriginalBack(id: Long): PutBack
     }
+
+    /** What putting the original back did: [DONE_WITH_LATER] when later changes of the same photo (a removed location) were taken back with it. */
+    enum class PutBack { FAILED, DONE, DONE_WITH_LATER }
 
     class Report(val done: Boolean, val text: String)
 
@@ -82,6 +86,7 @@ object SingleUndo {
 
     suspend fun run(steps: List<Step>, port: Port, asked: Set<Long> = emptySet()): Report {
         var restored = false
+        var withLater = false
         for (step in steps) {
             when (step) {
                 is Step.RestoreJpg -> when (port.inTrash(step.id)) {
@@ -101,12 +106,16 @@ object SingleUndo {
                     if (step.jpg != null && port.inTrash(step.jpg) != false) return Report(false, if (port.inTrash(step.jpg) == true) NOT_BACK else JPG_NOT_THERE)
                     if (!port.delete(step.id)) return Report(false, NOT_DELETED)
                 }
-                is Step.PutOriginalBack -> if (!port.putOriginalBack(step.id)) return Report(false, NOT_PUT_BACK)
+                is Step.PutOriginalBack -> when (port.putOriginalBack(step.id)) {
+                    PutBack.FAILED -> return Report(false, NOT_PUT_BACK)
+                    PutBack.DONE_WITH_LATER -> withLater = true
+                    PutBack.DONE -> Unit
+                }
             }
         }
         val text = when {
             restored -> UNDONE_TRASHED
-            steps.any { it is Step.PutOriginalBack } -> UNDONE_REPLACE
+            steps.any { it is Step.PutOriginalBack } -> if (withLater) UNDONE_REPLACE_ALL else UNDONE_REPLACE
             else -> UNDONE_DELETED
         }
         return Report(true, text)
