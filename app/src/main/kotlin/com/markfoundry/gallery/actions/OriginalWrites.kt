@@ -19,6 +19,7 @@ import com.markfoundry.gallery.data.fileDateMs
 import com.markfoundry.gallery.ui.thumbs.ThumbVersions
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,18 @@ class DateWriteResult internal constructor(
 ) {
     /** Anything changed that Undo can put back: a file, a copy, or a date in Photos. */
     val undoable: Boolean get() = outcome.undo.isNotEmpty() || cleared.count > 0 || kept.count > 0 || copyDates.count > 0
+}
+
+/**
+ * [OriginalPort.copyOriginal], but a file that went away between opening the info sheet and the tap (an IOException from
+ * the open, or access taken back) is "cannot be read" like any other, not an exception that ends the viewer.
+ */
+internal fun OriginalPort.copyOriginalOrFalse(item: MediaItem, to: File): Boolean = try {
+    copyOriginal(item, to)
+} catch (_: IOException) {
+    false
+} catch (_: SecurityException) {
+    false
 }
 
 /** How "Remove location" went. */
@@ -144,7 +157,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         val temp = File(app.cacheDir, "location-${System.nanoTime()}")
         try {
             if (!canReadLocation) return@withContext LocationOutcome.Failed(ReplaceProblem.LOCATION_HIDDEN)
-            if (!phone.copyOriginal(item, temp)) return@withContext LocationOutcome.Failed(ReplaceProblem.GONE)
+            if (!phone.copyOriginalOrFalse(item, temp)) return@withContext LocationOutcome.Failed(ReplaceProblem.GONE)
             val length = temp.length()
             when (val plan = FileSource(temp).use { LocationStrip.plan(it) }) {
                 StripPlan.Clean -> return@withContext LocationOutcome.NoneFound
