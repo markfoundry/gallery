@@ -176,7 +176,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     }
 
     /** Whether [id]'s last replace can still be undone. */
-    fun canUndo(id: Long): Boolean = backups.kept(id) != null
+    fun canUndo(id: Long): Boolean = backups.peekKept(id) != null
 
     /** Kept backups an hour old go (the original of a photo, with its location, is not kept past what the dialog promised). */
     suspend fun sweepExpired() {
@@ -187,9 +187,10 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
      * At start: old backups go, and each write the app died in the middle of is put right. The original already holding
      * the new bytes keeps them (with its backup for Undo); one still holding its old bytes is left alone; anything else
      * gets its old bytes back, written straight through when the app may, else saved as a new item (and then a half-written photo stays
-     * in the library until the next write of it, which puts it right or refuses). Never asks. A kept backup from an earlier replace of
-     * the same photo (the camera original, noted in the write note) is never lost to any of these: it stays, as
-     * [OriginalBackups.keepOlder] or [OriginalBackups.drop] would have left it.
+     * in the library: the earlier backup is made to follow it, so Undo still puts the camera original over it and the next write chains
+     * onto it). Never asks. A kept backup from an earlier replace of the same photo (the camera original, noted in the write note) is
+     * never lost to any of these: it stays, as [OriginalBackups.keepOlder] or [OriginalBackups.drop] would have left it, naming
+     * the bytes the photo holds.
      */
     suspend fun recover(nowMs: Long = System.currentTimeMillis()): Int {
         var fixed = 0
@@ -220,20 +221,34 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 // A date written into the file makes no backup: the earlier one follows it (or nothing is left).
                 !note.keep -> backups.drop(note.id, chain?.copy(target = note.target) ?: older)
                 chain != null -> backups.keepOlder(note.id, chain, note.target)
+                // No copy of the old bytes left to keep: the photo holds what this write made, and the earlier backup (if any) follows it.
+                !pending.isFile -> settleBroken(note.id, older, now)
                 else -> backups.keep(note.id)
             }
             now == note.original -> settle()
             // Unreadable now (a card that is out, the provider restarting): the backup waits for a later start.
             now == null -> if (nowMs - note.atMs > ABANDON_MS) settle()
-            !pending.isFile || Fingerprint.of(pending) != note.original -> settle()
+            // The photo is what our write left and there is no good copy to put back: the earlier backup follows it, so Undo can still
+            // put the camera original over it and a later write chains instead of replacing that backup.
+            !pending.isFile || Fingerprint.of(pending) != note.original -> settleBroken(note.id, older, now)
             else -> {
                 val back = runCatching { port.overwrite(item, pending) }.isSuccess && port.fingerprint(item) == note.original
-                if (back || port.saveAsCopy(item, pending, CopyNames.original(item.name))) settle()
+                if (back) {
+                    settle()
+                } else if (port.saveAsCopy(item, pending, CopyNames.original(item.name))) {
+                    // Without write access the half-written photo stays; the first edit is saved as a copy, and the earlier backup follows the photo.
+                    settleBroken(note.id, older, runCatching { port.fingerprint(item) }.getOrNull())
+                }
                 port.changed(item)
                 return true
             }
         }
         return false
+    }
+
+    /** The photo holds [now], not what the earlier backup [older] was made for: that backup follows it ([OriginalBackups.drop]); with none, all of [id] goes. */
+    private fun settleBroken(id: Long, older: BackupNote?, now: Fingerprint?) {
+        if (older != null) backups.drop(id, older.copy(target = now ?: older.target)) else backups.forget(id)
     }
 
     private suspend fun swap(item: MediaItem, newFile: File, target: Fingerprint, keep: Boolean, ask: Boolean): ReplaceOutcome =
@@ -342,7 +357,8 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             }
         }
         val saved = runCatching { port.saveAsCopy(item, pending, CopyNames.original(item.name)) }.getOrDefault(false)
-        if (saved) backups.drop(item.id, previous)
+        // The photo is not what the earlier backup was made for any more (it holds what the failed write left): the backup follows it.
+        if (saved) settleBroken(item.id, previous, runCatching { port.fingerprint(item) }.getOrNull())
         port.changed(item)
         return ReplaceOutcome.Failed(if (saved) ReplaceProblem.SAVED_AS_COPY else ReplaceProblem.KEPT_IN_APP)
     }

@@ -198,6 +198,13 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         File(dir, "$id.json.tmp").delete()
     }
 
+    /** [kept] that deletes nothing: for readers that do not hold the photo's lock ([sweepExpired] and the writes delete the old ones). */
+    @Synchronized
+    fun peekKept(id: Long): BackupNote? {
+        val note = note(id)?.takeIf { it.state == BackupState.KEPT && keptFile(id).isFile } ?: return null
+        return note.takeIf { now() - it.atMs < KEEP_MS && now() >= it.atMs }
+    }
+
     /** The kept backup of [id] while it is younger than [KEEP_MS] (an older one is deleted here). */
     @Synchronized
     fun kept(id: Long): BackupNote? {
@@ -215,16 +222,15 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
 
     /**
      * Puts the files of [id] in order: a damaged note, an expired or file-less kept backup and a stray pending copy go. Returns the note when
-     * it is still in [BackupState.WRITING] and its pending copy is there: a write that was not finished. A write note whose pending copy is
-     * gone leaves only the earlier backup (the camera original), as it was.
+     * it is still in [BackupState.WRITING]: a write that was not finished (its pending copy may be gone; [ReplaceEngine.recover] looks at
+     * the photo and settles it, the earlier backup following whatever the photo holds).
      */
     @Synchronized
     fun sweepOne(id: Long): BackupNote? {
         val note = note(id)
         when {
             note == null -> forget(id)
-            note.state == BackupState.WRITING && pendingFile(id).isFile -> return note
-            note.state == BackupState.WRITING -> olderOf(note)?.let { drop(id, it) } ?: forget(id)
+            note.state == BackupState.WRITING -> return note
             kept(id) == null -> forget(id)
             else -> pendingFile(id).delete()
         }

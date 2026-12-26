@@ -279,11 +279,30 @@ class ReplaceEngineTest {
     }
 
     @Test
-    fun theSweepKeepsTheCameraOriginalOfAWriteWhoseCopyIsGone() {
+    fun atStartTheCameraOriginalOfAWriteWhoseCopyIsGoneIsKept() {
         val second = firstReplaceThenSecondBytes()
         secondReplaceStartedWriting(second, noPending = true)
-        assertTrue(backups.sweep().isEmpty())
+        assertEquals(0, runBlocking { engine.recover(now) })
         assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun aLandedWriteWhoseCopyIsGoneAndWhoseBeforeWasForeignKeepsTheCameraOriginalFollowingThePhoto() {
+        val second = firstReplaceThenSecondBytes()
+        // Another app changed the photo after the first replace; then a replace wrote [second] and the app died, its pending copy gone.
+        val foreign = ByteArray(2_700) { (it * 13 + 1).toByte() }
+        phone.original.writeBytes(foreign)
+        val older = backups.kept(item.id)!!
+        backups.prepare(item.id)!!.writeBytes(foreign)
+        backups.begin(
+            BackupNote(item.id, false, item.mime, item.name, item.relativePath, Fingerprint.of(phone.original), Fingerprint.of(second), BackupState.WRITING, 0, older = older),
+        )
+        backups.pendingFile(item.id).delete()
+        phone.original.writeBytes(second.readBytes())
+        assertEquals(0, runBlocking { engine.recover(now) })
+        assertEquals(BackupState.KEPT, backups.note(item.id)!!.state)
+        assertEquals(Fingerprint.of(second), backups.note(item.id)!!.target)
+        assertArrayEquals("the camera original is still the kept file", old, backups.keptFile(item.id).readBytes())
     }
 
     @Test
@@ -444,6 +463,60 @@ class ReplaceEngineTest {
         assertEquals(Fingerprint.of(second), backups.note(item.id)!!.target)
         assertTrue(backups.note(item.id)!!.chained)
         assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun aHalfWrittenPhotoLeftWhereNothingCouldWriteItBackStillChainsToTheCameraOriginal() {
+        val second = firstReplaceThenSecondBytes()
+        phone.dieMidWrite = true
+        died { runBlocking { engine.replace(item, second) } }
+        phone.dieMidWrite = false
+        // The next start has no media management (the grant died with the process): the first edit is saved as a copy, the photo stays cut short.
+        phone.canManage = false
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals("the first edit is saved as a copy", new, phone.copies.single().second)
+        assertTrue(phone.original.length() < new.size)
+        assertEquals("the kept backup follows the photo as it is", Fingerprint.of(phone.original), backups.note(item.id)!!.target)
+        phone.canManage = true
+        // The next write of it chains (the camera original is kept) instead of taking the cut-short photo for the original and deleting it.
+        secondReplaceAfterwards()
+        assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun aHalfWrittenPhotoWhoseCopyIsGoneKeepsTheCameraOriginalForUndo() {
+        val second = firstReplaceThenSecondBytes()
+        secondReplaceStartedWriting(second, noPending = true)
+        phone.original.writeBytes(second.readBytes().copyOf(100))
+        assertEquals(0, runBlocking { engine.recover(now) })
+        assertTrue(phone.copies.isEmpty())
+        assertEquals(Fingerprint.of(phone.original), backups.note(item.id)!!.target)
+        // Undo puts the camera original over the broken photo.
+        assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun aSecondReplaceThatCouldNotBePutBackKeepsTheCameraOriginalFollowingThePhoto() {
+        val second = firstReplaceThenSecondBytes()
+        phone.writes.clear()
+        phone.dieAfter = 100
+        phone.everyWriteDies = true
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.SAVED_AS_COPY), runBlocking { engine.replace(item, second) })
+        assertEquals(Fingerprint.of(phone.original), backups.note(item.id)!!.target)
+        phone.dieAfter = null
+        phone.everyWriteDies = false
+        secondReplaceAfterwards()
+        assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun askingWhetherAnExpiredBackupCanBeUndoneDeletesNothingTheSweepDoes() {
+        replace()
+        now += OriginalBackups.KEEP_MS
+        assertFalse(engine.canUndo(item.id))
+        assertTrue("a reader without the photo's lock deletes nothing", backups.keptFile(item.id).isFile)
+        runBlocking { engine.sweepExpired() }
+        assertFalse(backups.keptFile(item.id).exists())
     }
 
     @Test
