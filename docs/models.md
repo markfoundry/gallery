@@ -467,7 +467,7 @@ sheet) and `mobileData`. A consent key is `CatalogModel.consentKey`: the id plus
 fingerprint and address, so a catalogue change (another address, another pin, a file added) asks again. The gateway allows a model
 when `allowAll` or its key is in `models`. Settings >
 Privacy > Allow model downloads is `allowAll` (default off); turning it off also clears `models`, which the screen says. Tapping
-Download on a sheet adds that one id. **Delete withdraws it again** (`ModelConsent.afterDelete`, called from `ModelRuntime.delete` for every catalogue
+Download on a sheet adds that one id; so does the first-run step, for all three catalogue models at once (`SmartSetup.plan`: the same `accept` per model, and `allowAll` is never touched; see `docs/ONBOARDING.md`). **Delete withdraws it again** (`ModelConsent.afterDelete`, called from `ModelRuntime.delete` for every catalogue
 model, and so by Delete all models): the permission was given for fetching the files, so with the files gone the next use asks on the sheet again
 instead of quietly downloading them (the Delete dialog says "and Photos asks first"; `ModelConsentTest`). The master switch is not touched: with Allow
 model downloads on, a model downloads without asking, by that switch's own words, and the dialog leaves the sentence out. A damaged file, and a file from a newer app version (this version cannot tell what that one granted),
@@ -480,6 +480,8 @@ screen: on, every model may be fetched without a sheet; off withdraws it and eve
 - **Consent sheet** (`ModelConsentSheet`): the first time a feature asks for a model that is not allowed. Names the files with
   exact bytes and the first 12 characters of each SHA-256, the total, the source host and the hosts it may hand over to, what
   is sent, what is checked, the network rule, the licence, and Download / Not now. Dot-styled and right in every Look.
+- **First-run step** (`ui/onboarding/SmartFeaturesStep`, `docs/ONBOARDING.md`): one yes or no for the three models together, after the photo permission result. The size line is `SizeFormat.bytes` over `ModelCatalog.all` (about 175 MB), never typed; Details lists each file as the consent sheet does. Yes records the three per-model consents, turns Smart search on and queues the downloads smallest first (Cutout, OCR, CLIP), one at a time (`DownloadTurns`); Not now records only that the question was asked.
+- **Photos grid status row** (`ui/models/SmartFeaturesRow`): waiting for Wi-Fi, getting them with a thin progress line, paused while the battery is low, ready, or failed with Try again, while any of the three downloads exists. It reads the same `ModelUi` and work state as Settings; with no download it draws nothing and runs nothing.
 - **Settings > Privacy:** the statement card (the honest sentence), Allow model downloads, Download on mobile data,
   Downloaded models (each model that is here, with its size, state and Delete after a confirm, which also withdraws the model's permission; Delete all models; Ask first
   again), the permission rows, and a Downloaded models row under On this phone only. Smart search's model and the cut-out model

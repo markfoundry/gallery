@@ -106,7 +106,7 @@ To take the location out of a photo, use Remove location. You choose **Remove fr
 
 Type "bike", "juice" or "christmas tree" in Search and find photos that look like it, even if nothing is named that way.
 
-- **Off by default.** Turn it on in Settings > Smart search.
+- **Off by default.** Turn it on in Settings > Smart search. The one exception is your own yes: Download on Wi-Fi on the first-run question turns it on.
 - **The model files are downloaded once, after you say yes.** They are not inside the app. Smart search uses OpenAI's CLIP ViT-B/32 model, in the int8 ONNX export by Xenova on Hugging Face (huggingface.co). That is five files, about 150 MB. Tap Download (about 150 MB), read the sheet that names every file, its size and where it comes from, and say Download. Or pick files you already have with Choose folder or Choose files. Photos checks each file's size and fingerprint (SHA-256) and refuses any other file.
 - **Your photos never leave the phone.** The index it builds lives in the app's own storage, about 0.6 MB per 1,000 photos. Searching uses no connection.
 - **The first scan takes a while.** It looks at every photo once. For a very large library (60,000 photos) the app estimates about 50 minutes to 6 hours: a scan that runs by itself keeps to a small share of the processor so the phone stays cool, so the time on the clock can be longer, and Scan now is faster. By default it waits until the phone is charging. After that it keeps up with new photos on its own.
@@ -117,7 +117,7 @@ Type "bike", "juice" or "christmas tree" in Search and find photos that look lik
 
 A few features need a model file that is too big to ship inside the app. Photos downloads it once, only after you say yes, and then runs it offline.
 
-- **You decide.** Settings > Privacy > Allow model downloads is off. The first time a feature needs a file, a sheet names the files, their exact sizes, the host they come from (huggingface.co or github.com, and the download servers they hand the file to), what is sent and what is checked. Download allows that one model. Not now allows nothing.
+- **You decide.** Settings > Privacy > Allow model downloads is off. The first time a feature needs a file, a sheet names the files, their exact sizes, the host they come from (huggingface.co or github.com, and the download servers they hand the file to), what is sent and what is checked. Download allows that one model. Not now allows nothing. The first-run question about the smart features is the same ask for the three models at once: Download on Wi-Fi allows those three (and turns Smart search on), Not now allows nothing, and neither changes the Allow model downloads switch.
 - **What is sent.** Plain GET requests with the fixed name Photos-model-download: at least one for each file, and more when the source passes the download on to another server or when a download resumes (it then sends back the ETag or date the server gave for that file). No account, no cookies, no identifier, nothing about your photos. The server sees your phone's IP address, as any website does.
 - **Wi-Fi first.** Downloads wait for Wi-Fi and for the battery not to be low. Mobile data is a setting, or one tap for one download, and never while roaming. They carry on after the app is closed, resume where they stopped and can be cancelled.
 - **Checked and kept private.** Each file is kept only if its size and SHA-256 are exactly the listed ones. Models are stored in the app's own storage. Settings > Privacy > Downloaded models shows each one with its size and Delete.
@@ -277,9 +277,10 @@ Inside the app, **Settings > Privacy** lists every permission (read from Android
 
 1. **Open Photos.** The welcome screen sums up what it does. Tap to go on.
 2. **Allow photo access.** Android asks next. Allow all photos, or on Android 14 and newer, only some. You can change this later in App info.
-3. **Media management (optional, Android 12 and newer).** Android normally asks you to confirm every time an app moves or deletes a photo. Photos offers once to skip that. Choose Allow to open Android's settings, or Not now to keep Android's dialogs. Deleted items go to Trash for 30 days either way. On Android 11 Photos always uses Android's dialogs.
-4. **Wait a moment the first time.** Photos reads your library once. Later starts open from its saved index.
-5. **Make it yours.** Try a look in Settings > App look. Turn on People in Library > People, or Smart search in Settings > Smart search, if you want them.
+3. **One question about the smart features.** Smart search, Live Text and Cut out subject use model files that are not inside the app, about 175 MB in all. Photos asks once, on one screen: Download on Wi-Fi, or Not now. Details lists every file, its size and fingerprint, and where it comes from. Nothing downloads before you tap Download on Wi-Fi, and with Not now nothing ever downloads unless you ask for a feature later. A small row at the top of the Photos grid shows the progress. Photos also offers a short tour of a few tips there, once; you can replay it in Settings > About > Take the tour.
+4. **Media management (optional, Android 12 and newer).** Android normally asks you to confirm every time an app moves or deletes a photo. Photos offers once to skip that. Choose Allow to open Android's settings, or Not now to keep Android's dialogs. Deleted items go to Trash for 30 days either way. On Android 11 Photos always uses Android's dialogs.
+5. **Wait a moment the first time.** Photos reads your library once. Later starts open from its saved index.
+6. **Make it yours.** Try a look in Settings > App look. Turn on People in Library > People, or Smart search in Settings > Smart search, if you want them (Smart search is already on if you chose Download on Wi-Fi in step 3).
 
 ## FAQ
 
