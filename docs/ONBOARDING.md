@@ -27,7 +27,7 @@ Answers to the step:
 |---|---|---|
 | **Download on Wi-Fi** | `smartFeaturesAsked` = true, `smartSearchEnabled` = true; the consent of each of the three models (the same `accept` as the consent sheet, per-model key) | The three downloads are queued: Cutout, OCR, then CLIP (smallest first), one at a time |
 | **Not now**, or system Back | `smartFeaturesAsked` = true, nothing else | Nothing is allowed or queued. The features still work as before: each asks on its own sheet when used |
-| Details | nothing | A read-only sheet: each model, its files, sizes, SHA-256 and hosts |
+| Details | nothing | A read-only sheet: each model, its files with their sizes and the start of each SHA-256 (the first 12 characters, as on the consent sheet), the hosts, what is sent and what is checked |
 
 "Allow model downloads" (`ModelConsent.allowAll`) is never changed by this step. Live Text stays on as it was.
 
@@ -91,7 +91,9 @@ Four stops, with a spotlight or a stage and one sentence each, a Skip at every s
 | Search | a spotlight on the Search tab | Smart search on and the CLIP model allowed or on the phone |
 | Vault | a spotlight on the Vault tool in Library | nothing |
 
-The plan is worked out from what is true when the tour starts, not from the stored answer (`TourPlan`). After **Not now** it is
+The plan is worked out from what is true when the tour starts, not from the stored answer (`TourPlan.stopsNow`, read on a
+background thread when Take the tour is tapped and for the About line; nothing at app start). Consent is read first: a model
+that is allowed is never looked for on disk, because that hashes its files (155 MB for Smart search). After **Not now** it is
 the two plain tips (zoom, Vault); asking later or deleting a model changes it the next time.
 
 - **Offered, never started by itself:** a small card on the first Photos grid (`TourOfferRow`): **Take the tour** or **Close**.
@@ -144,9 +146,10 @@ Seen on the emulator (arm64, Android 15, 26 Dec 2026) with Wi-Fi and mobile data
 from a cleared app (welcome, permission, the step with its Details sheet, Download on Wi-Fi, the media management sheet, the grid
 with the status row waiting for Wi-Fi and then paused on a low battery, the group line under Settings > Privacy > Downloaded
 models), the upgrader launch (flags reset, step shown once), Not now, all four tour stops, the replay from Settings > About
-(and from the settings search), the Dot look in dark, landscape, a large font (1.5), reduced motion, and a rotation in the middle
-of the tour. The Live Text and Cutout files were copied into the app's model folder to see a model that is already here.
+(and from the settings search), the Dot look in dark, landscape, a large font (1.5), reduced motion (the app started with animations off), and a rotation in
+the middle of the tour. The Live Text and Cutout files were copied into the app's model folder to see a model that is already here.
 
 Not checked: a real download from the real hosts, the status row while it is downloading with a moving percent and when all
-three are ready or one failed (the logic is unit tested), the "wait for a connection" wording, TalkBack on a phone, the default
-look in dark, and any real phone.
+three are ready or one failed (the logic is unit tested), the "wait for a connection" wording, system Back as Not now on the
+step, TalkBack on a phone, the default look in dark, the Dot look in light, the demo clock resting when the phone's animation
+scale drops to 0 while the app is open (`rememberClock`), and any real phone.
