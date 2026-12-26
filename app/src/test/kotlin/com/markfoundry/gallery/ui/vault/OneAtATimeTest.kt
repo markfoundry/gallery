@@ -9,6 +9,7 @@ import com.markfoundry.gallery.vault.Vault
 import com.markfoundry.gallery.vault.VaultController
 import com.markfoundry.gallery.vault.VaultPlatform
 import com.markfoundry.gallery.vault.VaultState
+import com.markfoundry.gallery.vault.created
 import java.io.File
 import java.io.IOException
 import java.security.ProviderException
@@ -108,5 +109,22 @@ class OneAtATimeTest {
         env.durability.failSync = null
         assertEquals(true, one.run { controller.finishSetup(draft, draft.recoveryCode.lastFour) }!!.getOrThrow())
         assertTrue(vault.state.value is VaultState.Open)
+    }
+
+    @Test
+    fun newCodeDoneAfterAFailedWriteShowsTheFailureThenSavesAndTheSavedNoteIsClearedOnlyOnceTold() = runBlocking {
+        val (vault, _) = env.created()
+        val controller = VaultController(vault, scope)
+        val draft = (controller.newRecoveryCode("135790") as Vault.PinGated.Done).value
+        assertEquals(Vault.CodeNote.Unsaved, controller.pendingCodeNote())
+        val one = OneAtATime()
+        env.durability.failSync = { true }
+        assertEquals(false, one.run { controller.confirmRecoveryCode(draft, draft.code.lastFour) }!!.getOrThrow()) // "Could not save the new code"
+        assertEquals(Vault.CodeNote.Unsaved, controller.pendingCodeNote()) // the old code still works: the note says so
+        env.durability.failSync = null
+        assertEquals(true, one.run { controller.confirmRecoveryCode(draft, draft.code.lastFour) }!!.getOrThrow())
+        assertEquals(Vault.CodeNote.Saved, controller.pendingCodeNote()) // kept until the message was shown
+        controller.clearCodeNote(Vault.CodeNote.Saved)
+        assertNull(controller.pendingCodeNote())
     }
 }

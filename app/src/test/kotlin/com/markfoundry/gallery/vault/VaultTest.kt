@@ -71,6 +71,29 @@ class VaultTest {
     }
 
     @Test
+    fun aSetupWhoseAttemptNoteOrItemIndexCannotBeWrittenStillCompletes() {
+        // 2 = the attempt note, 4 = the item index: both can be made again later, so setup finishes and the vault opens.
+        for (failAt in listOf(2, 4)) {
+            val e = TestEnv()
+            try {
+                val v = e.vault()
+                val draft = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
+                var syncs = 0
+                e.durability.failSync = { ++syncs == failAt }
+                assertTrue("write $failAt", v.finishSetup(draft, draft.recoveryCode.lastFour))
+                e.durability.failSync = null
+                assertTrue("write $failAt", v.state.value is VaultState.Open)
+                v.lock()
+                assertEquals("write $failAt", UnlockResult.Opened, v.unlockWithPin("135790"))
+                v.lock()
+                assertEquals("write $failAt", UnlockResult.Opened, v.unlockWithRecoveryCode(draft.recoveryCode.text))
+            } finally {
+                e.cleanup()
+            }
+        }
+    }
+
+    @Test
     fun aNewDraftAfterAFailedSetupReplacesTheHalfWrittenVault() {
         // The key file was written, a later write failed, and the person went Back (the draft is gone) or the page was recreated.
         val v = env.vault()
@@ -503,6 +526,22 @@ class VaultTest {
         assertEquals(0, (v.state.value as VaultState.Locked).failures)
         env.durability.failSync = null
         assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+    }
+
+    @Test
+    fun withEraseOnAFullDiskRefusesTheTenthWrongPinInsteadOfErasingAndTheSameTryErasesOnceThereIsRoom() {
+        val (v, _) = env.created()
+        v.nineWrongTriesWithEraseOn() // erase after 10 wrong PINs is on and the count stands at nine
+        env.clock.advance(AttemptThrottle.MAX_WAIT_MS)
+        env.durability.failSync = { true } // the disk is full: the tenth try cannot be counted
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        repeat(3) { assertEquals(UnlockResult.NotRecorded(outOfSpace = true), v.unlockWithPin("000001")) } // refused, so not counted and not erased
+        assertTrue(v.exists())
+        assertEquals(9, (v.state.value as VaultState.Locked).failures)
+        env.durability.failSync = null
+        assertEquals(UnlockResult.Wiped, v.unlockWithPin("000001")) // with room the very same try is counted, and it is the tenth
+        assertEquals(VaultState.NotSetUp, v.state.value)
+        assertFalse(v.exists())
     }
 
     @Test
