@@ -129,6 +129,15 @@ import com.markfoundry.gallery.ui.onboarding.SmartFeaturesGate
 import com.markfoundry.gallery.ui.onboarding.rememberOnboarding
 import com.markfoundry.gallery.ui.people.PeopleEntry
 import com.markfoundry.gallery.ui.people.rememberPeopleToolStatus
+import com.markfoundry.gallery.ui.tour.LocalTourTargets
+import com.markfoundry.gallery.ui.tour.TourFlow
+import com.markfoundry.gallery.ui.tour.TourOfferRow
+import com.markfoundry.gallery.ui.tour.TourOverlay
+import com.markfoundry.gallery.ui.tour.TourPhase
+import com.markfoundry.gallery.ui.tour.TourStop
+import com.markfoundry.gallery.ui.tour.TourTargets
+import com.markfoundry.gallery.ui.tour.rememberTourController
+import com.markfoundry.gallery.ui.tour.rememberTourStops
 import com.markfoundry.gallery.ui.vault.VaultEntry
 import com.markfoundry.gallery.ui.search.SearchTab
 import com.markfoundry.gallery.ui.settings.SettingsScreen
@@ -242,7 +251,11 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
     val session by vm.viewer.collectAsStateWithLifecycle()
 
     val messages = remember { SnackbarHostState() }
-    val onboarding = rememberOnboarding(access, canManage, settings, onSettings, messages, onAccessChanged = vm::refresh)
+    // setupdl: the tour is offered on the first Photos grid and replayed from Settings > About; nothing starts it by itself.
+    val tour = rememberTourController()
+    val tourTargets = remember { TourTargets() }
+    val tourStops = rememberTourStops(settings)
+    val onboarding = rememberOnboarding(access, canManage, settings, onSettings, messages, onAccessChanged = vm::refresh, tourRunning = tour.running)
     // Access can change in system settings and photos change while we are away (only then does it load again).
     LifecycleResumeEffect(Unit) {
         vm.refreshIfChanged()
@@ -293,6 +306,36 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
         }
     }
 
+    fun showPhotos() {
+        if (route == Route.PHOTOS) return
+        lastTab = Route.PHOTOS
+        nav.navigate(Route.PHOTOS) {
+            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    // The tour plays over the Photos grid, and the Vault tip over the Library tab where the Vault is; it leaves you on Photos.
+    fun startTour() {
+        showPhotos()
+        tour.start(tourStops())
+    }
+
+    fun endTour() {
+        onSettings(TourFlow::ended)
+        showPhotos()
+    }
+    val tourStop = (tour.phase as? TourPhase.On)?.state?.stop
+    LaunchedEffect(tourStop) {
+        when (tourStop) {
+            TourStop.VAULT -> if (route != Route.ALBUMS) selectTab(navItems[1])
+            TourStop.SEARCH, TourStop.LIFT, TourStop.ZOOM -> showPhotos()
+            null -> Unit
+        }
+        barHost.showBar()
+    }
+
     // The viewer's list can empty out (last photo trashed): leave it.
     LaunchedEffect(session, route) {
         if (session == null && route == Route.VIEWER) nav.popBackStack()
@@ -302,7 +345,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         // While the smart features step covers the library (an upgrader's launch), TalkBack must not wander into the grid under it.
-        Box(Modifier.fillMaxSize().semantics { if (onboarding.state.offerSmartFeatures) hideFromAccessibility() }) {
+        Box(Modifier.fillMaxSize().semantics { if (onboarding.state.offerSmartFeatures || tour.running) hideFromAccessibility() }) {
             when {
                 access == Access.NONE -> Unit // PermissionGate below shows the welcome.
                 items == null -> LibraryLoading()
@@ -312,6 +355,7 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                     LocalTabReselects provides reselects,
                     LocalOpenSettings provides if (rail) null else openSettings,
                     LocalAlbumHub provides albumHub, // albums3
+                    LocalTourTargets provides tourTargets,
                 ) {
                     LibraryOpenRequests(items, ::open) // formats: "Open with" on a library photo or video
                     val fullScreen = route in Route.fullScreen
@@ -331,14 +375,21 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
                             Routes(
                                 nav, startRoute, settings, onSettings, vm, actions, ::open,
                                 messages = messages,
+                                onStartTour = ::startTour,
                                 photosTopContent = {
                                     Column {
+                                        SmartFeaturesRow(onOpen = { nav.navigate("settings/${Page.PRIVACY.key}") })
                                         PartialAccessBanner(
                                             visible = onboarding.state.showPartialBanner,
                                             count = items?.size ?: 0,
                                             onSelectMore = onboarding::selectMore,
                                             onAllowAll = onboarding::allowAll,
                                             onHide = onboarding::hidePartialBanner,
+                                        )
+                                        TourOfferRow(
+                                            visible = onboarding.state.offerTourCard(gridShown = items != null),
+                                            onTake = ::startTour,
+                                            onClose = { onSettings(TourFlow::cardClosed) },
                                         )
                                         MemoryStrip(
                                             vm,
@@ -383,6 +434,14 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
             onAllow = onboarding::allowManageMedia,
             onNotNow = onboarding::declineManageMedia,
         )
+        TourOverlay(
+            tour, tourTargets, settings.swipeDownToClose,
+            onNext = { if (tour.next()) endTour() },
+            onSkip = {
+                tour.stop()
+                endTour()
+            },
+        )
         // The smart features step sits under the welcome: on a grant the welcome fades away and shows it, while the library is
         // read behind both. Its Back (Not now) comes after the routes' own handlers, so it wins.
         SmartFeaturesGate(visible = onboarding.state.offerSmartFeatures, onAnswer = onboarding::answerSmartFeatures)
@@ -407,6 +466,7 @@ private fun Routes(
     open: (List<MediaItem>, Int) -> Unit,
     photosTopContent: @Composable () -> Unit,
     messages: SnackbarHostState,
+    onStartTour: () -> Unit,
     modifier: Modifier,
 ) {
     val motion = LocalMotion.current
@@ -452,13 +512,14 @@ private fun Routes(
                     )
                 }
                 screen(Route.SEARCH) { SearchTab(vm, settings, actions, open, onOpenRoute = { nav.navigate(it) }) }
-                screen(Route.SETTINGS) { SettingsScreen(settings, onSettings, vm, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) }
+                screen(Route.SETTINGS) { SettingsScreen(settings, onSettings, vm, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }, onStartTour = onStartTour) }
                 screen(Route.SETTINGS_PAGE, listOf(navArgument("page") { type = NavType.StringType })) { entry ->
                     SettingsScreen(
                         settings, onSettings, vm,
                         onBack = { nav.popBackStack() },
                         startPage = entry.arguments?.getString("page"),
                         onOpenRoute = { nav.navigate(it) },
+                        onStartTour = onStartTour,
                     )
                 }
                 screen(Route.ALBUM, listOf(navArgument("key") { type = NavType.StringType })) { entry ->

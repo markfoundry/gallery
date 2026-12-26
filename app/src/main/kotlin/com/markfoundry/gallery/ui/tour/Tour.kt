@@ -7,7 +7,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,7 +25,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -115,15 +117,26 @@ fun rememberTourStops(settings: AppSettings): () -> List<TourStop> {
     }
 }
 
-/** The small card at the top of the first Photos grid: an offer, never a start. */
+/**
+ * The small card at the top of the first Photos grid: an offer, never a start. It arrives and leaves like the partial-access
+ * banner above it, with the same margins.
+ */
 @Composable
-fun TourOfferCard(onTake: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
-    Box(modifier.padding(horizontal = Spacing.m, vertical = Spacing.xs)) {
-        Banner(
-            TourCopy.CARD_BODY,
-            icon = Icons.Outlined.Info,
-            actions = listOf(BannerAction(TourCopy.CARD_TITLE, onTake), BannerAction(TourCopy.CARD_CLOSE, onClose)),
-        )
+fun TourOfferRow(visible: Boolean, onTake: () -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val motion = LocalMotion.current
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(motion.effects()) + expandVertically(motion.spatial()),
+        exit = fadeOut(motion.effects()) + shrinkVertically(motion.spatial()),
+        modifier = modifier,
+    ) {
+        Box(Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s)) {
+            Banner(
+                TourCopy.CARD_BODY,
+                icon = Icons.Outlined.Lightbulb,
+                actions = listOf(BannerAction(TourCopy.CARD_TITLE, onTake), BannerAction(TourCopy.CARD_CLOSE, onClose)),
+            )
+        }
     }
 }
 
@@ -159,10 +172,15 @@ fun TourOverlay(
 private fun TourBody(state: TourState, targets: TourTargets, swipeDownToClose: Boolean, onNext: () -> Unit, onSkip: () -> Unit) {
     val motion = LocalMotion.current
     val demo = state.stop == TourStop.LIFT || state.stop == TourStop.ZOOM
-    val target = tourTargetForStop(state.stop)?.let(targets::of)
+    val registered = tourTargetForStop(state.stop)?.let(targets::of)
+    val density = LocalDensity.current
     val card: @Composable () -> Unit = { key(state.stop) { PoppingCard(state, swipeDownToClose, onSkip, onNext) } }
     BoxWithConstraints(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
         val wide = maxWidth > maxHeight
+        // A target scrolled off screen (or not drawn yet) counts as not there: its card is then shown in the middle.
+        val width = with(density) { maxWidth.toPx() }
+        val height = with(density) { maxHeight.toPx() }
+        val target = registered?.takeIf { it.center.x in 0f..width && it.center.y in 0f..height }
         Crossfade(demo, animationSpec = motion.effectsSlow(), label = "tourLayer", modifier = Modifier.fillMaxSize()) { isDemo ->
             if (isDemo) {
                 DemoLayer(state.stop, wide, swipeDownToClose, card)
