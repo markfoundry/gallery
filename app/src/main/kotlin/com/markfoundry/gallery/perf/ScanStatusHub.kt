@@ -5,8 +5,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
-/** The pause a scan was in, for the next run to continue its backoff after a restart. */
-data class SavedPause(val reason: Reason, val sinceMs: Long, val backoffMs: Long)
+/** The pause a scan was in, for the next run to continue its backoff after a restart. [job]: whose pause it was (null in a file an older build wrote). */
+data class SavedPause(val reason: Reason, val sinceMs: Long, val backoffMs: Long, val job: String? = null)
 
 /** The one small file ([SavedPause] or nothing) in `no_backup/perf/`. A file this version cannot read counts as nothing. */
 object ScanStateCodec {
@@ -14,7 +14,10 @@ object ScanStateCodec {
 
     fun encode(p: SavedPause?): String {
         val o = JSONObject().put("version", VERSION)
-        if (p != null) o.put("reason", p.reason.name).put("since", p.sinceMs).put("backoff", p.backoffMs)
+        if (p != null) {
+            o.put("reason", p.reason.name).put("since", p.sinceMs).put("backoff", p.backoffMs)
+            p.job?.let { o.put("job", it) }
+        }
         return o.toString()
     }
 
@@ -24,7 +27,7 @@ object ScanStateCodec {
             val o = JSONObject(text)
             if (o.optInt("version", 0) != VERSION || !o.has("reason")) return null
             val reason = Reason.entries.firstOrNull { it.name == o.getString("reason") } ?: return null
-            SavedPause(reason, o.getLong("since"), o.getLong("backoff"))
+            SavedPause(reason, o.getLong("since"), o.getLong("backoff"), o.optString("job").takeIf { it.isNotEmpty() })
         } catch (_: Exception) {
             null
         }
@@ -89,13 +92,19 @@ class ScanStatusHub(private val loadSaved: () -> SavedPause?, private val persis
         if (old is ScanCondition.Paused) clearPause()
     }
 
+    /** Removes [job]'s line only while it still is [c] (a line that has been replaced since is someone else's). */
+    @Synchronized
+    fun clearIf(job: String, c: ScanCondition) {
+        if (_conditions.value[job] == c) clear(job)
+    }
+
     private fun apply(job: String, c: ScanCondition, backoffMs: Long) {
         val old = _conditions.value[job]
         if (c != old) _conditions.value = _conditions.value + (job to c)
         if (c is ScanCondition.Paused) {
             val current = pause
-            val since = if (current != null && current.reason == c.reason && clock() - current.sinceMs < RECENT_MS && old is ScanCondition.Paused) current.sinceMs else clock()
-            val next = SavedPause(c.reason, since, backoffMs)
+            val since = if (current != null && current.reason == c.reason && current.job == job && clock() - current.sinceMs < RECENT_MS && old is ScanCondition.Paused) current.sinceMs else clock()
+            val next = SavedPause(c.reason, since, backoffMs, job)
             if (next != current) {
                 pause = next
                 persist(next)
@@ -103,6 +112,20 @@ class ScanStatusHub(private val loadSaved: () -> SavedPause?, private val persis
         } else {
             clearPause()
         }
+    }
+
+    /**
+     * After a restart the lines are gone but the work that was waiting for the phone is still queued: puts back [job]'s
+     * "Paused: ..." line from the saved pause when that pause was [job]'s, is no older than [RESTORE_MS] and no line has been
+     * shown for [job] since. Reads the file: off the main thread. True when it put the line back.
+     */
+    @Synchronized
+    fun restore(job: String): Boolean {
+        if (job in _conditions.value) return false
+        val saved = pause ?: return false
+        if (saved.job != job || clock() - saved.sinceMs > RESTORE_MS) return false
+        _conditions.value = _conditions.value + (job to ScanCondition.Paused(saved.reason))
+        return true
     }
 
     fun line(job: String): String? = _conditions.value[job]?.let(ScanStatusText::line)
@@ -119,5 +142,8 @@ class ScanStatusHub(private val loadSaved: () -> SavedPause?, private val persis
 
     companion object {
         const val RECENT_MS = 10 * 60_000L
+
+        /** How long a saved pause may be put back: a retry waits up to five hours (WorkManager's linear back-off, capped). */
+        const val RESTORE_MS = 6 * 60 * 60_000L
     }
 }

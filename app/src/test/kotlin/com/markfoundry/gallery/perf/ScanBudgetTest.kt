@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.perf
 
+import com.markfoundry.gallery.backup.BackupMessages
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -116,7 +117,12 @@ class ScanBudgetTest {
         assertNull(ScanStatusText.line(ScanCondition.Idle))
         assertNull(ScanStatusText.line(ScanCondition.Running))
         assertTrue(ScanStatusText.heldBack(ScanCondition.Paused(Reason.THERMAL)))
+        assertTrue(ScanStatusText.heldBack(ScanCondition.Paused(Reason.BATTERY_SAVER)))
         assertTrue(ScanStatusText.heldBack(ScanCondition.Waiting("Smart search")))
+        assertTrue(ScanStatusText.heldBack(ScanCondition.VaultImport))
+        // The charger and a low battery are what the work's own constraint lines say ("Waits for the charger. Turn off Only while charging").
+        assertFalse(ScanStatusText.heldBack(ScanCondition.Paused(Reason.NOT_CHARGING)))
+        assertFalse(ScanStatusText.heldBack(ScanCondition.Paused(Reason.LOW_BATTERY)))
         assertFalse(ScanStatusText.heldBack(ScanCondition.Running))
         assertFalse(ScanStatusText.heldBack(ScanCondition.Slowed(Reason.THERMAL)))
         assertFalse(ScanStatusText.heldBack(null))
@@ -128,6 +134,8 @@ class ScanBudgetTest {
         assertEquals("Slowed: phone is warm", ScanStatusText.line(ScanCondition.Slowed(Reason.THERMAL)))
         assertEquals("Slowed while you use the app", ScanStatusText.line(ScanCondition.Slowed(Reason.USING_APP)))
         assertEquals("Waiting: Smart search is scanning", ScanStatusText.line(ScanCondition.Waiting("Smart search")))
+        assertEquals("Finish adding to the Vault first", ScanStatusText.line(ScanCondition.VaultImport))
+        assertEquals("the Back up photos page says the same", BackupMessages.VAULT_FIRST, ScanStatusText.VAULT_IMPORT)
         assertEquals(ScanCondition.Paused(Reason.THERMAL), ScanCondition.of(Decision(Verdict.PAUSE, Reason.THERMAL, 0f)))
         assertEquals(ScanCondition.Running, ScanCondition.of(Decision(Verdict.RUN, null, 0.4f)))
     }

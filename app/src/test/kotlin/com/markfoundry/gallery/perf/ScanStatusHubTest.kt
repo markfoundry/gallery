@@ -31,11 +31,11 @@ class ScanStatusHubTest {
     fun aPauseIsSavedWithItsStartAndNextBackoffAndForgottenWhenTheScanRunsAgain() {
         val hub = hub()
         hub.report("Smart search", ScanCondition.Paused(Reason.THERMAL), backoffMs = 5_000)
-        assertEquals(listOf<SavedPause?>(SavedPause(Reason.THERMAL, sinceMs = 1_000_000, backoffMs = 5_000)), saved)
+        assertEquals(listOf<SavedPause?>(SavedPause(Reason.THERMAL, sinceMs = 1_000_000, backoffMs = 5_000, job = "Smart search")), saved)
         now += 5_000
         hub.report("Smart search", ScanCondition.Paused(Reason.THERMAL), backoffMs = 10_000)
         // Still the same pause: the start stays, the backoff moves.
-        assertEquals(SavedPause(Reason.THERMAL, sinceMs = 1_000_000, backoffMs = 10_000), saved.last())
+        assertEquals(SavedPause(Reason.THERMAL, sinceMs = 1_000_000, backoffMs = 10_000, job = "Smart search"), saved.last())
         hub.report("Smart search", ScanCondition.Running)
         assertNull(saved.last())
     }
@@ -61,8 +61,10 @@ class ScanStatusHubTest {
 
     @Test
     fun theSavedPauseSurvivesTheFileFormatAndABadFileIsIgnored() {
-        val p = SavedPause(Reason.LOW_MEMORY, sinceMs = 123_456_789L, backoffMs = 40_000)
+        val p = SavedPause(Reason.LOW_MEMORY, sinceMs = 123_456_789L, backoffMs = 40_000, job = "Backup")
         assertEquals(p, ScanStateCodec.decode(ScanStateCodec.encode(p)))
+        // A file an older build wrote has no name for the scan: it still reads, as nobody's pause.
+        assertEquals(SavedPause(Reason.THERMAL, 5, 5, job = null), ScanStateCodec.decode("{\"version\":1,\"reason\":\"THERMAL\",\"since\":5,\"backoff\":5}"))
         assertEquals("{\"version\":1}", ScanStateCodec.encode(null))
         assertNull(ScanStateCodec.decode(ScanStateCodec.encode(null)))
         assertNull(ScanStateCodec.decode(null))
@@ -70,6 +72,41 @@ class ScanStatusHubTest {
         assertNull(ScanStateCodec.decode("{\"version\":1,\"reason\":\"ON_FIRE\",\"since\":5,\"backoff\":5}"))
         // A newer file is not read.
         assertNull(ScanStateCodec.decode("{\"version\":2,\"reason\":\"THERMAL\",\"since\":5,\"backoff\":5}"))
+    }
+
+    // --- A pause that outlives the process: the line comes back for the scan it belonged to ---
+
+    @Test
+    fun aRestartedProcessPutsBackThePausedLineOfTheScanThatWasPausedAndOfNoOther() {
+        val hub = hub(SavedPause(Reason.BATTERY_SAVER, sinceMs = now - 60_000, backoffMs = 5_000, job = "Backup"))
+        assertNull("nothing is shown until a page asks", hub.line("Backup"))
+        assertEquals("another scan's pause is not Backup's", false, hub.restore("People"))
+        assertNull(hub.line("People"))
+        assertEquals(true, hub.restore("Backup"))
+        assertEquals("Paused: battery saver is on", hub.line("Backup"))
+        assertEquals("the saved file is as it was", emptyList<SavedPause?>(), saved)
+    }
+
+    @Test
+    fun aPausedLineIsNotPutBackOverALineThatIsThereOrFromAnOldOrNamelessPause() {
+        val fresh = SavedPause(Reason.THERMAL, sinceMs = now - 60_000, backoffMs = 5_000, job = "Backup")
+        val shown = hub(fresh)
+        shown.report("Backup", ScanCondition.Running)
+        assertEquals("a line already shown is newer than the file", false, shown.restore("Backup"))
+        assertEquals(false, hub(fresh.copy(sinceMs = now - ScanStatusHub.RESTORE_MS - 1)).restore("Backup"))
+        assertEquals(false, hub(fresh.copy(job = null)).restore("Backup"))
+        assertEquals(false, hub(null).restore("Backup"))
+        assertEquals("at the limit it still counts", true, hub(fresh.copy(sinceMs = now - ScanStatusHub.RESTORE_MS)).restore("Backup"))
+    }
+
+    @Test
+    fun aLineIsClearedOnlyWhileItIsStillTheOneAskedFor() {
+        val hub = hub()
+        hub.take("Live Text", owner1, ScanCondition.VaultImport)
+        hub.clearIf("Live Text", ScanCondition.Waiting("People"))
+        assertEquals(ScanCondition.VaultImport, hub.conditions.value["Live Text"])
+        hub.clearIf("Live Text", ScanCondition.VaultImport)
+        assertNull(hub.conditions.value["Live Text"])
     }
 
     // --- The saved pause goes whenever the scan is no longer paused, by whatever road ---

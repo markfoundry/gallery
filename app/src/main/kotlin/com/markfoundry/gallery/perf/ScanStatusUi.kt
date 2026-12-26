@@ -9,10 +9,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
  * it runs at full speed or is not running. [job] is the scan's name ([ScanJob.name]).
  */
 @Composable
-fun rememberScanStatusLine(job: String): String? {
+fun rememberScanStatusLine(job: String): String? = rememberScanCondition(job)?.let(ScanStatusText::line)
+
+/** What [job] is doing, for a page that words it its own way (the Backup card adds what the user can do about a pause). */
+@Composable
+fun rememberScanCondition(job: String): ScanCondition? {
     if (!Perf.isReady) return null
     val all by Perf.status.conditions.collectAsStateWithLifecycle()
-    return all[job]?.let(ScanStatusText::line)
+    return all[job]
 }
 
 /** Whether [job] is paused or waits for another scan: its status line says why, and a queued retry is not waiting for the charger. */

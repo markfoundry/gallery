@@ -141,6 +141,9 @@ sealed interface ScanCondition {
     /** Queued behind [behind] (the name of the scan that holds the gate). */
     data class Waiting(val behind: String) : ScanCondition
 
+    /** Photos are being added to the Vault (the import's journal is on disk): their originals are still in the library, in the clear, so nothing reads them yet. */
+    data object VaultImport : ScanCondition
+
     companion object {
         fun of(d: Decision): ScanCondition = when (d.verdict) {
             Verdict.RUN -> Running
@@ -152,14 +155,26 @@ sealed interface ScanCondition {
 
 /** The copy of the status line ("Paused: phone is warm"). Null when there is nothing to say. */
 object ScanStatusText {
-    /** True while the scan is paused or queued behind another one (it will try again by itself). */
-    fun heldBack(c: ScanCondition?): Boolean = c is ScanCondition.Paused || c is ScanCondition.Waiting
+    /** The words of [ScanCondition.VaultImport]; the Back up photos page says the same (`BackupMessages.VAULT_FIRST`, a test keeps them equal). */
+    const val VAULT_IMPORT = "Finish adding to the Vault first"
+
+    /**
+     * True while the scan says why a queued retry is not running yet: paused (but not for the charger or a low battery: the work's
+     * own constraint lines say those better, "Waits for the charger. Turn off Only while charging"), queued behind another scan, or
+     * held for a Vault import.
+     */
+    fun heldBack(c: ScanCondition?): Boolean = when (c) {
+        is ScanCondition.Paused -> c.reason != Reason.NOT_CHARGING && c.reason != Reason.LOW_BATTERY
+        is ScanCondition.Waiting, ScanCondition.VaultImport -> true
+        else -> false
+    }
 
     fun line(c: ScanCondition): String? = when (c) {
         ScanCondition.Idle, ScanCondition.Running -> null
         is ScanCondition.Paused -> "Paused: ${paused(c.reason)}"
         is ScanCondition.Slowed -> slowed(c.reason)
         is ScanCondition.Waiting -> "Waiting: ${c.behind} is scanning"
+        ScanCondition.VaultImport -> VAULT_IMPORT
     }
 
     private fun paused(r: Reason) = when (r) {
