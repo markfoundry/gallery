@@ -143,6 +143,7 @@ class MediaThumbBlurTest {
             "ui/viewer/cutout/CutoutScreen.kt" to "Cut out: holds the secure window for a marked folder",
             "ui/editor/PreviewRender.kt" to "the editor preview: the editor holds the secure window for a marked folder",
             "ui/editor/MarkupTool.kt" to "drawn text labels, not a photo",
+            "ui/viewer/lift/LiftArt.kt" to "the lifted subject of the photo the user opened, drawn on that photo's page: a marked folder's page holds the secure window, a covered page never reaches the decoder or the model",
         )
         val found = SourceScan.files()
             .filter { (rel, _) -> rel.startsWith("ui/") && !rel.startsWith("ui/vault/") }

@@ -109,6 +109,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.ui.components.dot.OnBlack
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.viewer.cutout.CutoutScreen
+import com.markfoundry.gallery.ml.cutout.PressPoint
+import com.markfoundry.gallery.ml.cutout.CutoutRunner
+import com.markfoundry.gallery.ui.viewer.lift.LiftActions
+import com.markfoundry.gallery.ui.viewer.lift.SubjectLiftOverlay
+import com.markfoundry.gallery.ui.viewer.lift.rememberSubjectLift
 import com.markfoundry.gallery.ui.viewer.cutout.CutoutText
 import com.markfoundry.gallery.convert.SingleEngine
 import com.markfoundry.gallery.ui.viewer.convert.SingleKind
@@ -311,6 +316,8 @@ private fun ViewerContent(
     var locationEditId by rememberSaveable { mutableStateOf<Long?>(null) }
     // cutout: the item "Cut out subject" is open for (a screen over the viewer; not kept across a restart).
     var cutoutId by remember { mutableStateOf<Long?>(null) }
+    // lift: the subject the lift handed to the screen (its Edit); null from the menu entry, which cuts out every subject.
+    var cutoutPick by remember { mutableStateOf<PressPoint?>(null) }
     val cutoutItem = cutoutId?.let { liveById[it] } // gone from the library: the tool is gone and so must be the hidden toolbar
     // heicsingle: "Convert to HEIC..." and "Compress..." (the photos' ids, so the sheet follows the library), and the new photo to jump to.
     var singleRequest by remember { mutableStateOf<SingleRequest?>(null) }
@@ -402,6 +409,21 @@ private fun ViewerContent(
     // Live Text: the photo's text, read once it settles, never on a covered page (it would read a blurred photo's words).
     // While its overlay is open the chrome stays (it holds Copy and Share).
     val live = rememberLiveText(settled, settings.liveTextEnabled)
+    // lift: press and hold on a still photo lifts its subject (ui/viewer/lift). A covered page is never read: the lift asks the veil again at every step.
+    val lift = rememberSubjectLift(
+        covers = { veil.covers(it) },
+        say = ::say,
+        sayCopyNote = { note -> scope.launch { snackbars.showCopyNote(note) } },
+        libraryChanged = { vm.refresh() },
+        onEdit = { item, press ->
+            cutoutPick = press
+            cutoutId = item.id
+        },
+    )
+    // What the lift answers to: paging, the info sheet, Live Text and the Cut out screen all put it back.
+    LaunchedEffect(pager.currentPage, sheet.isOpen, live.open, cutoutId) { if (lift.active) lift.dismiss() }
+    // The photos' answers are kept for the viewer's life only.
+    DisposableEffect(Unit) { onDispose { CutoutRunner.cache.clear() } }
     LaunchedEffect(zoomed) { if (zoomed && autoHide && !live.open) chrome = false }
     LaunchedEffect(live.open) { if (live.open) chrome = true }
     // Paging or opening the info sheet ends the text selection.
@@ -544,6 +566,7 @@ private fun ViewerContent(
     BackHandler(enabled = sheet.isOpen) { sheet.close() }
     BackHandler(enabled = !sheet.isOpen && zoomed) { zooms[current.id]?.reset() }
     BackHandler(enabled = live.open) { live.close() }
+    BackHandler(enabled = lift.active) { lift.dismiss() }
 
     val doubleTap = ZoomLimits.doubleTapScale(settings.doubleTapZoomPercent)
     val swipeDown by rememberUpdatedState(settings.swipeDownToClose)
@@ -676,9 +699,12 @@ private fun ViewerContent(
                     modifier = pageModifier,
                     onOpenWith = { if (!ViewerIntents.openWith(context, item)) say("No app on this phone can open this") }, // formats
                     onShare = { actions.share(listOf(item), settings.stripLocationOnShare) }, // formats
+                    // Motion Photos keep hold-to-play (and the probe is asynchronous: until it answers, a press and hold may lift).
+                    onLiftSubject = if (isCurrent && lift.supports(item) && !motionPhotos.isMotion(item.id)) ({ lift.liftMain(item) }) else null,
                     overlay = {
                         MotionOverlay(item, motionPhotos, video)
                         LiveTextOverlay(item, live, zoom)
+                        SubjectLiftOverlay(item, lift, zoom, enabled = isCurrent && lift.supports(item) && !motionPhotos.isMotion(item.id))
                     },
                 )
             }
@@ -729,7 +755,7 @@ private fun ViewerContent(
                                     report(if (saved != null) WriteResult.DONE else WriteResult.FAILED, "Saved the still as a copy", "save the still", BlurredCopies.note(current, saved?.path, PrivateBlur.current))
                                 }
                             },
-                            onCutOut = if (offers(PageAction.CUT_OUT) && CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutId = current.id }) else null, // cutout
+                            onCutOut = if (offers(PageAction.CUT_OUT) && CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutPick = null; cutoutId = current.id }) else null, // cutout
                             onConvert = if (offers(PageAction.CONVERT) && SingleMenu.canConvert(current) && !heicUnavailable) ({ singleRequest = SingleRequest(SingleKind.CONVERT, listOf(current.id)) }) else null, // heicsingle
                             onCompress = if (offers(PageAction.COMPRESS) && SingleMenu.canCompress(current)) ({ singleRequest = SingleRequest(SingleKind.COMPRESS, listOf(current.id)) }) else null, // heicsingle
                         ),
@@ -832,9 +858,18 @@ private fun ViewerContent(
             )
         }
 
+        // lift: Copy, Share, Save and Edit for the lifted subject, placed from its box through the photo's zoom and pan.
+        val navBottomPx = with(density) { WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx() }
+        LiftActions(
+            lift,
+            zooms[current.id],
+            topInsetPx = { if (chromeShown) topChrome.floatValue else 0f },
+            bottomInsetPx = { if (toolbarUp) with(density) { (barHost.clearance + (if (stripSlot != null) StripSizes.strip else 0.dp)).toPx() } else navBottomPx },
+        )
+
         // cutout: "Cut out subject" is a screen over the whole viewer (it follows the item by id, like the dialogs).
         cutoutItem?.let { item ->
-            CutoutScreen(item, settings, onClose = { cutoutId = null }, onLibraryChanged = { vm.refresh() })
+            CutoutScreen(item, settings, onClose = { cutoutId = null }, onLibraryChanged = { vm.refresh() }, pick = cutoutPick)
         }
     }
 
