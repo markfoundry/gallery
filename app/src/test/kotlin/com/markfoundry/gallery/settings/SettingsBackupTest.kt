@@ -257,6 +257,32 @@ class SettingsBackupTest {
     }
 
     @Test
+    fun resetAndUndoNeverAskAboutTheSmartFeaturesOrOfferTheTourAgain() {
+        // 26 Dec: the setup step, the tour card and the tour are bookkeeping of this phone like the welcome.
+        val now = defaults.copy(smartFeaturesAsked = true, tourOfferDismissed = true, tourSeen = true, amoled = true)
+        assertEquals(
+            AppSettings().copy(smartFeaturesAsked = true, tourOfferDismissed = true, tourSeen = true),
+            SettingsBackup.keepBookkeeping(AppSettings(), now),
+        )
+        // Each flag on its own is carried over, so no one of the three is forgotten.
+        assertEquals(true, SettingsBackup.keepBookkeeping(AppSettings(), defaults.copy(smartFeaturesAsked = true)).smartFeaturesAsked)
+        assertEquals(true, SettingsBackup.keepBookkeeping(AppSettings(), defaults.copy(tourOfferDismissed = true)).tourOfferDismissed)
+        assertEquals(true, SettingsBackup.keepBookkeeping(AppSettings(), defaults.copy(tourSeen = true)).tourSeen)
+    }
+
+    @Test
+    fun theSetupFlagsAreNeitherExportedNorRestored() {
+        val flagged = defaults.copy(smartFeaturesAsked = true, tourOfferDismissed = true, tourSeen = true)
+        val settings = JSONObject(SettingsBackup.export(flagged)).getJSONObject("settings")
+        for (key in listOf("smartFeaturesAsked", "tourOfferDismissed", "tourSeen")) assertTrue(key, !settings.has(key))
+        // A file that carries them (hand edited) does not turn them on for this phone, and does not turn them off either.
+        val text = """{"settings":{"amoled":true,"smartFeaturesAsked":false,"tourSeen":false}}"""
+        val r = ok(SettingsBackup.parse(text, flagged))
+        assertEquals(true, r.settings.smartFeaturesAsked)
+        assertEquals(true, r.settings.tourSeen)
+    }
+
+    @Test
     fun theFileHoldsSettingsOnly() {
         // Design 5.45: no PIN, recovery code, face data, search history or file paths; only registry keys.
         val keys = JSONObject(SettingsBackup.export(defaults.copy(onboardingDone = true))).getJSONObject("settings").keys().asSequence().toSet()

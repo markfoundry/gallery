@@ -171,8 +171,14 @@ object SettingsBackup {
 
     /**
      * What "Reset all settings" and an undo put on the phone: [target] for every setting, this phone's bookkeeping
-     * (welcome shown, media management offer answered) from [now].
+     * (welcome shown, media management offer answered, the smart features step answered, the tour card and tour done) from
+     * [now], so a reset or an undo never asks or offers them again.
      */
-    fun keepBookkeeping(target: AppSettings, now: AppSettings): AppSettings =
-        target.copy(manageMediaPrompted = now.manageMediaPrompted, onboardingDone = now.onboardingDone)
+    fun keepBookkeeping(target: AppSettings, now: AppSettings): AppSettings = target.copy(
+        manageMediaPrompted = now.manageMediaPrompted,
+        onboardingDone = now.onboardingDone,
+        smartFeaturesAsked = now.smartFeaturesAsked,
+        tourOfferDismissed = now.tourOfferDismissed,
+        tourSeen = now.tourSeen,
+    )
 }

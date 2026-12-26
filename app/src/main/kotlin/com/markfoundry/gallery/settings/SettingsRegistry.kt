@@ -181,7 +181,10 @@ private val DEFAULTS = AppSettings()
 /** Every setting, in screen order. Adding a field to [AppSettings] without an entry here fails a unit test. */
 object SettingsRegistry {
     /** JSON keys that are bookkeeping, not settings: never shown, exported or imported. */
-    val internalKeys = setOf("schemaVersion", "manageMediaPrompted", "onboardingDone", "lookBase")
+    val internalKeys = setOf(
+        "schemaVersion", "manageMediaPrompted", "onboardingDone", "lookBase",
+        "smartFeaturesAsked", "tourOfferDismissed", "tourSeen",
+    )
 
     /**
      * Settings a newer one replaced, kept in the file and in backups so older versions still read them. Nothing reads
