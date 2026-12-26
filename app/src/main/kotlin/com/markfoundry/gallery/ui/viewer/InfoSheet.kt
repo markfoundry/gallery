@@ -495,6 +495,7 @@ private fun InfoRows(rows: List<InfoRowData>, dot: Boolean) {
 /** One row: a 24 dp icon and two lines, read as one node by TalkBack; long press copies (design 5.10). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+@Suppress("ModifierParameter") // style rule only: the one call passes every parameter by position, so moving modifier first is churn with no effect
 private fun InfoRow(
     icon: ImageVector,
     title: String,
