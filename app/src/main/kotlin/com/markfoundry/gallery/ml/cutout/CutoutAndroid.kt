@@ -22,7 +22,7 @@ object CutoutModels {
 }
 
 /** A [PixelSource] over a software bitmap. `getPixels` hands back straight (not premultiplied) ARGB. */
-class BitmapPixelSource(private val bitmap: Bitmap) : PixelSource {
+class BitmapPixelSource(val bitmap: Bitmap) : PixelSource {
     override val width: Int get() = bitmap.width
     override val height: Int get() = bitmap.height
 
