@@ -44,6 +44,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.SegmentedList
@@ -91,6 +93,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
     val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val appName = stringResource(R.string.app_name)
     val vault = controller.vault
     var page by remember { mutableStateOf<SettingsPage>(SettingsPage.Main) }
@@ -254,9 +257,9 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                             if (r.getOrDefault(false)) {
                                 haptics.perform(HapticFeedbackType.Confirm)
                                 page = SettingsPage.Main
-                                // Told until the message was seen: a lock or leaving first keeps the note for the next unlock.
+                                // Told only if the message was seen: a lock, or the app left while it showed, keeps the note for the next unlock.
                                 session.say(VaultCopy.NEW_CODE_SAVED)
-                                controller.clearCodeNote(Vault.CodeNote.Saved)
+                                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) controller.clearCodeNote(Vault.CodeNote.Saved)
                             } else {
                                 say(VaultCopy.NEW_CODE_NOT_SAVED)
                             }
