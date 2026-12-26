@@ -90,4 +90,30 @@ class SubjectPickerTest {
         assertEquals(listOf(false, true, true, false), SubjectPicker.mask(m).toList())
         assertTrue(SubjectPicker.THRESHOLD == 0.5f)
     }
+
+    @Test
+    fun anAnchorIsAlwaysOnThePartEvenWhenTheBoxCentreIsNot() {
+        // A C: a 12 x 12 block with a 6 x 6 hole cut in from the right, so the centre of its box (cell 14, 14) is empty.
+        val m = BooleanArray(g * g)
+        for (y in 8 until 20) for (x in 8 until 20) m[y * g + x] = true
+        for (y in 11 until 17) for (x in 11 until 20) m[y * g + x] = false
+        val l = ConnectedComponents.label(m, g, g)
+        assertEquals(1, l.count)
+        val a = SubjectPicker.anchor(l, 1)!!
+        val cell = (a.v * g).toInt() * g + (a.u * g).toInt()
+        assertEquals("the anchor is a cell of the C", 1, l.labels[cell])
+        assertEquals("a press at the anchor picks the C again", 1, SubjectPicker.choose(l, a.u * g, a.v * g, 1f, 1f, a.slopOfLong))
+        assertNull("the box centre is background", pick(l, 14f, 14f, 0f))
+    }
+
+    @Test
+    fun theAnchorIsTheCellOfThePartNearestTheCentreOfItsBox() {
+        val l = grid(intArrayOf(10, 10, 20, 14))
+        val a = SubjectPicker.anchor(l, 1)!!
+        // Box 10..20 by 10..14: centre (15, 12); the nearest cells are (14 or 15, 11 or 12): the first met is (14, 11).
+        assertEquals((14 + 0.5f) / g, a.u, 1e-6f)
+        assertEquals((11 + 0.5f) / g, a.v, 1e-6f)
+        assertNull(SubjectPicker.anchor(l, 0))
+        assertNull(SubjectPicker.anchor(l, 2))
+    }
 }

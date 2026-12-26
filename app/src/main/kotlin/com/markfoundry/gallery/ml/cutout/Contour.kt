@@ -165,6 +165,9 @@ object Contour {
         return hypot(px - (ax + t * dx), py - (ay + t * dy))
     }
 
+    /** The box of everything a viewer can see of [alpha]: every pixel at [Compositing.MIN_ALPHA] or more (the soft edge and the faint rim included, which [bounds] at its half-alpha default would cut). */
+    fun visibleBounds(alpha: ByteArray, w: Int, h: Int): PixelRect? = bounds(alpha, w, h, Compositing.MIN_ALPHA)
+
     /** The smallest rectangle holding every pixel of [alpha] at [level] or more, or null when there is none. Right and bottom are exclusive. */
     fun bounds(alpha: ByteArray, w: Int, h: Int, level: Int = 128): PixelRect? {
         var left = w

@@ -96,4 +96,18 @@ class ContourTest {
         assertEquals(PixelRect(5, 3, 10, 13), Contour.bounds(a, 30, 20))
         assertNull(Contour.bounds(ByteArray(10), 5, 2))
     }
+
+    @Test
+    fun theVisibleBoxIncludesTheSoftEdgeThatTheHalfAlphaBoxCuts() {
+        val w = 30
+        val h = 20
+        val alpha = ByteArray(w * h)
+        for (y in 6 until 14) for (x in 10 until 20) alpha[y * w + x] = 255.toByte()
+        // A one pixel ring of faint alpha (40) round it, and a haze pixel under the visible line (3) further out.
+        for (y in 5..14) for (x in 9..20) if (alpha[y * w + x] == 0.toByte()) alpha[y * w + x] = 40
+        alpha[2 * w + 2] = 3
+        assertEquals(PixelRect(10, 6, 20, 14), Contour.bounds(alpha, w, h))
+        assertEquals(PixelRect(9, 5, 21, 15), Contour.visibleBounds(alpha, w, h))
+        assertNull("only haze: nothing to see", Contour.visibleBounds(ByteArray(w * h).also { it[3] = 3 }, w, h))
+    }
 }

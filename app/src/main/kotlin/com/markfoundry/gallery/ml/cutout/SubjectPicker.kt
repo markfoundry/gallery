@@ -70,5 +70,32 @@ object SubjectPicker {
         return best.takeIf { it > 0 }
     }
 
+    /**
+     * A point that is on part [label]: the middle of the cell of the part nearest the centre of its box, as fractions of the picture
+     * (a press there picks the part again, whatever shape it has: the centre of a ring or a C is not on it).
+     */
+    fun anchor(lab: Labeling, label: Int): PressPoint? {
+        if (label <= 0 || label > lab.count) return null
+        val box = lab.box(label)
+        val cx = (box.left + box.right) / 2f
+        val cy = (box.top + box.bottom) / 2f
+        var best = -1
+        var bestD = Float.MAX_VALUE
+        for (y in box.top until box.bottom) {
+            for (x in box.left until box.right) {
+                if (lab.labels[y * lab.width + x] != label) continue
+                val dx = x + 0.5f - cx
+                val dy = y + 0.5f - cy
+                val d = dx * dx + dy * dy
+                if (d < bestD) {
+                    bestD = d
+                    best = y * lab.width + x
+                }
+            }
+        }
+        if (best < 0) return null
+        return PressPoint(((best % lab.width) + 0.5f) / lab.width, ((best / lab.width) + 0.5f) / lab.height, 0f)
+    }
+
     private const val TIE = 1e-4f
 }

@@ -48,7 +48,7 @@ internal object LiftArtBuilder {
         val h = preview.height
         // The edge made to follow the photo, then drawn the way a file would be (edge colours cleaned, haze under alpha 4 written as nothing).
         val base = refinedAlpha(preview, result, cancelled)
-        val box = Contour.bounds(base, w, h) ?: return null
+        val box = Contour.visibleBounds(base, w, h) ?: return null
         if (cancelled()) throw kotlin.coroutines.cancellation.CancellationException("Lift cancelled")
         val render = CutoutRender(preview, base, 0f, false, cancelled)
         val bw = box.width
