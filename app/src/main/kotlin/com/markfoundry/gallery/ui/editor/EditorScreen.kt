@@ -175,7 +175,13 @@ private fun EditorContent(
     fun writes() = ShellActions.current?.originals ?: local.originals
     var askSave by rememberSaveable { mutableStateOf(false) }
     var canRestore by remember { mutableStateOf(false) }
-    LaunchedEffect(item.id, session.saving == null) { canRestore = withContext(Dispatchers.IO) { writes().canUndo(item.id) } }
+    var backupHeld by remember { mutableStateOf(false) }
+    LaunchedEffect(item.id, session.saving == null) {
+        withContext(Dispatchers.IO) {
+            canRestore = writes().canUndo(item.id)
+            backupHeld = writes().holdsOriginal(item.id)
+        }
+    }
 
     val ready = session.load as? EditorLoad.Ready
     val stack = session.stack
@@ -267,11 +273,11 @@ private fun EditorContent(
                 onClose()
                 ReplaceMessages.replaced(context.applicationContext, r.item, r.undoable, fallback)
             }
-            SaveResult.Restored -> {
+            is SaveResult.Restored -> {
                 haptics.perform(HapticFeedbackType.Confirm)
                 session.consumeResult()
                 onClose()
-                ReplaceMessages.say(context.applicationContext, EditorCopy.ORIGINAL_BACK)
+                ReplaceMessages.say(context.applicationContext, if (r.all) EditorCopy.ORIGINAL_BACK_ALL else EditorCopy.ORIGINAL_BACK)
             }
             SaveResult.Declined, is SaveResult.ReplaceFailed -> {
                 haptics.perform(HapticFeedbackType.Reject)
@@ -306,13 +312,14 @@ private fun EditorContent(
     }
 
     /**
-     * Why this photo cannot be replaced (5.11's notes decide it: motion, HDR, see-through), or null. A backup still kept ([canRestore], read off the
-     * main thread) blocks too: a second Replace would take its place and the first original would be lost.
+     * Why this photo cannot be replaced (5.11's notes decide it: motion, HDR, see-through), or null. A backup still kept, or a write of
+     * the photo that was not finished ([backupHeld], read off the main thread), blocks too: the edit is saved as a copy, so the
+     * first original is never at risk.
      */
     fun replaceBlock(): ReplaceBlock? {
         val r = ready ?: return null
         val canLocate = context.checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
-        return ReplaceRules.block(item.mime, r.preview.features, r.preview.hasAlpha, canLocate, backupKept = canRestore)
+        return ReplaceRules.block(item.mime, r.preview.features, r.preview.hasAlpha, canLocate, backupKept = backupHeld)
     }
 
     fun save() {

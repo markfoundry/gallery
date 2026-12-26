@@ -75,6 +75,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -1000,8 +1001,11 @@ private fun ViewerContent(
     }
 
     locationEditId?.let { id -> liveById[id] }?.let { item ->
+        // Off the main thread: an earlier edit that is still undoable is said in the dialog, because Undo of the removal takes it back too.
+        val chain by produceState(false, item.id) { value = withContext(Dispatchers.IO) { actions.originals.canUndo(item.id) } }
         RemoveLocationDialog(
             preferred = settings.saveEditMode,
+            chain = chain,
             onDismiss = { locationEditId = null },
             onPick = { mode ->
                 locationEditId = null

@@ -114,7 +114,7 @@ internal object ReplaceMessages {
             scope.launch {
                 val writes = ShellActions.current?.originals ?: fallback
                 val text = when (val r = writes.undoReplace(item)) {
-                    is ReplaceOutcome.Replaced -> EditorCopy.ORIGINAL_BACK
+                    is ReplaceOutcome.Replaced -> if (r.pastEarlierReplace) EditorCopy.ORIGINAL_BACK_ALL else EditorCopy.ORIGINAL_BACK
                     is ReplaceOutcome.Failed -> if (r.problem == ReplaceProblem.GONE) EditorCopy.UNDO_GONE else EditorCopy.replaceFailed(r.problem)
                     ReplaceOutcome.Declined, ReplaceOutcome.NeedsAccess -> EditorCopy.REPLACE_DECLINED
                 }

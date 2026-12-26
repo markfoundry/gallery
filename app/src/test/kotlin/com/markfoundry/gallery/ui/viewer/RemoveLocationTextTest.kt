@@ -8,6 +8,7 @@ import com.markfoundry.gallery.actions.ReplaceProblem
 import com.markfoundry.gallery.settings.SaveEditMode
 import com.markfoundry.gallery.testItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** "Remove location" (owner request 12-25): two choices, the copy first unless the user always replaces. */
@@ -19,6 +20,15 @@ class RemoveLocationTextTest {
         assertEquals(DateSaveMode.WRITE_FILE, SaveEditMode.REPLACE.locationStart())
         // No "In Photos only": Photos would have to hide the place everywhere it reads it.
         assertEquals(listOf(DateSaveMode.WRITE_FILE, DateSaveMode.COPY), RemoveLocationText.options().map { it.value })
+    }
+
+    @Test
+    fun theDialogSaysUndoTakesBackAnEarlierEditWhenOneIsStillUndoable() {
+        val plain = RemoveLocationText.options(chain = false).first()
+        val chained = RemoveLocationText.options(chain = true).first()
+        assertEquals(RemoveLocationText.FROM_FILE_LINE, plain.line)
+        assertEquals(RemoveLocationText.FROM_FILE_CHAIN_LINE, chained.line)
+        assertTrue(chained.line.contains("earlier edit"))
     }
 
     @Test

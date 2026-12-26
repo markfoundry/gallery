@@ -72,8 +72,8 @@ internal sealed interface SaveResult {
     /** The replace (or with [restoring], "Restore original") did not happen or was undone; [problem] says what is true now. */
     class ReplaceFailed(val problem: ReplaceProblem, val restoring: Boolean = false) : SaveResult
 
-    /** "Restore original" put the bytes from before the last replace back. */
-    data object Restored : SaveResult
+    /** "Restore original" put the bytes from before the last replace back; [all]: later changes chained onto it went too. */
+    class Restored(val all: Boolean = false) : SaveResult
 
     companion object {
         /** What a failed save tells the user: out of memory and the decode budget are "too large", the rest "failed". */
@@ -295,7 +295,7 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
         viewModelScope.launch {
             result = try {
                 when (val out = writes.undoReplace(item)) {
-                    is ReplaceOutcome.Replaced -> SaveResult.Restored
+                    is ReplaceOutcome.Replaced -> SaveResult.Restored(out.pastEarlierReplace)
                     ReplaceOutcome.Declined, ReplaceOutcome.NeedsAccess -> SaveResult.Declined
                     is ReplaceOutcome.Failed -> SaveResult.ReplaceFailed(out.problem, restoring = true)
                 }

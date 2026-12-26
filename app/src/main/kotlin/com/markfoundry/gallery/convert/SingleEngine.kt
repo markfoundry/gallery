@@ -680,10 +680,13 @@ class SingleEngine private constructor(private val app: Context) {
             return library.delete(id)
         }
 
-        override suspend fun putOriginalBack(id: Long): Boolean {
-            val item = replaced[id] ?: return false
-            val writes = actions?.originals ?: return false
-            return writes.undoReplace(item) is ReplaceOutcome.Replaced
+        override suspend fun putOriginalBack(id: Long): SingleUndo.PutBack {
+            val item = replaced[id] ?: return SingleUndo.PutBack.FAILED
+            val writes = actions?.originals ?: return SingleUndo.PutBack.FAILED
+            return when (val r = writes.undoReplace(item)) {
+                is ReplaceOutcome.Replaced -> if (r.pastEarlierReplace) SingleUndo.PutBack.DONE_WITH_LATER else SingleUndo.PutBack.DONE
+                else -> SingleUndo.PutBack.FAILED
+            }
         }
     }
 
