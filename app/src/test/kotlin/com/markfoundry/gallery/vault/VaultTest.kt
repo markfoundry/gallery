@@ -449,25 +449,35 @@ class VaultTest {
     }
 
     @Test
-    fun withAFullDiskAWrongPinIsStillCountedAndTheRightPinOpens() {
+    fun withAFullDiskEveryPinTryIsRefusedAndNothingIsCounted() {
         val (v, _) = env.created()
         v.lock()
         env.durability.failSync = { true } // attempts.json cannot be written
-        repeat(5) { assertTrue(v.unlockWithPin("000001") is UnlockResult.WrongPin) }
-        assertTrue(v.unlockWithPin("135790") is UnlockResult.Wait) // five wrong tries held in memory
-        env.clock.advance(AttemptThrottle.FIRST_WAIT_MS)
-        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
-        assertEquals(0, v.waitMs())
+        repeat(10) { assertEquals(UnlockResult.NoSpace, v.unlockWithPin("000001")) } // no free tries, and no wipe either way
+        assertEquals(UnlockResult.NoSpace, v.unlockWithPin("135790")) // even the right PIN: it could not be counted first
+        assertEquals(0, (v.state.value as VaultState.Locked).failures)
         env.durability.failSync = null
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
     }
 
     @Test
-    fun withAFullDiskTheRightPinStillOpensTheVault() {
+    fun withAFullDiskTheSettingsPinChecksAreRefusedToo() {
         val (v, _) = env.created()
+        env.durability.failSync = { true }
+        assertEquals(Vault.PinGated.Denied(UnlockResult.NoSpace), v.confirmPin("135790"))
+        assertEquals(Vault.PinGated.Denied(UnlockResult.NoSpace), v.newRecoveryCode("135790"))
+        env.durability.failSync = null
+        assertEquals(Vault.PinGated.Done(Unit), v.confirmPin("135790"))
+    }
+
+    @Test
+    fun withAFullDiskTheRecoveryCodeStillOpensTheVault() {
+        val (v, code) = env.created()
         v.lock()
         env.durability.failSync = { true }
-        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
-        assertEquals(Vault.PinGated.Done(Unit), v.confirmPin("135790"))
+        assertEquals(UnlockResult.NoSpace, v.unlockWithPin("135790"))
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text)) // not throttled, so nothing to write first
+        assertTrue((v.state.value as VaultState.Open).mustChangePin)
         env.durability.failSync = null
     }
 

@@ -60,29 +60,41 @@ class ThrottleAndLockTest {
     }
 
     @Test
-    fun aFullDiskStillCountsEveryTryInMemory() {
+    fun aTryThatCannotBeWrittenDownIsRefusedAndNeverCounted() {
         val t = throttle()
-        env.durability.failSync = { true } // the attempt note cannot be written
-        for (n in 1..5) assertEquals(AttemptThrottle.Gate.Open(n), t.begin())
-        assertEquals(5, t.failures)
-        assertEquals(AttemptThrottle.Gate.Wait(30_000), t.begin()) // the wait still applies
-        assertFalse(file.exists())
-        env.clock.advance(30_000)
-        assertEquals(AttemptThrottle.Gate.Open(6), t.begin())
+        t.fail(4)
+        env.durability.failSync = { true } // the disk is full: the note of this try cannot be written
+        assertEquals(AttemptThrottle.Gate.NoSpace, t.begin())
+        assertEquals(AttemptThrottle.Gate.NoSpace, t.begin()) // as often as asked: no try is ever made
+        assertEquals(4, t.failures)
+        env.durability.failSync = null
+        assertEquals(AttemptThrottle.Gate.Open(5), t.begin()) // room again: this one try is counted, once
     }
 
     @Test
-    fun aFullDiskLetsASuccessClearTheCountInMemory() {
+    fun killingTheAppOnAFullDiskGivesNoFreshTries() {
+        val t = throttle()
+        t.fail(5)
+        env.clock.advance(30_000) // the wait is over: the next try is due
+        env.durability.failSync = { true }
+        assertEquals(AttemptThrottle.Gate.NoSpace, t.begin())
+        val restarted = throttle() // the app was killed and started again over the same file
+        assertEquals(5, restarted.failures)
+        assertEquals(AttemptThrottle.Gate.NoSpace, restarted.begin())
+        assertEquals(5, throttle().failures)
+        env.durability.failSync = null
+        assertEquals(AttemptThrottle.Gate.Open(6), restarted.begin()) // counted on top of the five, not from zero
+    }
+
+    @Test
+    fun clearingTheCountOnAFullDiskNeverThrowsAndTheStricterCountComesBackAfterARestart() {
         val t = throttle()
         t.fail(3)
         env.durability.failSync = { true }
-        t.begin()
-        t.succeeded() // the clearing write fails too
-        assertEquals(0, t.failures)
-        assertEquals(AttemptThrottle.Gate.Open(1), t.begin())
-        env.durability.failSync = null
         t.succeeded()
-        assertEquals(0, throttle().failures) // the next write that works saves the whole state
+        t.reset()
+        assertEquals(0, t.failures)
+        assertEquals(3, throttle().failures) // the file still holds the older count: never a lower one
     }
 
     @Test

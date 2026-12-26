@@ -55,10 +55,15 @@ class VaultCopyTest {
     }
 
     @Test
+    fun aPinTryRefusedOnAFullPhoneSaysWhatToDo() {
+        assertEquals("Free up space to try your PIN", VaultCopy.unlockMessage(UnlockResult.NoSpace))
+    }
+
+    @Test
     fun noClaimWordsAppear() {
         val all = listOf(
             VaultCopy.uninstallWarning("Photos"), VaultCopy.exportWarning("Photos"), VaultCopy.RECOVERY_INTRO,
-            VaultCopy.exportMessage(ExportOutcome.Saved(1, 1)), VaultCopy.unlockMessage(UnlockResult.WrongCode)!!,
+            VaultCopy.exportMessage(ExportOutcome.Saved(1, 1)), VaultCopy.unlockMessage(UnlockResult.WrongCode)!!, VaultCopy.unlockMessage(UnlockResult.NoSpace)!!,
         ).joinToString(" ").lowercase()
         for (word in listOf("secure", "safe", "military", "unbreakable")) assertFalse(word, all.contains(word))
     }

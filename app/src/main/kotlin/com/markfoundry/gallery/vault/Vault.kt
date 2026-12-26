@@ -84,6 +84,9 @@ sealed interface UnlockResult {
     /** The phone's key for the PIN is gone or the PIN data is damaged: only the recovery code opens it now. */
     data object PinUnavailable : UnlockResult
 
+    /** The phone is out of space, so this PIN try could not be counted and was not made. The recovery code still opens the Vault. */
+    data object NoSpace : UnlockResult
+
     /** Wipe-after-failures was on and the limit was reached: the vault is gone. */
     data object Wiped : UnlockResult
 
@@ -570,9 +573,11 @@ class Vault(
 
     /** The one place a PIN is checked: throttled, counted before the check, and subject to wipe-after-failures. */
     private fun checkPin(pin: String): PinCheck {
-        val gate = throttle.begin()
-        if (gate is AttemptThrottle.Gate.Wait) return PinCheck.Bad(UnlockResult.Wait(gate.remainingMs))
-        val count = (gate as AttemptThrottle.Gate.Open).failuresIncludingThis
+        val count = when (val gate = throttle.begin()) {
+            is AttemptThrottle.Gate.Wait -> return PinCheck.Bad(UnlockResult.Wait(gate.remainingMs))
+            AttemptThrottle.Gate.NoSpace -> return PinCheck.Bad(UnlockResult.NoSpace)
+            is AttemptThrottle.Gate.Open -> gate.failuresIncludingThis
+        }
         return try {
             PinCheck.Good(hierarchy.openWithPin(pin)).also { throttle.succeeded() }
         } catch (_: WrongSecretException) {

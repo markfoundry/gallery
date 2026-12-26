@@ -30,6 +30,12 @@ class AttemptThrottle internal constructor(
         data class Open(val failuresIncludingThis: Int) : Gate
 
         data class Wait(val remainingMs: Long) : Gate
+
+        /**
+         * The attempt could not be written down (the disk is full), so it is refused: not counted and not checked. A try that is
+         * counted only in memory would be forgotten when the app is killed, and that gives free tries to whoever fills the disk.
+         */
+        data object NoSpace : Gate
     }
 
     @Volatile
@@ -67,7 +73,8 @@ class AttemptThrottle internal constructor(
         val remaining = remainingMs()
         if (remaining > 0) return Gate.Wait(remaining)
         val next = State(state.failures + 1, clock.wallMs(), clock.elapsedMs())
-        save(next)
+        if (!write(next)) return Gate.NoSpace // nothing changes: the try never happened
+        state = next
         return Gate.Open(next.failures)
     }
 
@@ -80,19 +87,24 @@ class AttemptThrottle internal constructor(
     fun reset() = save(State())
 
     /**
-     * The count changes in memory first and is then written. A write that fails (a full disk) leaves the count in memory for
-     * this session: a wrong PIN is still counted and the right one still opens; only a restart of the app forgets what could
-     * not be saved. The next save writes the whole state again.
+     * Clearing the count (a right PIN, a reset) or restarting a wait after the clock moved back changes memory first, then
+     * the file. When that write fails the file keeps the older, stricter count: a restart of the app brings it back, never
+     * a lower one. These must not throw: they run when the Vault is built, wiped and unlocked.
      */
     private fun save(s: State) {
         state = s
-        try {
-            file.parentFile?.mkdirs()
-            val o = JSONObject().put("failures", s.failures).put("last", s.lastFailureWallMs)
-            s.lastFailureElapsedMs?.let { o.put("elapsed", it) }
-            durability.writeAtomically(file, o.toString().toByteArray())
-        } catch (_: IOException) {
-        }
+        write(s)
+    }
+
+    /** False when the file could not be written (the old file is still whole). */
+    private fun write(s: State): Boolean = try {
+        file.parentFile?.mkdirs()
+        val o = JSONObject().put("failures", s.failures).put("last", s.lastFailureWallMs)
+        s.lastFailureElapsedMs?.let { o.put("elapsed", it) }
+        durability.writeAtomically(file, o.toString().toByteArray())
+        true
+    } catch (_: IOException) {
+        false
     }
 
     private fun load(): State = try {
