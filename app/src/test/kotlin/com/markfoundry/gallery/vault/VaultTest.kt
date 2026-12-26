@@ -225,7 +225,7 @@ class VaultTest {
     }
 
     @Test
-    fun theNewPinClearsACountThatNothingElseCouldClear() {
+    fun theNewPinClearsACountThatNoOtherStepCouldClear() {
         val (v, code) = env.created()
         v.nineWrongTriesWithEraseOn()
         env.durability.failSync = { true }
@@ -607,7 +607,7 @@ class VaultTest {
     }
 
     @Test
-    fun aKeystoreThatCannotSealTheNewPinIsRefusedNotACrashAndNothingWasWritten() {
+    fun aKeystoreThatCannotSealTheNewPinIsRefusedNotACrashAndNoFileWasWritten() {
         val flaky = FlakyDeviceKey(env.device)
         val v = Vault(File(env.dir, "vault"), VaultPlatform(flaky, env.bio, Argon2id, TEST_KDF_PARAMS, env.clock, env.durability))
         val draft = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
