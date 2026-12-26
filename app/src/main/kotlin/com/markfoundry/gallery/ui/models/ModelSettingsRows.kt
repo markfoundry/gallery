@@ -130,7 +130,7 @@ fun DownloadedModelsRows(flash: Boolean) {
     val runtime = remember(context) { ModelRuntime.get(context) }
     val downloads = rememberModelDownloads()
     val consent by runtime.consent.flow.collectAsStateWithLifecycle()
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     val all = ModelCatalog.all
     val copying by remember(context) { SmartRuntime.get(context).models }.collectAsStateWithLifecycle()

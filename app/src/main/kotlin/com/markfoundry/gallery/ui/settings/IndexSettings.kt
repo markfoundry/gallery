@@ -53,7 +53,7 @@ internal object IndexRowText {
 fun RebuildIndexRow(status: IndexStatus, shape: Shape, flash: Boolean, onRebuild: () -> Unit) {
     val context = LocalContext.current
     val motion = LocalMotion.current
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
     val running = status.rebuilding
     val size by produceState<Long?>(null, running) { value = withContext(Dispatchers.IO) { AppLibraryIndex.sizeBytes(context) } }
     RowSurface(shape, highlight = flash, enabled = !running, onClick = onRebuild, role = Role.Button, onClickLabel = "Rebuild") {

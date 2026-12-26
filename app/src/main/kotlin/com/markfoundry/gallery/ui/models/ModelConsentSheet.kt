@@ -61,7 +61,7 @@ fun ModelConsentSheet(model: CatalogModel, mobileData: Boolean, onDownload: () -
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     val motion = LocalMotion.current
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
     val title = remember { FocusRequester() }
     val content = rememberEntrance(SheetMotion.ITEMS, SheetMotion.BASE_MS, SheetMotion.STEP_MS, motion.effects(), play = !motion.reduced)
     val rise = with(LocalDensity.current) { Spacing.s.toPx() }

@@ -329,7 +329,7 @@ private fun StagePicture(session: CutoutSession, stage: CutoutStage, modelUi: Mo
 @Composable
 private fun ModelNeeded(ui: ModelUi, downloads: ModelDownloads) {
     val model = ModelCatalog.CUTOUT
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
     val sizes by rememberModelSizes(model, ui)
     val tone = when (ui) {
         is ModelUi.Failed -> EmptyTone.ERROR

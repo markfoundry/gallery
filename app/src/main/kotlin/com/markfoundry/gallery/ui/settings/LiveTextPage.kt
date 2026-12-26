@@ -70,7 +70,6 @@ import com.markfoundry.gallery.ui.models.rememberModelUi
 import com.markfoundry.gallery.ui.people.rememberScanNow
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -139,7 +138,7 @@ fun LiveTextAboutCard(ctx: PageContext, shape: Shape, flash: Boolean) {
  */
 @Composable
 fun LiveTextModelRow(ctx: PageContext, shape: Shape, flash: Boolean) {
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
     val downloads = rememberModelDownloads()
     val model = ModelCatalog.OCR
     val ui by rememberModelUi(model)
@@ -160,7 +159,7 @@ fun LiveTextIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val motion = LocalMotion.current
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
     val runtime = remember(context) { LiveTextRuntime.get(context) }
     val s = ctx.settings
     val ui = rememberLiveTextUi(ctx.smartLibrary.takeIf { s.liveTextEnabled && s.liveTextIndex })

@@ -73,7 +73,6 @@ import com.markfoundry.gallery.ui.models.rememberModelUi
 import com.markfoundry.gallery.ui.people.rememberScanNow
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -162,7 +161,7 @@ fun SmartModelsRow(ctx: PageContext, shape: Shape, flash: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val motion = LocalMotion.current
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
     val runtime = remember(context) { SmartRuntime.get(context) }
     val m by runtime.models.collectAsStateWithLifecycle()
     val installed by produceState(0L, m.phase) { value = withContext(Dispatchers.IO) { runtime.modelBytes() } }
@@ -247,7 +246,7 @@ fun SmartIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val motion = LocalMotion.current
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0]
     val runtime = remember(context) { SmartRuntime.get(context) }
     val index by runtime.index.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { runtime.refreshIndex() }
