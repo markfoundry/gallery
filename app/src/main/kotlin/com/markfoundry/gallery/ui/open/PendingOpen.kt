@@ -5,9 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.data.MediaItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,7 +40,7 @@ object PendingOpen {
 @Composable
 fun LibraryOpenRequests(items: List<MediaItem>?, open: (List<MediaItem>, Int) -> Unit) {
     val context = LocalContext.current
-    val pending by PendingOpen.request.collectAsState()
+    val pending by PendingOpen.request.collectAsStateWithLifecycle()
     LaunchedEffect(pending, items) {
         val r = pending ?: return@LaunchedEffect
         val list = items ?: return@LaunchedEffect

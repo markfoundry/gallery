@@ -54,7 +54,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,6 +77,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ml.FaceRef
@@ -141,7 +141,7 @@ fun PersonScreen(
     onBack: () -> Unit,
 ) {
     val motion = LocalMotion.current
-    val version by controller.version.collectAsState()
+    val version by controller.version.collectAsStateWithLifecycle()
     var everLoaded by remember { mutableStateOf(false) }
     val detail by produceState<PersonDetail?>(null, personId, version) { value = controller.person(personId) }
     val loaded = detail
@@ -465,7 +465,7 @@ fun PersonPicker(
     onDismiss: () -> Unit,
     onPick: (PersonSummary?) -> Unit,
 ) {
-    val state by controller.state.collectAsState()
+    val state by controller.state.collectAsStateWithLifecycle()
     val people = state.people.orEmpty().filter { it.id != excluding }
     val dot = LocalUiStyle.current.isDot
     // The rows are one group: "New person" first when offered, then everyone (Dot outlines them as a group).
