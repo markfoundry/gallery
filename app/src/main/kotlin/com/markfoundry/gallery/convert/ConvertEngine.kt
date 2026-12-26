@@ -485,6 +485,7 @@ class ConvertEngine private constructor(private val app: Context) {
         private const val TAG = "HeicConvert"
         private const val PROGRESS_EVERY = 20
 
+        @Suppress("StaticFieldLeak") // holds the application context only, never an Activity
         @Volatile private var instance: ConvertEngine? = null
 
         fun get(context: Context): ConvertEngine = instance ?: synchronized(this) {

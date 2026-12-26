@@ -280,6 +280,7 @@ class LiveTextRuntime private constructor(private val app: Context) {
         const val STATE_FILE = "state.json"
         private const val SNAPSHOT_KEEP_MS = 60_000L
 
+        @Suppress("StaticFieldLeak") // holds the application context only, never an Activity
         @Volatile
         private var instance: LiveTextRuntime? = null
 

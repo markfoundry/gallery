@@ -416,6 +416,7 @@ class SmartRuntime private constructor(private val app: Context) {
         /** Texts embedded under one hold of the text lock (see [embedTexts]). */
         private const val EMBED_CHUNK = 4
 
+        @Suppress("StaticFieldLeak") // holds the application context only, never an Activity
         @Volatile
         private var instance: SmartRuntime? = null
 

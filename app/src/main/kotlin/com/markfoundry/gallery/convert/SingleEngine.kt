@@ -751,6 +751,7 @@ class SingleEngine private constructor(private val app: Context) {
         /** From this many photos the run also keeps the process in the foreground ([SingleRunWorker]). */
         const val WORKER_FROM = 3
 
+        @Suppress("StaticFieldLeak") // holds the application context only, never an Activity
         @Volatile private var instance: SingleEngine? = null
 
         fun get(context: Context): SingleEngine = instance ?: synchronized(this) {

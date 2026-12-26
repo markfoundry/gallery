@@ -132,6 +132,7 @@ class ModelRuntime private constructor(private val app: Context) {
     companion object {
         private const val TAG = "ModelRuntime"
 
+        @Suppress("StaticFieldLeak") // holds the application context only, never an Activity
         @Volatile
         private var instance: ModelRuntime? = null
 

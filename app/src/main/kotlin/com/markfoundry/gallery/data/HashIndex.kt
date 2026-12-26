@@ -293,6 +293,7 @@ class CleanupEngine private constructor(context: Context) {
     companion object {
         const val JOB = "Cleanup"
 
+        @Suppress("StaticFieldLeak") // holds the application context only, never an Activity
         @Volatile private var instance: CleanupEngine? = null
 
         fun get(context: Context): CleanupEngine = instance ?: synchronized(this) {
