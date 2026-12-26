@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import coil3.SingletonImageLoader
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.CopyNote
 import com.markfoundry.gallery.ml.ModelCatalog
@@ -31,6 +32,7 @@ import com.markfoundry.gallery.ml.cutout.CutoutResult
 import com.markfoundry.gallery.ml.cutout.CutoutRunner
 import com.markfoundry.gallery.ml.cutout.LiftBackend
 import com.markfoundry.gallery.ml.cutout.PressPoint
+import com.markfoundry.gallery.ml.cutout.SubjectKey
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.models.rememberModelDownloads
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -135,6 +137,14 @@ internal class SubjectLift(
 
     fun needsDrop(): Boolean = flow.needsDrop()
 
+    fun mayKeep(key: SubjectKey): Boolean = flow.mayKeep(key)
+
+    /** A write to [item] is about to start (Trash, the Vault, a move, a Rotate): the lift and what the model kept of it go first. */
+    fun photoChanging(item: MediaItem) = flow.photoChanging(item)
+
+    /** [item]'s file was replaced in place (a Rotate that kept its size): its write count moves and the lift of the old file goes. */
+    fun fileReplaced(item: MediaItem) = flow.fileReplaced(item)
+
     fun dropLost() = flow.dropLost()
 
     fun release() = flow.release()
@@ -172,6 +182,21 @@ internal class SubjectLift(
     override fun buildArt(preview: BitmapPixelSource, result: CutoutResult, cancelled: () -> Boolean): LiftArt? = LiftArtBuilder.build(preview, result, cancelled)
 
     override fun forget(item: MediaItem) = CutoutRunner.forget(item)
+
+    override fun cacheKey(item: MediaItem): SubjectKey = CutoutRunner.key(item)
+
+    override fun cachedKeys(): List<SubjectKey> = CutoutRunner.cachedKeys()
+
+    override fun retainCached(keep: (SubjectKey) -> Boolean) = CutoutRunner.retain(keep)
+
+    // Main thread (Coil's memory cache is not locked for us): the viewer calls this from its own scope.
+    override fun replaced(item: MediaItem) = ThumbVersions.replaced(SingletonImageLoader.get(context).memoryCache, item.uri.toString())
+
+    // The file sits in a folder made for it alone; the folder goes with it when it is empty.
+    override fun discard(file: File) {
+        file.delete()
+        file.parentFile?.delete()
+    }
 
     override suspend fun appear() {
         progress.snapTo(0f)
@@ -268,6 +293,13 @@ internal fun rememberSubjectLift(
         )
     }
     DisposableEffect(lift) { onDispose { lift.release() } }
+    // What the Cut out screen computes is held to the same rule as the lift's: nothing is kept for a page that is covered or a photo that has changed.
+    DisposableEffect(lift) {
+        val before = CutoutRunner.cache.mayKeep
+        val gate: (SubjectKey) -> Boolean = lift::mayKeep
+        CutoutRunner.cache.mayKeep = gate
+        onDispose { if (CutoutRunner.cache.mayKeep === gate) CutoutRunner.cache.mayKeep = before }
+    }
     // A page that went back under its cover (the app was left), or a photo that was trashed, moved, rotated or edited under the lift:
     // what is lifted, its outline and its shadow go at once, with no fade, and nothing of the photo is kept.
     LaunchedEffect(lift) {

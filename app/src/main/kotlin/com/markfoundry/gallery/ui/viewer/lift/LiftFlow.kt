@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.viewer.lift
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.markfoundry.gallery.data.MediaItem
@@ -12,6 +13,7 @@ import com.markfoundry.gallery.ml.cutout.LiftBackend
 import com.markfoundry.gallery.ml.cutout.LiftOutcome
 import com.markfoundry.gallery.ml.cutout.PixelSource
 import com.markfoundry.gallery.ml.cutout.PressPoint
+import com.markfoundry.gallery.ml.cutout.SubjectKey
 import com.markfoundry.gallery.ml.cutout.SubjectLifter
 import com.markfoundry.gallery.ml.cutout.SubjectPicker
 import java.io.File
@@ -114,6 +116,18 @@ internal interface LiftHost<P : PixelSource, A : Any> {
     /** Drops everything the model kept for [item]. */
     fun forget(item: MediaItem)
 
+    /** The key the model's answers for [item] are kept under (the library's current item). */
+    fun cacheKey(item: MediaItem): SubjectKey
+
+    /** The keys the model has answers kept under now. */
+    fun cachedKeys(): List<SubjectKey>
+
+    /** Drops every answer the model kept whose key [keep] refuses. */
+    fun retainCached(keep: (SubjectKey) -> Boolean)
+
+    /** The app wrote to [item]'s file in place (a Rotate): its write count moves, and the pictures made of the old file go. */
+    fun replaced(item: MediaItem)
+
     /** The lift comes in (from nothing), and goes out; [reset] puts it back to nothing at once. */
     suspend fun appear()
 
@@ -123,6 +137,9 @@ internal interface LiftHost<P : PixelSource, A : Any> {
 
     /** The PNG of [result] for [item], at the size a file needs (blocking). */
     fun write(item: MediaItem, result: CutoutResult, cancelled: () -> Boolean): File
+
+    /** Deletes a file [write] made that was never handed over (and the folder it was made in). */
+    fun discard(file: File)
 
     /** Hands [file] over (clipboard, share sheet or library); true when it was done. */
     suspend fun deliver(job: LiftJob, item: MediaItem, file: File): Boolean
@@ -165,15 +182,31 @@ internal class LiftFlow<P : PixelSource, A : Any>(
 
     private class Kept<A>(val held: Held, val result: CutoutResult, val art: A)
 
+    /** The file of the last Copy, Share or Save and whether it was handed over (a handed-over file is the other app's to read: it stays). */
+    private class Made(val result: CutoutResult, val file: File) {
+        @Volatile
+        var delivered = false
+    }
+
     private val slot = PreviewSlot<P>()
     private var job: Job? = null
     private var warmJob: Job? = null
     private var actionJob: Job? = null
-    private var warming: Held? = null
+
+    /** A stopped job whose run of the model is still going (ONNX Runtime cannot be interrupted): the next run waits for it. */
+    private var draining: Job? = null
+
+    // Compose state, so the watcher sees what the lift holds change.
+    private var warming: Held? by mutableStateOf(null)
 
     /** The pictures of the last lift, so the same subject again only has to be drawn. One entry. */
-    private var kept: Kept<A>? = null
-    private var made: Pair<CutoutResult, File>? = null
+    private var kept: Kept<A>? by mutableStateOf(null)
+
+    @Volatile
+    private var made: Made? = null
+
+    /** Moves when the model's cache was swept, so the watcher looks again (what it read of the cache is not Compose state). */
+    private var swept by mutableIntStateOf(0)
 
     val active: Boolean get() = phase !is LiftPhase.Idle
 
@@ -197,30 +230,70 @@ internal class LiftFlow<P : PixelSource, A : Any>(
         return host.stamp(live) != stamp || host.covers(live)
     }
 
-    /** Something the lift holds has been covered, trashed, moved or changed: [dropLost] has work to do. */
-    fun needsDrop(): Boolean = holds().any { unusable(it.item, it.stamp) }
+    /** The model may keep an answer under [key]: the photo is in the library, not covered, and as the key says (not written to since). Any thread. */
+    fun mayKeep(key: SubjectKey): Boolean {
+        val live = host.live(key.id) ?: return false
+        return !host.covers(live) && host.cacheKey(live) == key
+    }
 
-    /** Lets go of everything held for a photo that is covered, gone or changed. */
+    /** Something the lift holds, or the model's cache keeps an answer for, has been covered, trashed, moved or changed: [dropLost] has work to do. */
+    fun needsDrop(): Boolean =
+        // The sweep count is read first on purpose: it moves after every sweep, so the watcher looks again even when nothing else changed.
+        swept >= 0 && (holds().any { unusable(it.item, it.stamp) } || host.cachedKeys().any { !mayKeep(it) })
+
+    /** Lets go of everything held for a photo that is covered, gone or changed, and of every answer the model kept for one. */
     fun dropLost() {
         holds().filter { unusable(it.item, it.stamp) }.map { it.item }.distinctBy { it.id }.forEach { lose(it) }
+        host.retainCached(::mayKeep)
+        swept++
+    }
+
+    /**
+     * The photo is about to be written to (Trash, the Vault, a move, a Rotate): from this moment nothing of it is read, kept or
+     * written. The library takes a while to show the change, so the watcher would be late; this is at the action's start.
+     */
+    fun photoChanging(item: MediaItem) = lose(item)
+
+    /** [item]'s file was replaced in place (a Rotate kept its size, its date may be the same second): the write count moves, and the lift of the old file goes. */
+    fun fileReplaced(item: MediaItem) {
+        host.replaced(item)
+        lose(item)
     }
 
     /** [item]'s page was covered, or the photo changed or left: its work stops, nothing of it is kept, and the lift is gone at once. */
     private fun lose(item: MediaItem) {
-        warmJob?.cancel()
-        warmJob = null
-        warming = null
+        stopWarm()
         slot.clear()
         host.forget(item)
         if (kept?.held?.item?.id == item.id) kept = null
+        discardMade()
         if (isActive(item.id)) dismiss(immediate = true)
+    }
+
+    /** Stops the early step; its run of the model, if it is in one, is waited for by the next run ([draining]). */
+    private fun stopWarm() {
+        warmJob?.let { stop(it) }
+        warmJob = null
+        warming = null
+    }
+
+    private fun stop(job: Job) {
+        job.cancel()
+        if (!job.isCompleted) draining = job
+    }
+
+    /** The file of the last action, when it was never handed over: nobody else can be reading it. */
+    private fun discardMade() {
+        val m = made ?: return
+        made = null
+        if (!m.delivered) host.discard(m.file)
     }
 
     private fun situation(live: MediaItem) = LiftSituation(host.supports(live), host.covers(live), host.model(), host.ask.declined)
 
     /** Reads the photo and asks the model for the whole picture ahead of the press, so the press itself only has to cut the subject out. Nothing for a photo the press would not lift, or while the pager is moving. */
     fun warm(item: MediaItem) {
-        if (active || warmJob?.isActive == true || !host.settled()) return
+        if (active || warmJob?.isActive == true || draining?.isCompleted == false || !host.settled()) return
         val live = host.live(item.id) ?: return
         if (LiftGate.decide(situation(live)) != LiftVerdict.RUN) return
         val stamp = host.stamp(live)
@@ -242,9 +315,7 @@ internal class LiftFlow<P : PixelSource, A : Any>(
 
     /** The finger moved or lifted before the press: the early work is dropped. */
     fun cancelWarm() {
-        warmJob?.cancel()
-        warmJob = null
-        warming = null
+        stopWarm()
         if (!active) slot.clear()
     }
 
@@ -284,7 +355,7 @@ internal class LiftFlow<P : PixelSource, A : Any>(
             val self = currentCoroutineContext()[Job]
             val cancelled = { self?.isActive != true }
             try {
-                warmJob?.join()
+                (warmJob ?: draining)?.join()
                 val outcome = withContext(work) { lifter.lift(press, cancelled) }
                 val art = (outcome as? LiftOutcome.Lifted)?.let { l -> withContext(work) { host.buildArt(l.preview, l.result, cancelled) } }
                 when {
@@ -324,11 +395,9 @@ internal class LiftFlow<P : PixelSource, A : Any>(
      * [immediate]: no fade (the page was covered).
      */
     fun dismiss(immediate: Boolean = false) {
-        job?.cancel()
+        job?.let { stop(it) }
         job = null
-        warmJob?.cancel()
-        warmJob = null
-        warming = null
+        stopWarm()
         actionJob?.cancel()
         actionJob = null
         working = null
@@ -348,18 +417,18 @@ internal class LiftFlow<P : PixelSource, A : Any>(
     private fun clear() {
         phase = LiftPhase.Idle
         leaving = false
-        made = null
+        discardMade()
         host.reset()
     }
 
-    /** Frees what is held (the viewer closing). */
+    /** Frees what is held (the viewer closing; the viewer also empties the model's cache). */
     fun release() {
         job?.cancel()
         warmJob?.cancel()
         actionJob?.cancel()
         warming = null
         slot.clear()
-        made = null
+        discardMade()
         kept = null
         phase = LiftPhase.Idle
     }
@@ -399,16 +468,25 @@ internal class LiftFlow<P : PixelSource, A : Any>(
             val self = currentCoroutineContext()[Job]
             try {
                 // The same PNG as the Cut out screen makes for this subject: made at the size the file needs, once per lift.
-                val file = made?.takeIf { it.first === p.result && it.second.isFile }?.second
-                    ?: withContext(io) { host.write(p.item, p.result, { self?.isActive != true }) }.also { made = p.result to it }
-                if (unusable(p.item, p.stamp)) {
-                    // Covered or changed while the file was being made: it goes unused.
-                    file.delete()
-                    made = null
+                val m = made?.takeIf { it.result === p.result && it.file.isFile }
+                    ?: withContext(io) {
+                        // The block ends with the file known to [made] (a withContext that is cancelled meanwhile throws on its way out, after the
+                        // block: a file noted only after it would be left behind), and gone at once when the job was stopped meanwhile. Until it
+                        // is handed over, a lift that is put away takes the file with it.
+                        discardMade()
+                        val fresh = Made(p.result, host.write(p.item, p.result, { self?.isActive != true }))
+                        made = fresh
+                        if (self?.isActive != true) discardMade()
+                        fresh
+                    }.takeIf { made === it }
+                if (m == null || unusable(p.item, p.stamp)) {
+                    // Covered or changed while the file was being made (or before it is handed over): it goes unused.
                     lose(p.item)
                     return@launch
                 }
-                val ok = host.deliver(which, p.item, file)
+                m.delivered = true
+                val ok = host.deliver(which, p.item, m.file)
+                if (!ok) m.delivered = false
                 host.buzz(if (ok) LiftBuzz.LIFTED else LiftBuzz.NOTHING_THERE)
             } catch (e: CancellationException) {
                 throw e
