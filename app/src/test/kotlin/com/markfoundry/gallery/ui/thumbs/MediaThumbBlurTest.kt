@@ -116,21 +116,27 @@ class MediaThumbBlurTest {
     /**
      * The editor and Cut out decode and draw the photo they work on at full detail, outside the Coil fetcher, so the blur
      * rule cannot apply to them: they are opened only on a page that shows the photo, and while their photo is in a marked
-     * folder they hold the secure window themselves (`SecureViewerPage`), as a viewer page does.
+     * folder they hold the secure window themselves (`SecureViewerPage`), as a viewer page does. The lift reads its preview with
+     * Cut out's decoder too, on a page of the viewer, which holds the window for every page it shows (`SecureViewerPages`).
      */
     @Test
     fun theEditorAndCutOutDecodeByHandAndHoldTheSecureWindowForAMarkedFolder() {
         val decode = Regex("""ImageDecoder\.(decodeBitmap|decodeDrawable)|BitmapFactory\.decode|BitmapRegionDecoder|loadThumbnail""")
-        val decoders = mapOf("edit/EditSource.kt" to "ui/editor/EditorScreen.kt", "ml/cutout/CutoutAndroid.kt" to "ui/viewer/cutout/CutoutScreen.kt")
+        val decoders = mapOf(
+            "edit/EditSource.kt" to listOf("ui/editor/EditorScreen.kt" to "SecureViewerPage("),
+            "ml/cutout/CutoutAndroid.kt" to listOf("ui/viewer/cutout/CutoutScreen.kt" to "SecureViewerPage(", "ui/viewer/ViewerScreen.kt" to "SecureViewerPages("),
+        )
         val files = SourceScan.files().toMap()
         val found = SourceScan.files()
             .filter { (rel, _) -> rel.startsWith("edit/") || rel.startsWith("ml/cutout/") }
             .filter { (_, f) -> decode.containsMatchIn(SourceScan.code(f)) }
             .map { it.first }.toSet()
         assertEquals("Another file in the editor or Cut out decodes a photo by hand: list it with the screen that holds the window", decoders.keys, found)
-        for ((decoder, screen) in decoders) {
-            val text = SourceScan.code(files.getValue(screen))
-            assertTrue("$screen shows what $decoder decodes, so it must hold the secure window for a marked folder", text.contains("SecureViewerPage("))
+        for ((decoder, screens) in decoders) {
+            for ((screen, hold) in screens) {
+                val text = SourceScan.code(files.getValue(screen))
+                assertTrue("$screen shows what $decoder decodes, so it must hold the secure window for a marked folder", text.contains(hold))
+            }
         }
     }
 
@@ -143,7 +149,7 @@ class MediaThumbBlurTest {
             "ui/viewer/cutout/CutoutScreen.kt" to "Cut out: holds the secure window for a marked folder",
             "ui/editor/PreviewRender.kt" to "the editor preview: the editor holds the secure window for a marked folder",
             "ui/editor/MarkupTool.kt" to "drawn text labels, not a photo",
-            "ui/viewer/lift/LiftArt.kt" to "the lifted subject of the photo the user opened, drawn on that photo's page: a marked folder's page holds the secure window, a covered page never reaches the decoder or the model",
+            "ui/viewer/lift/LiftArt.kt" to "the lifted subject, drawn on the page of its own photo: any uncovered page the viewer shows holds the secure window for a marked folder, and a covered page never reaches the decoder or the model",
         )
         val found = SourceScan.files()
             .filter { (rel, _) -> rel.startsWith("ui/") && !rel.startsWith("ui/vault/") }
