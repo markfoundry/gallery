@@ -20,6 +20,14 @@ class SubjectCache(private val capacity: Int = CAPACITY, private val picksPerPho
 
     private val entries = LinkedHashMap<SubjectKey, Entry>(4, 0.75f, true)
 
+    /**
+     * Asked before an answer is kept and again after it was put in, from any thread: false for a photo that is covered, gone from the
+     * library or no longer as it was. The viewer's lift sets it (it knows the library and the veil), so what the Cut out screen
+     * computes is held to the same rule; a page covered while an answer is being put in is caught by the second ask.
+     */
+    @Volatile
+    var mayKeep: (SubjectKey) -> Boolean = { true }
+
     @Synchronized
     fun pass1(key: SubjectKey): CutoutResult? = entries[key]?.pass1
 
@@ -31,22 +39,30 @@ class SubjectCache(private val capacity: Int = CAPACITY, private val picksPerPho
     fun has(key: SubjectKey): Boolean = key in entries
 
     /** Keeps [result] as pass 1 of [key]. The same answer kept again changes nothing (its picked subjects stay). */
-    @Synchronized
-    fun putPass1(key: SubjectKey, result: CutoutResult) {
-        if (entries[key]?.pass1 === result) return
-        entries[key] = Entry(result)
-        while (entries.size > capacity) entries.remove(entries.keys.first())
+    fun putPass1(key: SubjectKey, result: CutoutResult) = putIfAllowed(key) {
+        if (entries[key]?.pass1 !== result) {
+            entries[key] = Entry(result)
+            while (entries.size > capacity) entries.remove(entries.keys.first())
+        }
     }
 
     /** The picked subject [label] of photo [key], or null. */
     @Synchronized
     fun subject(key: SubjectKey, label: Int): CutoutResult? = entries[key]?.picks?.get(label)
 
-    @Synchronized
-    fun putSubject(key: SubjectKey, label: Int, result: CutoutResult) {
-        val entry = entries[key] ?: return
-        entry.picks[label] = result
-        while (entry.picks.size > picksPerPhoto) entry.picks.remove(entry.picks.keys.first())
+    fun putSubject(key: SubjectKey, label: Int, result: CutoutResult) = putIfAllowed(key) {
+        val entry = entries[key]
+        if (entry != null) {
+            entry.picks[label] = result
+            while (entry.picks.size > picksPerPhoto) entry.picks.remove(entry.picks.keys.first())
+        }
+    }
+
+    /** [put] under the lock, between two asks of [mayKeep] (asked outside the lock: it reads the library). */
+    private inline fun putIfAllowed(key: SubjectKey, crossinline put: () -> Unit) {
+        if (!mayKeep(key)) return
+        synchronized(this) { put() }
+        if (!mayKeep(key)) forget(key.id)
     }
 
     @Synchronized
@@ -63,6 +79,10 @@ class SubjectCache(private val capacity: Int = CAPACITY, private val picksPerPho
     fun retain(keep: (SubjectKey) -> Boolean) {
         entries.keys.removeAll { !keep(it) }
     }
+
+    /** The photos kept now (a copy: the cache may change while it is read). */
+    @Synchronized
+    fun keys(): List<SubjectKey> = entries.keys.toList()
 
     @get:Synchronized
     val size: Int get() = entries.size

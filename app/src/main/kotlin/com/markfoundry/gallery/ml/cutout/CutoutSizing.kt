@@ -43,4 +43,15 @@ object CutoutSizing {
         val scale = maxSide.toDouble() / long
         return PixelSize(max(1, Math.round(w * scale).toInt()), max(1, Math.round(h * scale).toInt()))
     }
+
+    /**
+     * A matte made on a [width] x [height] picture can belong to a photo of [photoWidth] x [photoHeight] (the library's figures,
+     * which may be either way up): the preview of that photo has this size, give or take a pixel of rounding. An unknown photo size
+     * (0) passes. It catches a photo whose shape changed (a crop); a turn leaves the shape, the app's write count in the key catches it.
+     */
+    fun previewMatches(width: Int, height: Int, photoWidth: Int, photoHeight: Int, maxSide: Int = PREVIEW_MAX_SIDE): Boolean {
+        if (photoWidth <= 0 || photoHeight <= 0) return true
+        fun near(a: PixelSize) = kotlin.math.abs(a.width - width) <= 1 && kotlin.math.abs(a.height - height) <= 1
+        return near(fitLongSide(photoWidth, photoHeight, maxSide)) || near(fitLongSide(photoHeight, photoWidth, maxSide))
+    }
 }

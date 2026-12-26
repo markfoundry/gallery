@@ -130,4 +130,61 @@ class SubjectCacheTest {
         assertEquals(1, c.size)
         assertNull(c.pass1(SubjectKey(2, 1, 1, 0)))
     }
+
+    @Test
+    fun theKeysAreACopyOfWhatIsKept() {
+        val c = SubjectCache()
+        val b = SubjectKey(2, 1, 1)
+        c.putPass1(a, result())
+        c.putPass1(b, result())
+        val keys = c.keys()
+        assertEquals(setOf(a, b), keys.toSet())
+        c.forget(a.id)
+        assertEquals("the copy did not change", 2, keys.size)
+        assertEquals(listOf(b), c.keys())
+    }
+
+    @Test
+    fun anAnswerForAKeyTheGateRefusesIsNotKeptAndPushesNoOtherPhotoOut() {
+        val c = SubjectCache(capacity = 3)
+        val kept = (1L..3L).map { SubjectKey(it, 1, 1) }
+        kept.forEach { c.putPass1(it, result()) }
+        c.mayKeep = { it != a }
+        c.putPass1(a, result())
+        assertNull("nothing kept for a covered photo", c.pass1(a))
+        assertEquals("and the three before it are still there", kept.toSet(), c.keys().toSet())
+    }
+
+    @Test
+    fun aPickedSubjectForAKeyTheGateRefusesIsNotKept() {
+        val c = SubjectCache()
+        c.putPass1(a, result())
+        c.mayKeep = { false }
+        c.putSubject(a, 1, result())
+        c.mayKeep = { true }
+        assertNull(c.subject(a, 1))
+    }
+
+    @Test
+    fun aPhotoCoveredWhileItsAnswerIsBeingPutInIsTakenOutAgain() {
+        val c = SubjectCache()
+        var asked = 0
+        // The first ask is before the put (the page is fine), the second one after it (the page was covered meanwhile).
+        c.mayKeep = { ++asked == 1 }
+        c.putPass1(a, result())
+        assertEquals("asked before and after", 2, asked)
+        assertEquals("taken out again", 0, c.size)
+        assertNull(c.pass1(a))
+    }
+
+    @Test
+    fun theGateOfAnotherPhotoLeavesTheOnesAlreadyKept() {
+        val c = SubjectCache()
+        val other = SubjectKey(2, 1, 1)
+        c.putPass1(a, result())
+        c.mayKeep = { it != other }
+        c.putPass1(other, result())
+        assertNotNull("the other photo's answer stays", c.pass1(a))
+        assertNull(c.pass1(other))
+    }
 }

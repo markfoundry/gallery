@@ -34,15 +34,16 @@ object CutoutRunner {
 
     private fun engine(context: Context) = SubjectEngine(CutoutModelSession.model(context))
 
-    /** Pass 1 of [item], when it is kept. */
-    fun cachedPass1(item: MediaItem): CutoutResult? = cache.pass1(key(item))
+    /** Pass 1 of [item], when it is kept and made on a picture of the shape the photo has now. */
+    fun cachedPass1(item: MediaItem): CutoutResult? =
+        cache.pass1(key(item))?.takeIf { CutoutSizing.previewMatches(it.width, it.height, item.width, item.height) }
 
     /** The cut-out of part [part] of [pass1] (the answer that is kept for [item]), when it is kept. */
     fun cachedSubject(item: MediaItem, part: Int, pass1: CutoutResult): CutoutResult? =
         cache.subject(key(item), part)?.takeIf { cache.pass1(key(item)) === pass1 }
 
-    /** True when pass 1 of [item] is kept (whatever size it was made at: the press looks again at the picture's size). */
-    fun hasPass1(item: MediaItem): Boolean = cache.has(key(item))
+    /** True when pass 1 of [item] is kept (for a photo of this shape: the press looks again at the preview's exact size). */
+    fun hasPass1(item: MediaItem): Boolean = cachedPass1(item) != null
 
     /**
      * Pass 1 for [item] (whose [preview] was decoded): from the cache, else the model (opened if it was closed). **Not kept**:
@@ -68,6 +69,12 @@ object CutoutRunner {
 
     /** Drops everything kept for [item] (its page was covered, or the photo was trashed, moved or changed). */
     fun forget(item: MediaItem) = cache.forget(item.id)
+
+    /** The photos the model has answers kept for. */
+    fun cachedKeys(): List<SubjectKey> = cache.keys()
+
+    /** Drops every answer whose key [keep] refuses. */
+    fun retain(keep: (SubjectKey) -> Boolean) = cache.retain(keep)
 
     /** The part of [pass1] under [press] (or the biggest one), or null when the press found none. Needs no model. */
     fun choose(pass1: CutoutResult, press: PressPoint?): Int? = SubjectEngine { throw IllegalStateException("choose needs no model") }.choose(pass1, press)
