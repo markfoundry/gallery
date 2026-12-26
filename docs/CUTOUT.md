@@ -68,6 +68,37 @@ What the edge refine measured, on a **synthetic** 1280 x 960 scene with a known 
 
 Memory is bounded: the preview bitmaps are about 8 MB each; a 12 MP export holds one decoded bitmap (48 MB, native), one alpha (12 MB) and, only when Soften edge is above 0, the blur's two working copies (up to 24 MB more; at 0 the alpha is used as it is).
 
+### Constants of the lift and the edge (taste or measured)
+
+"Taste" means chosen by eye or by reasoning and not tuned on photos; "owner" means given in the request; "measured" means a number from a test or the emulator, named in the row. **None was tuned on natural photos.**
+
+| Constant | Value | Where | Kind |
+|---|---|---|---|
+| Hold before a press | 400 ms (the system's `longPressTimeoutMillis`) | `SubjectLiftOverlay` | owner |
+| Early read and pass 1 | at half the hold, dropped on move or release | `SubjectLiftOverlay`, `SubjectLift.warm` | taste (the point: pass 1 is most of the cost) |
+| Finger slop to a subject | 24 dp (`Spacing.touchTarget / 2`), in photo units through the zoom | `LiftGeometry.slopOfLong` | owner |
+| Subject threshold | matte 0.5 | `SubjectPicker.THRESHOLD` | taste |
+| Speck | under 0.3% of the picture | `SubjectPicker.MIN_SHARE` | taste |
+| Crop margin | 12% of the part's box per side | `CropPlan.MARGIN` | owner |
+| Smallest crop | 15% of the photo's side | `CropPlan.MIN_SIDE_SHARE` | taste |
+| Skip pass 2 | crop is 80% or more of the photo | `CropPlan.SKIP_AREA_SHARE` | taste |
+| Pass 2 accepted at | IoU 0.6 or more with pass 1's pick | `Pass2Gate.MIN_IOU` | owner |
+| Sure foreground / background | 0.95 / 0.05, each eroded | `Trimap` | owner |
+| Unknown band | 1.5% of the long side (erosion radius 0.75%) | `Trimap.BAND_SHARE` | owner |
+| Guided filter | radius 0.4% of the long side, eps 1e-3 | `EdgeRefiner.RADIUS_SHARE`, `EPS` | owner |
+| Edge curve | smoothstep from 0.3 to 0.7 | `EdgeCurve` | owner |
+| Refine tile | 192 px plus a halo of 2r + 1 | `EdgeRefiner.TILE` | measured: keeps the working arrays small; `tilingChangesNothing` shows the result equals the untiled one |
+| Hole fill | pockets not touching the frame, under 0.2% of the subject's area | `HoleFill.MAX_SHARE` | taste |
+| Edge pixels that get a foreground colour | alpha 4 to 250 | `Decontaminator.EDGE_MAX`, `Compositing.MIN_ALPHA` | taste |
+| Decontamination window | 0.5% of the long side plus the soften radius | `Decontaminator.RADIUS_SHARE` | taste |
+| Cache | 3 photos, 3 picked subjects each | `SubjectCache.CAPACITY`, `PICKS` | taste |
+| Model kept open | 60 s | `CutoutModelSession.KEEP_MS` | owner |
+| Dim of the rest | 35% | `LiftLook.DIM` | owner |
+| Rise of the subject | 3% | `LiftLook.RISE` | taste ("a few percent") |
+| Outline shimmer | 2.8 s a lap, a bright stretch of 14% of the outline | `LiftLook.SHIMMER_MS`, `SHIMMER_SHARE` | taste ("slow") |
+| Working ring | 12 dots, 0.9 s a breath | `RING_DOTS`, `LiftLook.PULSE_MS` | taste |
+| Shadow | half-resolution blur, 0.6% of the photo down, 1.2% margin, 50% dark | `LiftArt` | taste |
+
 ## What the file holds (privacy)
 
 A PNG keeps a colour for every pixel, also under a transparent one, and a viewer or `magick x.png -alpha off` shows those colours. So the background that was cut away must not be in the file:
