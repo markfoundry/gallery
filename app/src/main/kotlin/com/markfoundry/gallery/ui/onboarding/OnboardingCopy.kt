@@ -12,7 +12,7 @@ object OnboardingCopy {
     const val HEADLINE = "Your photos stay\non this phone"
 
     val FACTS = listOf(
-        WelcomeFact("Nothing of yours is sent", "${AppInfo.NAME} goes online only to download model files you choose. Never your photos or data."),
+        WelcomeFact("Nothing of yours is sent", "${AppInfo.NAME} goes online only to download model files you agree to. Never your photos or data."),
         WelcomeFact("Trash first", "Deleted items wait 30 days before they go."),
         WelcomeFact("Yours to shape", "Five Looks and a setting for every detail."),
     )
