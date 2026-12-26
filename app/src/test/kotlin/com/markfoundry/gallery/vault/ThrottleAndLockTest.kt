@@ -60,6 +60,32 @@ class ThrottleAndLockTest {
     }
 
     @Test
+    fun aFullDiskStillCountsEveryTryInMemory() {
+        val t = throttle()
+        env.durability.failSync = { true } // the attempt note cannot be written
+        for (n in 1..5) assertEquals(AttemptThrottle.Gate.Open(n), t.begin())
+        assertEquals(5, t.failures)
+        assertEquals(AttemptThrottle.Gate.Wait(30_000), t.begin()) // the wait still applies
+        assertFalse(file.exists())
+        env.clock.advance(30_000)
+        assertEquals(AttemptThrottle.Gate.Open(6), t.begin())
+    }
+
+    @Test
+    fun aFullDiskLetsASuccessClearTheCountInMemory() {
+        val t = throttle()
+        t.fail(3)
+        env.durability.failSync = { true }
+        t.begin()
+        t.succeeded() // the clearing write fails too
+        assertEquals(0, t.failures)
+        assertEquals(AttemptThrottle.Gate.Open(1), t.begin())
+        env.durability.failSync = null
+        t.succeeded()
+        assertEquals(0, throttle().failures) // the next write that works saves the whole state
+    }
+
+    @Test
     fun successClearsTheCount() {
         val t = throttle()
         t.fail(3)

@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.vault
 
 import java.io.File
+import java.io.IOException
 import org.json.JSONObject
 
 /**
@@ -78,12 +79,20 @@ class AttemptThrottle internal constructor(
     @Synchronized
     fun reset() = save(State())
 
+    /**
+     * The count changes in memory first and is then written. A write that fails (a full disk) leaves the count in memory for
+     * this session: a wrong PIN is still counted and the right one still opens; only a restart of the app forgets what could
+     * not be saved. The next save writes the whole state again.
+     */
     private fun save(s: State) {
         state = s
-        file.parentFile?.mkdirs()
-        val o = JSONObject().put("failures", s.failures).put("last", s.lastFailureWallMs)
-        s.lastFailureElapsedMs?.let { o.put("elapsed", it) }
-        durability.writeAtomically(file, o.toString().toByteArray())
+        try {
+            file.parentFile?.mkdirs()
+            val o = JSONObject().put("failures", s.failures).put("last", s.lastFailureWallMs)
+            s.lastFailureElapsedMs?.let { o.put("elapsed", it) }
+            durability.writeAtomically(file, o.toString().toByteArray())
+        } catch (_: IOException) {
+        }
     }
 
     private fun load(): State = try {

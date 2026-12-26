@@ -389,6 +389,29 @@ class VaultTest {
         assertTrue(v.state.value is VaultState.Locked)
     }
 
+    @Test
+    fun withAFullDiskAWrongPinIsStillCountedAndTheRightPinOpens() {
+        val (v, _) = env.created()
+        v.lock()
+        env.durability.failSync = { true } // attempts.json cannot be written
+        repeat(5) { assertTrue(v.unlockWithPin("000001") is UnlockResult.WrongPin) }
+        assertTrue(v.unlockWithPin("135790") is UnlockResult.Wait) // five wrong tries held in memory
+        env.clock.advance(AttemptThrottle.FIRST_WAIT_MS)
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        assertEquals(0, v.waitMs())
+        env.durability.failSync = null
+    }
+
+    @Test
+    fun withAFullDiskTheRightPinStillOpensTheVault() {
+        val (v, _) = env.created()
+        v.lock()
+        env.durability.failSync = { true }
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        assertEquals(Vault.PinGated.Done(Unit), v.confirmPin("135790"))
+        env.durability.failSync = null
+    }
+
     private fun keysHash() = File(env.dir, "vault/keys.json").inputStream().use { sha256Hex(it) }
 
     private fun Vault.draft(pin: String = "135790") = (newRecoveryCode(pin) as Vault.PinGated.Done).value
