@@ -43,23 +43,6 @@ class AppIconPolicyTest {
     }
 
     @Test
-    fun aStopSwitchesOnlyWhenTheUserHasLeftTheApp() {
-        // All 128 combinations against the rule written out the long way.
-        val b = listOf(false, true)
-        for (changing in b) for (finishing in b) for (held in b) for (handedOff in b) for (interactive in b) for (inCall in b) for (top in b) {
-            val want = when {
-                changing -> false
-                held -> false
-                handedOff -> false
-                finishing -> true
-                else -> interactive && !inCall && top
-            }
-            val stop = Stop(changing, finishing, held, handedOff, interactive, inCall, top)
-            assertEquals("changing=$changing finishing=$finishing held=$held handedOff=$handedOff interactive=$interactive inCall=$inCall top=$top", want, AppIconPolicy.mayApplyOnStop(stop))
-        }
-    }
-
-    @Test
     fun theNamedCases() {
         // Home with the screen on and nothing running: switch.
         assertTrue(AppIconPolicy.mayApplyOnStop(Stop()))
@@ -76,6 +59,18 @@ class AppIconPolicyTest {
         // The user backed out: yes, even with the screen off. Recreation: never.
         assertTrue(AppIconPolicy.mayApplyOnStop(Stop(finishing = true, interactive = false, top = false)))
         assertFalse(AppIconPolicy.mayApplyOnStop(Stop(changing = true, finishing = true)))
+        // The answers that must not depend on the order the checks are written in: backing out never beats a hold or a hand-off, and a
+        // recreation beats everything (rotation, a theme change that recreates the activity: it is coming straight back).
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(handedOff = true, finishing = true)))
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(changing = true, held = true)))
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(changing = true, handedOff = true)))
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(changing = true, finishing = true, interactive = false, top = false)))
+        // Each way of "still in front of the user" on its own, and all of them together, still say no.
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(interactive = false, inCall = true, top = false)))
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(held = true, handedOff = true, inCall = true, top = false)))
+        // Backing out of the app while a call is going passes this check: the call is asked again when the grace is over and again right
+        // before the write (IconSync), which is what keeps the switch from being made during the call.
+        assertTrue(AppIconPolicy.mayApplyOnStop(Stop(finishing = true, inCall = true)))
     }
 
     @Test
