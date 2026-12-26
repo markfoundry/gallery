@@ -303,10 +303,14 @@ internal fun ZoomableImage(
     // Decoded to fit the screen (not the original size): sharp at 1x, and a 50 MP photo costs no more than any other.
     val boxW = state.container.width.toInt()
     val boxH = state.container.height.toInt()
-    val request = remember(item.id, item.modifiedSec, boxW, boxH) {
+    // Not before the page is measured: a 1 x 1 request makes Coil ask the decoder for a 0 px side on any photo wider than 2:1 or taller
+    // (every phone screenshot), the decoder throws, and the page then says "damaged or incomplete" for good (onError below).
+    val decodeSize = ViewerDecodeSize.of(boxW, boxH)
+    val request = remember(item.id, item.modifiedSec, decodeSize) {
+        if (decodeSize == null) return@remember null
         ImageRequest.Builder(context)
             .data(item.uri)
-            .size(boxW.coerceAtLeast(1), boxH.coerceAtLeast(1))
+            .size(decodeSize.first, decodeSize.second)
             .memoryCacheKeyExtra("modified", item.modifiedSec.toString())
             // A screen-sized photo is up to 10 MB, and as a hardware bitmap it counts as Graphics: a dozen of them would push the
             // grid's thumbnails out of the shared memory cache. The grid's tiles and the thumbnail below stay cached.
@@ -413,7 +417,7 @@ internal fun ZoomableImage(
                         },
                     )
                 }
-                if (!failed) {
+                if (!failed && request != null) {
                     AsyncImage(
                         model = request,
                         contentDescription = null,

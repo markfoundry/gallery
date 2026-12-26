@@ -132,3 +132,12 @@ internal object SheetMath {
     /** 0 to 1 as the sheet rises to its half detent, so the top bar's share comes in smoothly. */
     private fun reach(visible: Float, halfAnchor: Float): Float = if (halfAnchor > 0f) min(1f, visible / halfAnchor) else 1f
 }
+
+/**
+ * The size the viewer asks the decoder for, from the page's measured box. Null until the page has a size: the request used to go out
+ * as 1 x 1 first, which Coil turns into a 0 px side for any photo wider than 2:1 or taller (every phone screenshot), the decoder
+ * throws, and the page showed "This PNG file looks damaged or incomplete" over a good photo, whenever the request beat the layout.
+ */
+internal object ViewerDecodeSize {
+    fun of(boxWidth: Int, boxHeight: Int): Pair<Int, Int>? = if (boxWidth > 0 && boxHeight > 0) boxWidth to boxHeight else null
+}
