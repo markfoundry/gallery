@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,7 +107,7 @@ internal fun MemoryDetailScreen(
     resolving: Boolean,
     settings: AppSettings,
     actions: MediaActions,
-    library: () -> List<MediaItem>?,
+    library: State<List<MediaItem>?>,
     snackbar: SnackbarHostState,
     onOpen: (List<MediaItem>, Int) -> Unit,
     onBack: () -> Unit,

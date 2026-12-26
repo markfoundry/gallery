@@ -274,7 +274,8 @@ private fun TagGrid(
     // A tag deleted or merged away (from here, or by Undo elsewhere) leaves the screen.
     LaunchedEffect(tag == null) { if (tag == null) onBack() }
     if (tag == null) return
-    val all by vm.items.collectAsStateWithLifecycle()
+    val allState = vm.items.collectAsStateWithLifecycle()
+    val all by allState
     val visible = rememberVisibleItems(vm)
     val photos by produceState(emptyList<MediaItem>(), library, visible, id) {
         value = withContext(Dispatchers.Default) { Sorting.apply(library.itemsWith(id, visible), SortKey.TAKEN, descending = true) }
@@ -283,7 +284,7 @@ private fun TagGrid(
     val selection = rememberSelectionState()
     val grid = rememberLazyGridState()
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
-    val undo = rememberTrashUndo(snackbar, actions) { all }
+    val undo = rememberTrashUndo(snackbar, actions, allState)
     var options by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf<Ask?>(null) }
     val summaries by produceState(emptyList<TagSummary>(), library, visible) { value = withContext(Dispatchers.Default) { library.summaries(visible) } }

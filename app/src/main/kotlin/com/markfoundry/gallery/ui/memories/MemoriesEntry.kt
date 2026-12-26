@@ -67,7 +67,7 @@ fun MemoriesEntry(
     val store = remember(context) { MemoriesHub.prefs(context) }
     val book = rememberMemoryBook(vm)
     // Snapshot state, not `vm.items.value`: the Trash snackbar waits on snapshotFlow, which a plain StateFlow read never wakes.
-    val library by vm.items.collectAsStateWithLifecycle()
+    val library = vm.items.collectAsStateWithLifecycle()
     var stack by rememberSaveable(startId, startHidden) {
         mutableStateOf(
             when {
@@ -142,7 +142,7 @@ fun MemoriesEntry(
                             resolving = resolving,
                             settings = settings,
                             actions = media,
-                            library = { library },
+                            library = library,
                             snackbar = snackbar,
                             onOpen = onOpen,
                             onBack = ::pop,
