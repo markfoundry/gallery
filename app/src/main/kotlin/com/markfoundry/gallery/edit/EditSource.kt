@@ -8,9 +8,14 @@ import android.graphics.ImageDecoder
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
+import java.io.RandomAccessFile
 
 /** A screen-size copy of the photo to edit on, plus what the editor needs to know about the file. */
 class EditPreview(
@@ -90,7 +95,7 @@ object EditSource {
             regionDecoder(resolver, uri)?.let { dec ->
                 try {
                     val frame = SourceFrame(dec.width, dec.height, orientation(resolver, uri))
-                    val spill = SpillRaster.create(file, dec.width, dec.height)
+                    val spill = SpillRaster.create(file, dec.width, dec.height, ::reserveOnDisk)
                     try {
                         val rows = (BAND_PIXELS / dec.width).coerceIn(16, dec.height)
                         val buf = IntArray(dec.width * rows)
@@ -120,7 +125,7 @@ object EditSource {
             d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
         try {
-            val spill = SpillRaster.create(file, bitmap.width, bitmap.height)
+            val spill = SpillRaster.create(file, bitmap.width, bitmap.height, ::reserveOnDisk)
             val buf = IntArray(bitmap.width)
             for (y in 0 until bitmap.height) {
                 bitmap.getPixels(buf, 0, bitmap.width, 0, y, bitmap.width, 1)
@@ -198,3 +203,16 @@ fun Bitmap.toRaster(): IntRaster {
 }
 
 fun IntRaster.toBitmap(): Bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+
+/**
+ * Sets the temp file's blocks aside so a full disk fails here as an IOException (the save says it could not save) and not as a
+ * SIGBUS on the first write into a mapped page. Any other refusal (a file system without fallocate) is ignored: the file is
+ * then sparse, as before.
+ */
+internal fun reserveOnDisk(file: RandomAccessFile, bytes: Long) {
+    try {
+        Os.posix_fallocate(file.fd, 0L, bytes)
+    } catch (e: ErrnoException) {
+        if (e.errno == OsConstants.ENOSPC || e.errno == OsConstants.EDQUOT) throw IOException("SpillRaster: no room for $bytes bytes", e)
+    }
+}

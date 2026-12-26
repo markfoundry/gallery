@@ -67,7 +67,12 @@ class SpillRaster private constructor(
         /** Bytes a [width] x [height] spill takes on disk. */
         fun bytesFor(width: Int, height: Int): Long = width.toLong() * height * 4
 
-        fun create(file: File, width: Int, height: Int): SpillRaster {
+        /**
+         * [reserve] sets the file's blocks aside (the phone's `posix_fallocate`) and throws an IOException when the disk cannot hold
+         * them. Without it the file is sparse and a full disk shows up as SIGBUS, which kills the app, on the first write into a
+         * mapped page. The default does nothing, so this file stays free of Android classes.
+         */
+        fun create(file: File, width: Int, height: Int, reserve: (RandomAccessFile, Long) -> Unit = { _, _ -> }): SpillRaster {
             require(width > 0 && height > 0) { "SpillRaster.create: empty size" }
             val size = bytesFor(width, height)
             require(size <= Int.MAX_VALUE) { "SpillRaster.create: ${width}x$height is too large to map" }
@@ -75,6 +80,7 @@ class SpillRaster private constructor(
             val raf = RandomAccessFile(file, "rw")
             try {
                 raf.setLength(size)
+                reserve(raf, size)
                 val mapped = raf.channel.map(FileChannel.MapMode.READ_WRITE, 0, size).order(ByteOrder.nativeOrder())
                 return SpillRaster(width, height, file, raf, mapped.asIntBuffer())
             } catch (e: Exception) {
