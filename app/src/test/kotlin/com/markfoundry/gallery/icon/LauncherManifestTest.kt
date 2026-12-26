@@ -128,8 +128,12 @@ class LauncherManifestTest {
             rel != "icon/AppIconSwitcher.kt" && Regex("""\bAppIconSwitcher\b|\bIconSync\b""")
                 .containsMatchIn(SourceScan.code(f).lines().filterNot { it.trimStart().startsWith("import ") }.joinToString("\n"))
         }
-        assertEquals(listOf("MainActivity.kt"), callers.map { it.first })
-        val text = SourceScan.code(callers.single().second)
+        // MainActivity (the stop) and GalleryApp (the one registration that drops a pending switch when any activity of the app starts).
+        assertEquals(listOf("GalleryApp.kt", "MainActivity.kt"), callers.map { it.first }.sorted())
+        val app = SourceScan.code(callers.single { it.first == "GalleryApp.kt" }.second)
+        assertEquals(1, Regex("""\bAppIconSwitcher\b""").findAll(app.lines().filterNot { it.trimStart().startsWith("import ") }.joinToString("\n")).count())
+        assertEquals(1, Regex("""AppIconSwitcher\.watchActivityStarts\(this\)""").findAll(app).count())
+        val text = SourceScan.code(callers.single { it.first == "MainActivity.kt" }.second)
         assertEquals(1, Regex("""AppIconSwitcher\.onActivityStopped""").findAll(text).count())
         val stop = text.indexOf("override fun onStop()")
         assertTrue("MainActivity has onStop", stop >= 0)

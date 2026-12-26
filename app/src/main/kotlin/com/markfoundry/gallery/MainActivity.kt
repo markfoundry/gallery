@@ -53,18 +53,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        AppIconSwitcher.cancelPendingSwitch()
-    }
-
     // The hand-off is forgotten on RESUME only, never on start: onStart also runs when the user returns to this task while the share
     // sheet or chooser this activity opened is still on top (no resume follows), and a later pick of a target that opens its own task
-    // would then stop this activity with the flag clear and let the switch remove the gallery task.
+    // would then stop this activity with the flag clear and let the switch remove the gallery task. (A switch waiting out its grace is
+    // dropped by any of the app's activities starting: AppIconSwitcher.watchActivityStarts, called from GalleryApp.)
     override fun onResume() {
         super.onResume()
         handedOff = false
-        AppIconSwitcher.cancelPendingSwitch()
     }
 
     // startActivity, the Compose result launchers (ActivityCompat) and `Activity.startActivity(intent, options)` all end here.

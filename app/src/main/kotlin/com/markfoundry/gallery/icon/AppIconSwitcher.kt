@@ -2,11 +2,13 @@ package com.markfoundry.gallery.icon
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.os.Build
+import android.os.Bundle
 import android.os.PowerManager
 import com.markfoundry.gallery.log.Log
 import java.util.concurrent.Executor
@@ -67,8 +69,8 @@ class AppIconSwitcher(private val components: LauncherComponents) {
          * How long the app must have stayed away before the switch is made. The package manager's change broadcast reaches the system
          * about a second AFTER the write, and only then is the task removed (emulator, Android 15: stop at 46.23, "launcher icon is now
          * DARK" at 46.27, `wm_finish_activity ... disabled-package` at 47.26, task removed at 48.24). Someone who pressed Home and came
-         * straight back during that second was thrown out of the app. So the switch waits this long after the stop, and coming back
-         * ([cancelPendingSwitch], from onStart and onResume) cancels it.
+         * straight back during that second was thrown out of the app. So the switch waits this long after the stop, and any of the app's
+         * activities starting ([watchActivityStarts]) cancels it.
          */
         const val GRACE_MS = 3_000L
 
@@ -90,9 +92,34 @@ class AppIconSwitcher(private val components: LauncherComponents) {
             }
         }
 
-        /** The app is in front again (started or resumed): a switch waiting out its grace is dropped; the next real leave asks again. */
+        /**
+         * Called once from `GalleryApp.onCreate`: from then on EVERY activity of the app starting drops a switch that waits out its grace
+         * ([DropPendingSwitchOnStart]). Not only MainActivity: `OpenWithActivity` is started by another app (a photo opened from a file
+         * manager, in a task of its own that lands on top of the gallery's task), and the timer would otherwise run under it and remove
+         * that task with the photo open in it.
+         */
+        fun watchActivityStarts(app: Application) = app.registerActivityLifecycleCallbacks(DropPendingSwitchOnStart(::cancelPendingSwitch))
+
+        /** The app is in front again: a switch waiting out its grace is dropped; the next real leave asks again. */
         fun cancelPendingSwitch() = SYNC.cancelPending()
     }
+}
+
+/** Calls [cancel] whenever any activity of the app starts; nothing else in the activities' lifecycle matters to a pending switch. */
+internal class DropPendingSwitchOnStart(private val cancel: () -> Unit) : Application.ActivityLifecycleCallbacks {
+    override fun onActivityStarted(activity: Activity) = cancel()
+
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+    override fun onActivityResumed(activity: Activity) = Unit
+
+    override fun onActivityPaused(activity: Activity) = Unit
+
+    override fun onActivityStopped(activity: Activity) = Unit
+
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+    override fun onActivityDestroyed(activity: Activity) = Unit
 }
 
 /** Ringing, in a call or in a VoIP call: the audio mode is not NORMAL. No permission needed. Unknown counts as "in a call" (no switch). */

@@ -86,17 +86,34 @@ class LauncherGlueTest {
         // Forgotten when the activity is RESUMED, and only then. onStart also runs when the user comes back to a task whose share sheet is
         // still on top (a translucent chooser: started, never resumed); clearing there let a later pick that opens its own task switch.
         assertTrue(body(main, "override fun onResume()").contains("handedOff = false"))
-        assertFalse("onStart never touches the flag", body(main, "override fun onStart()").contains("handedOff"))
-        // Coming back also drops a switch that is waiting out its grace (a quick Home and back must not be thrown out a second later).
-        assertTrue(body(main, "override fun onStart()").contains("AppIconSwitcher.cancelPendingSwitch()"))
-        assertTrue(body(main, "override fun onResume()").contains("AppIconSwitcher.cancelPendingSwitch()"))
-        assertEquals(2, Regex("""AppIconSwitcher\.cancelPendingSwitch\(\)""").findAll(main).count())
+        if (main.contains("override fun onStart()")) assertFalse("onStart never touches the flag", body(main, "override fun onStart()").contains("handedOff"))
         // And it is what the stop is told.
         assertTrue(body(main, "override fun onStop()").contains("AppIconSwitcher.onActivityStopped(this, it, handedOff)"))
         // Never cleared anywhere else (a stray reset would let a hand-off's stop through): the declaration, onResume, the catch of the
         // activities' launch and the two catches of the senders' launch.
         assertEquals(5, Regex("""handedOff = false""").findAll(main).count())
         assertEquals(2, Regex("""handedOff = true""").findAll(main).count())
+    }
+
+    // --- coming back ------------------------------------------------------------------------------------------------------------
+
+    @Test
+    fun anyActivityOfTheAppStartingDropsASwitchThatIsWaitingOutItsGrace() {
+        // A quick Home and back must not be thrown out a second later, and neither must a photo opened from another app: OpenWithActivity
+        // starts in a task of its own that lands on top of the gallery's, so MainActivity's onStart alone is not enough.
+        val glue = code("icon/AppIconSwitcher.kt")
+        val callbacks = glue.substring(glue.indexOf("internal class DropPendingSwitchOnStart("), glue.indexOf("internal fun callIsGoing("))
+        assertTrue(Regex("""Application\.ActivityLifecycleCallbacks""").containsMatchIn(callbacks))
+        assertTrue(Regex("""override fun onActivityStarted\(activity: Activity\) = cancel\(\)""").containsMatchIn(callbacks))
+        assertEquals("cancel is only ever called from the start", 1, Regex("""\bcancel\(\)""").findAll(callbacks).count())
+        // Registered for the whole application, with the real cancel.
+        assertTrue(Regex("""fun watchActivityStarts\(app: Application\) = app\.registerActivityLifecycleCallbacks\(DropPendingSwitchOnStart\(::cancelPendingSwitch\)\)""").containsMatchIn(glue))
+        val app = body(code("GalleryApp.kt"), "override fun onCreate()")
+        assertEquals(1, Regex("""AppIconSwitcher\.watchActivityStarts\(this\)""").findAll(app).count())
+        // ... and GalleryApp is the Application class the manifest names, so that call runs for every start of the process.
+        assertTrue(File("src/main/AndroidManifest.xml").readText().contains("android:name=\".GalleryApp\""))
+        // The drop is the one thing the callback does: it goes through the same generation counter as a stop does.
+        assertTrue(Regex("""fun cancelPendingSwitch\(\) = SYNC\.cancelPending\(\)""").containsMatchIn(glue))
     }
 
     @Test

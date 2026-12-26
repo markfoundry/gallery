@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.icon
 
+import android.app.Activity
 import android.content.pm.PackageManager
+import android.os.Bundle
 import com.markfoundry.gallery.icon.AppIconSwitcher.Outcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -259,6 +261,33 @@ class AppIconSwitcherTest {
         assertTrue(timed.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { true })
         timed.fire()
         assertEquals(listOf("set LIGHT true", "set DARK false"), sets(f))
+    }
+
+    @Test
+    fun anyActivityOfTheAppStartingCancelsTheSwitchAndNothingElseDoes() {
+        // The app-wide callback is wired to the same cancel as MainActivity's old onStart: another activity of the app (a photo opened
+        // from another app lands in the gallery's task) starting is enough, whichever activity it is.
+        val f = Fake(dark = true, light = false)
+        val timed = Timed()
+        val callbacks = DropPendingSwitchOnStart(timed.sync::cancelPending)
+        val other = Activity()
+        timed.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { true }
+        // The rest of the lifecycle (including this activity's own stop) leaves it pending.
+        callbacks.onActivityCreated(other, null)
+        callbacks.onActivityResumed(other)
+        callbacks.onActivityPaused(other)
+        callbacks.onActivityStopped(other)
+        callbacks.onActivitySaveInstanceState(other, Bundle())
+        callbacks.onActivityDestroyed(other)
+        timed.fire()
+        assertEquals(listOf("set LIGHT true", "set DARK false"), sets(f))
+        // A start drops it.
+        val g = Fake(dark = true, light = false)
+        val again = Timed()
+        again.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { g }) { true }
+        DropPendingSwitchOnStart(again.sync::cancelPending).onActivityStarted(other)
+        again.fire()
+        assertEquals(emptyList<String>(), g.calls)
     }
 
     @Test
