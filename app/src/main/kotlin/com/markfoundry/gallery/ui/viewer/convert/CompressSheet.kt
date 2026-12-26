@@ -51,6 +51,12 @@ private sealed interface Measure {
     /** The decoder cannot read the photo (truncated or damaged). */
     data object Unreadable : Measure
 
+    /** The photo is no longer there, or the app may no longer open it. */
+    data object Gone : Measure
+
+    /** The size could not be made for another reason. */
+    data object Failed : Measure
+
     /** Another run, or the bulk tool, is working: the size is made when it is done. */
     data class Busy(val why: RunGate.Entry) : Measure
 }
@@ -96,6 +102,8 @@ internal fun CompressSheet(items: List<MediaItem>, saveMode: SaveEditMode, engin
             is SingleEngine.Measured.Bytes -> Measure.Bytes(m.bytes)
             SingleEngine.Measured.TooBig -> Measure.TooBig
             SingleEngine.Measured.Unreadable -> Measure.Unreadable
+            SingleEngine.Measured.Gone -> Measure.Gone
+            SingleEngine.Measured.Failed -> Measure.Failed
             is SingleEngine.Measured.Refused -> Measure.Busy(m.why)
         }
     }
@@ -154,6 +162,8 @@ internal fun CompressSheet(items: List<MediaItem>, saveMode: SaveEditMode, engin
             measure is Measure.Busy -> EstimateRow(null, (measure as Measure.Busy).why.text.orEmpty(), error = true)
             measure is Measure.TooBig -> EstimateRow(null, SingleSheetText.NO_MEMORY, error = true)
             measure is Measure.Unreadable -> EstimateRow(null, SkipReason.UNREADABLE.why, error = true)
+            measure is Measure.Gone -> EstimateRow(null, SingleSheetText.PHOTO_GONE, error = true)
+            measure is Measure.Failed -> EstimateRow(null, SingleSheetText.NO_SIZE, error = true)
             bytes != null && smaller -> EstimateRow(null, SingleSize.estimate(one.sizeBytes, bytes), SingleSheetText.smaller((SingleSize.compressVerdict(one.sizeBytes, bytes) as SingleSize.Verdict.Smaller).percent))
             bytes != null -> EstimateRow(null, SingleSize.estimate(one.sizeBytes, bytes), SingleSize.NOT_SMALLER_COMPRESS, error = true)
         }

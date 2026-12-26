@@ -15,7 +15,12 @@ internal object SingleDecode {
 
     /** Runs [config] on the decoder; returns the picture and whether it had a gain map, which is dropped from it. */
     fun decode(source: ImageDecoder.Source, config: ImageDecoder.OnHeaderDecodedListener): Decoded {
-        val bitmap = ImageDecoder.decodeBitmap(source, config)
+        val bitmap = try {
+            ImageDecoder.decodeBitmap(source, config)
+        } catch (e: ImageDecoder.DecodeException) {
+            // A truncated or damaged file: the one failure that says the photo itself is bad ([guardedMeasure]).
+            throw UnreadablePhotoException(e)
+        }
         val found = HeicDecode.hasGainmap(bitmap)
         if (found) HeicDecode.dropGainmap(bitmap)
         return Decoded(bitmap, found)

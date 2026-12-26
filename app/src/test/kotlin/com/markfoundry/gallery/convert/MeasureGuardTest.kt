@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.convert
 
+import java.io.FileNotFoundException
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -22,18 +23,26 @@ class MeasureGuardTest {
     }
 
     @Test
-    fun aDecoderFailureIsUnreadableAndIsLogged() = runBlocking {
+    fun aDamagedPhotoIsUnreadableAndIsLogged() = runBlocking {
         val seen = mutableListOf<Exception>()
-        // android.graphics.ImageDecoder.DecodeException is an IOException ("Input was incomplete").
-        val m = guardedMeasure(onFailure = { seen += it }) { throw IOException("Input was incomplete.") }
+        // SingleDecode turns android.graphics.ImageDecoder.DecodeException ("Input was incomplete") into this.
+        val m = guardedMeasure(onFailure = { seen += it }) { throw UnreadablePhotoException(IOException("Input was incomplete.")) }
         assertSame(SingleEngine.Measured.Unreadable, m)
         assertEquals(1, seen.size)
     }
 
     @Test
-    fun anyOtherFailureOfTheEstimateIsUnreadableToo() = runBlocking {
-        assertSame(SingleEngine.Measured.Unreadable, guardedMeasure { error("estimate: the encoder refused") })
-        assertSame(SingleEngine.Measured.Unreadable, guardedMeasure { throw SecurityException("gone") })
+    fun aPhotoThatWentAwayOrWasRevokedIsGoneNotDamaged() = runBlocking {
+        assertSame(SingleEngine.Measured.Gone, guardedMeasure { throw FileNotFoundException("open failed: ENOENT") })
+        assertSame(SingleEngine.Measured.Gone, guardedMeasure { throw SecurityException("permission revoked") })
+    }
+
+    @Test
+    fun anyOtherFailureIsNotBlamedOnThePhoto() = runBlocking {
+        val seen = mutableListOf<Exception>()
+        assertSame(SingleEngine.Measured.Failed, guardedMeasure(onFailure = { seen += it }) { error("estimate: the encoder refused") })
+        assertSame(SingleEngine.Measured.Failed, guardedMeasure { throw IOException("the provider died") })
+        assertEquals(1, seen.size)
     }
 
     @Test

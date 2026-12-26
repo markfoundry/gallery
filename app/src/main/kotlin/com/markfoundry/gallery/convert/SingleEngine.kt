@@ -112,6 +112,12 @@ class SingleEngine private constructor(private val app: Context) {
         /** The decoder could not read the photo (truncated or damaged): the sheet says so. */
         data object Unreadable : Measured
 
+        /** The photo is gone (deleted, trashed) or the app may no longer open it. */
+        data object Gone : Measured
+
+        /** Something else failed (the encoder, the provider): nothing is known about the photo. */
+        data object Failed : Measured
+
         data class Refused(val why: RunGate.Entry) : Measured
     }
 
@@ -226,7 +232,7 @@ class SingleEngine private constructor(private val app: Context) {
         val entry = gate.enterUnlessOtherSide(RunGate.Who.SINGLE, MEASURE_WAIT_MS)
         if (entry != RunGate.Entry.ENTERED) return Measured.Refused(entry)
         try {
-            return guardedMeasure(onFailure = { Log.w(TAG, "measure: the photo could not be read", it) }) { session.estimate(preset, resize) }
+            return guardedMeasure(onFailure = { Log.w(TAG, "measure: no size", it) }) { session.estimate(preset, resize) }
         } finally {
             gate.leave(RunGate.Who.SINGLE)
         }
