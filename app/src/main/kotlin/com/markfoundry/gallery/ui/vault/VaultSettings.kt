@@ -316,6 +316,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
             confirmButton = {
                 TextButton(onClick = {
                     leaveNewCode = false
+                    vault.dropRecoveryDraft() // left on purpose: no "was not saved" note after the next unlock
                     page = SettingsPage.Main
                 }) { Text("Leave") }
             },

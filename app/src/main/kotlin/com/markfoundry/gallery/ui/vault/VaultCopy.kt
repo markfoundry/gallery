@@ -188,6 +188,7 @@ object VaultCopy {
     const val RECOVERY_SAVED = "Saved the recovery code to a file"
     const val NEW_CODE_LEAVE = "Leave without saving the new code?"
     const val NEW_CODE_LEAVE_BODY = "Your old code still works. No change was made."
+    const val NEW_CODE_UNSAVED = "The new recovery code was not saved. Your old one still works."
     const val NEW_CODE_SAVED = "New recovery code is ready. The old one no longer works."
     const val NEW_CODE_NOT_SAVED = "Could not save the new code. Your old code still works. Try again."
 

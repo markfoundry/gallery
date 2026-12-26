@@ -180,6 +180,10 @@ class Vault(
     private var biometricInvalidated = false
     private var lockTimer: Job? = null
 
+    /** A new recovery code was shown and has not been written or dropped on purpose; a lock turns this into [unsavedCodeNotice]. */
+    private var unsavedCode = false
+    private var unsavedCodeNotice = false
+
     private val _config = MutableStateFlow(loadConfig())
     val config: StateFlow<VaultConfig> = _config.asStateFlow()
 
@@ -329,6 +333,10 @@ class Vault(
         // A picker or dialog that held the auto-lock belongs to the screens that are going away now.
         autoLock.releaseAll()
         val open = _state.value as? VaultState.Open ?: return
+        if (unsavedCode) {
+            unsavedCode = false
+            unsavedCodeNotice = true // the page and its code go with the lock: the person is told once, after the next unlock
+        }
         open.store.close()
         _state.value = closedState()
         synchronized(lockListeners) { lockListeners.toList() }.forEach { runCatching(it) }
@@ -417,10 +425,20 @@ class Vault(
     fun newRecoveryCode(currentPin: String): PinGated<RecoveryDraft> {
         val open = requireOpen()
         return when (val c = checkPin(currentPin)) {
-            is PinCheck.Good -> PinGated.Done(RecoveryDraft(hierarchy.prepareRecovery(open.store.keys()), open.store.sessionId))
+            is PinCheck.Good -> PinGated.Done(RecoveryDraft(hierarchy.prepareRecovery(open.store.keys()), open.store.sessionId)).also { unsavedCode = true }
             is PinCheck.Bad -> PinGated.Denied(c.result)
         }
     }
+
+    /** The person chose to leave the new-code page without saving it: that is no surprise, so no notice after the next unlock. */
+    @Synchronized
+    fun dropRecoveryDraft() {
+        unsavedCode = false
+    }
+
+    /** True once after a lock took a shown, unsaved new recovery code with it: say that the old code still works. */
+    @Synchronized
+    fun takeUnsavedCodeNotice(): Boolean = unsavedCodeNotice.also { unsavedCodeNotice = false }
 
     /**
      * Step 2: the user typed the new code's last 4 characters, so it was saved somewhere. Writes it, and the old code stops
@@ -437,6 +455,7 @@ class Vault(
         return try {
             hierarchy.commitRecovery(draft.pending)
             draft.committed = true
+            unsavedCode = false
             true
         } catch (_: IOException) {
             false
@@ -464,6 +483,8 @@ class Vault(
     @Synchronized
     internal fun wipe() {
         (_state.value as? VaultState.Open)?.store?.close()
+        unsavedCode = false
+        unsavedCodeNotice = false
         hierarchy.destroy()
         throttle.reset()
         dir.listFiles()?.forEach { it.delete() }

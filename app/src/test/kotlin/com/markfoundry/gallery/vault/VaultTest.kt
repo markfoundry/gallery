@@ -638,8 +638,61 @@ class VaultTest {
     fun theDraftNeverPrintsTheCode() {
         val (v, _) = env.created()
         val draft = v.draft()
-        assertFalse(draft.toString().contains(draft.code.text.take(4)))
-        assertFalse(draft.pending.toString().contains(draft.code.lastFour))
+        assertEquals("RecoveryDraft(hidden)", draft.toString()) // a plain class would print Class@hash: pinned so the override cannot go
+        assertEquals("PendingRecovery(hidden)", draft.pending.toString())
+        for (group in draft.code.groups) assertFalse(draft.toString().contains(group) || draft.pending.toString().contains(group))
+    }
+
+    @Test
+    fun aLockWithAShownUnsavedCodeLeavesOneNoticeForAfterTheNextUnlock() {
+        val (v, _) = env.created()
+        assertFalse(v.takeUnsavedCodeNotice())
+        v.draft()
+        assertFalse(v.takeUnsavedCodeNotice()) // still on the page: nothing to say yet
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+        assertTrue(v.takeUnsavedCodeNotice())
+        assertFalse(v.takeUnsavedCodeNotice()) // once
+        v.lock()
+        v.unlockWithPin("135790")
+        assertFalse(v.takeUnsavedCodeNotice())
+    }
+
+    @Test
+    fun noNoticeWhenTheNewCodeWasSavedOrTheLeaveWasOnPurpose() {
+        val (v, _) = env.created()
+        val saved = v.draft()
+        assertTrue(v.confirmRecoveryCode(saved, saved.code.lastFour))
+        v.lock()
+        v.unlockWithPin("135790")
+        assertFalse(v.takeUnsavedCodeNotice())
+        v.draft()
+        v.dropRecoveryDraft() // the Leave button
+        v.lock()
+        v.unlockWithPin("135790")
+        assertFalse(v.takeUnsavedCodeNotice())
+    }
+
+    @Test
+    fun aFailedWriteKeepsTheNoticeForALockThatFollows() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        env.durability.failSync = { true }
+        assertFalse(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        env.durability.failSync = null
+        v.lock()
+        v.unlockWithPin("135790")
+        assertTrue(v.takeUnsavedCodeNotice())
+    }
+
+    @Test
+    fun deletingTheVaultForgetsAPendingNotice() {
+        val (v, _) = env.created()
+        v.draft()
+        v.lock()
+        v.unlockWithPin("135790")
+        assertEquals(Vault.PinGated.Done(Unit), v.deleteVault("135790"))
+        assertFalse(v.takeUnsavedCodeNotice())
     }
 
     @Test

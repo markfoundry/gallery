@@ -266,6 +266,15 @@ internal class PickerHold(private val vault: Vault) {
 }
 
 /**
+ * Copying the recovery code leaves the app for a password manager as "Save as file" leaves for a picker. With the lock
+ * delay at 0 the Vault would lock at once, and the page with its new code would go: hold the auto-lock first.
+ */
+internal fun PickerHold.copyingOut(copy: () -> Unit) {
+    take()
+    copy()
+}
+
+/**
  * The recovery code on the clipboard (design 5.29): copied with the sensitive flag, so Android hides it from the
  * clipboard preview and keyboard suggestions, then cleared [CLEAR_AFTER_MS] later if it is still there. Best effort:
  * the timer lives in this process, and a keyboard's own clipboard history may keep a copy the app cannot reach

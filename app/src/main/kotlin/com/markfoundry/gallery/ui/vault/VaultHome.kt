@@ -194,6 +194,8 @@ internal fun VaultHome(
         }
     }
 
+    // A new recovery code was shown and the Vault locked before it was saved (Home, a call): the old code still works.
+    LaunchedEffect(Unit) { if (controller.vault.takeUnsavedCodeNotice()) scope.launch { session.say(VaultCopy.NEW_CODE_UNSAVED) } }
     // Items handed over by "Move to Vault" start as soon as the vault is open.
     LaunchedEffect(Unit) { startImport(VaultInbox.shared.take()) }
     // Fingerprint unlock asked for during setup, or turned off because fingerprints changed: offer it once.
