@@ -127,7 +127,8 @@ class ReleaseHygieneTest {
         assertFalse(manifest.contains("android.intent.category.BROWSABLE"))
         val exported = Regex("""<(activity|provider|service|receiver)\b[^>]*android:exported="true"[^>]*>""").findAll(manifest)
             .map { Regex("""android:name="([^"]+)"""").find(it.value)!!.groupValues[1] }.toSortedSet()
-        assertEquals(sortedSetOf(".MainActivity", ".ui.open.OpenWithActivity", ".ui.open.PickActivity"), exported)
+        // The two launcher entries are exported aliases of MainActivity (icon/AppIconSwitcher); `<activity-alias` matches the pattern above.
+        assertEquals(sortedSetOf(".LauncherDark", ".LauncherLight", ".MainActivity", ".ui.open.OpenWithActivity", ".ui.open.PickActivity"), exported)
         // The viewer takes photos, videos and audio, only from content: and file: Uris; share-in and the picker photos and videos.
         val schemes = Regex("""android:scheme="([^"]+)"""").findAll(manifest).map { it.groupValues[1] }.toSortedSet()
         assertEquals(sortedSetOf("content", "file"), schemes)
