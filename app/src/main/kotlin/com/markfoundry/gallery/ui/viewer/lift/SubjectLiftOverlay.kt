@@ -24,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.PathEffect
@@ -31,11 +33,17 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.input.pointer.SuspendingPointerInputModifierNode
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerInputScope
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -74,7 +82,7 @@ internal fun BoxScope.SubjectLiftOverlay(item: MediaItem, lift: SubjectLift, zoo
         Modifier
             .matchParentSize()
             .onSizeChanged { size = it }
-            .then(if (enabled) Modifier.pointerInput(item.id) { liftGestures(item, lift, zoom, { box }, slopPx) } else Modifier),
+            .then(if (enabled) Modifier.sharedPointerInput(item.id) { liftGestures(item, lift, zoom, { box }, slopPx) } else Modifier),
     ) {
         if (lift.isActive(item.id)) LiftScene(lift, zoom)
     }
@@ -84,10 +92,10 @@ private enum class Hold { UP, MOVED, MULTI, CONSUMED }
 
 private class Watched(val ended: Hold, val change: PointerInputChange)
 
-/** Follows the finger that went [down] until it lifts, moves past [slop], is joined by another, or is taken by someone else. Consumes nothing. */
-private suspend fun AwaitPointerEventScope.watch(down: PointerInputChange, slop: Float): Watched {
+/** Follows the finger that went [down] until it lifts, moves past [slop], is joined by another, or is taken by someone else. Consumes nothing. [pass]: the Initial pass is where a release is read when it must be taken before the siblings and parents see it. */
+private suspend fun AwaitPointerEventScope.watch(down: PointerInputChange, slop: Float, pass: PointerEventPass = PointerEventPass.Main): Watched {
     while (true) {
-        val event = awaitPointerEvent()
+        val event = awaitPointerEvent(pass)
         val c = event.changes.firstOrNull { it.id == down.id } ?: return Watched(Hold.CONSUMED, down)
         if (event.changes.count { it.pressed } > 1) return Watched(Hold.MULTI, c)
         if (c.isConsumed) return Watched(Hold.CONSUMED, c)
@@ -103,7 +111,7 @@ private suspend fun PointerInputScope.liftGestures(item: MediaItem, lift: Subjec
         val longMs = viewConfiguration.longPressTimeoutMillis
         if (lift.isActive(item.id)) {
             // A subject is lifted (or being found): a tap puts it back and is not also a tap on the photo; a drag or a pinch puts it back and goes on.
-            val gone = watch(down, touchSlop)
+            val gone = watch(down, touchSlop, PointerEventPass.Initial)
             if (gone.ended == Hold.UP) gone.change.consume()
             lift.dismiss()
             return@awaitEachGesture
@@ -124,14 +132,14 @@ private suspend fun PointerInputScope.liftGestures(item: MediaItem, lift: Subjec
             return@awaitEachGesture
         }
         // The press was taken. The finger usually lifts before the answer is in; that must not be a tap, and moving off puts it back.
-        val after = watch(down, touchSlop)
+        val after = watch(down, touchSlop, PointerEventPass.Initial)
         if (after.ended == Hold.UP) after.change.consume() else lift.dismiss()
     }
 }
 
 @Composable
 private fun LiftScene(lift: SubjectLift, zoom: ZoomState) {
-    val look = LiftLook.of(LocalMotion.current.reduced)
+    val look = LiftLook.of(LocalMotion.current.reduced, zoom.scale)
     val density = LocalDensity.current
     val stroke = with(density) { ViewerSizes.motionRingStroke.toPx() }
     val ringRadius = with(density) { (Spacing.l + Spacing.xs).toPx() }
@@ -153,7 +161,7 @@ private fun LiftScene(lift: SubjectLift, zoom: ZoomState) {
         val zoomScale = zoom.scale.coerceAtLeast(1f)
         when (phase) {
             is LiftPhase.Working -> drawRing(Offset(phase.u * size.width, phase.v * size.height), ringRadius / zoomScale, dotRadius / zoomScale, breath?.value ?: 0.5f)
-            is LiftPhase.Lifted -> drawLifted(phase.art, look, lift.progress.value.coerceIn(0f, 1f), stroke / zoomScale, lap?.value ?: 0f)
+            is LiftPhase.Lifted<LiftArt> -> drawLifted(phase.art, look, lift.progress.value.coerceIn(0f, 1f), stroke / zoomScale, lap?.value ?: 0f)
             LiftPhase.Idle -> Unit
         }
     }
@@ -174,23 +182,33 @@ private fun DrawScope.drawRing(centre: Offset, radius: Float, dot: Float, breath
 private fun DrawScope.drawLifted(art: LiftArt, look: LiftLook, progress: Float, stroke: Float, lap: Float) {
     val k = size.width / art.previewW
     val box = art.box
-    drawRect(Color.Black.copy(alpha = look.dim * progress))
+    val dim = Color.Black.copy(alpha = look.dim * progress)
     val rise = 1f + look.rise * progress
     val pivot = Offset((box.left + box.right) / 2f * k, (box.top + box.bottom) / 2f * k)
+    if (look.picture) {
+        drawRect(dim)
+    } else {
+        // Zoomed in, the photo under this is sharp from its original: the subject is not drawn over it, the rest is dimmed round the outline.
+        withTransform({ scale(k, k, Offset.Zero) }) {
+            clipPath(art.outline, ClipOp.Difference) { drawRect(dim, size = Size(art.previewW.toFloat(), art.previewH.toFloat())) }
+        }
+    }
     withTransform({ scale(rise, rise, pivot) }) {
-        drawImage(
-            art.shadow,
-            dstOffset = IntOffset(((box.left - art.shadowMargin) * k).roundToInt(), ((box.top - art.shadowMargin + art.shadowDy) * k).roundToInt()),
-            dstSize = IntSize((art.shadow.width * 2 * k).roundToInt(), (art.shadow.height * 2 * k).roundToInt()),
-            alpha = progress,
-            filterQuality = FilterQuality.Low,
-        )
-        drawImage(
-            art.subject,
-            dstOffset = IntOffset((box.left * k).roundToInt(), (box.top * k).roundToInt()),
-            dstSize = IntSize((box.width * k).roundToInt(), (box.height * k).roundToInt()),
-            filterQuality = FilterQuality.Medium,
-        )
+        if (look.picture) {
+            drawImage(
+                art.shadow,
+                dstOffset = IntOffset(((box.left - art.shadowMargin) * k).roundToInt(), ((box.top - art.shadowMargin + art.shadowDy) * k).roundToInt()),
+                dstSize = IntSize((art.shadow.width * 2 * k).roundToInt(), (art.shadow.height * 2 * k).roundToInt()),
+                alpha = progress,
+                filterQuality = FilterQuality.Low,
+            )
+            drawImage(
+                art.subject,
+                dstOffset = IntOffset((box.left * k).roundToInt(), (box.top * k).roundToInt()),
+                dstSize = IntSize((box.width * k).roundToInt(), (box.height * k).roundToInt()),
+                filterQuality = FilterQuality.Medium,
+            )
+        }
         // The outline is a vector in the preview's pixels: widths are given in this layer's pixels, so they go through the same scales.
         withTransform({ scale(k, k, Offset.Zero) }) {
             val width = stroke / k / rise
@@ -219,3 +237,36 @@ private const val HALO_WIDTH = 2.5f
 private const val SHIMMER_SHARE = 0.14f
 private const val SHIMMER_WIDTH = 1.7f
 private const val SHIMMER_MIN_LENGTH = 40f
+
+/**
+ * `pointerInput`, but sharing the touches with the siblings under it in the same layer (Live Text's lines): the lift's box covers the
+ * whole photo and sits on top, and a plain `pointerInput` there would take every touch, so that no line could be tapped on a photo
+ * that offers the lift. Both get the events; the lift consumes only the release of a press it took (or of the tap that puts it away).
+ */
+private fun Modifier.sharedPointerInput(key: Any?, handler: suspend PointerInputScope.() -> Unit): Modifier = this then SharedPointerInputElement(key, handler)
+
+private class SharedPointerInputElement(private val key: Any?, private val handler: suspend PointerInputScope.() -> Unit) : ModifierNodeElement<SharedPointerInputNode>() {
+    override fun create() = SharedPointerInputNode(handler)
+
+    override fun update(node: SharedPointerInputNode) = node.replace(handler)
+
+    // Like pointerInput(key): the handler is started again only when the key changes.
+    override fun equals(other: Any?) = other is SharedPointerInputElement && other.key == key
+
+    override fun hashCode() = key.hashCode()
+}
+
+private class SharedPointerInputNode(private var handler: suspend PointerInputScope.() -> Unit) : DelegatingNode(), PointerInputModifierNode {
+    private val delegate = delegate(SuspendingPointerInputModifierNode { handler() })
+
+    fun replace(next: suspend PointerInputScope.() -> Unit) {
+        handler = next
+        delegate.resetPointerInputHandler()
+    }
+
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) = delegate.onPointerEvent(pointerEvent, pass, bounds)
+
+    override fun onCancelPointerInput() = delegate.onCancelPointerInput()
+
+    override fun sharePointerInputWithSiblings() = true
+}

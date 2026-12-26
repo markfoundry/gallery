@@ -79,7 +79,12 @@ internal object LiftFeel {
     }
 }
 
-/** How a lift looks. With the app's reduce-motion setting there is no shimmer and no rise, only a plain outline and the dim. */
+/**
+ * How a lift looks. With the app's reduce-motion setting there is no shimmer and no rise, only a plain outline and the dim. Zoomed in
+ * past [DETAIL_ZOOM] the photo itself is drawn sharp from its original under the lift (`DetailLayer`), while the lifted picture is
+ * only the 1600 px preview: drawing it would make the subject softer than the photo around it, so then there is no picture, no rise
+ * and no shadow: the rest of the photo is dimmed outside the outline ([picture] false) and the subject stays as the photo shows it.
+ */
 internal data class LiftLook(
     /** How much the rest of the photo is darkened: the owner's 35%. */
     val dim: Float,
@@ -89,6 +94,8 @@ internal data class LiftLook(
     val shimmer: Boolean,
     /** The ring at the finger pulses while the model works. */
     val pulse: Boolean,
+    /** The lifted picture and its shadow are drawn (false: only the dim outside the outline, and the outline). */
+    val picture: Boolean,
 ) {
     companion object {
         const val DIM = 0.35f
@@ -100,6 +107,12 @@ internal data class LiftLook(
         /** One breath of the ring while the model works. Taste. */
         const val PULSE_MS = 900
 
-        fun of(reducedMotion: Boolean) = LiftLook(DIM, if (reducedMotion) 0f else RISE, shimmer = !reducedMotion, pulse = !reducedMotion)
+        /** Above this zoom the sharp detail of the original is under the lift. Taste: the preview is 1600 px, a screen 1080, so 2x is the first zoom that outruns it. */
+        const val DETAIL_ZOOM = 2f
+
+        fun of(reducedMotion: Boolean, zoom: Float = 1f): LiftLook {
+            val picture = zoom <= DETAIL_ZOOM
+            return LiftLook(DIM, if (reducedMotion || !picture) 0f else RISE, shimmer = !reducedMotion, pulse = !reducedMotion, picture = picture)
+        }
     }
 }

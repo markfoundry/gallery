@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.viewer.lift
 
+import android.content.SharedPreferences
 import com.markfoundry.gallery.ml.ModelUi
 import com.markfoundry.gallery.testItem
 import org.junit.Assert.assertEquals
@@ -66,6 +67,48 @@ class LiftPolicyTest {
         assertTrue("a new policy over the same store knows it (the next start)", LiftAskPolicy(store).declined)
     }
 
+    /** A SharedPreferences in memory: what the store writes is what a later start reads. */
+    private class MemoryPrefs(val values: MutableMap<String, Any?> = HashMap()) : SharedPreferences {
+        override fun getAll(): MutableMap<String, *> = values
+        override fun getString(key: String?, defValue: String?): String? = values[key] as String? ?: defValue
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
+        override fun getInt(key: String?, defValue: Int): Int = values[key] as Int? ?: defValue
+        override fun getLong(key: String?, defValue: Long): Long = values[key] as Long? ?: defValue
+        override fun getFloat(key: String?, defValue: Float): Float = values[key] as Float? ?: defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = values[key] as Boolean? ?: defValue
+        override fun contains(key: String?): Boolean = values.containsKey(key)
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+        override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+            private val pending = HashMap<String, Any?>()
+            override fun putBoolean(key: String, value: Boolean) = apply { pending[key] = value }
+            override fun putString(key: String, value: String?) = apply { pending[key] = value }
+            override fun putStringSet(key: String, values: MutableSet<String>?) = apply { pending[key] = values }
+            override fun putInt(key: String, value: Int) = apply { pending[key] = value }
+            override fun putLong(key: String, value: Long) = apply { pending[key] = value }
+            override fun putFloat(key: String, value: Float) = apply { pending[key] = value }
+            override fun remove(key: String) = apply { pending[key] = null }
+            override fun clear() = apply { values.clear() }
+            override fun commit(): Boolean = true.also { apply() }
+            override fun apply() {
+                values.putAll(pending)
+            }
+        }
+    }
+
+    @Test
+    fun theDeclineIsKeptInTheHintsFileUnderItsOwnKey() {
+        val prefs = MemoryPrefs()
+        assertFalse(PrefsLiftAskStore(prefs).declined)
+        LiftAskPolicy(PrefsLiftAskStore(prefs)).noteDeclined()
+        assertEquals(true, prefs.values[PrefsLiftAskStore.KEY])
+        assertEquals("grid_hints", PrefsLiftAskStore.FILE)
+        // The next start: a new store over the same file says no to the sheet, and a press is ignored.
+        val next = LiftAskPolicy(PrefsLiftAskStore(prefs))
+        assertTrue(next.declined)
+        assertEquals(LiftVerdict.IGNORE, LiftGate.decide(situation(model = ModelUi.Missing(0, 1), askDeclined = next.declined)))
+    }
+
     @Test
     fun theBuzzAtEachMoment() {
         assertEquals(LiftBuzz.PRESS, LiftFeel.buzz(LiftEvent.PRESSED))
@@ -83,6 +126,19 @@ class LiftPolicyTest {
         assertTrue(normal.shimmer && normal.pulse && normal.rise > 0f)
         assertFalse(reduced.shimmer || reduced.pulse)
         assertEquals(0f, reduced.rise, 0f)
+        assertTrue("a still photo is drawn lifted", normal.picture && reduced.picture)
+    }
+
+    @Test
+    fun pastTwiceTheZoomThereIsNoPictureAndNoRiseButTheDimAndTheOutlineStay() {
+        val at2 = LiftLook.of(reducedMotion = false, zoom = LiftLook.DETAIL_ZOOM)
+        assertTrue("2x is still drawn", at2.picture && at2.rise > 0f)
+        val deep = LiftLook.of(reducedMotion = false, zoom = 2.01f)
+        assertFalse("the 1600 px preview would be softer than the zoomed photo", deep.picture)
+        assertEquals(0f, deep.rise, 0f)
+        assertEquals(LiftLook.DIM, deep.dim, 0f)
+        assertTrue("the shimmer runs on the outline", deep.shimmer)
+        assertFalse(LiftLook.of(reducedMotion = true, zoom = 5f).picture)
     }
 
     @Test

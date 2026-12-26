@@ -34,6 +34,13 @@ object CutoutRunner {
 
     private fun engine(context: Context) = SubjectEngine(CutoutModelSession.model(context))
 
+    /** Pass 1 of [item], when it is kept. */
+    fun cachedPass1(item: MediaItem): CutoutResult? = cache.pass1(key(item))
+
+    /** The cut-out of part [part] of [pass1] (the answer that is kept for [item]), when it is kept. */
+    fun cachedSubject(item: MediaItem, part: Int, pass1: CutoutResult): CutoutResult? =
+        cache.subject(key(item), part)?.takeIf { cache.pass1(key(item)) === pass1 }
+
     /** True when pass 1 of [item] is kept (whatever size it was made at: the press looks again at the picture's size). */
     fun hasPass1(item: MediaItem): Boolean = cache.has(key(item))
 
@@ -67,7 +74,7 @@ object CutoutRunner {
 
     /** Part [part] of [pass1] as a subject of its own (pass 2 on a crop of [preview] when it is worth it): from the cache, else the model. **Not kept**: see [keepSubject]. */
     fun computeSubject(context: Context, item: MediaItem, pass1: CutoutResult, part: Int, preview: Bitmap, cancelled: () -> Boolean): CutoutResult {
-        cache.subject(key(item), part)?.takeIf { cache.pass1(key(item)) === pass1 }?.let {
+        cachedSubject(item, part, pass1)?.let {
             Log.i(TAG, "subject: id=${item.id} part=$part from the cache")
             return it
         }

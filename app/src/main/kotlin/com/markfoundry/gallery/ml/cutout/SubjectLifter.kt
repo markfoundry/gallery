@@ -26,7 +26,13 @@ interface LiftBackend<P : PixelSource> {
 
     /** Keeps [cut] as the subject [label]. */
     fun keepSubject(label: Int, cut: CutoutResult)
+
+    /** The part under [press] and its cut-out, when both are already kept (no model, no photo to read); null otherwise. */
+    fun cached(press: PressPoint?): CachedLift?
 }
+
+/** A subject that was lifted before and is still kept: its part and its cut-out (the same object as when it was kept). */
+class CachedLift(val label: Int, val result: CutoutResult)
 
 /** How a lift ended. */
 sealed interface LiftOutcome<out P> {
@@ -63,6 +69,9 @@ class SubjectLifter<P : PixelSource>(private val covered: () -> Boolean, private
         keep(preview)
         return true
     }
+
+    /** The subject under [press] when it was lifted before and is still kept: nothing is read and no model runs. Null for a covered page. */
+    fun cached(press: PressPoint?): CachedLift? = if (covered()) null else backend.cached(press)
 
     /** The press: reads the photo, finds the part under [press] (null: the biggest) and cuts it out. */
     fun lift(press: PressPoint?, cancelled: () -> Boolean = Matte.NEVER): LiftOutcome<P> {

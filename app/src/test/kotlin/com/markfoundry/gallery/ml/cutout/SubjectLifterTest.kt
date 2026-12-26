@@ -38,6 +38,8 @@ class SubjectLifterTest {
         override fun keepSubject(label: Int, cut: CutoutResult) {
             keptSubjects++
         }
+        var cachedAnswer: CachedLift? = null
+        override fun cached(press: PressPoint?): CachedLift? = cachedAnswer
     }
 
     private val press = PressPoint(0.5f, 0.5f, 0.03f)
@@ -183,5 +185,21 @@ class SubjectLifterTest {
         val b = Fake()
         assertTrue(SubjectLifter(covered = { false }, backend = b).warm(keep = { }))
         assertEquals(1, b.keptPass1)
+    }
+
+    @Test
+    fun aSubjectKeptBeforeIsHandedBackWithoutReadingOrRunningAnything() {
+        val b = Fake()
+        val answer = CachedLift(3, b.cut)
+        b.cachedAnswer = answer
+        assertSame(answer, SubjectLifter(covered = { false }, backend = b).cached(press))
+        assertEquals(0, b.decodes + b.mattes + b.subjects)
+    }
+
+    @Test
+    fun aCoveredPageIsNeverHandedAKeptSubject() {
+        val b = Fake()
+        b.cachedAnswer = CachedLift(3, b.cut)
+        assertEquals(null, SubjectLifter(covered = { true }, backend = b).cached(press))
     }
 }

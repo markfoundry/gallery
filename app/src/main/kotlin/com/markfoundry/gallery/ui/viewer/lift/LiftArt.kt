@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.viewer.lift
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asImageBitmap
 import com.markfoundry.gallery.ml.cutout.BitmapPixelSource
 import com.markfoundry.gallery.ml.cutout.Contour
@@ -32,7 +33,15 @@ internal class LiftArt(
     val shadowMargin: Int,
     val shadowDy: Int,
     val loops: List<LiftLoop>,
-)
+) {
+    /** Every loop in one path (even-odd, so a hole is outside): what is clipped away to dim the rest of the photo without drawing the subject. */
+    val outline: Path by lazy {
+        Path().apply {
+            fillType = PathFillType.EvenOdd
+            for (loop in loops) addPath(loop.path)
+        }
+    }
+}
 
 internal object LiftArtBuilder {
     /** The shadow's margin and drop as shares of the long side: taste. */

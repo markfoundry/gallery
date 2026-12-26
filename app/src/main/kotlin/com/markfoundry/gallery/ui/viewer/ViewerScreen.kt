@@ -410,8 +410,11 @@ private fun ViewerContent(
     // While its overlay is open the chrome stays (it holds Copy and Share).
     val live = rememberLiveText(settled, settings.liveTextEnabled)
     // lift: press and hold on a still photo lifts its subject (ui/viewer/lift). A covered page is never read: the lift asks the veil again at every step.
+    val liveNow by rememberUpdatedState(liveById)
     val lift = rememberSubjectLift(
+        live = { liveNow[it] },
         covers = { veil.covers(it) },
+        settled = { pager.currentPage == pager.settledPage && !pager.isScrollInProgress },
         say = ::say,
         sayCopyNote = { note -> scope.launch { snackbars.showCopyNote(note) } },
         libraryChanged = { vm.refresh() },
@@ -420,8 +423,9 @@ private fun ViewerContent(
             cutoutId = item.id
         },
     )
-    // What the lift answers to: paging, the info sheet, Live Text and the Cut out screen all put it back.
-    LaunchedEffect(pager.currentPage, sheet.isOpen, live.open, cutoutId) { if (lift.active) lift.dismiss() }
+    // What the lift answers to: paging to another photo (by identity, not by position: a photo that leaves the list lets the next one
+    // take its index), the info sheet, Live Text and the Cut out screen all put it back.
+    LaunchedEffect(current.id, sheet.isOpen, live.open, cutoutId) { if (lift.active) lift.dismiss() }
     // The photos' answers are kept for the viewer's life only.
     DisposableEffect(Unit) { onDispose { CutoutRunner.cache.clear() } }
     LaunchedEffect(zoomed) { if (zoomed && autoHide && !live.open) chrome = false }
@@ -862,6 +866,7 @@ private fun ViewerContent(
         val navBottomPx = with(density) { WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx() }
         LiftActions(
             lift,
+            current.id,
             zooms[current.id],
             topInsetPx = { if (chromeShown) topChrome.floatValue else 0f },
             bottomInsetPx = { if (toolbarUp) with(density) { (barHost.clearance + (if (stripSlot != null) StripSizes.strip else 0.dp)).toPx() } else navBottomPx },

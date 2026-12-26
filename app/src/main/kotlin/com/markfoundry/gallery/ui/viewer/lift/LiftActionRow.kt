@@ -69,8 +69,9 @@ internal object LiftText {
  * zoom and pan, at layout time, so a changing zoom does not recompose it. Black on the photo like the viewer's chips (dotted in Dot).
  */
 @Composable
-internal fun LiftActions(lift: SubjectLift, zoom: ZoomState?, topInsetPx: () -> Float, bottomInsetPx: () -> Float, modifier: Modifier = Modifier) {
-    val lifted = lift.phase as? LiftPhase.Lifted
+internal fun LiftActions(lift: SubjectLift, currentId: Long, zoom: ZoomState?, topInsetPx: () -> Float, bottomInsetPx: () -> Float, modifier: Modifier = Modifier) {
+    // Only on the page the lift was made on: a photo that took its place under the pager (after a Trash or a move) gets no row.
+    val lifted = (lift.phase as? LiftPhase.Lifted<LiftArt>)?.takeIf { it.item.id == currentId }
     val motion = LocalMotion.current
     val density = LocalDensity.current
     val margin = with(density) { Spacing.m.toPx() }
