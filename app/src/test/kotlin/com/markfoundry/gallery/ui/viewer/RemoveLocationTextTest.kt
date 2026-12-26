@@ -33,6 +33,11 @@ class RemoveLocationTextTest {
             RemoveLocationText.result(LocationOutcome.Failed(ReplaceProblem.NO_SPACE)),
         )
         assertEquals("Location put back", RemoveLocationText.undone(ReplaceOutcome.Replaced(testItem(1), undoable = false)))
+        // Undo of a removal that came after an edit of the same photo puts the camera original back: the edit goes too, and it says so.
+        assertEquals(
+            "Original from before your edit is back, with its location",
+            RemoveLocationText.undone(ReplaceOutcome.Replaced(testItem(1), undoable = false, pastEarlierReplace = true)),
+        )
         assertEquals("The original is no longer kept. Nothing changed.", RemoveLocationText.undone(ReplaceOutcome.Failed(ReplaceProblem.GONE)))
     }
 }

@@ -76,8 +76,12 @@ enum class ReplaceProblem {
 }
 
 sealed interface ReplaceOutcome {
-    /** The original now holds the new bytes. [undoable]: its old bytes are kept for Undo ([OriginalBackups.KEEP_MS]). */
-    data class Replaced(val item: MediaItem, val undoable: Boolean) : ReplaceOutcome
+    /**
+     * The original now holds the new bytes. [undoable]: its old bytes are kept for Undo ([OriginalBackups.KEEP_MS]).
+     * [pastEarlierReplace]: set on the result of an Undo that went back past an earlier replace of the same photo too (the kept file
+     * was the photo from before that edit), so it says so.
+     */
+    data class Replaced(val item: MediaItem, val undoable: Boolean, val pastEarlierReplace: Boolean = false) : ReplaceOutcome
 
     /** The user said no in the system's dialog: nothing changed. */
     data object Declined : ReplaceOutcome
@@ -133,8 +137,9 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         }
         // The current (edited) bytes become the pending backup; a failed Undo leaves the kept copy for another try.
         val outcome = swap(item, kept, note.original, keep = false, ask = true)
-        if (outcome is ReplaceOutcome.Replaced) backups.forget(item.id)
-        return outcome
+        if (outcome !is ReplaceOutcome.Replaced) return outcome
+        backups.forget(item.id)
+        return outcome.copy(pastEarlierReplace = note.chained)
     }
 
     /** Whether [id]'s last replace can still be undone. */

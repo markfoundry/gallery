@@ -43,6 +43,7 @@ internal object RemoveLocationText {
     const val CANCEL = "Cancel"
     const val UNDO = "Undo"
     const val PUT_BACK = "Location put back"
+    const val PUT_BACK_PAST_EDIT = "Original from before your edit is back, with its location"
     const val COPY_TRASHED = "Copy moved to Trash"
 
     fun result(o: LocationOutcome): String = when (o) {
@@ -59,7 +60,7 @@ internal object RemoveLocationText {
 
     /** What Undo of "Remove from the file" did (the same words as the editor's Undo of a replace when it fails). */
     fun undone(o: ReplaceOutcome): String = when (o) {
-        is ReplaceOutcome.Replaced -> PUT_BACK
+        is ReplaceOutcome.Replaced -> if (o.pastEarlierReplace) PUT_BACK_PAST_EDIT else PUT_BACK
         is ReplaceOutcome.Failed -> if (o.problem == ReplaceProblem.GONE) EditorCopy.UNDO_GONE else EditorCopy.replaceFailed(o.problem)
         ReplaceOutcome.Declined, ReplaceOutcome.NeedsAccess -> EditorCopy.REPLACE_DECLINED
     }

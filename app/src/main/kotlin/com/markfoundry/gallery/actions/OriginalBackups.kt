@@ -51,6 +51,8 @@ data class BackupNote(
      * note. The file `{id}.orig` is the camera original then, and an interrupted write must never delete it ([OriginalBackups.olderOf]).
      */
     val older: BackupNote? = null,
+    /** The kept file holds the photo from before an earlier replace too (a second replace chained onto it): Undo goes back past that edit as well. */
+    val chained: Boolean = false,
 ) {
     /** The item as far as a replace needs it (its uri, name and folder). */
     val item: MediaItem
@@ -63,7 +65,7 @@ data class BackupNote(
         .put("version", VERSION).put("id", id).put("video", isVideo).put("mime", mime).put("name", name).put("path", relativePath)
         .put("originalSize", original.size).put("originalSha", original.sha256)
         .put("targetSize", target.size).put("targetSha", target.sha256)
-        .put("state", state.name).put("at", atMs)
+        .put("state", state.name).put("at", atMs).put("chained", chained)
         .apply { if (older != null) put("older", JSONObject(older.toJson())) }
         .toString()
 
@@ -79,7 +81,7 @@ data class BackupNote(
                 original = Fingerprint(o.getLong("originalSize"), o.getString("originalSha")),
                 target = Fingerprint(o.getLong("targetSize"), o.getString("targetSha")),
                 state = BackupState.valueOf(o.getString("state")), atMs = o.getLong("at"),
-                older = o.optJSONObject("older")?.let { fromJson(it.toString()) },
+                older = o.optJSONObject("older")?.let { fromJson(it.toString()) }, chained = o.optBoolean("chained"),
             )
         } catch (_: Exception) {
             null
@@ -135,7 +137,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     @Synchronized
     fun keepOlder(id: Long, previous: BackupNote, target: Fingerprint): Boolean {
         if (!keptFile(id).isFile) return false
-        if (!DurableJson.write(noteFile(id), previous.copy(target = target, state = BackupState.KEPT, atMs = now(), older = null).toJson())) return false
+        if (!DurableJson.write(noteFile(id), previous.copy(target = target, state = BackupState.KEPT, atMs = now(), older = null, chained = true).toJson())) return false
         pendingFile(id).delete()
         return true
     }

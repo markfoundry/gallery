@@ -132,9 +132,27 @@ class ReplaceEngineTest {
         assertArrayEquals("the backup is still the camera original", old, backups.keptFile(item.id).readBytes())
         assertEquals(Fingerprint.of(File(dir, "second.jpg")), backups.note(item.id)!!.target)
         assertEquals("the hour starts again", now, backups.note(item.id)!!.atMs)
-        assertTrue(runBlocking { engine.undo(item) } is ReplaceOutcome.Replaced)
+        assertTrue(backups.note(item.id)!!.chained)
+        // Undo goes back past the first edit as well, and says so.
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = false, pastEarlierReplace = true), runBlocking { engine.undo(item) })
         assertArrayEquals(old, phone.original.readBytes())
         assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun anUndoOfASingleReplaceDoesNotSayItWentPastAnEarlierOne() {
+        replace()
+        assertFalse(backups.note(item.id)!!.chained)
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = false, pastEarlierReplace = false), runBlocking { engine.undo(item) })
+    }
+
+    @Test
+    fun theChainedMarkSurvivesAStartAfterAWriteTheAppDiedIn() {
+        val second = firstReplaceThenSecondBytes()
+        secondReplaceStartedWriting(second)
+        phone.original.writeBytes(second.readBytes())
+        runBlocking { engine.recover(now) }
+        assertTrue(backups.note(item.id)!!.chained)
     }
 
     /** A first replace, an hour-less wait, and the photo as the second replace finds it (the first edit); [second] is what it would write. */
