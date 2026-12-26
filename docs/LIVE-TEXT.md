@@ -129,15 +129,25 @@ from its still. Results are kept in memory, by photo and modified time, 24 at a 
   pause ends at once, before it opens the models, and is run again after 2 minutes (linear: 2, 4, 6 ...; the daily pass needs an
   idle phone, which WorkManager refuses a back-off on, so it starts a one-time catch-up pass instead). "Scan now" waits
   in the process and lets go of the models after a long pause. A second automatic pass that finds one running ends at once as
-  "nothing to do", before it takes the gate. **Photos being added to the Vault stay in the library, in the clear, until their
-  move to Trash is confirmed (the Vault's import journal exists meanwhile): their text must not reach the plain index, so the
-  pass stops while that lasts, as a backup does** (`VaultImportHold`, in the pacer's stop test too, so a "Scan now" that sleeps
-  between two photos ends when an import starts). The pacer is not asked after the last photo of a pass, so a pass that finishes
+  "nothing to do", before it takes the gate. An automatic pass that arrives during a long "Scan now" ends as done the same way:
+  photos added while that pass ran wait for the next pass (accepted). **Photos being added to the Vault stay in the library, in
+  the clear, until their move to Trash is confirmed (the Vault's import journal exists meanwhile, for days if the Trash dialog was
+  cancelled): their text must not reach the plain index** (`VaultImportHold`). A pass that finds the journal when it starts does
+  nothing at all, checked before everything else: no place in the gate's line (a "Scan now" would make running scans give way for
+  nothing), no foreground notification, no retry (`TextOutcome.VAULT_IMPORT_OPEN` is answered with success: the daily pass or the
+  next new-photos pass goes on once the import is over), and the page says "Finish adding to the Vault first" under "Text index"
+  until the journal is gone (the page looks every 2 s while it shows that line). An import that begins during a pass stops it at
+  the next photo (also from the pacer's sleep: a "Scan now" that waits for a pause ends the moment an import starts); its retry
+  then finds the journal and ends as above. The pacer is not asked after the last photo of a pass, so a pass that finishes
   does not end in a pause. A pass that could not get the gate ("Scan now" waits 20 s for it) shows "Waiting: People is
-  scanning" (not "Waits for the charger") and the page says "Will try again in a few minutes" until WorkManager's retry. A
+  scanning" (not "Waits for the charger", and nothing when the holder is a Live Text pass) and the page says "Will try again in a
+  few minutes" until WorkManager's retry; a "Paused: ..." line never counts as a reason for a queued Scan now (it is attended and
+  waits in the process, so a pause left under it is an automatic pass's), and the constraint lines ("Waits for the charger. Turn
+  off Only while charging") say why it is queued. A
   memory trim closes the models from a background thread (closing takes the session's lock, which a model load holds for about a
   second, and Android calls the trim on the main thread); a pass whose next read has to reopen them and fails, because they were
-  closed meanwhile (the close is counted: `OcrService.closeCount`), ends as STOPPED, not as a broken model. What the user sees, under "Text index" on the Live Text page:
+  closed meanwhile (the close is counted: `OcrService.closeCount`, compared with the count from BEFORE the last good read, so a
+  trim that lands during a read is still seen), ends as STOPPED, not as a broken model. What the user sees, under "Text index" on the Live Text page:
   "Paused: phone is warm" (or "low memory", "battery saver is on", "battery is low", "waiting for the charger"), "Slowed: ..."
   while it runs at half speed, or "Waiting: Smart search is scanning" while it queues behind another scan. A photo is never
   marked failed because the phone paused. Search and the viewer are not paused. The models are 16 MB, in this process: the

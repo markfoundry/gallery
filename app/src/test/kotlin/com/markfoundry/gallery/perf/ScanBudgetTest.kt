@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.perf
 
+import com.markfoundry.gallery.backup.BackupMessages
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -115,8 +116,11 @@ class ScanBudgetTest {
     fun theStatusLineSaysWhatIsHappeningInPlainWords() {
         assertNull(ScanStatusText.line(ScanCondition.Idle))
         assertNull(ScanStatusText.line(ScanCondition.Running))
-        assertTrue(ScanStatusText.heldBack(ScanCondition.Paused(Reason.THERMAL)))
         assertTrue(ScanStatusText.heldBack(ScanCondition.Waiting("Smart search")))
+        assertTrue(ScanStatusText.heldBack(ScanCondition.VaultImport))
+        // A pause under a queued Scan now is an automatic pass's, left behind: the work's own constraint lines say why it is queued
+        // ("Waits for the charger. Turn off Only while charging"), so no pause reason counts as a retry.
+        for (r in Reason.entries) assertFalse("$r", ScanStatusText.heldBack(ScanCondition.Paused(r)))
         assertFalse(ScanStatusText.heldBack(ScanCondition.Running))
         assertFalse(ScanStatusText.heldBack(ScanCondition.Slowed(Reason.THERMAL)))
         assertFalse(ScanStatusText.heldBack(null))
@@ -128,6 +132,8 @@ class ScanBudgetTest {
         assertEquals("Slowed: phone is warm", ScanStatusText.line(ScanCondition.Slowed(Reason.THERMAL)))
         assertEquals("Slowed while you use the app", ScanStatusText.line(ScanCondition.Slowed(Reason.USING_APP)))
         assertEquals("Waiting: Smart search is scanning", ScanStatusText.line(ScanCondition.Waiting("Smart search")))
+        assertEquals("Finish adding to the Vault first", ScanStatusText.line(ScanCondition.VaultImport))
+        assertEquals("the Back up photos page says the same", BackupMessages.VAULT_FIRST, ScanStatusText.VAULT_IMPORT)
         assertEquals(ScanCondition.Paused(Reason.THERMAL), ScanCondition.of(Decision(Verdict.PAUSE, Reason.THERMAL, 0f)))
         assertEquals(ScanCondition.Running, ScanCondition.of(Decision(Verdict.RUN, null, 0.4f)))
     }
@@ -162,5 +168,16 @@ class ScanBudgetTest {
         assertEquals(Reason.THERMAL, d.reason)
         assertEquals(Verdict.RUN, ScanBudget.decide(DeviceState(thermalStatus = Thermal.NONE, thermalHeadroom = 0.5f), autoAnyPower).verdict)
         assertEquals(Verdict.RUN, ScanBudget.decide(DeviceState(thermalHeadroom = Float.NaN), autoAnyPower).verdict)
+    }
+
+    @Test
+    fun thePauseAJobIsInRightNowIsWhatTheBudgetWouldSayAndNothingWhenItWouldRun() {
+        val job = ScanJob("Backup", JobPriority.MANUAL, unattended = true)
+        assertEquals(ScanCondition.Paused(Reason.BATTERY_SAVER), ScanBudget.pauseNow(DeviceState(batterySaver = true), job))
+        assertEquals(ScanCondition.Paused(Reason.LOW_BATTERY), ScanBudget.pauseNow(DeviceState(charging = false, batteryPercent = 12), job))
+        assertEquals(ScanCondition.Paused(Reason.THERMAL), ScanBudget.pauseNow(DeviceState(thermalStatus = Thermal.SEVERE), job))
+        assertNull("a phone that is fine, and one that is only slowed, is not a pause", ScanBudget.pauseNow(DeviceState(), job))
+        assertNull(ScanBudget.pauseNow(DeviceState(thermalStatus = Thermal.LIGHT), job))
+        assertNull("a Scan now that is attended ignores the battery", ScanBudget.pauseNow(DeviceState(batterySaver = true), ScanJob("Backup", JobPriority.MANUAL, unattended = false)))
     }
 }

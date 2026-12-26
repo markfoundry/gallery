@@ -166,6 +166,12 @@ object Perf {
     }
 
     /**
+     * The pause [job] is in right now by the phone's own state (hot, low memory, battery saver, a low battery), or null. For a card
+     * that is opened while work is queued and has no line to show, because the lines live in memory and the process was restarted.
+     */
+    fun pauseNow(job: ScanJob): ScanCondition.Paused? = if (ready) ScanBudget.pauseNow(deviceState(), job) else null
+
+    /**
      * Runs [body] holding the gate for [job] (see [ScanRunner.gated]); an automatic job that cannot get it within
      * [waitMs] returns [busy]. Must not be called on [ScanThreads.dispatcher] (the scan thread: a wait there would
      * block the scan that holds the gate).

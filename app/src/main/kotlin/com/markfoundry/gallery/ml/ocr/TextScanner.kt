@@ -49,8 +49,11 @@ data class TextProgress(val phase: TextPhase, val done: Int = 0, val total: Int 
     }
 }
 
-/** LIBRARY_UNREADABLE and STOPPED are retried later from the checkpoint; the rest wait for something to change. */
-enum class TextOutcome { NOT_ENABLED, NO_ACCESS, MODEL_FAILED, DONE, STOPPED, LIBRARY_UNREADABLE }
+/**
+ * LIBRARY_UNREADABLE and STOPPED are retried later from the checkpoint; the rest wait for something to change.
+ * VAULT_IMPORT_OPEN: photos are being added to the Vault, nothing was read; the daily pass or the next new-photos pass goes on after it.
+ */
+enum class TextOutcome { NOT_ENABLED, NO_ACCESS, MODEL_FAILED, DONE, STOPPED, LIBRARY_UNREADABLE, VAULT_IMPORT_OPEN }
 
 /**
  * One indexing pass, resumable (the shape of People's [com.markfoundry.gallery.ml.Scanner]): forget what left the scannable
@@ -117,11 +120,14 @@ class TextScanner(
                         onProgress(TextProgress(TextPhase.IDLE, done + records.size, total, rate, manual))
                         return TextOutcome.STOPPED
                     }
+                    // Counted BEFORE the read: a memory trim that lands during it closes the models once the read in progress ends, and that
+                    // close must count as one the next photo has to reopen after (taking the count after the read would hide it).
+                    val closuresBefore = modelClosures()
                     when (val read = read(recognizer, item.photoId, item.version, shouldStop)) {
                         is Read.Done -> {
                             records += read.record
                             released = false
-                            closuresAtRead = modelClosures()
+                            closuresAtRead = closuresBefore
                         }
                         Read.Cancelled, Read.ModelFailed -> {
                             store.put(records)

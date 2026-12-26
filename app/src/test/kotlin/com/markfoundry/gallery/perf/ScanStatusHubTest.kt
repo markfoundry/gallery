@@ -72,6 +72,33 @@ class ScanStatusHubTest {
         assertNull(ScanStateCodec.decode("{\"version\":2,\"reason\":\"THERMAL\",\"since\":5,\"backoff\":5}"))
     }
 
+    // --- A card opened after the process died shows what the phone says now, without touching the saved pause ---
+
+    @Test
+    fun aLineIsShownForAScanThatHasNoneAndNeverOverALineThatIsThere() {
+        val hub = hub()
+        assertEquals(true, hub.showIfAbsent("Backup", ScanCondition.Paused(Reason.BATTERY_SAVER)))
+        assertEquals("Paused: battery saver is on", hub.line("Backup"))
+        assertEquals("the file is not the card's to write: the next run's backoff lives in it", emptyList<SavedPause?>(), saved)
+        assertEquals(false, hub.showIfAbsent("Backup", ScanCondition.Paused(Reason.THERMAL)))
+        assertEquals("Paused: battery saver is on", hub.line("Backup"))
+        hub.report("People", ScanCondition.Running)
+        assertEquals("another scan's line is not Backup's", true, hub.showIfAbsent("Smart search", ScanCondition.Paused(Reason.LOW_MEMORY)))
+        // A run that starts takes the line over as for any scan.
+        hub.take("Backup", owner1, ScanCondition.Running)
+        assertEquals(ScanCondition.Running, hub.conditions.value["Backup"])
+    }
+
+    @Test
+    fun aLineIsClearedOnlyWhileItIsStillTheOneAskedFor() {
+        val hub = hub()
+        hub.take("Live Text", owner1, ScanCondition.VaultImport)
+        hub.clearIf("Live Text", ScanCondition.Waiting("People"))
+        assertEquals(ScanCondition.VaultImport, hub.conditions.value["Live Text"])
+        hub.clearIf("Live Text", ScanCondition.VaultImport)
+        assertNull(hub.conditions.value["Live Text"])
+    }
+
     // --- The saved pause goes whenever the scan is no longer paused, by whatever road ---
 
     @Test

@@ -89,6 +89,12 @@ class ScanStatusHub(private val loadSaved: () -> SavedPause?, private val persis
         if (old is ScanCondition.Paused) clearPause()
     }
 
+    /** Removes [job]'s line only while it still is [c] (a line that has been replaced since is someone else's). */
+    @Synchronized
+    fun clearIf(job: String, c: ScanCondition) {
+        if (_conditions.value[job] == c) clear(job)
+    }
+
     private fun apply(job: String, c: ScanCondition, backoffMs: Long) {
         val old = _conditions.value[job]
         if (c != old) _conditions.value = _conditions.value + (job to c)
@@ -103,6 +109,17 @@ class ScanStatusHub(private val loadSaved: () -> SavedPause?, private val persis
         } else {
             clearPause()
         }
+    }
+
+    /**
+     * Shows [c] for [job] when it has no line at all: a card opened after the app's process died (the lines live in memory) while the
+     * work is still queued. Only the line: no owner, and nothing is saved (the pause file is the next run's backoff, not a line). True when shown.
+     */
+    @Synchronized
+    fun showIfAbsent(job: String, c: ScanCondition): Boolean {
+        if (job in _conditions.value) return false
+        _conditions.value = _conditions.value + (job to c)
+        return true
     }
 
     fun line(job: String): String? = _conditions.value[job]?.let(ScanStatusText::line)

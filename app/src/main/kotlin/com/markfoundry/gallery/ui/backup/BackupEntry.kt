@@ -86,7 +86,8 @@ import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupText
 import com.markfoundry.gallery.domain.BackupSelection
-import com.markfoundry.gallery.perf.rememberScanStatusLine
+import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.rememberScanCondition
 import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerAction
@@ -461,9 +462,13 @@ private fun StatusCard(
                 if (work.active) {
                     Text(BackupPageText.progress(work), style = MaterialTheme.typography.bodyMedium)
                     // "Paused: phone is warm", "Slowed: low memory" (perf/ScanBudget): why a run that has begun or is queued is not moving.
-                    rememberScanStatusLine(BackupPass.JOB)?.let { line ->
+                    // After the app's process died the lines are gone but the retry is still queued: what the phone says now is why.
+                    LaunchedEffect(Unit) {
+                        withContext(Dispatchers.IO) { Perf.pauseNow(BackupPass.job(auto = true))?.let { Perf.status.showIfAbsent(BackupPass.JOB, it) } }
+                    }
+                    rememberScanCondition(BackupPass.JOB)?.let(BackupPageText::pausedLine)?.let { line ->
                         Text(
-                            BackupPageText.pausedLine(line),
+                            line,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },

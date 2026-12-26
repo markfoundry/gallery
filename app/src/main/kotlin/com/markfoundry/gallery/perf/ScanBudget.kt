@@ -93,6 +93,10 @@ object ScanBudget {
         JobPriority.MANUAL -> MANUAL_CORES
     }
 
+    /** The pause [job] would be in right now (or null): for a card that has no line to show for work that is queued. */
+    fun pauseNow(state: DeviceState, job: ScanJob): ScanCondition.Paused? =
+        decide(state, job).takeIf { it.verdict == Verdict.PAUSE }?.let { ScanCondition.Paused(it.reason ?: Reason.THERMAL) }
+
     fun decide(state: DeviceState, job: ScanJob): Decision {
         pauseReason(state, job)?.let { return Decision(Verdict.PAUSE, it, 0f) }
         val base = cores(job.priority)
@@ -141,6 +145,9 @@ sealed interface ScanCondition {
     /** Queued behind [behind] (the name of the scan that holds the gate). */
     data class Waiting(val behind: String) : ScanCondition
 
+    /** Photos are being added to the Vault (the import's journal is on disk): their originals are still in the library, in the clear, so nothing reads them yet. */
+    data object VaultImport : ScanCondition
+
     companion object {
         fun of(d: Decision): ScanCondition = when (d.verdict) {
             Verdict.RUN -> Running
@@ -152,14 +159,23 @@ sealed interface ScanCondition {
 
 /** The copy of the status line ("Paused: phone is warm"). Null when there is nothing to say. */
 object ScanStatusText {
-    /** True while the scan is paused or queued behind another one (it will try again by itself). */
-    fun heldBack(c: ScanCondition?): Boolean = c is ScanCondition.Paused || c is ScanCondition.Waiting
+    /** The words of [ScanCondition.VaultImport]; the Back up photos page says the same (`BackupMessages.VAULT_FIRST`, a test keeps them equal). */
+    const val VAULT_IMPORT = "Finish adding to the Vault first"
+
+    /**
+     * True while the scan says why its queued retry is not running yet: it waited for another scan, or an import into the Vault
+     * stopped it. A "Paused: ..." line is not one: a "Scan now" is attended, so it waits for the phone in the process and never ends
+     * on a pause; a pause left under a queued "Scan now" is an automatic pass's, and the work's own constraint lines ("Waits for the
+     * charger. Turn off Only while charging") say why it is queued.
+     */
+    fun heldBack(c: ScanCondition?): Boolean = c is ScanCondition.Waiting || c == ScanCondition.VaultImport
 
     fun line(c: ScanCondition): String? = when (c) {
         ScanCondition.Idle, ScanCondition.Running -> null
         is ScanCondition.Paused -> "Paused: ${paused(c.reason)}"
         is ScanCondition.Slowed -> slowed(c.reason)
         is ScanCondition.Waiting -> "Waiting: ${c.behind} is scanning"
+        ScanCondition.VaultImport -> VAULT_IMPORT
     }
 
     private fun paused(r: Reason) = when (r) {

@@ -43,12 +43,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelUi
+import com.markfoundry.gallery.backup.VaultImportHold
 import com.markfoundry.gallery.ml.ocr.LiveTextRuntime
 import com.markfoundry.gallery.ml.ocr.LiveTextScheduler
 import com.markfoundry.gallery.ml.ocr.TextIndexState
 import com.markfoundry.gallery.ml.ocr.TextProgress
 import com.markfoundry.gallery.ml.ocr.TextWorkState
 import com.markfoundry.gallery.ml.smart.SmartLibrary
+import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.ScanCondition
+import com.markfoundry.gallery.perf.rememberScanCondition
 import com.markfoundry.gallery.perf.rememberScanHeldBack
 import com.markfoundry.gallery.perf.rememberScanStatusLine
 import com.markfoundry.gallery.settings.AppSettings
@@ -68,6 +72,7 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -146,6 +151,9 @@ fun LiveTextModelRow(ctx: PageContext, shape: Shape, flash: Boolean) {
     }
 }
 
+/** How often the page looks for the end of a Vault import while it shows that a pass waits for it. */
+private const val VAULT_LOOK_MS = 2_000L
+
 /** "Text index": progress with time left, Scan now / Pause / Resume, and Delete the text index. */
 @Composable
 fun LiveTextIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
@@ -162,6 +170,14 @@ fun LiveTextIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
     val modelReady = rememberModelUi(ModelCatalog.OCR).value is ModelUi.Ready
     val action = LiveTextText.action(index, ui.progress, ui.work, ui.paused, modelReady)
     val held = rememberScanHeldBack(LiveTextRuntime.JOB)
+    // A pass that found photos being added to the Vault says so until the import is over (the journal file is gone): then the line goes.
+    val vaultHeld = rememberScanCondition(LiveTextRuntime.JOB) == ScanCondition.VaultImport
+    LaunchedEffect(vaultHeld) {
+        while (vaultHeld) {
+            delay(VAULT_LOOK_MS)
+            if (!withContext(Dispatchers.IO) { VaultImportHold.isOpen(context) }) Perf.status.clearIf(LiveTextRuntime.JOB, ScanCondition.VaultImport)
+        }
+    }
     RowSurface(shape, highlight = flash) {
         RowContent(
             "Text index",

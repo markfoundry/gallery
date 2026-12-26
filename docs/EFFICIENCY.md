@@ -114,13 +114,17 @@ Wiring already done: `SmartRuntime.runScan` (through `SmartPassControl`), `ScanW
 flags: gated and paced, job "Live Text", models in a `LazySession` in `OcrService` (closed from a background thread on a memory
 trim, counted so a failed reopen after a close is a STOP), the detector's input floats and the decoded pixels pooled, a stopped
 one-time pass retries with the 2 min linear back-off and the daily one starts `LiveTextScheduler.catchUp`; the Vault-import hold
-stops a pass that is running or waiting in the pacer; a second automatic pass skips at once, before it takes the gate; a gate that
-could not be had says whom the pass waits for until the retry; the pacer is not asked after the last photo),
+stops a pass that is running or waiting in the pacer, and a pass that finds an import open at its start takes no gate, goes to no
+foreground and is not retried ("Finish adding to the Vault first" on the page); a second automatic pass skips at once, before it
+takes the gate, and one that arrives during a long "Scan now" ends as done: photos added meanwhile wait for the next pass
+(accepted); a gate that could not be had says whom the pass waits for (not itself) until the retry; the pacer is not asked after
+the last photo),
 `BackupWorker` (through `BackupPass` and `BackupControl.between`, paced, no gate, job "Backup": an automatic start asks
 `BackupPass.deferred` before it reads or shows anything and ends at once on a phone to be left alone, "Back up now" too (it is
 unattended, so the battery rules apply to it and a pause ends the run and retries instead of waiting in the process), the stop
 ends the run at a file boundary as Stopped, the Vault-import hold is part of the pacer's stop test, no pacer call after the last
-file, turning "Back up when I open the app" off cancels a waiting automatic run). Each of those pieces is a pure class with unit tests for
+file, turning "Back up when I open the app" off cancels a waiting automatic run; the card says what to change for a battery-saver
+or low-battery pause, and a card opened after a restart shows the pause the phone's state gives now). Each of those pieces is a pure class with unit tests for
 the lease, the status line and the order of events; copy that split.
 
 ## 3. What was found (and what each fix is worth)

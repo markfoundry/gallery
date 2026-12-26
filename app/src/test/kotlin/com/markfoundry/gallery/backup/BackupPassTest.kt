@@ -298,10 +298,21 @@ class BackupPassTest {
         assertTrue(body(src, "fun stop(context: Context)").contains("Perf.status.clear(BackupPass.JOB)"))
         assertTrue(body(src, "fun stopAndWait(context: Context)").contains("Perf.status.clear(BackupPass.JOB)"))
         val cancel = body(src, "fun cancelWaitingAutomatic(context: Context)")
-        assertTrue(cancel.contains("cancelUniqueWork(UNIQUE_AUTO)") && cancel.contains("Perf.status.clear(BackupPass.JOB)"))
+        assertTrue(cancel.contains("cancelUniqueWork(UNIQUE_AUTO)"))
+        assertTrue("only a queued start is cancelled", cancel.contains("if (!waiting(wm.getWorkInfosForUniqueWork(UNIQUE_AUTO).get().map { it.state })) return@launch"))
+        assertTrue(
+            "the shared line goes only when no Back up now is queued or running",
+            cancel.contains("if (clearsLine(wm.getWorkInfosForUniqueWork(UNIQUE_NOW).get().map { it.state })) Perf.status.clear(BackupPass.JOB)"),
+        )
         val page = code(File("src/main/kotlin/com/markfoundry/gallery/ui/backup/BackupEntry.kt").readText())
         assertTrue("the switch cancels the waiting start when it goes off", page.contains("if (!turnOn) BackupScheduler.cancelWaitingAutomatic(context)"))
-        assertTrue("the page words a pause as one that goes on by itself", page.contains("BackupPageText.pausedLine(line)"))
+        assertTrue("the page words a pause with what the user can do about it", page.contains("rememberScanCondition(BackupPass.JOB)?.let(BackupPageText::pausedLine)"))
+        assertTrue(
+            "and, after a restart, shows what the phone says now for a run that is queued",
+            page.contains("Perf.pauseNow(BackupPass.job(auto = true))?.let { Perf.status.showIfAbsent(BackupPass.JOB, it) }"),
+        )
+        val perf = code(File("src/main/kotlin/com/markfoundry/gallery/perf/Perf.kt").readText())
+        assertTrue("the pause comes from the phone's state, by the budget's own rules", perf.contains("fun pauseNow(job: ScanJob): ScanCondition.Paused? = if (ready) ScanBudget.pauseNow(deviceState(), job) else null"))
     }
 
     @Test
