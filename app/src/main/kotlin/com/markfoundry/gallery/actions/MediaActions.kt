@@ -381,7 +381,7 @@ class MediaActions internal constructor(
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             val note = ShareText.note(prepared)
-            runCatching { context.startActivity(Intent.createChooser(send, note).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            runCatching { context.startActivity(Intent.createChooser(send, note)) }
                 .onFailure { Log.w(TAG, "share: no share sheet", it) }
             // A toast shows over the share sheet, where a snackbar would be hidden.
             if (note != null) Toast.makeText(context, note, Toast.LENGTH_LONG).show()

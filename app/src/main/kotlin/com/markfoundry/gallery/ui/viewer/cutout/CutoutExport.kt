@@ -82,7 +82,7 @@ internal object CutoutExport {
             putExtra(Intent.EXTRA_STREAM, uri(context, file))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        return runCatching { context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        return runCatching { context.startActivity(Intent.createChooser(send, null)) }
             .onFailure { Log.w(TAG, "share: no share sheet", it) }
             .isSuccess
     }

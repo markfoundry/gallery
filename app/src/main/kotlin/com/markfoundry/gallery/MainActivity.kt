@@ -1,5 +1,7 @@
 package com.markfoundry.gallery
 
+import android.content.Intent
+import android.content.IntentSender
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,6 +25,15 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var wantedLauncher: Launcher? = null
 
+    /**
+     * This activity started another one (a chooser, a picker, a system dialog, another app) and has not been in front since. Such a
+     * stop is the app handing the user on, not the user leaving it, even when the other activity runs in a task of its own and
+     * MainActivity is then the top of its own task: the icon is not switched (docs/ICON.md). Set by the two `start...ForResult`
+     * paths every launch goes through, cleared when the activity is started or resumed again.
+     */
+    @Volatile
+    private var handedOff = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // The saved library index is read while the activity and its first frame are built (docs/PERFORMANCE.md).
         AppLibraryIndex.preload(applicationContext)
@@ -42,12 +53,58 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        handedOff = false
+    }
+
+    // Also on resume: a translucent hand-off (a system dialog) pauses this activity without stopping it, so onStart never comes.
+    override fun onResume() {
+        super.onResume()
+        handedOff = false
+    }
+
+    // startActivity, the Compose result launchers (ActivityCompat) and `Activity.startActivity(intent, options)` all end here.
+    @Deprecated("The framework's own entry point; every launch goes through it.")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        handedOff = true
+        try {
+            super.startActivityForResult(intent, requestCode, options)
+        } catch (e: RuntimeException) {
+            handedOff = false // nothing was started (no app for it): this is still the app in front
+            throw e
+        }
+    }
+
+    // The system dialogs of MediaStore write requests (trash, delete, favourite) and PendingIntents.
+    @Deprecated("The framework's own entry point; every launch goes through it.")
+    override fun startIntentSenderForResult(
+        intent: IntentSender,
+        requestCode: Int,
+        fillInIntent: Intent?,
+        flagsMask: Int,
+        flagsValues: Int,
+        extraFlags: Int,
+        options: Bundle?,
+    ) {
+        handedOff = true
+        try {
+            super.startIntentSenderForResult(intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, options)
+        } catch (e: IntentSender.SendIntentException) {
+            handedOff = false
+            throw e
+        } catch (e: RuntimeException) {
+            handedOff = false
+            throw e
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         // statsblur: blurred folders that were shown for this session are blurred again once the app leaves the screen.
         PrivateBlur.global.onBackground()
         // The icon changes only when the user has left the app: disabling the entry that started the running task makes Android remove
         // that whole task (a picker on top of it too), so doing it in front of the user would throw them out of the app (AppIconSwitcher).
-        wantedLauncher?.let { AppIconSwitcher.onActivityStopped(this, it) }
+        wantedLauncher?.let { AppIconSwitcher.onActivityStopped(this, it, handedOff) }
     }
 }

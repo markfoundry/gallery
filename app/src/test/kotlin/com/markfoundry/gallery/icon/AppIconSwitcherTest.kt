@@ -3,6 +3,7 @@ package com.markfoundry.gallery.icon
 import android.content.pm.PackageManager
 import com.markfoundry.gallery.icon.AppIconSwitcher.Outcome
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -158,5 +159,59 @@ class AppIconSwitcherTest {
         val fresh = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)
         assertEquals(Outcome.UNCHANGED, AppIconSwitcher(fresh).apply(AppIconPolicy.target(com.markfoundry.gallery.settings.AppSettings().appIcon, systemIsDark = false)))
         assertEquals(emptyList<String>(), sets(fresh))
+    }
+
+    // --- the decision at a stop ------------------------------------------------------------------------------------------------
+
+    private fun neverBuilt(): LauncherComponents = throw AssertionError("the package manager was touched")
+
+    @Test
+    fun aPhoneAlreadyOnTheTargetReadsNothingFromTheSystemAtAStop() {
+        val f = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)
+        val sync = IconSync { it.run() }
+        val first = AppIconPolicyTest.Stop()
+        assertTrue("the first stop of the process asks, and settles on Dark", sync.onStop(Launcher.DARK, first) { f })
+        assertTrue(first.reads.isNotEmpty())
+        val callsAfterFirst = f.calls.size
+        repeat(5) {
+            val stop = AppIconPolicyTest.Stop()
+            assertFalse(sync.onStop(Launcher.DARK, stop) { neverBuilt() })
+            assertEquals("no fact is read, so no system call is made", emptyList<String>(), stop.reads)
+        }
+        assertEquals(callsAfterFirst, f.calls.size)
+    }
+
+    @Test
+    fun aStopThePolicyRefusesSwitchesNothingAndSettlesNothing() {
+        val f = Fake(dark = true, light = false)
+        val sync = IconSync { it.run() }
+        for (stop in listOf(AppIconPolicyTest.Stop(held = true), AppIconPolicyTest.Stop(handedOff = true), AppIconPolicyTest.Stop(top = false), AppIconPolicyTest.Stop(interactive = false), AppIconPolicyTest.Stop(inCall = true), AppIconPolicyTest.Stop(changing = true))) {
+            assertFalse(sync.onStop(Launcher.LIGHT, stop) { neverBuilt() })
+        }
+        assertEquals(emptyList<String>(), f.calls)
+        // Still pending: the next stop that is a real leave switches.
+        assertTrue(sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop()) { f })
+        assertEquals(listOf("set LIGHT true", "set DARK false"), sets(f))
+    }
+
+    @Test
+    fun aChangedWishIsAskedAboutEvenAfterTheOldOneSettled() {
+        val f = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)
+        val sync = IconSync { it.run() }
+        assertTrue(sync.onStop(Launcher.DARK, AppIconPolicyTest.Stop()) { f })
+        val stop = AppIconPolicyTest.Stop()
+        assertTrue(sync.onStop(Launcher.LIGHT, stop) { f })
+        assertTrue(stop.reads.isNotEmpty())
+        assertEquals(mapOf(Launcher.DARK to false, Launcher.LIGHT to true), f.state)
+    }
+
+    @Test
+    fun aFailedSwitchIsNotSettledSoTheNextStopAsksAgain() {
+        val f = Fake(dark = true, light = false, refuse = Launcher.LIGHT to true)
+        val sync = IconSync { it.run() }
+        assertTrue(sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop()) { f })
+        val again = AppIconPolicyTest.Stop()
+        assertTrue(sync.onStop(Launcher.LIGHT, again) { f })
+        assertTrue(again.reads.isNotEmpty())
     }
 }

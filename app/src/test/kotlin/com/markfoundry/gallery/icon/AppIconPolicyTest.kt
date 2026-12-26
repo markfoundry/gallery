@@ -23,20 +23,91 @@ class AppIconPolicyTest {
         assertEquals(AppIconChoice.entries.toSet(), table.map { it.first }.toSet())
     }
 
+    /** A stop as the policy sees it, with every read written down (the order is part of the contract: system calls come last). */
+    class Stop(changing: Boolean = false, finishing: Boolean = false, held: Boolean = false, handedOff: Boolean = false, interactive: Boolean = true, inCall: Boolean = false, top: Boolean = true) : StopFacts {
+        private val fChanging = changing
+        private val fFinishing = finishing
+        private val fHeld = held
+        private val fHandedOff = handedOff
+        private val fInteractive = interactive
+        private val fInCall = inCall
+        private val fTop = top
+        val reads = mutableListOf<String>()
+        override val changingConfigurations: Boolean get() = fChanging.also { reads += "changing" }
+        override val finishing: Boolean get() = fFinishing.also { reads += "finishing" }
+        override val held: Boolean get() = fHeld.also { reads += "held" }
+        override val handedOff: Boolean get() = fHandedOff.also { reads += "handedOff" }
+        override val interactive: Boolean get() = fInteractive.also { reads += "interactive" }
+        override val inCall: Boolean get() = fInCall.also { reads += "inCall" }
+        override val taskTopIsMainActivity: Boolean get() = fTop.also { reads += "top" }
+    }
+
     @Test
     fun aStopSwitchesOnlyWhenTheUserHasLeftTheApp() {
-        // finishing, changingConfigurations, interactive, taskTopIsMainActivity -> may switch
-        val bools = listOf(false, true)
-        for (finishing in bools) for (changing in bools) for (interactive in bools) for (top in bools) {
-            val want = !changing && (finishing || (interactive && top))
-            assertEquals("finishing=$finishing changing=$changing interactive=$interactive top=$top", want, AppIconPolicy.mayApplyOnStop(finishing, changing, interactive, top))
+        // All 128 combinations against the rule written out the long way.
+        val b = listOf(false, true)
+        for (changing in b) for (finishing in b) for (held in b) for (handedOff in b) for (interactive in b) for (inCall in b) for (top in b) {
+            val want = when {
+                changing -> false
+                held -> false
+                handedOff -> false
+                finishing -> true
+                else -> interactive && !inCall && top
+            }
+            val stop = Stop(changing, finishing, held, handedOff, interactive, inCall, top)
+            assertEquals("changing=$changing finishing=$finishing held=$held handedOff=$handedOff interactive=$interactive inCall=$inCall top=$top", want, AppIconPolicy.mayApplyOnStop(stop))
         }
-        // Home with the screen on: switch. Into a picker of the task: no. Screen off: no. Back out of the app: yes. Recreation: no.
-        assertTrue(AppIconPolicy.mayApplyOnStop(finishing = false, changingConfigurations = false, interactive = true, taskTopIsMainActivity = true))
-        assertFalse(AppIconPolicy.mayApplyOnStop(finishing = false, changingConfigurations = false, interactive = true, taskTopIsMainActivity = false))
-        assertFalse(AppIconPolicy.mayApplyOnStop(finishing = false, changingConfigurations = false, interactive = false, taskTopIsMainActivity = true))
-        assertTrue(AppIconPolicy.mayApplyOnStop(finishing = true, changingConfigurations = false, interactive = false, taskTopIsMainActivity = false))
-        assertFalse(AppIconPolicy.mayApplyOnStop(finishing = true, changingConfigurations = true, interactive = true, taskTopIsMainActivity = true))
+    }
+
+    @Test
+    fun theNamedCases() {
+        // Home with the screen on and nothing running: switch.
+        assertTrue(AppIconPolicy.mayApplyOnStop(Stop()))
+        // Into a picker or share sheet of the task (something else on top): no.
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(top = false)))
+        // Screen off: no. A call ringing or going on: no.
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(interactive = false)))
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(inCall = true)))
+        // Work that dies with the task is running (a save, a replace, the editor open): no, whatever else is true.
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(held = true)))
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(held = true, finishing = true)))
+        // The app handed the user to another activity, even one in a task of its own (MainActivity is then the top of its own task): no.
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(handedOff = true)))
+        // The user backed out: yes, even with the screen off. Recreation: never.
+        assertTrue(AppIconPolicy.mayApplyOnStop(Stop(finishing = true, interactive = false, top = false)))
+        assertFalse(AppIconPolicy.mayApplyOnStop(Stop(changing = true, finishing = true)))
+    }
+
+    @Test
+    fun theFactsThatCostASystemCallAreReadLastAndOnlyWhenNeeded() {
+        val cheap = listOf("changing", "held", "handedOff", "finishing")
+        // Recreation, a hold and a hand-off each end the question before any system call.
+        for (stop in listOf(Stop(changing = true), Stop(held = true), Stop(handedOff = true), Stop(finishing = true))) {
+            AppIconPolicy.mayApplyOnStop(stop)
+            assertTrue("only the cheap facts: ${stop.reads}", stop.reads.all { it in cheap })
+        }
+        // The slowest one, the task's top activity, is asked last and only when the screen is on and no call is going.
+        val all = Stop()
+        AppIconPolicy.mayApplyOnStop(all)
+        assertEquals(listOf("changing", "held", "handedOff", "finishing", "interactive", "inCall", "top"), all.reads)
+        val off = Stop(interactive = false)
+        AppIconPolicy.mayApplyOnStop(off)
+        assertFalse("top" in off.reads || "inCall" in off.reads)
+        val call = Stop(inCall = true)
+        AppIconPolicy.mayApplyOnStop(call)
+        assertFalse("top" in call.reads)
+    }
+
+    @Test
+    fun theTopOfTheTaskIsMainActivityByItsOwnNameOrByThatOfEitherLauncherEntry() {
+        val main = "com.markfoundry.gallery.MainActivity"
+        assertTrue(AppIconPolicy.isMainActivityOnTop(main, main))
+        // The two entries are MainActivity under another name: if the system reports the entry's name, it is still MainActivity.
+        for (launcher in Launcher.entries) assertTrue(AppIconPolicy.isMainActivityOnTop(launcher.alias, main))
+        assertFalse(AppIconPolicy.isMainActivityOnTop("com.android.documentsui.picker.PickActivity", main))
+        assertFalse(AppIconPolicy.isMainActivityOnTop("com.markfoundry.gallery.ui.open.OpenWithActivity", main))
+        assertFalse(AppIconPolicy.isMainActivityOnTop(null, main))
+        assertFalse(AppIconPolicy.isMainActivityOnTop("", main))
     }
 
     @Test

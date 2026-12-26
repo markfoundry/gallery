@@ -5,6 +5,7 @@ import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.PowerManager
 import com.markfoundry.gallery.log.Log
 import java.util.concurrent.Executor
@@ -57,24 +58,43 @@ class AppIconSwitcher(private val components: LauncherComponents) {
         private val SYNC = IconSync(Executors.newSingleThreadExecutor { r -> Thread(r, "app-icon").apply { isDaemon = true } })
 
         /**
-         * Called from `MainActivity.onStop` with the entry the setting and the phone's theme want. Switches (off the main thread) only when
-         * [AppIconPolicy.mayApplyOnStop] says the user has left the app; a stop for any other reason leaves the switch pending for the next one.
+         * Called from `MainActivity.onStop` with the entry the setting and the phone's theme want, and whether the activity has handed
+         * the user to another activity since it was last in front ([handedOff]). Switches (off the main thread) only when
+         * [AppIconPolicy.mayApplyOnStop] says the user has left the app; a stop for any other reason leaves the switch pending for the next
+         * one. A phone already on [target] makes no system call here at all ([IconSync.onStop]).
          */
-        fun onActivityStopped(activity: Activity, target: Launcher) {
-            val interactive = activity.getSystemService(PowerManager::class.java)?.isInteractive ?: false
-            val topIsMain = taskTopIs(activity)
-            if (!AppIconPolicy.mayApplyOnStop(activity.isFinishing, activity.isChangingConfigurations, interactive, topIsMain)) return
-            SYNC.request(target, PackageLauncherComponents(activity.applicationContext))
+        fun onActivityStopped(activity: Activity, target: Launcher, handedOff: Boolean) {
+            SYNC.onStop(target, ActivityStop(activity, handedOff)) { PackageLauncherComponents(activity.applicationContext) }
         }
+    }
+}
 
-        /** Whether the activity on top of this activity's task is the activity itself; false when it cannot be told (then nothing is switched). */
-        private fun taskTopIs(activity: Activity): Boolean = try {
-            val task = activity.getSystemService(ActivityManager::class.java)?.appTasks?.firstOrNull { it.taskInfo?.taskId == activity.taskId }
-            task?.taskInfo?.topActivity?.className == activity.javaClass.name
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "taskTopIs: could not read the task", e)
-            false
-        }
+/** The facts of one MainActivity stop, each read from the system only when the policy asks for it. */
+internal class ActivityStop(private val activity: Activity, override val handedOff: Boolean) : StopFacts {
+    override val changingConfigurations: Boolean get() = activity.isChangingConfigurations
+    override val finishing: Boolean get() = activity.isFinishing
+    override val held: Boolean get() = IconSwitchHold.held
+    override val interactive: Boolean get() = activity.getSystemService(PowerManager::class.java)?.isInteractive ?: false
+
+    /** Ringing, in a call or in a VoIP call: the audio mode is not NORMAL. No permission needed. Unknown counts as "in a call" (no switch). */
+    override val inCall: Boolean get() = try {
+        activity.getSystemService(AudioManager::class.java)?.mode?.let { it != AudioManager.MODE_NORMAL } ?: true
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "inCall: could not read the audio mode", e)
+        true
+    }
+
+    /** Whether the activity on top of this activity's task is the activity itself; false when it cannot be told (then nothing is switched). */
+    override val taskTopIsMainActivity: Boolean get() = try {
+        val task = activity.getSystemService(ActivityManager::class.java)?.appTasks?.firstOrNull { it.taskInfo?.taskId == activity.taskId }
+        AppIconPolicy.isMainActivityOnTop(task?.taskInfo?.topActivity?.className, activity.javaClass.name)
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "taskTopIsMainActivity: could not read the task", e)
+        false
+    }
+
+    private companion object {
+        const val TAG = "AppIconSwitcher"
     }
 }
 
@@ -85,6 +105,17 @@ class AppIconSwitcher(private val components: LauncherComponents) {
 internal class IconSync(private val executor: Executor) {
     @Volatile
     private var settled: Launcher? = null
+
+    /**
+     * The decision at a stop. A phone whose entry is already [target] (settled by an earlier switch in this process) returns at once and
+     * reads nothing from the system. Otherwise the policy is asked, and only a yes starts a switch. True when a switch was requested.
+     */
+    fun onStop(target: Launcher, facts: StopFacts, components: () -> LauncherComponents): Boolean {
+        if (settled == target) return false
+        if (!AppIconPolicy.mayApplyOnStop(facts)) return false
+        request(target, components())
+        return true
+    }
 
     fun request(target: Launcher, components: LauncherComponents) {
         // Checked inside the task, in order: a request that was queued behind another one sees what that one did.
