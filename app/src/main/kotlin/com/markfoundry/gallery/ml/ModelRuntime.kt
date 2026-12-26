@@ -84,9 +84,7 @@ class ModelRuntime private constructor(private val app: Context) {
     fun applySetup(answer: SetupAnswer, afterConsent: () -> Unit) {
         scope.launch {
             val plan = SmartSetup.plan(answer, ModelCatalog.all) { store.diskState(it) is ModelDisk.Ready }
-            consent.update(plan.consent)
-            afterConsent()
-            for (model in plan.enqueue) download(model)
+            SmartSetup.apply(plan, consent::update, afterConsent) { download(it) }
             Log.i(TAG, "applySetup: queued=${plan.enqueue.size}")
         }
     }

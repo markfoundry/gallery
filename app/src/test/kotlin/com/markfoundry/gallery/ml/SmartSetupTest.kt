@@ -84,6 +84,22 @@ class SmartSetupTest {
         assertTrue("nothing is queued", plan.enqueue.isEmpty())
     }
 
+    // Writing
+
+    @Test
+    fun theConsentIsWrittenBeforeTheStepIsAnsweredAndBeforeAnyDownload() {
+        val events = mutableListOf<String>()
+        val plan = SmartSetup.plan(SetupAnswer.DOWNLOAD, models, none)
+        SmartSetup.apply(
+            plan,
+            writeConsent = { change -> events += "consent:" + models.all { change(ModelConsent()).allows(it.consentKey) } },
+            afterConsent = { events += "asked" },
+            enqueue = { events += "download:${it.id}" },
+        )
+        assertEquals(listOf("consent:true", "asked") + plan.enqueue.map { "download:${it.id}" }, events)
+        assertEquals(3, plan.enqueue.size)
+    }
+
     // Order
 
     @Test

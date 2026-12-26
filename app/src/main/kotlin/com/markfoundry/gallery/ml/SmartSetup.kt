@@ -79,4 +79,14 @@ object SmartSetup {
             enqueue = emptyList(),
         )
     }
+
+    /**
+     * Applies [plan] in the one order that cannot lose a yes: the consent first, then [afterConsent] (the caller's settings part:
+     * "asked", Smart search on), then the downloads. The step ends when "asked" is written, so by then the consent is on disk.
+     */
+    fun apply(plan: SetupPlan, writeConsent: ((ModelConsent) -> ModelConsent) -> Unit, afterConsent: () -> Unit, enqueue: (CatalogModel) -> Unit) {
+        writeConsent(plan.consent)
+        afterConsent()
+        plan.enqueue.forEach(enqueue)
+    }
 }
