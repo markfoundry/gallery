@@ -174,7 +174,7 @@ internal fun TrashScreen(
 
     fun deleteNow(items: List<MediaItem>) {
         if (items.isEmpty()) return
-        actions.deletePermanently(items)
+        actions.deletePermanently(items, onlyStillTrashed = true) // a Restore all that is still running keeps its photos
         selection.clear()
         afterLeaving(items) {
             snackbar.currentSnackbarData?.dismiss()

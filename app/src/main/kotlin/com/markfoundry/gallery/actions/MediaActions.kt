@@ -31,6 +31,8 @@ import androidx.exifinterface.media.ExifInterface
 import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
+import com.markfoundry.gallery.data.MediaRead
+import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.data.fileDateMs
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.edit.DecodeBudget
@@ -117,11 +119,15 @@ class MediaActions internal constructor(
         engine.run(if (favorite) BulkKind.FAVORITE else BulkKind.UNFAVORITE, items)
     }
 
-    /** Removes the files for good. Call only from the trash screen, or after the user confirmed. */
-    fun deletePermanently(items: List<MediaItem>) {
-        // albums3: albums of the user's own drop these at their next reconcile instead of after the grace.
+    /**
+     * Removes the files for good. Call only from the trash screen, or after the user confirmed. [onlyStillTrashed]: the Trash
+     * screen's list can be older than the Trash (Restore all just ran), so only what is still in the Trash when this runs goes.
+     */
+    fun deletePermanently(items: List<MediaItem>, onlyStillTrashed: Boolean = false) {
+        // albums3: albums of the user's own drop these at their next reconcile instead of after the grace. An id that is
+        // still a live photo is kept by that reconcile, so one that was restored first is not hurt by being listed.
         OrganizeStores.recentlyDeleted.add(items.map { it.id })
-        engine.run(BulkKind.DELETE, items)
+        engine.run(BulkKind.DELETE, items, onlyStillTrashed = onlyStillTrashed)
     }
 
     /**
@@ -311,6 +317,15 @@ class MediaActions internal constructor(
         override fun setFavorite(item: MediaItem, favorite: Boolean) = update(item, MediaStore.MediaColumns.IS_FAVORITE, favorite)
 
         override fun delete(item: MediaItem): Boolean = resolver.delete(item.uri, null, null) > 0
+
+        override fun stillTrashed(items: List<MediaItem>): Set<Long> {
+            val wanted = items.mapTo(HashSet()) { it.id }
+            // The read the Trash screen's own list comes from; a failed read is not an empty Trash.
+            return when (val read = MediaSource.read(context, trashed = true)) {
+                is MediaRead.Items -> read.items.mapNotNullTo(HashSet()) { it.id.takeIf { id -> id in wanted } }
+                is MediaRead.Failed -> throw java.io.IOException("the Trash could not be read")
+            }
+        }
 
         private fun update(item: MediaItem, column: String, on: Boolean): Boolean =
             resolver.update(item.uri, ContentValues().apply { put(column, if (on) 1 else 0) }, null, null) > 0

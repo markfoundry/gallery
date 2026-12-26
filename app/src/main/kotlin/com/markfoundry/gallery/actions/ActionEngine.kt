@@ -33,6 +33,12 @@ interface LibraryPort {
     fun setTrashed(item: MediaItem, trashed: Boolean): Boolean
     fun setFavorite(item: MediaItem, favorite: Boolean): Boolean
     fun delete(item: MediaItem): Boolean
+
+    /**
+     * Of [items], the ids that are in the Trash right now (read from the library, not from a screen's list). Throws when
+     * the Trash cannot be read: the caller then deletes nothing.
+     */
+    fun stillTrashed(items: List<MediaItem>): Set<Long>
 }
 
 /** What the engine asks of the screen. Always called on the main thread. */
@@ -70,19 +76,29 @@ class ActionEngine(
     private val preparer: () -> SharePreparer?,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    fun run(kind: BulkKind, items: List<MediaItem>, stripLocation: Boolean = false): Job? {
+    /**
+     * [onlyStillTrashed] (a permanent delete of what the Trash screen showed): once this action's turn comes, only the items
+     * that are still in the Trash are deleted. A Restore all that ran first, or another app, may have taken some out since the
+     * screen's list was read, and those are live photos now. If the Trash cannot be read, nothing is deleted.
+     */
+    fun run(kind: BulkKind, items: List<MediaItem>, stripLocation: Boolean = false, onlyStillTrashed: Boolean = false): Job? {
         if (items.isEmpty()) return null
         return scope.launch {
             LOCK.withLock {
-                if (kind == BulkKind.SHARE) share(items, stripLocation) else write(kind, items)
+                if (kind == BulkKind.SHARE) share(items, stripLocation) else write(kind, items, onlyStillTrashed && kind == BulkKind.DELETE)
             }
         }
     }
 
-    private suspend fun write(kind: BulkKind, items: List<MediaItem>) {
+    private suspend fun write(kind: BulkKind, wanted: List<MediaItem>, onlyStillTrashed: Boolean) {
+        var items = wanted
         val done = ArrayList<MediaItem>(items.size)
         val refused = ArrayList<MediaItem>()
         val stopped = try {
+            if (onlyStillTrashed) {
+                val trashed = withContext(io) { port.stillTrashed(wanted) }
+                items = wanted.filter { it.id in trashed }
+            }
             if (port.canManage) {
                 chunked(kind, items) { item -> if (direct(kind, item)) done += item else refused += item }
             } else {
