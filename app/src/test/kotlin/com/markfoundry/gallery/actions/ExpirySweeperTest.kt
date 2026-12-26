@@ -3,6 +3,7 @@ package com.markfoundry.gallery.actions
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -17,7 +18,6 @@ import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeFalse
 import org.junit.Test
 
 /** The timer that deletes each kept original an hour after it was made: it waits for a busy photo instead of skipping it, and goes on to the next. */
@@ -29,8 +29,12 @@ class ExpirySweeperTest {
     @Volatile
     private var jump = 0L
     private val clockReads = AtomicInteger()
+
+    /** The next read of the clock throws once (a photo whose original cannot be handled, whatever the user the tests run as). */
+    private val clockFailsOnce = AtomicBoolean(false)
     private fun clock(): Long {
         clockReads.incrementAndGet()
+        if (clockFailsOnce.compareAndSet(true, false)) throw IllegalStateException("the clock failed")
         return System.currentTimeMillis() + jump
     }
     private val backups = OriginalBackups(File(dir, "originals")) { clock() }
@@ -90,16 +94,11 @@ class ExpirySweeperTest {
         interruptedKeep(3)
         kept(4)
         jump = OriginalBackups.KEEP_MS + 1_000
-        backups.keptFile(3).setReadable(false)
-        try {
-            // A machine that runs the tests as a user who can read everything cannot make the file unreadable: nothing to check there.
-            assumeFalse(backups.keptFile(3).canRead())
-            ExpirySweeper.sweepOnce(backups)
-            assertFalse("the other original goes", backups.keptFile(4).exists())
-            assertTrue("the one that failed stays for a later try", backups.keptFile(3).exists())
-        } finally {
-            backups.keptFile(3).setReadable(true)
-        }
+        // The first photo of the sweep (3) fails on its first read of the clock; the second (4) is swept as usual.
+        clockFailsOnce.set(true)
+        ExpirySweeper.sweepOnce(backups)
+        assertFalse("the other original goes", backups.keptFile(4).exists())
+        assertTrue("the one that failed stays for a later try", backups.keptFile(3).exists())
     }
 
     @Test
