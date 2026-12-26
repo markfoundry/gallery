@@ -7,6 +7,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
 
 /** [ByteSource] over a file the system opened for us (positioned reads; nothing is copied). */
@@ -54,12 +55,16 @@ internal object LibraryCopies {
      * or the camera recorded (`MediaItem.fileDateMs`). On any failure the half-made row is removed. Null when it could
      * not; never throws.
      */
-    fun insert(context: Context, collection: Uri, name: String, mime: String, folders: List<String>, takenMs: Long, from: File): Uri? =
-        insertAt(context, collection, name, mime, folders, takenMs, from)?.uri
+    fun insert(context: Context, collection: Uri, name: String, mime: String, folders: List<String>, takenMs: Long, from: File, durable: Boolean = false): Uri? =
+        insertAt(context, collection, name, mime, folders, takenMs, from, durable)?.uri
 
-    /** [insert] that also says which folder the copy landed in: the system may have taken another than the first asked for. */
-    fun insertAt(context: Context, collection: Uri, name: String, mime: String, folders: List<String>, takenMs: Long, from: File): LandedCopy? =
-        insertFromAt(context, collection, name, mime, folders, takenMs, { from.inputStream() })
+    /**
+     * [insert] that also says which folder the copy landed in: the system may have taken another than the first asked for. With [durable] the
+     * bytes are written through to storage (fsync) and counted against the file's length before the row is shown: for a copy that stands in
+     * for a backup about to be deleted.
+     */
+    fun insertAt(context: Context, collection: Uri, name: String, mime: String, folders: List<String>, takenMs: Long, from: File, durable: Boolean = false): LandedCopy? =
+        insertFromAt(context, collection, name, mime, folders, takenMs, { from.inputStream() }, if (durable) from.length() else -1L, durable)
 
     /**
      * [insert] for bytes that are not in a file here (a photo on a USB drive): [source] opens a fresh stream each time
@@ -86,6 +91,7 @@ internal object LibraryCopies {
         takenMs: Long,
         source: () -> java.io.InputStream?,
         expectedBytes: Long = -1L,
+        durable: Boolean = false,
     ): LandedCopy? {
         val resolver = context.contentResolver
         for (folder in folders.filter { it.isNotEmpty() }.distinct()) {
@@ -98,9 +104,21 @@ internal object LibraryCopies {
             }
             val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: continue
             val ok = runCatching {
-                resolver.openOutputStream(uri, "wt")?.use { out ->
-                    source()?.use { it.copyTo(out, 256 * 1024) }?.let { copied -> expectedBytes < 0 || copied == expectedBytes }
-                } == true
+                if (durable) {
+                    // Through the descriptor, so the bytes can be synced before the row is shown (and a backup deleted on its word).
+                    resolver.openFileDescriptor(uri, "wt")?.use { pfd ->
+                        FileOutputStream(pfd.fileDescriptor).use { out ->
+                            val copied = source()?.use { it.copyTo(out, 256 * 1024) }
+                            out.flush()
+                            out.fd.sync()
+                            copied != null && (expectedBytes < 0 || copied == expectedBytes)
+                        }
+                    } == true
+                } else {
+                    resolver.openOutputStream(uri, "wt")?.use { out ->
+                        source()?.use { it.copyTo(out, 256 * 1024) }?.let { copied -> expectedBytes < 0 || copied == expectedBytes }
+                    } == true
+                }
             }.getOrDefault(false)
             // Shown only once complete; a publish that throws or changes no row (the volume went away) removes the row,
             // so the screen never says "Copied" for a row MediaStore will expire (review 1225b, P2 14).

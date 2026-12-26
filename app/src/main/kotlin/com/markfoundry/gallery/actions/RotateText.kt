@@ -16,7 +16,7 @@ object RotateText {
     fun failed(): String = "Could not rotate. The file could not be changed."
 
     /** An earlier write of this photo was not finished and could not be put right yet: nothing was changed. */
-    fun unsettled(): String = "Could not rotate. An earlier change of this photo is not settled yet. Nothing changed. Try again in a moment."
+    fun unsettled(): String = "Could not rotate. An earlier change of this photo is not finished and could not be put right. Nothing changed. Free some storage space, open the app again and try once more."
 
     /** A tap on Rotate while another rotate (of any photo) is still working. */
     fun stillRotating(): String = "Still rotating the last photo"

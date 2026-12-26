@@ -125,6 +125,7 @@ import com.markfoundry.gallery.ui.viewer.convert.SingleSheetText
 import com.markfoundry.gallery.ui.viewer.convert.rememberHeicUnavailable
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
+import com.markfoundry.gallery.actions.BackupPlan
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.MediaFolders
 import com.markfoundry.gallery.actions.RotateOutcome
@@ -1001,11 +1002,12 @@ private fun ViewerContent(
     }
 
     locationEditId?.let { id -> liveById[id] }?.let { item ->
-        // Off the main thread: an earlier edit that is still undoable is said in the dialog, because Undo of the removal takes it back too.
-        val chain by produceState(false, item.id) { value = withContext(Dispatchers.IO) { actions.originals.chainsOnto(item) } }
+        // Off the main thread: what the removal does about an earlier edit's backup is said in the dialog (Undo takes the edit back too, or
+        // there is no Undo for this step), settled the way the write itself will settle it.
+        val plan by produceState(BackupPlan.UNKNOWN, item.id) { value = actions.originals.backupFor(item) }
         RemoveLocationDialog(
             preferred = settings.saveEditMode,
-            chain = chain,
+            plan = plan,
             onDismiss = { locationEditId = null },
             onPick = { mode ->
                 locationEditId = null
