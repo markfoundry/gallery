@@ -117,7 +117,7 @@ class LauncherGlueTest {
     @Test
     fun anyActivityOfTheAppStartingDropsASwitchThatIsWaitingOutItsGrace() {
         // A quick Home and back must not be thrown out a second later, and neither must a photo opened from another app: OpenWithActivity
-        // starts in a task of its own that lands on top of the gallery's, so MainActivity's onStart alone is not enough.
+        // joins the gallery's task, so MainActivity's onStart alone is not enough.
         val glue = code("icon/AppIconSwitcher.kt")
         val callbacks = glue.substring(glue.indexOf("internal class DropPendingSwitchOnStart("), glue.indexOf("internal fun callIsGoing("))
         assertTrue(Regex("""Application\.ActivityLifecycleCallbacks""").containsMatchIn(callbacks))

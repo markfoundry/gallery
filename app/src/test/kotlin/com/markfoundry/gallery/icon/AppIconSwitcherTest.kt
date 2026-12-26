@@ -254,7 +254,7 @@ class AppIconSwitcherTest {
         val f = Fake(dark = true, light = false)
         val timed = Timed()
         timed.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { true }
-        timed.sync.cancelPending() // onStart or onResume
+        timed.sync.cancelPending() // any activity of the app starting
         timed.fire()
         assertEquals(emptyList<String>(), f.calls)
         // The switch is still wanted: the next real leave schedules it again and it goes through.

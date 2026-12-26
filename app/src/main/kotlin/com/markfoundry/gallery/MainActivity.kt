@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
      * This activity started another one (a chooser, a picker, a system dialog, another app) and has not been in front since. Such a
      * stop is the app handing the user on, not the user leaving it, even when the other activity runs in a task of its own and
      * MainActivity is then the top of its own task: the icon is not switched (docs/ICON.md). Set by the two `start...ForResult`
-     * paths every launch goes through, cleared when the activity is started or resumed again.
+     * paths every launch goes through, cleared when the activity is resumed again (never on start).
      */
     @Volatile
     private var handedOff = false
