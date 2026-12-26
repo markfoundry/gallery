@@ -21,6 +21,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeFalse
 import org.junit.Test
 
 /** The process dying at that point: an Error, so no `catch (Exception)` or cancellation handler of the engine sees it, like a kill. */
@@ -1430,6 +1431,36 @@ class ReplaceEngineTest {
         assertArrayEquals(old, phone.copies.single().second)
     }
 
+    /** A second photo whose write was cut short, with its pending copy of the original. */
+    private fun anotherInterruptedWrite(id: Long) {
+        backups.prepare(id)!!.writeBytes(old)
+        backups.begin(BackupNote(id, false, item.mime, item.name, item.relativePath, Fingerprint.of(old.inputStream()), Fingerprint.of(newFile), BackupState.WRITING, 0))
+    }
+
+    /** Runs [block] with photo [id]'s pending copy unreadable, so putting that photo right throws. */
+    private fun withAnUnreadablePendingCopy(id: Long, block: () -> Unit) {
+        val file = backups.pendingFile(id)
+        file.setReadable(false)
+        try {
+            // A machine that runs the tests as a user who can read everything cannot make the file unreadable: nothing to check there.
+            assumeFalse(file.canRead())
+            block()
+        } finally {
+            file.setReadable(true)
+        }
+    }
+
+    @Test
+    fun aPhotoThatCannotBePutRightDoesNotStopTheRecoveryOfTheOthers() {
+        editWhosePutBackWasCutShort()
+        anotherInterruptedWrite(9)
+        withAnUnreadablePendingCopy(item.id) {
+            assertEquals("the photo that can be put right is, after the one that cannot", 1, runBlocking { restart().recover(now) })
+            assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+            assertNull(backups.note(9))
+        }
+    }
+
     @Test
     fun aChainedReplaceThatCannotPutTheFirstEditBackSavesItAsACopyNamedForWhatItIs() {
         val second = firstReplaceThenSecondBytes()
@@ -1451,6 +1482,53 @@ class ReplaceEngineTest {
         assertEquals(1, runBlocking { restart().recover(now) })
         assertEquals(listOf("IMG_7_earlier.jpg"), phone.copies.map { it.first })
         assertArrayEquals(new, phone.copies.single().second)
+    }
+
+    @Test
+    fun aRecoveryThatIsCancelledWhileItWaitsForAPhotoIsCancelledNotSwallowed() {
+        editWhosePutBackWasCutShort()
+        runBlocking {
+            val inside = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val holder = launch(Dispatchers.Default) { PhotoWriteLocks.withLock(item.id) { inside.complete(Unit); release.await() } }
+            withTimeout(10_000) { inside.await() }
+            var returned = false
+            val recovery = launch(Dispatchers.Default) {
+                restart().recover(now)
+                returned = true
+            }
+            delay(300)
+            recovery.cancel()
+            recovery.join()
+            release.complete(Unit)
+            holder.join()
+            assertFalse("the cancel reaches the caller", returned)
+        }
+    }
+
+    @Test
+    fun anUndoPlanOfAKeptOriginalThatCannotBeReadIsUnknownNotAnException() {
+        replace()
+        val kept = backups.keptFile(item.id)
+        kept.setReadable(false)
+        try {
+            assumeFalse(kept.canRead())
+            assertEquals(UndoPlan.UNKNOWN, undoPlan())
+        } finally {
+            kept.setReadable(true)
+        }
+    }
+
+    @Test
+    fun aWriteThatCannotBePutRightIsNotSettledInsteadOfAnExceptionIntoTheScreen() {
+        editWhosePutBackWasCutShort()
+        withAnUnreadablePendingCopy(item.id) {
+            assertEquals(UndoPlan.UNKNOWN, runBlocking { engine.undoPlan(item) })
+            assertEquals(BackupPlan.UNKNOWN, runBlocking { engine.backupFor(item) })
+            assertEquals(ReplaceOutcome.Failed(ReplaceProblem.UNSETTLED), runBlocking { engine.replace(item, newFile) })
+            assertEquals(ReplaceOutcome.Failed(ReplaceProblem.UNSETTLED), runBlocking { engine.undo(item) })
+            runBlocking { engine.sweepExpired() }
+        }
     }
 
     @Test

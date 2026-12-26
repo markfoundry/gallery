@@ -63,6 +63,21 @@ internal class ExpirySweeper(
         private const val TAG = "ExpirySweeper"
 
         /**
+         * The work of the job ([OriginalsExpiryWorker]): a sweep whose failures are logged and whose cancel is passed on (a stopped job must not
+         * schedule itself again over the app's own schedule). True when an original is still due afterwards, which only the engine can settle.
+         */
+        suspend fun sweepForJob(folder: OriginalBackups, nowMs: Long = System.currentTimeMillis()): Boolean {
+            try {
+                sweepOnce(folder)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "sweepForJob: sweep failed, ${e.javaClass.simpleName}")
+            }
+            return folder.nextExpiryMs()?.let { it <= nowMs } == true
+        }
+
+        /**
          * The scope the process-wide timer runs in. No screen owns it, and a failure in it is logged and ends that run only: an exception
          * nobody handles would reach the thread's handler and end the app.
          */

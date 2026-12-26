@@ -229,8 +229,11 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
     private fun insert(item: MediaItem, file: File, name: String, takenMs: Long, durable: Boolean = false): NewCopy? {
         val fallback = if (item.isVideo) "Movies/" else "Pictures/"
         val uri = LibraryCopies.insert(app, collectionOf(item), name, item.mime, listOf(item.relativePath, fallback), takenMs, file, durable) ?: return null
-        val (stored, path) = resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH), null, null)
-            ?.use { c -> if (c.moveToFirst()) (c.getString(0) ?: name) to (c.getString(1) ?: item.relativePath) else null } ?: (name to item.relativePath)
+        // The row is in the library: a query that fails now must not look like a copy that was not made (it would be made again).
+        val (stored, path) = runCatching {
+            resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH), null, null)
+                ?.use { c -> if (c.moveToFirst()) (c.getString(0) ?: name) to (c.getString(1) ?: item.relativePath) else null }
+        }.getOrNull() ?: (name to item.relativePath)
         return NewCopy(ContentUris.parseId(uri), item.isVideo, stored, path, file.length())
     }
 

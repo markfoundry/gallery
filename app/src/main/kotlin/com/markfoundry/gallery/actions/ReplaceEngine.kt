@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.actions
 
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.log.Log
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -232,7 +233,16 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
      * [undo]'s own branches and answers [UndoPlan.UNKNOWN] wherever Undo would stop or only clear the backup. Reads the photo and the
      * kept file, so not on the main thread.
      */
-    suspend fun undoPlan(item: MediaItem): UndoPlan = PhotoWriteLocks.tryWithLock(item.id) {
+    suspend fun undoPlan(item: MediaItem): UndoPlan = try {
+        undoPlanLocked(item)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // A label is never worth an exception into the screen that asked.
+        UndoPlan.UNKNOWN
+    }
+
+    private suspend fun undoPlanLocked(item: MediaItem): UndoPlan = PhotoWriteLocks.tryWithLock(item.id) {
         if (!port.canReadLocation) return@tryWithLock UndoPlan.UNKNOWN
         if (!settleUnfinished(item.id)) return@tryWithLock UndoPlan.UNKNOWN
         val note = backups.peekKept(item.id) ?: return@tryWithLock UndoPlan.UNKNOWN
@@ -260,7 +270,14 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     /** The photo's lock is held. A write note still here is a write that was not finished: it is put right. False when it could not be. */
     private fun settleUnfinished(id: Long): Boolean {
         if (backups.note(id)?.state != BackupState.WRITING) return true
-        backups.sweepOne(id)?.let { recoverNote(it, backups.currentMs()) }
+        // A write that cannot be put right (a file that cannot be read, a copy that cannot be made) is "not settled", never an exception into
+        // the screen that asked.
+        try {
+            backups.sweepOne(id)?.let { recoverNote(it, backups.currentMs()) }
+        } catch (e: Exception) {
+            Log.w(TAG, "settleUnfinished: could not settle photo $id, ${e.javaClass.simpleName}")
+            return false
+        }
         return backups.note(id)?.state != BackupState.WRITING
     }
 
@@ -276,9 +293,17 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     suspend fun recover(nowMs: Long = System.currentTimeMillis()): Int {
         var fixed = 0
         for (id in backups.ids()) {
-            PhotoWriteLocks.withLock(id) {
-                val note = backups.sweepOne(id)
-                if (note != null && recoverNote(note, nowMs)) fixed++
+            // One photo that cannot be put right does not stop the others (they would wait for the next start, and a copy already made
+            // of it would be made again).
+            try {
+                PhotoWriteLocks.withLock(id) {
+                    val note = backups.sweepOne(id)
+                    if (note != null && recoverNote(note, nowMs)) fixed++
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "recover: could not put photo $id right, ${e.javaClass.simpleName}")
             }
         }
         backups.sweepStrays()
@@ -557,6 +582,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         /** Room left over after the backup: a full disk would fail the write half way. */
         const val SPARE_BYTES = 16L * 1024 * 1024
         const val RESTORE_TRIES = 2
+        private const val TAG = "ReplaceEngine"
 
         /** An interrupted write whose original stays unreadable this long is given up (a card never put back). */
         const val ABANDON_MS = 30L * 24 * 60 * 60 * 1000
