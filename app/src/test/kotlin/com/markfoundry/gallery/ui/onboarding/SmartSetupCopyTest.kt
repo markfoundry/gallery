@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.onboarding
 import com.markfoundry.gallery.ml.CatalogModel
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelFile
+import com.markfoundry.gallery.ui.models.Connection
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,7 +23,7 @@ class SmartSetupCopyTest {
         assertEquals(listOf("Search by what is in a photo", "Live Text from photos", "Lift a subject"), SmartSetupCopy.LINES)
         assertEquals("About 175 MB", SmartSetupCopy.size(locale = Locale.US))
         assertEquals("On Wi-Fi, in the background. Keep using the app.", SmartSetupCopy.how(mobileAllowed = false))
-        assertEquals("From huggingface.co and github.com", SmartSetupCopy.sources())
+        assertEquals("From huggingface.co and github.com, and the download servers they hand the files to.", SmartSetupCopy.sources())
         assertEquals("No photo or data is ever sent.", SmartSetupCopy.SENT)
         assertEquals("Download on Wi-Fi", SmartSetupCopy.downloadLabel(mobileAllowed = false))
         assertEquals("Not now", SmartSetupCopy.NOT_NOW)
@@ -35,12 +36,33 @@ class SmartSetupCopyTest {
         val a = model("a", 40_000_000, "alpha.example")
         val b = model("b", 60_000_000, "beta.example")
         assertEquals("About 100 MB", SmartSetupCopy.size(listOf(a, b), Locale.US))
-        assertEquals("From alpha.example and beta.example", SmartSetupCopy.sources(listOf(a, b)))
+        assertEquals("From alpha.example and beta.example, and the download servers they hand the files to.", SmartSetupCopy.sources(listOf(a, b)))
         assertEquals("About 100 MB. On Wi-Fi, in the background. Keep using the app.", SmartSetupCopy.sizeAndHow(false, listOf(a, b), Locale.US))
         // The real catalogue's number is the sum of its three models, whatever it is.
         val total = ModelCatalog.all.sumOf { it.totalBytes }
         assertTrue(SmartSetupCopy.size(locale = Locale.US).startsWith("About "))
         assertTrue(total > 0)
+    }
+
+    @Test
+    fun theSourcesNeverNameTheHostsAloneAsIfTheyWereTheOnlyServers() {
+        // Review 25 Dec: the files are handed on to download servers (hf.co, githubusercontent.com): the card says so, and Details names them.
+        assertTrue(SmartSetupCopy.sources().contains("download servers"))
+        val details = SmartDetails.lines(ModelCatalog.CUTOUT, Locale.US).joinToString(" ")
+        assertTrue(details, details.contains("githubusercontent.com"))
+        val clip = SmartDetails.lines(ModelCatalog.CLIP, Locale.US).joinToString(" ")
+        assertTrue(clip, clip.contains("hf.co"))
+    }
+
+    @Test
+    fun detailsListTheSmallestModelFirstWithEveryFileItsSizeAndFingerprint() {
+        assertEquals(listOf(ModelCatalog.CUTOUT, ModelCatalog.OCR, ModelCatalog.CLIP), SmartDetails.ordered(ModelCatalog.all.reversed()))
+        for (m in ModelCatalog.all) {
+            val lines = SmartDetails.lines(m, Locale.US)
+            assertEquals(m.files.size + 1, lines.size)
+            for (f in m.files) assertTrue(f.name, lines.any { it.startsWith(f.name) && it.contains("SHA-256 ${f.sha256Prefix}") && it.contains("bytes") })
+            assertTrue(lines.last().startsWith("Source: "))
+        }
     }
 
     @Test

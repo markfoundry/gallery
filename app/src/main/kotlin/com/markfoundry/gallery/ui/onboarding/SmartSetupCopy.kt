@@ -3,11 +3,9 @@ package com.markfoundry.gallery.ui.onboarding
 import com.markfoundry.gallery.ml.CatalogModel
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.SmartSetup
+import com.markfoundry.gallery.ui.models.Connection
 import com.markfoundry.gallery.ui.models.ModelsText
 import java.util.Locale
-
-/** The network the phone is on right now, as far as the setup step's helper line needs it. */
-enum class Connection { WIFI, MOBILE, NONE }
 
 /**
  * Every word of the "One download for the smart features" step (design onboarding-v2), as plain values and functions of the
@@ -39,8 +37,11 @@ object SmartSetupCopy {
     /** "About 175 MB": the catalogue's sizes added up. */
     fun size(models: List<CatalogModel> = ModelCatalog.all, locale: Locale = Locale.getDefault()): String = SmartSetup.sizeLine(models, locale)
 
-    /** "From huggingface.co and github.com". */
-    fun sources(models: List<CatalogModel> = ModelCatalog.all): String = "From ${SmartSetup.hostsText(models)}"
+    /**
+     * Where the files come from: the hosts the catalogue fetches from, and that they pass the download on to servers of their
+     * own (the Details sheet names them, per model). Never the hosts alone: that would read as the only servers contacted.
+     */
+    fun sources(models: List<CatalogModel> = ModelCatalog.all): String = "From ${SmartSetup.hostsText(models)}, and the download servers they hand the files to."
 
     /** [mobileAllowed]: "Download on mobile data" is on in Settings, so the download does not wait for Wi-Fi. */
     fun how(mobileAllowed: Boolean): String = if (mobileAllowed) HOW_ANY_NETWORK else HOW_WIFI
