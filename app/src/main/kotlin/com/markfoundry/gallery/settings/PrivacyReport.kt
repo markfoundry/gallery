@@ -174,7 +174,8 @@ object PrivacyReport {
             StoreGroup.TEMPORARY, Folder.NO_BACKUP, "originals",
             "Exact copies of originals you replaced or wrote a date or location change into, so Undo can put them back. " +
                 "Each is deleted an hour after the edit was written, at the next start if the app was closed, or once a date change has checked out. " +
-                "One that could not be settled (the photo cannot be read, location access is off, or a copy could not be saved) stays until it can",
+                "One that could not be settled (the photo cannot be read, location access is off, or a copy could not be saved) stays until it can, " +
+                "or for 30 days when the photo cannot be read. After an unfinished change a copy of the photo as it was can be saved next to it, with its location",
         ),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "date-write-*", "A photo while a new date is written into it and checked"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "location-*", "A photo while its location is removed and checked"),

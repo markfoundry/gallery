@@ -617,7 +617,7 @@ enum class UndoPlan {
     /** The photo changed since: the original is saved as a new item instead, and the copy keeps its location (it holds one, or this app cannot tell that it holds none). */
     SAVES_COPY_WITH_LOCATION,
 
-    /** The same, and the original was read whole and holds no location. */
+    /** The same, and the original was read and holds no location this app looks for (maker notes, trailers and extra images are not looked into). */
     SAVES_COPY,
 
     /** Anything else (nothing kept, no location access, the photo cannot be read, another write is busy, the photo already is the original). */
