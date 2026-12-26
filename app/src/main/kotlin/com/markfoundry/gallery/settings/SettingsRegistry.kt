@@ -658,7 +658,7 @@ object SettingsRegistry {
         { it.liveTextCharging }, { s, v -> s.copy(liveTextCharging = v) }, unlessLiveTextIndexOn,
     )
 
-    // App icon (26 Dec): which launcher icon shows. An opt-in: Dark is the icon that ships and switches nothing. No look or style pins it
+    // App icon (26 Dec): which launcher icon shows. An opt-in: Dark is the icon that ships; once a phone is on it, nothing switches. No look or style pins it
     // (applying one must never change the icon), and the row is never disabled: the phone's launcher cannot be asked.
     val appIcon = ChoiceSetting(
         "appIcon", "App icon",

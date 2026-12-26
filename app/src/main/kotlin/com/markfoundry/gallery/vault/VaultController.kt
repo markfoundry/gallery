@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.vault
 
+import com.markfoundry.gallery.icon.IconSwitchHold
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -181,13 +182,15 @@ class VaultController(
     private fun launchTask(block: suspend () -> Unit): Start {
         if (isBusy) return Start.BUSY
         stopRequested.set(false)
+        // A Vault task lives in the Vault screen's scope: a launcher icon change removes the task and cancels it (docs/ICON.md).
+        val hold = IconSwitchHold.take("vault task")
         running = scope.launch(io) {
             try {
                 block()
             } catch (_: VaultLockedException) {
                 _task.value = Task.Idle
             }
-        }
+        }.also { job -> job.invokeOnCompletion { hold.release() } }
         return Start.STARTED
     }
 }

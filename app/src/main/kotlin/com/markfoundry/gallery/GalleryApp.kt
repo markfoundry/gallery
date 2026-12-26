@@ -6,6 +6,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import com.markfoundry.gallery.icon.AppIconSwitcher
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.MemoryPolicy
 import com.markfoundry.gallery.perf.Perf
@@ -21,6 +22,8 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
         Perf.init(this)
         // statsblur: the blurred folders are known before the first tile asks for its thumbnail.
         PrivateBlur.init(this)
+        // App icon (docs/ICON.md): any activity of the app starting drops a launcher switch that is waiting out its grace.
+        AppIconSwitcher.watchActivityStarts(this)
     }
 
     /**

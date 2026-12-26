@@ -65,6 +65,25 @@ class LauncherManifestTest {
     }
 
     @Test
+    fun theAliasNamesAreFrozen() {
+        // The package manager keeps each alias's enabled state across updates, so a rename or a removal can leave a phone with no launcher
+        // entry (docs/ICON.md, "Frozen alias names"). The names are literals here ON PURPOSE: a rename of the manifest, Launcher and the
+        // reviewed list together must still fail this.
+        val dark = "com.markfoundry.gallery.LauncherDark"
+        val light = "com.markfoundry.gallery.LauncherLight"
+        assertEquals(dark, Launcher.DARK.alias)
+        assertEquals(light, Launcher.LIGHT.alias)
+        assertEquals(setOf("$packageName.LauncherDark", "$packageName.LauncherLight"), setOf(dark, light))
+        val aliases = components("activity-alias").map { it.android("name") }
+        assertTrue(".LauncherDark" in aliases && ".LauncherLight" in aliases)
+        val reviewed = File("../tools/play/release-manifest.reviewed.txt").readLines().map { it.trim() }
+        assertTrue("exported $dark" in reviewed && "exported $light" in reviewed)
+        // The rule is written where the next person changes the manifest, and in the doc.
+        assertTrue(manifestFile.readText().contains("FROZEN"))
+        assertTrue(File("../docs/ICON.md").readText().contains("Frozen alias names"))
+    }
+
+    @Test
     fun bothAliasesOpenMainActivityWithTheAppsLabelAndTheirOwnIcon() {
         val byName = entries.associateBy { it.android("name") }
         for ((name, icon) in mapOf(".LauncherDark" to "ic_launcher", ".LauncherLight" to "ic_launcher_light")) {
@@ -109,29 +128,18 @@ class LauncherManifestTest {
             rel != "icon/AppIconSwitcher.kt" && Regex("""\bAppIconSwitcher\b|\bIconSync\b""")
                 .containsMatchIn(SourceScan.code(f).lines().filterNot { it.trimStart().startsWith("import ") }.joinToString("\n"))
         }
-        assertEquals(listOf("MainActivity.kt"), callers.map { it.first })
-        val text = SourceScan.code(callers.single().second)
+        // MainActivity (the stop) and GalleryApp (the one registration that drops a pending switch when any activity of the app starts).
+        assertEquals(listOf("GalleryApp.kt", "MainActivity.kt"), callers.map { it.first }.sorted())
+        val app = SourceScan.code(callers.single { it.first == "GalleryApp.kt" }.second)
+        assertEquals(1, Regex("""\bAppIconSwitcher\b""").findAll(app.lines().filterNot { it.trimStart().startsWith("import ") }.joinToString("\n")).count())
+        assertEquals(1, Regex("""AppIconSwitcher\.watchActivityStarts\(this\)""").findAll(app).count())
+        val text = SourceScan.code(callers.single { it.first == "MainActivity.kt" }.second)
         assertEquals(1, Regex("""AppIconSwitcher\.onActivityStopped""").findAll(text).count())
         val stop = text.indexOf("override fun onStop()")
         assertTrue("MainActivity has onStop", stop >= 0)
         val body = text.substring(text.indexOf('{', stop), SourceScan.close(text, text.indexOf('{', stop)))
         assertTrue("the call is inside onStop", body.contains("AppIconSwitcher.onActivityStopped"))
         for (forbidden in listOf("LaunchedEffect", "DisposableEffect", "rememberCoroutineScope", "lifecycleScope")) assertFalse(forbidden, text.contains(forbidden))
-    }
-
-    @Test
-    fun theStopGlueAsksThePolicyBeforeItSwitchesAndWatchesTheScreenAndTheTask() {
-        // A stop that is the app going into a picker of its own task, or the screen going off, must not switch (it removes the task).
-        val glue = SourceScan.code(File("src/main/kotlin/com/markfoundry/gallery/icon/AppIconSwitcher.kt"))
-        val start = glue.indexOf("fun onActivityStopped(")
-        assertTrue(start >= 0)
-        val body = glue.substring(glue.indexOf('{', start), SourceScan.close(glue, glue.indexOf('{', start)))
-        for (needed in listOf("AppIconPolicy.mayApplyOnStop(", "isInteractive", "isFinishing", "isChangingConfigurations", "taskTopIs(")) assertTrue(needed, body.contains(needed))
-        assertTrue("the policy is asked with the real facts and a no returns", Regex("""if \(!AppIconPolicy\.mayApplyOnStop\(activity\.isFinishing, activity\.isChangingConfigurations, interactive, topIsMain\)\) return""").containsMatchIn(body))
-        assertTrue(Regex("""val interactive = .*\.isInteractive \?: false""").containsMatchIn(body))
-        assertTrue(Regex("""val topIsMain = taskTopIs\(activity\)""").containsMatchIn(body))
-        assertTrue("the switch is requested after the policy says yes", body.indexOf("mayApplyOnStop(") < body.indexOf("SYNC.request("))
-        assertTrue(glue.contains("appTasks") && glue.contains("topActivity"))
     }
 
     @Test

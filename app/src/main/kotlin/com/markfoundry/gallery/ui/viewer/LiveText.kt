@@ -252,7 +252,7 @@ internal object LiveTextActions {
         if (text.isEmpty()) return false
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
         return try {
-            context.startActivity(Intent.createChooser(send, "Share text").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            context.startActivity(Intent.createChooser(send, "Share text"))
             true
         } catch (_: ActivityNotFoundException) {
             false

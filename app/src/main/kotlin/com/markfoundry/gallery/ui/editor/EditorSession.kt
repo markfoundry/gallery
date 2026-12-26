@@ -35,8 +35,10 @@ import com.markfoundry.gallery.edit.SavedCopy
 import com.markfoundry.gallery.edit.Saver
 import com.markfoundry.gallery.settings.SaveEditMode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -113,6 +115,19 @@ internal enum class EditorBack {
             edited -> ASK_DISCARD
             else -> CLOSE
         }
+    }
+}
+
+/**
+ * The end of a replace, run from its `finally` and so also in a coroutine that was cancelled (the screen went away, the activity was
+ * destroyed): the render folder is deleted ([deleteRender], on [io]) and then the progress is cleared ([clearSaving]). `NonCancellable`
+ * comes WITHOUT a dispatcher: `withContext(NonCancellable + Dispatchers.IO)` changes the dispatcher, and switching back from a cancelled
+ * coroutine throws on the way, so [clearSaving] would never run (the same trap as `ActionEngine.finish`).
+ */
+internal suspend fun finishReplace(io: CoroutineDispatcher = Dispatchers.IO, deleteRender: () -> Unit, clearSaving: () -> Unit) {
+    withContext(NonCancellable) {
+        withContext(io) { deleteRender() }
+        clearSaving()
     }
 }
 
@@ -261,8 +276,7 @@ internal class EditorSession(handle: SavedStateHandle) : ViewModel() {
                 Log.w(TAG, "EditorSession.replace: out of memory for ${item.id}", e)
                 SaveResult.of(e)
             } finally {
-                withContext(Dispatchers.IO) { rendered?.dir?.deleteRecursively() }
-                saving = null
+                finishReplace(deleteRender = { rendered?.dir?.deleteRecursively() }, clearSaving = { saving = null })
             }
         }
     }

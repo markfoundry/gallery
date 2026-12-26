@@ -59,6 +59,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.capturedDates
 import com.markfoundry.gallery.data.isSet
 import com.markfoundry.gallery.domain.DateEdits
+import com.markfoundry.gallery.icon.IconSwitchHold
 import com.markfoundry.gallery.settings.SaveEditMode
 import com.markfoundry.gallery.ui.components.dot.DatePicker
 import com.markfoundry.gallery.ui.components.dot.DatePickerDialog
@@ -149,7 +150,8 @@ fun DateEditDialog(
         writeTotal = toWrite.size
         writing = true
         scope.launch {
-            val result = files.writeDates(toWrite, writeMode, zone, stop::get) { n -> written = n }
+            // In the dialog's scope, so a launcher icon change would cancel it half way through the photos (docs/ICON.md).
+            val result = IconSwitchHold.during("date write") { files.writeDates(toWrite, writeMode, zone, stop::get) { n -> written = n } }
             writing = false
             val app = context.applicationContext
             val undo = if (result.undoable || guessed.count > 0) ({ DateWriteUndo.run(app, result, guessed, zone, files) }) else null

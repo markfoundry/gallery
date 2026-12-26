@@ -20,7 +20,7 @@ object PrivacyLinks {
     /** Opens [POLICY_URL] in the user's browser. A phone with no browser shows nothing and loses nothing. */
     fun open(context: Context) {
         if (!shown) return
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(POLICY_URL)).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(POLICY_URL)).addCategory(Intent.CATEGORY_BROWSABLE)
         try {
             context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
