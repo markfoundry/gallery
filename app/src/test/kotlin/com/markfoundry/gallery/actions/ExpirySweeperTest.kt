@@ -126,6 +126,40 @@ class ExpirySweeperTest {
     }
 
     @Test
+    fun aJobThatIsStoppedPassesTheStopOnInsteadOfSchedulingItselfAgain() = runBlocking {
+        kept(8)
+        kept(9)
+        jump = OriginalBackups.KEEP_MS + 1_000
+        val inside = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = launch(Dispatchers.Default) { PhotoWriteLocks.withLock(8) { inside.complete(Unit); release.await() } }
+        withTimeout(10_000) { inside.await() }
+        var returned = false
+        val job = launch(Dispatchers.Default) {
+            ExpirySweeper.sweepForJob(backups, clock())
+            returned = true
+        }
+        delay(300)
+        job.cancel()
+        job.join()
+        release.complete(Unit)
+        holder.join()
+        assertFalse("a stopped job does not carry on to schedule the next one", returned)
+    }
+
+    @Test
+    fun aJobReportsWhetherAnOriginalIsStillDueAfterItsSweep() = runBlocking {
+        kept(4)
+        jump = OriginalBackups.KEEP_MS + 1_000
+        assertFalse("the original is gone", ExpirySweeper.sweepForJob(backups, clock()))
+        jump = 0
+        interruptedKeep(5)
+        backups.keptFile(5).writeBytes(byteArrayOf(9, 9, 9))
+        jump = OriginalBackups.KEEP_MS + 1_000
+        assertTrue("one nothing can settle is still due", ExpirySweeper.sweepForJob(backups, clock()))
+    }
+
+    @Test
     fun aWriteNoteWithoutItsPendingCopyThatKeepsNothingIsNotOnTheTimer() {
         kept(5)
         val note = backups.note(5)!!

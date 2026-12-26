@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.actions
 
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.log.Log
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -232,7 +233,16 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
      * [undo]'s own branches and answers [UndoPlan.UNKNOWN] wherever Undo would stop or only clear the backup. Reads the photo and the
      * kept file, so not on the main thread.
      */
-    suspend fun undoPlan(item: MediaItem): UndoPlan = PhotoWriteLocks.tryWithLock(item.id) {
+    suspend fun undoPlan(item: MediaItem): UndoPlan = try {
+        undoPlanLocked(item)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // A label is never worth an exception into the screen that asked.
+        UndoPlan.UNKNOWN
+    }
+
+    private suspend fun undoPlanLocked(item: MediaItem): UndoPlan = PhotoWriteLocks.tryWithLock(item.id) {
         if (!port.canReadLocation) return@tryWithLock UndoPlan.UNKNOWN
         if (!settleUnfinished(item.id)) return@tryWithLock UndoPlan.UNKNOWN
         val note = backups.peekKept(item.id) ?: return@tryWithLock UndoPlan.UNKNOWN
@@ -260,7 +270,14 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     /** The photo's lock is held. A write note still here is a write that was not finished: it is put right. False when it could not be. */
     private fun settleUnfinished(id: Long): Boolean {
         if (backups.note(id)?.state != BackupState.WRITING) return true
-        backups.sweepOne(id)?.let { recoverNote(it, backups.currentMs()) }
+        // A write that cannot be put right (a file that cannot be read, a copy that cannot be made) is "not settled", never an exception into
+        // the screen that asked.
+        try {
+            backups.sweepOne(id)?.let { recoverNote(it, backups.currentMs()) }
+        } catch (e: Exception) {
+            Log.w(TAG, "settleUnfinished: could not settle photo $id, ${e.javaClass.simpleName}")
+            return false
+        }
         return backups.note(id)?.state != BackupState.WRITING
     }
 
@@ -276,9 +293,17 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     suspend fun recover(nowMs: Long = System.currentTimeMillis()): Int {
         var fixed = 0
         for (id in backups.ids()) {
-            PhotoWriteLocks.withLock(id) {
-                val note = backups.sweepOne(id)
-                if (note != null && recoverNote(note, nowMs)) fixed++
+            // One photo that cannot be put right does not stop the others (they would wait for the next start, and a copy already made
+            // of it would be made again).
+            try {
+                PhotoWriteLocks.withLock(id) {
+                    val note = backups.sweepOne(id)
+                    if (note != null && recoverNote(note, nowMs)) fixed++
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "recover: could not put photo $id right, ${e.javaClass.simpleName}")
             }
         }
         backups.sweepStrays()
@@ -326,20 +351,15 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             else -> {
                 // Our own writes leave a start of a file (they truncate, then write from the start): of the new bytes (up to the target's
                 // length) or, when putting the original back was cut short, of the pending copy (up to the original's). Anything else is
-                // another app's save: it is not written over, and what was there before our write stays as the kept original instead.
+                // another app's save: it is not written over, and what was there before our write is saved as a copy next to it instead.
                 when (foreignSave(item, note, pending, now)) {
                     null -> return false
                     true -> {
-                        // The pending copy is the only complete copy of what was there before our write. It stays as the kept original while
-                        // that hour lasts; any other way it goes (a date write, a chained write, an hour that is over), it is saved as a copy
-                        // first, and when that cannot be done the note waits for a later start.
-                        val becomesKept = note.keep && older == null && !backups.hourOver(note.atMs)
-                        if (!becomesKept && !port.saveAsCopy(item, pending, CopyNames.original(item.name))) return false
-                        when {
-                            note.keep && older == null -> keepFromRecovery(note)
-                            older != null -> backups.drop(note.id, older)
-                            else -> backups.forget(note.id)
-                        }
+                        // The pending copy is the only complete copy of what was there before our write, and the photo is another app's now.
+                        // It is saved as a copy next to the photo before it goes, at any hour (a hidden kept file would be deleted without
+                        // a word, and the failed write promised a put-back or a copy); when that cannot be done the note waits for a later start.
+                        if (!saveCopy(item, pending, chained = note.older != null)) return false
+                        if (older != null) backups.drop(note.id, older) else backups.forget(note.id)
                         return false
                     }
                     false -> Unit
@@ -347,7 +367,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 val back = runCatching { port.overwrite(item, pending) }.isSuccess && port.fingerprint(item) == note.original
                 if (back) {
                     settle()
-                } else if (port.saveAsCopy(item, pending, CopyNames.original(item.name))) {
+                } else if (saveCopy(item, pending, chained = note.older != null)) {
                     // Without write access the half-written photo stays; the first edit is saved as a copy, and the earlier backup follows the photo.
                     settleBroken(note.id, older, runCatching { port.fingerprint(item) }.getOrNull())
                 }
@@ -357,6 +377,13 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         }
         return false
     }
+
+    /**
+     * [file] as a new item next to [item] (verified by the port), false when that failed or threw. With [chained] the file is what an earlier
+     * edit left, not the camera original, and the name says so.
+     */
+    private fun saveCopy(item: MediaItem, file: File, chained: Boolean): Boolean =
+        runCatching { port.saveAsCopy(item, file, if (chained) CopyNames.earlier(item.name) else CopyNames.original(item.name)) }.getOrDefault(false)
 
     /**
      * Whether the photo [now] is another app's save rather than what one of our own writes (or the put-back of the original) left: true,
@@ -520,7 +547,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 return ReplaceOutcome.Failed(ReplaceProblem.RESTORED)
             }
         }
-        val saved = runCatching { port.saveAsCopy(item, pending, CopyNames.original(item.name)) }.getOrDefault(false)
+        val saved = saveCopy(item, pending, chained = previous != null)
         // The photo is not what the earlier backup was made for any more (it holds what the failed write left): the backup follows it.
         if (saved) settleBroken(item.id, previous, runCatching { port.fingerprint(item) }.getOrNull())
         port.changed(item)
@@ -555,6 +582,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         /** Room left over after the backup: a full disk would fail the write half way. */
         const val SPARE_BYTES = 16L * 1024 * 1024
         const val RESTORE_TRIES = 2
+        private const val TAG = "ReplaceEngine"
 
         /** An interrupted write whose original stays unreadable this long is given up (a card never put back). */
         const val ABANDON_MS = 30L * 24 * 60 * 60 * 1000
@@ -589,7 +617,7 @@ enum class UndoPlan {
     /** The photo changed since: the original is saved as a new item instead, and the copy keeps its location (it holds one, or this app cannot tell that it holds none). */
     SAVES_COPY_WITH_LOCATION,
 
-    /** The same, and the original was read whole and holds no location. */
+    /** The same, and the original was read and holds no location this app looks for (maker notes, trailers and extra images are not looked into). */
     SAVES_COPY,
 
     /** Anything else (nothing kept, no location access, the photo cannot be read, another write is busy, the photo already is the original). */
@@ -615,6 +643,9 @@ enum class BackupPlan {
 object CopyNames {
     /** "IMG_1.jpg" -> "IMG_1_original.jpg": the original's bytes, saved when it could not be put back. */
     fun original(name: String): String = suffixed(name, "_original")
+
+    /** "IMG_1.jpg" -> "IMG_1_earlier.jpg": the photo as an earlier edit left it, saved when a later change of it could not be settled. */
+    fun earlier(name: String): String = suffixed(name, "_earlier")
 
     /** "IMG_1.jpg" -> "IMG_1_copy.jpg" (MediaStore numbers it when the name is taken). */
     fun copy(name: String): String = suffixed(name, "_copy")

@@ -66,7 +66,7 @@ object SkipRules {
     /** Bytes after the picture that need no explaining (padding some cameras add). */
     const val TRAILING_SLACK = 1024L
 
-    private val editorNames = Regex("""_(edit\d*|original|rotated)$""", RegexOption.IGNORE_CASE)
+    private val editorNames = Regex("""_(edit\d*|original|earlier|rotated)$""", RegexOption.IGNORE_CASE)
 
     /** Dates read from the file's own times, which a new file cannot keep (the HEIC's would be today). */
     private val fileTimeDates = setOf(DateSource.MODIFIED, DateSource.ADDED, DateSource.UNKNOWN)

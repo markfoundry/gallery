@@ -154,6 +154,8 @@ class PrivacyReportTest {
         val what = PrivacyReport.stored.single { it.path == "originals" }.what
         assertTrue(what.contains("an hour after the edit was written"))
         assertTrue("an original that could not be settled stays until it can: the text says so", what.contains("could not be settled") && what.contains("stays until it can"))
+        assertTrue("and for how long at most", what.contains("30 days"))
+        assertTrue("a copy saved after an unfinished change is said to carry its location", what.contains("a copy of the photo as it was can be saved next to it, with its location"))
     }
 
     @Test

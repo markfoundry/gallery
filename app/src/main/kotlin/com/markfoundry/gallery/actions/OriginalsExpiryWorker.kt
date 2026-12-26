@@ -20,9 +20,8 @@ import kotlinx.coroutines.withContext
 class OriginalsExpiryWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val folder = folderOf(applicationContext)
-        runCatching { ExpirySweeper.sweepOnce(folder) }.onFailure { Log.w(TAG, "doWork: sweep failed, ${it.javaClass.simpleName}") }
         // An original that is still due after the sweep (one only the engine can settle) is looked at again later, not at once.
-        val due = folder.nextExpiryMs()?.let { it <= System.currentTimeMillis() } == true
+        val due = ExpirySweeper.sweepForJob(folder)
         schedule(applicationContext, folder, minDelayMs = if (due) ExpirySweeper.STUCK_RETRY_MS else 0L)
         Result.success()
     }
