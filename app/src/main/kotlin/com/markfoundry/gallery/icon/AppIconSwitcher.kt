@@ -10,7 +10,9 @@ import android.os.Build
 import android.os.PowerManager
 import com.markfoundry.gallery.log.Log
 import java.util.concurrent.Executor
-import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** What the switcher needs from the package manager, so the order of its calls can be tested. */
 interface LauncherComponents {
@@ -61,7 +63,18 @@ class AppIconSwitcher(private val components: LauncherComponents) {
         /** One process-wide lock: two runs never interleave their calls. */
         private val LOCK = Any()
 
-        private val SYNC = IconSync(Executors.newSingleThreadExecutor { r -> Thread(r, "app-icon").apply { isDaemon = true } })
+        /**
+         * How long the app must have stayed away before the switch is made. The package manager's change broadcast reaches the system
+         * about a second AFTER the write, and only then is the task removed (emulator, Android 15: stop at 46.23, "launcher icon is now
+         * DARK" at 46.27, `wm_finish_activity ... disabled-package` at 47.26, task removed at 48.24). Someone who pressed Home and came
+         * straight back during that second was thrown out of the app. So the switch waits this long after the stop, and coming back
+         * ([cancelPendingSwitch], from onStart and onResume) cancels it.
+         */
+        const val GRACE_MS = 3_000L
+
+        private val POOL = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "app-icon").apply { isDaemon = true } }
+
+        private val SYNC = IconSync(POOL) { delayMs, task -> POOL.schedule(task, delayMs, TimeUnit.MILLISECONDS) }
 
         /**
          * Called from `MainActivity.onStop` with the entry the setting and the phone's theme want, and whether the activity has handed
@@ -70,9 +83,24 @@ class AppIconSwitcher(private val components: LauncherComponents) {
          * one. A phone already on [target] makes no system call here at all ([IconSync.onStop]).
          */
         fun onActivityStopped(activity: Activity, target: Launcher, handedOff: Boolean) {
-            SYNC.onStop(target, ActivityStop(activity, handedOff)) { PackageLauncherComponents(activity.applicationContext) }
+            val app = activity.applicationContext
+            SYNC.onStop(target, ActivityStop(activity, handedOff), { PackageLauncherComponents(app) }) {
+                // Re-checked when the grace is over, with nothing of the activity kept: no work took a hold, no call came in.
+                !IconSwitchHold.held && !callIsGoing(app)
+            }
         }
+
+        /** The app is in front again (started or resumed): a switch waiting out its grace is dropped; the next real leave asks again. */
+        fun cancelPendingSwitch() = SYNC.cancelPending()
     }
+}
+
+/** Ringing, in a call or in a VoIP call: the audio mode is not NORMAL. No permission needed. Unknown counts as "in a call" (no switch). */
+internal fun callIsGoing(context: Context): Boolean = try {
+    context.getSystemService(AudioManager::class.java)?.mode?.let { it != AudioManager.MODE_NORMAL } ?: true
+} catch (e: RuntimeException) {
+    Log.w("AppIconSwitcher", "callIsGoing: could not read the audio mode", e)
+    true
 }
 
 /** The facts of one MainActivity stop, each read from the system only when the policy asks for it. */
@@ -82,13 +110,7 @@ internal class ActivityStop(private val activity: Activity, override val handedO
     override val held: Boolean get() = IconSwitchHold.held
     override val interactive: Boolean get() = activity.getSystemService(PowerManager::class.java)?.isInteractive ?: false
 
-    /** Ringing, in a call or in a VoIP call: the audio mode is not NORMAL. No permission needed. Unknown counts as "in a call" (no switch). */
-    override val inCall: Boolean get() = try {
-        activity.getSystemService(AudioManager::class.java)?.mode?.let { it != AudioManager.MODE_NORMAL } ?: true
-    } catch (e: RuntimeException) {
-        Log.w(TAG, "inCall: could not read the audio mode", e)
-        true
-    }
+    override val inCall: Boolean get() = callIsGoing(activity)
 
     /** Whether the activity on top of this activity's task is the activity itself; false when it cannot be told (then nothing is switched). */
     override val taskTopIsMainActivity: Boolean get() = try {
@@ -107,19 +129,32 @@ internal class ActivityStop(private val activity: Activity, override val handedO
 /**
  * Runs the switches one after another on [executor] and remembers the entry the last successful one left, so the app leaving the screen
  * a hundred times in a day makes the package manager calls once, not a hundred times. A failed run is not remembered: the next stop tries again.
+ * A switch the policy allowed is not made at once: [later] runs it after [AppIconSwitcher.GRACE_MS], unless the app came back ([cancelPending]).
  */
-internal class IconSync(private val executor: Executor) {
+internal class IconSync(private val executor: Executor, private val later: (delayMs: Long, task: Runnable) -> Unit) {
     @Volatile
     private var settled: Launcher? = null
 
+    /** Bumped by [cancelPending]: a switch waiting out its grace runs only if this is still what it was when the stop happened. */
+    private val generation = AtomicInteger()
+
+    /** The app is in front again. Whatever waits out its grace is dropped. */
+    fun cancelPending() {
+        generation.incrementAndGet()
+    }
+
     /**
      * The decision at a stop. A phone whose entry is already [target] (settled by an earlier switch in this process) returns at once and
-     * reads nothing from the system. Otherwise the policy is asked, and only a yes starts a switch. True when a switch was requested.
+     * reads nothing from the system. Otherwise the policy is asked, and only a yes schedules a switch, [AppIconSwitcher.GRACE_MS] from now.
+     * When that time is up it is made only if nothing brought the app back in the meantime and [stillOk] (no hold, no call) says so.
+     * True when a switch was scheduled.
      */
-    fun onStop(target: Launcher, facts: StopFacts, components: () -> LauncherComponents): Boolean {
+    fun onStop(target: Launcher, facts: StopFacts, components: () -> LauncherComponents, stillOk: () -> Boolean): Boolean {
         if (settled == target) return false
         if (!AppIconPolicy.mayApplyOnStop(facts)) return false
-        request(target, components())
+        val asked = generation.get()
+        val phone = components()
+        later(AppIconSwitcher.GRACE_MS) { if (generation.get() == asked && stillOk()) request(target, phone) }
         return true
     }
 

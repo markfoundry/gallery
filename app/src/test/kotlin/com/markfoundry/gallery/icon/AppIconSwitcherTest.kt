@@ -28,6 +28,9 @@ class AppIconSwitcherTest {
         }
     }
 
+    /** The sync as it ran before the grace: executor and timer both run at once. */
+    private fun immediate() = IconSync({ it.run() }) { _, task -> task.run() }
+
     private fun sets(f: Fake) = f.calls.filter { it.startsWith("set") }
 
     @Test
@@ -114,7 +117,7 @@ class AppIconSwitcherTest {
     @Test
     fun theAppLeavingTheScreenAgainAsksThePackageManagerNothingMore() {
         val f = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)
-        val sync = IconSync { it.run() }
+        val sync = immediate()
         sync.request(Launcher.DARK, f)
         val afterFirst = f.calls.size
         assertTrue("the first request reads the state", afterFirst > 0)
@@ -133,7 +136,7 @@ class AppIconSwitcherTest {
     @Test
     fun aFailedSwitchIsTriedAgainAtTheNextStop() {
         val f = Fake(dark = true, light = false, refuse = Launcher.LIGHT to true)
-        val sync = IconSync { it.run() }
+        val sync = immediate()
         sync.request(Launcher.LIGHT, f)
         sync.request(Launcher.LIGHT, f)
         assertEquals("both requests tried", listOf("set LIGHT true", "set LIGHT true"), sets(f))
@@ -143,7 +146,7 @@ class AppIconSwitcherTest {
     fun requestsQueuedBehindEachOtherRunInOrderAndSeeWhatTheEarlierOneDid() {
         val queue = ArrayDeque<Runnable>()
         val f = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)
-        val sync = IconSync { queue.addLast(it) }
+        val sync = IconSync({ queue.addLast(it) }) { _, task -> queue.addLast(task) }
         sync.request(Launcher.DARK, f)
         sync.request(Launcher.LIGHT, f)
         sync.request(Launcher.DARK, f)
@@ -168,14 +171,14 @@ class AppIconSwitcherTest {
     @Test
     fun aPhoneAlreadyOnTheTargetReadsNothingFromTheSystemAtAStop() {
         val f = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)
-        val sync = IconSync { it.run() }
+        val sync = immediate()
         val first = AppIconPolicyTest.Stop()
-        assertTrue("the first stop of the process asks, and settles on Dark", sync.onStop(Launcher.DARK, first) { f })
+        assertTrue("the first stop of the process asks, and settles on Dark", sync.onStop(Launcher.DARK, first, { f }) { true })
         assertTrue(first.reads.isNotEmpty())
         val callsAfterFirst = f.calls.size
         repeat(5) {
             val stop = AppIconPolicyTest.Stop()
-            assertFalse(sync.onStop(Launcher.DARK, stop) { neverBuilt() })
+            assertFalse(sync.onStop(Launcher.DARK, stop, { neverBuilt() }) { true })
             assertEquals("no fact is read, so no system call is made", emptyList<String>(), stop.reads)
         }
         assertEquals(callsAfterFirst, f.calls.size)
@@ -184,23 +187,23 @@ class AppIconSwitcherTest {
     @Test
     fun aStopThePolicyRefusesSwitchesNothingAndSettlesNothing() {
         val f = Fake(dark = true, light = false)
-        val sync = IconSync { it.run() }
+        val sync = immediate()
         for (stop in listOf(AppIconPolicyTest.Stop(held = true), AppIconPolicyTest.Stop(handedOff = true), AppIconPolicyTest.Stop(top = false), AppIconPolicyTest.Stop(interactive = false), AppIconPolicyTest.Stop(inCall = true), AppIconPolicyTest.Stop(changing = true))) {
-            assertFalse(sync.onStop(Launcher.LIGHT, stop) { neverBuilt() })
+            assertFalse(sync.onStop(Launcher.LIGHT, stop, { neverBuilt() }) { true })
         }
         assertEquals(emptyList<String>(), f.calls)
         // Still pending: the next stop that is a real leave switches.
-        assertTrue(sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop()) { f })
+        assertTrue(sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { true })
         assertEquals(listOf("set LIGHT true", "set DARK false"), sets(f))
     }
 
     @Test
     fun aChangedWishIsAskedAboutEvenAfterTheOldOneSettled() {
         val f = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)
-        val sync = IconSync { it.run() }
-        assertTrue(sync.onStop(Launcher.DARK, AppIconPolicyTest.Stop()) { f })
+        val sync = immediate()
+        assertTrue(sync.onStop(Launcher.DARK, AppIconPolicyTest.Stop(), { f }) { true })
         val stop = AppIconPolicyTest.Stop()
-        assertTrue(sync.onStop(Launcher.LIGHT, stop) { f })
+        assertTrue(sync.onStop(Launcher.LIGHT, stop, { f }) { true })
         assertTrue(stop.reads.isNotEmpty())
         assertEquals(mapOf(Launcher.DARK to false, Launcher.LIGHT to true), f.state)
     }
@@ -208,10 +211,101 @@ class AppIconSwitcherTest {
     @Test
     fun aFailedSwitchIsNotSettledSoTheNextStopAsksAgain() {
         val f = Fake(dark = true, light = false, refuse = Launcher.LIGHT to true)
-        val sync = IconSync { it.run() }
-        assertTrue(sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop()) { f })
+        val sync = immediate()
+        assertTrue(sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { true })
         val again = AppIconPolicyTest.Stop()
-        assertTrue(sync.onStop(Launcher.LIGHT, again) { f })
+        assertTrue(sync.onStop(Launcher.LIGHT, again, { f }) { true })
         assertTrue(again.reads.isNotEmpty())
+    }
+
+    // --- the grace period ------------------------------------------------------------------------------------------------------
+
+    /** A sync whose timer is held by the test: what was scheduled, and when the test lets it run. */
+    private class Timed {
+        val timers = mutableListOf<Pair<Long, Runnable>>()
+        val sync = IconSync({ it.run() }) { delay, task -> timers += delay to task }
+        fun fire(index: Int = timers.lastIndex) = timers[index].second.run()
+    }
+
+    @Test
+    fun aStopThatPassesOnlySchedulesTheSwitchAndWritesNothingYet() {
+        // Seen on Android 15: the task is removed about a second AFTER the write. Writing at the stop threw out anyone who came straight back.
+        val f = Fake(dark = true, light = false)
+        val timed = Timed()
+        assertTrue(timed.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { true })
+        assertEquals(1, timed.timers.size)
+        assertEquals(AppIconSwitcher.GRACE_MS, timed.timers.single().first)
+        assertEquals("nothing is written during the grace", emptyList<String>(), f.calls)
+        timed.fire()
+        assertEquals(listOf("set LIGHT true", "set DARK false"), sets(f))
+    }
+
+    @Test
+    fun theGraceIsLongerThanTheLagBetweenTheWriteAndTheTaskRemoval() {
+        // The emulator showed 1.0 s from the write to `wm_finish_activity ... disabled-package`; the grace is at least two and a half times that.
+        assertTrue(AppIconSwitcher.GRACE_MS >= 2_500L)
+        assertTrue("short enough to feel like part of leaving the app", AppIconSwitcher.GRACE_MS <= 10_000L)
+    }
+
+    @Test
+    fun comingBackBeforeTheGraceEndsCancelsTheSwitch() {
+        val f = Fake(dark = true, light = false)
+        val timed = Timed()
+        timed.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { true }
+        timed.sync.cancelPending() // onStart or onResume
+        timed.fire()
+        assertEquals(emptyList<String>(), f.calls)
+        // The switch is still wanted: the next real leave schedules it again and it goes through.
+        assertTrue(timed.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { true })
+        timed.fire()
+        assertEquals(listOf("set LIGHT true", "set DARK false"), sets(f))
+    }
+
+    @Test
+    fun aSwitchScheduledBeforeComingBackNeverRunsAfterALaterStopScheduledItsOwn() {
+        val f = Fake(dark = true, light = false)
+        val timed = Timed()
+        timed.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { true } // leave #1
+        timed.sync.cancelPending() // back
+        timed.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { true } // leave #2
+        timed.fire(0)
+        assertEquals("the first timer is stale", emptyList<String>(), f.calls)
+        timed.fire(1)
+        assertEquals(listOf("set LIGHT true", "set DARK false"), sets(f))
+    }
+
+    @Test
+    fun aHoldOrACallThatCameDuringTheGraceKeepsTheSwitchPending() {
+        val f = Fake(dark = true, light = false)
+        val timed = Timed()
+        var ok = false
+        timed.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { ok }
+        timed.fire()
+        assertEquals(emptyList<String>(), f.calls)
+        // Not settled: the next leave, with nothing in the way, goes through.
+        ok = true
+        assertTrue(timed.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { ok })
+        timed.fire()
+        assertEquals(listOf("set LIGHT true", "set DARK false"), sets(f))
+    }
+
+    @Test
+    fun aPhoneAlreadyOnTheTargetSchedulesNothingAndReadsNothing() {
+        val f = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)
+        val timed = Timed()
+        timed.sync.onStop(Launcher.DARK, AppIconPolicyTest.Stop(), { f }) { true }
+        timed.fire()
+        assertEquals("settled on Dark", 1, timed.timers.size)
+        val again = AppIconPolicyTest.Stop()
+        assertFalse(timed.sync.onStop(Launcher.DARK, again, { neverBuilt() }) { true })
+        assertEquals(emptyList<String>(), again.reads)
+        assertEquals("no timer either", 1, timed.timers.size)
+    }
+
+    @Test
+    fun aStopThePolicyRefusesSchedulesNothing() {
+        val timed = Timed()
+        assertFalse(timed.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(held = true), { neverBuilt() }) { true })
+        assertEquals(emptyList<Pair<Long, Runnable>>(), timed.timers)
     }
 }

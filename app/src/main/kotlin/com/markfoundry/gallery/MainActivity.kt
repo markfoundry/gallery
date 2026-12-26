@@ -56,12 +56,14 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         handedOff = false
+        AppIconSwitcher.cancelPendingSwitch()
     }
 
     // Also on resume: a translucent hand-off (a system dialog) pauses this activity without stopping it, so onStart never comes.
     override fun onResume() {
         super.onResume()
         handedOff = false
+        AppIconSwitcher.cancelPendingSwitch()
     }
 
     // startActivity, the Compose result launchers (ActivityCompat) and `Activity.startActivity(intent, options)` all end here.

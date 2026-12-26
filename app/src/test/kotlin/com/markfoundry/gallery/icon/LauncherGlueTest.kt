@@ -32,7 +32,7 @@ class LauncherGlueTest {
             Regex("""override val finishing: Boolean get\(\) = activity\.isFinishing"""),
             Regex("""override val held: Boolean get\(\) = IconSwitchHold\.held"""),
             Regex("""override val interactive: Boolean get\(\) = activity\.getSystemService\(PowerManager::class\.java\)\?\.isInteractive \?: false"""),
-            Regex("""AudioManager\.MODE_NORMAL"""),
+            Regex("""override val inCall: Boolean get\(\) = callIsGoing\(activity\)"""),
             Regex("""appTasks"""),
             Regex("""AppIconPolicy\.isMainActivityOnTop\(task\?\.taskInfo\?\.topActivity\?\.className, activity\.javaClass\.name\)"""),
         )) assertTrue(needed.pattern, needed.containsMatchIn(stop))
@@ -40,7 +40,10 @@ class LauncherGlueTest {
         assertTrue(Regex("""it\.taskInfo\?\.taskId == activity\.taskId""").containsMatchIn(stop))
         // Unknown is "no": a task that cannot be read is not MainActivity, a call that cannot be told is a call.
         assertTrue(Regex("""catch \(e: RuntimeException\) \{[^}]*false""").containsMatchIn(stop.substring(stop.indexOf("taskTopIsMainActivity"))))
-        assertTrue(Regex("""\?: true""").containsMatchIn(stop.substring(stop.indexOf("inCall"), stop.indexOf("taskTopIsMainActivity"))))
+        // The call check (also used again when the grace is over): the audio mode, no permission; unknown is "a call".
+        val call = glue.substring(glue.indexOf("internal fun callIsGoing("), glue.indexOf("internal class ActivityStop("))
+        assertTrue(Regex("""getSystemService\(AudioManager::class\.java\)\?\.mode\?\.let \{ it != AudioManager\.MODE_NORMAL \} \?: true""").containsMatchIn(call))
+        assertTrue(Regex("""catch \(e: RuntimeException\) \{[^}]*true""").containsMatchIn(call))
     }
 
     @Test
@@ -49,14 +52,22 @@ class LauncherGlueTest {
         val onStop = body(glue, "fun onStop(target: Launcher, facts: StopFacts")
         val settled = onStop.indexOf("if (settled == target) return false")
         val policy = onStop.indexOf("AppIconPolicy.mayApplyOnStop(facts)")
-        val request = onStop.indexOf("request(target, components())")
+        val schedule = onStop.indexOf("later(AppIconSwitcher.GRACE_MS)")
         assertTrue("settled is checked", settled >= 0)
-        assertTrue("then the policy, then the request", settled < policy && policy < request)
+        assertTrue("then the policy, then the timer", settled < policy && policy < schedule)
         assertTrue(Regex("""if \(!AppIconPolicy\.mayApplyOnStop\(facts\)\) return false""").containsMatchIn(onStop))
-        // The activity's entry point only hands the facts and a lazy package manager to it.
+        // The switch is made after the grace only for the stop that scheduled it, and only if the hold and the call check still say yes.
+        assertTrue(Regex("""val asked = generation\.get\(\)""").containsMatchIn(onStop))
+        assertTrue(Regex("""if \(generation\.get\(\) == asked && stillOk\(\)\) request\(target, phone\)""").containsMatchIn(onStop))
+        assertTrue(Regex("""fun cancelPending\(\) \{\s*generation\.incrementAndGet\(\)""").containsMatchIn(glue))
+        // The activity's entry point only hands the facts and a lazy package manager to it, and re-checks the hold and the call later.
         val entry = body(glue, "fun onActivityStopped(")
-        assertTrue(Regex("""SYNC\.onStop\(target, ActivityStop\(activity, handedOff\)\)""").containsMatchIn(entry))
+        assertTrue(Regex("""SYNC\.onStop\(target, ActivityStop\(activity, handedOff\), \{ PackageLauncherComponents\(app\) \}\)""").containsMatchIn(entry))
+        assertTrue(Regex("""!IconSwitchHold\.held && !callIsGoing\(app\)""").containsMatchIn(entry))
         assertFalse("no fact is read before the decision", entry.contains("isInteractive") || entry.contains("appTasks"))
+        assertTrue(Regex("""fun cancelPendingSwitch\(\) = SYNC\.cancelPending\(\)""").containsMatchIn(glue))
+        assertTrue(Regex("""const val GRACE_MS = 3_000L""").containsMatchIn(glue))
+        assertTrue(Regex("""IconSync\(POOL\) \{ delayMs, task -> POOL\.schedule\(task, delayMs, TimeUnit\.MILLISECONDS\) \}""").containsMatchIn(glue))
     }
 
     // --- MainActivity -----------------------------------------------------------------------------------------------------------
@@ -75,6 +86,10 @@ class LauncherGlueTest {
         // Cleared when the activity is in front again: started, or resumed (a translucent dialog never stops it).
         assertTrue(body(main, "override fun onStart()").contains("handedOff = false"))
         assertTrue(body(main, "override fun onResume()").contains("handedOff = false"))
+        // Coming back also drops a switch that is waiting out its grace (a quick Home and back must not be thrown out a second later).
+        assertTrue(body(main, "override fun onStart()").contains("AppIconSwitcher.cancelPendingSwitch()"))
+        assertTrue(body(main, "override fun onResume()").contains("AppIconSwitcher.cancelPendingSwitch()"))
+        assertEquals(2, Regex("""AppIconSwitcher\.cancelPendingSwitch\(\)""").findAll(main).count())
         // And it is what the stop is told.
         assertTrue(body(main, "override fun onStop()").contains("AppIconSwitcher.onActivityStopped(this, it, handedOff)"))
         // Never cleared anywhere else (a stray reset would let a hand-off's stop through).
