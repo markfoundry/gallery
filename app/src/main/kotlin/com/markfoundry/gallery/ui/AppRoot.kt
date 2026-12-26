@@ -306,21 +306,14 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
         }
     }
 
+    // The Photos tab by the same rules as tapping it (from a screen pushed on Photos, such as Settings, that is a pop to its root).
     fun showPhotos() {
-        if (route == Route.PHOTOS) return
-        lastTab = Route.PHOTOS
-        nav.navigate(Route.PHOTOS) {
-            popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
-        }
+        if (route != Route.PHOTOS) selectTab(navItems[0])
     }
 
-    // The tour plays over the Photos grid, and the Vault tip over the Library tab where the Vault is; it leaves you on Photos.
-    fun startTour() {
-        showPhotos()
-        tour.start(tourStops())
-    }
+    // The tour plays over the Photos grid (the effect below brings it there, from Settings too), and the Vault tip over the
+    // Library tab where the Vault is; it leaves you on Photos.
+    fun startTour() = tour.start(tourStops())
 
     fun endTour() {
         onSettings(TourFlow::ended)
