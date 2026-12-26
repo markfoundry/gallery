@@ -39,7 +39,7 @@ internal object RemoveLocationText {
     const val FROM_FILE = "Remove from the file"
     const val FROM_FILE_LINE = "Where it was taken is blanked in the file itself, everything else kept. Undo works for an hour."
     const val FROM_FILE_CHAIN_LINE = "Where it was taken is blanked in the file itself, everything else kept. Undo works for an hour, and it also takes back your earlier edit of this photo."
-    const val FROM_FILE_NO_UNDO_LINE = "Where it was taken is blanked in the file itself, everything else kept. Undo for this step is not available: the photo changed after your last edit."
+    const val FROM_FILE_NO_UNDO_LINE = "Where it was taken is blanked in the file itself, everything else kept. Undo for this step is not available: the photo changed after your last edit. Your earlier original, with its location, stays kept until its hour ends."
     const val FROM_FILE_UNSURE_LINE = "Where it was taken is blanked in the file itself, everything else kept. Undo is offered afterwards when it is available."
     const val COPY = "Save a copy without it"
     const val COPY_LINE = "A new copy next to the original has no location. The original keeps it."

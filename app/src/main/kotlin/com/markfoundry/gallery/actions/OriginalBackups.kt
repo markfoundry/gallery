@@ -122,38 +122,61 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     @Synchronized
     fun begin(note: BackupNote): Boolean = DurableJson.write(noteFile(note.id), note.copy(state = BackupState.WRITING, atMs = now()).toJson())
 
-    /** The write is done and checked: the pending copy becomes the kept one (an older kept copy goes). */
+    /** The clock the notes are stamped with (a test's fake one, in tests). */
+    fun currentMs(): Long = now()
+
+    /** An hour that began at [atMs] is over (or began in the future: the clock moved). */
+    fun hourOver(atMs: Long): Boolean = now() - atMs >= KEEP_MS || now() < atMs
+
+    /**
+     * The write is done and checked: the pending copy becomes the kept one (an older kept copy goes). [atMs] is when its hour began: now, or
+     * for a recovery the hour of the write (a late recovery never gives an old original a new hour).
+     */
     @Synchronized
-    fun keep(id: Long): Boolean {
+    fun keep(id: Long, atMs: Long = now()): Boolean {
         val note = note(id) ?: return false
         // Without the pending copy nothing replaces the kept file: it is never deleted for nothing.
         if (!pendingFile(id).isFile) return false
         val kept = keptFile(id)
         kept.delete()
         if (!pendingFile(id).renameTo(kept)) return false
-        return DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT, atMs = now()).toJson())
+        return DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT, atMs = atMs).toJson())
+    }
+
+    /** What [finishKeep] found. */
+    enum class Finish {
+        /** The note now says KEPT (or the original was past its hour and went). */
+        DONE,
+
+        /** There was nothing to finish: the files are not what an interrupted keep leaves. */
+        NOTHING,
+
+        /** It is an interrupted keep, and the note could not be written (the disk is full): nothing was changed, and nothing may be deleted. */
+        COULD_NOT_WRITE,
     }
 
     /**
      * [keep] was interrupted after the pending copy became the kept file and before the note said so (a kill, or a note that could not be
      * written): when the kept file is exactly the original the write note names, the note becomes the kept one, with the hour the original
      * was taken at (the write note's), so a late recovery never extends how long a photo's location is kept; one already past the hour goes.
-     * False when there is nothing to finish (nothing changes).
+     * [Finish.COULD_NOT_WRITE] when the note cannot be written: the caller leaves everything as it is (this file may be the only copy of the
+     * original), never takes that for "nothing to finish".
      */
     @Synchronized
-    fun finishKeep(id: Long): Boolean {
-        val note = note(id)?.takeIf { it.state == BackupState.WRITING && !pendingFile(id).isFile } ?: return false
-        if (!keptFile(id).isFile || Fingerprint.of(keptFile(id)) != note.original) return false
-        if (now() - note.atMs >= KEEP_MS || now() < note.atMs) {
+    fun finishKeep(id: Long): Finish {
+        val note = note(id)?.takeIf { it.state == BackupState.WRITING && !pendingFile(id).isFile } ?: return Finish.NOTHING
+        if (!keptFile(id).isFile || Fingerprint.of(keptFile(id)) != note.original) return Finish.NOTHING
+        if (hourOver(note.atMs)) {
             forget(id)
-            return true
+            return Finish.DONE
         }
-        return DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT).toJson())
+        return if (DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT).toJson())) Finish.DONE else Finish.COULD_NOT_WRITE
     }
 
     /** When the first kept backup expires (the hour of the oldest one), for the timer that deletes it; null with none. */
     @Synchronized
-    fun nextExpiryMs(): Long? = ids().mapNotNull { note(it)?.takeIf { n -> n.state == BackupState.KEPT } }.minOfOrNull { it.atMs + KEEP_MS }
+    fun nextExpiryMs(): Long? =
+        ids().mapNotNull { id -> note(id)?.takeIf { it.state == BackupState.KEPT && keptFile(id).isFile } }.minOfOrNull { it.atMs + KEEP_MS }
 
     /**
      * The write is done and checked, and an earlier replace of the same photo still has its backup ([previous]): that backup holds the
@@ -163,9 +186,9 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
      * False when the older file is gone or the note could not be written.
      */
     @Synchronized
-    fun keepOlder(id: Long, previous: BackupNote, target: Fingerprint): Boolean {
+    fun keepOlder(id: Long, previous: BackupNote, target: Fingerprint, atMs: Long = now()): Boolean {
         if (!keptFile(id).isFile) return false
-        if (!DurableJson.write(noteFile(id), previous.copy(target = target, state = BackupState.KEPT, atMs = now(), older = null, chained = true).toJson())) return false
+        if (!DurableJson.write(noteFile(id), previous.copy(target = target, state = BackupState.KEPT, atMs = atMs, older = null, chained = true).toJson())) return false
         pendingFile(id).delete()
         return true
     }
@@ -287,10 +310,11 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         return interrupted
     }
 
-    /** Deletes the kept backup of [id] when it is an hour old ([kept] does it); a write note is left alone. */
+    /** Deletes the kept backup of [id] when it is an hour old ([kept] does it), and a kept note whose file is gone; a write note is left alone. */
     @Synchronized
     fun expire(id: Long) {
-        if (note(id)?.state == BackupState.KEPT) kept(id)
+        if (note(id)?.state != BackupState.KEPT) return
+        if (!keptFile(id).isFile) forget(id) else kept(id)
     }
 
     /** Bytes the folder holds now. */

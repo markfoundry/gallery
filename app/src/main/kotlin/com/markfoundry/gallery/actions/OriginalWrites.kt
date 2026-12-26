@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** What [OriginalWrites] borrows from [MediaActions]: its write access and its system dialog. */
@@ -92,12 +93,12 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
     suspend fun replace(item: MediaItem, file: File): ReplaceOutcome =
         withContext(Dispatchers.IO) { engine.replace(item, file, keep = true) }.also { if (it is ReplaceOutcome.Replaced && it.undoable) sweepLater() }
 
-    suspend fun undoReplace(item: MediaItem): ReplaceOutcome = withContext(Dispatchers.IO) { engine.undo(item) }
+    suspend fun undoReplace(item: MediaItem): ReplaceOutcome = withContext(Dispatchers.IO) { engine.undo(item) }.also { sweepLater() }
 
     fun canUndo(id: Long): Boolean = engine.canUndo(id)
 
     /** What a Remove location of [item] now would do about its backup, for the words the dialog says ([ReplaceEngine.backupFor]). Reads the photo: off the main thread. */
-    suspend fun backupFor(item: MediaItem): BackupPlan = withContext(Dispatchers.IO) { engine.backupFor(item) }
+    suspend fun backupFor(item: MediaItem): BackupPlan = withContext(Dispatchers.IO) { engine.backupFor(item) }.also { sweepLater() }
 
     /** A kept backup under an hour old, or a write of [id] that was not finished: the editor and Compress save a copy instead of writing over it. */
     fun holdsOriginal(id: Long): Boolean = backups.holdsOriginal(id, System.currentTimeMillis())
@@ -111,9 +112,15 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         sweepLater()
     }
 
-    /** The timer for the first kept backup that is still to expire (a backup made now, or one a settled write left): [ExpirySweeper]. */
+    /**
+     * The timer for the first kept backup that is still to expire (a backup made now, or one a settled write left), and a WorkManager job for the
+     * same hour that runs when the app is not in front ([OriginalsExpiryWorker]); both delete only what is past its hour.
+     */
     private fun sweepLater() {
-        expiry.arm(backups)
+        // Off the caller's thread (it may be the main one): the notes are read from disk.
+        val folder = backups
+        val context = app
+        expiryScope.launch { if (expiry.arm(folder)) OriginalsExpiryWorker.schedule(context, folder) }
     }
 
     /** Once per process: old backups go and writes the app died in are put right ([ReplaceEngine.recover]). */
@@ -298,16 +305,20 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
 
         override fun freeBytes(): Long = app.noBackupFilesDir.usableSpace
 
-        override fun saveAsCopy(item: MediaItem, file: File, name: String): Boolean {
+        override fun saveAsCopy(item: MediaItem, file: File, name: String): Boolean =
             // The backup this copy stands in for is deleted on a true: written through to storage, counted, and read back from the library.
-            val copy = insert(item, file, name, 0L, durable = true) ?: return false
-            val uri = uriOf(copy.id, copy.isVideo)
-            val back = runCatching { resolver.openInputStream(if (canReadLocation) MediaStore.setRequireOriginal(uri) else uri)?.use(Fingerprint::of) }.getOrNull()
-            if (CopyCheck.holds(file, back)) return true
-            runCatching { resolver.delete(uri, null, null) }.onFailure { Log.w(TAG, "saveAsCopy: could not remove a copy that did not match", it) }
-            Log.w(TAG, "saveAsCopy: the copy did not read back equal, so it was removed and the backup stays")
-            return false
-        }
+            VerifiedCopy.save(
+                file,
+                insert = { insert(item, file, name, 0L, durable = true) },
+                readBack = { copy ->
+                    val uri = uriOf(copy.id, copy.isVideo)
+                    resolver.openInputStream(if (canReadLocation) MediaStore.setRequireOriginal(uri) else uri)?.use(Fingerprint::of)
+                },
+                remove = { copy ->
+                    Log.w(TAG, "saveAsCopy: the copy did not read back equal, so it was removed and the backup stays")
+                    resolver.delete(uriOf(copy.id, copy.isVideo), null, null)
+                },
+            )
 
         override fun changed(item: MediaItem) {
             // The uri stays: new thumbnail keys, and the old pictures leave memory. Then the library reads the row again
@@ -374,7 +385,8 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         private val recovered = AtomicBoolean(false)
 
         /** Waits out the hour of each kept backup; the work is a few file reads, and it is lost with the process (the next start sweeps). */
-        private val expiry = ExpirySweeper(CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        private val expiryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val expiry = ExpirySweeper(expiryScope)
     }
 }
 

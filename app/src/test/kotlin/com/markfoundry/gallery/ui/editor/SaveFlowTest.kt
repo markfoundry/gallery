@@ -39,5 +39,13 @@ class SaveFlowTest {
         assertTrue(kept.contains("put back, or saved as a copy next to the photo if that is not possible"))
         assertFalse(kept.contains("Restore original"))
         assertTrue(EditorCopy.replaceFailed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY).contains("saved as a copy next to it"))
+        assertTrue("it says the copy keeps the location", EditorCopy.replaceFailed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY).contains("keeps where the photo was taken"))
+        // A refused Undo says what to do next, and an unfinished write does not blame the disk when it may be a card that is out.
+        assertTrue(EditorCopy.replaceFailed(ReplaceProblem.CHANGED_SINCE).contains("then try Undo again within the hour"))
+        val unsettled = EditorCopy.replaceFailed(ReplaceProblem.UNSETTLED)
+        assertTrue(unsettled.contains("card in, location access on"))
+        assertTrue(unsettled.contains("free space"))
+        assertTrue(EditorCopy.RESTORE_ORIGINAL_AS_COPY.contains("copy"))
+        assertTrue("the editor's label says the location comes with it", EditorCopy.RESTORE_ORIGINAL_AS_COPY.contains("location"))
     }
 }

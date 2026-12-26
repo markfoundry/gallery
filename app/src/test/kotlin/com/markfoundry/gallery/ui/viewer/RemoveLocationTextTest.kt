@@ -40,6 +40,7 @@ class RemoveLocationTextTest {
         assertEquals(RemoveLocationText.FROM_FILE_NO_UNDO_LINE, none)
         assertTrue(none.contains("Undo for this step is not available"))
         assertFalse("no hour of Undo is promised", none.contains("Undo works for an hour"))
+        assertTrue("the earlier original, with its location, is said to stay for its hour", none.contains("with its location, stays kept until its hour ends"))
         assertEquals(RemoveLocationText.FROM_FILE_UNSURE_LINE, unsure)
         assertFalse(unsure.contains("Undo works for an hour"))
         assertFalse(unsure.contains("earlier edit"))
