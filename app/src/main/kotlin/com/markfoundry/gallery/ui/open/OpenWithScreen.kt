@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import android.net.Uri
+import android.os.FileUriExposedException
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -353,6 +354,9 @@ internal object HandOff {
     } catch (_: ActivityNotFoundException) {
         false
     } catch (_: SecurityException) {
+        false
+    } catch (_: FileUriExposedException) {
+        // A `file:` item handed over by an old app: Android refuses to pass such an address on to another app (it checks every app that targets Android 7 or newer).
         false
     }
 }
