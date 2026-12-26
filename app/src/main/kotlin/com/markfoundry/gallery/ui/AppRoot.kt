@@ -46,6 +46,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -121,6 +123,7 @@ import com.markfoundry.gallery.ui.onboarding.LibraryLoading
 import com.markfoundry.gallery.ui.onboarding.ManageMediaOffer
 import com.markfoundry.gallery.ui.onboarding.PartialAccessBanner
 import com.markfoundry.gallery.ui.onboarding.PermissionGate
+import com.markfoundry.gallery.ui.onboarding.SmartFeaturesGate
 import com.markfoundry.gallery.ui.onboarding.rememberOnboarding
 import com.markfoundry.gallery.ui.people.PeopleEntry
 import com.markfoundry.gallery.ui.people.rememberPeopleToolStatus
@@ -296,76 +299,79 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
     LaunchedEffect(route) { barHost.showBar() }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        when {
-            access == Access.NONE -> Unit // PermissionGate below shows the welcome.
-            items == null -> LibraryLoading()
-            else -> CompositionLocalProvider(
-                LocalBarHost provides barHost,
-                LocalHaptics provides rememberHaptics(settings.haptics),
-                LocalTabReselects provides reselects,
-                LocalOpenSettings provides if (rail) null else openSettings,
-                LocalAlbumHub provides albumHub, // albums3
-            ) {
-                LibraryOpenRequests(items, ::open) // formats: "Open with" on a library photo or video
-                val fullScreen = route in Route.fullScreen
-                val onTab = Route.isTab(route)
-                val bottom = if (fullScreen || route in padsItsOwnBottom || route in padsItsOwnBottomWorldmap) PaddingValues() else PaddingValues(bottom = barHost.clearance)
-                Row(Modifier.fillMaxSize()) {
-                    if (rail && !fullScreen) {
-                        NavRail(
-                            navItems,
-                            selectedKey = ownerTab,
-                            labels = tokens.navLabels,
-                            onSelect = ::selectTab,
-                            onSettings = openSettings,
-                        )
-                    }
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                        Routes(
-                            nav, startRoute, settings, onSettings, vm, actions, ::open,
-                            messages = messages,
-                            photosTopContent = {
-                                Column {
-                                    PartialAccessBanner(
-                                        visible = onboarding.state.showPartialBanner,
-                                        count = items?.size ?: 0,
-                                        onSelectMore = onboarding::selectMore,
-                                        onAllowAll = onboarding::allowAll,
-                                        onHide = onboarding::hidePartialBanner,
-                                    )
-                                    MemoryStrip(
-                                        vm,
-                                        onOpenMemory = { nav.navigate("memory/${android.net.Uri.encode(it)}") },
-                                        onSeeAll = { nav.navigate(Route.MEMORIES) },
-                                        messages = messages,
-                                    )
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .nestedScroll(barHost.nestedScrollConnection)
-                                .padding(bottom)
-                                .consumeWindowInsets(bottom),
-                        )
-                        BarHost(
-                            state = barHost,
-                            navBar = if (onTab && !rail) {
-                                {
-                                    if (tokens.navBarStyle == NavBarStyle.DOCKED) {
-                                        DockedNavBar(navItems, route, tokens.navLabels, ::selectTab)
-                                    } else {
-                                        FloatingNavBar(navItems, route, tokens.navLabels, ::selectTab)
+        // While the smart features step covers the library (an upgrader's launch), TalkBack must not wander into the grid under it.
+        Box(Modifier.fillMaxSize().semantics { if (onboarding.state.offerSmartFeatures) hideFromAccessibility() }) {
+            when {
+                access == Access.NONE -> Unit // PermissionGate below shows the welcome.
+                items == null -> LibraryLoading()
+                else -> CompositionLocalProvider(
+                    LocalBarHost provides barHost,
+                    LocalHaptics provides rememberHaptics(settings.haptics),
+                    LocalTabReselects provides reselects,
+                    LocalOpenSettings provides if (rail) null else openSettings,
+                    LocalAlbumHub provides albumHub, // albums3
+                ) {
+                    LibraryOpenRequests(items, ::open) // formats: "Open with" on a library photo or video
+                    val fullScreen = route in Route.fullScreen
+                    val onTab = Route.isTab(route)
+                    val bottom = if (fullScreen || route in padsItsOwnBottom || route in padsItsOwnBottomWorldmap) PaddingValues() else PaddingValues(bottom = barHost.clearance)
+                    Row(Modifier.fillMaxSize()) {
+                        if (rail && !fullScreen) {
+                            NavRail(
+                                navItems,
+                                selectedKey = ownerTab,
+                                labels = tokens.navLabels,
+                                onSelect = ::selectTab,
+                                onSettings = openSettings,
+                            )
+                        }
+                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                            Routes(
+                                nav, startRoute, settings, onSettings, vm, actions, ::open,
+                                messages = messages,
+                                photosTopContent = {
+                                    Column {
+                                        PartialAccessBanner(
+                                            visible = onboarding.state.showPartialBanner,
+                                            count = items?.size ?: 0,
+                                            onSelectMore = onboarding::selectMore,
+                                            onAllowAll = onboarding::allowAll,
+                                            onHide = onboarding::hidePartialBanner,
+                                        )
+                                        MemoryStrip(
+                                            vm,
+                                            onOpenMemory = { nav.navigate("memory/${android.net.Uri.encode(it)}") },
+                                            onSeeAll = { nav.navigate(Route.MEMORIES) },
+                                            messages = messages,
+                                        )
                                     }
-                                }
-                            } else {
-                                null
-                            },
-                            docked = tokens.navBarStyle == NavBarStyle.DOCKED,
-                            hideOnScroll = tokens.hideBarsOnScroll && !touchExploration,
-                            modifier = Modifier.align(Alignment.BottomCenter),
-                            above = { SnackbarHost(messages, Modifier.padding(bottom = Spacing.sm)) },
-                        )
-                        AlbumHubSheets(albumHub, vm) // albums3
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .nestedScroll(barHost.nestedScrollConnection)
+                                    .padding(bottom)
+                                    .consumeWindowInsets(bottom),
+                            )
+                            BarHost(
+                                state = barHost,
+                                navBar = if (onTab && !rail) {
+                                    {
+                                        if (tokens.navBarStyle == NavBarStyle.DOCKED) {
+                                            DockedNavBar(navItems, route, tokens.navLabels, ::selectTab)
+                                        } else {
+                                            FloatingNavBar(navItems, route, tokens.navLabels, ::selectTab)
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
+                                docked = tokens.navBarStyle == NavBarStyle.DOCKED,
+                                hideOnScroll = tokens.hideBarsOnScroll && !touchExploration,
+                                modifier = Modifier.align(Alignment.BottomCenter),
+                                above = { SnackbarHost(messages, Modifier.padding(bottom = Spacing.sm)) },
+                            )
+                            AlbumHubSheets(albumHub, vm) // albums3
+                        }
                     }
                 }
             }
@@ -375,7 +381,15 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
             onAllow = onboarding::allowManageMedia,
             onNotNow = onboarding::declineManageMedia,
         )
-        PermissionGate(onboarding.state.welcome, ready = items != null, onWelcomeAction = onboarding::onWelcomeAction)
+        // The smart features step sits under the welcome: on a grant the welcome fades away and shows it, while the library is
+        // read behind both. Its Back (Not now) comes after the routes' own handlers, so it wins.
+        SmartFeaturesGate(visible = onboarding.state.offerSmartFeatures, onAnswer = onboarding::answerSmartFeatures)
+        PermissionGate(
+            onboarding.state.welcome,
+            // The step is waiting for the welcome to leave: the library is read behind it, so do not hold the welcome for that.
+            ready = items != null || onboarding.state.offerSmartFeatures,
+            onWelcomeAction = onboarding::onWelcomeAction,
+        )
     }
 }
 

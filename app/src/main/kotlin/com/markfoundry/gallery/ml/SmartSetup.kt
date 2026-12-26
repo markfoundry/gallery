@@ -34,7 +34,7 @@ object SmartSetup {
     fun sizeLine(models: List<CatalogModel> = ModelCatalog.all, locale: Locale = Locale.getDefault()): String =
         "About ${SizeFormat.bytes(totalBytes(models), locale)}"
 
-    /** "huggingface.co and github.com": every host a file is fetched from, in catalogue order. */
+    /** Every host a file is fetched from, in catalogue order, as a person reads a list: "a, b and c". */
     fun hostsText(models: List<CatalogModel> = ModelCatalog.all): String {
         val hosts = models.flatMap { it.hosts }.distinct()
         return when (hosts.size) {
@@ -56,6 +56,12 @@ object SmartSetup {
     fun allowAll(consent: ModelConsent, models: List<CatalogModel> = ModelCatalog.all): ModelConsent =
         models.fold(consent) { c, m -> c.accept(m.consentKey) }
 
+    /** The settings part of [answer]: "asked" always, and Smart search on only for a Download. Independent of the disk. */
+    fun settingsFor(answer: SetupAnswer): (AppSettings) -> AppSettings = when (answer) {
+        SetupAnswer.DOWNLOAD -> { s -> s.copy(smartFeaturesAsked = true, smartSearchEnabled = true) }
+        SetupAnswer.NOT_NOW -> { s -> s.copy(smartFeaturesAsked = true) }
+    }
+
     /**
      * What [answer] does. Download: every model of [models] allowed, Smart search on, "asked" written, and the models that are
      * not on the phone ([present]) queued smallest first. Not now: only "asked" is written; nothing is allowed, queued or
@@ -64,12 +70,12 @@ object SmartSetup {
     fun plan(answer: SetupAnswer, models: List<CatalogModel> = ModelCatalog.all, present: (CatalogModel) -> Boolean): SetupPlan = when (answer) {
         SetupAnswer.DOWNLOAD -> SetupPlan(
             consent = { allowAll(it, models) },
-            settings = { it.copy(smartFeaturesAsked = true, smartSearchEnabled = true) },
+            settings = settingsFor(answer),
             enqueue = queueOrder(models).filterNot(present),
         )
         SetupAnswer.NOT_NOW -> SetupPlan(
             consent = { it },
-            settings = { it.copy(smartFeaturesAsked = true) },
+            settings = settingsFor(answer),
             enqueue = emptyList(),
         )
     }
