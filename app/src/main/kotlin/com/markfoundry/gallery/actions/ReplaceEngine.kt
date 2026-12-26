@@ -218,12 +218,34 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
      */
     suspend fun backupFor(item: MediaItem): BackupPlan {
         val plan = PhotoWriteLocks.tryWithLock(item.id) {
+            // Without the right to read the location the photo reads back redacted: it would look changed whatever it is.
+            if (!port.canReadLocation) return@tryWithLock BackupPlan.UNKNOWN
             if (!settleUnfinished(item.id)) return@tryWithLock BackupPlan.UNKNOWN
             val note = backups.peekKept(item.id) ?: return@tryWithLock BackupPlan.NEW
             if (runCatching { port.fingerprint(item) }.getOrNull() == note.target) BackupPlan.CHAINED else BackupPlan.NONE
         }
         return plan ?: BackupPlan.UNKNOWN
     }
+
+    /**
+     * What [undo] of [item] would do now, for the words the screen says before it asks (the editor's Restore original). It follows
+     * [undo]'s own branches and answers [UndoPlan.UNKNOWN] wherever Undo would stop or only clear the backup. Reads the photo and the
+     * kept file, so not on the main thread.
+     */
+    suspend fun undoPlan(item: MediaItem): UndoPlan = PhotoWriteLocks.tryWithLock(item.id) {
+        if (!port.canReadLocation) return@tryWithLock UndoPlan.UNKNOWN
+        if (!settleUnfinished(item.id)) return@tryWithLock UndoPlan.UNKNOWN
+        val note = backups.peekKept(item.id) ?: return@tryWithLock UndoPlan.UNKNOWN
+        val kept = backups.keptFile(item.id)
+        if (Fingerprint.of(kept) != note.original) return@tryWithLock UndoPlan.UNKNOWN
+        val now = runCatching { port.fingerprint(item) }.getOrNull() ?: return@tryWithLock UndoPlan.UNKNOWN
+        when {
+            now == note.original -> UndoPlan.UNKNOWN
+            now == note.target -> UndoPlan.PUTS_BACK
+            runCatching { FileSource(kept).use { LocationStrip.plan(it) } }.getOrNull() is StripPlan.Strip -> UndoPlan.SAVES_COPY_WITH_LOCATION
+            else -> UndoPlan.SAVES_COPY
+        }
+    } ?: UndoPlan.UNKNOWN
 
     /**
      * Kept backups an hour old go (the original of a photo, with its location, is not kept past what the dialog promised). A write that was
@@ -266,7 +288,8 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         val item = note.item
         // Without the right to read the location a photo reads back with it blanked: what it holds cannot be told from another app's save, so
         // nothing is judged or rewritten from it (the same wait as for a photo that cannot be read).
-        val now = if (port.canReadLocation) runCatching { port.fingerprint(item) }.getOrNull() else null
+        val readable = port.canReadLocation
+        val now = if (readable) runCatching { port.fingerprint(item) }.getOrNull() else null
         val pending = backups.pendingFile(note.id)
         // An earlier replace's backup (the camera original) outlives this write whichever way it ended: it is put back as it was.
         val older = backups.olderOf(note)
@@ -293,14 +316,27 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             }
             now == note.original -> settle()
             // Unreadable now (a card that is out, the provider restarting): the backup waits for a later start.
-            now == null -> if (nowMs - note.atMs > ABANDON_MS) settle()
+            // A photo that cannot be read back because the location access is off is not a photo that is gone: it is waited for however long.
+            now == null -> if (readable && nowMs - note.atMs > ABANDON_MS) settle()
             // The photo is what our write left and there is no good copy to put back: the earlier backup follows it, so Undo can still
             // put the camera original over it and a later write chains instead of replacing that backup.
             !pending.isFile || Fingerprint.of(pending) != note.original -> settleBroken(note.id, older, now)
-            // Longer than anything a write that was cut short can have left (it truncates, then writes from the start): another app saved a whole
-            // photo since. It is not written over; the copy of what was there before our write stays as the kept original instead.
-            now.size > note.target.size -> if (note.keep && older == null) keepFromRecovery(note) else settleBroken(note.id, older, now)
             else -> {
+                // Our own writes leave a start of a file (they truncate, then write from the start): of the new bytes (up to the target's
+                // length) or, when putting the original back was cut short, of the pending copy (up to the original's). Anything else is
+                // another app's save: it is not written over, and what was there before our write stays as the kept original instead.
+                when (foreignSave(item, note, pending, now)) {
+                    null -> return false
+                    true -> {
+                        when {
+                            note.keep && older == null -> keepFromRecovery(note)
+                            older != null -> backups.drop(note.id, older)
+                            else -> backups.forget(note.id)
+                        }
+                        return false
+                    }
+                    false -> Unit
+                }
                 val back = runCatching { port.overwrite(item, pending) }.isSuccess && port.fingerprint(item) == note.original
                 if (back) {
                     settle()
@@ -313,6 +349,52 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             }
         }
         return false
+    }
+
+    /**
+     * Whether the photo [now] is another app's save rather than what one of our own writes (or the put-back of the original) left: true,
+     * false, or null when that cannot be told (the photo cannot be copied to compare), in which case nothing is written or deleted.
+     */
+    private fun foreignSave(item: MediaItem, note: BackupNote, pending: File, now: Fingerprint): Boolean? {
+        if (now.size <= note.target.size) return false
+        if (now.size > maxOf(note.original.size, note.target.size)) return true
+        val probe = backups.probeFile(note.id)
+        try {
+            if (!runCatching { port.copyOriginal(item, probe) }.getOrDefault(false) || probe.length() != now.size) return null
+            return !startsWith(probe, pending, now.size)
+        } finally {
+            probe.delete()
+        }
+    }
+
+    /** The first [size] bytes of [whole] are [part]. */
+    private fun startsWith(part: File, whole: File, size: Long): Boolean {
+        if (whole.length() < size) return false
+        part.inputStream().buffered().use { a ->
+            whole.inputStream().buffered().use { b ->
+                var left = size
+                val bufA = ByteArray(64 * 1024)
+                val bufB = ByteArray(64 * 1024)
+                while (left > 0) {
+                    val n = minOf(left, bufA.size.toLong()).toInt()
+                    if (!fill(a, bufA, n) || !fill(b, bufB, n)) return false
+                    for (i in 0 until n) if (bufA[i] != bufB[i]) return false
+                    left -= n
+                }
+            }
+        }
+        return true
+    }
+
+    /** Reads exactly [n] bytes into [buf]; false when the stream ends first. */
+    private fun fill(stream: java.io.InputStream, buf: ByteArray, n: Int): Boolean {
+        var got = 0
+        while (got < n) {
+            val r = stream.read(buf, got, n - got)
+            if (r < 0) return false
+            got += r
+        }
+        return true
     }
 
     /** The write's pending copy becomes the kept original with the hour its write began in, and goes at once when that hour is over. */
@@ -489,6 +571,21 @@ internal object VerifiedCopy {
         runCatching { remove(handle) }
         return false
     }
+}
+
+/** What Undo of a photo does now ([ReplaceEngine.undoPlan]). */
+enum class UndoPlan {
+    /** The photo still holds what the replace wrote: the original is written over it. */
+    PUTS_BACK,
+
+    /** The photo changed since: the original is saved as a new item instead, and it holds a location, which the copy keeps. */
+    SAVES_COPY_WITH_LOCATION,
+
+    /** The same, and the original holds no location this app finds. */
+    SAVES_COPY,
+
+    /** Anything else (nothing kept, no location access, the photo cannot be read, another write is busy, the photo already is the original). */
+    UNKNOWN,
 }
 
 /** What a replace made now does about the photo's backup ([ReplaceEngine.backupFor]). */

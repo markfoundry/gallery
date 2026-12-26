@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.editor
 
 import com.markfoundry.gallery.actions.ReplaceProblem
+import com.markfoundry.gallery.actions.UndoPlan
 import com.markfoundry.gallery.edit.ReplaceBlock
 import com.markfoundry.gallery.settings.SaveEditMode
 import org.junit.Assert.assertEquals
@@ -47,5 +48,15 @@ class SaveFlowTest {
         assertTrue(unsettled.contains("free space"))
         assertTrue(EditorCopy.RESTORE_ORIGINAL_AS_COPY.contains("copy"))
         assertTrue("the editor's label says the location comes with it", EditorCopy.RESTORE_ORIGINAL_AS_COPY.contains("location"))
+    }
+
+    @Test
+    fun theRestoreLabelSaysOnlyWhatTheTapWillDo() {
+        assertEquals("Restore original", EditorCopy.restoreLabel(UndoPlan.PUTS_BACK))
+        // Unknown (no location access, another write running, the photo already the original) cannot promise a copy.
+        assertEquals("Restore original", EditorCopy.restoreLabel(UndoPlan.UNKNOWN))
+        assertEquals("Save original as a copy, with its location", EditorCopy.restoreLabel(UndoPlan.SAVES_COPY_WITH_LOCATION))
+        assertEquals("Save original as a copy", EditorCopy.restoreLabel(UndoPlan.SAVES_COPY))
+        assertFalse(EditorCopy.restoreLabel(UndoPlan.SAVES_COPY).contains("location"))
     }
 }

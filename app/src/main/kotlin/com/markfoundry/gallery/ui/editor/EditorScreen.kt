@@ -77,9 +77,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.markfoundry.gallery.actions.BackupPlan
 import com.markfoundry.gallery.actions.ReplaceProblem
 import com.markfoundry.gallery.actions.ShellActions
+import com.markfoundry.gallery.actions.UndoPlan
 import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.edit.AdjustParam
@@ -176,7 +176,7 @@ private fun EditorContent(
     fun writes() = ShellActions.current?.originals ?: local.originals
     var askSave by rememberSaveable { mutableStateOf(false) }
     var canRestore by remember { mutableStateOf(false) }
-    var restoreAsCopy by remember { mutableStateOf(false) }
+    var restorePlan by remember { mutableStateOf(UndoPlan.UNKNOWN) }
     var backupHeld by remember { mutableStateOf(false) }
     LaunchedEffect(item.id, session.saving == null) {
         val w = writes()
@@ -184,8 +184,8 @@ private fun EditorContent(
             canRestore = w.canUndo(item.id)
             backupHeld = w.holdsOriginal(item.id)
         }
-        // The photo changed after the backup was made: Restore original cannot put it over the photo, so it says it saves a copy (with its location).
-        restoreAsCopy = canRestore && w.backupFor(item) == BackupPlan.NONE
+        // The photo changed after the backup was made: Restore original cannot put it over the photo, so it says it saves a copy.
+        restorePlan = if (canRestore) w.undoPlan(item) else UndoPlan.UNKNOWN
     }
 
     val ready = session.load as? EditorLoad.Ready
@@ -388,7 +388,7 @@ private fun EditorContent(
                 onReset = { session.push(EditOp.Reset(tool.scope)) },
                 onSave = ::save,
                 onRestore = if (canRestore && enabled) ({ session.restore(item, writes()) }) else null,
-                restoreLabel = if (restoreAsCopy) EditorCopy.RESTORE_ORIGINAL_AS_COPY else EditorCopy.RESTORE_ORIGINAL,
+                restoreLabel = EditorCopy.restoreLabel(restorePlan),
             )
         }
         val canvas: @Composable (Modifier) -> Unit = { m ->

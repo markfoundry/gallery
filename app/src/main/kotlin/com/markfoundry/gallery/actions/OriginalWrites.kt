@@ -106,11 +106,14 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
 
     /** Writes [file] over [item] and keeps the old bytes for Undo ([undoReplace]) for an hour. */
     suspend fun replace(item: MediaItem, file: File): ReplaceOutcome =
-        withContext(Dispatchers.IO) { engine.replace(item, file, keep = true) }.also { if (it is ReplaceOutcome.Replaced && it.undoable) sweepLater() }
+        withContext(Dispatchers.IO) { engine.replace(item, file, keep = true) }.also { sweepLater() }
 
     suspend fun undoReplace(item: MediaItem): ReplaceOutcome = withContext(Dispatchers.IO) { engine.undo(item) }.also { sweepLater() }
 
     fun canUndo(id: Long): Boolean = engine.canUndo(id)
+
+    /** What Undo of [item] would do now, for the editor's label ([ReplaceEngine.undoPlan]). Reads files: off the main thread. */
+    suspend fun undoPlan(item: MediaItem): UndoPlan = withContext(Dispatchers.IO) { engine.undoPlan(item) }.also { sweepLater() }
 
     /** What a Remove location of [item] now would do about its backup, for the words the dialog says ([ReplaceEngine.backupFor]). Reads the photo: off the main thread. */
     suspend fun backupFor(item: MediaItem): BackupPlan = withContext(Dispatchers.IO) { engine.backupFor(item) }.also { sweepLater() }
@@ -119,7 +122,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
     fun holdsOriginal(id: Long): Boolean = backups.holdsOriginal(id, System.currentTimeMillis())
 
     /** [write], an in-place rewrite of [item] by this app that makes no backup (a turn): the photo is locked and a kept backup follows it ([ReplaceEngine.writeInPlace]). */
-    suspend fun <T> writeInPlace(item: MediaItem, refused: () -> T, write: suspend () -> T): T = engine.writeInPlace(item, refused, write)
+    suspend fun <T> writeInPlace(item: MediaItem, refused: () -> T, write: suspend () -> T): T = engine.writeInPlace(item, refused, write).also { sweepLater() }
 
     /** Kept backups an hour old go: when the app comes to the foreground, and an hour after a backup is made ([sweepLater]). */
     suspend fun sweepExpired() {
@@ -159,6 +162,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         val kept = if (outcome.kept.isEmpty()) DateChange.NONE else store.set(outcome.kept)
         val copyDates = if (outcome.copyDates.isEmpty()) DateChange.NONE else store.setKeys(outcome.copyDates.map { (c, ms) -> c.key to ms })
         withContext(Dispatchers.Main.immediate) { gate.changed() }
+        sweepLater()
         return DateWriteResult(outcome, cleared, kept, copyDates)
     }
 
@@ -171,6 +175,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         store.undo(result.copyDates)
         withContext(Dispatchers.IO) { trashCopies(back.copies) }
         withContext(Dispatchers.Main.immediate) { gate.changed() }
+        sweepLater()
         return back
     }
 
@@ -190,7 +195,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
      * and be written over by bytes that were cut from the photo as it was before.
      */
     suspend fun removeLocation(item: MediaItem, mode: DateSaveMode): LocationOutcome =
-        PhotoWriteLocks.withLock(item.id) { removeLocationLocked(item, mode) }.also { if (it is LocationOutcome.Removed && it.undoable) sweepLater() }
+        PhotoWriteLocks.withLock(item.id) { removeLocationLocked(item, mode) }.also { sweepLater() }
 
     private suspend fun removeLocationLocked(item: MediaItem, mode: DateSaveMode): LocationOutcome = withContext(Dispatchers.IO) {
         val temp = File(app.cacheDir, "location-${System.nanoTime()}")

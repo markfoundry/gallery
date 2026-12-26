@@ -2,6 +2,7 @@ package com.markfoundry.gallery.actions
 
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,35 @@ class ExpirySweeperTest {
         val fp = Fingerprint.of(backups.pendingFile(id))
         backups.begin(BackupNote(id, false, "image/jpeg", "a.jpg", "DCIM/", fp, fp, BackupState.WRITING, 0))
         backups.keep(id)
+    }
+
+    /** A keep the app died in: the pending copy is the kept file and the note still says WRITING. */
+    private fun interruptedKeep(id: Long) {
+        kept(id)
+        backups.begin(backups.note(id)!!)
+    }
+
+    @Test
+    fun anInterruptedKeepGoesWhenItsHourEndsToo() = runBlocking {
+        interruptedKeep(3)
+        assertTrue("a write note that holds the original starts the timer", ExpirySweeper(scope, ::clock, graceMs = 10).arm(backups))
+        almostAnHourLater()
+        withTimeout(10_000) { while (backups.keptFile(3).exists()) delay(20) }
+        assertFalse(backups.keptFile(3).exists())
+        assertNull(backups.note(3))
+    }
+
+    @Test
+    fun anOriginalThatCannotBeRemovedIsTriedAgainLaterNotEveryFewSeconds() = runBlocking {
+        // A keep that was interrupted whose kept file is not what the note names: nothing settles it, and it stays due.
+        interruptedKeep(4)
+        backups.keptFile(4).writeBytes(byteArrayOf(9, 9, 9))
+        jump = OriginalBackups.KEEP_MS + 1_000
+        val looks = AtomicInteger()
+        ExpirySweeper(scope, { looks.incrementAndGet(); clock() }, graceMs = 10, stuckRetryMs = 400).arm(backups)
+        delay(1_300)
+        assertTrue("it stays due", backups.keptFile(4).exists() && backups.nextExpiryMs() != null)
+        assertTrue("about one look at once and one every 400 ms, not one every 10 ms: ${looks.get()}", looks.get() in 1..8)
     }
 
     @Test

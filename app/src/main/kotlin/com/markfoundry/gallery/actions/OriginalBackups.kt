@@ -106,6 +106,9 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
 
     fun keptFile(id: Long) = File(dir, "$id.orig")
 
+    /** A copy of the photo as it is, made for one comparison under the photo's lock ([ReplaceEngine]); it holds the location, so nothing keeps it. */
+    fun probeFile(id: Long) = File(dir, "$id.probe")
+
     private fun noteFile(id: Long) = File(dir, "$id.json")
 
     @Synchronized
@@ -173,10 +176,25 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         return if (DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT).toJson())) Finish.DONE else Finish.COULD_NOT_WRITE
     }
 
-    /** When the first kept backup expires (the hour of the oldest one), for the timer that deletes it; null with none. */
+    /**
+     * When [id]'s original, kept in `{id}.orig`, is to go: the hour of a kept backup; of a keep that was interrupted (a write note with no
+     * pending copy, whose kept file is what the write backed up); of the earlier original under an unfinished write ([BackupNote.older]).
+     * Null when there is no such file. A write note's own pending copy is never on a timer: it may be the only complete photo.
+     */
+    private fun expiryOf(id: Long): Long? {
+        val note = note(id) ?: return null
+        if (!keptFile(id).isFile) return null
+        return when {
+            note.state == BackupState.KEPT -> note.atMs + KEEP_MS
+            !pendingFile(id).isFile && note.keep -> note.atMs + KEEP_MS
+            note.older != null -> note.older.atMs + KEEP_MS
+            else -> null
+        }
+    }
+
+    /** When the first original in the folder is to go, for the timer and the job that delete it; null with none. */
     @Synchronized
-    fun nextExpiryMs(): Long? =
-        ids().mapNotNull { id -> note(id)?.takeIf { it.state == BackupState.KEPT && keptFile(id).isFile } }.minOfOrNull { it.atMs + KEEP_MS }
+    fun nextExpiryMs(): Long? = ids().mapNotNull(::expiryOf).minOrNull()
 
     /**
      * The write is done and checked, and an earlier replace of the same photo still has its backup ([previous]): that backup holds the
@@ -238,6 +256,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     /** Everything about [id] goes. */
     @Synchronized
     fun forget(id: Long) {
+        probeFile(id).delete()
         pendingFile(id).delete()
         keptFile(id).delete()
         noteFile(id).delete()
@@ -273,6 +292,8 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
      */
     @Synchronized
     fun sweepOne(id: Long): BackupNote? {
+        // A comparison copy outlives nothing but a kill in the middle of it.
+        probeFile(id).delete()
         val note = note(id)
         when {
             note == null -> forget(id)
@@ -310,11 +331,19 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         return interrupted
     }
 
-    /** Deletes the kept backup of [id] when it is an hour old ([kept] does it), and a kept note whose file is gone; a write note is left alone. */
+    /**
+     * Deletes the original of [id] once its hour is over: a kept backup ([kept] does it), a kept note whose file is gone, a keep that was
+     * interrupted ([finishKeep] deletes it once the hour is over), the earlier original under an unfinished write. The pending copy of a
+     * write note is never deleted here (it may be the only complete photo): the engine settles that at the next start. Needs no photo.
+     */
     @Synchronized
     fun expire(id: Long) {
-        if (note(id)?.state != BackupState.KEPT) return
-        if (!keptFile(id).isFile) forget(id) else kept(id)
+        val note = note(id) ?: return
+        when {
+            note.state == BackupState.KEPT -> if (!keptFile(id).isFile) forget(id) else kept(id)
+            !pendingFile(id).isFile && note.keep && hourOver(note.atMs) -> finishKeep(id)
+            note.older != null && keptFile(id).isFile && hourOver(note.older.atMs) -> keptFile(id).delete()
+        }
     }
 
     /** Bytes the folder holds now. */
