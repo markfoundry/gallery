@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -31,24 +32,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.components.dot.photoShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
-import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.TourSizes
-import com.markfoundry.gallery.ui.theme.isDot
 import kotlinx.coroutines.isActive
 import kotlin.math.min
 
-/** The viewer is black in every look; so is the stage the lift and zoom tips play on. Only the card over it follows the theme. */
-private val StageBlack = Color.Black
+/** The viewer is black in every look; so is the stage the lift and zoom tips play on (the overlay paints it). Only the card over it follows the theme. */
 private val OnStage = Color.White
 
 /** The time, in seconds, that a demo is at: a loop that runs only while the demo is on screen and stands still with reduced motion. */
@@ -66,17 +66,23 @@ private fun rememberClock(loopSeconds: Float, running: Boolean): Animatable<Floa
     return clock
 }
 
-/** The stage of the two viewer tips: black, with a quiet imitation of the viewer's bar. Decorative, hidden from TalkBack. */
+/**
+ * The stage of the two viewer tips: a quiet imitation of the viewer's bar and the picture, sized to the room it is given (the
+ * caller keeps the card out of it), so a small phone, a large font or a landscape window never overlaps the two. [reserve] is
+ * the height the demo needs under its picture (the labels). Decorative: hidden from TalkBack, the card says it in words.
+ */
 @Composable
-private fun Stage(modifier: Modifier = Modifier, content: @Composable (picture: androidx.compose.ui.unit.Dp) -> Unit) {
-    BoxWithConstraints(modifier.fillMaxSize().background(StageBlack).clearAndSetSemantics {}) {
-        Row(Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = Spacing.s), horizontalArrangement = Arrangement.SpaceBetween) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null, tint = OnStage.copy(alpha = BAR_ALPHA), modifier = Modifier.padding(Spacing.sm))
-            Icon(Icons.Outlined.MoreVert, contentDescription = null, tint = OnStage.copy(alpha = BAR_ALPHA), modifier = Modifier.padding(Spacing.sm))
+private fun Stage(reserve: Dp, modifier: Modifier = Modifier, content: @Composable (picture: Dp) -> Unit) {
+    Box(modifier.clearAndSetSemantics {}) {
+        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
+            Row(Modifier.fillMaxWidth().height(Spacing.touchTarget).padding(horizontal = Spacing.s), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null, tint = OnStage.copy(alpha = BAR_ALPHA))
+                Icon(Icons.Outlined.MoreVert, contentDescription = null, tint = OnStage.copy(alpha = BAR_ALPHA))
+            }
+            val room = maxHeight - Spacing.touchTarget - Spacing.m - reserve
+            val width = min(maxWidth.value * PICTURE_SHARE, min(TourSizes.demoPicture.value, room.value / PICTURE_ASPECT)).coerceAtLeast(MIN_PICTURE).dp
+            Box(Modifier.align(Alignment.TopCenter).padding(top = Spacing.touchTarget + Spacing.s)) { content(width) }
         }
-        // A 3:4 picture that leaves the lower part for the card.
-        val width = min(maxWidth.value * PICTURE_SHARE, min(TourSizes.demoPicture.value, maxHeight.value * PICTURE_HEIGHT_SHARE * 3f / 4f)).dp
-        Box(Modifier.align(Alignment.TopCenter).padding(top = maxHeight * TOP_SHARE)) { content(width) }
     }
 }
 
@@ -95,9 +101,9 @@ internal fun LiftDemo(modifier: Modifier = Modifier) {
     val ring = with(density) { TourSizes.pressRing.toPx() }
     val stroke = with(density) { TourSizes.ringStroke.toPx() }
     val chipRise = with(density) { Spacing.s.toPx() }
-    Stage(modifier) { width ->
+    Stage(reserve = TourSizes.actionChipHeight + Spacing.m, modifier = modifier) { width ->
         val height = width * PICTURE_ASPECT
-        Box(Modifier.size(width, height).clipToBounds().then(Modifier)) {
+        Box(Modifier.size(width, height).clipToBounds()) {
             Canvas(Modifier.fillMaxSize()) { drawLift(frame(), rise, ring, stroke) }
         }
         Row(
@@ -155,7 +161,7 @@ internal fun ZoomDemo(swipeDownToClose: Boolean, modifier: Modifier = Modifier) 
     val density = LocalDensity.current
     val tapRing = with(density) { TourSizes.tapRing.toPx() }
     val stroke = with(density) { TourSizes.ringStroke.toPx() }
-    Stage(modifier) { width ->
+    Stage(reserve = TourSizes.actionChipHeight + Spacing.m, modifier = modifier) { width ->
         val height = width * PICTURE_ASPECT
         Box(
             Modifier
@@ -168,7 +174,7 @@ internal fun ZoomDemo(swipeDownToClose: Boolean, modifier: Modifier = Modifier) 
                     translationY = away * size.height * AWAY_TRAVEL
                     alpha = 1f - away
                     clip = true
-                    shape = RoundedCornerShape(0.dp)
+                    shape = RectangleShape
                 },
         ) { SamplePictureFull(Modifier.fillMaxSize()) }
         Canvas(Modifier.size(width, height)) {
@@ -191,8 +197,7 @@ internal fun ZoomDemo(swipeDownToClose: Boolean, modifier: Modifier = Modifier) 
 private const val MS = 1000
 private const val PICTURE_ASPECT = 4f / 3f
 private const val PICTURE_SHARE = 0.72f
-private const val PICTURE_HEIGHT_SHARE = 0.5f
-private const val TOP_SHARE = 0.12f
+private const val MIN_PICTURE = 96f
 private const val BAR_ALPHA = 0.6f
 private const val CHIP_ALPHA = 0.16f
 private const val SCALE_UP = 0.06f
