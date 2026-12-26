@@ -1,7 +1,11 @@
 package com.markfoundry.gallery.ui.viewer.lift
 
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import com.markfoundry.gallery.ui.theme.MotionTokens
+import com.markfoundry.gallery.ui.viewer.ZoomState
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,42 +33,52 @@ class LiftGeometryTest {
         assertEquals("a scale under 1 (a rubber band) does not grow it", 72f / 1080f, LiftGeometry.slopOfLong(72f, 0.8f, pw, ph), 1e-6f)
     }
 
+    private fun zoomState() = ZoomState(exponentialDecay(), MotionTokens(reduced = true)).also {
+        it.container = Size(cw, ch)
+        it.imageSize = Size(4000f, 3000f)
+    }
+
+    private fun screenOf(z: ZoomState, u: Float, v: Float) =
+        LiftGeometry.toScreen(u, v, z.container.width, z.container.height, z.content.width, z.content.height, z.scale, z.offset.x, z.offset.y)
+
     @Test
-    fun aPointOfThePhotoGoesToTheScreenAndBackAtAnyZoomAndPan() {
-        for (scale in listOf(1f, 2f, 3.5f, 6f)) {
-            for ((ox, oy) in listOf(0f to 0f, 120f to -80f, -300f to 150f)) {
-                for ((u, v) in listOf(0.5f to 0.5f, 0.1f to 0.9f, 0.77f to 0.33f)) {
-                    val s = LiftGeometry.toScreen(u, v, cw, ch, pw, ph, scale, ox, oy)
-                    val back = LiftGeometry.toPhoto(s.x, s.y, cw, ch, pw, ph, scale, ox, oy)
-                    // Off the photo only when it was zoomed past the screen; that is what null says, and the point is still the same one.
-                    assertNotNull("scale $scale pan $ox,$oy point $u,$v", back)
-                    assertEquals(u, back!!.x, 1e-4f)
-                    assertEquals(v, back.y, 1e-4f)
-                }
-            }
-        }
+    fun aPointUnderThePinchStaysUnderItAsTheViewersOwnZoomStateMovesTheLayer() {
+        val z = zoomState()
+        // At rest the photo's point (0.5, 0.5) is the middle of the container.
+        assertEquals(cw / 2, screenOf(z, 0.5f, 0.5f).x, 1e-3f)
+        assertEquals(ch / 2, screenOf(z, 0.5f, 0.5f).y, 1e-3f)
+        // A pinch whose focal point is over the point (0.55, 0.45) of the photo, with a bit of pan on the way.
+        val start = screenOf(z, 0.55f, 0.45f)
+        var focal = Offset(start.x - cw / 2, start.y - ch / 2)
+        z.transform(focal, Offset(12f, -8f), 3f)
+        assertEquals(3f, z.scale, 1e-4f)
+        var now = screenOf(z, 0.55f, 0.45f)
+        assertEquals(start.x + 12f, now.x, 1e-2f)
+        assertEquals(start.y - 8f, now.y, 1e-2f)
+        // A second pinch about wherever the point is now, without a pan: the point stays where it is.
+        val before = now
+        focal = Offset(before.x - cw / 2, before.y - ch / 2)
+        z.transform(focal, Offset.Zero, 1.5f)
+        now = screenOf(z, 0.55f, 0.45f)
+        assertEquals(before.x, now.x, 1e-2f)
+        assertEquals(before.y, now.y, 1e-2f)
+        // And a pure pan moves it by exactly the pan.
+        z.transform(Offset.Zero, Offset(-20f, 15f), 1f)
+        val panned = screenOf(z, 0.55f, 0.45f)
+        assertEquals(before.x - 20f, panned.x, 1e-2f)
+        assertEquals(before.y + 15f, panned.y, 1e-2f)
     }
 
     @Test
-    fun aPressInTheLayerLandsWhereTheScreenModelSaysItIs() {
-        // Compose maps a finger on the screen into the zoomed layer: local = (screen - centre - offset) / scale + content / 2.
-        val scale = 3f
-        val ox = 200f
-        val oy = -100f
-        val sx = 700f
-        val sy = 900f
-        val localX = (sx - cw / 2 - ox) / scale + pw / 2
-        val localY = (sy - ch / 2 - oy) / scale + ph / 2
-        val pressed = LiftGeometry.press(localX, localY, pw, ph)!!
-        val viaScreen = LiftGeometry.toPhoto(sx, sy, cw, ch, pw, ph, scale, ox, oy)!!
-        assertEquals(viaScreen.x, pressed.x, 1e-4f)
-        assertEquals(viaScreen.y, pressed.y, 1e-4f)
-    }
-
-    @Test
-    fun aScreenPointOffThePhotoIsNotOnIt() {
-        assertNull(LiftGeometry.toPhoto(500f, 100f, cw, ch, pw, ph, 1f, 0f, 0f)) // above the fitted photo
-        assertNull(LiftGeometry.toPhoto(500f, 1000f, cw, ch, pw, ph, 0f, 0f, 0f))
+    fun theSubjectsBoxFollowsTheZoomedLayerOnTheScreen() {
+        val z = zoomState()
+        z.transform(Offset.Zero, Offset.Zero, 2f)
+        val a = screenOf(z, 0.25f, 0.25f)
+        val b = screenOf(z, 0.75f, 0.75f)
+        // Half the photo is half the zoomed layer: twice what it was at rest, which is half the fitted size.
+        assertEquals(0.5f * 2f * z.content.width, b.x - a.x, 1e-2f)
+        assertEquals(0.5f * 2f * z.content.height, b.y - a.y, 1e-2f)
+        assertEquals("the middle stays in the middle", cw / 2, (a.x + b.x) / 2, 1e-2f)
     }
 
     private fun origin(box: LiftBox, rowW: Float = 400f, rowH: Float = 96f) =

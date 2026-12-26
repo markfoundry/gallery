@@ -16,7 +16,7 @@ internal data class LiftBox(val left: Float, val top: Float, val right: Float, v
  * centre and moved by the pan offset; the box is centred in the [container]. So a screen point is
  * `container / 2 + offset + scale * (local - content / 2)` for a point `local` of the layer in the layer's own pixels.
  * A press is read in the layer's own pixels (Compose maps the finger there), so it is already through zoom and pan; the action row
- * is placed on the screen, so the subject's box goes the other way ([toScreen]). [toPhoto] is the inverse, for the tests to tie the two.
+ * is placed on the screen, so the subject's box goes the other way ([toScreen]); a test drives the viewer's own `ZoomState` through it.
  */
 internal object LiftGeometry {
     /** A press at ([x], [y]) in the layer's pixels, as fractions of the photo; null outside the photo. */
@@ -34,14 +34,6 @@ internal object LiftGeometry {
             containerW / 2 + offsetX + scale * (u - 0.5f) * contentW,
             containerH / 2 + offsetY + scale * (v - 0.5f) * contentH,
         )
-
-    /** The photo's point (fractions) under the screen position ([sx], [sy]); null when it is off the photo. */
-    fun toPhoto(sx: Float, sy: Float, containerW: Float, containerH: Float, contentW: Float, contentH: Float, scale: Float, offsetX: Float, offsetY: Float): LiftPoint? {
-        if (scale <= 0f || contentW <= 0f || contentH <= 0f) return null
-        val u = (sx - containerW / 2 - offsetX) / (scale * contentW) + 0.5f
-        val v = (sy - containerH / 2 - offsetY) / (scale * contentH) + 0.5f
-        return if (u < 0f || v < 0f || u > 1f || v > 1f) null else LiftPoint(u, v)
-    }
 
     /**
      * The top left corner for the action row: centred under the subject's [box] and kept [margin] inside the container's sides; [gap]
