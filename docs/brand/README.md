@@ -4,6 +4,8 @@ One mark: the Leaf bloom (five white leaves turning on a Persimmon tile). The de
 
 Everything here is generated. Nothing is drawn by hand and nothing is downloaded.
 
+The kit still draws the Leaf bloom. The app itself ships two launcher icons: the dark Bloom sunrise (Ink / Afterglow, the default) and its light sibling (Day / Daybreak, `tools/icon3d/light.sh`), chosen in Settings > Theme and colour > App icon: see `../ICON.md`, "Light and dark".
+
 ```
 tools/icon3d/apply.sh 1 round5 Persimmon White   # the app's icon layers, icon-512.png, icon-masks.png
 tools/icon3d/round5.sh "Photos"                  # this kit (and site/favicon.png, site/logo.png); the name is live text
