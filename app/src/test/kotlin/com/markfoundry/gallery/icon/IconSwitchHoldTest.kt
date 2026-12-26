@@ -144,6 +144,9 @@ class IconSwitchHoldTest {
         assertTrue(shareBody.contains("IconSwitchHold.take(\"share\")"))
         assertTrue(shareBody.contains("hold.release()"))
         assertTrue(shareBody.contains("invokeOnCompletion"))
+        // The date write (in the dialog's scope: several photos, with progress and Cancel).
+        val dates = source("ui/dates/DateEditDialog.kt")
+        assertTrue(Regex("""IconSwitchHold\.during\("date write"\) \{ files\.writeDates\(""").containsMatchIn(dates))
         // A Vault task.
         val vault = source("vault/VaultController.kt")
         val launch = vault.substring(vault.indexOf("private fun launchTask("))
