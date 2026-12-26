@@ -140,7 +140,7 @@ it downloads from the real host.
 
 ## Tests
 
-`SmartSetupTest`, `SmartSetupCopyTest`, `OnboardingStateTest`, `OnboardingCopyTest`, `SmartRowStateTest`,
+`SmartSetupTest`, `SmartSetupCopyTest`, `SmartFeaturesStepTest`, `OnboardingStateTest`, `OnboardingCopyTest`, `SmartRowStateTest`,
 `TourPlanTest`, `TourCopyTest`, `TourTimelineTest`, and the settings tests for the three keys (`AppSettingsTest`,
 `SettingsBackupTest`, `SettingsRegistryTest`). `MlPurityTest` keeps `ml/` free of Android classes; `PrivacyClaimsTest` keeps the
 words true (a line that names the two hosts must also say the download servers they hand over to).
@@ -154,7 +154,17 @@ models), the upgrader launch (flags reset, step shown once), Not now, all four t
 (and from the settings search), the Dot look in dark, landscape, a large font (1.5), reduced motion (the app started with animations off), and a rotation in
 the middle of the tour. The Live Text and Cutout files were copied into the app's model folder to see a model that is already here.
 
+Seen again after the review fixes (same emulator, Wi-Fi and mobile data off): Download on Wi-Fi after the entrance writes the three
+consents and sets `smartFeaturesAsked` and `smartSearchEnabled`; the status row says "wait for Wi-Fi" while the phone is offline;
+system Back on the step is Not now (asked, no consent file, Smart search off); with Cutout allowed but not on the phone the tour
+has three tips (Zoom, Search, Vault) and Back at the Vault tip ends it and leaves the Photos grid in place.
+
 Not checked: a real download from the real hosts, the status row while it is downloading with a moving percent and when all
-three are ready or one failed (the logic is unit tested), the "wait for a connection" wording, system Back as Not now on the
-step, TalkBack on a phone, the default look in dark, the Dot look in light, the demo clock resting when the phone's animation
-scale drops to 0 while the app is open (`rememberClock`), and any real phone.
+three are ready (the four-second hold) or one failed (the logic is unit tested, and the order in which WorkManager's work state
+and the models' own state arrive when the last file lands is not: if the work goes quiet first, the row can clear from
+"getting" without showing "ready"), the "wait to start" and "wait for a connection" wordings (they need a network to be on or
+off while work is queued, and nothing may download), a stray tap while the step is still coming in (the unit tests cover the
+rule, not a finger), TalkBack on a phone, the default look in dark, the Dot look in light, the demo clock resting when the
+phone's animation scale drops to 0 while the app is open (`rememberClock`), and any real phone. The connection the row reads is a
+snapshot taken whenever the models or the battery report, with no callback: if Wi-Fi drops while work sits queued, the row can
+keep saying "wait to start" until the next report.
