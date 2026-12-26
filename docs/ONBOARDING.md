@@ -78,8 +78,10 @@ most four times a second; nothing runs while there is no download. It reads the 
 work state), so there is one truth. Calm colours, never the error colour.
 
 The three downloads are queued together, smallest first in the order they are enqueued, and then run side by side: each model
-keeps its own unique work (so the per-model rows in Settings still work) and the row adds them up. A model that fails for good or
-is cancelled drops out of the sum; one that is stopped for Wi-Fi or battery keeps its place.
+keeps its own unique work (so the per-model rows in Settings still work) and the row adds them up. Only models that have or had
+work in this download count (after **Not now**, a later download of Cutout alone shows Cutout's own percent and reaches ready). A
+model that is cancelled drops out of the sum; one that fails stays in it (the row says so, with **Try again**, also after a
+relaunch); one that is stopped for Wi-Fi or battery keeps its place.
 
 ## The tour
 

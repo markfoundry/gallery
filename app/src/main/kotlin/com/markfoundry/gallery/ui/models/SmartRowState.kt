@@ -146,7 +146,11 @@ class SmartRowTracker {
         }
         if (baseline == null && parts.any(SmartRows::hasWork)) baseline = parts.filter { it.ui == ModelUi.Ready }.map { it.id }.toSet()
         val started = baseline != null
-        if (started) parts.filter(SmartRows::hasWork).mapTo(worked) { it.id }
+        if (started) {
+            // A model that was cancelled (back to missing) is no longer part of this download: the others can still reach ready.
+            worked.retainAll { id -> parts.any { it.id == id && (it.ui == ModelUi.Ready || SmartRows.hasWork(it)) } }
+            parts.filter(SmartRows::hasWork).mapTo(worked) { it.id }
+        }
         val view = if (started) SmartRows.of(parts, batteryLow, baseline.orEmpty(), worked, connection) else null
         val shown = passed
         when {

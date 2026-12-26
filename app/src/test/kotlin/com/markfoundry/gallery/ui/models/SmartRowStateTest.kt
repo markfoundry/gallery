@@ -323,6 +323,18 @@ class SmartRowStateTest {
     }
 
     @Test
+    fun aModelCancelledMidwayLeavesTheCountAndTheOthersStillReachReady() {
+        val t = SmartRowTracker()
+        t.look(everyoneWaiting, at = 0)
+        // Smart search is cancelled in Settings while the other two go on.
+        val v = t.look(parts(ModelUi.Downloading(0, cutout.totalBytes), waiting, missing), at = 10)!!
+        assertEquals(cutout.totalBytes + ocr.totalBytes, v.totalBytes)
+        val done = t.look(parts(ModelUi.Ready, ModelUi.Ready, missing), at = 20)!!
+        assertEquals(SmartRowKind.READY, done.kind)
+        assertEquals(cutout.totalBytes + ocr.totalBytes, done.totalBytes)
+    }
+
+    @Test
     fun aFailureFromAnEarlierRunShowsAfterARelaunchWithNothingRunning() {
         val t = SmartRowTracker()
         val v = t.look(parts(ModelUi.Ready, ModelUi.Ready, failed), at = 0)!!
