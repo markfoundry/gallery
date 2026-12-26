@@ -142,4 +142,58 @@ class DecontaminatorTest {
         assertTrue("some pixels were newly covered", checked > 0)
         assertTrue("worst green $worst of 220 in the background", worst < 90)
     }
+
+    private fun flat(w: Int, h: Int, colourAt: (Int, Int) -> Int): PixelSource {
+        val pixels = IntArray(w * h) { colourAt(it % w, it / w) }
+        return object : PixelSource {
+            override val width = w
+            override val height = h
+            override fun readRows(firstRow: Int, rows: Int, into: IntArray) = System.arraycopy(pixels, firstRow * w, into, 0, rows * w)
+        }
+    }
+
+    @Test
+    fun anInsidePixelJustUnderFullAlphaIsNotAveragedWithItsNeighbours() {
+        // A subject of 255 with one pixel at 247 (sure foreground starts at 243) in a colour of its own: it is inside, so it must come out as it is.
+        val w = 40
+        val h = 9
+        val own = (0xFF shl 24) or (10 shl 16) or (200 shl 8) or 90
+        val source = flat(w, h) { x, y -> if (x == 20 && y == 4) own else (0xFF shl 24) or (200 shl 16) or (30 shl 8) or 30 }
+        val alpha = ByteArray(w * h) { if (it % w == 20 && it / w == 4) 247.toByte() else 255.toByte() }
+        val row = IntArray(w)
+        source.readRows(4, 1, row)
+        Decontaminator(source, alpha, alpha, radius = 4).apply(4, row)
+        assertEquals(own, row[20])
+        assertTrue("the edge ends below where the sure foreground starts", Decontaminator.EDGE_MAX < Trimap.SURE_FOREGROUND_BYTE)
+        assertEquals("243 is the trimap's own line (0.95 of 255, rounded up)", 243, Trimap.SURE_FOREGROUND_BYTE)
+    }
+
+    @Test
+    fun anInsidePixelAt247KeepsItsColourThroughTheRenderToo() {
+        val w = 60
+        val h = 24
+        val own = (0xFF shl 24) or (10 shl 16) or (200 shl 8) or 90
+        val source = flat(w, h) { x, y -> if (x == 20 && y == 12) own else (0xFF shl 24) or (200 shl 16) or (30 shl 8) or 30 }
+        val alpha = ByteArray(w * h) { i -> if (i % w >= 40) 0 else if (i % w == 20 && i / w == 12) 247.toByte() else 255.toByte() }
+        val render = CutoutRender(source, alpha, featherAmount = 0f, sticker = false)
+        val row = IntArray(render.width).also { render.readRow(12, it) }
+        assertEquals(own and 0xFFFFFF, row[20] and 0xFFFFFF)
+        assertEquals(247, row[20] ushr 24)
+    }
+
+    @Test
+    fun aFaintHazePixelUnderTheVisibleLineNeverFeedsANeighboursColour() {
+        // x = 5 is half visible and green; x = 6 has alpha 3 (written as nothing later) and is red. Green's estimate must not hold any red.
+        val w = 12
+        val h = 5
+        val green = (0xFF shl 24) or (255 shl 8)
+        val red = (0xFF shl 24) or (255 shl 16)
+        val source = flat(w, h) { x, _ -> if (x == 6) red else green }
+        val alpha = ByteArray(w * h) { if (it % w == 5) 128.toByte() else if (it % w == 6) 3 else 0 }
+        val row = IntArray(w)
+        source.readRows(2, 1, row)
+        Decontaminator(source, alpha, alpha, radius = 3).apply(2, row)
+        assertEquals("no red in the estimate", 0, r(row[5]))
+        assertEquals(255, g(row[5]))
+    }
 }

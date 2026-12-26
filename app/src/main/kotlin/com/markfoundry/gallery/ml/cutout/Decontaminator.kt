@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
  * Takes the old background out of the edge colours. A pixel on the edge is a mix of the subject and what was behind it, so
  * cut out and laid on another colour it keeps a rim of the old one (the green line round a dark shape in docs/CUTOUT.md).
  * The colour the subject itself has there is estimated from its neighbours, weighted by their alpha: F = blur(I * alpha) / blur(alpha)
- * (the "blur fusion" foreground estimate), and an edge pixel (alpha from [Compositing.MIN_ALPHA] to [EDGE_MAX]) is given F in place of
+ * (the "blur fusion" foreground estimate), and an edge pixel (alpha from [Compositing.MIN_ALPHA] to [EDGE_MAX], just under where the trimap's sure foreground starts) is given F in place of
  * its own colour (also the pixels a soft edge laid over the background: the weights are the matte before it). Pixels that are sure foreground keep theirs, and pixels under [Compositing.MIN_ALPHA] are never touched here (they
  * are written as 0 later, so no colour of the background is under them).
  *
@@ -107,7 +107,8 @@ class Decontaminator(
         val base = r * w
         for (x in 0 until w) {
             val a = subject[base + x].toInt() and 0xFF
-            if (a == 0) continue
+            // Under MIN_ALPHA a pixel is written as (0, 0, 0, 0): it is not subject, so its colour must not reach a neighbour's estimate.
+            if (a < Compositing.MIN_ALPHA) continue
             val c = pixels[x]
             colA[x] += sign * a
             colR[x] += sign * a * ((c shr 16) and 0xFF)
@@ -117,8 +118,12 @@ class Decontaminator(
     }
 
     companion object {
-        /** A pixel at this alpha or more is taken as the subject's own colour and left alone. Taste. */
-        const val EDGE_MAX = 250
+        /**
+         * A pixel above this alpha is taken as the subject's own colour and left alone: one below where the trimap's sure foreground
+         * starts ([Trimap.SURE_FOREGROUND_BYTE], 243), so the inside of the subject is never averaged with its neighbours (a window of
+         * 0.5% of the long side would blur it). The edge pixels the refine decides are above this only a pixel or two from the edge.
+         */
+        val EDGE_MAX: Int = Trimap.SURE_FOREGROUND_BYTE - 1
 
         /** The window's radius as a share of the long side (0.5%, at least 2 px): wide enough to reach the subject's own colour past the soft edge. Taste. */
         const val RADIUS_SHARE = 0.005f
