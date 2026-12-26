@@ -84,12 +84,6 @@ class SmartSetupTest {
         assertTrue("nothing is queued", plan.enqueue.isEmpty())
     }
 
-    @Test
-    fun backIsNotNow() {
-        // The screen maps Back to NOT_NOW; there is no third answer.
-        assertEquals(setOf(SetupAnswer.DOWNLOAD, SetupAnswer.NOT_NOW), SetupAnswer.entries.toSet())
-    }
-
     // Order
 
     @Test

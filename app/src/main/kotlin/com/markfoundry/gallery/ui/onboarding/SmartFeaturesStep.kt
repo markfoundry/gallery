@@ -2,6 +2,8 @@ package com.markfoundry.gallery.ui.onboarding
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -84,6 +86,17 @@ internal object SmartStepMotion {
 
     /** The step leaves with a 150 ms cross-fade to the grid. */
     const val LEAVE_MS = 150
+
+    /**
+     * Whether the entrance of [items] is over: every one at its end and none still moving. The two buttons ignore a tap before
+     * that, so a stray touch while the step is still coming in cannot allow 175 MB.
+     */
+    fun finished(items: List<Animatable<Float, AnimationVector1D>>): Boolean = items.all { !it.isRunning && it.value >= 1f }
+}
+
+/** What the step's Back means: the same as "Not now" (nothing allowed, nothing queued, the question is over). */
+internal object SmartStepAnswers {
+    val BACK = SetupAnswer.NOT_NOW
 }
 
 /** What the phone is doing that the download will wait for, read when the step shows and again whenever the app comes back. */
@@ -115,7 +128,7 @@ fun SmartFeaturesGate(visible: Boolean, onAnswer: (SetupAnswer) -> Unit, modifie
         onAnswer(a)
     }
     AnimatedVisibility(visible, modifier, exit = fadeOut(motion.tweenOrFade(SmartStepMotion.LEAVE_MS))) {
-        BackHandler { answer(SetupAnswer.NOT_NOW) }
+        BackHandler { answer(SmartStepAnswers.BACK) }
         SmartFeaturesStep(::answer)
     }
 }
@@ -159,6 +172,10 @@ fun SmartFeaturesStep(onAnswer: (SetupAnswer) -> Unit, modifier: Modifier = Modi
     fun Modifier.line(i: Int) = entering({ text[i].value }, rise)
     val title = remember { FocusRequester() }
     LaunchedEffect(Unit) { title.requestFocus() }
+    // Read when a button is tapped, not while drawing: a tap before the entrance is over is ignored.
+    fun answer(a: SetupAnswer) {
+        if (SmartStepMotion.finished(art) && SmartStepMotion.finished(text)) onAnswer(a)
+    }
     val helpers = SmartSetupCopy.helpers(connection, batteryLow, mobileAllowed)
     val dot = LocalUiStyle.current.isDot
 
@@ -201,13 +218,13 @@ fun SmartFeaturesStep(onAnswer: (SetupAnswer) -> Unit, modifier: Modifier = Modi
             }
             Column(Modifier.navigationBarsPadding().padding(horizontal = Spacing.l).padding(bottom = Spacing.m).line(SmartStepMotion.TEXT_ITEMS - 1)) {
                 Button(
-                    onClick = { onAnswer(SetupAnswer.DOWNLOAD) },
+                    onClick = { answer(SetupAnswer.DOWNLOAD) },
                     contentPadding = ButtonDefaults.MediumContentPadding,
                     modifier = Modifier.fillMaxWidth().heightIn(min = ButtonDefaults.MediumContainerHeight),
                 ) { Text(dotCase(SmartSetupCopy.downloadLabel(mobileAllowed)), textAlign = TextAlign.Center) }
                 for (line in helpers) Helper(line, if (line == SmartSetupCopy.LOW_BATTERY) Icons.Outlined.BatteryAlert else Icons.Outlined.SignalCellularAlt)
                 TextButton(
-                    onClick = { onAnswer(SetupAnswer.NOT_NOW) },
+                    onClick = { answer(SetupAnswer.NOT_NOW) },
                     modifier = Modifier.fillMaxWidth().padding(top = Spacing.xs).heightIn(min = Spacing.touchTarget),
                 ) { Text(dotCase(SmartSetupCopy.NOT_NOW)) }
                 Text(
