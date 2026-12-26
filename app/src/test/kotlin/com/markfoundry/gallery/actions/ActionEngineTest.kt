@@ -206,7 +206,7 @@ class ActionEngineTest {
     }
 
     @Test
-    fun ifEverythingWasRestoredTheDeleteDoesNothingAndAsksNothing() = runBlocking {
+    fun ifEverythingWasRestoredTheDeleteIsANoOpAndAsksNoOne() = runBlocking {
         val (library, screen) = trashWithTwoRestored(canManage = false)
         library.trashed.clear()
         engine(library, screen, scope).run(BulkKind.DELETE, items(3), onlyStillTrashed = true)!!.join()
@@ -216,7 +216,7 @@ class ActionEngineTest {
     }
 
     @Test
-    fun ifTheTrashCannotBeReadNothingIsDeletedAndTheStopIsReported() = runBlocking {
+    fun ifTheTrashCannotBeReadNoItemIsDeletedAndTheStopIsReported() = runBlocking {
         val (library, screen) = trashWithTwoRestored()
         library.trashReadFails = true
         engine(library, screen, scope).run(BulkKind.DELETE, items(3), onlyStillTrashed = true)!!.join()

@@ -515,7 +515,7 @@ class VaultTest {
     }
 
     @Test
-    fun aWrongLastFourWritesNothing() {
+    fun aWrongLastFourLeavesTheKeyFileAlone() {
         val (v, old) = env.created()
         val draft = v.draft()
         val before = keysHash()
@@ -556,7 +556,7 @@ class VaultTest {
     }
 
     @Test
-    fun aSecondConfirmOfTheSameCodeIsHarmlessAndWritesNothing() {
+    fun aSecondConfirmOfTheSameCodeIsHarmlessAndDoesNotWriteAgain() {
         val (v, _) = env.created()
         val draft = v.draft()
         assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))

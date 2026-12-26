@@ -156,7 +156,7 @@ class VaultControllerTest {
     }
 
     @Test
-    fun deletingAfterTheVaultLockedDoesNothingAndDoesNotCrash() {
+    fun deletingAfterTheVaultLockedIsANoOpAndDoesNotCrash() {
         val (vault, _) = env.created()
         val c = VaultController(vault, scope)
         val items = threeItems(c, vault)
