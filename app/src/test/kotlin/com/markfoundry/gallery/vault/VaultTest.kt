@@ -2,6 +2,7 @@ package com.markfoundry.gallery.vault
 
 import java.io.File
 import java.io.IOException
+import java.security.ProviderException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -533,13 +534,43 @@ class VaultTest {
         env.durability.failSync = { true }
         assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text))
         val before = keysHash()
-        assertEquals(Vault.PinChange.NotSaved, v.changePin(null, "246813", "246813"))
+        assertEquals(Vault.PinChange.NotSaved(outOfSpace = false), v.changePin(null, "246813", "246813"))
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        assertEquals(Vault.PinChange.NotSaved(outOfSpace = true), v.changePin(null, "246813", "246813")) // the page says to free up space
         assertEquals(before, keysHash())
         assertTrue((v.state.value as VaultState.Open).mustChangePin) // still asked for a new PIN
         env.durability.failSync = null
         assertEquals(Vault.PinChange.Changed, v.changePin(null, "246813", "246813"))
         v.lock()
         assertEquals(UnlockResult.Opened, v.unlockWithPin("246813"))
+    }
+
+    /** The phone's key, which can be told to fail when the PIN wrapper is sealed again. */
+    private class FlakyDeviceKey(private val real: DeviceKey) : DeviceKey by real {
+        var failSeal: (() -> Throwable)? = null
+
+        override fun seal(plain: ByteArray, ad: ByteArray): ByteArray {
+            failSeal?.let { throw it() }
+            return real.seal(plain, ad)
+        }
+    }
+
+    @Test
+    fun aKeystoreThatCannotSealTheNewPinIsRefusedNotACrashAndNothingWasWritten() {
+        val flaky = FlakyDeviceKey(env.device)
+        val v = Vault(File(env.dir, "vault"), VaultPlatform(flaky, env.bio, Argon2id, TEST_KDF_PARAMS, env.clock, env.durability))
+        val draft = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
+        assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.recoveryCode.text))
+        val before = keysHash()
+        for (failure in listOf<() -> Throwable>({ ProviderException("could not generate the device key") }, { KeyUnavailableException("device key missing") }, { java.security.GeneralSecurityException("keystore") })) {
+            flaky.failSeal = failure
+            assertEquals(Vault.PinChange.NotSaved(outOfSpace = false), v.changePin(null, "246813", "246813"))
+            assertEquals(before, keysHash())
+        }
+        flaky.failSeal = null
+        assertEquals(Vault.PinChange.Changed, v.changePin(null, "246813", "246813"))
     }
 
     @Test

@@ -268,7 +268,7 @@ internal fun NewPinFlow(controller: VaultController, onClose: () -> Unit) {
                             }
                             is Vault.PinChange.Refused -> PinVerdict.Rejected(VaultCopy.pinProblem(r.problem))
                             is Vault.PinChange.Denied -> PinVerdict.Rejected(VaultCopy.unlockMessage(r.reason) ?: VaultCopy.PIN_MISMATCH)
-                            Vault.PinChange.NotSaved -> PinVerdict.Rejected(VaultCopy.PIN_NOT_SAVED)
+                            is Vault.PinChange.NotSaved -> PinVerdict.Rejected(VaultCopy.pinNotSaved(r.outOfSpace))
                         }
                     },
                     header = { VaultHeadline(Icons.Outlined.LockReset, VaultCopy.CONFIRM_TITLE) },

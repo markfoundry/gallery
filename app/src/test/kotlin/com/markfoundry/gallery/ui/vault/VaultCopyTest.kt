@@ -60,6 +60,12 @@ class VaultCopyTest {
     }
 
     @Test
+    fun aNewPinThatCouldNotBeSavedSaysToFreeUpSpaceOnlyWhenThatIsTheCause() {
+        assertEquals("Could not save the new PIN. Free up space and try again.", VaultCopy.pinNotSaved(outOfSpace = true))
+        assertEquals("Could not save the new PIN. Try again.", VaultCopy.pinNotSaved(outOfSpace = false))
+    }
+
+    @Test
     fun noClaimWordsAppear() {
         val all = listOf(
             VaultCopy.uninstallWarning("Photos"), VaultCopy.exportWarning("Photos"), VaultCopy.RECOVERY_INTRO,

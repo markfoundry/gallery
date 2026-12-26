@@ -55,7 +55,8 @@ object VaultCopy {
 
     /** A PIN try is refused while the phone is full: the try could not be counted. The recovery code is not counted, so it still works. */
     const val NO_SPACE_PIN = "Free up space to try your PIN"
-    const val PIN_NOT_SAVED = "Could not save the new PIN. Free up some space and try again."
+    fun pinNotSaved(outOfSpace: Boolean) =
+        if (outOfSpace) "Could not save the new PIN. Free up space and try again." else "Could not save the new PIN. Try again."
 
     fun unlockMessage(r: UnlockResult): String? = when (r) {
         UnlockResult.Opened, UnlockResult.NotSetUp -> null

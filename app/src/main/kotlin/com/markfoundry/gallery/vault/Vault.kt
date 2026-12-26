@@ -1,11 +1,13 @@
 package com.markfoundry.gallery.vault
 
+import com.markfoundry.gallery.isOutOfSpace
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.GeneralSecurityException
+import java.security.ProviderException
 import javax.crypto.Cipher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -352,8 +354,11 @@ class Vault(
         /** The current PIN was not accepted (WrongPin, Wait, PinUnavailable or Wiped). */
         data class Denied(val reason: UnlockResult) : PinChange
 
-        /** The new PIN could not be written (a full disk): the old PIN, or the recovery-code open, still stands. Try again. */
-        data object NotSaved : PinChange
+        /**
+         * The new PIN could not be written, so nothing changed: the old PIN, or the recovery-code open, still stands. Try again.
+         * [outOfSpace]: the phone is full (the page says to free up space); else the Keystore or the file failed some other way.
+         */
+        data class NotSaved(val outOfSpace: Boolean) : PinChange
     }
 
     /** An action that needs the current PIN even while open: done, or why the PIN was refused. */
@@ -377,8 +382,12 @@ class Vault(
         }
         try {
             hierarchy.changePin(open.store.keys(), pin)
-        } catch (_: IOException) {
-            return PinChange.NotSaved
+        } catch (e: IOException) {
+            return PinChange.NotSaved(e.isOutOfSpace())
+        } catch (e: GeneralSecurityException) { // the phone's key is gone: sealing makes a new one, and can fail
+            return PinChange.NotSaved(e.isOutOfSpace())
+        } catch (e: ProviderException) { // the Keystore could not make or use the key (a full disk)
+            return PinChange.NotSaved(e.isOutOfSpace())
         }
         // Whoever changes the PIN has proved who they are (the old PIN, or the recovery code): no count from before may survive.
         throttle.reset()

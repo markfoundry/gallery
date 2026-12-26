@@ -78,13 +78,16 @@ class FakeClock(var wall: Long = 1_800_000_000_000L, var elapsed: Long = 5_000L)
 class FaultyDurability : Durability {
     var failSync: ((FileOutputStream) -> Boolean)? = null
 
+    /** What the failed write says: Android words a full disk as ENOSPC, "No space left on device". */
+    var failMessage = "fsync failed"
+
     /** Deleting fails too (a file system that is read-only or broken, not just full). */
     var failRemove = false
 
     override fun remove(file: File): Boolean = if (failRemove) false else file.delete()
 
     override fun syncFile(out: FileOutputStream) {
-        if (failSync?.invoke(out) == true) throw IOException("fsync failed")
+        if (failSync?.invoke(out) == true) throw IOException(failMessage)
         out.fd.sync()
     }
 

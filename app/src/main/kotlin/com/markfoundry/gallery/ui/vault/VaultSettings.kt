@@ -222,7 +222,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                                 }
                                 is Vault.PinChange.Refused -> PinVerdict.Rejected(VaultCopy.pinProblem(r.problem))
                                 is Vault.PinChange.Denied -> denied(r.reason)
-                                Vault.PinChange.NotSaved -> PinVerdict.Rejected(VaultCopy.PIN_NOT_SAVED)
+                                is Vault.PinChange.NotSaved -> PinVerdict.Rejected(VaultCopy.pinNotSaved(r.outOfSpace))
                             }
                         },
                         header = { VaultHeadline(Icons.Outlined.LockReset, VaultCopy.NEW_PIN_AGAIN) },

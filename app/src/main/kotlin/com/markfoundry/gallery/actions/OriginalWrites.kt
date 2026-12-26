@@ -16,6 +16,7 @@ import com.markfoundry.gallery.data.DateChange
 import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.fileDateMs
+import com.markfoundry.gallery.isOutOfSpace
 import com.markfoundry.gallery.ui.thumbs.ThumbVersions
 import java.io.File
 import java.io.FileOutputStream
@@ -59,14 +60,6 @@ internal fun OriginalPort.copyOriginalOrProblem(item: MediaItem, to: File): Repl
 } catch (_: SecurityException) {
     ReplaceProblem.GONE
 }
-
-/** What the words of a failure and of its causes say: the same markers the backup target reads for a full drive. */
-internal fun Throwable.isOutOfSpace(): Boolean {
-    val text = generateSequence(this) { it.cause }.take(OUT_OF_SPACE_CAUSES).mapNotNull { it.message }.joinToString(" | ")
-    return "ENOSPC" in text || "No space left" in text || "EDQUOT" in text
-}
-
-private const val OUT_OF_SPACE_CAUSES = 5
 
 /** How "Remove location" went. */
 sealed interface LocationOutcome {
