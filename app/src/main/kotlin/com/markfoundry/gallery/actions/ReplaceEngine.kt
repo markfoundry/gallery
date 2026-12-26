@@ -328,6 +328,11 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 when (foreignSave(item, note, pending, now)) {
                     null -> return false
                     true -> {
+                        // The pending copy is the only complete copy of what was there before our write. It stays as the kept original while
+                        // that hour lasts; any other way it goes (a date write, a chained write, an hour that is over), it is saved as a copy
+                        // first, and when that cannot be done the note waits for a later start.
+                        val becomesKept = note.keep && older == null && !backups.hourOver(note.atMs)
+                        if (!becomesKept && !port.saveAsCopy(item, pending, CopyNames.original(item.name))) return false
                         when {
                             note.keep && older == null -> keepFromRecovery(note)
                             older != null -> backups.drop(note.id, older)
@@ -356,7 +361,8 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
      * false, or null when that cannot be told (the photo cannot be copied to compare), in which case nothing is written or deleted.
      */
     private fun foreignSave(item: MediaItem, note: BackupNote, pending: File, now: Fingerprint): Boolean? {
-        if (now.size <= note.target.size) return false
+        // A photo of exactly the target's length that is not the target is not a cut-short write (they leave less): another app's save.
+        if (now.size < note.target.size) return false
         if (now.size > maxOf(note.original.size, note.target.size)) return true
         val probe = backups.probeFile(note.id)
         try {

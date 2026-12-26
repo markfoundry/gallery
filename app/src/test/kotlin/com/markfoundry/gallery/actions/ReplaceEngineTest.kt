@@ -94,11 +94,23 @@ class ReplaceEngineTest {
         /** Runs just before each real write (something the test needs to happen while the write is under way). */
         var onWrite: (() -> Unit)? = null
 
-        /** The photo cannot be copied out for a comparison (the provider is busy). */
+        /** The photo cannot be copied out for a comparison (the provider is busy): a part of it is written, then the copy fails. */
         var probeFails = false
 
+        /** The comparison copy comes out one byte short and says it worked. */
+        var probeShort = false
+
         override fun copyOriginal(item: MediaItem, to: File): Boolean {
-            if (probeFails && to.name.endsWith(".probe")) return false
+            if (to.name.endsWith(".probe")) {
+                if (probeFails) {
+                    to.writeBytes(original.readBytes().copyOf(10))
+                    return false
+                }
+                if (probeShort) {
+                    to.writeBytes(original.readBytes().let { it.copyOf(it.size - 1) })
+                    return true
+                }
+            }
             to.writeBytes(if (badCopy) old.copyOf(old.size - 1) else original.readBytes())
             return true
         }
@@ -1159,8 +1171,10 @@ class ReplaceEngineTest {
         assertArrayEquals("the camera original is still kept", old, backups.keptFile(item.id).readBytes())
         assertEquals(BackupState.KEPT, backups.note(item.id)!!.state)
         assertEquals("it still names the first edit, so it is not put over the other app's photo", Fingerprint.of(new.inputStream()), backups.note(item.id)!!.target)
+        assertArrayEquals("the first edit, the pending copy that goes, is saved as a copy first", new, phone.copies.single().second)
         assertEquals(ReplaceOutcome.Failed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY), runBlocking { engine.undo(item) })
-        assertArrayEquals(old, phone.copies.single().second)
+        assertArrayEquals(old, phone.copies.last().second)
+        assertEquals(2, phone.copies.size)
         assertArrayEquals(other, phone.original.readBytes())
     }
 
@@ -1174,7 +1188,7 @@ class ReplaceEngineTest {
         assertEquals(0, runBlocking { restart().recover(now) })
         assertArrayEquals(other, phone.original.readBytes())
         assertTrue(backups.dir.listFiles()!!.isEmpty())
-        assertTrue(phone.copies.isEmpty())
+        assertArrayEquals("what was there before the write is saved as a copy before it goes", old, phone.copies.single().second)
     }
 
     /** The edit (5,000 -> 3,000 bytes) dies at 1,000 and putting the original back is cut at 4,000, and no copy can be saved: the photo is a start of the ORIGINAL, longer than the edit. */
@@ -1255,6 +1269,85 @@ class ReplaceEngineTest {
         phone.probeFails = false
         assertEquals(1, runBlocking { restart().recover(now) })
         assertArrayEquals(old, phone.original.readBytes())
+    }
+
+    @Test
+    fun aComparisonCopyThatCameOutShortLeavesThePhotoAloneToo() {
+        editWhosePutBackWasCutShort()
+        phone.probeShort = true
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertArrayEquals(old.copyOf(4_000), phone.original.readBytes())
+        assertTrue(backups.pendingFile(item.id).isFile)
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        assertFalse(backups.probeFile(item.id).exists())
+        assertTrue(phone.copies.isEmpty())
+    }
+
+    /** A put-back that power loss cut short: the size is ahead of the data, the last 1,000 bytes are zeros. Nothing of ours writes that. */
+    private fun putBackWithATailOfZeros() {
+        phone.original.writeBytes(old.copyOf(4_000).also { it.fill(0, 3_000, 4_000) })
+    }
+
+    @Test
+    fun aDateWritesPendingCopyIsSavedAsACopyBeforeItGoesWhenThePhotoIsNotACleanStartOfIt() {
+        editWhosePutBackWasCutShort(keep = false)
+        putBackWithATailOfZeros()
+        val photo = phone.original.readBytes()
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertArrayEquals("the photo is not written over", photo, phone.original.readBytes())
+        assertArrayEquals("the only complete original is a copy before the pending file goes", old, phone.copies.single().second)
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aReplacesPendingCopyWhoseHourIsOverIsSavedAsACopyBeforeItGoes() {
+        editWhosePutBackWasCutShort()
+        putBackWithATailOfZeros()
+        now += OriginalBackups.KEEP_MS + 1
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertArrayEquals(old, phone.copies.single().second)
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aReplacesPendingCopyWithinItsHourBecomesTheKeptOriginalAndNeedsNoCopy() {
+        editWhosePutBackWasCutShort()
+        putBackWithATailOfZeros()
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertTrue(phone.copies.isEmpty())
+        assertArrayEquals(old, backups.keptFile(item.id).readBytes())
+        assertEquals(BackupState.KEPT, backups.note(item.id)!!.state)
+    }
+
+    @Test
+    fun aPendingCopyThatCannotBeSavedAsACopyWaitsForALaterStartInsteadOfGoing() {
+        editWhosePutBackWasCutShort(keep = false)
+        putBackWithATailOfZeros()
+        phone.saveWorks = false
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertArrayEquals("the only complete original is still there", old, backups.pendingFile(item.id).readBytes())
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        assertTrue(phone.copies.isEmpty())
+        phone.saveWorks = true
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertArrayEquals(old, phone.copies.single().second)
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aPhotoOfExactlyTheEditsLengthThatIsNotTheEditIsAnotherAppsSaveNotACutShortWrite() {
+        // Remove location writes the same number of bytes: the edit is as long as the original, so no cut-short write is that long.
+        val same = File(dir, "same.jpg").apply { writeBytes(ByteArray(old.size) { (it * 13 + 1).toByte() }) }
+        phone.dieMidWrite = true
+        died { runBlocking { engine.replace(item, same) } }
+        phone.dieMidWrite = false
+        val other = ByteArray(old.size) { (it * 3 + 9).toByte() }
+        phone.original.writeBytes(other)
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertArrayEquals("another app's save of the same length is not written over, with the location back in it", other, phone.original.readBytes())
+        assertArrayEquals(old, backups.keptFile(item.id).readBytes())
+        assertEquals(BackupState.KEPT, backups.note(item.id)!!.state)
+        assertTrue(phone.copies.isEmpty())
     }
 
     @Test
