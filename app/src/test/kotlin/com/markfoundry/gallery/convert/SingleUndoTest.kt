@@ -66,9 +66,11 @@ class SingleUndoTest {
         }
 
         var withLater = false
+        var savedAsCopy = false
 
         override suspend fun putOriginalBack(id: Long): SingleUndo.PutBack {
             calls += "putback $id"
+            if (savedAsCopy) return SingleUndo.PutBack.SAVED_AS_COPY
             return if (!putBackWorks) SingleUndo.PutBack.FAILED else if (withLater) SingleUndo.PutBack.DONE_WITH_LATER else SingleUndo.PutBack.DONE
         }
     }
@@ -150,6 +152,9 @@ class SingleUndoTest {
         // The kept original also covered a later change of the same photo (a removed location): the words say it went too.
         assertEquals(SingleUndo.UNDONE_REPLACE_ALL, SingleUndo.run(SingleUndo.plan(SingleDone.CompressedReplace(3)), Port().apply { withLater = true }).text)
         assertEquals(SingleUndo.NOT_PUT_BACK, SingleUndo.run(SingleUndo.plan(SingleDone.CompressedReplace(3)), Port(putBackWorks = false)).text)
+        val savedAsCopy = SingleUndo.run(SingleUndo.plan(SingleDone.CompressedReplace(3)), Port().apply { savedAsCopy = true })
+        assertEquals(SingleUndo.SAVED_AS_COPY, savedAsCopy.text)
+        assertFalse("the photo itself was not put back", savedAsCopy.done)
     }
 
     @Test

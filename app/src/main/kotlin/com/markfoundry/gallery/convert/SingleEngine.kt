@@ -10,6 +10,7 @@ import com.markfoundry.gallery.actions.LibraryCopies
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.OriginalWrites
 import com.markfoundry.gallery.actions.ReplaceOutcome
+import com.markfoundry.gallery.actions.ReplaceProblem
 import com.markfoundry.gallery.data.DateKey
 import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.DateSource
@@ -685,6 +686,7 @@ class SingleEngine private constructor(private val app: Context) {
             val writes = actions?.originals ?: return SingleUndo.PutBack.FAILED
             return when (val r = writes.undoReplace(item)) {
                 is ReplaceOutcome.Replaced -> if (r.pastEarlierReplace) SingleUndo.PutBack.DONE_WITH_LATER else SingleUndo.PutBack.DONE
+                is ReplaceOutcome.Failed -> if (r.problem == ReplaceProblem.ORIGINAL_SAVED_AS_COPY) SingleUndo.PutBack.SAVED_AS_COPY else SingleUndo.PutBack.FAILED
                 else -> SingleUndo.PutBack.FAILED
             }
         }

@@ -139,13 +139,8 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
      * longer holds what the replace wrote (another app changed it): putting the old bytes back would throw that change away.
      */
     suspend fun undo(item: MediaItem): ReplaceOutcome = PhotoWriteLocks.withLock(item.id) {
-        // A write that was not finished is put right first (it may be what hides the kept backup); when that put the photo back, that is the answer.
-        val unfinished = backups.note(item.id)?.state == BackupState.WRITING
-        if (unfinished) {
-            val fixed = backups.sweepOne(item.id)?.let { recoverNote(it, System.currentTimeMillis()) } == true
-            if (backups.note(item.id)?.state == BackupState.WRITING) return@withLock ReplaceOutcome.Failed(ReplaceProblem.BACKUP)
-            if (fixed) return@withLock ReplaceOutcome.Failed(ReplaceProblem.RESTORED)
-        }
+        // A write that was not finished is put right first (it may be what hides the kept backup); the Undo then goes on from what that left.
+        if (!settleUnfinished(item.id)) return@withLock ReplaceOutcome.Failed(ReplaceProblem.BACKUP)
         val note = backups.kept(item.id) ?: return@withLock ReplaceOutcome.Failed(ReplaceProblem.GONE)
         val kept = backups.keptFile(item.id)
         // The kept copy must still be exactly what was saved: a damaged backup is never written over a photo.

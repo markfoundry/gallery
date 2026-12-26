@@ -357,19 +357,24 @@ class ReplaceEngineTest {
     }
 
     @Test
-    fun aTurnWhoseFollowUpNeverLandedLeavesTheCameraOriginalReachableThroughUndo() {
+    fun aTurnWhoseFollowUpNoteCouldNotBeSavedLeavesTheCameraOriginalReachableThroughUndo() {
         val second = firstReplaceThenSecondBytes()
-        // The app was killed after a turn wrote the photo and before the kept note followed it: nothing on disk says a turn happened.
+        // A real turn: the photo is rewritten, and the note that should follow it cannot be written (the same disk a kill before it leaves).
         val turned = ByteArray(2_900) { (it * 19 + 7).toByte() }
-        phone.original.writeBytes(turned)
-        restart()
+        runBlocking {
+            engine.writeInPlace(item, { error("not refused") }) {
+                phone.original.writeBytes(turned)
+                File(backups.dir, "${item.id}.json.tmp").mkdir()
+            }
+        }
+        File(backups.dir, "${item.id}.json.tmp").delete()
         assertTrue("the backup still looks usable", engine.canUndo(item.id))
         assertFalse("but a Remove location now would not chain onto it", engine.chainsOnto(item))
         assertEquals(ReplaceOutcome.Failed(ReplaceProblem.CHANGED_SINCE), runBlocking { engine.replace(item, second) })
         assertArrayEquals(old, backups.keptFile(item.id).readBytes())
         assertEquals(ReplaceOutcome.Failed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY), runBlocking { engine.undo(item) })
         assertArrayEquals("the camera original is back as a copy", old, phone.copies.single().second)
-        assertArrayEquals("the turned photo is as it was", turned, phone.original.readBytes())
+        assertArrayEquals("the turned photo is as it is", turned, phone.original.readBytes())
     }
 
     private val dated = ByteArray(3_100) { (it * 11 + 2).toByte() }
@@ -967,14 +972,28 @@ class ReplaceEngineTest {
     }
 
     @Test
-    fun anUndoPutsAnUnfinishedWriteRightAndSaysThePhotoIsAsItWas() {
+    fun anUndoPutsAnUnfinishedWriteRightAndThenGoesOnToTheCameraOriginal() {
         val second = firstReplaceThenSecondBytes()
         phone.dieMidWrite = true
         died { runBlocking { engine.replace(item, second) } }
         phone.dieMidWrite = false
-        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.RESTORED), runBlocking { engine.undo(item) })
-        assertArrayEquals("the first edit is back", new, phone.original.readBytes())
-        assertCameraOriginalStillUndoable()
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = false), runBlocking { engine.undo(item) })
+        assertArrayEquals(old, phone.original.readBytes())
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun anUndoAfterARecoveryWithoutWriteAccessPutsTheCameraOriginalOverTheCutShortPhoto() {
+        val second = firstReplaceThenSecondBytes()
+        phone.dieMidWrite = true
+        died { runBlocking { engine.replace(item, second) } }
+        phone.dieMidWrite = false
+        // No media management now: the first edit is saved as a copy and the photo stays cut short. Undo asks and writes the original over it.
+        phone.canManage = false
+        assertEquals(ReplaceOutcome.Replaced(item, undoable = false), runBlocking { engine.undo(item) })
+        assertArrayEquals("the first edit was saved as a copy", new, phone.copies.single().second)
+        assertArrayEquals(old, phone.original.readBytes())
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
     }
 
     @Test

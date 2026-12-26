@@ -78,12 +78,12 @@ object EditorCopy {
     fun replaceFailed(problem: ReplaceProblem): String = when (problem) {
         ReplaceProblem.RESTORED -> "Could not replace the original. It is as it was."
         ReplaceProblem.SAVED_AS_COPY -> "Could not replace the original. Its old version was saved as a copy next to it."
-        ReplaceProblem.KEPT_IN_APP -> "Could not replace the original. Its old version is kept in ${AppInfo.NAME} and put back the next time the app opens."
+        ReplaceProblem.KEPT_IN_APP -> "Could not replace the original. Its old version is kept in ${AppInfo.NAME} and put right the next time the app opens."
         ReplaceProblem.NO_SPACE -> "Not enough free space for a backup of the original. Nothing changed."
-        ReplaceProblem.CHANGED_SINCE -> "This photo was changed since your last edit of it, so nothing was written. Nothing changed. Restore original in the editor saves the old version as a copy."
+        ReplaceProblem.CHANGED_SINCE -> "This photo was changed since your last edit of it, so nothing was written. Nothing changed. Restore original in the editor saves the old version as a copy when it can."
         ReplaceProblem.ORIGINAL_SAVED_AS_COPY -> "This photo was changed since your last edit of it, so the old version was saved as a copy next to it instead. The photo is as it is."
         ReplaceProblem.LOCATION_HIDDEN -> ReplaceBlock.LOCATION_HIDDEN.text
-        ReplaceProblem.COULD_NOT_ASK -> "Android could not ask to change this photo. Nothing changed."
+        ReplaceProblem.COULD_NOT_ASK -> "Android could not ask to change this photo, or the question went unanswered. Nothing changed. Try again."
         ReplaceProblem.GONE -> "The original could not be read. Nothing changed."
         ReplaceProblem.BAD_OUTPUT, ReplaceProblem.BACKUP -> "Could not replace the original. Nothing changed."
     }
