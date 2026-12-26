@@ -81,10 +81,10 @@ class RemoveLocationCopyTest {
     fun removeLocationReadsTheOriginalOnlyThroughTheGuardedCopy() {
         val file = SourceScan.files().single { it.first == "actions/OriginalWrites.kt" }.second
         val code = SourceScan.code(file)
-        val start = code.indexOf("suspend fun removeLocation(")
+        val start = code.indexOf("suspend fun removeLocationLocked(") // the body behind the per-photo lock
         val open = code.lastIndexOf('{', code.indexOf('\n', start)) // `= withContext(Dispatchers.IO) {` ends the signature line
         val body = code.substring(open, SourceScan.close(code, open) + 1)
-        assertTrue("removeLocation must copy through copyOriginalOrProblem", body.contains("phone.copyOriginalOrProblem(item, temp)"))
+        assertTrue("removeLocationLocked must copy through copyOriginalOrProblem", body.contains("phone.copyOriginalOrProblem(item, temp)"))
         assertFalse("a raw copyOriginal can throw", body.contains("phone.copyOriginal("))
     }
 }
