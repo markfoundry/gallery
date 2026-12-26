@@ -26,6 +26,9 @@ object LiftTimeline {
     /** Everything lets go again here, in 300 ms, and the loop rests until [LOOP]. */
     const val RELEASE_AT = 6.4f
 
+    /** A moment inside the loop where the picture is held lifted with its actions: the same as [END] (a frozen clock rests here). */
+    const val REST_AT = 6f
+
     /** The background goes to this much black while the subject is lifted. */
     const val DIM = 0.6f
 

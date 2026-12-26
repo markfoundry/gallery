@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,20 +26,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.components.dot.photoShape
@@ -46,6 +49,7 @@ import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.TourSizes
 import kotlinx.coroutines.isActive
+import kotlin.coroutines.coroutineContext
 import kotlin.math.min
 
 /** The viewer is black in every look; so is the stage the lift and zoom tips play on (the overlay paints it). Only the card over it follows the theme. */
@@ -53,10 +57,16 @@ private val OnStage = Color.White
 
 /** The time, in seconds, that a demo is at: a loop that runs only while the demo is on screen and stands still with reduced motion. */
 @Composable
-private fun rememberClock(loopSeconds: Float, running: Boolean): Animatable<Float, androidx.compose.animation.core.AnimationVector1D> {
+private fun rememberClock(loopSeconds: Float, restAt: Float, running: Boolean): Animatable<Float, androidx.compose.animation.core.AnimationVector1D> {
     val clock = remember { Animatable(0f) }
     LaunchedEffect(running) {
         if (!running) return@LaunchedEffect
+        // The phone's animation scale can drop to 0 while the app is open (the theme reads it again on resume): a loop would
+        // then restart on every frame, so the demo rests at [restAt] instead.
+        if (coroutineContext[MotionDurationScale]?.scaleFactor == 0f) {
+            clock.snapTo(restAt)
+            return@LaunchedEffect
+        }
         // Leaves with the composition: the loop stops when the stop is no longer on screen (DESIGN 7).
         while (isActive) {
             clock.snapTo(0f)
@@ -81,7 +91,10 @@ private fun Stage(reserve: Dp, modifier: Modifier = Modifier, content: @Composab
             }
             val room = maxHeight - Spacing.touchTarget - Spacing.m - reserve
             val width = min(maxWidth.value * PICTURE_SHARE, min(TourSizes.demoPicture.value, room.value / PICTURE_ASPECT)).coerceAtLeast(MIN_PICTURE).dp
-            Box(Modifier.align(Alignment.TopCenter).padding(top = Spacing.touchTarget + Spacing.s)) { content(width) }
+            // The picture and its labels sit as one group, in the middle of what the bar leaves.
+            Box(Modifier.fillMaxSize().padding(top = Spacing.touchTarget), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(width, width * PICTURE_ASPECT + reserve)) { content(width) }
+            }
         }
     }
 }
@@ -94,7 +107,7 @@ private fun Stage(reserve: Dp, modifier: Modifier = Modifier, content: @Composab
 @Composable
 internal fun LiftDemo(modifier: Modifier = Modifier) {
     val reduced = LocalMotion.current.reduced
-    val clock = rememberClock(LiftTimeline.LOOP, running = !reduced)
+    val clock = rememberClock(LiftTimeline.LOOP, restAt = LiftTimeline.REST_AT, running = !reduced)
     val frame = { if (reduced) LiftTimeline.END else LiftTimeline.at(clock.value) }
     val density = LocalDensity.current
     val rise = with(density) { TourSizes.liftRise.toPx() }
@@ -106,22 +119,26 @@ internal fun LiftDemo(modifier: Modifier = Modifier) {
         Box(Modifier.size(width, height).clipToBounds()) {
             Canvas(Modifier.fillMaxSize()) { drawLift(frame(), rise, ring, stroke) }
         }
-        Row(
-            Modifier.offset(y = height + Spacing.m).size(width, TourSizes.actionChipHeight + Spacing.xs).graphicsLayer {
-                val a = frame().actions
-                alpha = a
-                translationY = (1f - a) * chipRise
-            },
-            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
-        ) {
-            for (label in TourCopy.LIFT_ACTIONS) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = TourSizes.actionChipHeight)
-                        .background(OnStage.copy(alpha = CHIP_ALPHA), photoRound()),
-                    contentAlignment = Alignment.Center,
-                ) { Text(label, style = MaterialTheme.typography.labelMedium, color = OnStage) }
+        // The four actions are part of the picture, not text to read: they keep their size with a large system font (the card
+        // carries the words), so a narrow picture never breaks a label across lines.
+        CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 1f)) {
+            Row(
+                Modifier.offset(y = height + Spacing.m).size(width, TourSizes.actionChipHeight).graphicsLayer {
+                    val a = frame().actions
+                    alpha = a
+                    translationY = (1f - a) * chipRise
+                },
+                horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+            ) {
+                for (label in TourCopy.LIFT_ACTIONS) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(OnStage.copy(alpha = CHIP_ALPHA), photoRound()),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(label, style = MaterialTheme.typography.labelMedium, color = OnStage, maxLines = 1, softWrap = false) }
+                }
             }
         }
     }
@@ -156,27 +173,35 @@ private fun DrawScope.drawLift(f: LiftTimeline.Frame, risePx: Float, ringPx: Flo
 @Composable
 internal fun ZoomDemo(swipeDownToClose: Boolean, modifier: Modifier = Modifier) {
     val reduced = LocalMotion.current.reduced
-    val clock = rememberClock(ZoomTimeline.LOOP, running = !reduced)
+    val clock = rememberClock(ZoomTimeline.LOOP, restAt = 0f, running = !reduced)
     val frame = { if (reduced) ZoomTimeline.STILL else ZoomTimeline.at(clock.value, includeSwipe = swipeDownToClose) }
     val density = LocalDensity.current
     val tapRing = with(density) { TourSizes.tapRing.toPx() }
     val stroke = with(density) { TourSizes.ringStroke.toPx() }
     Stage(reserve = TourSizes.actionChipHeight + Spacing.m, modifier = modifier) { width ->
         val height = width * PICTURE_ASPECT
+        // The zoom stays inside the picture's own frame; only the swipe away leaves it.
         Box(
             Modifier
                 .size(width, height)
                 .graphicsLayer {
-                    val f = frame()
-                    val away = f.drag
-                    scaleX = f.zoom * (1f - AWAY_SHRINK * away)
+                    val away = frame().drag
+                    scaleX = 1f - AWAY_SHRINK * away
                     scaleY = scaleX
                     translationY = away * size.height * AWAY_TRAVEL
                     alpha = 1f - away
-                    clip = true
-                    shape = RectangleShape
                 },
-        ) { SamplePictureFull(Modifier.fillMaxSize()) }
+        ) {
+            Box(Modifier.fillMaxSize().clipToBounds()) {
+                SamplePictureFull(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        val zoom = frame().zoom
+                        scaleX = zoom
+                        scaleY = zoom
+                    },
+                )
+            }
+        }
         Canvas(Modifier.size(width, height)) {
             val f = frame()
             if (f.tap > 0f) drawCircle(OnStage.copy(alpha = RING_ALPHA * (1f - f.tap)), radius = tapRing * f.tap, center = center, style = Stroke(stroke))

@@ -141,4 +141,10 @@ class TourTimelineTest {
         assertNull(tourTargetForTab(Route.PHOTOS))
         assertNull(tourTargetForTab(Route.ALBUMS))
     }
+
+    @Test
+    fun aFrozenClockRestsOnTheEndFrameOfEachDemo() {
+        assertEquals(LiftTimeline.END, LiftTimeline.at(LiftTimeline.REST_AT))
+        assertEquals(ZoomTimeline.STILL, ZoomTimeline.at(0f))
+    }
 }
