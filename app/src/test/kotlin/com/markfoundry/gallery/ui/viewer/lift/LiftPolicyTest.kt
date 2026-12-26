@@ -130,15 +130,27 @@ class LiftPolicyTest {
     }
 
     @Test
-    fun pastTwiceTheZoomThereIsNoPictureAndNoRiseButTheDimAndTheOutlineStay() {
-        val at2 = LiftLook.of(reducedMotion = false, zoom = LiftLook.DETAIL_ZOOM)
-        assertTrue("2x is still drawn", at2.picture && at2.rise > 0f)
-        val deep = LiftLook.of(reducedMotion = false, zoom = 2.01f)
-        assertFalse("the 1600 px preview would be softer than the zoomed photo", deep.picture)
-        assertEquals(0f, deep.rise, 0f)
-        assertEquals(LiftLook.DIM, deep.dim, 0f)
-        assertTrue("the shimmer runs on the outline", deep.shimmer)
-        assertFalse(LiftLook.of(reducedMotion = true, zoom = 5f).picture)
+    fun theLiftsPictureIsDrawnOnlyWhileThePhotoOnScreenIsNoWiderThanItsPreview() {
+        val look = LiftLook.of(reducedMotion = false)
+        val edge = look.shown(1600f, previewW = 1600)
+        assertTrue("1:1 is still drawn", edge.picture && edge.rise > 0f)
+        val past = look.shown(1600.5f, previewW = 1600)
+        assertFalse("the 1600 px preview would be softer than the photo", past.picture)
+        assertEquals(0f, past.rise, 0f)
+        assertEquals(LiftLook.DIM, past.dim, 0f)
+        assertTrue("the shimmer runs on the outline", past.shimmer)
+        assertFalse(LiftLook.of(reducedMotion = true).shown(5000f, previewW = 1600).picture)
+    }
+
+    @Test
+    fun theLineIsThePreviewsWidthSoALandscapeAndAPortraitPhotoStopAtDifferentZooms() {
+        val screen = 1080f
+        // 4:3 landscape: preview 1600 x 1200, fitted to the screen's width.
+        assertTrue(LiftLook.pictureFits(screen * 1.48f, 1600))
+        assertFalse(LiftLook.pictureFits(screen * 1.5f, 1600))
+        // 3:4 portrait: preview 1200 x 1600, fitted to the screen's width as well (a tall screen).
+        assertTrue(LiftLook.pictureFits(screen * 1.1f, 1200))
+        assertFalse("no longer 1:1 at 1.12x, where the detail layer is already sharp", LiftLook.pictureFits(screen * 1.12f, 1200))
     }
 
     @Test

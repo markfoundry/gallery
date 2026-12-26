@@ -80,10 +80,11 @@ internal object LiftFeel {
 }
 
 /**
- * How a lift looks. With the app's reduce-motion setting there is no shimmer and no rise, only a plain outline and the dim. Zoomed in
- * past [DETAIL_ZOOM] the photo itself is drawn sharp from its original under the lift (`DetailLayer`), while the lifted picture is
- * only the 1600 px preview: drawing it would make the subject softer than the photo around it, so then there is no picture, no rise
- * and no shadow: the rest of the photo is dimmed outside the outline ([picture] false) and the subject stays as the photo shows it.
+ * How a lift looks. With the app's reduce-motion setting there is no shimmer and no rise, only a plain outline and the dim. Once the
+ * photo is shown wider than the lift's preview ([pictureFits]) the photo itself is drawn sharp from its original under the lift
+ * (`DetailLayer`), while the lifted picture is only the preview (at most 1600 px): drawing it would make the subject softer than the
+ * photo around it, so then there is no picture, no rise and no shadow: the rest of the photo is dimmed outside the outline ([picture]
+ * false) and the subject stays as the photo shows it.
  */
 internal data class LiftLook(
     /** How much the rest of the photo is darkened: the owner's 35%. */
@@ -107,12 +108,18 @@ internal data class LiftLook(
         /** One breath of the ring while the model works. Taste. */
         const val PULSE_MS = 900
 
-        /** Above this zoom the sharp detail of the original is under the lift. Taste: the preview is 1600 px, a screen 1080, so 2x is the first zoom that outruns it. */
-        const val DETAIL_ZOOM = 2f
+        fun of(reducedMotion: Boolean): LiftLook =
+            LiftLook(DIM, if (reducedMotion) 0f else RISE, shimmer = !reducedMotion, pulse = !reducedMotion, picture = true)
 
-        fun of(reducedMotion: Boolean, zoom: Float = 1f): LiftLook {
-            val picture = zoom <= DETAIL_ZOOM
-            return LiftLook(DIM, if (reducedMotion || !picture) 0f else RISE, shimmer = !reducedMotion, pulse = !reducedMotion, picture = picture)
-        }
+        /**
+         * The preview of [previewW] px is the photo 1:1 up to that width on screen: the zoomed photo is [shownWidthPx] wide. Wider than
+         * the preview, the original's detail layer (which starts at 1.1x) is sharper than the lift's picture would be. The line is the
+         * preview's width, not a zoom: on a 1080 px wide screen a 4:3 landscape photo (preview 1600 px wide) is 1:1 up to about 1.5x, a 3:4
+         * portrait one (preview 1200 px wide) only up to about 1.1x.
+         */
+        fun pictureFits(shownWidthPx: Float, previewW: Int): Boolean = shownWidthPx <= previewW
     }
+
+    /** This look for a photo shown [shownWidthPx] wide, the lift's preview being [previewW] px wide. */
+    fun shown(shownWidthPx: Float, previewW: Int): LiftLook = if (pictureFits(shownWidthPx, previewW)) this else copy(rise = 0f, picture = false)
 }
