@@ -49,7 +49,24 @@ class ExpirySweeperTest {
     @Test
     fun withNothingKeptThereIsNothingToWaitFor() {
         assertNull(backups.nextExpiryMs())
-        ExpirySweeper(scope, ::clock, graceMs = 10).arm(backups)
+        assertFalse("nothing is started for nothing kept", ExpirySweeper(scope, ::clock, graceMs = 10).arm(backups))
+    }
+
+    @Test
+    fun armingWithAKeptOriginalStartsTheTimer() {
+        kept(5)
+        assertTrue(ExpirySweeper(scope, ::clock, graceMs = 10).arm(backups))
+    }
+
+    @Test
+    fun oneSweepDeletesOnlyWhatIsPastItsHour() = runBlocking {
+        kept(6)
+        ExpirySweeper.sweepOnce(backups)
+        assertTrue("not yet an hour old", backups.keptFile(6).isFile)
+        almostAnHourLater()
+        delay(400)
+        ExpirySweeper.sweepOnce(backups)
+        assertFalse(backups.keptFile(6).exists())
     }
 
     @Test
