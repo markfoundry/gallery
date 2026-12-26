@@ -260,8 +260,14 @@ when the phone is to be left alone: a hot phone, low memory, battery saver or an
 rules now apply to "Back up now" as well. A stop ends the run at that file boundary as Stopped, never as a failed file: every
 file so far is in the ledger, nothing half-written is left, and nothing is shown as an ending (a stop the system asked for is
 not the user's). Whoever called it, the worker answers `Result.retry()` and WorkManager runs it again after 2 minutes (linear:
-2, 4, 6 ...; this request needs no idle phone, so the back-off is allowed); it goes on from the ledger. The card says "Paused:
-phone is warm. It will continue on its own." until then (`BackupPageText.pausedLine`). A run asks before it reads the library,
+2, 4, 6 ...; this request needs no idle phone, so the back-off is allowed, and WorkManager's own cap of 5 hours holds); it goes
+on from the ledger. The card says why until then (`BackupPageText.pausedLine`): heat and low memory pass by themselves ("Paused:
+phone is warm. It will continue on its own."), but battery saver and a low battery do not, and a retry that finds them still
+there waits longer each time, so those two say what to change ("Paused: battery saver is on. Turn off battery saver to back up
+now." / "Paused: battery is low. Charge the phone to back up now."). The line lives in memory; so that a card opened after the
+app's process died does not show "Getting ready" and Stop with no reason, the hub saves the pause with the scan's name in its one
+small state file and the card brings it back (`ScanStatusHub.restore`, a pause of Backup's own, at most 6 hours old, and only while
+a run is queued or running). A run asks before it reads the library,
 lists the drive or shows its notification (`BackupPass.deferred`), so on a phone that is to be left alone it ends at once and
 costs nothing. No code of the worker sleeps: the only waiting is the pacer's CPU-budget sleep between two files (1 s slices
 that look for Stop, a Vault import and the destination changing).
@@ -278,8 +284,10 @@ unreadable library (`runAttemptCount`): after three deferrals one unreadable lib
 This is accepted. The pacer is not asked after the last file, so a run that finishes does not end in a pause.
 
 **"Back up when I open the app" off.** Turning it off cancels an automatic run that is waiting for its retry
-(`BackupScheduler.cancelWaitingAutomatic`: only a queued or blocked one, never a running copy) and clears its "Paused" line; the
-worker also reads the switch at its start, so a retry that was already running ends at once. What the user sees in a pause:
+(`BackupScheduler.cancelWaitingAutomatic`: only a queued or blocked one, never a running copy except in the instant between the
+look and the cancel, when a start that has just begun stops at its next chunk like any cancelled run: data safe, the ledger holds
+every file so far). The "Paused" line is shared by both pieces of work, so it goes with the cancelled start only when no "Back
+up now" is queued or running; the worker also reads the switch at its start, so a retry that was already running ends at once. What the user sees in a pause:
 the line under "Back up photos" ("Paused: phone is warm", "low memory", "battery saver is on", "battery is low", or "Slowed:
 ...") and "Getting ready" in the progress text while a deferred start waits for its retry. The notification, its channel and id
 4120 are as they were. VERIFIED only by unit tests (the real engine and pacer against a plain folder and fake device states,
