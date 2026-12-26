@@ -8,8 +8,9 @@ import com.markfoundry.gallery.settings.AppSettings
 enum class TourStop { LIFT, ZOOM, SEARCH, VAULT }
 
 /**
- * Which tips the tour has. A tip is shown only if its feature can work or is on its way: the lift needs the Cutout model
- * (here, or allowed and being fetched) and the search tip needs Smart search on with its model. A person who said "Not now"
+ * Which tips the tour has. A tip is shown only if its feature can work (the lift) or is on its way (the search tip): the lift
+ * needs the Cutout model on the phone, not merely allowed, since it teaches a gesture that does nothing without the file; the
+ * search tip needs Smart search on with its model here or allowed. A person who said "Not now"
  * to the download gets the two plain tips (zoom and the Vault), the dots show two; asking again later or deleting a model
  * changes the plan the next time the tour starts (the replay in Settings), because it is worked out from what is true now.
  */
@@ -30,11 +31,11 @@ object TourPlan {
     }
 
     /**
-     * The stops for what is true now: the lift tip needs the Cutout model, the search tip the Smart search model and the Smart
-     * search switch on (with it off, searching by what is in a photo does not work).
+     * The stops for what is true now: the lift tip needs the Cutout model on the phone, the search tip the Smart search model
+     * (here or allowed) and the Smart search switch on (with it off, searching by what is in a photo does not work).
      */
     fun stopsNow(settings: AppSettings, consented: (CatalogModel) -> Boolean, onDisk: (CatalogModel) -> Boolean): List<TourStop> = stops(
-        liftAvailable = available(ModelCatalog.CUTOUT, consented, onDisk),
+        liftAvailable = onDisk(ModelCatalog.CUTOUT),
         searchAvailable = settings.smartSearchEnabled && available(ModelCatalog.CLIP, consented, onDisk),
     )
 }

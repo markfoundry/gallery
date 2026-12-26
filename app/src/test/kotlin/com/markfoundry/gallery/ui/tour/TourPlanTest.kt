@@ -50,10 +50,10 @@ class TourPlanTest {
     )
 
     @Test
-    fun aModelIsOnItsWayWhenItIsHereOrAllowed() {
+    fun theLiftNeedsTheCutoutModelOnThePhoneTheSearchTipOnlyThatItIsOnItsWay() {
         val lift = TourStop.LIFT
-        assertTrue(lift in stopsNow(allowed = setOf(ModelCatalog.CUTOUT)))
         assertTrue(lift in stopsNow(here = setOf(ModelCatalog.CUTOUT)))
+        assertFalse("allowed and still downloading: the gesture would do nothing", lift in stopsNow(allowed = setOf(ModelCatalog.CUTOUT)))
         assertFalse(lift in stopsNow())
         val search = TourStop.SEARCH
         assertTrue(search in stopsNow(allowed = setOf(ModelCatalog.CLIP)))
@@ -72,10 +72,19 @@ class TourPlanTest {
     fun theFilesOfAnAllowedModelAreNeverOpenedAndNoneAreForAHiddenTip() {
         // Opening a model's files hashes them (155 MB for Smart search): only a model that is not allowed is looked for.
         val asked = mutableListOf<String>()
-        stopsNow(allowed = setOf(ModelCatalog.CUTOUT, ModelCatalog.CLIP), asked = asked)
-        assertEquals(emptyList<String>(), asked)
+        stopsNow(allowed = setOf(ModelCatalog.CLIP), asked = asked)
+        assertEquals("the search model is allowed; the cutout model is looked for", listOf(ModelCatalog.CUTOUT.id), asked)
+        asked.clear()
         stopsNow(AppSettings(smartSearchEnabled = false), asked = asked)
         assertEquals("only the cutout model is looked for with Smart search off", listOf(ModelCatalog.CUTOUT.id), asked)
+    }
+
+    @Test
+    fun theTourTakesBackOnlyWhileItIsOn() {
+        // A handler that is registered and switched off still sits in the order of handlers; one that exists only while a tour is on is the newest then.
+        val source = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/tour/Tour.kt").readText()
+        assertTrue(source.contains("if (on != null) BackHandler(onBack = onSkip)"))
+        assertFalse(source.contains("BackHandler(enabled"))
     }
 
     // The state machine
