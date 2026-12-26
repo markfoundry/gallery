@@ -7,6 +7,7 @@ import com.markfoundry.gallery.vault.ImportResult
 import com.markfoundry.gallery.vault.MoveOutResult
 import com.markfoundry.gallery.vault.PinRules
 import com.markfoundry.gallery.vault.UnlockResult
+import com.markfoundry.gallery.vault.Vault
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -192,6 +193,11 @@ object VaultCopy {
     const val NEW_CODE_LEAVE_BODY = "Your old code still works. No change was made."
     const val NEW_CODE_UNSAVED = "The new recovery code was not saved. Your old one still works."
     const val NEW_CODE_SAVED = "New recovery code is ready. The old one no longer works."
+    fun codeNote(note: Vault.CodeNote): String = when (note) {
+        Vault.CodeNote.Unsaved -> NEW_CODE_UNSAVED
+        Vault.CodeNote.Saved -> NEW_CODE_SAVED
+    }
+
     const val NEW_CODE_NOT_SAVED = "Could not save the new code. Your old code still works. Try again."
 
     /** The text of "Save as file": the code, the date and one line saying what it is. */

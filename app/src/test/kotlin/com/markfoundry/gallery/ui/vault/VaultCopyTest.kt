@@ -6,6 +6,7 @@ import com.markfoundry.gallery.vault.ImportResult
 import com.markfoundry.gallery.vault.MoveOutResult
 import com.markfoundry.gallery.vault.SpaceShortfall
 import com.markfoundry.gallery.vault.UnlockResult
+import com.markfoundry.gallery.vault.Vault
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,6 +17,12 @@ import java.time.ZoneId
 import java.util.Locale
 
 class VaultCopyTest {
+    @Test
+    fun eachNoteAfterUnlockSaysWhichRecoveryCodeWorks() {
+        assertEquals("The new recovery code was not saved. Your old one still works.", VaultCopy.codeNote(Vault.CodeNote.Unsaved))
+        assertEquals("New recovery code is ready. The old one no longer works.", VaultCopy.codeNote(Vault.CodeNote.Saved))
+    }
+
     @Test
     fun waitsReadInSecondsThenWholeMinutes() {
         assertEquals("Try again in 30 seconds", VaultCopy.waitText(30_000))

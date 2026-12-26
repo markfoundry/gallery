@@ -254,7 +254,9 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                             if (r.getOrDefault(false)) {
                                 haptics.perform(HapticFeedbackType.Confirm)
                                 page = SettingsPage.Main
-                                say(VaultCopy.NEW_CODE_SAVED)
+                                // Told until the message was seen: a lock or leaving first keeps the note for the next unlock.
+                                session.say(VaultCopy.NEW_CODE_SAVED)
+                                controller.clearCodeNote(Vault.CodeNote.Saved)
                             } else {
                                 say(VaultCopy.NEW_CODE_NOT_SAVED)
                             }

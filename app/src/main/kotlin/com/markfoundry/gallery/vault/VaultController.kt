@@ -74,6 +74,10 @@ class VaultController(
 
     suspend fun confirmRecoveryCode(draft: RecoveryDraft, lastFour: String): Boolean = withContext(io) { vault.confirmRecoveryCode(draft, lastFour) }
 
+    suspend fun pendingCodeNote(): Vault.CodeNote? = withContext(io) { vault.pendingCodeNote() }
+
+    suspend fun clearCodeNote(shown: Vault.CodeNote) = withContext(io) { vault.clearCodeNote(shown) }
+
     suspend fun confirmPin(currentPin: String): Vault.PinGated<Unit> = withContext(io) { vault.confirmPin(currentPin) }
 
     /** "Start a new Vault" from the damaged page; false when the vault is not damaged. */

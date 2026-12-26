@@ -180,14 +180,11 @@ class Vault(
     private val hierarchy = KeyHierarchy(File(dir, "keys.json"), platform)
     private val configFile = File(dir, "vault.json")
     private val journalFile = File(dir, "import.journal")
+    private val codeNoteFile = File(dir, "code.note")
     private val throttle = AttemptThrottle(File(dir, "attempts.json"), platform.clock, platform.durability)
     private val lockListeners = mutableListOf<() -> Unit>()
     private var biometricInvalidated = false
     private var lockTimer: Job? = null
-
-    /** A new recovery code was shown and has not been written or dropped on purpose; a lock turns this into [unsavedCodeNotice]. */
-    private var unsavedCode = false
-    private var unsavedCodeNotice = false
 
     private val _config = MutableStateFlow(loadConfig())
     val config: StateFlow<VaultConfig> = _config.asStateFlow()
@@ -338,10 +335,6 @@ class Vault(
         // A picker or dialog that held the auto-lock belongs to the screens that are going away now.
         autoLock.releaseAll()
         val open = _state.value as? VaultState.Open ?: return
-        if (unsavedCode) {
-            unsavedCode = false
-            unsavedCodeNotice = true // the page and its code go with the lock: the person is told once, after the next unlock
-        }
         open.store.close()
         _state.value = closedState()
         synchronized(lockListeners) { lockListeners.toList() }.forEach { runCatching(it) }
@@ -439,20 +432,48 @@ class Vault(
     fun newRecoveryCode(currentPin: String): PinGated<RecoveryDraft> {
         val open = requireOpen()
         return when (val c = checkPin(currentPin)) {
-            is PinCheck.Good -> PinGated.Done(RecoveryDraft(hierarchy.prepareRecovery(open.store.keys()), open.store.sessionId)).also { unsavedCode = true }
+            is PinCheck.Good -> PinGated.Done(RecoveryDraft(hierarchy.prepareRecovery(open.store.keys()), open.store.sessionId)).also { writeCodeNote(CodeNote.Unsaved) }
             is PinCheck.Bad -> PinGated.Denied(c.result)
         }
     }
 
-    /** The person chose to leave the new-code page without saving it: that is no surprise, so no notice after the next unlock. */
-    @Synchronized
-    fun dropRecoveryDraft() {
-        unsavedCode = false
+    /**
+     * What the recovery-code page left for the person to be told after the next unlock. It is a file, so a lock, a call or the
+     * app being killed with the page open still gets told. The file holds one word, never the code.
+     */
+    enum class CodeNote(internal val word: String) {
+        /** A new code was shown and not saved: the old one still works. */
+        Unsaved("unsaved"),
+
+        /** A new code was saved and the old one stopped working: the vault locked before the person was told. */
+        Saved("saved"),
     }
 
-    /** True once after a lock took a shown, unsaved new recovery code with it: say that the old code still works. */
+    /** The note waiting to be shown, or null. It does not know whether the page is still open: ask when a vault opens. */
     @Synchronized
-    fun takeUnsavedCodeNotice(): Boolean = unsavedCodeNotice.also { unsavedCodeNotice = false }
+    fun pendingCodeNote(): CodeNote? = try {
+        if (codeNoteFile.exists()) CodeNote.entries.firstOrNull { it.word == codeNoteFile.readText().trim() } else null
+    } catch (_: IOException) {
+        null
+    }
+
+    /** The person was told [shown]: forgets it. A newer, different note is kept. */
+    @Synchronized
+    fun clearCodeNote(shown: CodeNote) {
+        if (pendingCodeNote() == shown) platform.durability.remove(codeNoteFile)
+    }
+
+    /** The person chose to leave the new-code page without saving it: that is no surprise, so no note after the next unlock. */
+    fun dropRecoveryDraft() = clearCodeNote(CodeNote.Unsaved)
+
+    /** Best effort: the note is a courtesy, so a write that fails (a full phone) must not fail what it belongs to. */
+    private fun writeCodeNote(note: CodeNote) {
+        platform.durability.remove(codeNoteFile) // first: a note that cannot be replaced must not be left saying the old thing
+        try {
+            platform.durability.writeAtomically(codeNoteFile, note.word.toByteArray())
+        } catch (_: IOException) {
+        }
+    }
 
     /**
      * Step 2: the user typed the new code's last 4 characters, so it was saved somewhere. Writes it, and the old code stops
@@ -469,7 +490,7 @@ class Vault(
         return try {
             hierarchy.commitRecovery(draft.pending)
             draft.committed = true
-            unsavedCode = false
+            writeCodeNote(CodeNote.Saved)
             true
         } catch (_: IOException) {
             false
@@ -497,8 +518,6 @@ class Vault(
     @Synchronized
     internal fun wipe() {
         (_state.value as? VaultState.Open)?.store?.close()
-        unsavedCode = false
-        unsavedCodeNotice = false
         hierarchy.destroy()
         throttle.reset()
         dir.listFiles()?.forEach { it.delete() }

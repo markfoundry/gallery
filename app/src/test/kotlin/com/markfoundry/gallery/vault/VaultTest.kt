@@ -730,56 +730,106 @@ class VaultTest {
         for (group in draft.code.groups) assertFalse(draft.toString().contains(group) || draft.pending.toString().contains(group))
     }
 
+    private val noteFile get() = File(env.dir, "vault/code.note")
+
     @Test
-    fun aLockWithAShownUnsavedCodeLeavesOneNoticeForAfterTheNextUnlock() {
+    fun aShownNewCodeLeavesANoteThatLastsUntilItIsClearedEvenAfterTheAppIsKilled() {
         val (v, _) = env.created()
-        assertFalse(v.takeUnsavedCodeNotice())
+        assertNull(v.pendingCodeNote())
         v.draft()
-        assertFalse(v.takeUnsavedCodeNotice()) // still on the page: nothing to say yet
         v.lock()
         assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
-        assertTrue(v.takeUnsavedCodeNotice())
-        assertFalse(v.takeUnsavedCodeNotice()) // once
-        v.lock()
-        v.unlockWithPin("135790")
-        assertFalse(v.takeUnsavedCodeNotice())
+        assertEquals(Vault.CodeNote.Unsaved, v.pendingCodeNote())
+        assertEquals(Vault.CodeNote.Unsaved, v.pendingCodeNote()) // reading it does not use it up: a lock before it shows keeps it
+        val restarted = env.vault() // the process died with the page open: a new Vault object reads the same folder
+        assertEquals(UnlockResult.Opened, restarted.unlockWithPin("135790"))
+        assertEquals(Vault.CodeNote.Unsaved, restarted.pendingCodeNote())
+        restarted.clearCodeNote(Vault.CodeNote.Unsaved)
+        assertNull(restarted.pendingCodeNote())
+        assertNull(env.vault().pendingCodeNote())
     }
 
     @Test
-    fun noNoticeWhenTheNewCodeWasSavedOrTheLeaveWasOnPurpose() {
+    fun theNoteHoldsOneWordAndNeverTheCode() {
         val (v, _) = env.created()
-        val saved = v.draft()
-        assertTrue(v.confirmRecoveryCode(saved, saved.code.lastFour))
-        v.lock()
-        v.unlockWithPin("135790")
-        assertFalse(v.takeUnsavedCodeNotice())
+        val draft = v.draft()
+        val text = noteFile.readText()
+        assertEquals("unsaved", text)
+        assertFalse(draft.code.groups.any { text.contains(it) })
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        assertEquals("saved", noteFile.readText())
+    }
+
+    @Test
+    fun aSavedNewCodeLeavesASavedNoteUntilTheMessageWasShown() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        v.lock() // the lock landed before the page said "New recovery code is ready"
+        val restarted = env.vault()
+        assertEquals(UnlockResult.Opened, restarted.unlockWithPin("135790"))
+        assertEquals(Vault.CodeNote.Saved, restarted.pendingCodeNote())
+        restarted.clearCodeNote(Vault.CodeNote.Unsaved) // another kind of note was shown: this one still waits
+        assertEquals(Vault.CodeNote.Saved, restarted.pendingCodeNote())
+        restarted.clearCodeNote(Vault.CodeNote.Saved)
+        assertNull(restarted.pendingCodeNote())
+    }
+
+    @Test
+    fun leavingOnPurposeLeavesNoNoteAndLeavesASavedOneAlone() {
+        val (v, _) = env.created()
         v.draft()
         v.dropRecoveryDraft() // the Leave button
+        assertNull(v.pendingCodeNote())
         v.lock()
-        v.unlockWithPin("135790")
-        assertFalse(v.takeUnsavedCodeNotice())
+        assertNull(env.vault().pendingCodeNote())
+        val saved = v.apply { unlockWithPin("135790") }.draft()
+        assertTrue(v.confirmRecoveryCode(saved, saved.code.lastFour))
+        v.dropRecoveryDraft() // a stale call after the commit must not hide that the old code stopped working
+        assertEquals(Vault.CodeNote.Saved, v.pendingCodeNote())
     }
 
     @Test
-    fun aFailedWriteKeepsTheNoticeForALockThatFollows() {
+    fun aFailedWriteKeepsTheNoteForALockThatFollows() {
         val (v, _) = env.created()
         val draft = v.draft()
         env.durability.failSync = { true }
         assertFalse(v.confirmRecoveryCode(draft, draft.code.lastFour))
         env.durability.failSync = null
         v.lock()
-        v.unlockWithPin("135790")
-        assertTrue(v.takeUnsavedCodeNotice())
+        assertEquals(Vault.CodeNote.Unsaved, env.vault().pendingCodeNote())
     }
 
     @Test
-    fun deletingTheVaultForgetsAPendingNotice() {
+    fun aNoteThatCannotBeWrittenNeverFailsTheCommitAndNeverLeavesTheOldNote() {
+        val (v, _) = env.created()
+        val draft = v.draft()
+        var syncs = 0
+        env.durability.failSync = { ++syncs == 2 } // 1 = the key file, 2 = the note
+        assertTrue(v.confirmRecoveryCode(draft, draft.code.lastFour))
+        env.durability.failSync = null
+        // "not saved" would be wrong now: the old code no longer works. No note is better than that one.
+        assertNull(v.pendingCodeNote())
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.code.text))
+    }
+
+    @Test
+    fun aNoteWithOtherWordsIsIgnored() {
+        val (v, _) = env.created()
+        noteFile.writeText("something else")
+        assertNull(v.pendingCodeNote())
+    }
+
+    @Test
+    fun deletingTheVaultForgetsANote() {
         val (v, _) = env.created()
         v.draft()
         v.lock()
         v.unlockWithPin("135790")
         assertEquals(Vault.PinGated.Done(Unit), v.deleteVault("135790"))
-        assertFalse(v.takeUnsavedCodeNotice())
+        assertNull(v.pendingCodeNote())
+        assertFalse(noteFile.exists())
     }
 
     @Test
