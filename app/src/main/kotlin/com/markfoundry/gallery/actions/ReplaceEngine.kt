@@ -242,8 +242,10 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         when {
             now == note.original -> UndoPlan.UNKNOWN
             now == note.target -> UndoPlan.PUTS_BACK
-            runCatching { FileSource(kept).use { LocationStrip.plan(it) } }.getOrNull() is StripPlan.Strip -> UndoPlan.SAVES_COPY_WITH_LOCATION
-            else -> UndoPlan.SAVES_COPY
+            // Only a file read whole and found clean has no location to keep: one this app cannot read the location of (an unknown
+            // format, a note it cannot parse, a read that failed) keeps whatever it holds in the copy.
+            runCatching { FileSource(kept).use { LocationStrip.plan(it) } }.getOrNull() == StripPlan.Clean -> UndoPlan.SAVES_COPY
+            else -> UndoPlan.SAVES_COPY_WITH_LOCATION
         }
     } ?: UndoPlan.UNKNOWN
 
@@ -328,6 +330,11 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 when (foreignSave(item, note, pending, now)) {
                     null -> return false
                     true -> {
+                        // The pending copy is the only complete copy of what was there before our write. It stays as the kept original while
+                        // that hour lasts; any other way it goes (a date write, a chained write, an hour that is over), it is saved as a copy
+                        // first, and when that cannot be done the note waits for a later start.
+                        val becomesKept = note.keep && older == null && !backups.hourOver(note.atMs)
+                        if (!becomesKept && !port.saveAsCopy(item, pending, CopyNames.original(item.name))) return false
                         when {
                             note.keep && older == null -> keepFromRecovery(note)
                             older != null -> backups.drop(note.id, older)
@@ -356,7 +363,8 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
      * false, or null when that cannot be told (the photo cannot be copied to compare), in which case nothing is written or deleted.
      */
     private fun foreignSave(item: MediaItem, note: BackupNote, pending: File, now: Fingerprint): Boolean? {
-        if (now.size <= note.target.size) return false
+        // A photo of exactly the target's length that is not the target is not a cut-short write (they leave less): another app's save.
+        if (now.size < note.target.size) return false
         if (now.size > maxOf(note.original.size, note.target.size)) return true
         val probe = backups.probeFile(note.id)
         try {
@@ -578,10 +586,10 @@ enum class UndoPlan {
     /** The photo still holds what the replace wrote: the original is written over it. */
     PUTS_BACK,
 
-    /** The photo changed since: the original is saved as a new item instead, and it holds a location, which the copy keeps. */
+    /** The photo changed since: the original is saved as a new item instead, and the copy keeps its location (it holds one, or this app cannot tell that it holds none). */
     SAVES_COPY_WITH_LOCATION,
 
-    /** The same, and the original holds no location this app finds. */
+    /** The same, and the original was read whole and holds no location. */
     SAVES_COPY,
 
     /** Anything else (nothing kept, no location access, the photo cannot be read, another write is busy, the photo already is the original). */

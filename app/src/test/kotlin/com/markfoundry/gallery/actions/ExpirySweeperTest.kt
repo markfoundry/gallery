@@ -2,6 +2,7 @@ package com.markfoundry.gallery.actions
 
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +17,7 @@ import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Test
 
 /** The timer that deletes each kept original an hour after it was made: it waits for a busy photo instead of skipping it, and goes on to the next. */
@@ -26,7 +28,11 @@ class ExpirySweeperTest {
     /** The clock the backups read: real time plus a jump, so a note made before the jump ends a moment after it. */
     @Volatile
     private var jump = 0L
-    private fun clock() = System.currentTimeMillis() + jump
+    private val clockReads = AtomicInteger()
+    private fun clock(): Long {
+        clockReads.incrementAndGet()
+        return System.currentTimeMillis() + jump
+    }
     private val backups = OriginalBackups(File(dir, "originals")) { clock() }
 
     /** An hour less 300 ms passes. */
@@ -71,9 +77,76 @@ class ExpirySweeperTest {
         jump = OriginalBackups.KEEP_MS + 1_000
         val looks = AtomicInteger()
         ExpirySweeper(scope, { looks.incrementAndGet(); clock() }, graceMs = 10, stuckRetryMs = 400).arm(backups)
+        val before = clockReads.get()
         delay(1_300)
         assertTrue("it stays due", backups.keptFile(4).exists() && backups.nextExpiryMs() != null)
         assertTrue("about one look at once and one every 400 ms, not one every 10 ms: ${looks.get()}", looks.get() in 1..8)
+        // Every sweep of the folder reads the clock of the notes: a loop with no wait at all would read it thousands of times.
+        assertTrue("the folder is swept a few times, not in a busy loop: ${clockReads.get() - before} reads", clockReads.get() - before < 200)
+    }
+
+    @Test
+    fun aPhotoWhoseOriginalCannotBeReadDoesNotStopTheSweepOfTheOthers() = runBlocking {
+        interruptedKeep(3)
+        kept(4)
+        jump = OriginalBackups.KEEP_MS + 1_000
+        backups.keptFile(3).setReadable(false)
+        try {
+            // A machine that runs the tests as a user who can read everything cannot make the file unreadable: nothing to check there.
+            assumeFalse(backups.keptFile(3).canRead())
+            ExpirySweeper.sweepOnce(backups)
+            assertFalse("the other original goes", backups.keptFile(4).exists())
+            assertTrue("the one that failed stays for a later try", backups.keptFile(3).exists())
+        } finally {
+            backups.keptFile(3).setReadable(true)
+        }
+    }
+
+    @Test
+    fun aSweepThatIsCancelledWhileItWaitsForAPhotoIsCancelledNotSwallowed() = runBlocking {
+        kept(8)
+        kept(9)
+        jump = OriginalBackups.KEEP_MS + 1_000
+        val inside = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val holder = launch(Dispatchers.Default) { PhotoWriteLocks.withLock(8) { inside.complete(Unit); release.await() } }
+        withTimeout(10_000) { inside.await() }
+        var returned = false
+        val sweep = launch(Dispatchers.Default) {
+            ExpirySweeper.sweepOnce(backups)
+            returned = true
+        }
+        delay(300)
+        sweep.cancel()
+        sweep.join()
+        release.complete(Unit)
+        holder.join()
+        assertFalse("the cancel reaches the caller: a sweep does not go on as if nothing happened", returned)
+        assertTrue("a cancelled sweep deletes nothing more", backups.keptFile(9).exists())
+    }
+
+    @Test
+    fun aWriteNoteWithoutItsPendingCopyThatKeepsNothingIsNotOnTheTimer() {
+        kept(5)
+        val note = backups.note(5)!!
+        backups.begin(note.copy(older = note, keep = false))
+        assertNull("nothing it holds is the earlier original of a pending copy", backups.nextExpiryMs())
+    }
+
+    @Test
+    fun theTimersScopeLogsAFailureInsteadOfHandingItToTheThread() = runBlocking {
+        val reached = CopyOnWriteArrayList<Throwable>()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> reached += e }
+        try {
+            val timer = ExpirySweeper.processScope()
+            timer.launch { throw IllegalStateException("a failure nobody handles") }.join()
+            delay(100)
+            assertTrue("an exception nobody handles ends the app: $reached", reached.isEmpty())
+            timer.cancel()
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
     }
 
     @Test

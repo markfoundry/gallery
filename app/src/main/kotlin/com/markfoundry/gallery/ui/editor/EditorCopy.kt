@@ -95,7 +95,7 @@ object EditorCopy {
         ReplaceProblem.KEPT_IN_APP -> "Could not replace the original. Its old version is kept in ${AppInfo.NAME}. The next time the app opens it is put back, or saved as a copy next to the photo if that is not possible."
         ReplaceProblem.NO_SPACE -> "Not enough free space for a backup of the original. Nothing changed."
         ReplaceProblem.CHANGED_SINCE -> "This photo was changed since your last edit of it, so the old version was not put over it, and a copy of it could not be saved either. Nothing changed. Free some storage space, then try Undo again within the hour."
-        ReplaceProblem.ORIGINAL_SAVED_AS_COPY -> "This photo was changed since your last edit of it, so the old version was saved as a copy next to it instead. The copy keeps where the photo was taken. The photo is as it is."
+        ReplaceProblem.ORIGINAL_SAVED_AS_COPY -> "This photo was changed since your last edit of it, so the old version was saved as a copy next to it instead. The copy is the original as it was. The photo is as it is."
         ReplaceProblem.UNSETTLED -> "An earlier change of this photo is not finished and could not be put right yet. Nothing changed. Check that the photo can be read (card in, location access on) and that there is free space, then open the app again and try once more."
         ReplaceProblem.LOCATION_HIDDEN -> ReplaceBlock.LOCATION_HIDDEN.text
         ReplaceProblem.COULD_NOT_ASK -> "Android could not ask to change this photo, or the question went unanswered. Nothing changed. Try again."

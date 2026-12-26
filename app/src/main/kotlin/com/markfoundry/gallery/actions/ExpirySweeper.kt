@@ -1,7 +1,12 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.log.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -42,8 +47,27 @@ internal class ExpirySweeper(
     companion object {
         /** Deletes every kept backup past its hour, each under its photo's lock (waiting for a write that holds it); also the work the job of [OriginalsExpiryWorker] does. */
         suspend fun sweepOnce(folder: OriginalBackups) {
-            for (id in folder.ids()) PhotoWriteLocks.withLock(id) { folder.expire(id) }
+            for (id in folder.ids()) {
+                // One photo that cannot be read or deleted does not stop the others, and never takes the process down (the timer runs
+                // on a scope no screen owns).
+                try {
+                    PhotoWriteLocks.withLock(id) { folder.expire(id) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "sweepOnce: could not expire photo $id, ${e.javaClass.simpleName}")
+                }
+            }
         }
+
+        private const val TAG = "ExpirySweeper"
+
+        /**
+         * The scope the process-wide timer runs in. No screen owns it, and a failure in it is logged and ends that run only: an exception
+         * nobody handles would reach the thread's handler and end the app.
+         */
+        fun processScope(): CoroutineScope =
+            CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w(TAG, "timer: stopped, ${e.javaClass.simpleName}") })
 
         /** Past the hour by a little, so the backup is surely old when the sweep reads it. */
         const val GRACE_MS = 5_000L
