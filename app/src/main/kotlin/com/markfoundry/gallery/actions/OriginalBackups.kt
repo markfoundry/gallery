@@ -46,6 +46,11 @@ data class BackupNote(
     val target: Fingerprint,
     val state: BackupState,
     val atMs: Long,
+    /**
+     * Set while a write ([BackupState.WRITING]) runs over a photo that still has a kept backup from an earlier replace: that backup's
+     * note. The file `{id}.orig` is the camera original then, and an interrupted write must never delete it ([OriginalBackups.olderOf]).
+     */
+    val older: BackupNote? = null,
 ) {
     /** The item as far as a replace needs it (its uri, name and folder). */
     val item: MediaItem
@@ -59,6 +64,7 @@ data class BackupNote(
         .put("originalSize", original.size).put("originalSha", original.sha256)
         .put("targetSize", target.size).put("targetSha", target.sha256)
         .put("state", state.name).put("at", atMs)
+        .apply { if (older != null) put("older", JSONObject(older.toJson())) }
         .toString()
 
     companion object {
@@ -73,6 +79,7 @@ data class BackupNote(
                 original = Fingerprint(o.getLong("originalSize"), o.getString("originalSha")),
                 target = Fingerprint(o.getLong("targetSize"), o.getString("targetSha")),
                 state = BackupState.valueOf(o.getString("state")), atMs = o.getLong("at"),
+                older = o.optJSONObject("older")?.let { fromJson(it.toString()) },
             )
         } catch (_: Exception) {
             null
@@ -121,13 +128,29 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     /**
      * The write is done and checked, and an earlier replace of the same photo still has its backup ([previous]): that backup holds the
      * camera original and the pending copy only the first edit. The older file stays, its note now names the new bytes, and the hour
-     * starts again, so Undo still brings back the original. False when the older file is gone.
+     * starts again, so Undo still brings back the original. The pending copy goes last, after the new note is on disk: a note that
+     * cannot be written, or a death in between, leaves both files and the write note for the next start ([ReplaceEngine.recover]).
+     * False when the older file is gone or the note could not be written.
      */
     @Synchronized
     fun keepOlder(id: Long, previous: BackupNote, target: Fingerprint): Boolean {
-        pendingFile(id).delete()
         if (!keptFile(id).isFile) return false
-        return DurableJson.write(noteFile(id), previous.copy(target = target, state = BackupState.KEPT, atMs = now()).toJson())
+        if (!DurableJson.write(noteFile(id), previous.copy(target = target, state = BackupState.KEPT, atMs = now(), older = null).toJson())) return false
+        pendingFile(id).delete()
+        return true
+    }
+
+    /**
+     * The earlier backup a write of [note] must not lose: the note it carries, while that kept file is still there, is exactly what the
+     * note says and is not an hour old yet. Null when there is none (the write then replaces the kept file, as before).
+     */
+    @Synchronized
+    fun olderOf(note: BackupNote): BackupNote? {
+        val older = note.older ?: return null
+        if (now() - older.atMs >= KEEP_MS || now() < older.atMs) return null
+        val kept = keptFile(note.id)
+        if (!kept.isFile || runCatching { Fingerprint.of(kept) }.getOrNull() != older.original) return null
+        return older
     }
 
     /**
@@ -178,7 +201,8 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
             when {
                 note == null -> forget(id)
                 note.state == BackupState.WRITING && pendingFile(id).isFile -> interrupted += note
-                note.state == BackupState.WRITING -> forget(id)
+                // No pending copy to put back: all that can be saved is the earlier backup (the camera original), as it was.
+                note.state == BackupState.WRITING -> olderOf(note)?.let { drop(id, it) } ?: forget(id)
                 kept(id) == null -> forget(id)
                 else -> pendingFile(id).delete()
             }

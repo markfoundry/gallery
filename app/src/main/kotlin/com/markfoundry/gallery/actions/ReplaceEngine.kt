@@ -2,6 +2,9 @@ package com.markfoundry.gallery.actions
 
 import com.markfoundry.gallery.data.MediaItem
 import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /** What overwriting an original needs from the phone (MediaStore with ExifInterface and the decoders), or a fake in tests. */
 interface OriginalPort {
@@ -140,7 +143,9 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     /**
      * At start: old backups go, and each write the app died in the middle of is put right. The original already holding
      * the new bytes keeps them (with its backup for Undo); one still holding its old bytes is left alone; anything else
-     * gets its old bytes back, written straight through when the app may, else saved as a new item. Never asks.
+     * gets its old bytes back, written straight through when the app may, else saved as a new item. Never asks. A kept backup from
+     * an earlier replace of the same photo (the camera original, noted in the write note) is never lost to any of these: it stays, as
+     * [OriginalBackups.keepOlder] or [OriginalBackups.drop] would have left it.
      */
     suspend fun recover(nowMs: Long = System.currentTimeMillis()): Int {
         var fixed = 0
@@ -148,15 +153,18 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             val item = note.item
             val now = runCatching { port.fingerprint(item) }.getOrNull()
             val pending = backups.pendingFile(note.id)
+            // An earlier replace's backup (the camera original) outlives this write whichever way it ended: it is put back as it was.
+            val older = backups.olderOf(note)
+            fun settle() = if (older != null) backups.drop(note.id, older) else backups.forget(note.id)
             when {
-                now == note.target -> backups.keep(note.id)
-                now == note.original -> backups.forget(note.id)
+                now == note.target -> if (older != null) backups.keepOlder(note.id, older, note.target) else backups.keep(note.id)
+                now == note.original -> settle()
                 // Unreadable now (a card that is out, the provider restarting): the backup waits for a later start.
-                now == null -> if (nowMs - note.atMs > ABANDON_MS) backups.forget(note.id)
-                Fingerprint.of(pending) != note.original -> backups.forget(note.id)
+                now == null -> if (nowMs - note.atMs > ABANDON_MS) settle()
+                Fingerprint.of(pending) != note.original -> settle()
                 else -> {
                     val back = runCatching { port.overwrite(item, pending) }.isSuccess && port.fingerprint(item) == note.original
-                    if (back || port.saveAsCopy(item, pending, CopyNames.original(item.name))) backups.forget(note.id)
+                    if (back || port.saveAsCopy(item, pending, CopyNames.original(item.name))) settle()
                     port.changed(item)
                     fixed++
                 }
@@ -170,6 +178,9 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         if (before == target) return ReplaceOutcome.Replaced(item, undoable = false)
         if (port.freeBytes() < before.size + SPARE_BYTES) return ReplaceOutcome.Failed(ReplaceProblem.NO_SPACE)
         val previous = backups.kept(item.id)
+        // The kept file is the camera original when the photo still holds what that replace wrote. If anything else changed it since
+        // (another app), the kept file is not the photo's history any more and this replace takes its place.
+        val older = previous?.takeIf { it.target == before }
         val pending = backups.prepare(item.id) ?: return ReplaceOutcome.Failed(ReplaceProblem.BACKUP)
         val copied = runCatching { port.copyOriginal(item, pending) }.getOrDefault(false)
         if (copied) runCatching { OriginalBackups.sync(pending) }
@@ -177,11 +188,27 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             backups.drop(item.id, previous)
             return ReplaceOutcome.Failed(ReplaceProblem.BACKUP)
         }
-        val note = BackupNote(item.id, item.isVideo, item.mime, item.name, item.relativePath, before, target, BackupState.WRITING, 0)
+        val note = BackupNote(item.id, item.isVideo, item.mime, item.name, item.relativePath, before, target, BackupState.WRITING, 0, older = older)
         if (!backups.begin(note)) {
             backups.drop(item.id, previous)
             return ReplaceOutcome.Failed(ReplaceProblem.BACKUP)
         }
+        try {
+            return overwriteChecked(item, newFile, target, keep, ask, before, pending, previous, older)
+        } catch (e: CancellationException) {
+            // The screen that asked went away (the system dialog was up). Nothing has been written when the cancel lands in the dialog: the
+            // earlier backup is written back as it was. A cancel anywhere else leaves the write note, and the next start puts it right.
+            withContext(NonCancellable) {
+                if (runCatching { port.fingerprint(item) }.getOrNull() == before) backups.drop(item.id, previous)
+            }
+            throw e
+        }
+    }
+
+    private suspend fun overwriteChecked(
+        item: MediaItem, newFile: File, target: Fingerprint, keep: Boolean, ask: Boolean,
+        before: Fingerprint, pending: File, previous: BackupNote?, older: BackupNote?,
+    ): ReplaceOutcome {
         when (val access = write(item, newFile, ask)) {
             Access.DECLINED, Access.NEEDS_ACCESS, Access.COULD_NOT_ASK -> {
                 // A refused write throws before it starts: the original is untouched (checked, never assumed).
@@ -199,14 +226,18 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 val after = runCatching { port.fingerprint(item) }.getOrNull()
                 // Exactly the new bytes and it opens: done, even when closing the file threw after the last byte.
                 if (after == target && port.originalDecodes(item)) {
-                    when {
-                        !keep -> backups.drop(item.id, previous)
+                    val kept = when {
+                        !keep -> {
+                            backups.drop(item.id, previous)
+                            false
+                        }
                         // A second replace inside the hour: the kept file is the camera original, the pending copy only the first edit.
-                        previous != null && backups.keepOlder(item.id, previous, target) -> Unit
+                        // When the note cannot be saved the write still counts and both files wait for the next start; the kept file is never replaced.
+                        older != null -> backups.keepOlder(item.id, older, target)
                         else -> backups.keep(item.id)
                     }
                     port.changed(item)
-                    return ReplaceOutcome.Replaced(item, undoable = keep)
+                    return ReplaceOutcome.Replaced(item, undoable = kept)
                 }
                 if (after == before) {
                     backups.drop(item.id, previous)
