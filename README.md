@@ -148,7 +148,7 @@ A locked place for photos you want out of the main library.
 
 - Photos you move in are encrypted on the phone and leave your library. The original goes to Trash only after the encrypted copy has been checked.
 - Open it with a 6-digit PIN, or your fingerprint or face. The PIN always works too. It is separate from your phone's PIN.
-- When you set it up, you get a recovery code. If you forget your PIN, that code is the only way in.
+- When you set it up, you get a recovery code. If you forget your PIN, that code is the only way in. A new code takes over only after you type its last 4 characters; until then the old code and your PIN work, and if the Vault locks first you are told the new one was not saved.
 - **Export** makes one encrypted file of the whole Vault. It opens with your recovery code, or a passphrase you add. Keep it somewhere other than this phone.
 - It locks as soon as you leave the app, or after 30 seconds, 1 or 5 minutes if you prefer. Screenshots of the Vault come out black.
 
@@ -157,6 +157,7 @@ Honest limits:
 - There is no recovery without your PIN or the recovery code. Nobody can reset it, the maker of the app included.
 - Uninstalling Photos, clearing its data or resetting the phone deletes the Vault. Android does not back it up. An export file is the only copy you control.
 - "Erase after wrong PINs" can delete the Vault after 10, 15 or 20 wrong PINs in a row. It is off unless you turn it on.
+- When the phone has no free space the Vault cannot note a PIN try, so it refuses the try ("Free up space to try your PIN") instead of letting tries go uncounted. The recovery code is not counted and still opens it.
 
 ### Cleanup
 
