@@ -1,5 +1,9 @@
 # Progress
 
+## 2026-12-26: QA fixes on the original-replace path
+- A second in-place write (Replace original, Remove location) within the hour keeps the camera original as the Undo backup. The write note carries the earlier backup, so an interrupted write (killed app, viewer closed while the system dialog is up) puts it back instead of deleting it; the kept file is replaced only after the new note is on disk. Undo of such a chain says it went back past the edit.
+- The hour-of-Undo reason in the save choice names any change in place and no longer offers "Always do this".
+
 ## 2026-12-25: model downloads (owner decision)
 - The app now declares INTERNET and ACCESS_NETWORK_STATE, only so it can download model files after the user says yes (docs/models.md, section 10; docs/PLAN.md, section 10). Entries below that say there is no INTERNET were true on the day they were written (24 Dec) and are history.
 
