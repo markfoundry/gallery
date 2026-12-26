@@ -9,6 +9,7 @@ import java.nio.file.Files
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,21 +51,30 @@ class RemoveLocationCopyTest {
     @Test
     fun aFileThatWentAwayIsNotReadableInsteadOfAnException() {
         val to = File(dir, "temp")
-        assertFalse(Port(IOException("gone")).copyOriginalOrFalse(item, to))
-        assertFalse(Port(java.io.FileNotFoundException("gone")).copyOriginalOrFalse(item, to))
-        assertFalse(Port(SecurityException("access taken back")).copyOriginalOrFalse(item, to))
+        assertEquals(ReplaceProblem.GONE, Port(IOException("gone")).copyOriginalOrProblem(item, to))
+        assertEquals(ReplaceProblem.GONE, Port(java.io.FileNotFoundException("gone")).copyOriginalOrProblem(item, to))
+        assertEquals(ReplaceProblem.GONE, Port(SecurityException("access taken back")).copyOriginalOrProblem(item, to))
+    }
+
+    @Test
+    fun aCopyThatRunsOutOfRoomInTheCacheSaysNoSpaceNotUnreadable() {
+        val to = File(dir, "temp")
+        assertEquals(ReplaceProblem.NO_SPACE, Port(IOException("write failed: ENOSPC (No space left on device)")).copyOriginalOrProblem(item, to))
+        assertEquals(ReplaceProblem.NO_SPACE, Port(IOException("copy failed", IOException("EDQUOT (Disk quota exceeded)"))).copyOriginalOrProblem(item, to))
+        assertEquals(ReplaceProblem.NO_SPACE, Port(IOException("copy failed", IllegalStateException("No space left on device"))).copyOriginalOrProblem(item, to))
+        assertEquals("the words the screen shows for it", "Not enough free space for a backup of the original. Nothing changed.", com.markfoundry.gallery.ui.editor.EditorCopy.replaceFailed(ReplaceProblem.NO_SPACE))
     }
 
     @Test
     fun aReadableFileIsCopiedAsBefore() {
         val to = File(dir, "temp")
-        assertTrue(Port(null).copyOriginalOrFalse(item, to))
+        assertNull(Port(null).copyOriginalOrProblem(item, to))
         assertEquals(listOf<Byte>(1, 2, 3), to.readBytes().toList())
     }
 
     @Test
     fun otherFailuresStillSurface() {
-        assertThrows(IllegalStateException::class.java) { Port(IllegalStateException("a bug")).copyOriginalOrFalse(item, File(dir, "t")) }
+        assertThrows(IllegalStateException::class.java) { Port(IllegalStateException("a bug")).copyOriginalOrProblem(item, File(dir, "t")) }
     }
 
     @Test
@@ -74,7 +84,7 @@ class RemoveLocationCopyTest {
         val start = code.indexOf("suspend fun removeLocation(")
         val open = code.lastIndexOf('{', code.indexOf('\n', start)) // `= withContext(Dispatchers.IO) {` ends the signature line
         val body = code.substring(open, SourceScan.close(code, open) + 1)
-        assertTrue("removeLocation must copy through copyOriginalOrFalse", body.contains("phone.copyOriginalOrFalse(item, temp)"))
+        assertTrue("removeLocation must copy through copyOriginalOrProblem", body.contains("phone.copyOriginalOrProblem(item, temp)"))
         assertFalse("a raw copyOriginal can throw", body.contains("phone.copyOriginal("))
     }
 }

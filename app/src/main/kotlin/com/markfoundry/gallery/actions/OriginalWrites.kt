@@ -48,16 +48,25 @@ class DateWriteResult internal constructor(
 }
 
 /**
- * [OriginalPort.copyOriginal], but a file that went away between opening the info sheet and the tap (an IOException from
- * the open, or access taken back) is "cannot be read" like any other, not an exception that ends the viewer.
+ * [OriginalPort.copyOriginal] into [to], with the failure said as a [ReplaceProblem] instead of thrown (null: it was copied). A file
+ * that went away between opening the info sheet and the tap, or access taken back, is [ReplaceProblem.GONE]; a copy that ran out of
+ * room in the cache is [ReplaceProblem.NO_SPACE]. Either used to escape as an exception and end the viewer.
  */
-internal fun OriginalPort.copyOriginalOrFalse(item: MediaItem, to: File): Boolean = try {
-    copyOriginal(item, to)
-} catch (_: IOException) {
-    false
+internal fun OriginalPort.copyOriginalOrProblem(item: MediaItem, to: File): ReplaceProblem? = try {
+    if (copyOriginal(item, to)) null else ReplaceProblem.GONE
+} catch (e: IOException) {
+    if (e.isOutOfSpace()) ReplaceProblem.NO_SPACE else ReplaceProblem.GONE
 } catch (_: SecurityException) {
-    false
+    ReplaceProblem.GONE
 }
+
+/** What the words of a failure and of its causes say: the same markers the backup target reads for a full drive. */
+internal fun Throwable.isOutOfSpace(): Boolean {
+    val text = generateSequence(this) { it.cause }.take(OUT_OF_SPACE_CAUSES).mapNotNull { it.message }.joinToString(" | ")
+    return "ENOSPC" in text || "No space left" in text || "EDQUOT" in text
+}
+
+private const val OUT_OF_SPACE_CAUSES = 5
 
 /** How "Remove location" went. */
 sealed interface LocationOutcome {
@@ -157,7 +166,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         val temp = File(app.cacheDir, "location-${System.nanoTime()}")
         try {
             if (!canReadLocation) return@withContext LocationOutcome.Failed(ReplaceProblem.LOCATION_HIDDEN)
-            if (!phone.copyOriginalOrFalse(item, temp)) return@withContext LocationOutcome.Failed(ReplaceProblem.GONE)
+            phone.copyOriginalOrProblem(item, temp)?.let { return@withContext LocationOutcome.Failed(it) }
             val length = temp.length()
             when (val plan = FileSource(temp).use { LocationStrip.plan(it) }) {
                 StripPlan.Clean -> return@withContext LocationOutcome.NoneFound
