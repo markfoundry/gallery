@@ -4,6 +4,7 @@ import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelUi
 import java.io.File
 import java.util.Locale
+import kotlinx.coroutines.flow.toList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -34,15 +35,23 @@ class SmartRowStateTest {
     }
 
     @Test
-    fun queuedOnTheWrongNetworkWaitsForWifiOrForAnyConnection() {
-        val wifi = SmartRows.of(everyoneWaiting, batteryLow = false)!!
-        assertEquals(SmartRowKind.WAITING, wifi.kind)
-        assertFalse(wifi.onMobile)
-        val any = SmartRows.of(parts(ModelUi.Waiting(true), ModelUi.Waiting(true), ModelUi.Waiting(true)), batteryLow = false)!!
-        assertEquals(SmartRowKind.WAITING, any.kind)
-        assertTrue("mobile data was allowed: it waits for a connection, not Wi-Fi", any.onMobile)
-        // One model waiting for Wi-Fi among those waiting for any connection still waits for Wi-Fi.
-        assertFalse(SmartRows.of(parts(ModelUi.Waiting(true), waiting, ModelUi.Waiting(true)), batteryLow = false)!!.onMobile)
+    fun queuedWorkSaysWifiOnlyWhenThePhoneReallyLacksIt() {
+        fun wait(connection: Connection, mobile: Boolean) =
+            SmartRows.of(parts(ModelUi.Waiting(mobile), ModelUi.Waiting(mobile), ModelUi.Waiting(mobile)), batteryLow = false, connection = connection)!!.also {
+                assertEquals(SmartRowKind.WAITING, it.kind)
+            }.wait
+        // Wi-Fi only: on Wi-Fi the work is merely queued (just asked for, Doze, a retry): it says it waits to start, not for Wi-Fi.
+        assertEquals(SmartWait.START, wait(Connection.WIFI, mobile = false))
+        assertEquals(SmartWait.WIFI, wait(Connection.MOBILE, mobile = false))
+        assertEquals(SmartWait.WIFI, wait(Connection.NONE, mobile = false))
+        // Mobile data allowed: only no network at all is a wait for a connection.
+        assertEquals(SmartWait.CONNECTION, wait(Connection.NONE, mobile = true))
+        assertEquals(SmartWait.START, wait(Connection.MOBILE, mobile = true))
+        assertEquals(SmartWait.START, wait(Connection.WIFI, mobile = true))
+        // One model that may not use mobile data among those that may still waits as Wi-Fi only.
+        val mixed = parts(ModelUi.Waiting(true), waiting, ModelUi.Waiting(true))
+        assertEquals(SmartWait.WIFI, SmartRows.of(mixed, batteryLow = false, connection = Connection.MOBILE)!!.wait)
+        assertNull("only a waiting row has something to wait for", SmartRows.of(parts(ModelUi.Downloading(1, 2), waiting, waiting), batteryLow = false)!!.wait)
     }
 
     @Test
@@ -125,7 +134,9 @@ class SmartRowStateTest {
 
     // The tracker
 
-    private fun SmartRowTracker.look(p: List<SmartPart>, battery: Boolean = false, at: Long) = onSnapshot(p, battery, at)
+    private fun SmartRowTracker.look(p: List<SmartPart>, battery: Boolean = false, at: Long, connection: Connection = Connection.NONE) =
+        onSnapshot(p, battery, at, connection)
+    private val failed = ModelUi.Failed(com.markfoundry.gallery.ml.WorkFailure(com.markfoundry.gallery.ml.FailureKind.NETWORK))
 
     @Test
     fun aPhoneWithEverythingOnItNeverShowsTheRow() {
@@ -143,7 +154,6 @@ class SmartRowStateTest {
         assertEquals(SmartRowKind.PAUSED, t.look(everyoneWaiting, battery = true, at = 10)!!.kind)
         assertEquals(SmartRowKind.WAITING, t.look(everyoneWaiting, battery = false, at = 20)!!.kind)
         assertEquals(SmartRowKind.DOWNLOADING, t.look(parts(ModelUi.Downloading(0, cutout.totalBytes), waiting, waiting), at = 30)!!.kind)
-        val failed = ModelUi.Failed(com.markfoundry.gallery.ml.WorkFailure(com.markfoundry.gallery.ml.FailureKind.NETWORK))
         assertEquals(SmartRowKind.FAILED, t.look(parts(ModelUi.Ready, ModelUi.Ready, failed), at = 40)!!.kind)
         assertEquals("Try again queued it", SmartRowKind.WAITING, t.look(parts(ModelUi.Ready, ModelUi.Ready, waiting), at = 50)!!.kind)
         assertEquals(SmartRowKind.READY, t.look(allReady, at = 60)!!.kind)
@@ -226,7 +236,6 @@ class SmartRowStateTest {
         // Closed again in this state, then it ends: a new state shows it again.
         t.close()
         assertNull(t.visible)
-        val failed = ModelUi.Failed(com.markfoundry.gallery.ml.WorkFailure(com.markfoundry.gallery.ml.FailureKind.NETWORK))
         assertEquals(SmartRowKind.FAILED, t.look(parts(ModelUi.Ready, ModelUi.Ready, failed), at = 10_000)!!.kind)
     }
 
@@ -263,6 +272,87 @@ class SmartRowStateTest {
     }
 
     @Test
+    fun theReadyRowHoldsThroughTheEmptyLookTheWorkEndingBrings() {
+        val t = SmartRowTracker()
+        t.look(everyoneWaiting, at = 0)
+        assertEquals(SmartRowKind.READY, t.look(allReady, at = 10)!!.kind)
+        // The work is over, so the data source has nothing to look at: the row is still there for its four seconds.
+        assertEquals(SmartRowKind.READY, t.look(emptyList(), at = 20)!!.kind)
+        assertEquals(SmartRowKind.READY, t.look(emptyList(), at = 3_000)!!.kind)
+        t.readyShown()
+        assertNull(t.visible)
+        assertNull(t.look(emptyList(), at = 5_000))
+    }
+
+    @Test
+    fun anEmptyLookEndsARowThatWasNotReady() {
+        val t = SmartRowTracker()
+        t.look(parts(ModelUi.Downloading(5, cutout.totalBytes), waiting, waiting), at = 0)
+        assertNull("the work was cancelled", t.look(emptyList(), at = 10))
+        assertNull(t.current)
+    }
+
+    @Test
+    fun aDownloadWhileTheReadyRowIsStillThereStartsANewCount() {
+        val t = SmartRowTracker()
+        t.look(everyoneWaiting, at = 0)
+        t.look(allReady, at = 10)
+        val v = t.look(parts(ModelUi.Ready, ModelUi.Ready, ModelUi.Downloading(0, clip.totalBytes)), at = 20)!!
+        assertEquals(SmartRowKind.DOWNLOADING, v.kind)
+        assertEquals("the models that finished before are not counted again", clip.totalBytes, v.totalBytes)
+    }
+
+    @Test
+    fun modelsNobodyAskedForAreNotPartOfTheCount() {
+        // "Not now" at first, later the person downloads the cut-out model alone.
+        val t = SmartRowTracker()
+        val half = cutout.totalBytes / 2
+        val v = t.look(parts(ModelUi.Downloading(half, cutout.totalBytes), missing, missing), at = 0)!!
+        assertEquals(cutout.totalBytes, v.totalBytes)
+        assertEquals("its own percent, not a third of the three", ModelsText.percent(half, cutout.totalBytes), v.percent)
+        assertEquals("it reaches ready on its own", SmartRowKind.READY, t.look(parts(ModelUi.Ready, missing, missing), at = 10)!!.kind)
+    }
+
+    @Test
+    fun aCancelledDownloadDoesNotCountInTheNextOne() {
+        val t = SmartRowTracker()
+        t.look(parts(waiting, missing, missing), at = 0)
+        assertNull("cancelled: nothing queued, nothing failed", t.look(nothingHere, at = 10))
+        val v = t.look(parts(missing, missing, ModelUi.Downloading(0, clip.totalBytes)), at = 20)!!
+        assertEquals("only the model of the new download", clip.totalBytes, v.totalBytes)
+    }
+
+    @Test
+    fun aFailureFromAnEarlierRunShowsAfterARelaunchWithNothingRunning() {
+        val t = SmartRowTracker()
+        val v = t.look(parts(ModelUi.Ready, ModelUi.Ready, failed), at = 0)!!
+        assertEquals(SmartRowKind.FAILED, v.kind)
+        assertEquals("the finished ones were here already: only the failed one is counted", clip.totalBytes, v.totalBytes)
+        assertEquals(SmartRowKind.WAITING, t.look(parts(ModelUi.Ready, ModelUi.Ready, waiting), at = 10)!!.kind)
+    }
+
+    @Test
+    fun theWaitFollowsTheNetworkAndShowsAsANewWordsNotAsProgress() {
+        val t = SmartRowTracker()
+        assertEquals(SmartWait.START, t.look(everyoneWaiting, at = 0, connection = Connection.WIFI)!!.wait)
+        assertEquals(SmartWait.WIFI, t.look(everyoneWaiting, at = 1, connection = Connection.MOBILE)!!.wait)
+    }
+
+    @Test
+    fun theFeedSaysBusyOnlyWhenItChanges() = kotlinx.coroutines.runBlocking {
+        fun work(phase: com.markfoundry.gallery.ml.WorkPhase) = com.markfoundry.gallery.ml.DownloadWork(phase)
+        val looks = listOf(
+            listOf(null, null, null),
+            listOf(work(com.markfoundry.gallery.ml.WorkPhase.QUEUED), null, null),
+            listOf(work(com.markfoundry.gallery.ml.WorkPhase.RUNNING), work(com.markfoundry.gallery.ml.WorkPhase.QUEUED), null),
+            listOf(work(com.markfoundry.gallery.ml.WorkPhase.RUNNING), work(com.markfoundry.gallery.ml.WorkPhase.RUNNING), null),
+            listOf(work(com.markfoundry.gallery.ml.WorkPhase.SUCCEEDED), work(com.markfoundry.gallery.ml.WorkPhase.SUCCEEDED), null),
+        )
+        val said = SmartRowFeed.busy(kotlinx.coroutines.flow.flowOf(*looks.toTypedArray())).toList()
+        assertEquals("a model moving does not say it again", listOf(false, true, false), said)
+    }
+
+    @Test
     fun theTrackerHasNoTimersThreadsOrCoroutines() {
         // "No timers when nothing is downloading": the tracker is moved only by what it is given.
         val source = File("src/main/kotlin/com/markfoundry/gallery/ui/models/SmartRowState.kt").readText()
@@ -275,9 +365,10 @@ class SmartRowStateTest {
 
     @Test
     fun everyStateHasItsWords() {
-        fun v(kind: SmartRowKind, percent: Int = 43, onMobile: Boolean = false) = SmartRowView(kind, percent, 75_000_000, 175_000_000, onMobile)
-        assertEquals("Smart features wait for Wi-Fi", SmartRowText.label(v(SmartRowKind.WAITING)))
-        assertEquals("Smart features wait for a connection", SmartRowText.label(v(SmartRowKind.WAITING, onMobile = true)))
+        fun v(kind: SmartRowKind, percent: Int = 43, wait: SmartWait? = null) = SmartRowView(kind, percent, 75_000_000, 175_000_000, wait)
+        assertEquals("Smart features wait for Wi-Fi", SmartRowText.label(v(SmartRowKind.WAITING, wait = SmartWait.WIFI)))
+        assertEquals("Smart features wait for a connection", SmartRowText.label(v(SmartRowKind.WAITING, wait = SmartWait.CONNECTION)))
+        assertEquals("Smart features wait to start", SmartRowText.label(v(SmartRowKind.WAITING, wait = SmartWait.START)))
         assertEquals("Getting smart features", SmartRowText.label(v(SmartRowKind.DOWNLOADING)))
         assertEquals("Paused while the battery is low", SmartRowText.label(v(SmartRowKind.PAUSED)))
         assertEquals("Smart features are ready", SmartRowText.label(v(SmartRowKind.READY)))
@@ -308,7 +399,7 @@ class SmartRowStateTest {
     @Test
     fun noExclamationMarksAndNoBrandName() {
         val all = listOf(
-            SmartRowText.DOWNLOADING, SmartRowText.WAITING_WIFI, SmartRowText.WAITING_NETWORK, SmartRowText.PAUSED, SmartRowText.READY,
+            SmartRowText.DOWNLOADING, SmartRowText.WAITING_WIFI, SmartRowText.WAITING_NETWORK, SmartRowText.WAITING_START, SmartRowText.PAUSED, SmartRowText.READY,
             SmartRowText.FAILED, SmartRowText.RETRY, SmartRowText.HIDE, SmartRowText.OPENS,
         )
         for (s in all) {

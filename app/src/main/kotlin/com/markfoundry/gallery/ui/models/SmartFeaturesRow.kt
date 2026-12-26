@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -68,8 +69,8 @@ import com.markfoundry.gallery.ui.theme.StatusRowSizes
 import com.markfoundry.gallery.ui.theme.isDot
 import kotlinx.coroutines.delay
 
-private fun SmartRowKind.icon(): ImageVector = when (this) {
-    SmartRowKind.WAITING -> Icons.Outlined.WifiOff
+private fun RowWords.icon(): ImageVector = when (kind) {
+    SmartRowKind.WAITING -> if (wait == SmartWait.START) Icons.Outlined.Schedule else Icons.Outlined.WifiOff
     SmartRowKind.DOWNLOADING -> Icons.Outlined.CloudDownload
     SmartRowKind.PAUSED -> Icons.Outlined.BatteryAlert
     SmartRowKind.READY -> Icons.Outlined.Check
@@ -92,7 +93,7 @@ fun SmartFeaturesRow(onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val touchExploration = rememberTouchExploration()
     // This composable reads only what changes the words (the state), never the percent: the number and the line read it below,
     // so a download moving does not recompose the row. The last words stay while the row leaves, so they fade out with it.
-    val words by remember { derivedStateOf { ui.visible.value?.let { RowWords(it.kind, it.onMobile) } } }
+    val words by remember { derivedStateOf { ui.visible.value?.let { RowWords(it.kind, it.wait) } } }
     var last by remember { mutableStateOf(words) }
     LaunchedEffect(words) { if (words != null) last = words }
     val percent = remember { PercentHolder() }
@@ -116,7 +117,7 @@ fun SmartFeaturesRow(onOpen: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 /** What the row says apart from its number: changes only when the state does. */
-private data class RowWords(val kind: SmartRowKind, val onMobile: Boolean)
+private data class RowWords(val kind: SmartRowKind, val wait: SmartWait?)
 
 /** The last percent shown, so a row that is leaving keeps its number instead of falling to 0. */
 private class PercentHolder {
@@ -136,9 +137,9 @@ private fun RowBody(words: RowWords, percent: () -> Int, ui: SmartRowUi, onOpen:
     val container = if (dot) Color.Transparent else scheme.tertiaryContainer
     val content = if (dot) scheme.onSurface else scheme.onTertiaryContainer
     // What TalkBack hears changes every 10 percent, not at every step (the visible number does).
-    val spoken by remember(words) { derivedStateOf { SmartRowText.spoken(SmartRowView(words.kind, percent() / TEN * TEN, 0, 0, words.onMobile)) } }
+    val spoken by remember(words) { derivedStateOf { SmartRowText.spoken(SmartRowView(words.kind, percent() / TEN * TEN, 0, 0, words.wait)) } }
     val failed = words.kind == SmartRowKind.FAILED
-    val label = SmartRowText.label(SmartRowView(words.kind, 0, 0, 0, words.onMobile))
+    val label = SmartRowText.label(SmartRowView(words.kind, 0, 0, 0, words.wait))
     Surface(
         color = container,
         contentColor = content,
@@ -166,8 +167,8 @@ private fun RowBody(words: RowWords, percent: () -> Int, ui: SmartRowUi, onOpen:
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
-                Crossfade(words.kind, animationSpec = motion.effectsFast(), label = "smartRowIcon") { kind ->
-                    Icon(kind.icon(), contentDescription = null, modifier = Modifier.size(StatusRowSizes.icon))
+                Crossfade(words, animationSpec = motion.effectsFast(), label = "smartRowIcon") { shown ->
+                    Icon(shown.icon(), contentDescription = null, modifier = Modifier.size(StatusRowSizes.icon))
                 }
                 // The label wraps to a second line at a large font and the row grows.
                 Crossfade(label, animationSpec = motion.effectsFast(), label = "smartRowLabel", modifier = Modifier.weight(1f)) { text ->
