@@ -377,7 +377,8 @@ private fun DrawScope.drawPlayMark(play: Painter) {
     val inset = StripSizes.glyphInset.toPx()
     val c = Offset(inset + disc / 2, size.height - inset - disc / 2)
     drawCircle(PlayDisc, disc / 2, c)
-    val g = BadgeSizes.playGlyph.toPx()
+    // The badge size, but never more than three fifths of the disc: the strip's disc is smaller than the grid's.
+    val g = minOf(BadgeSizes.playGlyph.toPx(), disc * 0.6f)
     drawGlyph(play, c.x - g / 2, c.y - g / 2, g, Color.White)
 }
 
