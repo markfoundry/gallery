@@ -4,10 +4,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import com.markfoundry.gallery.log.Log
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 /** What the switcher needs from the package manager, so the order of its calls can be tested. */
 interface LauncherComponents {
@@ -21,6 +19,10 @@ interface LauncherComponents {
  * Makes one of the two launcher entries the enabled one (docs/ICON.md, "Light and dark"). The target is enabled FIRST and the other
  * disabled after it, so the app is never without a launcher entry, and a call that finds the state already right makes no change.
  * Never throws: a package manager that refuses is logged (class and place, no text) and the icon stays as it was.
+ *
+ * WHEN to call it matters: disabling the entry that started the running task makes Android close that task (seen on Android 15: the
+ * app goes to the home screen, `DONT_KILL_APP` or not). So it is called from `MainActivity.onStop`, when the app has left the screen,
+ * never while it is in front ([syncInBackground]; a guard test pins it).
  */
 class AppIconSwitcher(private val components: LauncherComponents) {
     enum class Outcome { UNCHANGED, SWITCHED, FAILED }
@@ -45,16 +47,28 @@ class AppIconSwitcher(private val components: LauncherComponents) {
     companion object {
         private const val TAG = "AppIconSwitcher"
 
-        /** One process-wide lock: two runs (a quick change of the setting, a theme change at the same time) never interleave their calls. */
+        /** One process-wide lock: two runs never interleave their calls. */
         private val LOCK = Any()
 
-        /** The switch on the IO dispatcher, for the app's start, a theme change while it runs, and a change of the setting. */
-        suspend fun sync(context: Context, target: Launcher): Outcome {
-            val appContext = context.applicationContext
-            return withContext(Dispatchers.IO) {
-                currentCoroutineContext().ensureActive()
-                AppIconSwitcher(PackageLauncherComponents(appContext)).apply(target)
-            }
+        private val SYNC = IconSync(Executors.newSingleThreadExecutor { r -> Thread(r, "app-icon").apply { isDaemon = true } })
+
+        /** The switch off the main thread. Called when the app leaves the screen (see the class comment), never while it is in front. */
+        fun syncInBackground(context: Context, target: Launcher) = SYNC.request(target, PackageLauncherComponents(context.applicationContext))
+    }
+}
+
+/**
+ * Runs the switches one after another on [executor] and remembers the entry the last successful one left, so the app leaving the screen
+ * a hundred times in a day makes the package manager calls once, not a hundred times. A failed run is not remembered: the next stop tries again.
+ */
+internal class IconSync(private val executor: Executor) {
+    @Volatile
+    private var settled: Launcher? = null
+
+    fun request(target: Launcher, components: LauncherComponents) {
+        // Checked inside the task, in order: a request that was queued behind another one sees what that one did.
+        executor.execute {
+            if (settled != target && AppIconSwitcher(components).apply(target) != AppIconSwitcher.Outcome.FAILED) settled = target
         }
     }
 }

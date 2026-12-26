@@ -111,6 +111,48 @@ class AppIconSwitcherTest {
     }
 
     @Test
+    fun theAppLeavingTheScreenAgainAsksThePackageManagerNothingMore() {
+        val f = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)
+        val sync = IconSync { it.run() }
+        sync.request(Launcher.DARK, f)
+        val afterFirst = f.calls.size
+        assertTrue("the first request reads the state", afterFirst > 0)
+        repeat(5) { sync.request(Launcher.DARK, f) }
+        assertEquals("nothing is read or written again", afterFirst, f.calls.size)
+        sync.request(Launcher.LIGHT, f)
+        assertEquals(listOf("set LIGHT true", "set DARK false"), sets(f))
+        val afterSwitch = f.calls.size
+        repeat(3) { sync.request(Launcher.LIGHT, f) }
+        assertEquals(afterSwitch, f.calls.size)
+        // And back: a changed wish is acted on even though an earlier one was remembered.
+        sync.request(Launcher.DARK, f)
+        assertEquals(mapOf(Launcher.DARK to true, Launcher.LIGHT to false), f.state)
+    }
+
+    @Test
+    fun aFailedSwitchIsTriedAgainAtTheNextStop() {
+        val f = Fake(dark = true, light = false, refuse = Launcher.LIGHT to true)
+        val sync = IconSync { it.run() }
+        sync.request(Launcher.LIGHT, f)
+        sync.request(Launcher.LIGHT, f)
+        assertEquals("both requests tried", listOf("set LIGHT true", "set LIGHT true"), sets(f))
+    }
+
+    @Test
+    fun requestsQueuedBehindEachOtherRunInOrderAndSeeWhatTheEarlierOneDid() {
+        val queue = ArrayDeque<Runnable>()
+        val f = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)
+        val sync = IconSync { queue.addLast(it) }
+        sync.request(Launcher.DARK, f)
+        sync.request(Launcher.LIGHT, f)
+        sync.request(Launcher.DARK, f)
+        assertEquals("nothing happens on the caller's thread", emptyList<String>(), f.calls)
+        while (queue.isNotEmpty()) queue.removeFirst().run()
+        assertEquals(listOf("set LIGHT true", "set DARK false", "set DARK true", "set LIGHT false"), sets(f))
+        assertEquals(mapOf(Launcher.DARK to true, Launcher.LIGHT to false), f.state)
+    }
+
+    @Test
     fun aFreshInstallOnTheDefaultChoiceMakesNoPackageManagerWrite() {
         // What the manifest says before anything is written: Dark on, Light off. The default choice targets Dark.
         val fresh = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)

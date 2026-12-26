@@ -662,7 +662,7 @@ object SettingsRegistry {
     // (applying one must never change the icon), and the row is never disabled: the phone's launcher cannot be asked.
     val appIcon = ChoiceSetting(
         "appIcon", "App icon",
-        "Changes when the app opens, and the launcher may take a moment. Some launchers remove the icon from the home screen when it changes: " +
+        "Changes when you leave the app, and the launcher may take a moment. Some launchers remove the icon from the home screen when it changes: " +
             "put it back from the app list. A one-colour themed icon (Android 13 and later) follows the wallpaper instead",
         Page.THEME, true,
         listOf("icon", "launcher", "logo", "home screen", "app list", "dark", "light", "theme", "night", "match", "phone", "system", "themed"),

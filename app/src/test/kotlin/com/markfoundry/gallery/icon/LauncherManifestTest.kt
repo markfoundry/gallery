@@ -102,6 +102,23 @@ class LauncherManifestTest {
     }
 
     @Test
+    fun theIconChangesOnlyInOnStopNeverWhileTheAppIsInFront() {
+        // Disabling the entry that started the running task makes Android close that task (seen on Android 15), so a change made in
+        // front of the user, at the start or in an effect, would throw them out of the app. The one call is in MainActivity.onStop.
+        val callers = SourceScan.files().filter { (rel, f) -> rel != "icon/AppIconSwitcher.kt" && Regex("""\bAppIconSwitcher\b|\bIconSync\b|\bsyncInBackground\b""").containsMatchIn(SourceScan.code(f).lines().filterNot { it.trimStart().startsWith("import ") }.joinToString("\n")) }
+        assertEquals(listOf("MainActivity.kt"), callers.map { it.first })
+        val text = SourceScan.code(callers.single().second)
+        val calls = Regex("""AppIconSwitcher\.syncInBackground""").findAll(text).toList()
+        assertEquals(1, calls.size)
+        val stop = text.indexOf("override fun onStop()")
+        assertTrue("MainActivity has onStop", stop >= 0)
+        val body = text.substring(text.indexOf('{', stop), SourceScan.close(text, text.indexOf('{', stop)))
+        assertTrue("the call is inside onStop", body.contains("AppIconSwitcher.syncInBackground"))
+        assertTrue("and not while the activity is only changing configuration", body.contains("isChangingConfigurations"))
+        for (forbidden in listOf("LaunchedEffect", "DisposableEffect", "rememberCoroutineScope", "lifecycleScope")) assertFalse(forbidden, text.contains(forbidden))
+    }
+
+    @Test
     fun noCodeAsksThePackageManagerForTheLaunchIntent() {
         // A notification built with it would keep pointing at whichever launcher entry was enabled when it was posted: use AppLaunch.
         val hits = SourceScan.files().filter { (_, f) -> SourceScan.code(f).contains("getLaunchIntentForPackage") }.map { it.first }

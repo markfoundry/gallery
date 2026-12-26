@@ -62,7 +62,7 @@ class AppIconSettingTest {
     @Test
     fun theHelperTextIsShortPlainAndNamesTheCosts() {
         val text = r.appIcon.summary
-        assertTrue(text, text.contains("when the app opens"))
+        assertTrue(text, text.contains("when you leave the app"))
         assertTrue(text, text.contains("launcher may take a moment"))
         assertTrue(text, text.contains("remove the icon from the home screen") && text.contains("app list"))
         assertTrue(text, text.contains("themed icon") && text.contains("Android 13") && text.contains("wallpaper"))
