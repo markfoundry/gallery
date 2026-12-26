@@ -46,7 +46,8 @@ object ReplaceRules {
      * What keeps [mime] from being replaced, or null when it can be. The last four are what only the decoded or opened file shows:
      * [animated] (only the first frame would be written), [hasGainmap] (the decoder found an Ultra HDR gain map the XMP did not
      * show), [samsungData] (edit history, camera data or a portrait's blur data in the trailer) and [backupKept] (the editor's
-     * one-hour backup of this photo exists: a second replace would take its place and the first original would be lost).
+     * one-hour backup of this photo exists: the copy is saved instead). It has no default: a caller that leaves it out would offer
+     * a second replace over a kept backup, so the compiler makes every caller say.
      */
     fun block(
         mime: String,
@@ -56,7 +57,7 @@ object ReplaceRules {
         animated: Boolean = false,
         hasGainmap: Boolean = false,
         samsungData: Boolean = false,
-        backupKept: Boolean = false,
+        backupKept: Boolean,
     ): ReplaceBlock? {
         val m = mime.lowercase(Locale.ROOT)
         return when {
