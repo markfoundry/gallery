@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.viewer.lift
 import android.content.SharedPreferences
 import com.markfoundry.gallery.ml.ModelUi
 import com.markfoundry.gallery.testItem
+import com.markfoundry.gallery.ui.viewer.ZOOM_START
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -130,27 +131,38 @@ class LiftPolicyTest {
     }
 
     @Test
-    fun theLiftsPictureIsDrawnOnlyWhileThePhotoOnScreenIsNoWiderThanItsPreview() {
+    fun pastTheDetailLayerThePictureIsDrawnOnlyWhileThePhotoOnScreenIsNoWiderThanItsPreview() {
         val look = LiftLook.of(reducedMotion = false)
-        val edge = look.shown(1600f, previewW = 1600)
+        val zoomed = 2f
+        val edge = look.shown(zoomed, 1600f, previewW = 1600)
         assertTrue("1:1 is still drawn", edge.picture && edge.rise > 0f)
-        val past = look.shown(1600.5f, previewW = 1600)
+        val past = look.shown(zoomed, 1600.5f, previewW = 1600)
         assertFalse("the 1600 px preview would be softer than the photo", past.picture)
         assertEquals(0f, past.rise, 0f)
         assertEquals(LiftLook.DIM, past.dim, 0f)
         assertTrue("the shimmer runs on the outline", past.shimmer)
-        assertFalse(LiftLook.of(reducedMotion = true).shown(5000f, previewW = 1600).picture)
+        assertFalse(LiftLook.of(reducedMotion = true).shown(zoomed, 5000f, previewW = 1600).picture)
     }
 
     @Test
     fun theLineIsThePreviewsWidthSoALandscapeAndAPortraitPhotoStopAtDifferentZooms() {
         val screen = 1080f
         // 4:3 landscape: preview 1600 x 1200, fitted to the screen's width.
-        assertTrue(LiftLook.pictureFits(screen * 1.48f, 1600))
-        assertFalse(LiftLook.pictureFits(screen * 1.5f, 1600))
+        assertTrue(LiftLook.pictureFits(1.48f, screen * 1.48f, 1600))
+        assertFalse(LiftLook.pictureFits(1.5f, screen * 1.5f, 1600))
         // 3:4 portrait: preview 1200 x 1600, fitted to the screen's width as well (a tall screen).
-        assertTrue(LiftLook.pictureFits(screen * 1.1f, 1200))
-        assertFalse("no longer 1:1 at 1.12x, where the detail layer is already sharp", LiftLook.pictureFits(screen * 1.12f, 1200))
+        assertTrue(LiftLook.pictureFits(1.11f, screen * 1.11f, 1200))
+        assertFalse("past 1.1x the detail layer is sharper, and the preview is no longer 1:1 at 1.12x", LiftLook.pictureFits(1.12f, screen * 1.12f, 1200))
+    }
+
+    @Test
+    fun aTallPhotoWhosePreviewIsNarrowerThanTheScreenIsStillDrawnUntilTheDetailLayerComesIn() {
+        // 9:16 (a phone screenshot): preview 900 x 1600 under a 1080 px wide photo at rest.
+        val screen = 1080f
+        assertTrue("at rest", LiftLook.pictureFits(1f, screen, 900))
+        assertTrue("up to where the detail layer starts", LiftLook.pictureFits(ZOOM_START, screen * ZOOM_START, 900))
+        assertFalse("then the sharper layer is under it", LiftLook.pictureFits(1.12f, screen * 1.12f, 900))
+        assertTrue(LiftLook.of(reducedMotion = false).shown(1f, screen, 900).picture)
     }
 
     @Test

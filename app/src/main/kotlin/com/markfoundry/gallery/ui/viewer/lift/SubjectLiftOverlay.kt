@@ -161,7 +161,7 @@ private fun LiftScene(lift: SubjectLift, zoom: ZoomState) {
         val zoomScale = zoom.scale.coerceAtLeast(1f)
         when (phase) {
             is LiftPhase.Working -> drawRing(Offset(phase.u * size.width, phase.v * size.height), ringRadius / zoomScale, dotRadius / zoomScale, breath?.value ?: 0.5f)
-            is LiftPhase.Lifted<LiftArt> -> drawLifted(phase.art, look.shown(zoom.scale * zoom.content.width, phase.art.previewW), lift.progress.value.coerceIn(0f, 1f), stroke / zoomScale, lap?.value ?: 0f)
+            is LiftPhase.Lifted<LiftArt> -> drawLifted(phase.art, look.shown(zoom.scale, zoom.scale * zoom.content.width, phase.art.previewW), lift.progress.value.coerceIn(0f, 1f), stroke / zoomScale, lap?.value ?: 0f)
             LiftPhase.Idle -> Unit
         }
     }
