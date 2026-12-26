@@ -95,12 +95,14 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
         }
     }
 
-    fun back() = when (step) {
-        SetupStep.CHOOSE -> askStop = true
-        SetupStep.CONFIRM -> step = SetupStep.CHOOSE
-        SetupStep.CODE -> {
-            draft = null
-            step = SetupStep.CONFIRM
+    fun back() {
+        when (step) {
+            SetupStep.CHOOSE -> askStop = true
+            SetupStep.CONFIRM -> step = SetupStep.CHOOSE
+            SetupStep.CODE -> if (!creating.busy) { // while Create Vault writes, Back would drop the draft it is finishing
+                draft = null
+                step = SetupStep.CONFIRM
+            }
         }
     }
     BackHandler(onBack = ::back)
