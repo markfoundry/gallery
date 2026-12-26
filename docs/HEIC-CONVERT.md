@@ -97,7 +97,7 @@ Quick rules (library row only): not a JPG, more pixels than `HeicBudget` (heap 4
 and the decode budget), already small (under 100 KB or 0.1 bytes a pixel: "they would save little", count only, no
 choice), last 7 days (when chosen), **dated only by its file times** (MODIFIED, ADDED, UNKNOWN: the HEIC is a new file
 and would show today; camera, file-name and set-in-Photos dates are kept), an editor Undo still pending, made by the
-editor (`_edit`, `_original`, `_rotated`), a HEIC with the same name already in the folder. An odd width or height is
+editor (`_edit`, `_original`, `_earlier`, `_unfinished`, `_rotated`, with or without the number MediaStore adds, `(1)`), a HEIC with the same name already in the folder. An odd width or height is
 no longer a quick rule: see "Choices".
 
 File rules (first 256 KB, last 64 KB), what can never convert first: unreadable, Motion Photo (XMP or Samsung

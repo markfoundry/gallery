@@ -57,8 +57,11 @@ interface DatePort {
     /** The image data's hash, the part a date write must never change (JPEG), or null when it is not checked. */
     fun pixelKey(file: File, mime: String): String?
 
-    /** [file] over [item]'s original by the replace protocol ([ReplaceEngine]), without a backup kept, never asking. */
-    suspend fun replace(item: MediaItem, file: File): ReplaceOutcome
+    /**
+     * [file] over [item]'s original by the replace protocol ([ReplaceEngine]), without a backup kept, never asking. [basedOn] is the
+     * fingerprint of the bytes [file] was made from: the write is refused when the photo holds anything else by then.
+     */
+    suspend fun replace(item: MediaItem, file: File, basedOn: Fingerprint): ReplaceOutcome
 
     /** Android's DATE_TAKEN for [item] now, null when it has none. */
     fun dateTaken(item: MediaItem): Long?
@@ -305,12 +308,13 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
         val temp = port.temp()
         try {
             if (!port.copyOriginal(item, temp)) return Result.FAILED to null
+            val basedOn = Fingerprint.of(temp)
             val now = port.readTags(temp)
             val tags = tagsFor(now)
             val before: Map<String, String?> = ExifDateTags.ALL.associateWith { now[it] }
             if (record && ExifDateTags.holds(now, tags)) return Result.DONE to null
             if (!tagged(temp, item.mime, tags)) return Result.FAILED to null
-            return when (val r = port.replace(item, temp)) {
+            return when (val r = port.replace(item, temp, basedOn)) {
                 is ReplaceOutcome.Replaced -> Result.DONE to (if (record) DateUndo.Tags(item, before) else null)
                 ReplaceOutcome.NeedsAccess -> Result.NEEDS_ACCESS to null
                 ReplaceOutcome.Declined -> Result.DECLINED to null

@@ -91,6 +91,7 @@ object EditorCopy {
     /** What a failed replace or restore did, in one line (5.46: what happened, then what is true now). */
     fun replaceFailed(problem: ReplaceProblem): String = when (problem) {
         ReplaceProblem.RESTORED -> "Could not replace the original. It is as it was."
+        ReplaceProblem.STALE -> "This photo was not as it was when the change was prepared: an earlier, unfinished change of it was put right first. Nothing was written. Try again."
         ReplaceProblem.SAVED_AS_COPY -> "Could not replace the original. Its old version was saved as a copy next to it."
         ReplaceProblem.KEPT_IN_APP -> "Could not replace the original. Its old version is kept in ${AppInfo.NAME}. The next time the app opens it is put back, or saved as a copy next to the photo if that is not possible."
         ReplaceProblem.NO_SPACE -> "Not enough free space for a backup of the original. Nothing changed."
