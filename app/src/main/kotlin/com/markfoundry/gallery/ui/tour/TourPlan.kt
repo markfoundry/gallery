@@ -1,0 +1,71 @@
+package com.markfoundry.gallery.ui.tour
+
+import com.markfoundry.gallery.settings.AppSettings
+
+/** The four tips of the app tour, in the order they are shown. */
+enum class TourStop { LIFT, ZOOM, SEARCH, VAULT }
+
+/**
+ * Which tips the tour has. A tip is shown only if its feature can work or is on its way: the lift needs the Cutout model
+ * (here, or allowed and being fetched) and the search tip needs Smart search on with its model. A person who said "Not now"
+ * to the download gets the two plain tips (zoom and the Vault), the dots show two; asking again later or deleting a model
+ * changes the plan the next time the tour starts (the replay in Settings), because it is worked out from what is true now.
+ */
+object TourPlan {
+    /** "A model is on its way or here": its consent exists (the download is queued or running under it) or its files are on the phone. */
+    fun available(consented: Boolean, ready: Boolean): Boolean = consented || ready
+
+    fun stops(liftAvailable: Boolean, searchAvailable: Boolean): List<TourStop> = buildList {
+        if (liftAvailable) add(TourStop.LIFT)
+        add(TourStop.ZOOM)
+        if (searchAvailable) add(TourStop.SEARCH)
+        add(TourStop.VAULT)
+    }
+
+    /** The search tip also needs the Smart search switch on: with it off, searching by what is in a photo does not work. */
+    fun searchAvailable(clipAvailable: Boolean, settings: AppSettings): Boolean = clipAvailable && settings.smartSearchEnabled
+}
+
+/** Where the tour is: [index] is the stop on screen. */
+data class TourState(val stops: List<TourStop>, val index: Int = 0) {
+    init {
+        require(stops.isNotEmpty()) { "a tour has at least one stop" }
+        require(index in stops.indices) { "stop $index of ${stops.size}" }
+    }
+
+    val stop: TourStop get() = stops[index]
+    val count: Int get() = stops.size
+    val isLast: Boolean get() = index == stops.lastIndex
+
+    /** The next stop, or null after the last one (Done). */
+    fun next(): TourState? = if (isLast) null else copy(index = index + 1)
+}
+
+/** The tour is off, or on at some stop. */
+sealed interface TourPhase {
+    data object Off : TourPhase
+    data class On(val state: TourState) : TourPhase
+}
+
+/**
+ * What the buttons do. Next goes on, and Done (Next on the last stop), Skip and Back end the tour: a person who leaves
+ * is not asked again, so each of them marks the tour seen and the card closed ([ended]). Nothing here starts a tour by
+ * itself: the card and the About row do.
+ */
+object TourFlow {
+    fun start(stops: List<TourStop>): TourPhase = TourPhase.On(TourState(stops))
+
+    fun next(phase: TourPhase): TourPhase = when (phase) {
+        TourPhase.Off -> TourPhase.Off
+        is TourPhase.On -> phase.state.next()?.let(TourPhase::On) ?: TourPhase.Off
+    }
+
+    /** Skip, and the system Back, at any stop. */
+    fun skip(phase: TourPhase): TourPhase = TourPhase.Off
+
+    /** The settings once the tour is over, however it ended. */
+    fun ended(settings: AppSettings): AppSettings = settings.copy(tourSeen = true, tourOfferDismissed = true)
+
+    /** The card's X: no more offers, the tour itself stays one tap away in Settings > About. */
+    fun cardClosed(settings: AppSettings): AppSettings = settings.copy(tourOfferDismissed = true)
+}
