@@ -100,10 +100,10 @@ fun rememberTourController(): TourController {
 }
 
 /**
- * The stops the tour has right now, worked out from what is true now (a model allowed or on the phone), not from what was
+ * The stops the tour has right now, worked out from what is true now (the Cutout model on the phone, the search model on the phone or allowed), not from what was
  * answered once: asking again later, or deleting a model, changes the plan the next time the tour starts. Read when it is
- * needed (a tap on Take the tour, or the About page), consent first, on a background thread: a model that is allowed is never
- * looked for on disk, because that hashes its files.
+ * needed (a tap on Take the tour, or the About page), on a background thread. The search model is asked about consent first,
+ * so an allowed one is never looked for on disk (that hashes its files); the Cutout model is the small one and is looked for.
  */
 suspend fun tourStopsNow(context: Context, settings: AppSettings): List<TourStop> = withContext(Dispatchers.IO) {
     val runtime = ModelRuntime.get(context)
@@ -154,7 +154,8 @@ fun TourOverlay(
     var kept by remember { mutableStateOf(on?.state) }
     LaunchedEffect(on) { if (on != null) kept = on.state }
     val shown = on?.state ?: kept
-    BackHandler(enabled = on != null, onBack = onSkip)
+    // Registered only while a tour is on, so it is the newest handler then (it wins over the screens under it) and none otherwise.
+    if (on != null) BackHandler(onBack = onSkip)
     AnimatedVisibility(visible = on != null, enter = fadeIn(motion.effectsSlow()), exit = fadeOut(motion.effectsSlow())) {
         if (shown != null) {
             TourBody(shown, targets, swipeDownToClose, onNext, onSkip)
