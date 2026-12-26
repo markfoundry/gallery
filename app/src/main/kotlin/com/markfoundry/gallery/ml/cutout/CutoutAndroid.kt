@@ -29,6 +29,10 @@ class BitmapPixelSource(private val bitmap: Bitmap) : PixelSource {
     override fun readRows(firstRow: Int, rows: Int, into: IntArray) {
         bitmap.getPixels(into, 0, width, 0, firstRow, width, rows)
     }
+
+    override fun readRect(x: Int, y: Int, w: Int, h: Int, into: IntArray) {
+        bitmap.getPixels(into, 0, w, x, y, w, h)
+    }
 }
 
 /** Decodes a photo for the cut-out: a software ARGB_8888 bitmap in sRGB, at most the size asked for, never an animation. */
