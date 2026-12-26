@@ -484,6 +484,22 @@ class VaultTest {
     }
 
     @Test
+    fun aNewPinThatCannotBeWrittenAfterARecoveryOpenIsRefusedNotACrashAndRetries() {
+        val (v, code) = env.created()
+        v.lock()
+        env.durability.failSync = { true }
+        assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text))
+        val before = keysHash()
+        assertEquals(Vault.PinChange.NotSaved, v.changePin(null, "246813", "246813"))
+        assertEquals(before, keysHash())
+        assertTrue((v.state.value as VaultState.Open).mustChangePin) // still asked for a new PIN
+        env.durability.failSync = null
+        assertEquals(Vault.PinChange.Changed, v.changePin(null, "246813", "246813"))
+        v.lock()
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("246813"))
+    }
+
+    @Test
     fun withAFullDiskTheRecoveryCodeStillOpensTheVault() {
         val (v, code) = env.created()
         v.lock()

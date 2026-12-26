@@ -343,6 +343,9 @@ class Vault(
 
         /** The current PIN was not accepted (WrongPin, Wait, PinUnavailable or Wiped). */
         data class Denied(val reason: UnlockResult) : PinChange
+
+        /** The new PIN could not be written (a full disk): the old PIN, or the recovery-code open, still stands. Try again. */
+        data object NotSaved : PinChange
     }
 
     /** An action that needs the current PIN even while open: done, or why the PIN was refused. */
@@ -364,7 +367,11 @@ class Vault(
             val c = checkPin(currentPin.orEmpty())
             if (c is PinCheck.Bad) return PinChange.Denied(c.result)
         }
-        hierarchy.changePin(open.store.keys(), pin)
+        try {
+            hierarchy.changePin(open.store.keys(), pin)
+        } catch (_: IOException) {
+            return PinChange.NotSaved
+        }
         _state.value = open.copy(mustChangePin = false)
         return PinChange.Changed
     }
