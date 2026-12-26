@@ -95,7 +95,7 @@ object SettingsBackup {
             buf.write(chunk, 0, n)
             if (buf.size() > MAX_BYTES) return null
         }
-        return buf.toString(Charsets.UTF_8.name()).removePrefix("﻿")
+        return buf.toString(Charsets.UTF_8.name()).removePrefix("\uFEFF")
     }
 
     fun parse(text: String?, current: AppSettings): Result {
