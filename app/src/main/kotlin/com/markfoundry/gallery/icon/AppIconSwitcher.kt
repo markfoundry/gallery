@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.os.Build
 import android.os.PowerManager
 import com.markfoundry.gallery.log.Log
 import java.util.concurrent.Executor
@@ -17,6 +18,11 @@ interface LauncherComponents {
     fun isEnabled(launcher: Launcher): Boolean
 
     fun setEnabled(launcher: Launcher, enabled: Boolean)
+
+    /** All [changes] of one switch, in order (the enable first). One by one unless the implementation can do better. */
+    fun setAll(changes: List<Pair<Launcher, Boolean>>) {
+        changes.forEach { (launcher, enabled) -> setEnabled(launcher, enabled) }
+    }
 }
 
 /**
@@ -38,8 +44,8 @@ class AppIconSwitcher(private val components: LauncherComponents) {
                 val targetOn = components.isEnabled(target)
                 val otherOn = components.isEnabled(target.other)
                 if (targetOn && !otherOn) return Outcome.UNCHANGED
-                if (!targetOn) components.setEnabled(target, true)
-                if (otherOn) components.setEnabled(target.other, false)
+                // The enable first, then the disable: the app is never without an entry. One call when the phone can do it in one.
+                components.setAll(buildList { if (!targetOn) add(target to true); if (otherOn) add(target.other to false) })
                 Log.i(TAG, "apply: launcher icon is now $target")
                 return Outcome.SWITCHED
             } catch (e: Exception) {
@@ -125,20 +131,71 @@ internal class IconSync(private val executor: Executor) {
     }
 }
 
-/** The package manager's view of the two entries. */
-internal class PackageLauncherComponents(private val context: Context) : LauncherComponents {
+/** One change the switcher asks the package manager for: [launcher]'s entry gets [state] with [flags]. */
+internal class ComponentChange(val launcher: Launcher, val state: Int, val flags: Int)
+
+/** The package manager's calls the switch makes, so their order, their number and their flags can be tested without a phone. */
+internal interface ComponentPort {
+    fun enabledSetting(launcher: Launcher): Int
+
+    fun setEnabledSetting(launcher: Launcher, state: Int, flags: Int)
+
+    /** All of [changes] in ONE call (API 33 and later): one package-changed broadcast instead of one per entry. */
+    fun setEnabledSettings(changes: List<ComponentChange>)
+}
+
+/** The real package manager. */
+internal class AndroidComponentPort(private val context: Context) : ComponentPort {
     private fun component(launcher: Launcher) = ComponentName(context, launcher.alias)
 
-    override fun isEnabled(launcher: Launcher): Boolean =
-        enabledFrom(context.packageManager.getComponentEnabledSetting(component(launcher)), launcher.enabledInManifest)
+    override fun enabledSetting(launcher: Launcher): Int = context.packageManager.getComponentEnabledSetting(component(launcher))
 
-    override fun setEnabled(launcher: Launcher, enabled: Boolean) {
-        val state = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-        // DONT_KILL_APP: the app keeps running, and the entry that started this task changes under it.
-        context.packageManager.setComponentEnabledSetting(component(launcher), state, PackageManager.DONT_KILL_APP)
+    override fun setEnabledSetting(launcher: Launcher, state: Int, flags: Int) {
+        context.packageManager.setComponentEnabledSetting(component(launcher), state, flags)
     }
 
+    override fun setEnabledSettings(changes: List<ComponentChange>) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.setComponentEnabledSettings(
+                changes.map { PackageManager.ComponentEnabledSetting(component(it.launcher), it.state, it.flags) },
+            )
+        } else {
+            changes.forEach { setEnabledSetting(it.launcher, it.state, it.flags) }
+        }
+    }
+}
+
+/**
+ * The package manager's view of the two entries. [sdk] is the phone's API level: from 33 on, a switch that needs both changes is ONE call
+ * (one change broadcast, and no moment between the two writes); on 30 to 32 it is two calls, the enable first, so the app is never
+ * without an entry. Every write says DONT_KILL_APP: the app keeps running, and the entry that started this task changes under it.
+ */
+internal class PackageLauncherComponents(private val port: ComponentPort, private val sdk: Int) : LauncherComponents {
+    constructor(context: Context) : this(AndroidComponentPort(context), Build.VERSION.SDK_INT)
+
+    override fun isEnabled(launcher: Launcher): Boolean = enabledFrom(port.enabledSetting(launcher), launcher.enabledInManifest)
+
+    override fun setEnabled(launcher: Launcher, enabled: Boolean) {
+        port.setEnabledSetting(launcher, stateOf(enabled), FLAGS)
+    }
+
+    override fun setAll(changes: List<Pair<Launcher, Boolean>>) {
+        if (changes.size > 1 && batches) {
+            port.setEnabledSettings(changes.map { (launcher, enabled) -> ComponentChange(launcher, stateOf(enabled), FLAGS) })
+        } else {
+            super.setAll(changes)
+        }
+    }
+
+    private val batches: Boolean get() = sdk >= Build.VERSION_CODES.TIRAMISU
+
     companion object {
+        /** DONT_KILL_APP on every write (a test fails on any other value, and on a write that does not pass it on). */
+        const val FLAGS = PackageManager.DONT_KILL_APP
+
+        private fun stateOf(enabled: Boolean) =
+            if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+
         /** `getComponentEnabledSetting` answers DEFAULT until something is written: that means "what the manifest says". */
         fun enabledFrom(setting: Int, enabledInManifest: Boolean): Boolean = when (setting) {
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
