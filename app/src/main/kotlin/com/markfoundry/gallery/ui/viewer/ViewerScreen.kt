@@ -1002,7 +1002,7 @@ private fun ViewerContent(
 
     locationEditId?.let { id -> liveById[id] }?.let { item ->
         // Off the main thread: an earlier edit that is still undoable is said in the dialog, because Undo of the removal takes it back too.
-        val chain by produceState(false, item.id) { value = withContext(Dispatchers.IO) { actions.originals.canUndo(item.id) } }
+        val chain by produceState(false, item.id) { value = withContext(Dispatchers.IO) { actions.originals.chainsOnto(item) } }
         RemoveLocationDialog(
             preferred = settings.saveEditMode,
             chain = chain,

@@ -75,8 +75,14 @@ enum class ReplaceProblem {
     /** The write failed, the original could not be put back nor saved as a copy: the backup stays in the app. */
     KEPT_IN_APP,
 
-    /** An Undo was refused: the photo no longer holds what the replace wrote (another app changed it), so the old bytes are not put over it. */
+    /**
+     * Refused: the photo no longer holds what the kept backup was made for (another app changed it, or a turn of this app whose follow-up
+     * did not land), so the old bytes are not put over it, and a new write does not replace that backup. Nothing changed.
+     */
     CHANGED_SINCE,
+
+    /** An Undo was refused for [CHANGED_SINCE] and the kept original was saved as a new item next to the photo instead (the backup is then gone). */
+    ORIGINAL_SAVED_AS_COPY,
 }
 
 sealed interface ReplaceOutcome {
@@ -133,6 +139,13 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
      * longer holds what the replace wrote (another app changed it): putting the old bytes back would throw that change away.
      */
     suspend fun undo(item: MediaItem): ReplaceOutcome = PhotoWriteLocks.withLock(item.id) {
+        // A write that was not finished is put right first (it may be what hides the kept backup); when that put the photo back, that is the answer.
+        val unfinished = backups.note(item.id)?.state == BackupState.WRITING
+        if (unfinished) {
+            val fixed = backups.sweepOne(item.id)?.let { recoverNote(it, System.currentTimeMillis()) } == true
+            if (backups.note(item.id)?.state == BackupState.WRITING) return@withLock ReplaceOutcome.Failed(ReplaceProblem.BACKUP)
+            if (fixed) return@withLock ReplaceOutcome.Failed(ReplaceProblem.RESTORED)
+        }
         val note = backups.kept(item.id) ?: return@withLock ReplaceOutcome.Failed(ReplaceProblem.GONE)
         val kept = backups.keptFile(item.id)
         // The kept copy must still be exactly what was saved: a damaged backup is never written over a photo.
@@ -141,7 +154,14 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             return@withLock ReplaceOutcome.Failed(ReplaceProblem.GONE)
         }
         val now = runCatching { port.fingerprint(item) }.getOrNull() ?: return@withLock ReplaceOutcome.Failed(ReplaceProblem.GONE)
-        if (now != note.target) return@withLock ReplaceOutcome.Failed(ReplaceProblem.CHANGED_SINCE)
+        if (now != note.target) {
+            // The old bytes are not put over a photo that changed since, but they are not lost either: they become a new item next to it.
+            val saved = runCatching { port.saveAsCopy(item, kept, CopyNames.original(item.name)) }.getOrDefault(false)
+            if (!saved) return@withLock ReplaceOutcome.Failed(ReplaceProblem.CHANGED_SINCE)
+            backups.forget(item.id)
+            port.changed(item)
+            return@withLock ReplaceOutcome.Failed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY)
+        }
         // The current (edited) bytes become the pending backup; a failed Undo leaves the kept copy for another try.
         val outcome = swap(item, kept, note.original, keep = false, ask = true)
         if (outcome !is ReplaceOutcome.Replaced) return@withLock outcome
@@ -152,8 +172,11 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     /**
      * Runs [write], an in-place rewrite of [item] by this app that makes no backup of its own (a turn), with the photo locked
      * ([PhotoWriteLocks]) and the kept backup following the new bytes ([followWrite]) before anything else can write the photo.
+     * [refused] is the answer when an unfinished write of the photo cannot be put right first: [write] does not run then.
      */
-    suspend fun <T> writeInPlace(item: MediaItem, write: suspend () -> T): T = PhotoWriteLocks.withLock(item.id) {
+    suspend fun <T> writeInPlace(item: MediaItem, refused: () -> T, write: suspend () -> T): T = PhotoWriteLocks.withLock(item.id) {
+        // Same rule as a replace: a write note that cannot be settled means nothing is written (the turn would be put back over later).
+        if (!settleUnfinished(item.id)) return@withLock refused()
         val before = withContext(Dispatchers.IO) { if (backups.kept(item.id) != null) runCatching { port.fingerprint(item) }.getOrNull() else null }
         try {
             write()
@@ -178,9 +201,28 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     /** Whether [id]'s last replace can still be undone. */
     fun canUndo(id: Long): Boolean = backups.peekKept(id) != null
 
-    /** Kept backups an hour old go (the original of a photo, with its location, is not kept past what the dialog promised). */
+    /**
+     * A replace of [item] now would chain onto its kept backup (Undo then also takes back the earlier edit): the photo still holds what that
+     * backup was made for. Reads the photo, so not on the main thread.
+     */
+    fun chainsOnto(item: MediaItem): Boolean {
+        val note = backups.peekKept(item.id) ?: return false
+        return runCatching { port.fingerprint(item) }.getOrNull() == note.target
+    }
+
+    /**
+     * Kept backups an hour old go (the original of a photo, with its location, is not kept past what the dialog promised). A write that was
+     * not finished is put right first, and a photo another write holds is skipped: the next sweep takes it, and this one never waits.
+     */
     suspend fun sweepExpired() {
-        for (id in backups.ids()) PhotoWriteLocks.withLock(id) { backups.expire(id) }
+        for (id in backups.ids()) PhotoWriteLocks.tryWithLock(id) { if (settleUnfinished(id)) backups.expire(id) }
+    }
+
+    /** The photo's lock is held. A write note still here is a write that was not finished: it is put right. False when it could not be. */
+    private fun settleUnfinished(id: Long): Boolean {
+        if (backups.note(id)?.state != BackupState.WRITING) return true
+        backups.sweepOne(id)?.let { recoverNote(it, System.currentTimeMillis()) }
+        return backups.note(id)?.state != BackupState.WRITING
     }
 
     /**
@@ -221,6 +263,8 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 // A date written into the file makes no backup: the earlier one follows it (or nothing is left).
                 !note.keep -> backups.drop(note.id, chain?.copy(target = note.target) ?: older)
                 chain != null -> backups.keepOlder(note.id, chain, note.target)
+                // The write landed and its pending copy already became the kept file: only the note was missing (a kill between the two).
+                !pending.isFile && backups.finishKeep(note.id) -> Unit
                 // No copy of the old bytes left to keep: the photo holds what this write made, and the earlier backup (if any) follows it.
                 !pending.isFile -> settleBroken(note.id, older, now)
                 else -> backups.keep(note.id)
@@ -257,10 +301,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     private suspend fun swapLocked(item: MediaItem, newFile: File, target: Fingerprint, keep: Boolean, ask: Boolean): ReplaceOutcome {
         // A write note still here is a write this process (or the last) did not finish, and it carries the only record of the earlier backup:
         // settle it first. If it cannot be settled the state is uncertain and nothing is written (safe over clever).
-        if (backups.note(item.id)?.state == BackupState.WRITING) {
-            backups.sweepOne(item.id)?.let { recoverNote(it, System.currentTimeMillis()) }
-            if (backups.note(item.id)?.state == BackupState.WRITING) return ReplaceOutcome.Failed(ReplaceProblem.BACKUP)
-        }
+        if (!settleUnfinished(item.id)) return ReplaceOutcome.Failed(ReplaceProblem.BACKUP)
         val before = runCatching { port.fingerprint(item) }.getOrNull() ?: return ReplaceOutcome.Failed(ReplaceProblem.GONE)
         if (before == target) return ReplaceOutcome.Replaced(item, undoable = false)
         if (port.freeBytes() < before.size + SPARE_BYTES) return ReplaceOutcome.Failed(ReplaceProblem.NO_SPACE)
@@ -268,6 +309,8 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         // The kept file is the camera original when the photo still holds what that replace wrote. If anything else changed it since
         // (another app), the kept file is not the photo's history any more and a landed write takes its place.
         val chain = previous?.takeIf { it.target == before }
+        // A new backup would take the place of one that is still valid: refused, never guessed (the way forward is Undo, which saves it as a copy).
+        if (keep && previous != null && chain == null) return ReplaceOutcome.Failed(ReplaceProblem.CHANGED_SINCE)
         val pending = backups.prepare(item.id) ?: return ReplaceOutcome.Failed(ReplaceProblem.BACKUP)
         val copied = runCatching { port.copyOriginal(item, pending) }.getOrDefault(false)
         if (copied) runCatching { OriginalBackups.sync(pending) }

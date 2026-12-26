@@ -98,11 +98,14 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
 
     fun canUndo(id: Long): Boolean = engine.canUndo(id)
 
+    /** A Remove location of [item] now would chain onto its kept backup (Undo takes back the earlier edit too). Reads the photo: off the main thread. */
+    fun chainsOnto(item: MediaItem): Boolean = engine.chainsOnto(item)
+
     /** A kept backup under an hour old, or a write of [id] that was not finished: the editor and Compress save a copy instead of writing over it. */
     fun holdsOriginal(id: Long): Boolean = backups.holdsOriginal(id, System.currentTimeMillis())
 
     /** [write], an in-place rewrite of [item] by this app that makes no backup (a turn): the photo is locked and a kept backup follows it ([ReplaceEngine.writeInPlace]). */
-    suspend fun <T> writeInPlace(item: MediaItem, write: suspend () -> T): T = engine.writeInPlace(item, write)
+    suspend fun <T> writeInPlace(item: MediaItem, refused: () -> T, write: suspend () -> T): T = engine.writeInPlace(item, refused, write)
 
     /** Kept backups an hour old go: when the app comes to the foreground, and an hour after a backup is made ([sweepLater]). */
     suspend fun sweepExpired() {
@@ -110,9 +113,11 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
     }
 
     private fun sweepLater() {
+        // Only the backups are captured: the engine reaches the Activity through its port, and this waits an hour.
+        val folder = backups
         sweeper.launch {
             delay(OriginalBackups.KEEP_MS + SWEEP_GRACE_MS)
-            runCatching { engine.sweepExpired() }
+            runCatching { for (id in folder.ids()) PhotoWriteLocks.tryWithLock(id) { folder.expire(id) } }
         }
     }
 

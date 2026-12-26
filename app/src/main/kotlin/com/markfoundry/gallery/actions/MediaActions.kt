@@ -167,7 +167,7 @@ class MediaActions internal constructor(
             val port = Rotating()
             // The photo is locked from the turn to the follow-up of a kept backup (an earlier Replace original), so no other write slips in
             // between and a later replace still keeps the camera original (OriginalWrites.writeInPlace).
-            originals.writeInPlace(item) { block(port) }.landedIn(port.landed).also { out ->
+            originals.writeInPlace(item, refused = { RotateOutcome(WriteResult.FAILED, RotateText.unsettled()) }) { block(port) }.landedIn(port.landed).also { out ->
                 RotateRules.dateToKeep(out.result, item)?.let { ms ->
                     runCatching { DateOverrideStore.get(app).set(listOf(item to ms), estimated = setOf(item.id)) }
                         .onFailure { Log.w(TAG, "rotating: could not keep the date of ${item.id}", it) }
