@@ -56,7 +56,8 @@ class VaultCopyTest {
 
     @Test
     fun aPinTryRefusedOnAFullPhoneSaysWhatToDo() {
-        assertEquals("Free up space to try your PIN", VaultCopy.unlockMessage(UnlockResult.NoSpace))
+        assertEquals("Free up space to try your PIN, or use your recovery code", VaultCopy.unlockMessage(UnlockResult.NotRecorded(outOfSpace = true)))
+        assertEquals("Could not record this try. Try again.", VaultCopy.unlockMessage(UnlockResult.NotRecorded(outOfSpace = false))) // another cause
     }
 
     @Test
@@ -69,7 +70,7 @@ class VaultCopyTest {
     fun noClaimWordsAppear() {
         val all = listOf(
             VaultCopy.uninstallWarning("Photos"), VaultCopy.exportWarning("Photos"), VaultCopy.RECOVERY_INTRO,
-            VaultCopy.exportMessage(ExportOutcome.Saved(1, 1)), VaultCopy.unlockMessage(UnlockResult.WrongCode)!!, VaultCopy.unlockMessage(UnlockResult.NoSpace)!!,
+            VaultCopy.exportMessage(ExportOutcome.Saved(1, 1)), VaultCopy.unlockMessage(UnlockResult.WrongCode)!!, VaultCopy.unlockMessage(UnlockResult.NotRecorded(true))!!, VaultCopy.unlockMessage(UnlockResult.NotRecorded(false))!!,
         ).joinToString(" ").lowercase()
         for (word in listOf("secure", "safe", "military", "unbreakable")) assertFalse(word, all.contains(word))
     }

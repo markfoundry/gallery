@@ -497,9 +497,20 @@ class VaultTest {
         val (v, _) = env.created()
         v.lock()
         env.durability.failSync = { true } // attempts.json cannot be written
-        repeat(10) { assertEquals(UnlockResult.NoSpace, v.unlockWithPin("000001")) } // no free tries, and no wipe either way
-        assertEquals(UnlockResult.NoSpace, v.unlockWithPin("135790")) // even the right PIN: it could not be counted first
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        repeat(10) { assertEquals(UnlockResult.NotRecorded(outOfSpace = true), v.unlockWithPin("000001")) } // no free tries, and no wipe either way
+        assertEquals(UnlockResult.NotRecorded(outOfSpace = true), v.unlockWithPin("135790")) // even the right PIN: it could not be counted first
         assertEquals(0, (v.state.value as VaultState.Locked).failures)
+        env.durability.failSync = null
+        assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+    }
+
+    @Test
+    fun aPinTryThatCannotBeRecordedForAnotherReasonIsRefusedWithItsOwnWords() {
+        val (v, _) = env.created()
+        v.lock()
+        env.durability.failSync = { true } // an I/O error
+        assertEquals(UnlockResult.NotRecorded(outOfSpace = false), v.unlockWithPin("135790"))
         env.durability.failSync = null
         assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
     }
@@ -508,8 +519,9 @@ class VaultTest {
     fun withAFullDiskTheSettingsPinChecksAreRefusedToo() {
         val (v, _) = env.created()
         env.durability.failSync = { true }
-        assertEquals(Vault.PinGated.Denied(UnlockResult.NoSpace), v.confirmPin("135790"))
-        assertEquals(Vault.PinGated.Denied(UnlockResult.NoSpace), v.newRecoveryCode("135790"))
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        assertEquals(Vault.PinGated.Denied(UnlockResult.NotRecorded(outOfSpace = true)), v.confirmPin("135790"))
+        assertEquals(Vault.PinGated.Denied(UnlockResult.NotRecorded(outOfSpace = true)), v.newRecoveryCode("135790"))
         env.durability.failSync = null
         assertEquals(Vault.PinGated.Done(Unit), v.confirmPin("135790"))
     }
@@ -578,7 +590,8 @@ class VaultTest {
         val (v, code) = env.created()
         v.lock()
         env.durability.failSync = { true }
-        assertEquals(UnlockResult.NoSpace, v.unlockWithPin("135790"))
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        assertEquals(UnlockResult.NotRecorded(outOfSpace = true), v.unlockWithPin("135790"))
         assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(code.text)) // not throttled, so nothing to write first
         assertTrue((v.state.value as VaultState.Open).mustChangePin)
         env.durability.failSync = null

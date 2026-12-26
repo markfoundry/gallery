@@ -53,8 +53,9 @@ object VaultCopy {
         return "${sec / 60}:${(sec % 60).toString().padStart(2, '0')}"
     }
 
-    /** A PIN try is refused while the phone is full: the try could not be counted. The recovery code is not counted, so it still works. */
-    const val NO_SPACE_PIN = "Free up space to try your PIN"
+    /** A PIN try is refused while its count cannot be written: the recovery code is not counted, so it still works. */
+    const val NO_SPACE_PIN = "Free up space to try your PIN, or use your recovery code"
+    const val NOT_RECORDED_PIN = "Could not record this try. Try again."
     fun pinNotSaved(outOfSpace: Boolean) =
         if (outOfSpace) "Could not save the new PIN. Free up space and try again." else "Could not save the new PIN. Try again."
 
@@ -63,7 +64,7 @@ object VaultCopy {
         is UnlockResult.WrongPin -> if (r.waitMs > 0) "Wrong PIN. ${waitText(r.waitMs)}." else "Wrong PIN"
         is UnlockResult.Wait -> waitText(r.remainingMs)
         UnlockResult.PinUnavailable -> "This phone can no longer check your PIN. Use your recovery code."
-        UnlockResult.NoSpace -> NO_SPACE_PIN
+        is UnlockResult.NotRecorded -> if (r.outOfSpace) NO_SPACE_PIN else NOT_RECORDED_PIN
         UnlockResult.Wiped -> "Too many wrong PINs. The Vault was deleted."
         is UnlockResult.BadCode -> "That code has a typo. Check each group of 4."
         UnlockResult.WrongCode -> "That recovery code does not open this Vault."

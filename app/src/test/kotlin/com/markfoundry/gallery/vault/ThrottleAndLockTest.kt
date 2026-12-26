@@ -64,11 +64,20 @@ class ThrottleAndLockTest {
         val t = throttle()
         t.fail(4)
         env.durability.failSync = { true } // the disk is full: the note of this try cannot be written
-        assertEquals(AttemptThrottle.Gate.NoSpace, t.begin())
-        assertEquals(AttemptThrottle.Gate.NoSpace, t.begin()) // as often as asked: no try is ever made
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        assertEquals(AttemptThrottle.Gate.NotRecorded(outOfSpace = true), t.begin())
+        assertEquals(AttemptThrottle.Gate.NotRecorded(outOfSpace = true), t.begin()) // as often as asked: no try is ever made
         assertEquals(4, t.failures)
         env.durability.failSync = null
         assertEquals(AttemptThrottle.Gate.Open(5), t.begin()) // room again: this one try is counted, once
+    }
+
+    @Test
+    fun aTryThatCannotBeWrittenForAnotherReasonIsRefusedToo() {
+        val t = throttle()
+        env.durability.failSync = { true } // an I/O error, not a full disk
+        assertEquals(AttemptThrottle.Gate.NotRecorded(outOfSpace = false), t.begin())
+        assertEquals(0, t.failures)
     }
 
     @Test
@@ -77,10 +86,11 @@ class ThrottleAndLockTest {
         t.fail(5)
         env.clock.advance(30_000) // the wait is over: the next try is due
         env.durability.failSync = { true }
-        assertEquals(AttemptThrottle.Gate.NoSpace, t.begin())
+        env.durability.failMessage = "write failed: ENOSPC (No space left on device)"
+        assertEquals(AttemptThrottle.Gate.NotRecorded(outOfSpace = true), t.begin())
         val restarted = throttle() // the app was killed and started again over the same file
         assertEquals(5, restarted.failures)
-        assertEquals(AttemptThrottle.Gate.NoSpace, restarted.begin())
+        assertEquals(AttemptThrottle.Gate.NotRecorded(outOfSpace = true), restarted.begin())
         assertEquals(5, throttle().failures)
         env.durability.failSync = null
         assertEquals(AttemptThrottle.Gate.Open(6), restarted.begin()) // counted on top of the five, not from zero

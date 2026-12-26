@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.vault
 
+import com.markfoundry.gallery.isOutOfSpace
 import java.io.File
 import java.io.IOException
 import org.json.JSONObject
@@ -32,10 +33,11 @@ class AttemptThrottle internal constructor(
         data class Wait(val remainingMs: Long) : Gate
 
         /**
-         * The attempt could not be written down (the disk is full), so it is refused: not counted and not checked. A try that is
-         * counted only in memory would be forgotten when the app is killed, and that gives free tries to whoever fills the disk.
+         * The attempt could not be written down, so it is refused: not counted and not checked. A try that is counted only in
+         * memory would be forgotten when the app is killed, and that gives free tries to whoever fills the disk.
+         * [outOfSpace]: the phone is full; else the write failed some other way.
          */
-        data object NoSpace : Gate
+        data class NotRecorded(val outOfSpace: Boolean) : Gate
     }
 
     @Volatile
@@ -73,7 +75,7 @@ class AttemptThrottle internal constructor(
         val remaining = remainingMs()
         if (remaining > 0) return Gate.Wait(remaining)
         val next = State(state.failures + 1, clock.wallMs(), clock.elapsedMs())
-        if (!write(next)) return Gate.NoSpace // nothing changes: the try never happened
+        write(next)?.let { return Gate.NotRecorded(it.isOutOfSpace()) } // nothing changes: the try never happened
         state = next
         return Gate.Open(next.failures)
     }
@@ -95,7 +97,7 @@ class AttemptThrottle internal constructor(
      */
     private fun save(s: State) {
         state = s
-        if (!write(s) && s.failures == 0) removeFile()
+        if (write(s) != null && s.failures == 0) removeFile()
     }
 
     private fun removeFile() {
@@ -104,15 +106,15 @@ class AttemptThrottle internal constructor(
         file.parentFile?.let(durability::syncDir)
     }
 
-    /** False when the file could not be written (the old file is still whole). */
-    private fun write(s: State): Boolean = try {
+    /** Why the file could not be written (the old file is still whole), or null when it was. */
+    private fun write(s: State): IOException? = try {
         file.parentFile?.mkdirs()
         val o = JSONObject().put("failures", s.failures).put("last", s.lastFailureWallMs)
         s.lastFailureElapsedMs?.let { o.put("elapsed", it) }
         durability.writeAtomically(file, o.toString().toByteArray())
-        true
-    } catch (_: IOException) {
-        false
+        null
+    } catch (e: IOException) {
+        e
     }
 
     private fun load(): State = try {
