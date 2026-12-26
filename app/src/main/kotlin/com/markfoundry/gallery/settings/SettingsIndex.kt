@@ -34,6 +34,7 @@ object SettingsIndex {
             g(null, r.themeMode, r.amoled),
             g("Colour", r.dynamicColor, r.accent, r.neutralSurfaces),
             g("Text and motion", r.textScale, r.motion, r.haptics),
+            g(null, r.appIcon),
         ),
         Page.GRID to listOf(
             g(null, r.grouping, r.sortKey, r.sortDescending, r.gridDirection, r.hideScreenshots),

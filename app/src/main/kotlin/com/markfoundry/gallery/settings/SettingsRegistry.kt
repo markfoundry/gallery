@@ -658,6 +658,18 @@ object SettingsRegistry {
         { it.liveTextCharging }, { s, v -> s.copy(liveTextCharging = v) }, unlessLiveTextIndexOn,
     )
 
+    // App icon (26 Dec): which launcher icon shows. An opt-in: Dark is the icon that ships and switches nothing. No look or style pins it
+    // (applying one must never change the icon), and the row is never disabled: the phone's launcher cannot be asked.
+    val appIcon = ChoiceSetting(
+        "appIcon", "App icon",
+        "Changes when the app opens, and the launcher may take a moment. Some launchers remove the icon from the home screen when it changes: " +
+            "put it back from the app list. A one-colour themed icon (Android 13 and later) follows the wallpaper instead",
+        Page.THEME, true,
+        listOf("icon", "launcher", "logo", "home screen", "app list", "dark", "light", "theme", "night", "match", "phone", "system", "themed"),
+        listOf(Option(AppIconChoice.DARK, "Dark"), Option(AppIconChoice.LIGHT, "Light"), Option(AppIconChoice.SYSTEM, "Match phone theme")),
+        { it.appIcon }, { s, v -> s.copy(appIcon = v) },
+    )
+
     // People and Vault keep their own state (People's consent file, the Vault's config and keys), and turning them
     // on or off has its own screens (consent, delete face data, PIN). These copies are not read: no row.
     val peopleEnabled = ToggleSetting(
@@ -693,6 +705,7 @@ object SettingsRegistry {
         // Private blur (statsblur): additive, at the end.
         hideRecentsPreview, blurInViewer,
         liveTextEnabled, liveTextIndex, liveTextCharging,
+        appIcon,
     )
 
     object Cards {
