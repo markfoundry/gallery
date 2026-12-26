@@ -40,14 +40,20 @@ interface LauncherComponents {
  * pins both.
  */
 class AppIconSwitcher(private val components: LauncherComponents) {
-    enum class Outcome { UNCHANGED, SWITCHED, FAILED }
+    /** [CANCELLED]: [stillWanted] said no right before the write, and nothing was written. */
+    enum class Outcome { UNCHANGED, SWITCHED, FAILED, CANCELLED }
 
-    fun apply(target: Launcher): Outcome {
+    /**
+     * [stillWanted] is asked once more inside the lock, right before the write (never when the state is already right): the switch was
+     * queued behind other work on one thread, and the app coming back, a hold or a call can land between the decision and this moment.
+     */
+    fun apply(target: Launcher, stillWanted: () -> Boolean = { true }): Outcome {
         synchronized(LOCK) {
             try {
                 val targetOn = components.isEnabled(target)
                 val otherOn = components.isEnabled(target.other)
                 if (targetOn && !otherOn) return Outcome.UNCHANGED
+                if (!stillWanted()) return Outcome.CANCELLED
                 // The enable first, then the disable: the app is never without an entry. One call when the phone can do it in one.
                 components.setAll(buildList { if (!targetOn) add(target to true); if (otherOn) add(target.other to false) })
                 Log.i(TAG, "apply: launcher icon is now $target")
@@ -181,14 +187,20 @@ internal class IconSync(private val executor: Executor, private val later: (dela
         if (!AppIconPolicy.mayApplyOnStop(facts)) return false
         val asked = generation.get()
         val phone = components()
-        later(AppIconSwitcher.GRACE_MS) { if (generation.get() == asked && stillOk()) request(target, phone) }
+        // The same question twice: when the grace is over, and again on the switch thread right before the write ([request]), because
+        // the app can come back or take a hold in the time the task waits in the queue.
+        val stillWanted = { generation.get() == asked && stillOk() }
+        later(AppIconSwitcher.GRACE_MS) { if (stillWanted()) request(target, phone, stillWanted) }
         return true
     }
 
-    fun request(target: Launcher, components: LauncherComponents) {
+    fun request(target: Launcher, components: LauncherComponents, stillWanted: () -> Boolean = { true }) {
         // Checked inside the task, in order: a request that was queued behind another one sees what that one did.
         executor.execute {
-            if (settled != target && AppIconSwitcher(components).apply(target) != AppIconSwitcher.Outcome.FAILED) settled = target
+            if (settled == target) return@execute
+            val outcome = AppIconSwitcher(components).apply(target, stillWanted)
+            // A cancelled one wrote nothing: it settles nothing, so the next real leave asks again.
+            if (outcome == AppIconSwitcher.Outcome.SWITCHED || outcome == AppIconSwitcher.Outcome.UNCHANGED) settled = target
         }
     }
 }

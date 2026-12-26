@@ -318,6 +318,56 @@ class AppIconSwitcherTest {
         assertEquals(listOf("set LIGHT true", "set DARK false"), sets(f))
     }
 
+    /** The real shape: the timer is held by the test, and the switch thread has a queue the test drains when it lets the thread run. */
+    private class Queued {
+        val timers = mutableListOf<Runnable>()
+        val queue = ArrayDeque<Runnable>()
+        val sync = IconSync({ queue.addLast(it) }) { _, task -> timers += task }
+        fun drain() { while (queue.isNotEmpty()) queue.removeFirst().run() }
+    }
+
+    @Test
+    fun comingBackAfterTheGraceButBeforeTheQueuedWriteRunsStillCancelsIt() {
+        val f = Fake(dark = true, light = false)
+        val q = Queued()
+        q.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { true }
+        q.timers.single().run() // the grace is over: the write is queued on the switch thread, behind something slow
+        assertEquals(1, q.queue.size)
+        q.sync.cancelPending() // the app is back before the thread gets to it
+        q.drain()
+        assertEquals("nothing was written", emptyList<String>(), sets(f))
+        assertEquals(mapOf(Launcher.DARK to true, Launcher.LIGHT to false), f.state)
+        // A cancelled switch settles nothing: the next real leave goes through.
+        assertTrue(q.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { true })
+        q.timers.last().run()
+        q.drain()
+        assertEquals(listOf("set LIGHT true", "set DARK false"), sets(f))
+    }
+
+    @Test
+    fun aHoldTakenAfterTheGraceButBeforeTheQueuedWriteRunsAlsoCancelsIt() {
+        val f = Fake(dark = true, light = false)
+        val q = Queued()
+        var ok = true
+        q.sync.onStop(Launcher.LIGHT, AppIconPolicyTest.Stop(), { f }) { ok }
+        q.timers.single().run()
+        ok = false // a save started in the meantime
+        q.drain()
+        assertEquals(emptyList<String>(), sets(f))
+    }
+
+    @Test
+    fun theStateThatIsAlreadyRightIsSettledEvenWhenTheWishWentStale() {
+        // The check comes after the read: a phone that already shows the target needs no write and has nothing to cancel.
+        val f = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)
+        var asked = 0
+        assertEquals(Outcome.UNCHANGED, AppIconSwitcher(f).apply(Launcher.DARK) { asked++; false })
+        assertEquals(0, asked)
+        assertEquals(Outcome.CANCELLED, AppIconSwitcher(f).apply(Launcher.LIGHT) { asked++; false })
+        assertEquals(1, asked)
+        assertEquals(emptyList<String>(), sets(f))
+    }
+
     @Test
     fun aPhoneAlreadyOnTheTargetSchedulesNothingAndReadsNothing() {
         val f = Fake(Launcher.DARK.enabledInManifest, Launcher.LIGHT.enabledInManifest)

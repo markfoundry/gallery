@@ -21,6 +21,14 @@ class LauncherGlueTest {
         return text.substring(open, SourceScan.close(text, open))
     }
 
+    /** The body of a function whose parameters may hold a lambda default (`= { true }`): the brace after the closing parenthesis. */
+    private fun fnBody(text: String, header: String): String {
+        val start = text.indexOf(header)
+        assertTrue("$header exists", start >= 0)
+        val open = Regex("""\)(?:: \w+)? \{""").find(text, start)!!.range.last
+        return text.substring(open, SourceScan.close(text, open))
+    }
+
     // --- the stop ---------------------------------------------------------------------------------------------------------------
 
     @Test
@@ -58,7 +66,16 @@ class LauncherGlueTest {
         assertTrue(Regex("""if \(!AppIconPolicy\.mayApplyOnStop\(facts\)\) return false""").containsMatchIn(onStop))
         // The switch is made after the grace only for the stop that scheduled it, and only if the hold and the call check still say yes.
         assertTrue(Regex("""val asked = generation\.get\(\)""").containsMatchIn(onStop))
-        assertTrue(Regex("""if \(generation\.get\(\) == asked && stillOk\(\)\) request\(target, phone\)""").containsMatchIn(onStop))
+        assertTrue(Regex("""val stillWanted = \{ generation\.get\(\) == asked && stillOk\(\) \}""").containsMatchIn(onStop))
+        assertTrue(Regex("""if \(stillWanted\(\)\) request\(target, phone, stillWanted\)""").containsMatchIn(onStop))
+        // The write asks again, on the switch thread and inside the lock, right before the package manager is called.
+        val request = fnBody(glue, "fun request(target: Launcher, components: LauncherComponents")
+        assertTrue(Regex("""AppIconSwitcher\(components\)\.apply\(target, stillWanted\)""").containsMatchIn(request))
+        assertTrue(Regex("""outcome == AppIconSwitcher\.Outcome\.SWITCHED \|\| outcome == AppIconSwitcher\.Outcome\.UNCHANGED\) settled = target""").containsMatchIn(request))
+        val apply = fnBody(glue, "fun apply(target: Launcher, stillWanted")
+        val lock = apply.indexOf("synchronized(LOCK)")
+        val check = apply.indexOf("if (!stillWanted()) return Outcome.CANCELLED")
+        assertTrue("inside the lock, before the write", lock in 0 until check && check < apply.indexOf("components.setAll("))
         assertTrue(Regex("""fun cancelPending\(\) \{\s*generation\.incrementAndGet\(\)""").containsMatchIn(glue))
         // The activity's entry point only hands the facts and a lazy package manager to it, and re-checks the hold and the call later.
         val entry = body(glue, "fun onActivityStopped(")
