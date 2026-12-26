@@ -83,4 +83,51 @@ class SubjectCacheTest {
         assertNull(c.pass1(a))
         assertNull(c.subject(a, 1))
     }
+
+    @Test
+    fun theAppsOwnVersionOfAFileIsPartOfItsKey() {
+        val c = SubjectCache()
+        val r = result()
+        c.putPass1(SubjectKey(1, 100, 5000, version = 0), r)
+        assertNull("rotated by the app: same size, same time, a new version", c.pass1(SubjectKey(1, 100, 5000, version = 1)))
+        assertSame(r, c.pass1(SubjectKey(1, 100, 5000, version = 0)))
+    }
+
+    @Test
+    fun anAnswerMadeOnAPictureOfAnotherShapeIsAMiss() {
+        val c = SubjectCache()
+        val r = CutoutResult(1600, 1200, FloatArray(CutoutSizing.MODEL_SIZE * CutoutSizing.MODEL_SIZE), 1f, 0.5f)
+        c.putPass1(a, r)
+        assertSame(r, c.pass1(a, 1600, 1200))
+        assertNull("the photo was turned a quarter: 1200 x 1600 now", c.pass1(a, 1200, 1600))
+        assertNull(c.pass1(a, 1600, 1199))
+    }
+
+    @Test
+    fun keepingTheSameAnswerAgainKeepsItsPickedSubjects() {
+        val c = SubjectCache()
+        val r = result()
+        c.putPass1(a, r)
+        c.putSubject(a, 2, result())
+        c.putPass1(a, r)
+        assertNotNull(c.subject(a, 2))
+        c.putPass1(a, result())
+        assertNull("a new answer starts again", c.subject(a, 2))
+    }
+
+    @Test
+    fun forgetTakesAPhotoOutWhateverItsKeyAndRetainKeepsWhatItIsTold() {
+        val c = SubjectCache()
+        c.putPass1(SubjectKey(1, 1, 1, 0), result())
+        c.putPass1(SubjectKey(1, 2, 1, 0), result())
+        c.putPass1(SubjectKey(1, 1, 1, 7), result())
+        c.putPass1(SubjectKey(2, 1, 1, 0), result())
+        c.forget(1)
+        assertEquals(1, c.size)
+        assertNotNull(c.pass1(SubjectKey(2, 1, 1, 0)))
+        c.putPass1(SubjectKey(3, 1, 1, 0), result())
+        c.retain { it.id == 3L }
+        assertEquals(1, c.size)
+        assertNull(c.pass1(SubjectKey(2, 1, 1, 0)))
+    }
 }

@@ -16,19 +16,28 @@ class SubjectLifterTest {
         override fun readRows(firstRow: Int, rows: Int, into: IntArray) = Unit
     }
 
-    /** A backend that counts what it was asked to do. */
-    private class Fake(val label: Int? = 1) : LiftBackend<Preview> {
+    /** A backend that counts what it was asked to do (and what it was asked to keep). */
+    private class Fake(val label: Int? = 1, var kept: Boolean = false) : LiftBackend<Preview> {
         var decodes = 0
         var mattes = 0
         var chooses = 0
         var subjects = 0
+        var keptPass1 = 0
+        var keptSubjects = 0
         val pass1 = CutoutResult(4, 4, FloatArray(CutoutSizing.MODEL_SIZE * CutoutSizing.MODEL_SIZE), 1f, 0.5f)
         val cut = CutoutResult(4, 4, FloatArray(CutoutSizing.MODEL_SIZE * CutoutSizing.MODEL_SIZE), 1f, 0.5f)
         val preview = Preview()
         override fun decode(): Preview = preview.also { decodes++ }
+        override fun hasPass1(): Boolean = kept
         override fun matte(preview: Preview, cancelled: () -> Boolean): CutoutResult = pass1.also { mattes++ }
+        override fun keepPass1(pass1: CutoutResult) {
+            keptPass1++
+        }
         override fun choose(pass1: CutoutResult, press: PressPoint?): Int? = label.also { chooses++ }
         override fun subject(pass1: CutoutResult, label: Int, preview: Preview, cancelled: () -> Boolean): CutoutResult = cut.also { subjects++ }
+        override fun keepSubject(label: Int, cut: CutoutResult) {
+            keptSubjects++
+        }
     }
 
     private val press = PressPoint(0.5f, 0.5f, 0.03f)
@@ -124,5 +133,55 @@ class SubjectLifterTest {
         val c = Fake()
         assertFalse(SubjectLifter(covered = { c.decodes > 0 }, backend = c).warm())
         assertEquals("the photo was read before the cover came", 0, c.mattes)
+    }
+
+    @Test
+    fun aPageCoveredWhilePassOneRunsKeepsNothing() {
+        val b = Fake()
+        assertSame(LiftOutcome.Covered, SubjectLifter(covered = { b.mattes > 0 }, backend = b).lift(press))
+        assertEquals("nothing of pass 1 is kept for a covered page", 0, b.keptPass1)
+        assertEquals(0, b.keptSubjects)
+    }
+
+    @Test
+    fun aPageCoveredWhilePassTwoRunsKeepsNeitherTheSubjectNorMore() {
+        val b = Fake()
+        assertSame(LiftOutcome.Covered, SubjectLifter(covered = { b.subjects > 0 }, backend = b).lift(press))
+        assertEquals(0, b.keptSubjects)
+    }
+
+    @Test
+    fun aLiftKeepsWhatTheModelAnsweredOnlyOnceTheCoverCheckIsPassed() {
+        val b = Fake()
+        // The cover is looked at once more after the model's answer: at that moment nothing may be kept yet.
+        var keptAtCheck = -1
+        val out = SubjectLifter(covered = { if (b.mattes > 0 && b.subjects == 0 && keptAtCheck < 0) keptAtCheck = b.keptPass1; false }, backend = b).lift(press)
+        assertTrue(out is LiftOutcome.Lifted<*>)
+        assertEquals("pass 1 was not kept before the cover check after it", 0, keptAtCheck)
+        assertEquals(1, b.keptPass1)
+        assertEquals(1, b.keptSubjects)
+    }
+
+    @Test
+    fun aWarmUpThatEndsOnACoveredPageKeepsNeitherThePhotoNorTheAnswer() {
+        val b = Fake()
+        var kept: Preview? = null
+        assertFalse(SubjectLifter(covered = { b.mattes > 0 }, backend = b).warm(keep = { kept = it }))
+        assertEquals(null, kept)
+        assertEquals(0, b.keptPass1)
+    }
+
+    @Test
+    fun aWarmUpHasNothingToDoWhenPassOneIsAlreadyKept() {
+        val b = Fake(kept = true)
+        assertFalse(SubjectLifter(covered = { false }, backend = b).warm())
+        assertEquals("not even the photo is read", 0, b.decodes + b.mattes)
+    }
+
+    @Test
+    fun aWarmUpKeepsPassOneAndThePhoto() {
+        val b = Fake()
+        assertTrue(SubjectLifter(covered = { false }, backend = b).warm(keep = { }))
+        assertEquals(1, b.keptPass1)
     }
 }

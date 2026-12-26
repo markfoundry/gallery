@@ -87,12 +87,18 @@ internal class PreviewSlot {
 internal class AndroidLiftBackend(private val context: Context, private val item: MediaItem, private val slot: PreviewSlot) : LiftBackend<BitmapPixelSource> {
     override fun decode() = BitmapPixelSource(slot.take(item.id) ?: CutoutRunner.decodePreview(context, item))
 
-    override fun matte(preview: BitmapPixelSource, cancelled: () -> Boolean) = CutoutRunner.findSubject(context, item, preview.bitmap, cancelled)
+    override fun hasPass1() = CutoutRunner.hasPass1(item)
+
+    override fun matte(preview: BitmapPixelSource, cancelled: () -> Boolean) = CutoutRunner.computePass1(context, item, preview.bitmap, cancelled)
+
+    override fun keepPass1(pass1: CutoutResult) = CutoutRunner.keepPass1(item, pass1)
 
     override fun choose(pass1: CutoutResult, press: PressPoint?) = CutoutRunner.choose(pass1, press)
 
     override fun subject(pass1: CutoutResult, label: Int, preview: BitmapPixelSource, cancelled: () -> Boolean) =
-        CutoutRunner.subject(context, item, pass1, label, preview.bitmap, cancelled)
+        CutoutRunner.computeSubject(context, item, pass1, label, preview.bitmap, cancelled)
+
+    override fun keepSubject(label: Int, cut: CutoutResult) = CutoutRunner.keepSubject(item, label, cut)
 }
 
 /** The one remembered bit of the lift, in the app's private hints file (the scroller's hint lives there too): no new store. */

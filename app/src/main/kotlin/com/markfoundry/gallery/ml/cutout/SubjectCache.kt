@@ -1,7 +1,11 @@
 package com.markfoundry.gallery.ml.cutout
 
-/** A photo as the cache knows it: its id, when it was last modified and its size, so an edited or replaced file is never answered from an old matte. */
-data class SubjectKey(val id: Long, val modifiedSec: Long, val sizeBytes: Long)
+/**
+ * A photo as the cache knows it: its id, when it was last modified, its size and the app's own version of the file ([version]: the
+ * app counts one up after every write it makes to a photo, so a Rotate that leaves the size as it was still gives a new key), so an
+ * edited or replaced file is never answered from an old matte.
+ */
+data class SubjectKey(val id: Long, val modifiedSec: Long, val sizeBytes: Long, val version: Long = 0)
 
 /**
  * The last few answers of the model, so a second press on the same photo, a lift followed by the Cut out screen, or a press after the
@@ -19,8 +23,17 @@ class SubjectCache(private val capacity: Int = CAPACITY, private val picksPerPho
     @Synchronized
     fun pass1(key: SubjectKey): CutoutResult? = entries[key]?.pass1
 
+    /** Pass 1 of [key], but only if it was made on a picture of [width] x [height]: a photo turned since is a miss, whatever its key says. */
+    @Synchronized
+    fun pass1(key: SubjectKey, width: Int, height: Int): CutoutResult? = entries[key]?.pass1?.takeIf { it.width == width && it.height == height }
+
+    @Synchronized
+    fun has(key: SubjectKey): Boolean = key in entries
+
+    /** Keeps [result] as pass 1 of [key]. The same answer kept again changes nothing (its picked subjects stay). */
     @Synchronized
     fun putPass1(key: SubjectKey, result: CutoutResult) {
+        if (entries[key]?.pass1 === result) return
         entries[key] = Entry(result)
         while (entries.size > capacity) entries.remove(entries.keys.first())
     }
@@ -38,6 +51,18 @@ class SubjectCache(private val capacity: Int = CAPACITY, private val picksPerPho
 
     @Synchronized
     fun clear() = entries.clear()
+
+    /** Everything kept for photo [id], whatever its key (the photo was covered, trashed or moved). */
+    @Synchronized
+    fun forget(id: Long) {
+        entries.keys.removeAll { it.id == id }
+    }
+
+    /** Keeps only the photos [keep] says yes to. */
+    @Synchronized
+    fun retain(keep: (SubjectKey) -> Boolean) {
+        entries.keys.removeAll { !keep(it) }
+    }
 
     @get:Synchronized
     val size: Int get() = entries.size

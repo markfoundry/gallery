@@ -179,13 +179,13 @@ class Pass2GateTest {
 
     @Test
     fun whenTwoPartsOverlapThePickEquallyTheBiggerIsJudged() {
-        // The pick is crop cells 0..6 by 0..10. Part 1 (0..2 by 0..10, 20 cells) and part 2 (3..5 by 0..15, 30 cells) each overlap it by 20.
+        // The pick is crop cells 0..6 by 0..10. Part 1 (0..2 by 0..10, 20 cells) and part 2 (3..5 by 0..15, 30 cells, 24 inside the grown pick) each overlap it by 20.
         val pass1 = block(10, 10, 16, 20)
         val answer = BooleanArray(400)
         for (y in 0 until 10) for (x in 0 until 2) answer[y * 20 + x] = true
         for (y in 0 until 15) for (x in 3 until 5) answer[y * 20 + x] = true
         val v = Pass2Gate.judge(pass1, grid, 400, 400, PixelRect(100, 100, 300, 300), matteOf(answer), 20)
         assertEquals(2, v.label)
-        assertEquals(30, v.labeling.area(2))
+        assertEquals("cut at the pick grown by 2 rows: 2 x 12", 24, v.labeling.area(2))
     }
 }
