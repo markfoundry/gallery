@@ -4,6 +4,8 @@ import com.markfoundry.gallery.data.TextRecord
 import com.markfoundry.gallery.ml.ForgetGuard
 import com.markfoundry.gallery.ml.ModelLoadException
 import com.markfoundry.gallery.ml.ScanItem
+import com.markfoundry.gallery.perf.Pacing
+import com.markfoundry.gallery.perf.Reason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -22,7 +24,20 @@ class TextScannerTest {
         enabled: () -> Boolean = { true },
         opened: MutableList<FakeRecognizer> = ArrayList(),
         checkpoint: Int = 2,
-    ) = TextScanner(enabled, library, decoder, { recognizer.also { opened += it } }, store, now = { clock }, checkpoint = checkpoint)
+        pacing: Pacing = Pacing.NONE,
+        releaseModels: () -> Unit = {},
+        modelClosures: () -> Long = { 0L },
+    ) = TextScanner(enabled, library, decoder, { recognizer.also { opened += it } }, store, now = { clock }, checkpoint = checkpoint, pacing = pacing, releaseModels = releaseModels, modelClosures = modelClosures)
+
+    /** A pacer that says go on [goOn] times, then stop; each call may first report a pause round to the scan, as the real one does. */
+    private class FakePacing(private val goOn: Int = Int.MAX_VALUE, private val pauses: (Int) -> Pair<Reason, Long>? = { null }) : Pacing {
+        var calls = 0
+        override fun between(whenPaused: (Reason, Long) -> Unit): Boolean {
+            calls++
+            pauses(calls)?.let { (reason, ms) -> whenPaused(reason, ms) }
+            return calls <= goOn
+        }
+    }
 
     @Test
     fun nothingTouchesTheLibraryOrTheModelsWhileOff() {
@@ -167,5 +182,110 @@ class TextScannerTest {
         assertEquals("cafe menu", r.norm)
         assertEquals("", TextRecord(2, 5, "", 0).norm)
         assertNull(store.records[2])
+    }
+
+    // --- Pacing (docs/EFFICIENCY.md): asked after every photo, a stop saves the group and ends as STOPPED ---
+
+    @Test
+    fun thePacerIsAskedAfterEveryPhotoButTheLastOneBecauseNothingIsLeftToWaitFor() {
+        val pacing = FakePacing()
+        assertEquals(TextOutcome.DONE, scanner(FakeLibrary(items(5, 4, 3, 2, 1)), pacing = pacing).run())
+        assertEquals(4, pacing.calls)
+        val single = FakePacing(goOn = 0)
+        assertEquals("a pacer that would stop does not turn a one-photo pass into a stopped one", TextOutcome.DONE, scanner(FakeLibrary(items(7)), pacing = single).run())
+        assertEquals(0, single.calls)
+    }
+
+    @Test
+    fun aPacerThatSaysStopEndsThePassAtThatPhotoWithTheGroupSavedAndNotAsAFailure() {
+        val pacing = FakePacing(goOn = 3)
+        val progress = ArrayList<TextProgress>()
+        // Groups of 3: the stop comes in the middle of the second group, after its first photo.
+        val decoder = FakeDecoder()
+        val out = scanner(FakeLibrary(items(6, 5, 4, 3, 2, 1)), checkpoint = 3, pacing = pacing, decoder = decoder).run(onProgress = { progress += it })
+        assertEquals(TextOutcome.STOPPED, out)
+        assertEquals("the first group and the photo read before the stop", setOf(6L, 5L, 4L, 3L), store.records.keys)
+        assertEquals("no photo is read after the stop", listOf(6L, 5L, 4L, 3L), decoder.decoded)
+        assertTrue("no record is marked failed", store.records.values.none { it.failed })
+        assertEquals(TextPhase.IDLE, progress.last().phase)
+        assertEquals(4, progress.last().done)
+        // The next pass goes on from there.
+        val again = FakeDecoder()
+        assertEquals(TextOutcome.DONE, scanner(FakeLibrary(items(6, 5, 4, 3, 2, 1)), decoder = again, checkpoint = 3).run())
+        assertEquals(listOf(2L, 1L), again.decoded)
+    }
+
+    @Test
+    fun aPassThatMustPauseLetsGoOfTheModelsOnLowMemoryAndAfterAPauseOf45SecondsButNotForAShortOne() {
+        var released = 0
+        val reports = mapOf(1 to (Reason.THERMAL to 5_000L), 2 to (Reason.LOW_MEMORY to 0L), 3 to (Reason.THERMAL to 44_999L), 4 to (Reason.THERMAL to 45_000L))
+        val pacing = FakePacing(pauses = { reports[it] })
+        scanner(FakeLibrary(items(6, 5, 4, 3, 2, 1)), pacing = pacing, releaseModels = { released++ }).run()
+        assertEquals("low memory, and the round at 45 s", 2, released)
+    }
+
+    @Test
+    fun modelsThatCannotBeOpenedAgainAfterAPauseStopThePassToBeTriedAgainNotAsBrokenModels() {
+        val rec = FakeRecognizer { "x" }.apply { fail = { if (it == 2) ModelLoadException("OCR: reopen failed") else null } }
+        val progress = ArrayList<TextProgress>()
+        // The pause after the second photo closes the models; the third photo finds them gone.
+        val pacing = FakePacing(pauses = { if (it == 2) Reason.THERMAL to 60_000L else null })
+        val out = scanner(FakeLibrary(items(4, 3, 2, 1)), rec, pacing = pacing, releaseModels = {}, checkpoint = 4).run(onProgress = { progress += it })
+        assertEquals(TextOutcome.STOPPED, out)
+        assertEquals(TextPhase.IDLE, progress.last().phase)
+        assertEquals("what was read before is kept", setOf(4L, 3L), store.records.keys)
+    }
+
+    @Test
+    fun modelsThatAMemoryTrimClosedBetweenTwoPhotosAndWillNotOpenAgainStopThePassToo() {
+        var closures = 0L
+        // Nothing here asked for a release: the service's own trim or idle timer closed the models after the second photo was read.
+        val rec = FakeRecognizer { "x" }.apply { fail = { if (it == 2) ModelLoadException("OCR: reopen failed").also { closures++ } else null } }
+        val out = scanner(FakeLibrary(items(4, 3, 2, 1)), rec, pacing = FakePacing(), checkpoint = 4, modelClosures = { closures }).run()
+        assertEquals("the close count grew since the last read: that was a failed reopen", TextOutcome.STOPPED, out)
+        assertEquals(setOf(4L, 3L), store.records.keys)
+    }
+
+    @Test
+    fun modelsThatNeverClosedAndBreakAreStillBroken() {
+        val rec = FakeRecognizer { "x" }.apply { fail = { if (it == 2) ModelLoadException("ONNX: boom") else null } }
+        assertEquals(TextOutcome.MODEL_FAILED, scanner(FakeLibrary(items(4, 3, 2, 1)), rec, pacing = FakePacing(), checkpoint = 4, modelClosures = { 5L }).run())
+    }
+
+    @Test
+    fun aBrokenModelStillEndsAsAModelFailureWhenNothingWasLetGo() {
+        val rec = FakeRecognizer { "x" }.apply { fail = { if (it == 2) ModelLoadException("ONNX: boom") else null } }
+        val out = scanner(FakeLibrary(items(4, 3, 2, 1)), rec, pacing = FakePacing(), checkpoint = 4).run()
+        assertEquals(TextOutcome.MODEL_FAILED, out)
+    }
+
+    @Test
+    fun theTimeSpentPausedIsNotCountedAsWork() {
+        var t = 0L
+        val pacing = object : Pacing {
+            var paused = 0L
+            override val pausedMs: Long get() = paused
+            override fun between(whenPaused: (Reason, Long) -> Unit): Boolean {
+                // One photo takes 1 s of work; the pass then waited 9 s.
+                t += 1_000_000_000L
+                t += 9_000_000_000L
+                paused += 9_000
+                return true
+            }
+        }
+        val s = TextScanner({ true }, FakeLibrary(items(3, 2, 1)), FakeDecoder(), { FakeRecognizer { "x" } }, store, now = { clock }, nanos = { t }, checkpoint = 3, pacing = pacing)
+        val progress = ArrayList<TextProgress>()
+        s.run(onProgress = { progress += it })
+        // 3 photos in 2 s of work (20 s on the clock, 18 s of it paused): 1.5 photos a second, not 0.15.
+        assertEquals(1.5f, progress.first { it.phase == TextPhase.RUNNING && it.done == 3 }.perSecond, 0.01f)
+    }
+
+    @Test
+    fun everyDecodedPhotoIsGivenBackToTheDecoderWhateverHappenedToIt() {
+        val decoder = FakeDecoder()
+        val rec = FakeRecognizer { "x" }.apply { fail = { if (it == 1) IllegalStateException("bad photo") else null } }
+        scanner(FakeLibrary(items(3, 2, 1)), rec, decoder = decoder).run()
+        assertEquals(3, decoder.handedOut.size)
+        assertEquals("a read, a failed read and a read", decoder.handedOut, decoder.recycled)
     }
 }

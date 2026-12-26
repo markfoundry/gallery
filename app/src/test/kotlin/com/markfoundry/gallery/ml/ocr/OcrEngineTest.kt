@@ -4,8 +4,10 @@ import com.markfoundry.gallery.ml.ArgbImage
 import com.markfoundry.gallery.ml.FakeRunner
 import com.markfoundry.gallery.ml.ModelLoadException
 import com.markfoundry.gallery.ml.Tensor
+import com.markfoundry.gallery.perf.SizedPool
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -143,5 +145,48 @@ class OcrEngineTest {
         // About x 100..500 of 960 -> 0.10..0.52 of the photo, widened a little by the unclip.
         assertTrue(result.lines[0].quad.tl.x in 0.05f..0.12f)
         assertTrue(result.lines[0].quad.tr.x in 0.5f..0.6f)
+    }
+
+    // --- The detector's input floats come from a pool (11 MB per photo at 960 px: not a new array for every photo) ---
+
+    private fun pool() = SizedPool<FloatArray>(maxKept = 2, maxBytes = 16L shl 20, bytesPer = 4, create = { FloatArray(it) }, size = { it.size })
+
+    @Test
+    fun theDetectorsInputIsTakenFromThePoolAndGivenBackSoTheNextPhotoReusesIt() {
+        val pool = pool()
+        val det = detector(intArrayOf(40, 60, 339, 89))
+        val engine = OcrEngine(det, recognizer(listOf("hi")), alphabet, detInputs = pool)
+        engine.recognize(white)
+        assertEquals("given back after the run", 1, pool.kept)
+        engine.recognize(white)
+        assertEquals(1, pool.kept)
+        val inputs = det.calls.map { it.getValue("x").data }
+        assertEquals(2, inputs.size)
+        assertSame("the second photo reused the first one's array", inputs[0], inputs[1])
+    }
+
+    @Test
+    fun aPooledInputGivesTheSameLinesAsAFreshOne() {
+        val det = detector(intArrayOf(40, 60, 339, 89), intArrayOf(40, 300, 239, 329))
+        val fresh = OcrEngine(det, recognizer(listOf("xy", "hi")), alphabet).recognize(white)!!
+        val pool = pool()
+        val engine = OcrEngine(detector(intArrayOf(40, 60, 339, 89), intArrayOf(40, 300, 239, 329)), recognizer(listOf("xy", "hi")), alphabet, detInputs = pool)
+        // A photo of another picture first leaves stale floats in the array the next one gets.
+        engine.recognize(ArgbImage(640, 480, IntArray(640 * 480) { 0xFF102030.toInt() }))
+        val reused = OcrEngine(detector(intArrayOf(40, 60, 339, 89), intArrayOf(40, 300, 239, 329)), recognizer(listOf("xy", "hi")), alphabet, detInputs = pool).recognize(white)!!
+        assertEquals(fresh.text, reused.text)
+        assertEquals(fresh.lines.map { it.quad }, reused.lines.map { it.quad })
+    }
+
+    @Test
+    fun aDetectorThatFailsStillGivesItsInputBack() {
+        val pool = pool()
+        val broken = FakeRunner(mapOf("x" to longArrayOf(-1, 3, -1, -1)), mapOf("o" to longArrayOf(-1))) { throw ModelLoadException("ONNX: boom") }
+        try {
+            OcrEngine(broken, recognizer(listOf("hi")), alphabet, detInputs = pool).recognize(white)
+            fail("the failure is passed on")
+        } catch (_: ModelLoadException) {
+        }
+        assertEquals(1, pool.kept)
     }
 }

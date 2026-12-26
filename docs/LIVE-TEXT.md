@@ -70,10 +70,15 @@ What the files really contain (read from the real bytes with a protobuf parser, 
 - **Order** (`LineOrder`): rows by the centre of the box (boxes whose centres are within half the smaller box height share a
   row), then left to right inside a row. The box of each line is kept, normalised to the photo, for the overlay.
 - **Cancel**: `recognize(image, cancelled)` checks between the detector and every recogniser batch, so a swipe stops it.
-- **Memory**: ORT's CPU arena and memory-pattern planning are off (`OrtOcrRunner`): the models take inputs of any size, so a
-  big photo's memory goes back after each run. Two threads (`OcrTuning.THREADS`) so the viewer stays responsive.
-  `OcrService` opens the models on first use, shares them between the viewer and the index pass (one photo per lock) and
-  closes them a minute after the last use.
+- **Memory**: ORT's CPU arena and memory-pattern planning are off (`OrtOcrRunner` takes its options from `OrtTuning`, like
+  every session of the app: two threads that do not spin, so the viewer stays responsive). `OcrService` holds the models in a
+  `LazySession`: opened on first use (a pass opens them on the scan thread, so ONNX's pool runs at background priority),
+  shared between the viewer and the index pass (one photo per lock) and closed a minute after the last use, when memory is
+  short (never within a minute of opening them), and when a pass that waits in the process has been paused 45 s or more (they
+  open again on the next photo). The detector's input floats (about 11 MB for a photo shrunk to 960 px) come from a `SizedPool`
+  and go back after each run, and the decoded pixels go back to the decoder's pool: about 16 MB less garbage per 12 MP photo.
+  The resized copy for the detector (about 2.7 MB), the detector's output map and the recogniser's batches are still new for
+  every photo. No GC measurement was taken (UNVERIFIED on the phone).
 
 ## 3. The viewer (`ui/viewer/LiveText*.kt`)
 
@@ -116,6 +121,29 @@ from its still. Results are kept in memory, by photo and modified time, 24 at a 
   while charging" (default on) and "battery not low" are constraints on all of them, "Scan now" included. "Scan now" runs in
   the foreground (the manifest's existing dataSync service) with a progress notice on its own quiet channel; automatic
   passes never show one. Opening Search keeps the index up with new photos, like Smart search.
+- **Pausing for the phone** (`TextPass`, `TextScanner`, docs/EFFICIENCY.md): the index pass is CPU and model-memory bound, so it
+  takes the app's one-heavy-scan-at-a-time gate (job "Live Text": automatic for the scheduled and catch-up passes, manual for
+  "Scan now"), runs on the scan thread and averages at most 0.4 of a core (0.8 for "Scan now"; a trickle while a finger is on
+  the app). It does not start, or stops after the photo in hand with the group saved, on a hot phone, low memory, battery
+  saver or (unplugged) under 20%; "Only while charging" is the pass's own switch and still holds. A scheduled pass that has to
+  pause ends at once, before it opens the models, and is run again after 2 minutes (linear: 2, 4, 6 ...; the daily pass needs an
+  idle phone, which WorkManager refuses a back-off on, so it starts a one-time catch-up pass instead). "Scan now" waits
+  in the process and lets go of the models after a long pause. A second automatic pass that finds one running ends at once as
+  "nothing to do", before it takes the gate. **Photos being added to the Vault stay in the library, in the clear, until their
+  move to Trash is confirmed (the Vault's import journal exists meanwhile): their text must not reach the plain index, so the
+  pass stops while that lasts, as a backup does** (`VaultImportHold`, in the pacer's stop test too, so a "Scan now" that sleeps
+  between two photos ends when an import starts). The pacer is not asked after the last photo of a pass, so a pass that finishes
+  does not end in a pause. A pass that could not get the gate ("Scan now" waits 20 s for it) shows "Waiting: People is
+  scanning" (not "Waits for the charger") and the page says "Will try again in a few minutes" until WorkManager's retry. A
+  memory trim closes the models from a background thread (closing takes the session's lock, which a model load holds for about a
+  second, and Android calls the trim on the main thread); a pass whose next read has to reopen them and fails, because they were
+  closed meanwhile (the close is counted: `OcrService.closeCount`), ends as STOPPED, not as a broken model. What the user sees, under "Text index" on the Live Text page:
+  "Paused: phone is warm" (or "low memory", "battery saver is on", "battery is low", "waiting for the charger"), "Slowed: ..."
+  while it runs at half speed, or "Waiting: Smart search is scanning" while it queues behind another scan. A photo is never
+  marked failed because the phone paused. Search and the viewer are not paused. The models are 16 MB, in this process: the
+  CPU budget sees all of it (unlike ML Kit through Play Services). A scheduled pass that was told to leave the phone alone also
+  closes the models as it ends (`OcrService.closeNow`; a viewer read in progress delays that to its end), so they are not held for
+  the minute the idle timer would give them. UNVERIFIED: a real battery-saver or thermal pause on the S24.
 - **No FTS (decision)**: a search reads every `norm` once into an in-memory `TextSnapshot` and scans it with
   `String.indexOf`. Reasons: an FTS module is not guaranteed on every SQLite build, FTS tokenisers fold accents but not
   Chinese substrings (the common use), and 50,000 photos with 30% holding 150 characters is about 2 MB of text. Measured:
@@ -174,8 +202,8 @@ Nothing here was tuned on real photos. Each line says what to check on the phone
 | Channel order and mean/std | BGR, by channel index | `DetPrep` | The one place a silent mistake would still produce output: the real-model run in section 9 is the check; compare with a photo whose text is known. |
 | Recogniser width cap | 2,400 | `RecPrep.MAX_WIDTH` | A very long line (a URL) may need more. |
 | Line score floor | 0.5 | `MIN_LINE_SCORE` | Text found in photos that have none (patterns, foliage): raise it. Missed real text: lower it. |
-| ORT arena and memory pattern | off | `OrtOcrRunner` | Speed against peak memory on a 48 MP photo. |
-| Threads | 2 | `OcrTuning.THREADS` | Viewer smoothness while the index pass runs. |
+| ORT arena and memory pattern | off | `OrtTuning` | Speed against peak memory on a 48 MP photo. |
+| Threads | 2 | `OrtTuning.BACKGROUND_THREADS` | Viewer smoothness while the index pass runs. |
 | Reading-order row tolerance | half the smaller box height | `LineOrder` | Columns and tables: lines of two columns can interleave. |
 | Excerpt size | 90 characters | `TextSearch.SNIPPET_CHARS` | Look of the rows at font scale 1.5. |
 | Text per photo kept | 4,000 characters | `TextIndexTuning.MAX_CHARS` | A page of small print is about 3,000. |
@@ -315,3 +343,23 @@ contacted.
 Not done on the emulator: the same states in the Dot look and in dark, the offer chip at font scale 1.5, a download against a
 real host (resume, Wi-Fi only, the foreground notice, the failure texts), Not now then Download from the Settings button, a
 model that was deleted while the viewer was open, and Chinese queries.
+
+## 13. Behind the efficiency pacer: emulator check (25 Dec 2026, branch `feat/wirescan`)
+
+Release APK (speed-compiled) on the `stax_test` emulator, the two downloaded model files placed in the app's model folder,
+19 library photos, "Only while charging" off, the app opened on Settings > Live Text. Nothing here is the S24.
+
+- **Runs, with the gate and the pacer in the way:** the catch-up pass opened the models ("models loaded"), read the 19 photos
+  and ended DONE, about 24 s after the page opened. Over 12 s of that pass the app used **42% of one core, 41% of it on the
+  scan thread** (`scan-bg`, 1% the garbage collector): the 0.4 core budget of an automatic pass. `adb logcat -b crash` was empty
+  after every run.
+- **Battery saver (the app's own rule):** unplugged at 50% with battery saver on, the pass ended at once with
+  `runScan: STOPPED` and the worker answered RETRY; the models were never opened and no index file was made; the page read
+  "Indexed 0 of 19" and "Paused: battery saver is on"; `no_backup/perf/scan-state.json` held `BATTERY_SAVER` with a 5 s back-off.
+  With battery saver off and the battery reset, WorkManager ran the pass again **121 s after the pause** (its 2 minute linear
+  back-off), it ended DONE, and the state file was gone.
+- **Emulator quirk:** `settings put global low_power 1` does nothing while it already reads 1, and Android turns battery saver
+  off again by itself when the battery is 90% or more ("sticky" auto-disable). Unplug, set the level to 50, write 0 and then 1.
+- **Not run:** a thermal or low-memory pause (the emulator has neither), a "Scan now" on a phone that pauses, and the viewer's
+  read while a pass runs.
+

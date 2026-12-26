@@ -24,11 +24,18 @@ object DetPrep {
         return DetPlan(side(width), side(height))
     }
 
-    /** NCHW floats, 1 x 3 x H x W: the photo resized to [plan], channels B, G, R, `(v / 255 - mean) / std`. */
-    fun tensor(image: ArgbImage, plan: DetPlan): FloatArray {
+    /** How many floats [tensor] fills for [plan]. */
+    fun size(plan: DetPlan): Int = 3 * plan.dstWidth * plan.dstHeight
+
+    /**
+     * NCHW floats, 1 x 3 x H x W: the photo resized to [plan], channels B, G, R, `(v / 255 - mean) / std`. Every element is
+     * written, so [into] (exactly [size] long, say from a pool) need not be cleared; null makes a new array.
+     */
+    fun tensor(image: ArgbImage, plan: DetPlan, into: FloatArray? = null): FloatArray {
         val resized = ImageOps.resize(image, plan.dstWidth, plan.dstHeight)
         val n = plan.dstWidth * plan.dstHeight
-        val out = FloatArray(3 * n)
+        val out = into ?: FloatArray(3 * n)
+        require(out.size == 3 * n) { "DetPrep.tensor: the array is ${out.size} floats, the plan needs ${3 * n}" }
         val px = resized.pixels
         val scale0 = 1f / (255f * STD[0])
         val scale1 = 1f / (255f * STD[1])

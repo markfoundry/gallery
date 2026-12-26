@@ -1,7 +1,9 @@
 package com.markfoundry.gallery.ml
 
+import com.markfoundry.gallery.backup.BackupPass
 import com.markfoundry.gallery.data.CleanupEngine
 import com.markfoundry.gallery.data.PlaceIndex
+import com.markfoundry.gallery.ml.ocr.LiveTextRuntime
 import com.markfoundry.gallery.ml.smart.SmartRuntime
 import com.markfoundry.gallery.perf.DeviceState
 import com.markfoundry.gallery.perf.JobPriority
@@ -97,7 +99,7 @@ class WorkerPassTest {
 
     @Test
     fun everyScanHasItsOwnName_soOneScansLineNeverClearsAnothers() {
-        val names = listOf(ScanWorker.JOB, SmartRuntime.JOB, CleanupEngine.JOB, PlaceIndex.JOB_NAME)
+        val names = listOf(ScanWorker.JOB, SmartRuntime.JOB, CleanupEngine.JOB, PlaceIndex.JOB_NAME, LiveTextRuntime.JOB, BackupPass.JOB)
         assertEquals(names.toString(), names.toSet().size, names.size)
     }
 

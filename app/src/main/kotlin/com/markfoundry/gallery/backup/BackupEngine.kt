@@ -20,11 +20,15 @@ data class BackupProgress(val done: Int, val total: Int, val bytesDone: Long, va
 /**
  * What the caller can do to a run: [stop] is asked between chunks of a file, [progress] is told as it goes, and [hold]
  * (asked as often as [stop]) ends the run when something else needs the photos left alone, an unfinished Vault import.
+ * [between] is asked after every file but the last (docs/EFFICIENCY.md: it sleeps to the CPU budget and says false when the phone
+ * is to be left alone or the run was stopped): false ends the run at that file boundary as [BackupEnd.Stopped], with every file
+ * so far in the ledger and none counted as failed, or as [BackupEnd.VaultImportOpen] when it was the Vault hold that stopped it.
  */
 class BackupControl(
     val stop: () -> Boolean = { false },
     val progress: (BackupProgress) -> Unit = {},
     val hold: () -> Boolean = { false },
+    val between: () -> Boolean = { true },
 )
 
 /** Why a run ended. */
@@ -180,7 +184,14 @@ class BackupEngine(
                 skipped++
             }
 
-            for (job in jobs) {
+            // Asked after a file, unless it was the last one (nothing is left to wait for, and a stop there would only repeat the run).
+            fun goOn(index: Int): BackupEnd? = when {
+                index >= jobs.lastIndex || control.between() -> null
+                control.hold() -> BackupEnd.VaultImportOpen
+                else -> BackupEnd.Stopped
+            }
+
+            for ((index, job) in jobs.withIndex()) {
                 if (control.hold()) return result(BackupEnd.VaultImportOpen)
                 if (control.stop()) return result(BackupEnd.Stopped)
                 val s = job.source
@@ -192,6 +203,8 @@ class BackupEngine(
                             already++
                             done++
                             report(s.name)
+                            // Reading both copies is input and output too: paced like a copy.
+                            goOn(index)?.let { return result(it) }
                             continue
                         }
                         Compared.Interrupted -> return result(if (control.hold()) BackupEnd.VaultImportOpen else BackupEnd.Stopped)
@@ -225,6 +238,8 @@ class BackupEngine(
                 if (plain) stillNeeded -= s.sizeBytes
                 done++
                 report(s.name)
+                // A file is the unit of work: a pause or a stop ends the run here, the ledger already holds every file so far.
+                goOn(index)?.let { return result(it) }
             }
             return result(BackupEnd.Complete)
         } catch (e: TargetUnavailable) {

@@ -38,6 +38,9 @@ object BackupPageText {
         return "${SizeFormat.count(w.done.coerceIn(0, w.total), locale)} of ${SizeFormat.count(w.total, locale)} files$bytes"
     }
 
+    /** The scan status line under the progress: a pause says that the backup goes on by itself ("Paused: phone is warm. It will continue on its own."). */
+    fun pausedLine(line: String): String = if (line.startsWith("Paused")) "$line. It will continue on its own." else line
+
     /** How far the bar goes: by bytes when they are known (one big video should not read as one file of many), else by files. */
     fun fraction(w: BackupWorkState): Float = when {
         w.bytesTotal > 0 -> (w.bytesDone.toFloat() / w.bytesTotal).coerceIn(0f, 1f)

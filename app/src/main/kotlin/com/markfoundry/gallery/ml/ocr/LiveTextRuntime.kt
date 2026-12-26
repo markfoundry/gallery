@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ml.ocr
 
 import android.content.Context
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.backup.VaultImportHold
 import com.markfoundry.gallery.data.SqliteTextIndexStore
 import com.markfoundry.gallery.data.TextCounts
 import com.markfoundry.gallery.domain.Snippet
@@ -13,6 +14,10 @@ import com.markfoundry.gallery.ml.ModelLoadException
 import com.markfoundry.gallery.ml.ScanPlanner
 import com.markfoundry.gallery.ml.ScanRules
 import com.markfoundry.gallery.ml.smart.SmartLibrary
+import com.markfoundry.gallery.ml.smart.SmartPassControl
+import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.ScanRunner
+import com.markfoundry.gallery.perf.ScanThreads
 import com.markfoundry.gallery.settings.DurableJson
 import com.markfoundry.gallery.settings.SettingsStore
 import java.io.File
@@ -27,7 +32,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -83,9 +87,9 @@ class LiveTextRuntime private constructor(private val app: Context) {
     /** "Delete text index": stops indexing, removes the file. */
     suspend fun deleteIndex() = withContext(Dispatchers.IO) {
         // A running pass stops at its next photo instead of finishing first.
-        halt = true
-        scanLock.withLock {
-            halt = false
+        control.halt = true
+        control.scanLock.withLock {
+            control.halt = false
             sqlite.clear()
         }
         dropSnapshot()
@@ -96,51 +100,75 @@ class LiveTextRuntime private constructor(private val app: Context) {
 
     // --- Indexing ---
 
-    /** One pass at a time. */
-    val scanLock = Mutex()
-
-    /** Set while a "Scan now" waits for an automatic pass to stop and hand over the lock. */
-    @Volatile private var preempt = false
-
-    /** Set while "Delete text index" waits for any pass to stop. */
-    @Volatile private var halt = false
+    /** One pass at a time, "Scan now" over an automatic pass, "Delete the index" over any (the same shape as Smart search's). */
+    private val control = SmartPassControl()
 
     /**
-     * One pass. A manual one stops an automatic one that is running and takes over; an automatic one finding another pass
-     * running does nothing. [isStopped]: WorkManager stopped the work (constraints, Pause, the system's time limit).
+     * One pass, through the app-wide gate ([Perf.runner]: Smart search, People and Cleanup wait for this one and it for them) and
+     * the pacer ([TextPass]). A manual one stops an automatic one that is running and takes over; an automatic one finding another
+     * pass running does nothing. [isStopped]: WorkManager stopped the work (constraints, Pause, the system's time limit).
+     * [waitMs]: how long to wait for the gate (a "Scan now" worker does not wait long: it tries again soon). [onStart] runs once
+     * the pass holds the gate: the worker goes to the foreground there. STOPPED: the gate was busy, the phone said pause, or a
+     * more important scan took over; the worker is run again soon, from the checkpoint.
      */
-    suspend fun runScan(manual: Boolean, isStopped: () -> Boolean, onProgress: (TextProgress) -> Unit = {}): TextOutcome {
+    suspend fun runScan(
+        manual: Boolean,
+        isStopped: () -> Boolean,
+        waitMs: Long? = ScanRunner.BY_PRIORITY,
+        onStart: suspend () -> Unit = {},
+        onProgress: (TextProgress) -> Unit = {},
+    ): TextOutcome {
         // The models are downloaded on request: without them there is nothing to read with, and nothing is marked as failed.
         if (!withContext(Dispatchers.IO) { ocr.available() }) {
             Log.i(TAG, "runScan: the Live Text model files are not on this phone, nothing to do")
             return TextOutcome.MODEL_FAILED
         }
-        if (manual) {
-            preempt = true
-            scanLock.lock()
-            preempt = false
-            setPaused(false)
-        } else if (paused || !scanLock.tryLock()) {
-            return TextOutcome.DONE
-        }
+        val job = TextPass.job(manual, SettingsStore(app).flow.value.liveTextCharging)
+        // Photos being added to the Vault stay in the library, in the clear, until their move to Trash is confirmed (the Vault's import
+        // journal exists meanwhile): their text must not reach the plain index, so the pass stops while that lasts, as a backup does.
+        val vaultOpen = VaultImportHold.watcher(VaultImportHold.dir(app))
+        var ran = false
         try {
-            val scanner = TextScanner(
-                enabled = { SettingsStore(app).flow.value.let { it.liveTextEnabled && it.liveTextIndex } },
-                library = MediaStoreScanLibrary(app),
-                decoder = ImageDecoderPhotoDecoder(app, OcrTuning.DECODE_LONG_SIDE),
-                openRecognizer = { ocr.blocking() },
-                store = sqlite,
-            )
-            return withContext(Dispatchers.Default) {
-                scanner.run(manual, shouldStop = { isStopped() || halt || (!manual && (preempt || paused)) || !isActive }) { p ->
+            return TextPass.run(
+                control, Perf.runner, job,
+                paused = { paused },
+                waitMs = waitMs,
+                onManualStart = { setPaused(false) },
+                isStopped = isStopped,
+                hold = vaultOpen,
+                onStart = {
+                    ran = true
+                    onStart()
+                },
+                scanContext = ScanThreads.dispatcher,
+                skipped = { TextOutcome.DONE },
+                gateBusy = {
+                    Log.i(TAG, "runScan: another scan holds the phone, trying again later")
+                    TextOutcome.STOPPED
+                },
+                stopped = { TextOutcome.STOPPED },
+                closeModels = ocr::closeNow,
+            ) { pacing, stop ->
+                val scanner = TextScanner(
+                    enabled = { SettingsStore(app).flow.value.let { it.liveTextEnabled && it.liveTextIndex } },
+                    library = MediaStoreScanLibrary(app),
+                    decoder = ImageDecoderPhotoDecoder(app, OcrTuning.DECODE_LONG_SIDE),
+                    openRecognizer = { ocr.blocking() },
+                    store = sqlite,
+                    pacing = pacing,
+                    releaseModels = ocr::releaseIfIdle,
+                    modelClosures = ocr::closeCount,
+                )
+                scanner.run(manual, shouldStop = stop) { p ->
                     _progress.value = p
                     onProgress(p)
                 }
             }.also { Log.i(TAG, "runScan: $it") }
         } finally {
-            scanLock.unlock()
-            refreshIndex()
-            _version.update { it + 1 }
+            if (ran) {
+                refreshIndex()
+                _version.update { it + 1 }
+            }
         }
     }
 
@@ -242,6 +270,9 @@ class LiveTextRuntime private constructor(private val app: Context) {
 
     companion object {
         private const val TAG = "LiveText"
+
+        /** The scan's name for the gate and the status line under Settings > Live Text. Unique among the scans. */
+        const val JOB = "Live Text"
         const val STATE_FILE = "state.json"
         private const val SNAPSHOT_KEEP_MS = 60_000L
 

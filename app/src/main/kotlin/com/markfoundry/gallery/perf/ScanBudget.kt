@@ -152,6 +152,9 @@ sealed interface ScanCondition {
 
 /** The copy of the status line ("Paused: phone is warm"). Null when there is nothing to say. */
 object ScanStatusText {
+    /** True while the scan is paused or queued behind another one (it will try again by itself). */
+    fun heldBack(c: ScanCondition?): Boolean = c is ScanCondition.Paused || c is ScanCondition.Waiting
+
     fun line(c: ScanCondition): String? = when (c) {
         ScanCondition.Idle, ScanCondition.Running -> null
         is ScanCondition.Paused -> "Paused: ${paused(c.reason)}"

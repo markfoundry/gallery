@@ -43,4 +43,18 @@ class DetPrepTest {
         assertEquals((gray - 0.485f) / 0.229f, t[0], 2e-2f)
         assertTrue(t.all { it.isFinite() })
     }
+
+    @Test
+    fun anArrayGivenInIsFilledInPlaceWhateverItHeldBeforeAndMustBeTheExactSize() {
+        val plan = DetPlan(32, 32)
+        val fresh = DetPrep.tensor(solid(64, 64, 0xFF336699.toInt()), plan)
+        val reused = FloatArray(DetPrep.size(plan)) { Float.NaN }
+        assertTrue(DetPrep.tensor(solid(64, 64, 0xFF336699.toInt()), plan, reused) === reused)
+        assertTrue("every element is written, so a pooled array needs no clearing", fresh.contentEquals(reused))
+        try {
+            DetPrep.tensor(solid(64, 64, 0), plan, FloatArray(10))
+            org.junit.Assert.fail("a wrong size is refused")
+        } catch (_: IllegalArgumentException) {
+        }
+    }
 }

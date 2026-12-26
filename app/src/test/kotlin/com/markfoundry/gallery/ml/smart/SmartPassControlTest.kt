@@ -59,6 +59,16 @@ class SmartPassControlTest {
     }
 
     @Test
+    fun anAutomaticPassThatFindsAnotherPassRunningDoesNothingAtOnceWithoutQueueingForTheGate() = run {
+        assertTrue(control.scanLock.tryLock()) // a pass is running
+        val holder = runner.gate.acquire(people) // and another scan holds the gate: waiting for it (here: forever) would hang
+        assertEquals("skipped", pass(auto, waitMs = null))
+        assertNull("it did not take the status line", line())
+        assertFalse("and did not ask the running pass to stop", control.preempt)
+        holder.close()
+    }
+
+    @Test
     fun aPassThatCannotGetTheGateInTimeIsBusyAndLeavesNoTrace() = run {
         val holder = runner.gate.acquire(people)
         assertEquals("busy", pass(auto, waitMs = 30))

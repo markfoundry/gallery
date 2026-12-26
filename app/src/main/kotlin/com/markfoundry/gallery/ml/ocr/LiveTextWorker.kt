@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ml.ocr
 
 import android.content.Context
 import com.markfoundry.gallery.log.Log
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -17,6 +18,10 @@ import androidx.work.workDataOf
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ml.NoticeChannel
 import com.markfoundry.gallery.ml.ScanNotifications
+import com.markfoundry.gallery.ml.ScanPolicy
+import com.markfoundry.gallery.ml.WorkerVerdict
+import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.perf.ScanRunner
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.SettingsStore
 import java.util.concurrent.TimeUnit
@@ -27,14 +32,26 @@ import kotlinx.coroutines.flow.map
  * Runs one Live Text indexing pass through [LiveTextRuntime.runScan]: WorkManager, its one foreground service with the
  * dataSync type already in the manifest, and the shared progress notification on Live Text's own quiet channel. "Scan now"
  * runs in the foreground with the notification; automatic passes never show one. Every pass is resumable.
+ *
+ * A pass takes the one-heavy-scan-at-a-time gate and is paced ([TextPass], docs/EFFICIENCY.md). A pass that stops early (the
+ * gate was busy, the phone said pause, a more important scan took over) is run again soon from its checkpoint: a one-time pass
+ * answers `Result.retry()` with the linear 2 minute back-off its request carries; the daily pass needs an idle phone, which
+ * WorkManager refuses a back-off on, so it ends normally and starts a one-time catch-up pass ([LiveTextScheduler.catchUp]).
  */
 class LiveTextScanWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val manual = inputData.getBoolean(KEY_MANUAL, false)
         val runtime = LiveTextRuntime.get(applicationContext)
-        val foreground = manual && goForeground()
+        // "Scan now" waits a little for the gate before it shows a notification: a scan that only waits for another says so in
+        // Settings and is tried again soon, instead of an "Indexing text" notice with nothing happening.
+        var foreground = false
         var last = 0L
-        val outcome = runtime.runScan(manual, isStopped = { isStopped }) { p ->
+        val outcome = runtime.runScan(
+            manual,
+            isStopped = { isStopped },
+            waitMs = if (manual) ScanRunner.MANUAL_WORKER_WAIT_MS else ScanRunner.BY_PRIORITY,
+            onStart = { foreground = manual && goForeground() },
+        ) { p ->
             setProgressAsync(workDataOf(KEY_DONE to p.done, KEY_TOTAL to p.total))
             // The notification follows every group, but at most twice a second.
             val now = System.currentTimeMillis()
@@ -44,7 +61,14 @@ class LiveTextScanWorker(context: Context, params: WorkerParameters) : Coroutine
             }
         }
         if (outcome == TextOutcome.LIBRARY_UNREADABLE) Log.w(TAG, "doWork: the library could not be read, retrying later")
-        return if (outcome == TextOutcome.STOPPED || outcome == TextOutcome.LIBRARY_UNREADABLE) Result.retry() else Result.success()
+        return when (TextPass.verdict(outcome, periodic = LiveTextScheduler.DAILY in tags)) {
+            WorkerVerdict.RETRY -> Result.retry()
+            WorkerVerdict.CATCH_UP -> {
+                LiveTextScheduler.catchUp(applicationContext, LiveTextScheduler.settings(applicationContext).liveTextCharging)
+                Result.success()
+            }
+            WorkerVerdict.SUCCESS -> Result.success()
+        }
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo = info(TextProgress(TextPhase.RUNNING, manual = true))
@@ -98,6 +122,7 @@ object LiveTextScheduler {
         val request = OneTimeWorkRequestBuilder<LiveTextScanWorker>()
             .setConstraints(constraints(onlyWhileCharging))
             .setInputData(workDataOf(LiveTextScanWorker.KEY_MANUAL to true))
+            .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
             .addTag(NOW)
             .build()
         val wm = WorkManager.getInstance(context)
@@ -127,14 +152,27 @@ object LiveTextScheduler {
             return
         }
         val daily = PeriodicWorkRequestBuilder<LiveTextScanWorker>(PERIOD_HOURS, TimeUnit.HOURS)
+            // No back-off here: WorkManager throws on one for work that needs an idle phone (a stopped daily pass starts catchUp).
             .setConstraints(constraints(s.liveTextCharging, idle = true))
             .addTag(DAILY)
             .build()
         wm.enqueueUniquePeriodicWork(DAILY, ExistingPeriodicWorkPolicy.UPDATE, daily)
-        if (newPhotos) {
-            val now = OneTimeWorkRequestBuilder<LiveTextScanWorker>().setConstraints(constraints(s.liveTextCharging)).addTag(CATCH_UP).build()
-            wm.enqueueUniqueWork(CATCH_UP, ExistingWorkPolicy.KEEP, now)
-        }
+        if (newPhotos) catchUp(context, s.liveTextCharging, delayed = false)
+    }
+
+    /**
+     * A one-time pass for the photos not read yet: at once ([delayed] false: new photos), or after the short retry delay (the
+     * daily pass stopped early: a hot or low phone, another scan, the system's time limit). Not constrained to an idle phone, so
+     * it can carry the linear back-off the daily pass cannot ([ScanPolicy.RETRY_MINUTES]). Kept when one is queued already.
+     */
+    fun catchUp(context: Context, onlyWhileCharging: Boolean, delayed: Boolean = true) {
+        val request = OneTimeWorkRequestBuilder<LiveTextScanWorker>()
+            .setConstraints(constraints(onlyWhileCharging))
+            .apply { if (delayed) setInitialDelay(ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES) }
+            .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
+            .addTag(CATCH_UP)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(CATCH_UP, ExistingWorkPolicy.KEEP, request)
     }
 
     /** Pause: stops a running pass (it keeps its checkpoint) and holds automatic ones until Resume or "Scan now". */
@@ -143,10 +181,13 @@ object LiveTextScheduler {
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(NOW)
         wm.cancelUniqueWork(CATCH_UP)
+        // A "Paused: phone is warm" line left by a deferred pass says nothing once nothing will run.
+        Perf.status.clear(LiveTextRuntime.JOB)
     }
 
     /** Live Text or its index off, or the index deleted: nothing may run. */
     fun stopAll(context: Context) {
+        Perf.status.clear(LiveTextRuntime.JOB)
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(NOW)
         wm.cancelUniqueWork(CATCH_UP)

@@ -114,9 +114,9 @@ object OcrTuning {
     /** The recogniser's confidence under which a line is not kept or indexed (RapidOCR's `text_score`). */
     const val MIN_LINE_SCORE = 0.5f
 
-    /** ONNX Runtime threads: two, so the viewer stays responsive while a photo is read. */
-    const val THREADS = 2
-
     /** The models are closed this long after the last use. */
     const val SESSION_KEEP_MS = 60_000L
+
+    /** A session opened less than this long ago is not closed for a pause or a memory trim (a phone at its memory line would reopen it every few seconds). */
+    const val SESSION_MIN_OPEN_MS = 60_000L
 }

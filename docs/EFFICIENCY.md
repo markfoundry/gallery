@@ -14,8 +14,8 @@ the thermal headroom lines, 45 s idle close) are first guesses, not tuned values
 
 | Rule | Where | What it does |
 |---|---|---|
-| One heavy scan at a time | `perf/ScanGate.kt`, `perf/ScanRunner.kt` | Smart search, People and Cleanup queue behind one gate. A "Scan now" jumps the queue and asks a running automatic or screen scan to stop at its next photo (it resumes from its checkpoint afterwards). It never pushes out another "Scan now". `ScanRunner` is the one place that takes the gate, the extra lock Smart search needs, the pacer and the status line and gives them all back, whatever happens (cancel while waiting, throw, end). **Places is not behind the gate**: it is input and output bound, runs on its own thread (`place-index`) and is paced like an automatic pass, so it neither waits for a scan nor pushes one out. |
-| CPU budget | `perf/DutyCycle.kt`, `perf/ScanPacer.kt` | After each photo the scan sleeps so its CPU (all threads of the process, ONNX's pool and the garbage collector included) averages at most 0.4 core for an automatic pass (Smart search, People, Places), 0.6 for a screen the user opened (Cleanup), 0.8 for a "Scan now". Debts under 25 ms are carried, so fast photos run in slices; **a sleep is at most 4 s and a larger debt is dropped, so the budget is approximate**: a heavy unit (a very large People photo, the merge pass, a compaction, a model reopen) can use more than its share once. The 40% figure is an average over a pass, not a ceiling at every instant. |
+| One heavy scan at a time | `perf/ScanGate.kt`, `perf/ScanRunner.kt` | Smart search, People, Live Text and Cleanup queue behind one gate. A "Scan now" jumps the queue and asks a running automatic or screen scan to stop at its next photo (it resumes from its checkpoint afterwards). It never pushes out another "Scan now". `ScanRunner` is the one place that takes the gate, the extra lock Smart search needs, the pacer and the status line and gives them all back, whatever happens (cancel while waiting, throw, end). **Places and Backup are not behind the gate**: they are input and output bound and long, so they are only paced (Places on its own thread, `place-index`, like an automatic pass; Backup as automatic for an automatic start and manual for "Back up now", both unattended: a pause ends the run at a file boundary and WorkManager runs it again), and neither waits for a scan nor pushes one out. |
+| CPU budget | `perf/DutyCycle.kt`, `perf/ScanPacer.kt` | After each photo the scan sleeps so its CPU (all threads of the process, ONNX's pool and the garbage collector included) averages at most 0.4 core for an automatic pass (Smart search, People, Live Text, Places, Backup), 0.6 for a screen the user opened (Cleanup), 0.8 for a "Scan now". Debts under 25 ms are carried, so fast photos run in slices; **a sleep is at most 4 s and a larger debt is dropped, so the budget is approximate**: a heavy unit (a very large People photo, the merge pass, a compaction, a model reopen) can use more than its share once. The 40% figure is an average over a pass, not a ceiling at every instant. **The figures count this process only.** That is the whole cost of Smart search, People and Live Text (ONNX runs inside the app), but **not of Backup**: most of a backup's CPU is in other processes (MediaProvider, the FUSE daemon, the drive's storage provider), which `Process.getElapsedCpuTime` cannot see, so the "0.4 core for Backup" is the budget of the app's own share and the real cost on the phone is higher (the same caveat as ML Kit below; measure it with those pids). |
 | Background priority | `perf/ScanThreads.kt` | Scans run on one thread at `THREAD_PRIORITY_BACKGROUND`. ONNX Runtime creates its pool from that thread, so the pool inherits it. |
 | Pause and slow | `perf/ScanBudget.kt` | See the table below. |
 | ONNX sessions | `perf/OrtTuning.kt` | 2 intra-op threads and 1 inter-op thread in sequential mode for a scan (4 for a search the user typed), no spinning, no memory-pattern planner, no CPU arena. |
@@ -48,7 +48,7 @@ slices that also look for a stop; the time spent paused is not counted as work, 
 `no_backup/perf/scan-state.json` so a restart continues it, and the file is deleted as soon as the scan runs again (paused,
 slowed or not). An automatic pass does not wait: it ends at once (above) and the next run looks at the phone again. Settings shows one line under the scan: "Paused: phone is
 warm", "Paused: low memory", "Paused: battery saver is on", "Paused: battery is low", "Paused: waiting for the charger",
-"Slowed: ...", "Waiting: Smart search is scanning" (Smart search page, Index row; People banner).
+"Slowed: ...", "Waiting: Smart search is scanning" (Smart search page, Index row; Live Text page, Text index row; People banner; the Backup card while a run is going or queued).
 
 ## 2. For the integrator: putting a new scan behind the gate
 
@@ -56,7 +56,7 @@ The livetext, cutout, statsblur and usbbackup builders add background work at th
 needs the same few lines. Nothing here is Android-specific except `Perf`.
 
 ```kotlin
-val job = ScanJob("Live text", JobPriority.AUTOMATIC /* MANUAL for "Scan now", USER for a screen the user opened */,
+val job = ScanJob("Live Text", JobPriority.AUTOMATIC /* MANUAL for "Scan now", USER for a screen the user opened */,
     onlyWhileCharging = settings.liveTextCharging)          // the feature's own switch, if it has one
 
 // In a worker or a coroutine on any thread EXCEPT ScanThreads.dispatcher (it throws there: a wait would block the scan).
@@ -85,16 +85,19 @@ return if (outcome == STOPPED) Result.retry() else Result.success()
 - **Threads.** Never call `Perf.gated` (or the gate) on `ScanThreads.dispatcher`; never call `between()` on the main thread
   (both throw). A screen the user opened (Cleanup) takes the gate from a normal coroutine and runs the scan on the scan thread.
 - **Names.** `ScanJob.name` keys the status line and its saved state, so it must be unique per scan ("Smart search", "People",
-  "Cleanup", "Places"; a unit test lists them). A second scan with a name already in use would wipe the other's line.
+  "Cleanup", "Places", "Live Text", "Backup"; a unit test lists them). A second scan with a name already in use would wipe the other's line.
 - **Extra locks** (Smart search's `scanLock`): pass them as `enter`/`leave` to `Perf.gated`, never take them yourself after
   acquiring: the gate is already held there and a cancel at that point must give it back. `SmartPassControl` is the example.
 - **Scans that are not CPU bound.** Gate only what competes for the CPU and the model memory. **Places** (EXIF reads) and
-  **USB backup** (a long copy over USB) are input and output bound and long: pace them (`Perf.paced(job, shouldStop) { pacing -> ... }`,
+  **Backup** (a long copy to a drive) are input and output bound and long: pace them (`Perf.paced(job, shouldStop) { pacing -> ... }`,
   which obeys the battery, heat and memory rules and shows the line) and do **not** put them behind the gate, or they
-  would block (or be blocked by) a scan for hours. A network download (`modeldl`) is likewise not gated.
-- **ML Kit through Play Services** (live text, and anything else that calls Google's on-device models) runs in **another
-  process**: the app's CPU budget (`Process.getElapsedCpuTime`) cannot see it. Pace the requests (one image at a time,
-  `between()` after each) and expect the real cost to be higher than the budget says; measure it with the other process's pid.
+  would block (or be blocked by) a scan for hours. A network download (`modeldl`) is likewise not gated. Backup's pacer sees only the
+  app's own CPU (the copy itself runs in MediaProvider, the FUSE daemon and the drive's provider), so its sleeps keep the app's share
+  low but cannot bound the phone's real cost.
+- **ML Kit through Play Services** (anything that calls Google's on-device models) runs in **another process**: the app's CPU
+  budget (`Process.getElapsedCpuTime`) cannot see it. Pace the requests (one image at a time, `between()` after each) and expect
+  the real cost to be higher than the budget says; measure it with the other process's pid. **Live Text is not that case**: it
+  runs PP-OCRv4 on ONNX Runtime inside this process, so the budget sees all of its CPU.
 - ONNX: `OrtTuning.configure(opts, OrtTuning.BACKGROUND_THREADS)` for a scan, `FOREGROUND_THREADS` for a request the user
   waits for. Open the session on the scan thread.
 - Hold the session in a `LazySession(idleMs = 45_000, now, minOpenMs = 60_000) { open() }` and use it with `session.use { ... }`.
@@ -106,8 +109,19 @@ return if (outcome == STOPPED) Result.retry() else Result.success()
 - A new stored file goes in `settings/PrivacyReport.kt` and `PRIVACY.md` as always.
 
 Wiring already done: `SmartRuntime.runScan` (through `SmartPassControl`), `ScanWorker` (People, through `WorkerPass`),
-`CleanupEngine.start` (through `CleanupPass`), `PlaceIndex.pass` (through `PlacePass`, paced, no gate). Each of those
-pieces is a pure class with unit tests for the lease, the status line and the order of events; copy that split.
+`CleanupEngine.start` (through `CleanupPass`), `PlaceIndex.pass` (through `PlacePass`, paced, no gate),
+`LiveTextRuntime.runScan` + `LiveTextScanWorker` (Live Text, through `TextPass`, which reuses `SmartPassControl`'s lock and
+flags: gated and paced, job "Live Text", models in a `LazySession` in `OcrService` (closed from a background thread on a memory
+trim, counted so a failed reopen after a close is a STOP), the detector's input floats and the decoded pixels pooled, a stopped
+one-time pass retries with the 2 min linear back-off and the daily one starts `LiveTextScheduler.catchUp`; the Vault-import hold
+stops a pass that is running or waiting in the pacer; a second automatic pass skips at once, before it takes the gate; a gate that
+could not be had says whom the pass waits for until the retry; the pacer is not asked after the last photo),
+`BackupWorker` (through `BackupPass` and `BackupControl.between`, paced, no gate, job "Backup": an automatic start asks
+`BackupPass.deferred` before it reads or shows anything and ends at once on a phone to be left alone, "Back up now" too (it is
+unattended, so the battery rules apply to it and a pause ends the run and retries instead of waiting in the process), the stop
+ends the run at a file boundary as Stopped, the Vault-import hold is part of the pacer's stop test, no pacer call after the last
+file, turning "Back up when I open the app" off cancels a waiting automatic run). Each of those pieces is a pure class with unit tests for
+the lease, the status line and the order of events; copy that split.
 
 ## 3. What was found (and what each fix is worth)
 
@@ -158,8 +172,7 @@ which fits. Not proven (no heap dump was taken) and not fixed: there is no safe 
 - **Duplicate-hash prefilter in Cleanup** (hash only files that share a size with another): it would skip hashes the
   stored index holds today, so the index would differ. Left out because "index formats and results must not change".
 - **`ExifDates`** (the library index's EXIF date pass) is already paced (300 photos per 5 s); not put behind the gate.
-- **Livetext, cutout, statsblur and usbbackup** are other branches; section 2 says how to wire them (USB backup: paced, not
-  gated; ML Kit runs in Play Services' process, which the CPU budget cannot see).
+- **Cutout and statsblur** are other branches; section 2 says how to wire them. Live Text and Backup are wired (section 2).
 - **Touch detection through dialogs.** "A finger is on the app" is heard through a wrapper around each activity window's
   callback (`TouchListener`). A `Dialog`, a `ModalBottomSheet` or a `Popup` has a window of its own and is not heard, so a scan
   does not trickle while a finger scrolls inside one. Hearing them needs a wrapper per window; not done.
@@ -185,8 +198,12 @@ which fits. Not proven (no heap dump was taken) and not fixed: there is no safe 
 - That ONNX threads inherit `THREAD_PRIORITY_BACKGROUND` (the pool is created from the scan thread; the emulator shows the
   pool's CPU under the scan thread's name, `scan-bg`, which is the same inheritance of the thread name).
 - Graphics, swap and the real GC thread share (section 3).
-- Whether a scan survives Android's own freezer and Doze better or worse than before.
-- The first-scan time on the phone (estimate above).
+- Live Text and Backup (branch `feat/wirescan`). Live Text was run on the emulator (docs/LIVE-TEXT.md section 13: a release
+  build, battery saver deferring the pass, WorkManager's retry 121 s later, 42% of one core); Backup only in unit tests that run
+  the real engine, runner (no gate taken) and pacer against a plain folder and fake device states. Phone-only: a thermal or
+  low-memory pause of either (the emulator has neither), a real drive backup stopped and resumed at a file boundary, the
+  "Paused: ..." line on the Backup card, the garbage saved by pooling the detector's input, and the ONNX pool's priority when
+  the viewer opened the models first.
 
 ## 6. How to measure again
 

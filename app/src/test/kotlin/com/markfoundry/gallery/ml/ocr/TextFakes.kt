@@ -63,9 +63,17 @@ class FakeLibrary(
 
 class FakeDecoder(private val unreadable: Set<Long> = emptySet()) : PhotoDecoder {
     val decoded = ArrayList<Long>()
+
+    /** The images given back for reuse (the real decoder's pixel pool). */
+    val recycled = ArrayList<ArgbImage>()
+    val handedOut = ArrayList<ArgbImage>()
     override fun decode(photoId: Long): ArgbImage? {
         decoded += photoId
-        return if (photoId in unreadable) null else ArgbImage(8, 8, IntArray(64))
+        return if (photoId in unreadable) null else ArgbImage(8, 8, IntArray(64)).also { handedOut += it }
+    }
+
+    override fun recycle(image: ArgbImage) {
+        recycled += image
     }
 }
 
