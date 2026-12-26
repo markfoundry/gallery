@@ -63,6 +63,7 @@ import com.markfoundry.gallery.vault.SetupStart
 import com.markfoundry.gallery.vault.Vault
 import com.markfoundry.gallery.vault.VaultController
 import com.markfoundry.gallery.vault.android.strongBiometricReady
+import java.io.IOException
 import kotlinx.coroutines.launch
 
 private enum class SetupStep { CHOOSE, CONFIRM, CODE }
@@ -82,6 +83,7 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
     var first by remember { mutableStateOf("") }
     var mismatch by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf<SetupDraft?>(null) }
+    var creating by remember { mutableStateOf(false) }
     var askStop by remember { mutableStateOf(false) }
     val biometricReady = remember { controller.vault.hasBiometricHardware && strongBiometricReady(context) }
     var biometric by remember { mutableStateOf(true) }
@@ -175,11 +177,25 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
                             vault = controller.vault,
                             session = session,
                             confirmLabel = VaultCopy.CREATE,
+                            busy = creating,
                             onConfirm = { lastFour ->
-                                scope.launch {
-                                    if (controller.finishSetup(d, lastFour)) {
-                                        session.justCreated = true
-                                        session.enrollBiometric = biometricReady && biometric
+                                // Deriving the keys takes a moment: a second tap while it runs is ignored.
+                                if (!creating) {
+                                    creating = true
+                                    scope.launch {
+                                        // A write that fails (a full disk) keeps the draft: the next tap finishes the setup.
+                                        val failed = try {
+                                            if (controller.finishSetup(d, lastFour)) {
+                                                session.justCreated = true
+                                                session.enrollBiometric = biometricReady && biometric
+                                            }
+                                            false
+                                        } catch (_: IOException) {
+                                            true
+                                        } finally {
+                                            creating = false
+                                        }
+                                        if (failed) session.say(VaultCopy.CREATE_FAILED)
                                     }
                                 }
                             },

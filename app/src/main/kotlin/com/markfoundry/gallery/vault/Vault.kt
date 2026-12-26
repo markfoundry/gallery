@@ -110,9 +110,16 @@ sealed interface SetupStart {
 
 /** A vault that exists only in memory until [Vault.finishSetup]: closing setup early leaves nothing on disk. */
 class SetupDraft internal constructor(internal val pin: String, internal val keys: VaultKeys, val recoveryCode: RecoveryCode) {
-    /** [Vault.finishSetup] wrote the vault from this draft: a repeat confirm (two quick taps) is then a no-op. The vault keeps no reference to the draft. */
+    /**
+     * [Vault.finishSetup] wrote the key file from this draft. A repeat (a retry after a later step failed) then finishes the steps
+     * that are left and never makes new keys. The vault keeps no reference to the draft.
+     */
     @Volatile
     internal var committed: Boolean = false
+
+    /** Every step of setup is done and the vault is open: a repeat confirm (two quick taps, or one after a lock) is a no-op. */
+    @Volatile
+    internal var finished: Boolean = false
 }
 
 /**
@@ -202,20 +209,27 @@ class Vault(
         return SetupStart.Ready(SetupDraft(pin, VaultKeys.generate(), RecoveryCode.generate()))
     }
 
-    /** Step 3: the user typed the code's last 4 characters. Writes the vault and opens it. False when they do not match. */
+    /**
+     * Step 3: the user typed the code's last 4 characters. Writes the vault and opens it. False when they do not match.
+     * Throws an [IOException] when a write fails (a full disk): call again with the same draft to finish. The key file is
+     * written once; a retry after it was written does the steps that are left, with the same keys.
+     */
     @Synchronized
     fun finishSetup(draft: SetupDraft, typedLastFour: String): Boolean {
         if (!draft.recoveryCode.matchesLastFour(typedLastFour)) return false
         // A second tap on "Create Vault" while the first was still deriving keys: the vault this draft made is already here.
-        if (draft.committed && hierarchy.exists()) return true
-        check(!hierarchy.exists()) { "a vault already exists" }
-        dir.mkdirs()
-        dir.listFiles()?.forEach { it.delete() } // leftovers of a deleted vault
-        hierarchy.create(draft.keys, draft.pin, draft.recoveryCode)
+        if (draft.finished && hierarchy.exists()) return true
+        if (!(draft.committed && hierarchy.exists())) {
+            check(!hierarchy.exists()) { "a vault already exists" }
+            dir.mkdirs()
+            dir.listFiles()?.forEach { it.delete() } // leftovers of a deleted vault
+            hierarchy.create(draft.keys, draft.pin, draft.recoveryCode)
+            draft.committed = true
+        }
         throttle.reset()
         saveConfig(VaultConfig())
         open(draft.keys, mustChangePin = false)
-        draft.committed = true
+        draft.finished = true
         return true
     }
 

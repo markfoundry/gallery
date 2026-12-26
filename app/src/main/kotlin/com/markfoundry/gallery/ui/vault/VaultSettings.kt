@@ -246,6 +246,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                         vault = vault,
                         session = session,
                         confirmLabel = "Done",
+                        busy = saving,
                         onConfirm = { lastFour ->
                             // The new code is written only now. A second tap while the first is writing is ignored.
                             if (!saving) {

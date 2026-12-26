@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.vault
 
 import java.io.File
+import java.io.IOException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,6 +40,43 @@ class VaultTest {
         assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour))
         assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour))
         assertTrue(v.state.value is VaultState.Open)
+    }
+
+    @Test
+    fun aWriteThatFailsDuringSetupThrowsAndARetryWithTheSameDraftCompletesIt() {
+        // 1 = the key file, 3 = the settings file, 4 = the item index (2, the attempt note, is allowed to fail: see the throttle).
+        for (failAt in listOf(1, 3, 4)) {
+            val e = TestEnv()
+            try {
+                val v = e.vault()
+                val draft = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
+                var syncs = 0
+                e.durability.failSync = { ++syncs == failAt } // a nearly full disk: this one write fails
+                assertThrows("write $failAt", IOException::class.java) { v.finishSetup(draft, draft.recoveryCode.lastFour) }
+                assertFalse("write $failAt", v.state.value is VaultState.Open)
+                val keysFile = File(e.dir, "vault/keys.json")
+                val written = if (keysFile.exists()) keysFile.readBytes().toList() else null
+                assertTrue("write $failAt", v.finishSetup(draft, draft.recoveryCode.lastFour)) // the same draft, the disk has room now
+                assertTrue("write $failAt", v.state.value is VaultState.Open)
+                if (written != null) assertEquals("the retry makes no new keys", written, keysFile.readBytes().toList())
+                v.lock()
+                assertEquals(UnlockResult.Opened, v.unlockWithPin("135790"))
+                v.lock()
+                assertEquals(UnlockResult.Opened, v.unlockWithRecoveryCode(draft.recoveryCode.text))
+            } finally {
+                e.cleanup()
+            }
+        }
+    }
+
+    @Test
+    fun aRepeatConfirmAfterTheVaultLockedDoesNotOpenItWithoutThePin() {
+        val v = env.vault()
+        val draft = (v.beginSetup("135790", "135790") as SetupStart.Ready).draft
+        assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour))
+        v.lock()
+        assertTrue(v.finishSetup(draft, draft.recoveryCode.lastFour)) // a late second tap
+        assertTrue(v.state.value is VaultState.Locked)
     }
 
     @Test

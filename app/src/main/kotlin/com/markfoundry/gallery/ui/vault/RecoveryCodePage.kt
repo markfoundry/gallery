@@ -85,6 +85,8 @@ internal fun RecoveryCodePage(
     confirmLabel: String,
     onConfirm: (lastFour: String) -> Unit,
     modifier: Modifier = Modifier,
+    /** The confirm is being written: the button stays off so a second tap cannot run it again. */
+    busy: Boolean = false,
 ) {
     val context = LocalContext.current
     val activity = LocalActivity.current
@@ -201,7 +203,7 @@ internal fun RecoveryCodePage(
         VaultButton(
             confirmLabel,
             onClick = { onConfirm(typed) },
-            enabled = matches,
+            enabled = matches && !busy,
             modifier = Modifier
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = Spacing.screenMargin, vertical = Spacing.m),

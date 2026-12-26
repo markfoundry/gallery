@@ -178,6 +178,7 @@ object VaultCopy {
     const val RECOVERY_TITLE = "Save your recovery code"
     const val CONFIRM_LAST_FOUR = "Type the last 4 characters to confirm you saved it"
     const val CREATE = "Create Vault"
+    const val CREATE_FAILED = "Could not create the Vault. Free up some space and try again."
     const val RECOVERY_FILE_NAME = "${AppInfo.SLUG}-vault-recovery.txt"
     const val RECOVERY_SAVED = "Saved the recovery code to a file"
     const val NEW_CODE_LEAVE = "Leave without saving the new code?"
