@@ -55,11 +55,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        handedOff = false
         AppIconSwitcher.cancelPendingSwitch()
     }
 
-    // Also on resume: a translucent hand-off (a system dialog) pauses this activity without stopping it, so onStart never comes.
+    // The hand-off is forgotten on RESUME only, never on start: onStart also runs when the user returns to this task while the share
+    // sheet or chooser this activity opened is still on top (no resume follows), and a later pick of a target that opens its own task
+    // would then stop this activity with the flag clear and let the switch remove the gallery task.
     override fun onResume() {
         super.onResume()
         handedOff = false

@@ -83,17 +83,19 @@ class LauncherGlueTest {
         assertTrue(senders.indexOf("handedOff = true") in 0 until senders.indexOf("super.startIntentSenderForResult("))
         assertTrue(Regex("""catch \(e: IntentSender\.SendIntentException\) \{\s*handedOff = false""").containsMatchIn(senders))
         assertTrue(Regex("""catch \(e: RuntimeException\) \{\s*handedOff = false""").containsMatchIn(senders))
-        // Cleared when the activity is in front again: started, or resumed (a translucent dialog never stops it).
-        assertTrue(body(main, "override fun onStart()").contains("handedOff = false"))
+        // Forgotten when the activity is RESUMED, and only then. onStart also runs when the user comes back to a task whose share sheet is
+        // still on top (a translucent chooser: started, never resumed); clearing there let a later pick that opens its own task switch.
         assertTrue(body(main, "override fun onResume()").contains("handedOff = false"))
+        assertFalse("onStart never touches the flag", body(main, "override fun onStart()").contains("handedOff"))
         // Coming back also drops a switch that is waiting out its grace (a quick Home and back must not be thrown out a second later).
         assertTrue(body(main, "override fun onStart()").contains("AppIconSwitcher.cancelPendingSwitch()"))
         assertTrue(body(main, "override fun onResume()").contains("AppIconSwitcher.cancelPendingSwitch()"))
         assertEquals(2, Regex("""AppIconSwitcher\.cancelPendingSwitch\(\)""").findAll(main).count())
         // And it is what the stop is told.
         assertTrue(body(main, "override fun onStop()").contains("AppIconSwitcher.onActivityStopped(this, it, handedOff)"))
-        // Never cleared anywhere else (a stray reset would let a hand-off's stop through).
-        assertEquals(6, Regex("""handedOff = false""").findAll(main).count())
+        // Never cleared anywhere else (a stray reset would let a hand-off's stop through): the declaration, onResume, the catch of the
+        // activities' launch and the two catches of the senders' launch.
+        assertEquals(5, Regex("""handedOff = false""").findAll(main).count())
         assertEquals(2, Regex("""handedOff = true""").findAll(main).count())
     }
 
