@@ -75,6 +75,9 @@ internal class MotionPhotos(private val context: Context, private val video: Vie
 
     fun isMotion(id: Long): Boolean = found[id] != null
 
+    /** The photo has a clip, or the probe has not answered yet: a hold on it is still hold-to-play's, so the subject lift waits for the answer. */
+    fun mayBeMotion(id: Long): Boolean = id !in found || found[id] != null
+
     suspend fun probe(item: MediaItem) {
         if (item.isVideo || item.id in found) return
         if (item.mime != "image/jpeg") {

@@ -97,6 +97,7 @@ import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelRuntime
 import com.markfoundry.gallery.ml.ModelUi
 import com.markfoundry.gallery.ml.cutout.Checkerboard
+import com.markfoundry.gallery.ml.cutout.PressPoint
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.EmptyTone
@@ -146,6 +147,8 @@ internal fun CutoutScreen(
     onClose: () -> Unit,
     onLibraryChanged: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Cut out only the subject at this press (the lift's Edit): null is every subject that is not a speck. */
+    pick: PressPoint? = null,
 ) {
     // blurfix2: Cut out is a screen over the viewer; it shows the photo sharp, so the window is held for a marked folder.
     SecureViewerPage(item, covered = false)
@@ -168,6 +171,7 @@ internal fun CutoutScreen(
                 libraryChanged = { libraryChanged() },
                 finished = { ok -> haptics.perform(if (ok) HapticFeedbackType.Confirm else HapticFeedbackType.Reject) },
                 sayCopyNote = { note -> scope.launch { snackbars.showCopyNote(note) } },
+                pick = pick,
             )
         }
         // The model file is downloaded on request: follow where it stands (null until the first answer), ask once when it is

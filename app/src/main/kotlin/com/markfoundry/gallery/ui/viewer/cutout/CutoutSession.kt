@@ -10,7 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import com.markfoundry.gallery.data.MediaItem
-import com.markfoundry.gallery.domain.BlurredCopies
 import com.markfoundry.gallery.domain.CopyNote
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelRuntime
@@ -19,7 +18,8 @@ import com.markfoundry.gallery.ml.cutout.CutoutFailure
 import com.markfoundry.gallery.ml.cutout.CutoutRender
 import com.markfoundry.gallery.ml.cutout.CutoutResult
 import com.markfoundry.gallery.ml.cutout.CutoutRunner
-import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ml.cutout.refinedAlpha
+import com.markfoundry.gallery.ml.cutout.PressPoint
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -69,7 +69,11 @@ internal class CutoutSession(
     private val finished: (Boolean) -> Unit,
     /** The saved copy landed in a folder that is not blurred although the photo's is (blurfix2). */
     private val sayCopyNote: (CopyNote) -> Unit = { say(it.message) },
+    /** The part of the photo to cut out (the lift's Edit): null is every subject that is not a speck. A press that finds nothing any more falls back to that. */
+    private val pick: PressPoint? = null,
 ) {
+    private val outputs = CutoutOutputs(context, item, say, libraryChanged, sayCopyNote)
+
     var phase: CutoutPhase by mutableStateOf(CutoutPhase.Loading)
         private set
 
@@ -119,18 +123,25 @@ internal class CutoutSession(
                 val preview = withContext(Dispatchers.IO) { CutoutRunner.decodePreview(context, item) }
                 photo = preview
                 phase = CutoutPhase.Finding
-                val found = withContext(Dispatchers.Default) { CutoutRunner.findSubject(context, preview, cancelled) }
-                if (!found.hasSubject) {
+                val whole = withContext(Dispatchers.Default) { CutoutRunner.findSubject(context, item, preview, cancelled) }
+                // The lift's Edit hands over the pressed subject, which needs no verdict: the person already found it.
+                val label = pick?.let { CutoutRunner.choose(whole, it) }
+                if (label == null && !whole.hasSubject) {
                     phase = CutoutPhase.NoSubject
                     return@launch
+                }
+                val found = withContext(Dispatchers.Default) {
+                    if (label != null) CutoutRunner.subject(context, item, whole, label, preview, cancelled) else whole // no pick: everything the model found, as it is
                 }
                 result = found
                 // The first picture is drawn before the screen switches, so the reveal never shows an empty frame.
                 val amount = softness
                 val withBorder = sticker
-                cutout = withContext(drawing) { render(preview, found, amount, withBorder, cancelled) }
+                // The slow step (the edge made to follow the photo) is done once; each slider value only softens, blurs and draws.
+                val base = withContext(drawing) { refinedAlpha(BitmapPixelSource(preview), found, cancelled) }
+                cutout = withContext(drawing) { render(preview, base, amount, withBorder, cancelled) }
                 phase = CutoutPhase.Ready
-                keepPreviewCurrent(preview, found, amount to withBorder)
+                keepPreviewCurrent(preview, base, amount to withBorder)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -153,7 +164,7 @@ internal class CutoutSession(
      * the flow starts with is not drawn a second time. Redraws run one at a time: a phone short on memory must not hold
      * two sets of working arrays.
      */
-    private fun keepPreviewCurrent(preview: Bitmap, found: CutoutResult, shown: Pair<Float, Boolean>) {
+    private fun keepPreviewCurrent(preview: Bitmap, base: ByteArray, shown: Pair<Float, Boolean>) {
         var drawn = shown
         previewJob = scope.launch {
             snapshotFlow { softness to sticker }.collectLatest { want ->
@@ -162,7 +173,7 @@ internal class CutoutSession(
                 delay(PREVIEW_DELAY_MS)
                 val job = currentCoroutineContext()[Job]
                 val next = try {
-                    withContext(drawing) { render(preview, found, want.first, want.second) { job?.isActive != true } }
+                    withContext(drawing) { render(preview, base, want.first, want.second) { job?.isActive != true } }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (t: Throwable) {
@@ -176,8 +187,8 @@ internal class CutoutSession(
     }
 
     /** The picture for one setting. [cancelled] is looked at before any work, through the setup and between rows, and before the bitmap is made. */
-    private fun render(preview: Bitmap, found: CutoutResult, amount: Float, withBorder: Boolean, cancelled: () -> Boolean = { false }): Bitmap {
-        val render = CutoutRender(BitmapPixelSource(preview), found, amount, withBorder, cancelled)
+    private fun render(preview: Bitmap, base: ByteArray, amount: Float, withBorder: Boolean, cancelled: () -> Boolean = { false }): Bitmap {
+        val render = CutoutRender(BitmapPixelSource(preview), base, amount, withBorder, cancelled)
         if (cancelled()) throw CancellationException("Preview cancelled")
         val out = Bitmap.createBitmap(render.width, render.height, Bitmap.Config.ARGB_8888)
         val row = IntArray(render.width)
@@ -189,28 +200,11 @@ internal class CutoutSession(
         return out
     }
 
-    fun share() = make(CutoutJob.SHARE, CutoutText.COULD_NOT_SHARE) { file ->
-        if (!CutoutExport.share(context, file)) say(CutoutText.COULD_NOT_SHARE)
-        true
-    }
+    fun share() = make(CutoutJob.SHARE, CutoutText.COULD_NOT_SHARE) { file -> outputs.share(file) }
 
-    fun saveCopy() = make(CutoutJob.SAVE, CutoutText.COULD_NOT_SAVE) { file ->
-        val saved = withContext(Dispatchers.IO) { CutoutExport.saveToLibrary(context, item, file) }
-        if (saved != null) {
-            val note = BlurredCopies.note(item, saved.path, PrivateBlur.current)
-            if (note != null) sayCopyNote(note) else say(CutoutText.SAVED)
-            libraryChanged()
-        } else {
-            say(CutoutText.COULD_NOT_SAVE)
-        }
-        saved != null
-    }
+    fun saveCopy() = make(CutoutJob.SAVE, CutoutText.COULD_NOT_SAVE) { file -> outputs.save(file) }
 
-    fun copy() = make(CutoutJob.COPY, CutoutText.COULD_NOT_COPY) { file ->
-        val copied = CutoutExport.copy(context, file)
-        say(if (copied) CutoutText.COPIED else CutoutText.COULD_NOT_COPY)
-        copied
-    }
+    fun copy() = make(CutoutJob.COPY, CutoutText.COULD_NOT_COPY) { file -> outputs.copy(file) }
 
     private fun make(job: CutoutJob, failure: String, then: suspend (File) -> Boolean) {
         val found = result ?: return

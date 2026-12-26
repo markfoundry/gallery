@@ -109,6 +109,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.ui.components.dot.OnBlack
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.viewer.cutout.CutoutScreen
+import com.markfoundry.gallery.ml.cutout.PressPoint
+import com.markfoundry.gallery.ml.cutout.CutoutRunner
+import com.markfoundry.gallery.ui.viewer.lift.LiftActions
+import com.markfoundry.gallery.ui.viewer.lift.SubjectLiftOverlay
+import com.markfoundry.gallery.ui.viewer.lift.rememberSubjectLift
 import com.markfoundry.gallery.ui.viewer.cutout.CutoutText
 import com.markfoundry.gallery.convert.SingleEngine
 import com.markfoundry.gallery.ui.viewer.convert.SingleKind
@@ -311,6 +316,8 @@ private fun ViewerContent(
     var locationEditId by rememberSaveable { mutableStateOf<Long?>(null) }
     // cutout: the item "Cut out subject" is open for (a screen over the viewer; not kept across a restart).
     var cutoutId by remember { mutableStateOf<Long?>(null) }
+    // lift: the subject the lift handed to the screen (its Edit); null from the menu entry, which cuts out every subject.
+    var cutoutPick by remember { mutableStateOf<PressPoint?>(null) }
     val cutoutItem = cutoutId?.let { liveById[it] } // gone from the library: the tool is gone and so must be the hidden toolbar
     // heicsingle: "Convert to HEIC..." and "Compress..." (the photos' ids, so the sheet follows the library), and the new photo to jump to.
     var singleRequest by remember { mutableStateOf<SingleRequest?>(null) }
@@ -402,6 +409,25 @@ private fun ViewerContent(
     // Live Text: the photo's text, read once it settles, never on a covered page (it would read a blurred photo's words).
     // While its overlay is open the chrome stays (it holds Copy and Share).
     val live = rememberLiveText(settled, settings.liveTextEnabled)
+    // lift: press and hold on a still photo lifts its subject (ui/viewer/lift). A covered page is never read: the lift asks the veil again at every step.
+    val liveNow by rememberUpdatedState(liveById)
+    val lift = rememberSubjectLift(
+        live = { liveNow[it] },
+        covers = { veil.covers(it) },
+        settled = { pager.currentPage == pager.settledPage && !pager.isScrollInProgress },
+        say = ::say,
+        sayCopyNote = { note -> scope.launch { snackbars.showCopyNote(note) } },
+        libraryChanged = { vm.refresh() },
+        onEdit = { item, press ->
+            cutoutPick = press
+            cutoutId = item.id
+        },
+    )
+    // What the lift answers to: paging to another photo (by identity, not by position: a photo that leaves the list lets the next one
+    // take its index), the info sheet, Live Text and the Cut out screen all put it back.
+    LaunchedEffect(current.id, sheet.isOpen, live.open, cutoutId) { if (lift.active) lift.dismiss() }
+    // The photos' answers are kept for the viewer's life only.
+    DisposableEffect(Unit) { onDispose { CutoutRunner.cache.clear() } }
     LaunchedEffect(zoomed) { if (zoomed && autoHide && !live.open) chrome = false }
     LaunchedEffect(live.open) { if (live.open) chrome = true }
     // Paging or opening the info sheet ends the text selection.
@@ -470,6 +496,7 @@ private fun ViewerContent(
     fun sessionIndexOf(item: MediaItem) = (vm.viewer.value?.items ?: sessionItems).indexOfFirst { it.id == item.id }.coerceAtLeast(0)
 
     fun trash(item: MediaItem) {
+        lift.photoChanging(item)
         pending = Pending(item, sessionIndexOf(item), Change.TRASHED)
         // With media management the photo goes at once: it shrinks to 0.9 and fades as it leaves (5.7). Otherwise the
         // system dialog is the confirmation and the next photo slides in after it.
@@ -507,6 +534,7 @@ private fun ViewerContent(
         // A write that could not be put back: whatever is on screen is stale, show the file as it is now.
         if (out.fileMayHaveChanged) {
             forgetCachedImages(context, item)
+            lift.fileReplaced(item)
             vm.refresh()
         }
         if (out.result == WriteResult.FAILED) {
@@ -519,7 +547,11 @@ private fun ViewerContent(
             say(out.message)
             return
         }
-        if (out.result == WriteResult.DONE) forgetCachedImages(context, item)
+        if (out.result == WriteResult.DONE) {
+            forgetCachedImages(context, item)
+            // A turn keeps the size (a JPEG's orientation tag, a HEIC's rotation box): the lift's stamp would not tell, the write count does.
+            lift.fileReplaced(item)
+        }
         // A rotated copy that landed where nothing is blurred says so instead (blurfix2).
         report(out.result, out.message, "rotate", BlurredCopies.note(item, out.copyPath, PrivateBlur.current))
     }
@@ -536,6 +568,7 @@ private fun ViewerContent(
     }
 
     fun rotate(item: MediaItem, degrees: Int) {
+        lift.photoChanging(item)
         scope.launch { settleRotate(actions.rotateOutcome(item, degrees), item, degrees) }
     }
 
@@ -544,6 +577,7 @@ private fun ViewerContent(
     BackHandler(enabled = sheet.isOpen) { sheet.close() }
     BackHandler(enabled = !sheet.isOpen && zoomed) { zooms[current.id]?.reset() }
     BackHandler(enabled = live.open) { live.close() }
+    BackHandler(enabled = lift.active) { lift.dismiss() }
 
     val doubleTap = ZoomLimits.doubleTapScale(settings.doubleTapZoomPercent)
     val swipeDown by rememberUpdatedState(settings.swipeDownToClose)
@@ -643,6 +677,8 @@ private fun ViewerContent(
                 )
             } else {
                 val zoom = rememberZoomState()
+                // The lift is for the current still photo only, and not while Live Text is open (its lines take the touches then).
+                val liftOn = isCurrent && lift.supports(item) && !motionPhotos.mayBeMotion(item.id) && !live.open
                 DisposableEffect(item.id, zoom) {
                     zooms[item.id] = zoom
                     onDispose { if (zooms[item.id] === zoom) zooms.remove(item.id) }
@@ -676,9 +712,12 @@ private fun ViewerContent(
                     modifier = pageModifier,
                     onOpenWith = { if (!ViewerIntents.openWith(context, item)) say("No app on this phone can open this") }, // formats
                     onShare = { actions.share(listOf(item), settings.stripLocationOnShare) }, // formats
+                    // Motion Photos keep hold-to-play; until the probe has answered for a photo the lift stays off, so a hold is never taken from the clip.
+                    onLiftSubject = if (liftOn) ({ lift.liftMain(item) }) else null,
                     overlay = {
                         MotionOverlay(item, motionPhotos, video)
                         LiveTextOverlay(item, live, zoom)
+                        SubjectLiftOverlay(item, lift, zoom, enabled = liftOn)
                     },
                 )
             }
@@ -729,7 +768,7 @@ private fun ViewerContent(
                                     report(if (saved != null) WriteResult.DONE else WriteResult.FAILED, "Saved the still as a copy", "save the still", BlurredCopies.note(current, saved?.path, PrivateBlur.current))
                                 }
                             },
-                            onCutOut = if (offers(PageAction.CUT_OUT) && CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutId = current.id }) else null, // cutout
+                            onCutOut = if (offers(PageAction.CUT_OUT) && CutoutSupport.canCutOut(current.mime, current.name, current.isVideo, current.expiresSec > 0, Build.VERSION.SDK_INT)) ({ cutoutPick = null; cutoutId = current.id }) else null, // cutout
                             onConvert = if (offers(PageAction.CONVERT) && SingleMenu.canConvert(current) && !heicUnavailable) ({ singleRequest = SingleRequest(SingleKind.CONVERT, listOf(current.id)) }) else null, // heicsingle
                             onCompress = if (offers(PageAction.COMPRESS) && SingleMenu.canCompress(current)) ({ singleRequest = SingleRequest(SingleKind.COMPRESS, listOf(current.id)) }) else null, // heicsingle
                         ),
@@ -805,7 +844,7 @@ private fun ViewerContent(
                 onSetAs = { if (!ViewerIntents.setAs(context, current)) say("No app on this phone can use this") },
                 onPrint = if (current.isVideo) null else ({ if (!ViewerPrint.print(context, current)) say("Could not print. Printing is not available on this phone.") }),
                 onCopyTo = { folderPick = FolderAction.COPY to current },
-                onMoveToVault = { actions.moveToVault(listOf(current)) }, // vault3
+                onMoveToVault = { lift.photoChanging(current); actions.moveToVault(listOf(current)) }, // vault3
                 onAddToAlbum = albumHub?.let { hub -> { hub.addToAlbum(listOf(current)) } }, // albums3
                 onShowInFolder = onShowInFolder?.let { open -> { open(Albums.keyOf(current)) } },
                 onMessage = ::say,
@@ -832,9 +871,19 @@ private fun ViewerContent(
             )
         }
 
+        // lift: Copy, Share, Save and Edit for the lifted subject, placed from its box through the photo's zoom and pan.
+        val navBottomPx = with(density) { WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().toPx() }
+        LiftActions(
+            lift,
+            current.id,
+            zooms[current.id],
+            topInsetPx = { if (chromeShown) topChrome.floatValue else 0f },
+            bottomInsetPx = { if (toolbarUp) with(density) { (barHost.clearance + (if (stripSlot != null) StripSizes.strip else 0.dp)).toPx() } else navBottomPx },
+        )
+
         // cutout: "Cut out subject" is a screen over the whole viewer (it follows the item by id, like the dialogs).
         cutoutItem?.let { item ->
-            CutoutScreen(item, settings, onClose = { cutoutId = null }, onLibraryChanged = { vm.refresh() })
+            CutoutScreen(item, settings, onClose = { cutoutId = null }, onLibraryChanged = { vm.refresh() }, pick = cutoutPick)
         }
     }
 
@@ -885,7 +934,7 @@ private fun ViewerContent(
                     null
                 },
                 // vault3: Move to Vault hands the item to the vault, which opens to finish it.
-                ToolbarAction("Move to Vault", Icons.Outlined.Lock, { actions.moveToVault(listOf(item)) }),
+                ToolbarAction("Move to Vault", Icons.Outlined.Lock, { lift.photoChanging(item); actions.moveToVault(listOf(item)) }),
                 ToolbarAction("Move to Trash", Icons.Outlined.DeleteOutline, { trash(item) }),
             )
         }
@@ -1008,6 +1057,8 @@ private fun ViewerContent(
             currentKey = Albums.keyOf(item),
             onPick = { album: Album ->
                 folderPick = null
+                // A move can put the photo in a blurred folder: the lift and what the model kept of it go before the write, not when the library catches up.
+                if (action == FolderAction.MOVE) lift.photoChanging(item)
                 scope.launch {
                     val r = if (action == FolderAction.COPY) actions.copyTo(item, album.path) else actions.moveTo(item, album.path)
                     if (action == FolderAction.COPY) report(r, "Copied to ${album.name}", "copy") else report(r, "Moved to ${album.name}", "move")

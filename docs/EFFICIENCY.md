@@ -127,6 +127,8 @@ file, turning "Back up when I open the app" off cancels a waiting automatic run;
 or low-battery pause, and a card opened after a restart shows the pause the phone's state gives now). Each of those pieces is a pure class with unit tests for
 the lease, the status line and the order of events; copy that split.
 
+Not a pass: the lift on a photo (`ml/cutout/CutoutModelSession`, docs/CUTOUT.md) runs for a press the person is waiting for, so it takes no gate and no pacer. It holds the cut-out model in a `LazySession` for 60 s after its last use (so the next press and the Cut out screen do not load it again; it closes by itself, and at once on low memory through the one `Perf.onShortage` registration made in its `init`), keeps the last 3 photos' answers in memory for the viewer's life (`SubjectCache`, freed when the viewer closes, and for a photo that is covered, trashed, moved or changed), keeps the pictures of the last lift (one entry, `LiftFlow`: a repeat of the same subject only draws them; freed with the viewer, on a cover, a trash, a move, a rotate and on a memory warning), and starts its first model pass when the finger has been down for half the long-press time, still, with the pager at rest (dropped if the finger moves or lifts, or the lift is dismissed; a run of the model itself cannot be interrupted, so a dropped pass ends when its run does and its answer is thrown away). A covered page never reaches the decoder or the model, and nothing the model found is kept before the cover check that follows it.
+
 ## 3. What was found (and what each fix is worth)
 
 Emulator numbers, before (main `e6763b9`) and after, same library of 6,000 photos, release build; the full table is in section 7.

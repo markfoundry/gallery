@@ -94,6 +94,7 @@ import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.ViewerSizes
 import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
+import com.markfoundry.gallery.ui.viewer.lift.LiftText
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -268,6 +269,8 @@ internal fun ZoomableImage(
     // formats: the way out when the photo cannot be decoded here (FormatStates.kt).
     onOpenWith: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
+    /** A screen reader's way to lift the subject (press and hold needs a finger on it): null where the lift is not offered. */
+    onLiftSubject: (() -> Unit)? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -347,12 +350,13 @@ internal fun ZoomableImage(
             }
             .semantics {
                 contentDescription = description
-                customActions = listOf(
+                customActions = listOfNotNull(
                     CustomAccessibilityAction("Zoom in") { state.stepZoom(scope, true, zoomTarget); true },
                     CustomAccessibilityAction("Zoom out") { state.stepZoom(scope, false, zoomTarget); true },
                     CustomAccessibilityAction("Next") { onNext(); true },
                     CustomAccessibilityAction("Previous") { onPrevious(); true },
                     CustomAccessibilityAction("Close") { onClose(); true },
+                    onLiftSubject?.let { lift -> CustomAccessibilityAction(LiftText.LIFT_ACTION) { lift(); true } },
                 )
             }
             // A long press only means something on a Motion Photo (5.9); elsewhere it must not swallow a slow drag.

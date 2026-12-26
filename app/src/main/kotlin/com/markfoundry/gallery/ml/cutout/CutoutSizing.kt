@@ -43,4 +43,21 @@ object CutoutSizing {
         val scale = maxSide.toDouble() / long
         return PixelSize(max(1, Math.round(w * scale).toInt()), max(1, Math.round(h * scale).toInt()))
     }
+
+    /** How far the shape of a matte may be from the photo's (a crop box of a few pixels, rounding of a small preview). */
+    private const val SHAPE_TOLERANCE = 0.03
+
+    /**
+     * A matte made on a [width] x [height] picture can belong to a photo of [photoWidth] x [photoHeight] (the library's figures, which
+     * may be either way up and need not be the decoder's to the pixel): the shape is the same within [SHAPE_TOLERANCE]. An unknown
+     * photo size (0) passes. It catches a photo whose shape changed (a crop); a turn of 90 degrees is only the other way up, and the
+     * app's write count in the cache key is what catches that.
+     */
+    fun previewMatches(width: Int, height: Int, photoWidth: Int, photoHeight: Int): Boolean {
+        if (photoWidth <= 0 || photoHeight <= 0 || width <= 0 || height <= 0) return true
+        val matte = width.toDouble() / height
+        val photo = photoWidth.toDouble() / photoHeight
+        fun near(a: Double, b: Double) = kotlin.math.abs(a - b) <= SHAPE_TOLERANCE * b
+        return near(matte, photo) || near(matte, 1.0 / photo)
+    }
 }

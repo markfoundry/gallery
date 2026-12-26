@@ -168,5 +168,6 @@ private inline fun quietly(block: () -> Unit) {
     }
 }
 
-private const val ZOOM_START = 1.1f
+/** Above this zoom the sharp detail layer is drawn over the photo (the lift's picture is judged against it). */
+internal const val ZOOM_START = 1.1f
 private const val SETTLE_MS = 140L

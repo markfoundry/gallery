@@ -27,18 +27,21 @@ import kotlinx.coroutines.withContext
  */
 @Stable
 class ModelDownloads internal constructor(private val runtime: ModelRuntime, private val scope: CoroutineScope) {
-    /** The model whose consent sheet is up, and whether the user tapped "Download now on mobile data" to get there. */
-    data class Ask(val model: CatalogModel, val mobileOnce: Boolean)
+    /**
+     * The model whose consent sheet is up, and whether the user tapped "Download now on mobile data" to get there. [onNotNow] runs when
+     * the sheet ends without Download ("Not now", Back, a tap outside), for a feature that remembers a refusal.
+     */
+    data class Ask(val model: CatalogModel, val mobileOnce: Boolean, val onNotNow: (() -> Unit)? = null)
 
     var asking by mutableStateOf<Ask?>(null)
         private set
 
-    /** A feature or a button needs [model]. [mobileOnce]: this one time on mobile data too. */
-    fun request(model: CatalogModel, mobileOnce: Boolean = false) {
+    /** A feature or a button needs [model]. [mobileOnce]: this one time on mobile data too. [onNotNow]: see [Ask]. */
+    fun request(model: CatalogModel, mobileOnce: Boolean = false, onNotNow: (() -> Unit)? = null) {
         if (runtime.consent.flow.value.allows(model.consentKey)) {
             scope.launch(Dispatchers.IO) { runtime.download(model, mobileOnce) }
         } else {
-            asking = Ask(model, mobileOnce)
+            asking = Ask(model, mobileOnce, onNotNow)
         }
     }
 
@@ -51,7 +54,9 @@ class ModelDownloads internal constructor(private val runtime: ModelRuntime, pri
 
     /** "Not now", Back or a tap outside the sheet: nothing is allowed, nothing is queued. */
     fun notNow() {
+        val ask = asking
         asking = null
+        ask?.onNotNow?.invoke()
     }
 
     fun cancel(model: CatalogModel) {

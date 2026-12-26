@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ml.cutout
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,5 +36,22 @@ class CutoutSizingTest {
         assertEquals(PixelSize(1024, 768), CutoutSizing.fitLongSide(4000, 3000, 1024))
         assertEquals(PixelSize(768, 1024), CutoutSizing.fitLongSide(3000, 4000, 1024))
         assertEquals(PixelSize(500, 300), CutoutSizing.fitLongSide(500, 300, 1024))
+    }
+
+    @Test
+    fun aMatteBelongsToAPhotoOfTheSameShapeEitherWayUp() {
+        // 4000 x 3000 is previewed at 1600 x 1200.
+        assertTrue(CutoutSizing.previewMatches(1600, 1200, 4000, 3000))
+        assertTrue("the library may report it the other way up", CutoutSizing.previewMatches(1200, 1600, 4000, 3000))
+        assertTrue("a pixel of rounding", CutoutSizing.previewMatches(1600, 1201, 4000, 3000))
+        assertTrue("a crop box of a few pixels in the library's figures", CutoutSizing.previewMatches(1600, 1200, 4032, 3016))
+        assertFalse("a crop of another shape", CutoutSizing.previewMatches(1600, 1200, 3000, 3000))
+        assertFalse("16:9 is not 4:3", CutoutSizing.previewMatches(1600, 1200, 4000, 2250))
+    }
+
+    @Test
+    fun aPhotoWithNoKnownSizeMatchesAnyMatte() {
+        assertTrue(CutoutSizing.previewMatches(1600, 1200, 0, 0))
+        assertTrue(CutoutSizing.previewMatches(10, 10, 0, 3000))
     }
 }
