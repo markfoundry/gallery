@@ -208,13 +208,18 @@ class OnboardingStateTest {
     fun everyCombinationKeepsTheRules() {
         for (access in Access.entries) for (rationale in listOf(false, true)) for (refusedBefore in listOf(false, true))
             for (manage in ManageStatus.entries) for (prompted in listOf(false, true)) for (done in listOf(false, true))
-                for (dismissed in listOf(false, true)) for (grid in listOf(false, true)) {
-                    val s = OnboardingState(access, rationale, OnboardingMemory(refusedBefore), manage, prompted, done, dismissed, smartFeaturesAsked = true)
+                for (dismissed in listOf(false, true)) for (grid in listOf(false, true)) for (asked in listOf(false, true))
+                    for (left in listOf(null, false, true)) {
+                    val s = OnboardingState(access, rationale, OnboardingMemory(refusedBefore), manage, prompted, done, dismissed, smartFeaturesAsked = asked, smartModelsLeft = left)
                     val name = s.toString()
                     assertEquals(name, access == Access.NONE, s.welcome != null)
                     assertEquals(name, access == Access.NONE && refusedBefore && !rationale, s.welcome == WelcomeAction.OPEN_SETTINGS)
                     assertEquals(name, access == Access.PARTIAL && !dismissed, s.showPartialBanner)
-                    assertEquals(name, grid && access != Access.NONE && manage == ManageStatus.NOT_ALLOWED && !prompted, s.offerManageMedia(grid))
+                    // The media sheet waits for the smart features step: answered, or nothing to ask.
+                    val stepSettled = asked || left == false
+                    assertEquals(name, grid && access != Access.NONE && manage == ManageStatus.NOT_ALLOWED && !prompted && stepSettled, s.offerManageMedia(grid))
+                    assertEquals(name, access != Access.NONE && !asked && left == true, s.offerSmartFeatures)
+                    assertEquals(name, access != Access.NONE && !asked && left == false, s.markSmartFeaturesAsked)
                     assertEquals(name, access != Access.NONE && !done, s.markOnboardingDone)
                     assertEquals(name, manage == ManageStatus.ALLOWED && !prompted, s.markManagePrompted)
                     // Access wipes the memory; NONE keeps it unless Android says it will ask (then it has refused once).
