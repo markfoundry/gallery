@@ -15,6 +15,7 @@ internal class ExpirySweeper(
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
     private val graceMs: Long = GRACE_MS,
+    private val stuckRetryMs: Long = STUCK_RETRY_MS,
 ) {
     @Volatile
     private var job: Job? = null
@@ -25,10 +26,14 @@ internal class ExpirySweeper(
         job?.cancel()
         if (folder.nextExpiryMs() == null) return false
         job = scope.launch {
+            var stuck = false
             while (true) {
                 val next = folder.nextExpiryMs() ?: break
-                delay(maxOf(0L, next - now()) + graceMs)
+                // A sweep that left the same original due (a file that cannot be deleted, a state only the engine can settle) is tried again
+                // later, not every few seconds.
+                delay(if (stuck) stuckRetryMs else maxOf(0L, next - now()) + graceMs)
                 sweepOnce(folder)
+                stuck = folder.nextExpiryMs() == next
             }
         }
         return true
@@ -42,5 +47,8 @@ internal class ExpirySweeper(
 
         /** Past the hour by a little, so the backup is surely old when the sweep reads it. */
         const val GRACE_MS = 5_000L
+
+        /** How long to wait before trying again an original that a sweep could not remove. */
+        const val STUCK_RETRY_MS = 10 * 60_000L
     }
 }

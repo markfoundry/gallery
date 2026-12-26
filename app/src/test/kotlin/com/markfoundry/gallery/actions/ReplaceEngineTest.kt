@@ -1037,6 +1037,53 @@ class ReplaceEngineTest {
     }
 
     @Test
+    fun aKeepThatWasInterruptedIsOnTheTimerAndItsOriginalGoesWhenItsHourIsOver() {
+        firstReplaceLeftWithoutItsNote(diskStaysFull = true)
+        val began = backups.note(item.id)!!.atMs
+        assertEquals("a write note that holds the original is on the timer", began + OriginalBackups.KEEP_MS, backups.nextExpiryMs())
+        runBlocking { ExpirySweeper.sweepOnce(backups) }
+        assertTrue("not before the hour", backups.keptFile(item.id).isFile)
+        now += OriginalBackups.KEEP_MS
+        runBlocking { ExpirySweeper.sweepOnce(backups) }
+        assertFalse("the original and its location are gone with the hour, with a full disk too", backups.keptFile(item.id).exists())
+        assertNull(backups.note(item.id))
+        assertNull(backups.nextExpiryMs())
+    }
+
+    @Test
+    fun theCameraOriginalUnderAnUnfinishedChainedWriteGoesWhenItsHourIsOverAndTheEditStaysForTheNextStart() {
+        val second = firstReplaceThenSecondBytes()
+        phone.writes.clear()
+        phone.dieAfter = 1_000
+        phone.putBackCut = 2_500
+        phone.saveWorks = false
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.KEPT_IN_APP), runBlocking { engine.replace(item, second) })
+        phone.dieAfter = null
+        phone.putBackCut = null
+        phone.saveWorks = true
+        assertEquals("the camera original's hour, not the write's", 1_000_000L + OriginalBackups.KEEP_MS, backups.nextExpiryMs())
+        now = 1_000_000L + OriginalBackups.KEEP_MS
+        runBlocking { ExpirySweeper.sweepOnce(backups) }
+        assertFalse(backups.keptFile(item.id).exists())
+        assertTrue("the first edit may be the only whole photo: no timer deletes it", backups.pendingFile(item.id).isFile)
+        assertNull(backups.nextExpiryMs())
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals(new, phone.original.readBytes())
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aChainedWriteRecoveredAfterBothHoursAreOverLeavesNothingBehind() {
+        val second = firstReplaceThenSecondBytes()
+        phone.dieAfterLastByte = true
+        died { runBlocking { engine.replace(item, second) } }
+        phone.dieAfterLastByte = false
+        now += 3 * 24 * 60 * 60_000L
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
     fun aWriteKilledAfterTheLastByteAndRecoveredDaysLaterDoesNotKeepTheOriginalForANewHour() {
         phone.dieAfterLastByte = true
         died { replace() }

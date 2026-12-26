@@ -21,7 +21,9 @@ class OriginalsExpiryWorker(context: Context, params: WorkerParameters) : Corout
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val folder = folderOf(applicationContext)
         runCatching { ExpirySweeper.sweepOnce(folder) }.onFailure { Log.w(TAG, "doWork: sweep failed, ${it.javaClass.simpleName}") }
-        schedule(applicationContext, folder)
+        // An original that is still due after the sweep (one only the engine can settle) is looked at again later, not at once.
+        val due = folder.nextExpiryMs()?.let { it <= System.currentTimeMillis() } == true
+        schedule(applicationContext, folder, minDelayMs = if (due) ExpirySweeper.STUCK_RETRY_MS else 0L)
         Result.success()
     }
 
@@ -32,9 +34,9 @@ class OriginalsExpiryWorker(context: Context, params: WorkerParameters) : Corout
         private fun folderOf(context: Context) = OriginalBackups(File(context.noBackupFilesDir, OriginalBackups.DIR))
 
         /** One job for the whole folder, at the hour of the first kept original that is left (nothing when there is none); a newer call replaces it. */
-        fun schedule(context: Context, folder: OriginalBackups = folderOf(context)) {
+        fun schedule(context: Context, folder: OriginalBackups = folderOf(context), minDelayMs: Long = 0L) {
             val next = folder.nextExpiryMs() ?: return
-            val delay = maxOf(0L, next - System.currentTimeMillis()) + ExpirySweeper.GRACE_MS
+            val delay = maxOf(minDelayMs, maxOf(0L, next - System.currentTimeMillis()) + ExpirySweeper.GRACE_MS)
             runCatching {
                 WorkManager.getInstance(context).enqueueUniqueWork(
                     UNIQUE, ExistingWorkPolicy.REPLACE,
