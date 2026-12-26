@@ -316,7 +316,7 @@ private fun Modifier.sharedTile(id: Long, corner: State<Dp>): Modifier {
  * placeholder.
  */
 @Composable
-private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, tile: Modifier, blurred: Boolean) {
+private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, modifier: Modifier, blurred: Boolean) {
     val context = LocalPlatformContext.current
     val source = shared.source
     // A new blur state starts from no placeholder: the previous picture may be the sharp (or the blurred) one.
@@ -341,14 +341,14 @@ private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, ti
     val loads = shared.loads
     val waits by remember(loads, row) { derivedStateOf { loads.waits(row) } }
     if (source == null && waits && !inMemory(context, request)) {
-        Spacer(tile)
+        Spacer(modifier)
         return
     }
     AsyncImage(
         model = request,
         contentDescription = null,
         contentScale = if (shared.fit) ContentScale.Fit else ContentScale.Crop,
-        modifier = tile,
+        modifier = modifier,
         onSuccess = { last[0] = it.result.memoryCacheKey },
     )
 }
