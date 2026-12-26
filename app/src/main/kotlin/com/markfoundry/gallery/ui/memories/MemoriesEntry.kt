@@ -12,6 +12,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -104,8 +105,8 @@ fun MemoriesEntry(
         snackbarHost = { SnackbarHost(snackbar, Modifier.aboveBar()) },
         contentWindowInsets = WindowInsets(0),
         containerColor = MaterialTheme.colorScheme.background,
-    ) { _ ->
-        AnimatedContent(stack.last(), transitionSpec = { stackTransition(forward, motion) }, label = "memoriesStack") { route ->
+    ) { padding ->
+        AnimatedContent(stack.last(), modifier = Modifier.padding(padding), transitionSpec = { stackTransition(forward, motion) }, label = "memoriesStack") { route ->
             Box(Modifier.fillMaxSize()) {
                 when {
                     route == LIST -> MemoriesScreen(
