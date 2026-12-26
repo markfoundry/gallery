@@ -109,6 +109,7 @@ data class OnboardingState(
         fun noDialogShown(elapsedMs: Long, answered: Int): Boolean = answered > 0 && elapsedMs < QUICK_RESULT_MS
 
         /** The permissions whose rationale says whether Android will ask again (never media location: it has no dialog). */
+        @Suppress("InlinedApi") // READ_MEDIA_* are string constants the compiler copies in, used only when sdk >= 33
         fun accessPermissions(sdk: Int): List<String> =
             if (sdk >= 33) listOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO) else listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
 
