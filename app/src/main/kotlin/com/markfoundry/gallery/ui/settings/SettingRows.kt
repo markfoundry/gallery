@@ -615,12 +615,13 @@ fun SegmentedChoice(
             .padding(horizontal = Spacing.xs),
     ) {
         val min = maxWidth / labels.size.coerceAtLeast(1)
-        // What each label needs on one line, with its padding.
+        // What each label needs on one line, in whole pixels, with the padding as the box rounds it (each side on its own).
         val shown = labels.map { dotCase(it) }
-        val natural = remember(shown, labelStyle, density, measurer) {
-            shown.map { with(density) { measurer.measure(it, labelStyle, maxLines = 1).size.width.toDp() } + Spacing.sm * 2 }
+        val padPx = SegmentWidths.paddingPx(Spacing.sm.value, density.density)
+        val natural = remember(shown, labelStyle, density, measurer, padPx) {
+            shown.map { measurer.measure(it, labelStyle, maxLines = 1).size.width + padPx }
         }
-        val fixed = SegmentWidths.fixed(natural.map { it.value }, maxWidth.value)
+        val fixed = SegmentWidths.fixed(natural, constraints.maxWidth)
         Box(Modifier.horizontalScroll(rememberScrollState()), contentAlignment = Alignment.CenterStart) {
             val target = bounds.getOrNull(selected)
             if (target != null && target.second > 0) {
@@ -646,7 +647,7 @@ fun SegmentedChoice(
                     val color by animateColorAsState(if (on) onColor else c.onSurfaceVariant, if (dot) motion.ratchet(HOP_STEPS, HOP_MS) else motion.effects(), label = "segment")
                     Box(
                         Modifier
-                            .then(if (fixed == null) Modifier.widthIn(min = min) else Modifier.width(fixed[i].dp))
+                            .then(if (fixed == null) Modifier.widthIn(min = min) else Modifier.width(with(density) { fixed[i].toDp() }))
                             .height(Spacing.touchTarget)
                             .onPlaced { bounds[i] = it.positionInParent().x.roundToInt() to it.size.width }
                             .clip(CircleShape)
@@ -654,7 +655,7 @@ fun SegmentedChoice(
                             .padding(horizontal = Spacing.sm),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(shown[i], style = labelStyle, color = color, maxLines = 1, overflow = TextOverflow.Visible)
+                        Text(shown[i], style = labelStyle, color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
                     }
                 }
             }
@@ -662,20 +663,31 @@ fun SegmentedChoice(
     }
 }
 
-/** How the segments of a [SegmentedChoice] share its width. Units are the caller's (dp). */
+/**
+ * How the segments of a [SegmentedChoice] share its width. Units are WHOLE PIXELS, because a segment's box is laid out in pixels and a
+ * label that gets one pixel too little wraps ("Match phone theme" showed as "Match phone").
+ */
 internal object SegmentWidths {
     /**
-     * [natural]: what each label needs on one line, padding included; [available]: the width of the track. Null means "equal shares,
+     * What a segment's padding takes on both sides, in pixels. A box rounds each side on its own: 12 dp is 31.5 px at density 2.625, so
+     * each side takes 32 and both take 64, not the 63 that doubling the unrounded value gives.
+     */
+    fun paddingPx(paddingDp: Float, density: Float): Int = 2 * (paddingDp * density).roundToInt()
+
+    /**
+     * [naturalPx]: what each label needs on one line, padding included; [availablePx]: the width of the track. Null means "equal shares,
      * and a segment whose label needs more grows to fit" (labels that fit their share, or labels that do not fit at all: the control
      * then scrolls). A list means one label is too long for its equal share but all of them fit side by side: every segment gets its
-     * natural width plus an equal part of what is spare, so the control fills the track and nothing is cut or scrolls.
+     * natural width plus an equal part of what is spare (the odd pixels to the first ones), so the control fills the track to the last
+     * pixel and nothing is cut or scrolls.
      */
-    fun fixed(natural: List<Float>, available: Float): List<Float>? {
-        if (natural.isEmpty()) return null
-        val equal = available / natural.size
-        if (natural.all { it <= equal }) return null
-        val spare = (available - natural.sum()) / natural.size
-        return if (spare < 0f) null else natural.map { it + spare }
+    fun fixed(naturalPx: List<Int>, availablePx: Int): List<Int>? {
+        val n = naturalPx.size
+        if (n == 0) return null
+        if (naturalPx.all { it * n <= availablePx }) return null
+        val spare = availablePx - naturalPx.sum()
+        if (spare < 0) return null
+        return naturalPx.mapIndexed { i, w -> w + spare / n + if (i < spare % n) 1 else 0 }
     }
 }
 
