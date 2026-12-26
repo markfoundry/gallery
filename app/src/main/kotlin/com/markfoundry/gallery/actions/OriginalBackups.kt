@@ -106,6 +106,9 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
 
     fun keptFile(id: Long) = File(dir, "$id.orig")
 
+    /** A copy of the photo as it is, made for one comparison under the photo's lock ([ReplaceEngine]); it holds the location, so nothing keeps it. */
+    fun probeFile(id: Long) = File(dir, "$id.probe")
+
     private fun noteFile(id: Long) = File(dir, "$id.json")
 
     @Synchronized
@@ -238,6 +241,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     /** Everything about [id] goes. */
     @Synchronized
     fun forget(id: Long) {
+        probeFile(id).delete()
         pendingFile(id).delete()
         keptFile(id).delete()
         noteFile(id).delete()
@@ -273,6 +277,8 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
      */
     @Synchronized
     fun sweepOne(id: Long): BackupNote? {
+        // A comparison copy outlives nothing but a kill in the middle of it.
+        probeFile(id).delete()
         val note = note(id)
         when {
             note == null -> forget(id)
