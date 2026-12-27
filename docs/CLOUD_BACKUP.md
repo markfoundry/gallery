@@ -541,4 +541,10 @@ tests that read the source (a screenshot of a secure window is blank, so it coul
 
 **What only a real bucket can confirm, and was not done here:** the whole B2 list above, a real first run with real
 credentials, a first backup of a 100 GB library, the Android 15 `dataSync` time limit on a device, and the phone's real
-network and Keystore behaviour.
+network and Keystore behaviour. Also not seen on a real service or phone: **a secure connection failing on a certificate's dates** (the detection reads the
+cause chain of the exception and is tested on exceptions built by hand and on the transport's mapping; no server with an expired certificate was built), **Back closing a real
+HTTPS connection** under Android's own HTTP stack (the tests close a local connection of the JDK's; `HttpURLConnection.disconnect()` from another thread is the documented way to
+end a blocked one), what a provider really says to a `k` that is far too big, and whether a provider with an ETag that is not an MD5 and an object the app does not hold the length of
+behaves as the check assumes. **Not bound to a network:** a run's connections use the phone's default network (section 11), so a switch from Wi-Fi to a plan the phone does not count as
+unmetered is stopped by WorkManager, not by the connection. Two defensive wipes cannot be observed by any test (the local copy of the code a setup step holds, and the plaintext array of a
+key object after the key is copied out of it); they were mutated and survive, and are left in as the spec section 2 says.
