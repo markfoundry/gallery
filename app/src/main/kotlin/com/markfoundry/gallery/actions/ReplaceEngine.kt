@@ -25,6 +25,12 @@ interface OriginalPort {
     fun fingerprint(item: MediaItem): Fingerprint?
 
     /**
+     * The original's bytes as a stream, read where they are (the same bytes [copyOriginal] reads; the caller closes it); null when it
+     * cannot be opened. Nothing is written for it: a comparison needs no room and leaves no copy of the photo behind.
+     */
+    fun read(item: MediaItem): InputStream?
+
+    /**
      * Writes [from] over the original (truncated first). Throws SecurityException, before anything is written, when the
      * app may not write it yet (no media management and no grant from the system dialog).
      */
@@ -362,23 +368,18 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 // What the photo holds is judged against the pending copy (the original, or the first edit of a chained write) and the new bytes
                 // the write was putting over it (kept beside it, and trusted only while they are what the note says).
                 val edit = backups.editFile(note.id).takeIf { it.isFile && runCatching { Fingerprint.of(it) }.getOrNull() == note.target }
-                val probe = backups.probeFile(note.id)
-                try {
-                    when (judge(item, note, listOfNotNull(pending, edit), now, probe)) {
-                        Judgment.UNKNOWN -> return false
-                        Judgment.FOREIGN -> {
-                            // The pending copy is the only complete copy of what was there before our write, and the photo is another app's
-                            // now. It is saved as a copy next to the photo before it goes, at any hour (a hidden kept file would be deleted
-                            // without a word, and the failed write promised a put-back or a copy); when that cannot be done the note waits.
-                            if (!saveCopy(item, pending, earlier = note.older != null)) return false
-                            if (older != null) backups.drop(note.id, older) else backups.forget(note.id)
-                            return false
-                        }
-                        // Our own write cut short: nothing in it is worth a copy, the original goes back over it.
-                        Judgment.OURS -> Unit
+                when (judge(item, note, listOfNotNull(pending, edit), now)) {
+                    Judgment.UNKNOWN -> return false
+                    Judgment.FOREIGN -> {
+                        // The pending copy is the only complete copy of what was there before our write, and the photo is another app's
+                        // now. It is saved as a copy next to the photo before it goes, at any hour (a hidden kept file would be deleted
+                        // without a word, and the failed write promised a put-back or a copy); when that cannot be done the note waits.
+                        if (!saveCopy(item, pending, earlier = note.older != null)) return false
+                        if (older != null) backups.drop(note.id, older) else backups.forget(note.id)
+                        return false
                     }
-                } finally {
-                    probe.delete()
+                    // Our own write cut short: nothing in it is worth a copy, the original goes back over it.
+                    Judgment.OURS -> Unit
                 }
                 val back = runCatching { port.overwrite(item, pending) }.isSuccess && port.fingerprint(item) == note.original
                 if (back) {
@@ -419,15 +420,18 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
      * Our own writes truncate and then write from the start, so what a cut-short one leaves is a start of what it was writing: of the new
      * bytes ([candidates] holds the copy kept of them) or, when putting the original back was cut short, of the pending copy. A power cut can
      * leave the size ahead of the data: the start, then zeros, never longer than the file being written. Anything else is another app's save.
-     * A write note an older build left has no copy of the new bytes: only a start of the pending copy is ours then. [probe] gets a copy of the
-     * photo to compare (the caller deletes it).
+     * A write note an older build left has no copy of the new bytes: only a start of the pending copy is ours then. The photo is read once,
+     * as a stream through the port: nothing of it is copied out, so a full disk does not stop the comparison and no copy of the photo with
+     * its location is written at each start. A read that fails, or bytes that are not the ones [now] names (the photo changed meanwhile, or
+     * the read came out short), judge nothing.
      */
-    private fun judge(item: MediaItem, note: BackupNote, candidates: List<File>, now: Fingerprint, probe: File): Judgment {
+    private fun judge(item: MediaItem, note: BackupNote, candidates: List<File>, now: Fingerprint): Judgment {
         if (now.size > maxOf(note.original.size, note.target.size)) return Judgment.FOREIGN
-        if (!runCatching { port.copyOriginal(item, probe) }.getOrDefault(false) || probe.length() != now.size) return Judgment.UNKNOWN
-        val ours = probe.inputStream().use { photo -> StartMatch(candidates).use { m -> Fingerprint.of(photo, m::feed) to m.matches } }
-        if (ours.first != now) return Judgment.UNKNOWN
-        return if (ours.second) Judgment.OURS else Judgment.FOREIGN
+        val read = runCatching {
+            port.read(item)?.use { photo -> StartMatch(candidates).use { m -> Fingerprint.of(photo, m::feed) to m.matches } }
+        }.getOrNull() ?: return Judgment.UNKNOWN
+        if (read.first != now) return Judgment.UNKNOWN
+        return if (read.second) Judgment.OURS else Judgment.FOREIGN
     }
 
     /** The write's pending copy becomes the kept original with the hour its write began in, and goes at once when that hour is over. */

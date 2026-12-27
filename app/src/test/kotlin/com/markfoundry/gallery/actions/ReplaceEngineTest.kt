@@ -4,6 +4,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.testItem
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -114,25 +115,45 @@ class ReplaceEngineTest {
         /** Runs just before each real write (something the test needs to happen while the write is under way). */
         var onWrite: (() -> Unit)? = null
 
-        /** The photo cannot be copied out for a comparison (the provider is busy): a part of it is written, then the copy fails. */
-        var probeFails = false
+        /** The photo cannot be read through for a comparison (the provider is busy): a part of it comes, then the read fails. */
+        var readFails = false
 
-        /** The comparison copy comes out one byte short and says it worked. */
-        var probeShort = false
+        /** The read for a comparison comes out one byte short and ends as if that were all. */
+        var readShort = false
+
+        /** The app's own folder has no room left: a copy of the photo into it fails part way. */
+        var appFolderFull = false
+
+        /** How many times the photo was copied into the app's own folder (each such copy holds its location). */
+        var copiedIntoTheApp = 0
 
         override fun copyOriginal(item: MediaItem, to: File): Boolean {
-            if (to.name.endsWith(".probe")) {
-                if (probeFails) {
+            if (to.parentFile == backups.dir) {
+                copiedIntoTheApp++
+                if (appFolderFull) {
                     to.writeBytes(original.readBytes().copyOf(10))
-                    return false
-                }
-                if (probeShort) {
-                    to.writeBytes(original.readBytes().let { it.copyOf(it.size - 1) })
-                    return true
+                    throw IOException("write failed: ENOSPC (No space left on device)")
                 }
             }
             to.writeBytes(if (badCopy) old.copyOf(old.size - 1) else original.readBytes())
             return true
+        }
+
+        override fun read(item: MediaItem): InputStream? {
+            if (!original.isFile) return null
+            val bytes = original.readBytes()
+            if (readShort) return bytes.copyOf(bytes.size - 1).inputStream()
+            if (readFails) {
+                return object : InputStream() {
+                    private var at = 0
+
+                    override fun read(): Int {
+                        if (at >= 10) throw IOException("the provider went away")
+                        return bytes[at++].toInt() and 0xFF
+                    }
+                }
+            }
+            return bytes.inputStream()
         }
 
         override fun fingerprint(item: MediaItem): Fingerprint? {
@@ -1519,27 +1540,49 @@ class ReplaceEngineTest {
     @Test
     fun aPhotoThatCannotBeComparedIsLeftAloneUntilItCan() {
         editWhosePutBackWasCutShort()
-        phone.probeFails = true
+        phone.readFails = true
         assertEquals(0, runBlocking { restart().recover(now) })
         assertArrayEquals("nothing is written or deleted on a guess", old.copyOf(4_000), phone.original.readBytes())
         assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
         assertTrue(backups.pendingFile(item.id).isFile)
-        assertFalse(backups.probeFile(item.id).exists())
-        phone.probeFails = false
+        phone.readFails = false
         assertEquals(1, runBlocking { restart().recover(now) })
         assertArrayEquals(old, phone.original.readBytes())
     }
 
     @Test
-    fun aComparisonCopyThatCameOutShortLeavesThePhotoAloneToo() {
+    fun aComparisonReadThatCameOutShortLeavesThePhotoAloneToo() {
         editWhosePutBackWasCutShort()
-        phone.probeShort = true
+        phone.readShort = true
         assertEquals(0, runBlocking { restart().recover(now) })
         assertArrayEquals(old.copyOf(4_000), phone.original.readBytes())
         assertTrue(backups.pendingFile(item.id).isFile)
         assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
-        assertFalse(backups.probeFile(item.id).exists())
         assertTrue(phone.copies.isEmpty())
+    }
+
+    @Test
+    fun aComparisonCopiesNothingOutSoAFullDiskStillSettlesTheWrite() {
+        // A put-back cut short by a full disk; the disk is still full at the next start: the app's own folder takes nothing.
+        editWhosePutBackWasCutShort()
+        phone.appFolderFull = true
+        phone.copiedIntoTheApp = 0
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals("the original is whole again", old, phone.original.readBytes())
+        assertEquals("the photo was read where it is, never copied into the app", 0, phone.copiedIntoTheApp)
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aStartThatWaitsWritesNoCopyOfThePhotoWithItsLocationIntoTheApp() {
+        // The photo is another app's and its original cannot be saved yet: every start looks again, and none of them copies the photo out.
+        editWhosePutBackWasCutShort()
+        anotherAppSavedItSomewhereBetween()
+        phone.saveWorks = false
+        phone.copiedIntoTheApp = 0
+        repeat(3) { assertEquals(0, runBlocking { restart().recover(now) }) }
+        assertEquals(0, phone.copiedIntoTheApp)
+        assertEquals("the folder holds the note, the original and the new bytes only", setOf("7.json", "7.pending", "7.new"), backups.dir.list()!!.toSet())
     }
 
     /** A put-back that power loss cut short: the size is ahead of the data, a start of the original and then 1,000 zeros. Only our own write leaves that. */
