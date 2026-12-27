@@ -1,0 +1,163 @@
+package com.markfoundry.gallery.backup.cloud
+
+import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.domain.CloudProvider
+import com.markfoundry.gallery.net.BucketCredentials
+import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.BucketPolicy
+import com.markfoundry.gallery.net.FakeS3Server
+import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.vault.FakeDeviceKey
+import com.markfoundry.gallery.vault.RecoveryCode
+import java.io.File
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class CloudSetupFlowTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val rig by lazy { CloudRig(tmp.newFolder()) }
+    private val secretsFile by lazy { File(tmp.newFolder(), "cloud-secrets.bin") }
+    private val secrets by lazy { CloudSecrets(secretsFile, FakeDeviceKey()) }
+    private var forgotten = 0
+
+    @After
+    fun stop() = rig.close()
+
+    private val flow by lazy {
+        CloudSetupFlow(
+            newClient = { config, creds, consent ->
+                S3Client(
+                    BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), JdkTransport(allowCleartext = true), consent, { creds }, config.region),
+                    config.prefix,
+                )
+            },
+            secrets = secrets,
+            forgetLocal = { forgotten++ },
+        )
+    }
+
+    private fun form(keyId: String = rig.server.credentials.keyId, secret: String = rig.server.credentials.secret) =
+        CloudFormCheck.Ok(CloudConfig(CloudProvider.B2, "127.0.0.1", rig.server.region, rig.server.bucket, ""), keyId, secret)
+
+    private fun writes() = rig.server.requests.filter { it.method != "GET" && it.method != "HEAD" }
+
+    // ------------------------------------------------------------------------------------------------------------ form
+
+    @Test
+    fun aBackblazeFormGetsItsRegionFromTheHostAndAFolderNameWithASlash() {
+        val ok = CloudFormCheck.check(CloudForm(CloudProvider.B2, "https://S3.EU-central-003.backblazeb2.com/", "", "my-photos", " 0123456789abcdef ", " secret-value ", "phone")) as CloudFormCheck.Ok
+        assertEquals("s3.eu-central-003.backblazeb2.com", ok.config.host)
+        assertEquals("eu-central-003", ok.config.region)
+        assertEquals("phone/", ok.config.prefix)
+        assertEquals("0123456789abcdef", ok.keyId)
+        assertEquals("secret-value", ok.secret)
+        assertFalse("consent is only given on its own sheet", ok.config.allowed)
+        assertEquals("us-west-004", (CloudFormCheck.check(CloudForm(CloudProvider.B2, "s3.us-west-004.backblazeb2.com", "us-west-004", "my-photos", "a", "b")) as CloudFormCheck.Ok).config.region)
+    }
+
+    @Test
+    fun everyFieldThatIsWrongSaysSoInPlainWordsAndNothingIsSentOrSaved() {
+        val bad = CloudFormCheck.check(CloudForm(CloudProvider.B2, "192.168.1.5", "U S", "A", " ", "", "a/../b")) as CloudFormCheck.Problems
+        assertEquals(setOf(CloudField.HOST, CloudField.REGION, CloudField.BUCKET, CloudField.KEY_ID, CloudField.SECRET, CloudField.PREFIX), bad.byField.keys)
+        assertTrue(bad.byField.getValue(CloudField.HOST).contains("host name"))
+        val hosts = listOf("", "http://x.example.com", "x.example.com:8080", "user@x.example.com", "localhost", "nodot", "a_b.example.com")
+        for (h in hosts) assertTrue("$h was accepted", CloudFormCheck.check(CloudForm(CloudProvider.CUSTOM, h, "us-east-1", "my-photos", "a", "b")) is CloudFormCheck.Problems)
+        assertTrue(CloudFormCheck.check(CloudForm(CloudProvider.CUSTOM, "s3.example.com", "", "my-photos", "a b", "c")) is CloudFormCheck.Problems)
+    }
+
+    // ------------------------------------------------------------------------------------------------------ consent first
+
+    @Test
+    fun withoutConsentNoRequestIsMadeAndTheWordsSayWhy() {
+        val look = flow.look(form(), consent = false) as CloudSetupFlow.Look.Stop
+        assertTrue(look.title, "Not allowed" in look.title)
+        assertEquals(0, rig.server.requests.size)
+    }
+
+    // -------------------------------------------------------------------------------------------------------- a new one
+
+    @Test
+    fun aNewRepositoryIsMadeOnlyAfterTheLastFourAreTypedAndTheKeyObjectReadsBack() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        assertTrue("looking writes nothing", writes().isEmpty())
+        val pending = flow.newCode(look)
+        assertEquals(CloudSetupFlow.Finished.WrongLastFour, flow.finishNew(pending, "ZZZZ"))
+        assertTrue("a wrong confirmation writes nothing", writes().isEmpty())
+        assertFalse(secrets.exists())
+        val done = flow.finishNew(pending, pending.code.lastFour.lowercase()) as CloudSetupFlow.Finished.Done
+        assertTrue("the consent goes with the config", done.config.allowed)
+        assertEquals(1, forgotten)
+        assertEquals(listOf("k", "repo.json"), writes().map { it.key })
+        val saved = secrets.load()!!
+        assertEquals(rig.server.credentials.keyId, saved.keyId)
+        assertEquals(pending.code.text, saved.code.text)
+        assertArrayEquals(saved.master, CloudRepo.unwrapMaster(saved.code, rig.objectBytes("k")))
+    }
+
+    @Test
+    fun leavingBeforeTheConfirmationLeavesNothingInTheBucketOrOnThePhone() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        pending.discard()
+        assertTrue(writes().isEmpty())
+        assertTrue(rig.server.objects.isEmpty())
+        assertFalse(secrets.exists())
+        assertEquals(0, forgotten)
+    }
+
+    // ------------------------------------------------------------------------------------------- not here, and a wrong key
+
+    @Test
+    fun aFolderThatHoldsFilesIsNotMadeIntoABackupAndTheWordsSayWhatToDo() {
+        rig.server.objects["holiday.jpg"] = FakeS3Server.Stored(ByteArray(10), emptyMap())
+        val stop = flow.look(form(), consent = true) as CloudSetupFlow.Look.Stop
+        assertTrue(stop.title, "already holds files" in stop.title)
+        assertTrue(stop.body, "Folder" in stop.body)
+        assertTrue(writes().isEmpty())
+    }
+
+    @Test
+    fun aWrongKeyIsToldAsTheKeyAndNothingIsWritten() {
+        val stop = flow.look(form(secret = "wrong" + "secretvalue"), consent = true) as CloudSetupFlow.Look.Stop
+        assertTrue(stop.title, "refused the key" in stop.title)
+        assertTrue(writes().isEmpty())
+    }
+
+    // --------------------------------------------------------------------------------------------------------- existing
+
+    @Test
+    fun anExistingBackupOpensWithItsCodeAndAWrongOrAVaultCodeIsToldApart() {
+        rig.writeRepo()
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
+        assertEquals(CloudRepo.check(rig.code), look.check)
+        val vault = flow.finishExisting(look, RecoveryCode.generate().text) as CloudSetupFlow.Finished.WrongCode
+        assertTrue(vault.message, "Vault" in vault.message)
+        val other = flow.finishExisting(look, CloudCode.generate().text) as CloudSetupFlow.Finished.WrongCode
+        assertTrue(other.message, "not the recovery code" in other.message)
+        assertTrue((flow.finishExisting(look, "ABC") as CloudSetupFlow.Finished.WrongCode).message.contains("32"))
+        assertTrue((flow.finishExisting(look, rig.code.text.dropLast(1) + (if (rig.code.text.last() == 'A') "B" else "A")) as CloudSetupFlow.Finished.WrongCode).message.contains("wrong"))
+        assertTrue("nothing was kept or written", !secrets.exists() && writes().isEmpty())
+        val done = flow.finishExisting(look, rig.code.text.lowercase().replace("-", " ")) as CloudSetupFlow.Finished.Done
+        assertTrue(done.config.allowed)
+        assertArrayEquals(rig.master, secrets.load()!!.master)
+        assertTrue("an existing backup is not written to", writes().isEmpty())
+    }
+
+    @Test
+    fun aSetupThatWasCutShortIsFinishedWithItsOwnCodeAndWritesTheMarkerLast() {
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, rig.master), emptyMap())
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
+        assertNull(look.check)
+        assertTrue(flow.finishExisting(look, CloudCode.generate().text) is CloudSetupFlow.Finished.WrongCode)
+        assertTrue(writes().isEmpty())
+        assertTrue(flow.finishExisting(look, rig.code.text) is CloudSetupFlow.Finished.Done)
+        assertEquals(listOf("repo.json"), writes().map { it.key })
+    }
+}

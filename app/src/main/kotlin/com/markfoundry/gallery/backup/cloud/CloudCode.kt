@@ -60,6 +60,9 @@ class CloudCode private constructor(internal val secret: ByteArray) {
         /** What the entry field shows while typing. */
         fun formatPartial(input: String): String = RecoveryCode.formatPartial(input)
 
+        /** What was typed in the last-four box, as the code spells it (upper case, look-alikes mapped, no dashes). */
+        fun normalizeTyped(input: String): String = RecoveryCode.normalize(input)
+
         private fun checksum(secret: ByteArray): ByteArray =
             MessageDigest.getInstance("SHA-256").apply { update(LABEL); update(secret) }.digest().copyOf(CHECK_BYTES)
 

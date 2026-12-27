@@ -37,6 +37,19 @@ object CloudStores {
 
     fun state(context: Context): CloudState = CloudState(File(context.applicationContext.noBackupFilesDir, STATE_FILE))
 
+    /** What a destination leaves on the phone that belongs to its own keys: the index journal and the state. */
+    fun forgetLocal(context: Context) {
+        journal(context).delete()
+        File(journal(context).parentFile, STATE_FILE).delete()
+        File(journal(context).parentFile, "$STATE_FILE.tmp").delete()
+    }
+
+    /** Everything this phone keeps for a cloud destination except the choices in `files/cloud.json` (the caller resets those): the key, the code and the local records. */
+    fun forget(context: Context) {
+        secrets(context).clear()
+        forgetLocal(context)
+    }
+
     const val SECRETS_FILE = "cloud-secrets.bin"
     const val JOURNAL_FILE = "cloud-index.journal"
     const val STATE_FILE = "cloud-state.json"

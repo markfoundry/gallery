@@ -1,0 +1,181 @@
+package com.markfoundry.gallery.backup.cloud
+
+import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.backup.BackupEnd
+import com.markfoundry.gallery.backup.BackupMessages
+import com.markfoundry.gallery.backup.BackupResult
+import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.domain.CloudProvider
+import com.markfoundry.gallery.net.BucketConsent
+import com.markfoundry.gallery.net.BucketCredentials
+import com.markfoundry.gallery.net.BucketEndpoint
+import java.io.IOException
+
+/** What the setup form holds as typed. */
+data class CloudForm(
+    val provider: CloudProvider = CloudProvider.B2,
+    val host: String = "",
+    /** Blank: taken from the host (`s3.us-west-004.backblazeb2.com` says `us-west-004`). */
+    val region: String = "",
+    val bucket: String = "",
+    val keyId: String = "",
+    val secret: String = "",
+    val prefix: String = "",
+)
+
+enum class CloudField { HOST, REGION, BUCKET, KEY_ID, SECRET, PREFIX }
+
+/** The form looked at on the phone, before any consent or request. */
+sealed interface CloudFormCheck {
+    class Ok(val config: CloudConfig, val keyId: String, val secret: String) : CloudFormCheck
+    class Problems(val byField: Map<CloudField, String>) : CloudFormCheck
+
+    companion object {
+        fun check(form: CloudForm): CloudFormCheck {
+            val problems = LinkedHashMap<CloudField, String>()
+            val host = when (val h = BucketEndpoint.host(form.host)) {
+                is BucketEndpoint.Host.Ok -> h.host
+                BucketEndpoint.Host.Empty -> null.also { problems[CloudField.HOST] = "Type the endpoint, for example ${form.provider.exampleHost.ifEmpty { "s3.example.com" }}" }
+                BucketEndpoint.Host.NotHttps -> null.also { problems[CloudField.HOST] = "Only secure (https) addresses work" }
+                BucketEndpoint.Host.HasPortPathOrUser -> null.also { problems[CloudField.HOST] = "Type the host name only, with no port, path or user name" }
+                BucketEndpoint.Host.NotAName -> null.also { problems[CloudField.HOST] = "That is not a host name" }
+                BucketEndpoint.Host.AnAddress -> null.also { problems[CloudField.HOST] = "A number address cannot be used. Use the host name." }
+            }
+            val bucket = BucketEndpoint.bucket(form.bucket) ?: null.also { problems[CloudField.BUCKET] = "A bucket name has 3 to 63 letters, digits, dots or dashes" }
+            val prefix = BucketEndpoint.prefix(form.prefix) ?: null.also { problems[CloudField.PREFIX] = "A folder name cannot hold .. or a backslash" }
+            val region = if (form.region.isBlank()) {
+                host?.let { form.provider.regionFor(it) }
+            } else {
+                BucketEndpoint.region(form.region) ?: null.also { problems[CloudField.REGION] = "A region is letters, digits and dashes, like us-west-004" }
+            }
+            val keyId = form.keyId.trim()
+            val secret = form.secret.trim()
+            if (keyId.isEmpty() || keyId.any { it.isWhitespace() || it.code < 32 }) problems[CloudField.KEY_ID] = "Type the key ID"
+            if (secret.isEmpty() || secret.any { it.isWhitespace() || it.code < 32 }) problems[CloudField.SECRET] = "Type the application key"
+            if (problems.isNotEmpty() || host == null || bucket == null || prefix == null || region == null) return Problems(problems)
+            return Ok(CloudConfig(form.provider, host, region, bucket, prefix), keyId, secret)
+        }
+    }
+}
+
+/**
+ * The steps of setting up a cloud destination, with no screen in them (docs/CLOUD_BACKUP.md section 6): the form is checked on the
+ * phone; **consent comes first** (a flow that has no consent sends nothing); the bucket is looked at; a new repository is made only
+ * in an empty folder, only after the recovery code was written down and its last four characters typed, and the key object is read
+ * back before anything is stored; an existing one is opened with its code. Nothing is saved on the phone until a repository is
+ * confirmed, and nothing at all when the setup is left. [forgetLocal] clears what an earlier destination left (its index journal and
+ * state), which belongs to another bucket's keys. All of it blocks: call it off the main thread.
+ */
+class CloudSetupFlow(
+    private val newClient: (CloudConfig, BucketCredentials, BucketConsent) -> S3Client?,
+    private val secrets: CloudSecrets,
+    private val forgetLocal: () -> Unit,
+) {
+    /** One setup in progress: the typed form and a client for it. Held in memory only. */
+    class Attempt internal constructor(val config: CloudConfig, internal val keyId: String, internal val secret: String, internal val s3: S3Client)
+
+    sealed interface Look {
+        /** The folder holds nothing: a new repository can be made here. */
+        class NewRepository(val attempt: Attempt) : Look
+
+        /** A backup is here: its recovery code is needed. [check] is what repo.json says the code must match (null: a setup that was cut short). */
+        class ExistingRepository(val attempt: Attempt, val check: String?) : Look
+
+        /** Nothing is made here; [title] and [body] say why and what to do. */
+        class Stop(val title: String, val body: String) : Look
+    }
+
+    /** "Test connection", once [consent] was given for exactly this host and bucket. Without consent no request is made. */
+    fun look(form: CloudFormCheck.Ok, consent: Boolean): Look {
+        if (!consent) return Look.Stop("Not allowed yet", "Allow ${AppInfo.NAME} to use this bucket first.")
+        val config = form.config
+        val credentials = BucketCredentials(form.keyId, form.secret)
+        val s3 = newClient(config, credentials) { host, bucket -> host == config.host && bucket == config.bucket }
+            ?: return Look.Stop("The endpoint or the bucket looks wrong", "Check the endpoint and the bucket name.")
+        val attempt = Attempt(config, form.keyId, form.secret, s3)
+        return when (val probe = CloudSetup.probe(s3)) {
+            CloudSetup.Probe.New -> Look.NewRepository(attempt)
+            is CloudSetup.Probe.Existing -> Look.ExistingRepository(attempt, probe.check)
+            CloudSetup.Probe.Partial -> Look.ExistingRepository(attempt, null)
+            CloudSetup.Probe.NotEmpty -> Look.Stop(
+                "This folder already holds files",
+                "${AppInfo.NAME} makes a backup only in a folder that is empty, so it never mixes with files that are not its own. Type a folder name under Folder, or use an empty bucket.",
+            )
+            is CloudSetup.Probe.Failed -> words(probe.why)
+        }
+    }
+
+    private fun words(why: CloudWhy?): Look.Stop {
+        val m = BackupMessages.cloud(why ?: CloudWhy.NO_CONNECTION, BackupResult(BackupEnd.Cloud(why ?: CloudWhy.NO_CONNECTION), 0, 0, 0, 0L, 0))
+        return Look.Stop(m.title, m.body)
+    }
+
+    /** A new code and master key, kept in memory until the code is confirmed. */
+    class Pending internal constructor(val code: CloudCode, internal val master: ByteArray, val attempt: Attempt) {
+        /** Leaving the setup: the key is wiped. */
+        fun discard() = master.fill(0)
+    }
+
+    fun newCode(look: Look.NewRepository): Pending = Pending(CloudCode.generate(), CloudRepo.newMaster(), look.attempt)
+
+    sealed interface Finished {
+        /** Saved: [config] has the consent in it and goes in `files/cloud.json`; the backup choice follows. */
+        class Done(val config: CloudConfig) : Finished
+
+        class Problem(val title: String, val body: String) : Finished
+
+        /** The typed last four characters are not the code's. */
+        data object WrongLastFour : Finished
+
+        /** The typed code is not (the code of) this backup; [message] says which kind of wrong. */
+        class WrongCode(val message: String) : Finished
+    }
+
+    /** The code was shown and its last four typed: the repository is made (the key object is read back), then the secrets are kept. */
+    fun finishNew(pending: Pending, typedLastFour: String): Finished {
+        if (!pending.code.matchesLastFour(typedLastFour)) return Finished.WrongLastFour
+        val a = pending.attempt
+        return when (val made = CloudSetup.create(a.s3, pending.code, pending.master)) {
+            CloudSetup.Created.Done -> keep(a, pending.code, pending.master)
+            CloudSetup.Created.Occupied -> Finished.Problem("This folder is not empty any more", "Something was added to it while you set up. Choose a folder name for the backup and test again.")
+            is CloudSetup.Created.Failed -> words(made.why).let { Finished.Problem(it.title, it.body) }
+        }
+    }
+
+    /** A recovery code typed for [look]'s backup: the marker's check, then the key object (the real test). */
+    fun finishExisting(look: Look.ExistingRepository, typed: String): Finished {
+        val code = when (val p = CloudCode.parse(typed)) {
+            is CloudCode.Parsed.Ok -> p.code
+            CloudCode.Parsed.VaultCode -> return Finished.WrongCode("That is your Vault's code. This backup has a recovery code of its own.")
+            CloudCode.Parsed.BadChecksum -> return Finished.WrongCode("A character is wrong. Check the code and type it again.")
+            is CloudCode.Parsed.WrongLength -> return Finished.WrongCode("The code has 32 characters (8 groups of 4). You typed ${p.characters}.")
+            is CloudCode.Parsed.BadCharacter -> return Finished.WrongCode("\"${p.char}\" is not used in a code.")
+        }
+        val a = look.attempt
+        return when (val opened = CloudSetup.open(a.s3, code, look.check)) {
+            is CloudSetup.Opened.Ok -> {
+                if (look.check == null) {
+                    // A setup that was cut short: its marker is written now, with the same rules as a new one.
+                    val made = CloudSetup.create(a.s3, code, opened.master)
+                    if (made is CloudSetup.Created.Failed) return words(made.why).let { Finished.Problem(it.title, it.body) }
+                    if (made == CloudSetup.Created.Occupied) return Finished.Problem("This folder is not empty any more", "Choose a folder name for the backup and test again.")
+                }
+                keep(a, code, opened.master)
+            }
+            CloudSetup.Opened.WrongCode -> Finished.WrongCode("That is not the recovery code of this backup.")
+            is CloudSetup.Opened.Failed -> words(opened.why).let { Finished.Problem(it.title, it.body) }
+        }
+    }
+
+    private fun keep(a: Attempt, code: CloudCode, master: ByteArray): Finished {
+        try {
+            forgetLocal()
+            secrets.save(a.keyId, a.secret, code, master)
+        } catch (e: IOException) {
+            return Finished.Problem("Could not keep the key on this phone", "Free up some space and set up again. The recovery code you wrote down opens this backup.")
+        } finally {
+            master.fill(0)
+        }
+        return Finished.Done(a.config.withConsent(true))
+    }
+}
