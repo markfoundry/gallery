@@ -210,6 +210,18 @@ class FreeUpUiGuardTest {
     }
 
     @Test
+    fun aListThatCannotBeReadSaysNoTryAgainWhereThereIsNoButtonForIt() {
+        // Freed up and the no-match sheet read Free up space's own record and offer no button: they say to open the page again.
+        for (name in listOf("ui/freeup/FreedScreen.kt", "ui/freeup/FreeUpChoices.kt")) {
+            val src = ui().single { it.first == name }.second
+            assertTrue(name, src.contains("FreeUpText.COULD_NOT_READ_LIST"))
+            assertFalse(name, Regex("""COULD_NOT_READ\b(?!_)""").containsMatchIn(src))
+        }
+        assertFalse(FreeUpText.COULD_NOT_READ_LIST.contains("Try again"))
+        assertFalse(FreeUpText.COULD_NOT_READ_LIST.contains("backed-up"))
+    }
+
+    @Test
     fun theEngineIsReachedThroughTheHostAndTheCardOnly() {
         val users = ui().filter { Regex("""\bFreeUp\.engine\(""").containsMatchIn(it.second) }.map { it.first.substringAfterLast('/') }.sorted()
         assertEquals(listOf("FreeUpCard.kt", "FreeUpHost.kt"), users)

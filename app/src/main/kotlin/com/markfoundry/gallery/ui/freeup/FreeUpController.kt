@@ -376,14 +376,16 @@ class FreeUpController(
                     null
                 }
                 // The journal as the move left it is read first, so the result and the figures it is read against arrive in one change.
+                // A move that threw has no counts: what is in Trash is for the page to say from the journal as it is at each read.
                 val summary = summaryOrNull()
-                val result = ended ?: afterFailure(s.summary, summary)
+                val result = ended ?: MoveResult(MoveEnd.NO_ANSWER)
                 change { it.copy(move = null, result = result, moveFailed = failed, summary = summary ?: it.summary, resultInTrash = summary?.inTrash ?: -1) }
             } finally {
-                // Whatever ended the run (an Error as well), the page is never left on "Moving" with Back blocked.
+                // Whatever ended the run (an Error as well), the page is never left on "Moving" with Back blocked, or on the counts from
+                // before the move: the journal is read again.
                 change { it.copy(move = null) }
+                loadQuietly()
             }
-            loadQuietly()
         }
     }
 
@@ -394,19 +396,6 @@ class FreeUpController(
     } catch (e: Exception) {
         Log.w(TAG, "summary: failed ${e.javaClass.simpleName}")
         null
-    }
-
-    /** The result of a move that threw: no answer yet, with what is in Trash now that was not before ([now] null: not known). */
-    private fun afterFailure(before: FreeUpSummary, now: FreeUpSummary?): MoveResult {
-        if (now == null) return MoveResult(MoveEnd.NO_ANSWER)
-        return MoveResult(
-            MoveEnd.NO_ANSWER,
-            moved = (now.inTrash - before.inTrash).coerceAtLeast(0),
-            movedBytes = (now.inTrashBytes - before.inTrashBytes).coerceAtLeast(0),
-            // The journal's earliest date belongs to the oldest of everything in Trash, not to these: no date is better than a wrong one.
-            trashEndsSec = 0,
-            waiting = now.moving,
-        )
     }
 
     /** Stop (and Back while moving): the move ends after the batch it is on. */
@@ -435,14 +424,15 @@ class FreeUpController(
         launchSafely("putBack") {
             try {
                 val r = engine.putBack(forwarding, batch)
-                // The journal as this put back left it, read before the page changes. Photos of the move it still holds as MOVING (the last
-                // batch of a move that ended with no room, or got no answer) were not the engine's to put back yet: they are said, and the
-                // result stays, with its button, for the next tap.
+                // The journal as this put back left it, read before the page changes. Photos it still holds as MOVING (the last batch of a
+                // move that ended with no room or got no answer, or another move's) are said without a count. They keep the result and its
+                // button only when this tap did put some back: a tap that changed nothing is not offered again for photos the engine could
+                // not settle (that would be a button that never ends).
                 val summary = summaryOrNull()
                 val unsettled = (summary?.moving ?: 0) > 0
-                // Some still in Trash (a request declined, Android takes 200 a time), unsettled, or the engine busy: the result stays, with
-                // its button, so a second tap puts back the rest.
-                val more = r.busy || r.stillInTrash > 0 || unsettled
+                // Some still in Trash (a request declined, Android takes 200 a time), some put back with others unsettled, or the engine
+                // busy: the result stays, with its button, so a second tap puts back the rest.
+                val more = r.busy || r.stillInTrash > 0 || (unsettled && r.back > 0)
                 change { old ->
                     // A busy engine says nothing of the items: the last count it gave (and the journal it was about) is kept.
                     val before = old.putBack?.takeIf { it.batch == batch }

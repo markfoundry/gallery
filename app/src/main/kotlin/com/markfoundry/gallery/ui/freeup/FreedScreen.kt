@@ -104,7 +104,7 @@ fun FreedScreen(
                 }
             }
             if (couldNotRead) {
-                item(key = "could-not-read") { Banner(FreeUpText.COULD_NOT_READ, icon = Icons.Outlined.Info, tone = BannerTone.WARNING) }
+                item(key = "could-not-read") { Banner(FreeUpText.COULD_NOT_READ_LIST, icon = Icons.Outlined.Info, tone = BannerTone.WARNING) }
             }
             if (list != null && list.isEmpty()) {
                 item(key = "empty") { Text(FreeUpText.FREED_EMPTY, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = Spacing.xs)) }
