@@ -26,6 +26,11 @@ data class CloudEntry(
     val sha256: String?,
     val thumbnail: Boolean,
     val atMs: Long,
+    /**
+     * Made again from the object's own metadata block (see [BucketBackupTarget]): the block holds a cut name and folder and no hash, so a full entry of the
+     * same id always beats it in [merge], whatever their times. Written only when true, as `"rb":true`; a reader that does not know it merges by `at`.
+     */
+    val rebuilt: Boolean = false,
 ) {
     fun toJson(withHash: Boolean = true): String = JSONObject()
         .put("v", CloudFormat.VERSION)
@@ -42,6 +47,7 @@ data class CloudEntry(
         .also { if (withHash && sha256 != null) it.put("h256", sha256) }
         .put("th", thumbnail)
         .put("at", atMs)
+        .also { if (rebuilt) it.put("rb", true) }
         .toString()
 
     /** The JSON for the 2048-byte metadata block: the hash is left out, and a long folder, then a long name, is cut to fit. */
@@ -73,30 +79,67 @@ data class CloudEntry(
             data object Malformed : Line
         }
 
+        /** A field of the wrong JSON type, or a required one that is missing: the line is damage ([Line.Malformed]). */
+        private class Damaged : Exception()
+
+        /** Types are looked at, never coerced: Android's `org.json` turns a number into a string and may read a JSON null as the text "null". */
+        private fun JSONObject.text(key: String): String? = when (val x = opt(key)) {
+            null -> null
+            is String -> x
+            else -> throw Damaged()
+        }
+
+        private fun JSONObject.whole(key: String): Long? = when (val x = opt(key)) {
+            null -> null
+            is Int -> x.toLong()
+            is Long -> x
+            else -> throw Damaged()
+        }
+
+        private fun JSONObject.flag(key: String): Boolean? = when (val x = opt(key)) {
+            null -> null
+            is Boolean -> x
+            else -> throw Damaged()
+        }
+
+        private fun JSONObject.small(key: String): Int? = whole(key)?.also { if (it !in Int.MIN_VALUE..Int.MAX_VALUE) throw Damaged() }?.toInt()
+
+        /** An id: 64 characters of lower-case hex (a SHA-256 / HMAC output as hex), as a string. */
+        private fun isId(text: String) = text.length == 64 && text.all { it in '0'..'9' || it in 'a'..'f' }
+
         fun parseLine(line: String): Line = try {
             val o = JSONObject(line)
+            val v = when (val x = o.opt("v")) {
+                null -> 1L
+                is Int -> x.toLong()
+                is Long -> x
+                else -> throw Damaged()
+            }
             // A line of a newer format is not an entry of this one: skipped, never guessed at.
-            if (o.optInt("v", 1) > CloudFormat.VERSION) {
+            if (v > CloudFormat.VERSION) {
                 Line.Newer
             } else Line.Entry(
                 CloudEntry(
-                    id = o.getString("id"),
-                    name = o.getString("n"),
-                    folder = o.optString("d"),
-                    mime = o.optString("m"),
-                    size = o.getLong("s"),
-                    modifiedMs = o.optLong("mod"),
-                    takenMs = o.optLong("t"),
-                    width = o.optInt("w"),
-                    height = o.optInt("h"),
-                    privateFolder = o.optBoolean("p"),
+                    id = o.text("id")?.takeIf(::isId) ?: throw Damaged(),
+                    name = o.text("n") ?: throw Damaged(),
+                    folder = o.text("d").orEmpty(),
+                    mime = o.text("m").orEmpty(),
+                    size = o.whole("s")?.takeIf { it >= 0 } ?: throw Damaged(),
+                    modifiedMs = o.whole("mod") ?: 0L,
+                    takenMs = o.whole("t") ?: 0L,
+                    width = o.small("w") ?: 0,
+                    height = o.small("h") ?: 0,
+                    privateFolder = o.flag("p") ?: false,
                     // A JSON null is "no hash", never the text "null".
-                    sha256 = if (o.isNull("h256")) null else o.getString("h256").takeIf { it.isNotEmpty() },
-                    thumbnail = o.optBoolean("th"),
-                    atMs = o.optLong("at"),
+                    sha256 = if (o.isNull("h256")) null else o.text("h256")?.takeIf { it.isNotEmpty() },
+                    thumbnail = o.flag("th") ?: false,
+                    atMs = o.whole("at") ?: 0L,
+                    rebuilt = o.flag("rb") ?: false,
                 ),
             )
         } catch (e: JSONException) {
+            Line.Malformed
+        } catch (e: Damaged) {
             Line.Malformed
         }
 
@@ -124,19 +167,35 @@ data class CloudEntry(
             (JSONObject().put("seg", 1).put("seq", seq).put("replaces", org.json.JSONArray(replaces)).toString() + "\n" + String(lines(entries), Charsets.UTF_8))
                 .toByteArray(Charsets.UTF_8)
 
-        /** A segment as read: its sequence number (0 when it has none), the numbers it replaces, its entries, and how many of its lines were damaged. */
+        /** A segment as read: its sequence number (1 or more), the numbers it replaces, its entries, and how many of its lines were damaged (the good lines are kept). */
         class Segment(val seq: Int, val replaces: List<Int>, val entries: List<CloudEntry>, val malformed: Int = 0)
 
-        fun parseSegment(plain: ByteArray): Segment {
-            val first = String(plain, Charsets.UTF_8).lineSequence().firstOrNull { it.isNotBlank() }
+        /**
+         * A segment's plaintext, or null when it is **unreadable**: its first non-blank line must be the header, a JSON object with `"seg"` equal to the integer 1
+         * and a `"seq"` that is an integer of 1 or more (`"replaces"`, when there, an array of such integers). A segment without it is not read as entries
+         * with no number: it is counted as unreadable and leaves a gap. Blank lines elsewhere are ignored; the damaged lines after a good header are counted
+         * in [Segment.malformed] and the good ones are kept.
+         */
+        fun parseSegment(plain: ByteArray): Segment? {
+            val lines = String(plain, Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }.toList()
             val head = try {
-                first?.let(::JSONObject)?.takeIf { it.has("seg") }
+                JSONObject(lines.firstOrNull() ?: return null)
             } catch (e: JSONException) {
-                null
+                return null
             }
-            val replaces = head?.optJSONArray("replaces")?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty()
-            val parsed = String(plain, Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }.drop(if (head != null) 1 else 0).map(::parseLine).toList()
-            return Segment(head?.optInt("seq") ?: 0, replaces, parsed.mapNotNull { (it as? Line.Entry)?.entry }, parsed.count { it === Line.Malformed })
+            val seg = (head.opt("seg") as? Int)?.toLong() ?: (head.opt("seg") as? Long)
+            val seq = ((head.opt("seq") as? Int)?.toLong() ?: (head.opt("seq") as? Long))?.takeIf { it in 1..Int.MAX_VALUE }?.toInt()
+            if (seg != 1L || seq == null) return null
+            val replaces = when (val r = head.opt("replaces")) {
+                null -> emptyList()
+                is org.json.JSONArray -> (0 until r.length()).map { i ->
+                    val n = (r.opt(i) as? Int)?.toLong() ?: (r.opt(i) as? Long)
+                    n?.takeIf { it in 1..Int.MAX_VALUE }?.toInt() ?: return null
+                }
+                else -> return null
+            }
+            val parsed = lines.drop(1).map(::parseLine)
+            return Segment(seq, replaces, parsed.mapNotNull { (it as? Line.Entry)?.entry }, parsed.count { it === Line.Malformed })
         }
 
         /**
@@ -144,7 +203,8 @@ data class CloudEntry(
          * whichever write had one (an entry written for a file found again after a lost ledger has none, and must not erase it).
          */
         fun merge(all: List<CloudEntry>): List<CloudEntry> = all.groupBy { it.id }.values.map { same ->
-            val latest = same.maxByOrNull { it.atMs }!!
+            // An entry made again from an object's metadata block (a cut name, no hash) never beats a full one, whatever the times say.
+            val latest = same.filterNot { it.rebuilt }.ifEmpty { same }.maxByOrNull { it.atMs }!!
             if (latest.sha256 != null) latest else latest.copy(sha256 = same.sortedByDescending { it.atMs }.firstNotNullOfOrNull { it.sha256 })
         }
     }

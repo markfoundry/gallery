@@ -222,7 +222,8 @@ class BucketBackupTarget(
         val read = index.read()
         val named = read.entries.mapTo(HashSet()) { it.id }
         val missing = read.entries.filter { objects[it.id] != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, it.size) }.mapTo(LinkedHashSet()) { it.id }
-        index.seed(named)
+        // Only a full entry counts as "indexed" for a file this run finds again: one made from an object's own block (a cut name, no hash) is written over by it.
+        index.seed(read.entries.filterNot { it.rebuilt }.map { it.id })
         for (hex in objects.keys.filter { it !in named }.take(MAX_ADOPTED)) adopt(hex, objects.getValue(hex))
         lostIds.clear()
         lostIds += missing
@@ -238,7 +239,8 @@ class BucketBackupTarget(
         val id = CloudKeys.fromHex(hex)?.takeIf { it.size == CloudFormat.ID_BYTES } ?: return
         val entry = metaOf(id, hex) ?: return
         if (CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, entry.size) != length) return
-        index.add(entry.copy(atMs = now()))
+        // The block's own time and a mark: a full entry of this id, written by this or another phone, beats this one whatever the times (CloudEntry.merge).
+        index.add(entry.copy(rebuilt = true))
     }
 
     /** What the object's authenticated metadata block says (one ranged read of its first [CloudFormat.dataStart] bytes), or null when it is not there or does not open. */

@@ -75,6 +75,7 @@ class CloudResilienceTest {
         assertEquals("IMG_77.jpg", e.name)
         assertEquals(rig.idOf(a), e.id)
         assertEquals(400L, e.size)
+        assertTrue("made again from the object's own block, and marked so: a full entry of this id beats it", e.rebuilt)
     }
 
     // ----------------------------------------------------------------------------------------------- a stale upload id
@@ -291,7 +292,7 @@ class CloudResilienceTest {
 
     private fun seqOf(segmentKey: String): Int {
         val read = CloudEntry.parseSegment(CloudSeal.open(rig.master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(segmentKey.removePrefix("x/"))!!, rig.server.objects.getValue(segmentKey).bytes))
-        return read.seq
+        return read!!.seq
     }
 
     @Test
@@ -517,6 +518,27 @@ class CloudResilienceTest {
         val before = rig.server.requests.size
         engine(rig.target()).run(emptyList())
         assertEquals("nothing to copy and nothing due: no request at all", before, rig.server.requests.size)
+    }
+
+    @Test
+    fun aFileFoundAgainOnThePhoneGetsAFullEntryOverTheOneMadeFromItsBlock() {
+        val a = phone.add(1, name = "IMG_55.jpg", size = 300)
+        assertEquals(1, engine().run(listOf(a)).copied)
+        // The index is left with only an entry made again from the object's own block (a cut name), as after a lost segment and a reconcile.
+        val full = rig.indexEntries().single()
+        rig.segments().forEach { rig.server.objects.remove(it) }
+        rig.journal.delete()
+        val cut = full.copy(name = "IMG_", folder = "", rebuilt = true, sha256 = null)
+        rig.index().apply { add(cut); flush() }
+        assertEquals("IMG_", rig.indexEntries().single().name)
+        // A phone with no ledger rows and the file still on it: the reconcile (due again) reads the cut entry, and the file is written down in full.
+        rig.nowMs += 8 * day
+        val fresh = BackupEngine(rig.target(), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }
+        assertEquals(1, fresh.run(listOf(a)).alreadyThere)
+        val merged = rig.indexEntries().single()
+        assertEquals("IMG_55.jpg", merged.name)
+        assertFalse(merged.rebuilt)
+        assertEquals(full.id, merged.id)
     }
 
     @Test

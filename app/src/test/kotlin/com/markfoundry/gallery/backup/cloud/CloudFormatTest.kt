@@ -390,14 +390,12 @@ class CloudFormatTest {
         assertEquals(1, head.getInt("seg"))
         assertEquals(7, head.getInt("seq"))
         assertNull("the first line is not an entry", CloudEntry.fromJson(first))
-        val seg = CloudEntry.parseSegment(plain)
+        val seg = CloudEntry.parseSegment(plain)!!
         assertEquals(7, seg.seq)
         assertEquals(listOf(1, 2, 3), seg.replaces)
         assertEquals(listOf(a), seg.entries)
-        // A segment with no first line (an older writer) is read with no number rather than refused.
-        val bare = CloudEntry.parseSegment(CloudEntry.lines(listOf(a)))
-        assertEquals(0, bare.seq)
-        assertEquals(listOf(a), bare.entries)
+        // A segment with no header is unreadable (counted, a gap), not entries with no number.
+        assertNull(CloudEntry.parseSegment(CloudEntry.lines(listOf(a))))
     }
 
     @Test

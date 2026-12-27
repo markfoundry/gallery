@@ -146,6 +146,8 @@ object CloudFormat {
             val plain = gcm(Cipher.DECRYPT_MODE, key, ByteArray(NONCE), "gcb1/meta".toByteArray() + aad(header, id)).doFinal(headerAndMeta, HEADER, META_BLOCK)
             val n = ((plain[0].toInt() and 0xFF) shl 8) or (plain[1].toInt() and 0xFF)
             if (n > META_PLAIN - 2) throw CloudCryptoException("metadata block damaged")
+            // The padding after the JSON is zero in every block a writer makes: anything else is not one of ours.
+            for (i in 2 + n until plain.size) if (plain[i] != 0.toByte()) throw CloudCryptoException("metadata block damaged")
             return plain.copyOfRange(2, 2 + n)
         } catch (e: GeneralSecurityException) {
             throw CloudCryptoException("metadata block does not open", e)
@@ -291,6 +293,9 @@ class OpeningInputStream(
         val last = got < raw.size
         val size = if (last) got else raw.size - 1
         if (size < CloudFormat.TAG) throw CloudCryptoException("the object is cut short")
+        // No writer ends an object with an empty last chunk after a full one (the writer holds a chunk back, so the last carries at least a byte): only an
+        // empty content is one empty chunk, and that is the first.
+        if (last && size == CloudFormat.TAG && counter > 0) throw CloudCryptoException("the last chunk is empty")
         try {
             have = CloudFormat.gcm(Cipher.DECRYPT_MODE, key, CloudFormat.nonce(counter, last), aad).doFinal(raw, 0, size, plain, 0)
         } catch (e: GeneralSecurityException) {

@@ -19,6 +19,8 @@ class IndexRead(
     /** Sequence numbers from 1 to the highest seen that no segment carries (a segment is gone), minus those another segment replaces. */
     val gaps: List<Int>,
     val maxSeq: Int,
+    /** Segments that carry a sequence number another segment carries too (a warning: both are read and merged, none is dropped silently). */
+    val duplicateSeqs: Int = 0,
 )
 
 /**
@@ -159,11 +161,12 @@ class CloudIndex(
         }
     }
 
-    /** Every segment of the bucket, read: the merged entries and what is wrong. Nothing is skipped without being counted. */
+    /**
+     * Every segment of the bucket, read: the merged entries and what is wrong. Nothing is skipped without being counted. **A segment whose number another
+     * segment lists in `replaces` is not read for its entries** (the one that replaces it stands in for it), and that number is not a gap.
+     */
     fun read(): IndexRead {
-        val all = ArrayList<CloudEntry>()
-        val seqs = HashSet<Int>()
-        val replaced = HashSet<Int>()
+        val segments = ArrayList<CloudEntry.Companion.Segment>()
         var unreadable = 0
         val listed = s3.listAll("x/")
         val master = keys.master()
@@ -174,17 +177,20 @@ class CloudIndex(
                     unreadable++
                     continue
                 }
-                // An object under x/ whose name is not a segment's name (16 bytes in hex) is not ours: it cannot open, and is counted.
+                // An object under x/ whose name is not a segment's name (16 bytes in lower-case hex) is not ours: it cannot open, and is counted.
                 val id = segmentId(o.key.removePrefix("x/"))
                 if (id == null) {
                     unreadable++
                     continue
                 }
                 try {
+                    // A segment with no valid first line (the header) is unreadable: it leaves a gap, and its lines are not taken for entries.
                     val seg = CloudEntry.parseSegment(CloudSeal.open(master, CloudFormat.KIND_INDEX, id, bytes))
-                    all += seg.entries
-                    if (seg.seq > 0) seqs += seg.seq
-                    replaced += seg.replaces
+                    if (seg == null) {
+                        unreadable++
+                        continue
+                    }
+                    segments += seg
                     // A line that is not an entry (not a newer one: that is skipped on purpose) is damage, as an unreadable segment is.
                     if (seg.malformed > 0) unreadable++
                 } catch (_: CloudCryptoException) {
@@ -194,9 +200,12 @@ class CloudIndex(
         } finally {
             master.fill(0)
         }
+        val seqs = segments.map { it.seq }
+        val replaced = segments.flatMapTo(HashSet()) { seg -> seg.replaces.filter { it != seg.seq } }
         val max = seqs.maxOrNull() ?: 0
         val gaps = (1..max).filter { it !in seqs && it !in replaced }
-        return IndexRead(CloudEntry.merge(all), listed.size, unreadable, gaps, max)
+        val entries = segments.filter { it.seq !in replaced }.flatMap { it.entries }
+        return IndexRead(CloudEntry.merge(entries), listed.size, unreadable, gaps, max, duplicateSeqs = seqs.size - seqs.toSet().size)
     }
 
     /** The merged entries of the bucket's index (a reader's view); see [read] for what it could not read. */
@@ -216,7 +225,8 @@ class CloudIndex(
     fun ensureIndexed(entry: CloudEntry) {
         load()
         val ids = known ?: HashSet<String>().also { set ->
-            readAll().mapTo(set) { it.id }
+            // An entry that was only made again from an object's own block (a cut name, no hash) does not count: a full one is still wanted.
+            readAll().filterNot { it.rebuilt }.mapTo(set) { it.id }
             pending.mapTo(set) { it.id }
             known = set
         }
