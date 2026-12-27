@@ -485,7 +485,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                 Text(
                     if (isCloud) {
                         "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the bucket you chose, and only while you allow it. " +
-                            "Only your key ID (in each request's signature) and the size and time of each copy go with them. ${CloudText.FOLDER_IN_CLEAR} ${AppInfo.NAME} never deletes anything from this phone or from the bucket."
+                            "${CloudText.WHAT_GOES_WITH_THEM} ${AppInfo.NAME} never deletes anything from this phone or from the bucket."
                     } else {
                         "Backup copies go only to the folder or drive you choose. Nothing is sent anywhere else. " +
                             "${AppInfo.NAME} never deletes anything from this phone."

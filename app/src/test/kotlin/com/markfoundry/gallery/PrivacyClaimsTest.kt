@@ -129,6 +129,12 @@ class PrivacyClaimsTest {
         assertTrue("These paragraphs promise 'it never sends an identifier' and do not say next to it that a backup request carries the key ID:\n" + without.joinToString("\n"), without.isEmpty())
         // The app's own sentence (the Privacy card and the consent sheet) says it in the same string.
         assertTrue(com.markfoundry.gallery.settings.PrivacyReport.HONEST_SENTENCE.contains(promise) && com.markfoundry.gallery.settings.PrivacyReport.HONEST_SENTENCE.contains(clause))
+        // ... and the folder name, which the same request carries in its address, in the same statement: the provider sees it, and the app does not encrypt it.
+        val honest = com.markfoundry.gallery.settings.PrivacyReport.HONEST_SENTENCE
+        val folder = "folder name you give the backup is part of the address of each request"
+        assertEquals("said once in the app's statement", 1, Regex.escape(folder).toRegex().findAll(honest).count())
+        assertTrue("the statement says who sees it and what the app does not do", Regex("(?s)" + Regex.escape(folder) + ".{0,160}provider sees it").containsMatchIn(honest) && honest.contains("does not encrypt it"))
+        assertTrue("next to the key ID clause, after it", honest.indexOf(clause) in 0 until honest.indexOf(folder))
         val pages = listOf("README.md", "PRIVACY.md", "site/index.html", "site/privacy.html", "docs/play/PRIVACY-POLICY.md")
         val missing = pages.filter { !Regex("""key ID""").containsMatchIn(text(it)) }
         assertTrue("These pages talk about the cloud backup and do not say it sends the key ID: $missing", missing.isEmpty())

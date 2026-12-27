@@ -43,6 +43,7 @@ class CloudTextTest {
         assertTrue(body, "encrypted on this phone before it leaves it" in body)
         assertTrue(body, "Nothing is sent until you allow this" in body)
         assertTrue("the key ID goes with every request, and the sheet says so: $body", "your key ID in each request's signature" in body)
+        assertTrue("the size and the time of each copy go with it: $body", "how big each copy is and when it arrives" in body)
         assertFalse("not 'nothing else': the signature and the sizes are sent: $body", "Nothing else is sent" in body)
         assertTrue(body.contains(AppInfo.NAME))
     }
@@ -50,15 +51,19 @@ class CloudTextTest {
     @Test
     fun theConsentAndThePageSayTheProviderSeesTheFolderNameInEveryRequestAndNobodyPromisesNoMobileData() {
         val body = CloudText.consentBody("h.example.com", "bkt")
-        assertTrue(body, CloudText.FOLDER_IN_CLEAR in body)
+        val said = CloudText.WHAT_GOES_WITH_THEM
+        assertTrue(body, said in body)
         assertTrue(
-            "the provider sees it, the network does not, and nothing says the connection is open: ${CloudText.FOLDER_IN_CLEAR}",
-            "address of every request" in CloudText.FOLDER_IN_CLEAR && "provider sees it" in CloudText.FOLDER_IN_CLEAR && "network on the way does not" in CloudText.FOLDER_IN_CLEAR &&
-                "in clear" !in CloudText.FOLDER_IN_CLEAR && "not encrypted" !in CloudText.FOLDER_IN_CLEAR,
+            "one statement: what goes with the copies includes the folder name, the provider sees it, the network does not, and nothing says the connection is open: $said",
+            "address of every request" in said && "your provider sees" in said && "network on the way does not see the folder name" in said && "does not encrypt it" in said &&
+                "in clear" !in said && "not encrypted" !in said,
         )
+        assertFalse("the statement is not split in two, the first of which says 'only': $body", Regex("""(?i)\bonly (what|your key)""").containsMatchIn(body))
+        assertEquals("said once in the sheet", 1, Regex("address of every request").findAll(body).count())
         // The page's own privacy line is a composable: the line is pinned by reading the source.
         val entry = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
-        assertTrue("the page's privacy line says it", entry.contains("\${CloudText.FOLDER_IN_CLEAR}"))
+        assertTrue("the page's privacy line says the same words", entry.contains("\${CloudText.WHAT_GOES_WITH_THEM}"))
+        assertFalse("and not a second, shorter one", entry.contains("Only your key ID"))
         // A mobile plan the phone counts as unmetered meets the rule: no word of the rows promises 'never mobile data'.
         assertTrue(CloudText.CHARGING_SUMMARY, "unmetered network" in CloudText.CHARGING_SUMMARY && "mobile data" !in CloudText.CHARGING_SUMMARY)
     }

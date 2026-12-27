@@ -60,7 +60,10 @@ object PrivacyReport {
     /** What a backup request does carry, said next to the promise that nothing identifies the user (docs/CLOUD_BACKUP.md section 9): the pages that make the promise say it too. */
     const val KEY_ID_CLAUSE = " A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent."
 
-    const val HONEST_SENTENCE = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone.$KEY_ID_CLAUSE"
+    /** The folder name is part of the address of each request, so the provider sees it and the app does not encrypt it: said in the same statement, as the pages say it. */
+    const val FOLDER_CLAUSE = " The folder name you give the backup is part of the address of each request: your provider sees it and the network on the way does not (the connection is encrypted), but ${AppInfo.NAME} does not encrypt it, so keep anything private out of it."
+
+    const val HONEST_SENTENCE = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone.$KEY_ID_CLAUSE$FOLDER_CLAUSE"
 
     /** What a model download itself does, for the sheets about downloads (the cloud backup is not part of them): the owner's sentence of 25 Dec 2026. */
     const val DOWNLOAD_SENTENCE = "${AppInfo.NAME} can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."

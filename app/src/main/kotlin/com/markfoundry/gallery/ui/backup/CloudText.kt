@@ -35,14 +35,15 @@ object CloudText {
     const val CONSENT_TITLE = "Send encrypted copies to this bucket?"
 
     /**
-     * The folder name is part of every request's address, on every path a request takes. The connection is encrypted, so the network on the way does not see it, but the
-     * provider does, and the app does not encrypt it: it must not hold anything private.
+     * What goes with the encrypted copies, in one statement (the page's privacy line and the consent sheet say the same words): the key ID, the size and time of each copy, and
+     * the folder name, which is part of the address of every request. The provider sees all three; the network on the way does not see the folder name (the connection is
+     * encrypted), but the app does not encrypt it, so it must not hold anything private.
      */
-    const val FOLDER_IN_CLEAR = "The folder name you type is part of the address of every request. The provider sees it and the network on the way does not (the connection is encrypted), but the app does not encrypt it, so keep anything private out of it."
+    const val WHAT_GOES_WITH_THEM = "With the copies go three things your provider sees: your key ID in each request's signature, how big each copy is and when it arrives, and the folder name you type, which is part of the address of every request. " +
+        "The network on the way does not see the folder name (the connection is encrypted), but ${AppInfo.NAME} does not encrypt it, so keep anything private out of it."
 
     fun consentBody(host: String, bucket: String): String =
-        "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. " +
-            "Only what the service needs to take the copies goes with them: your key ID in each request's signature, and how big each copy is and when it arrives. $FOLDER_IN_CLEAR Nothing is sent until you allow this."
+        "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. $WHAT_GOES_WITH_THEM Nothing is sent until you allow this."
 
     const val CONSENT_ALLOW = "Allow and test"
     const val CONSENT_ALLOW_SHORT = "Allow"

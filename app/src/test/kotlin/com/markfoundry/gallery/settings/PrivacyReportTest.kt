@@ -112,7 +112,7 @@ class PrivacyReportTest {
     fun theStatementIsReadFromTheRealPermissionList() {
         val on = PrivacyReport.statement(merged)
         assertEquals("Internet for model downloads and your own cloud backup", on.title)
-        assertEquals("${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent.", on.body)
+        assertEquals("${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent. The folder name you give the backup is part of the address of each request: your provider sees it and the network on the way does not (the connection is encrypted), but ${AppInfo.NAME} does not encrypt it, so keep anything private out of it.", on.body)
         assertTrue(on.connects)
         val off = PrivacyReport.statement(merged - PrivacyReport.INTERNET)
         assertEquals("No internet permission", off.title)
