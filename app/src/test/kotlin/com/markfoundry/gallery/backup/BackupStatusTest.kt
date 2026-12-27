@@ -130,7 +130,7 @@ class BackupStatusTest {
         val run = BackupRun(1_798_106_400_000L, 312, 1_400_000_000, 0, true)
         assertEquals("Last backup: 24 Dec 2026, 312 files, 1.4 GB", BackupStatus.settingsLine(true, run, java.time.ZoneId.of("UTC"), Locale.US))
         assertEquals("No backup yet", BackupStatus.settingsLine(true, null, java.time.ZoneId.of("UTC"), Locale.US))
-        assertEquals("Copy new photos to a drive or folder", BackupStatus.settingsLine(false, null, java.time.ZoneId.of("UTC"), Locale.US))
+        assertEquals("Copy new photos to a drive, a folder or the cloud", BackupStatus.settingsLine(false, null, java.time.ZoneId.of("UTC"), Locale.US))
     }
 
     @Test

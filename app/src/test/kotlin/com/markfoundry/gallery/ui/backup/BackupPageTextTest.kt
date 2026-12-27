@@ -14,6 +14,16 @@ class BackupPageTextTest {
     private val us = Locale.US
 
     @Test
+    fun theCloudLinesSayWhatIsMissingWhatIsAllowedAndWhatTheRunWaitsFor() {
+        assertEquals("The key is missing on this phone. Set it up again.", BackupPageText.cloudDestination(hasKey = false, allowed = true, chargingOnly = true))
+        assertTrue(BackupPageText.cloudDestination(hasKey = true, allowed = false, chargingOnly = true).startsWith("Not allowed."))
+        assertEquals("Encrypted on this phone, then sent over Wi-Fi while charging", BackupPageText.cloudDestination(true, true, true))
+        assertEquals("Encrypted on this phone, then sent over Wi-Fi", BackupPageText.cloudDestination(true, true, false))
+        assertEquals("Waiting for Wi-Fi and the charger", BackupPageText.cloudQueued(true))
+        assertEquals("Waiting for Wi-Fi", BackupPageText.cloudQueued(false))
+    }
+
+    @Test
     fun theFoldersLine() {
         assertEquals("No folders chosen", BackupPageText.folders(emptyList()))
         assertEquals("Camera", BackupPageText.folders(listOf("Camera")))

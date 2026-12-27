@@ -13,6 +13,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -24,6 +25,8 @@ import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaAccess
 import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
+import com.markfoundry.gallery.backup.cloud.CloudSession
+import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.ml.ScanPolicy
 import com.markfoundry.gallery.perf.Perf
@@ -75,25 +78,28 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     private suspend fun runBackup(): Result {
         val app = applicationContext
         val config = BackupStores.config(app).flow.value
-        val tree = config.treeUri ?: return Result.success()
+        val cloud = config.cloudTarget
+        val tree = config.treeUri
+        if (tree == null && cloud == null) return Result.success()
         val auto = inputData.getBoolean(KEY_AUTO, false)
         // An automatic start that waited for a retry (or for the battery) after the user turned "When I open the app" off.
         if (auto && !config.autoOnOpen) {
             Log.i(TAG, "doWork: automatic backup is off now, nothing to do")
             return Result.success()
         }
-        // Stopped by the user or the system, or the destination was changed or forgotten under the run.
-        val stop = { isStopped || BackupStores.config(app).flow.value.treeUri != tree }
+        // Stopped by the user or the system (Android's time limit for this kind of service ends it the same way), or the destination was
+        // changed or forgotten under the run.
+        val stop = { isStopped || BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud } }
         val job = BackupPass.job(auto)
         // A phone that is to be left alone (hot, short of memory, battery saver, a low battery) defers a run, "Back up now" too, before
         // the library is read, the drive listed or a notification shown: WorkManager runs it again after its linear back-off.
         // Nothing sleeps in this job to wait it out.
         if (BackupPass.deferred(Perf.runner, job, stop)) return if (stop()) Result.success() else Result.retry()
-        val targetId = BackupTargetIds.saf(tree)
+        val targetId = cloud ?: BackupTargetIds.saf(tree!!)
         fun ended(result: BackupResult, freeAtEnd: Long? = null) = BackupOutcomes.finished(app, targetId, result, freeAtEnd)
         fun nothing(end: BackupEnd) = ended(BackupResult(end, 0, 0, 0, 0, 0))
 
-        if (!SafGrants.canWrite(app, tree)) {
+        if (tree != null && !SafGrants.canWrite(app, tree)) {
             Log.w(TAG, "doWork: the grant for the destination is gone")
             nothing(BackupEnd.NoAccess)
             return Result.success()
@@ -119,12 +125,23 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             nothing(BackupEnd.VaultImportOpen)
             return Result.success()
         }
-        val target = try {
-            SafBackupTarget(app, Uri.parse(tree))
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "doWork: the destination is not a folder tree, ${e.javaClass.simpleName}")
-            nothing(BackupEnd.NoAccess)
-            return Result.success()
+        val target: BackupTarget = if (cloud != null) {
+            when (val made = CloudSession.target(app, stop)) {
+                is CloudSession.Made.Ready -> made.target
+                is CloudSession.Made.Cannot -> {
+                    Log.w(TAG, "doWork: the cloud destination cannot be used, why=${made.why}")
+                    nothing(BackupEnd.Cloud(made.why))
+                    return Result.success()
+                }
+            }
+        } else {
+            try {
+                SafBackupTarget(app, Uri.parse(tree!!))
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "doWork: the destination is not a folder tree, ${e.javaClass.simpleName}")
+                nothing(BackupEnd.NoAccess)
+                return Result.success()
+            }
         }
 
         val notifier = BackupNotifier(app, id)
@@ -151,13 +168,13 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 ),
             )
         }
-        Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, failed ${result.failed}, too big ${result.skipped}, remaining ${result.remaining}")
+        Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, failed ${result.failed}, too big ${result.skipped}, lost ${result.lost}, remaining ${result.remaining}")
         val free = when (val end = result.end) {
             is BackupEnd.Refused -> end.free
             BackupEnd.DriveFull -> target.freeBytes()
             else -> null
         }
-        val changed = BackupStores.config(app).flow.value.treeUri != tree
+        val changed = BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud }
         return if (result.end == BackupEnd.Stopped) {
             // A cancelled job has the state CANCELLED already; one the system stopped is still running, and WorkManager runs it again.
             val byUser = changed || cancelledByUser()
@@ -319,21 +336,37 @@ object BackupScheduler {
      */
     fun uniqueFor(auto: Boolean): String = if (auto) UNIQUE_AUTO else UNIQUE_NOW
 
-    /** "Back up now", or a run started by opening the app with the drive in ([auto]: not on a low battery). */
+    /**
+     * "Back up now", or a run started by opening the app with the drive in ([auto]: not on a low battery). A run to the cloud also
+     * waits for an unmetered network (Wi-Fi), and for the charger unless the user turned that off ([constraints]).
+     */
     fun start(context: Context, auto: Boolean = false) {
         val app = context.applicationContext
-        val request = OneTimeWorkRequestBuilder<BackupWorker>()
-            .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(auto).build())
-            .setInputData(workDataOf(BackupWorker.KEY_AUTO to auto))
-            // A run that stopped early (the phone said pause, the library did not answer) is tried again after this long, then 2x, 3x
-            // (linear), not after WorkManager's default of 30 s doubling toward hours. Fine here: the request does not need an idle phone.
-            .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
-            .addTag(TAG)
-            .build()
         BackupOutcomes.consumed(app)
-        // Off the main thread: WorkManager's own database.
-        scope.launch { WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request) }
+        // Off the main thread: the stores are read and WorkManager has its own database.
+        scope.launch {
+            val request = OneTimeWorkRequestBuilder<BackupWorker>()
+                .setConstraints(constraints(auto, cloud = BackupStores.config(app).flow.value.isCloud, chargingOnly = CloudStores.config(app).flow.value.chargingOnly))
+                .setInputData(workDataOf(BackupWorker.KEY_AUTO to auto))
+                // A run that stopped early (the phone said pause, the library did not answer) is tried again after this long, then 2x, 3x
+                // (linear), not after WorkManager's default of 30 s doubling toward hours. Fine here: the request does not need an idle phone.
+                .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
+                .addTag(TAG)
+                .build()
+            WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request)
+        }
     }
+
+    /** What a run waits for before it starts: a drive's run only a battery that is not low (automatic); the cloud's also Wi-Fi, and the charger when asked. */
+    internal fun constraints(auto: Boolean, cloud: Boolean, chargingOnly: Boolean): Constraints = Constraints.Builder()
+        .setRequiresBatteryNotLow(auto)
+        .also {
+            if (cloud) {
+                it.setRequiredNetworkType(NetworkType.UNMETERED)
+                it.setRequiresCharging(chargingOnly)
+            }
+        }
+        .build()
 
     /**
      * "When I open the app" was turned off: an automatic start that is only waiting (its retry, or the battery) is cancelled. One

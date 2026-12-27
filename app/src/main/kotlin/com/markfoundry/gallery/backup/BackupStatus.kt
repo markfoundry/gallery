@@ -127,7 +127,7 @@ object BackupStatus {
     fun settingsLine(configured: Boolean, run: BackupRun?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         if (!configured) NOT_SET_UP else BackupText.lastBackup(run, zone, locale)
 
-    const val NOT_SET_UP = "Copy new photos to a drive or folder"
+    const val NOT_SET_UP = "Copy new photos to a drive, a folder or the cloud"
 }
 
 /** How a run's end reads on the backup page. */

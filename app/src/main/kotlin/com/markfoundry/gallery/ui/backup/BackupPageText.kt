@@ -34,6 +34,16 @@ object BackupPageText {
         DestState.NO_ACCESS -> "${AppInfo.NAME} can no longer write here. Choose it again."
     }
 
+    /** What a cloud run that is queued (not running) waits for: Wi-Fi, and the charger when that is asked. */
+    fun cloudQueued(chargingOnly: Boolean): String = if (chargingOnly) "Waiting for Wi-Fi and the charger" else "Waiting for Wi-Fi"
+
+    /** The line under a cloud destination's name: whether it is allowed to send, and the rules of when it does. */
+    fun cloudDestination(hasKey: Boolean, allowed: Boolean, chargingOnly: Boolean): String = when {
+        !hasKey -> "The key is missing on this phone. Set it up again."
+        !allowed -> "Not allowed. ${AppInfo.NAME} sends nothing until you allow this bucket."
+        else -> "Encrypted on this phone, then sent over Wi-Fi" + if (chargingOnly) " while charging" else ""
+    }
+
     /** "12 of 214 files, 40.0 MB of 1.2 GB". */
     fun progress(w: BackupWorkState, locale: Locale = Locale.getDefault()): String {
         if (w.total <= 0) return "Getting ready"

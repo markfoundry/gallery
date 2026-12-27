@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup
 
+import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +18,21 @@ class BackupSchedulerTest {
     @Test
     fun backUpNowAndAnAutomaticStartAreNotTheSameUniqueWork() {
         assertNotEquals(BackupScheduler.uniqueFor(auto = false), BackupScheduler.uniqueFor(auto = true))
+    }
+
+    @Test
+    fun aRunToADriveWaitsForNothingButAnAutomaticOneForTheBatteryAndACloudRunForWifiAndTheCharger() {
+        val drive = BackupScheduler.constraints(auto = false, cloud = false, chargingOnly = true)
+        assertEquals(NetworkType.NOT_REQUIRED, drive.requiredNetworkType)
+        assertFalse(drive.requiresCharging())
+        assertFalse(drive.requiresBatteryNotLow())
+        assertTrue(BackupScheduler.constraints(auto = true, cloud = false, chargingOnly = true).requiresBatteryNotLow())
+        val cloud = BackupScheduler.constraints(auto = false, cloud = true, chargingOnly = true)
+        assertEquals("Wi-Fi only: an unmetered network", NetworkType.UNMETERED, cloud.requiredNetworkType)
+        assertTrue(cloud.requiresCharging())
+        val onBattery = BackupScheduler.constraints(auto = false, cloud = true, chargingOnly = false)
+        assertEquals(NetworkType.UNMETERED, onBattery.requiredNetworkType)
+        assertFalse(onBattery.requiresCharging())
     }
 
     @Test
