@@ -508,7 +508,7 @@ object FreeUpText {
     const val FREED_WHAT_IS_LOST =
         "A copy comes back as a new item in Pictures, in a folder named after the folder it was copied from. " +
             "The picture, and the date and place saved inside the file, are the same. It is not in its old folder or albums, has no tags " +
-            "and is not a favorite, and a date you set in Photos is not restored."
+            "and is not a favorite, and a date you set in ${AppInfo.NAME} is not restored."
 
     /** The copy's place on the drive: folder and name, for the row of a freed photo. */
     fun freedCopyAt(destPath: String): String = "Copy: $destPath"
