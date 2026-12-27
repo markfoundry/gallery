@@ -252,7 +252,7 @@ object BackupMessages {
             )
             com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION -> BackupMessage(
                 BackupMessage.Tone.ERROR, "Could not reach the bucket",
-                before + "Check the connection. The backup goes on from where it stopped.",
+                before + "Check the connection, then try again. A backup goes on from where it stopped.",
             )
             com.markfoundry.gallery.backup.cloud.CloudWhy.NOT_ALLOWED -> BackupMessage(
                 BackupMessage.Tone.ERROR, "Cloud backup is not allowed",
