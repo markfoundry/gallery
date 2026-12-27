@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.actions
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -48,6 +50,19 @@ internal class DialogAnswer(private val timeoutMs: Long = TIMEOUT_MS) {
         waiting?.complete(false)
         waiting = it
         ended = Ended.NONE
+    }
+
+    /**
+     * Shows a write dialog with [launch] on [main] and waits for its answer: true when allowed, false when not, null when it could not be shown. The
+     * wait opens only after a launch that worked, in the same step on the main thread (an answer comes back on the main thread, so none can come in
+     * between); [shown] runs there too. A launch that fails leaves the wait of an earlier write dialog that is still up as it was, so its Allow still
+     * reaches the write that asked instead of being told "Nothing changed".
+     */
+    suspend fun ask(main: CoroutineDispatcher, launch: () -> Unit, shown: () -> Unit = {}): Boolean? {
+        val wait = withContext(main) {
+            if (runCatching(launch).isFailure) null else open().also { shown() }
+        } ?: return null
+        return await(wait)
     }
 
     /** The dialog of [wait] was not shown. */

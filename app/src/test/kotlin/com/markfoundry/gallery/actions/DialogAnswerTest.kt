@@ -153,4 +153,43 @@ class DialogAnswerTest {
         assertEquals("write launcher feeds launchWrite, other launcher feeds launch", 1, Regex("""launchWrite = \{ writeLauncher\.launch\(""").findAll(media).count())
         assertEquals(1, Regex("""launch = \{ otherLauncher\.launch\(""").findAll(media).count())
     }
+
+    @Test
+    fun aWriteDialogThatCouldNotBeShownLeavesTheEarlierOnesWaitAndItsAllowReachesIt() = runBlocking {
+        val dialog = DialogAnswer()
+        // The first write dialog is up and its write waits for it.
+        val first = async(Dispatchers.Default) { dialog.ask(Dispatchers.Unconfined, launch = {}) }
+        withTimeout(5_000) { while (!dialog.isWaiting) delay(5) }
+        // A second write's dialog cannot be shown (the activity is going): "could not ask", and nothing of it runs.
+        var shown = false
+        assertNull(dialog.ask(Dispatchers.Unconfined, launch = { throw IllegalStateException("no activity") }, shown = { shown = true }))
+        assertFalse(shown)
+        assertTrue("the first dialog is still waited for", dialog.isWaiting)
+        assertFalse("and was not answered no", first.isCompleted)
+        // The user's Allow on the first dialog reaches its write.
+        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true, DialogAnswer.Kind.WRITE))
+        assertEquals(true, withTimeout(5_000) { first.await() })
+    }
+
+    @Test
+    fun aWriteDialogThatIsShownOpensItsWaitAfterTheLaunch() = runBlocking {
+        val dialog = DialogAnswer()
+        val steps = ArrayList<String>()
+        val write = async(Dispatchers.Default) {
+            dialog.ask(Dispatchers.Unconfined, launch = { steps += "launch:" + dialog.isWaiting }, shown = { steps += "shown:" + dialog.isWaiting })
+        }
+        withTimeout(5_000) { while (!dialog.isWaiting) delay(5) }
+        assertEquals("no wait while it launches; the wait is open when it is shown", listOf("launch:false", "shown:true"), steps)
+        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(false, DialogAnswer.Kind.WRITE))
+        assertEquals(false, withTimeout(5_000) { write.await() })
+    }
+
+    @Test
+    fun theWriteRequestOpensItsWaitOnlyThroughAsk() {
+        val media = SourceScan.code(SourceScan.files().single { it.first == "actions/MediaActions.kt" }.second)
+        val at = media.indexOf("private suspend fun askWrite(")
+        val body = media.substring(at, SourceScan.close(media, media.indexOf('{', at)))
+        assertTrue(body.contains("DIALOG.ask(Dispatchers.Main.immediate, launch = { launchWrite(request.intentSender) }, shown = { asking?.value = true })"))
+        assertFalse("no wait is opened before the launch", Regex("""DIALOG\.(open|close|await)\(""").containsMatchIn(media))
+    }
 }

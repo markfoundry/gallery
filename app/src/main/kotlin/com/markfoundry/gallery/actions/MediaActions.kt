@@ -331,13 +331,8 @@ class MediaActions internal constructor(
      */
     private suspend fun askWrite(items: List<MediaItem>): Boolean? {
         val request = runCatching { MediaStore.createWriteRequest(resolver, items.map { it.uri }) }.getOrNull() ?: return null
-        val answer = DIALOG.open()
-        val shown = withContext(Dispatchers.Main.immediate) {
-            runCatching { launchWrite(request.intentSender) }.isSuccess.also { ok ->
-                if (ok) asking?.value = true else DIALOG.close(answer)
-            }
-        }
-        return if (shown) DIALOG.await(answer) else null
+        // The wait opens only once the dialog showed: a launch that fails must not answer an earlier write dialog still up with "no".
+        return DIALOG.ask(Dispatchers.Main.immediate, launch = { launchWrite(request.intentSender) }, shown = { asking?.value = true })
     }
 
     private fun collectionOf(item: MediaItem): Uri =
