@@ -155,6 +155,11 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- The backup notification's Stop button: an explicit intent from the app itself, so it is not exported. It calls the same counted stop as the page's. -->
+        <receiver
+            android:name=".backup.BackupStopReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

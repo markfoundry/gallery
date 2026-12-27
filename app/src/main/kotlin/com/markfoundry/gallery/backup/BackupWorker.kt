@@ -33,7 +33,6 @@ import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.ml.ScanPolicy
 import com.markfoundry.gallery.perf.Perf
-import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -162,7 +161,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
 
-        val notifier = BackupNotifier(app, id)
+        val notifier = BackupNotifier(app)
         val foreground = goForeground(notifier)
         val engine = BackupEngine(target, BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)
         val vaultOpen = VaultImportHold.watcher(vaultDir)
@@ -232,7 +231,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     }
 
     /** Asked for by WorkManager when it runs this work in the foreground itself (Android 11). */
-    override suspend fun getForegroundInfo(): ForegroundInfo = BackupNotifier(applicationContext, id).info(BackupNotices.of(null))
+    override suspend fun getForegroundInfo(): ForegroundInfo = BackupNotifier(applicationContext).info(BackupNotices.of(null))
 
     /** Android may refuse (the work began in the background, or today's dataSync time is used up): it then runs as plain work. */
     private suspend fun goForeground(notifier: BackupNotifier): Boolean = try {
@@ -267,9 +266,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
  * A backup's progress notification: its own quiet channel, counts only, a Stop action, and a tap opens the app. The
  * channel and both intents are made once for a run; each update only builds the text and the bar.
  */
-internal class BackupNotifier(private val context: Context, workId: UUID) {
+internal class BackupNotifier(private val context: Context) {
     private val open: PendingIntent = openApp(context)
-    private val stop: PendingIntent = WorkManager.getInstance(context).createCancelPendingIntent(workId)
+    private val stop: PendingIntent = BackupStopReceiver.pending(context)
 
     init {
         val channel = NotificationChannelCompat.Builder(BackupNotices.CHANNEL_ID, NotificationManagerCompat.IMPORTANCE_LOW)
@@ -550,11 +549,18 @@ object BackupScheduler {
 
     /** "Stop": what was copied stays, and the next run goes on from there. */
     fun stop(context: Context) {
-        stops.incrementAndGet()
-        retryGate.cancelling { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }
+        stopCounted { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }
         // A "Paused: ..." line left by a deferred start says nothing once nothing will run.
         Perf.status.clear(BackupPass.JOB)
     }
+
+    /** What makes a Stop a Stop: it is counted ([stops], for a re-application that is about to start work) and its cancel is issued under the gate (for a retry about to be queued). */
+    internal fun stopCounted(cancelAll: () -> Unit) {
+        stops.incrementAndGet()
+        retryGate.cancelling(cancelAll)
+    }
+
+    internal fun stopsCount(): Long = stops.get()
 
     /**
      * Stops the run and returns once it has left its work, for a change that must not happen under a run (a new
