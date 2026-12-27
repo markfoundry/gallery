@@ -261,10 +261,14 @@ fun SettingsScreen(
         }
     }
 
+    // Each page keeps its scroll position for Back into it; opening a page afresh starts at the top.
+    val holder = rememberSaveableStateHolder()
+
     fun openPage(page: Page, key: String?) {
         focus.clearFocus()
         forward = true
         highlight = key
+        holder.removeState(page.key)
         stack = stack + page.key
     }
 
@@ -392,7 +396,6 @@ fun SettingsScreen(
         focus.clearFocus()
     }
 
-    val holder = rememberSaveableStateHolder()
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0),
