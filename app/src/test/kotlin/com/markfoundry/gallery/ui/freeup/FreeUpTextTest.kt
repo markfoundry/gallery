@@ -372,8 +372,11 @@ class FreeUpTextTest {
         assertEquals("Their only copy is the one on Backup SSD, checked between 3 Jan 2027 and 15 Jan 2027. Keep it safe.", FreeUpText.freedOnlyCopy(drive, day1..day2, UTC, US))
         assertEquals("This phone now has 63.0 GB free.", FreeUpText.phoneFree(63_000_000_000L, US))
         val how = FreeUpText.freedHowToGetBack(drive)
-        assertTrue(how, how.contains("Put them back") && how.contains("Restore in Trash") && how.contains("Copy to phone") && how.contains("copied back from $drive"))
+        // Freed up has no "Put them back" button (that is the Result page's): the way back it names is Restore in Trash.
+        assertTrue(how, !how.contains("Put them back") && how.contains("Restore in Trash") && how.contains("Copy to phone") && how.contains("copied back from $drive"))
         assertEquals("January 2027", FreeUpText.month(1_800_000_000_000L, UTC, US))
+        // The month as a title on its own (nominative), not inside a date: some languages spell the two differently.
+        assertEquals("январь 2027", FreeUpText.month(1_800_000_000_000L, UTC, java.util.Locale.forLanguageTag("ru")))
         assertEquals("120 items, 1.2 GB", FreeUpText.monthLine(120, 1_200_000_000L, US))
     }
 
@@ -419,11 +422,13 @@ class FreeUpTextTest {
     }
 
     @Test
-    fun aStoppedMoveCountsALateLandingAmongTheMoved() {
+    fun aStoppedMoveSaysWhatMovedAndTheLateLandingIsSaidByItsOwnLine() {
         val r = MoveResult(MoveEnd.STOPPED, moved = 3, landedEarlier = 2, notMoved = 5)
-        assertEquals("Stopped: 5 moved to Trash. 5 items stay on this phone, not moved yet.", FreeUpText.moveEnded(r, drive, 0, UTC, US))
+        // The headline says "Moved 3": the line under it says 3 too, and the 2 that an earlier request moved have their own line.
+        assertEquals("Stopped: 3 moved to Trash. 5 items stay on this phone, not moved yet.", FreeUpText.moveEnded(r, drive, 0, UTC, US))
+        assertEquals("2 were moved by an earlier request and are in Trash too.", FreeUpText.leftLines(r, drive, US).single())
         // Nothing left over: no claim about the rest.
-        assertEquals("Stopped: 5 moved to Trash.", FreeUpText.moveEnded(r.copy(notMoved = 0), drive, 0, UTC, US))
+        assertEquals("Stopped: 3 moved to Trash.", FreeUpText.moveEnded(r.copy(notMoved = 0), drive, 0, UTC, US))
     }
 
     @Test
@@ -443,22 +448,22 @@ class FreeUpTextTest {
         // Some are still in Trash (a request was declined, or Android takes 200 a time): said so, with the way to the rest.
         assertEquals("Put back 200 of 500 items. 300 are still in Trash. Tap Put them back again for them.", FreeUpText.putBackDone(PutBackResult(200, 500, 300), US))
         assertEquals("Put back 4 of 5 items. 1 is still in Trash. Tap Put them back again for it.", FreeUpText.putBackDone(PutBackResult(4, 5, 1), US))
-        // Gone only (emptied or deleted before): said with its count, and nothing is said to be in Trash or put back again.
-        assertEquals("Put back 5 of 8 items. 3 were already gone from Trash.", FreeUpText.putBackDone(PutBackResult(5, 8, 0, gone = 3), US))
-        assertEquals("Put back 7 of 8 items. 1 was already gone from Trash.", FreeUpText.putBackDone(PutBackResult(7, 8, 0, gone = 1), US))
-        assertEquals("Nothing was put back. 8 were already gone from Trash.", FreeUpText.putBackDone(PutBackResult(0, 8, 0, gone = 8), US))
+        // Gone only: said with the engine's own words (an item can be still in Trash, but changed, or put there again with a new date: never "gone" alone), and nothing is said to be in Trash or put back again.
+        assertEquals("Put back 5 of 8 items. 3 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are.", FreeUpText.putBackDone(PutBackResult(5, 8, 0, gone = 3), US))
+        assertEquals("Put back 7 of 8 items. 1 is no longer in Trash as Free up space left it (deleted, or moved there again), so it stays as it is.", FreeUpText.putBackDone(PutBackResult(7, 8, 0, gone = 1), US))
+        assertEquals("Nothing was put back. 8 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are.", FreeUpText.putBackDone(PutBackResult(0, 8, 0, gone = 8), US))
         // Gone and still in Trash: both counts, and only the ones still in Trash get the way to put them back.
         assertEquals(
-            "Nothing was put back yet. 3 were already gone from Trash. 5 items are still in Trash. Tap Put them back to try again.",
+            "Nothing was put back yet. 3 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are. 5 items are still in Trash. Tap Put them back to try again.",
             FreeUpText.putBackDone(PutBackResult(0, 8, 5, gone = 3), US),
         )
         // All three: what came back, what was gone, what is still in Trash. They add up to the total the engine asked for.
         assertEquals(
-            "Put back 200 of 500 items. 50 were already gone from Trash. 250 are still in Trash. Tap Put them back again for them.",
+            "Put back 200 of 500 items. 50 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are. 250 are still in Trash. Tap Put them back again for them.",
             FreeUpText.putBackDone(PutBackResult(200, 500, 250, gone = 50), US),
         )
         assertEquals(
-            "Put back 4 of 6 items. 1 was already gone from Trash. 1 is still in Trash. Tap Put them back again for it.",
+            "Put back 4 of 6 items. 1 is no longer in Trash as Free up space left it (deleted, or moved there again), so it stays as it is. 1 is still in Trash. Tap Put them back again for it.",
             FreeUpText.putBackDone(PutBackResult(4, 6, 1, gone = 1), US),
         )
         // Busy says only that: no count is claimed from a result that asked nothing.

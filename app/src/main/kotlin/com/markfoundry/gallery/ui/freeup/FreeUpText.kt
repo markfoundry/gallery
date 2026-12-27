@@ -166,6 +166,9 @@ object FreeUpText {
 
     const val COULD_NOT_READ = "Could not read the list of backed-up photos. Try again."
 
+    /** Something the engine threw on while a button was working: said once, the state is read again. */
+    const val DID_NOT_WORK = "That did not work. Try again."
+
     // ---- Why it cannot start (design 2.4) ----
 
     fun refusal(r: FreeUpRefusal, drive: String): String {
@@ -368,11 +371,11 @@ object FreeUpText {
         val stay = r.notMoved
         return when (r.end) {
             MoveEnd.DONE ->
-                if (stay > 0) "${n(r.moved + r.landedEarlier, locale)} moved to Trash. ${items(stay, locale)} ${stays(stay)} on this phone$until, not moved yet." else null
+                if (stay > 0) "${n(r.moved, locale)} moved to Trash. ${items(stay, locale)} ${stays(stay)} on this phone$until, not moved yet." else null
             MoveEnd.DECLINED ->
                 if (r.moved == 0) "${items(stay, locale)} ${stays(stay)} on this phone$until." else "The next batch was not allowed. ${items(stay, locale)} ${stays(stay)} on this phone$until."
             MoveEnd.STOPPED ->
-                "Stopped: ${n(r.moved + r.landedEarlier, locale)} moved to Trash." +
+                "Stopped: ${n(r.moved, locale)} moved to Trash." +
                     if (stay > 0) " ${items(stay, locale)} ${stays(stay)} on this phone$until, not moved yet." else ""
             MoveEnd.COULD_NOT_ASK -> "Could not ask Android. Try again."
             MoveEnd.NO_ANSWER -> NO_ANSWER
@@ -437,7 +440,14 @@ object FreeUpText {
             r.stillInTrash > 0 -> "Nothing was put back yet."
             else -> "Nothing was put back."
         }
-        val gone = if (r.gone > 0) " ${n(r.gone, locale)} ${if (r.gone == 1) "was" else "were"} already gone from Trash." else ""
+        // The engine's own words: not "gone" (an item can be in Trash still, changed, or put there again with a new date), but what is true.
+        val gone = if (r.gone > 0) {
+            val one = r.gone == 1
+            " ${n(r.gone, locale)} ${if (one) "is" else "are"} no longer in Trash as Free up space left ${if (one) "it" else "them"} (deleted, or moved there again), " +
+                "so ${if (one) "it stays" else "they stay"} as ${if (one) "it is" else "they are"}."
+        } else {
+            ""
+        }
         val still = when {
             r.stillInTrash <= 0 -> ""
             r.back > 0 -> " ${n(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Tap Put them back again for ${if (r.stillInTrash == 1) "it" else "them"}."
@@ -449,7 +459,8 @@ object FreeUpText {
     // ---- What is in Trash, what was freed (Choose, card, Freed up) ----
 
     fun inTrash(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
-        val by = if (endsSec > 0) " Android empties it by itself on ${day(endsSec, zone, locale)}." else ""
+        // The earliest date in a Trash that may hold several moves: the first of them, not all.
+        val by = if (endsSec > 0) " Android starts emptying it by itself from ${day(endsSec, zone, locale)}." else ""
         return "${SizeFormat.bytes(bytes, locale)} in Trash. Empty Trash to get the space.$by"
     }
 
@@ -529,7 +540,7 @@ object FreeUpText {
 
     /** How a photo comes back, for the drive's section: still in Trash, or already emptied. */
     fun freedHowToGetBack(drive: String?): String =
-        "A photo still in Trash comes back with ${actionLabel(FreeUpAction.PUT_BACK)} or Restore in Trash. " +
+        "A photo still in Trash comes back with Restore in Trash. " +
             "A photo already emptied from Trash can be copied back from ${driveOr(drive)}: open it from its row, pick it and use ${DriveText.COPY}."
 
     /** What a copy from the drive is not (design 2.5's put-back is not built): said as it is, never as "the photo is back". */
@@ -550,7 +561,7 @@ object FreeUpText {
         if (count == 1) "1 item is in Trash. It is listed here once Trash is emptied." else "${n(count, locale)} items are in Trash. They are listed here once Trash is emptied."
 
     fun month(freedAtMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-        DateTimeFormatter.ofPattern("MMMM yyyy", locale).format(Instant.ofEpochMilli(freedAtMs).atZone(zone))
+        DateTimeFormatter.ofPattern("LLLL yyyy", locale).format(Instant.ofEpochMilli(freedAtMs).atZone(zone))
 
     fun monthLine(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String = "${items(count, locale)}, ${SizeFormat.bytes(bytes, locale)}"
 
