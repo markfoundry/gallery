@@ -33,7 +33,10 @@ class CloudIndex(
     private val journal: File?,
     private val state: CloudState = CloudState(null),
     private val random: () -> ByteArray = { Rng.bytes(16) },
+    /** [CloudKeys.stamp] of the destination: the journal's records are sealed for it, so another place's or another key's are not read. */
+    stamp: String = "",
 ) {
+    private val ad = "gcb1/journal/$stamp".toByteArray()
     private val pending = ArrayList<CloudEntry>()
     private var loaded = false
     private var known: MutableSet<String>? = null
@@ -59,9 +62,10 @@ class CloudIndex(
                         break // a record cut short by a kill: the entry was never counted as written
                     }
                     try {
-                        CloudEntry.fromJson(String(Gcm.open(key, blob, AD), Charsets.UTF_8))?.let(pending::add)
+                        CloudEntry.fromJson(String(Gcm.open(key, blob, ad), Charsets.UTF_8))?.let(pending::add)
                     } catch (_: GeneralSecurityException) {
-                        break
+                        // A record that does not open (another place's, another key's, a changed byte) is left out; the ones after it are still read.
+                        continue
                     }
                 }
             }
@@ -90,7 +94,7 @@ class CloudIndex(
         file.parentFile?.mkdirs()
         val key = keys.journal()
         try {
-            val blob = Gcm.seal(key, entry.toJson().toByteArray(Charsets.UTF_8), AD)
+            val blob = Gcm.seal(key, entry.toJson().toByteArray(Charsets.UTF_8), ad)
             FileOutputStream(file, true).use { out ->
                 out.write(java.nio.ByteBuffer.allocate(4).putInt(blob.size).array())
                 out.write(blob)
@@ -189,6 +193,5 @@ class CloudIndex(
         const val SEGMENT = 256
         const val FLUSH_EVERY = 200
         private const val MAX_RECORD = 64 * 1024
-        private val AD = "gcb1/journal".toByteArray()
     }
 }

@@ -40,7 +40,7 @@ class CloudIndexTest {
     }
 
     @Test
-    fun aChangedJournalByteEndsTheReadingThereAndFlushStillWorks() {
+    fun aChangedJournalByteLeavesThatRecordOutAndTheOnesAfterItAreStillRead() {
         val index = rig.index()
         for (n in 1..3) index.add(entry(n))
         val bytes = rig.journal.readBytes()
@@ -48,9 +48,42 @@ class CloudIndexTest {
         bytes[second + 20] = (bytes[second + 20].toInt() xor 1).toByte()
         rig.journal.writeBytes(bytes)
         val again = rig.index()
-        assertEquals(1, again.pendingCount())
+        assertEquals("the first and the third", 2, again.pendingCount())
         again.flush()
-        assertEquals(1, rig.indexEntries().size)
+        assertEquals(setOf(entry(1).id, entry(3).id), rig.indexEntries().map { it.id }.toSet())
+    }
+
+    @Test
+    fun recordsWrittenForAnotherPlaceOrKeyAreNotReadAndTheOnesAroundThemAre() {
+        val here = rig.keys.stamp("cloud:127.0.0.1/photos/phone/")
+        val elsewhere = rig.keys.stamp("cloud:127.0.0.1/photos/other/")
+        val otherKey = CloudKeys(CloudRepo.newMaster()).stamp("cloud:127.0.0.1/photos/phone/")
+        assertEquals(32, here.length)
+        assertTrue("a place and a key each change the stamp", setOf(here, elsewhere, otherKey).size == 3)
+        // One journal file, three writers: a destination that was changed under a run that was still going.
+        CloudIndex(rig.s3(), rig.keys, rig.journal, CloudState(null), stamp = here).add(entry(1))
+        CloudIndex(rig.s3(), rig.keys, rig.journal, CloudState(null), stamp = elsewhere).add(entry(2))
+        CloudIndex(rig.s3(), rig.keys, rig.journal, CloudState(null), stamp = here).add(entry(3))
+        assertEquals(setOf(entry(1).id, entry(3).id), CloudIndex(rig.s3(), rig.keys, rig.journal, CloudState(null), stamp = here).also { it.flush() }.readAll().map { it.id }.toSet())
+        assertEquals("the other place's record stays unread", 0, CloudIndex(rig.s3(), rig.keys, rig.journal, CloudState(null), stamp = otherKey).pendingCount())
+    }
+
+    @Test
+    fun aStateFileWrittenForAnotherPlaceOrKeyIsAFreshOneAndOnlyItsOwnIsKept() {
+        val f = File(tmp.root, "stamped.json")
+        val mine = CloudState(f, "stamp-a")
+        mine.add("o/a", "id1")
+        mine.setReconciled(1234, 7, listOf("a".repeat(64)), 2)
+        assertEquals(1234L, CloudState(f, "stamp-a").reconciledAtMs())
+        assertEquals(listOf("o/a" to "id1"), CloudState(f, "stamp-a").all())
+        val other = CloudState(f, "stamp-b")
+        assertTrue(other.all().isEmpty())
+        assertEquals(0L, other.reconciledAtMs())
+        assertFalse(other.seqKnown())
+        assertTrue(other.lostIds().isEmpty())
+        // A file with no stamp at all (written before the stamp, or by a stale writer) is not this one's either.
+        val old = File(tmp.root, "old.json").also { CloudState(it).add("o/b", "id9") }
+        assertTrue(CloudState(old, "stamp-a").all().isEmpty())
     }
 
     @Test

@@ -12,7 +12,7 @@ import org.json.JSONObject
  * secret): the multipart uploads this phone began and has not finished (so a run after a kill can abort them), when the bucket's
  * index was last checked against its objects, and the number the next index segment gets.
  */
-class CloudState(private val file: File?) {
+class CloudState(private val file: File?, private val stamp: String? = null) {
     private val uploads = LinkedHashSet<String>()
     private var reconciled = 0L
     private var seq = 1
@@ -27,6 +27,8 @@ class CloudState(private val file: File?) {
         val f = file?.takeIf { it.isFile } ?: return
         try {
             val o = JSONObject(f.readText())
+            // A file written for another repository or place (the destination was changed under a run that was still writing) is not this one's.
+            if (stamp != null && o.optString("stamp") != stamp) return
             o.optJSONArray("uploads")?.let { a -> for (i in 0 until a.length()) uploads += a.getString(i) }
             reconciled = o.optLong("reconciledAt")
             seq = o.optInt("nextSeq", 1).coerceAtLeast(1)
@@ -45,7 +47,7 @@ class CloudState(private val file: File?) {
         FileOutputStream(tmp).use {
             it.write(
                 JSONObject().put("uploads", JSONArray(uploads.toList())).put("reconciledAt", reconciled).put("nextSeq", seq)
-                    .put("lost", JSONArray(lost.toList())).put("damaged", damaged).toString().toByteArray(),
+                    .put("lost", JSONArray(lost.toList())).put("damaged", damaged).also { if (stamp != null) it.put("stamp", stamp) }.toString().toByteArray(),
             )
             it.fd.sync()
         }

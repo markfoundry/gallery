@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.util.Size
+import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.PrivateFoldersStore
@@ -35,7 +36,7 @@ object CloudStores {
 
     fun journal(context: Context): File = File(context.applicationContext.noBackupFilesDir, JOURNAL_FILE)
 
-    fun state(context: Context): CloudState = CloudState(File(context.applicationContext.noBackupFilesDir, STATE_FILE))
+    fun state(context: Context, stamp: String? = null): CloudState = CloudState(File(context.applicationContext.noBackupFilesDir, STATE_FILE), stamp)
 
     /** What a destination leaves on the phone that belongs to its own keys: the index journal and the state. */
     fun forgetLocal(context: Context) {
@@ -109,9 +110,11 @@ object CloudSession {
         val s3 = client(config, { BucketCredentials(secrets.keyId, secrets.secret) }, consent, stop) ?: return Made.Cannot(CloudWhy.WRONG_ENDPOINT)
         val keys = CloudKeys(secrets.master)
         val privateFolders = PrivateFoldersStore.of(app)
-        val state = CloudStores.state(app)
+        // The phone's records of this destination are stamped for this key and this place: a run that outlives a change of destination cannot leave its records for the next.
+        val stamp = keys.stamp(BackupTargetIds.cloud(config.host, config.bucket, config.prefix))
+        val state = CloudStores.state(app, stamp)
         val target = BucketBackupTarget(
-            s3, keys, secrets.code, CloudIndex(s3, keys, CloudStores.journal(app), state), state,
+            s3, keys, secrets.code, CloudIndex(s3, keys, CloudStores.journal(app), state, stamp = stamp), state,
             AndroidThumbnails(app), { source -> privateFolders.flow.value.isMarked(source.relativePath) }, CloudDestination(config.host, config.bucket, config.prefix),
         )
         return Made.Ready(target)

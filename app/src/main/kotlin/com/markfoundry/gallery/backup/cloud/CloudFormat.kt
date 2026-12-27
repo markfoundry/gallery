@@ -311,6 +311,7 @@ class CloudKeys(master: ByteArray) {
     private val idKey = hkdfSha256(master, ByteArray(32), "gcb1/id".toByteArray(), 32)
     private val macKey = hkdfSha256(master, ByteArray(32), "gcb1/mac".toByteArray(), 32)
     private val journalKey = hkdfSha256(master, ByteArray(32), "gcb1/journal".toByteArray(), 32)
+    private val stampKey = hkdfSha256(master, ByteArray(32), "gcb1/stamp".toByteArray(), 32)
 
     private fun hmac(key: ByteArray, vararg parts: ByteArray): ByteArray {
         val mac = Mac.getInstance("HmacSHA256")
@@ -330,6 +331,13 @@ class CloudKeys(master: ByteArray) {
     fun tag(id: ByteArray, size: Long, modifiedMs: Long): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(hmac(macKey, "gcb1/m".toByteArray(), id, u64(size), u64(modifiedMs)).copyOf(16))
 
+    /**
+     * What the phone's own records of one destination (the index journal, the state file) are stamped with: a keyed hash of the destination's
+     * ledger id ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]), so a record is only read for the repository (this master key) and
+     * the place (host, bucket, folder) it was written for. Not reversible: nothing of the key or the place can be got from it.
+     */
+    fun stamp(targetId: String): String = hex(hmac(stampKey, "gcb1/stamp".toByteArray(), targetId.toByteArray(Charsets.UTF_8)).copyOf(16))
+
     internal fun objectKey(kind: Int, id: ByteArray, salt: ByteArray): ByteArray = CloudFormat.objectKey(master, kind, id, salt)
 
     internal fun master(): ByteArray = master.copyOf()
@@ -341,6 +349,7 @@ class CloudKeys(master: ByteArray) {
         idKey.fill(0)
         macKey.fill(0)
         journalKey.fill(0)
+        stampKey.fill(0)
     }
 
     companion object {
