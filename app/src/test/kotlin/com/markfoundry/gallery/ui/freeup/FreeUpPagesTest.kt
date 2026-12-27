@@ -537,8 +537,14 @@ class FreeUpPagesTest {
     @Test
     fun whatChangedBetweenTheCheckAndTheMoveIsCountedAndNeverMoved() {
         val r = MoveResult(MoveEnd.DONE, moved = 100, movedBytes = 1, changed = 18, alreadyInTrash = 3, putBack = 1, batch = "m1")
-        val texts = page(loaded(summary = inTrashSummary).copy(result = r)).texts()
-        assertTrue(texts.contains("18 changed since the check and have no checked copy now. They are on this phone or in Trash."))
+        val p = page(loaded(summary = inTrashSummary).copy(result = r))
+        val texts = p.texts()
+        // Straight under the headline, as a warning, and with no invitation to empty Trash while it stands.
+        val note = p.blocks[1] as FreeUpBlock.Note
+        assertEquals("18 photos changed after their copies were checked. Any of them in Trash has no checked copy. Restore them in Trash before Trash is emptied.", note.text)
+        assertEquals(NoteTone.WARNING, note.tone)
+        assertFalse(texts.contains(FreeUpText.emptyTrashNow()))
+        assertEquals("Put them back does not cover a changed photo, so the warning does not send anyone to it", -1, note.text.indexOf("Put them back"))
         assertTrue(texts.contains("Left alone: 3 were already in Trash or are no longer on this phone."))
         assertTrue(texts.contains("1 changed while it was moved and was put back."))
     }
@@ -656,9 +662,11 @@ class FreeUpPagesTest {
         // As the engine writes it: the earlier batches are IN_TRASH in the journal, the last one is still MOVING.
         val p = page(loaded(summary = aSummary(verified = 30, verifiedBytes = 30_000, inTrash = 80, inTrashBytes = 80_000, moving = 40)).copy(result = r))
         assertEquals("Moved 120 items to Trash.", p.headline().big)
-        assertEquals(listOf(FreeUpText.NO_ROOM), p.notes().map { it.text })
-        assertEquals(NoteTone.WARNING, p.notes().single().tone)
-        assertTrue("no button offers to move again", p.notes().single().actions.isEmpty())
+        // The changed photos come first, straight under the headline; the ending after them.
+        assertEquals(listOf(FreeUpText.changedAfterCheck(2, US), FreeUpText.NO_ROOM), p.notes().map { it.text })
+        val ending = p.notes().single { it.text == FreeUpText.NO_ROOM }
+        assertEquals(NoteTone.WARNING, ending.tone)
+        assertTrue("no button offers to move again", ending.actions.isEmpty())
         assertTrue(p.texts().contains("3 changed while they were moved and were put back."))
         val said = p.notes().map { it.text } + p.texts() + listOfNotNull(p.headline().big, p.headline().sub)
         assertTrue("nothing says it is finished", said.none { it.contains("done", ignoreCase = true) || it.contains("all of", ignoreCase = true) })
@@ -683,7 +691,7 @@ class FreeUpPagesTest {
         val r = MoveResult(MoveEnd.DONE, moved = 0, changed = 2, batch = "")
         val p = page(loaded(summary = aSummary(inTrash = 2, inTrashBytes = 1_000L)).copy(result = r))
         assertEquals(FreeUpStep.RESULT, p.step)
-        assertTrue(p.texts().contains("2 changed since the check and have no checked copy now. They are on this phone or in Trash."))
+        assertEquals(FreeUpText.changedAfterCheck(2, US), p.notes().first().text)
         assertFalse("nothing moved: no promise of space", p.texts().contains(FreeUpText.emptyTrashNow()))
         assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
         assertTrue("nothing here says they stay on the phone", p.texts().none { it.contains("changed") && it.contains("stay on this phone") })

@@ -377,6 +377,9 @@ object FreeUpPages {
             r.landedEarlier > 0 -> add(FreeUpBlock.Headline(FreeUpText.NOTHING_NEW_MOVED, null, live = true))
             else -> add(FreeUpBlock.Headline(FreeUpText.nothingMoved(), null, live = true))
         }
+        // A photo that changed before its move was seen and was not put back is in Trash with no checked copy: said straight under the headline,
+        // in the page's loudest tone, and the page does not invite emptying Trash while it stands.
+        if (r.changed > 0) add(FreeUpBlock.Note(FreeUpText.changedAfterCheck(r.changed, locale), NoteTone.WARNING))
         // What "Put them back" said when some are still in Trash (the result stays, with its button, for the rest).
         val inTrashNow = !ui.moveFailed && r.moved + r.landedEarlier > 0
         // A changed photo that was moved before its change was seen, and whose Restore was declined, is in Trash with no checked copy.
@@ -401,7 +404,7 @@ object FreeUpPages {
         if (!ui.moveFailed) FreeUpText.leftLines(if (nothingWaits) r.copy(waiting = 0) else r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
         if (settledLate && r.moved > 0) add(FreeUpBlock.Text(FreeUpText.WAITING_SETTLED))
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
-        if (inTrashNow) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
+        if (inTrashNow && r.changed == 0) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
         val primary = if (trashHoldsSome) act(FreeUpAction.OPEN_TRASH, locale = locale) else null
         val secondary = buildList {
             if (r.batch.isNotEmpty() && (r.moved > 0 || waited) && (s.inTrash > 0 || s.moving > 0)) {

@@ -418,12 +418,22 @@ object FreeUpText {
     // No line here says "N of M": a photo whose Restore was declined after a late Allow is in no count of the result, so a total made
     // of the counts could be one short. Each line says its own count.
 
+    /**
+     * The warning for photos that changed after their copy was checked: one that was moved before its change was seen, and whose Restore was
+     * declined, is in Trash with no checked copy. Put them back does not cover it (it takes out only what the move left as checked), so the
+     * way back said here is Restore in Trash.
+     */
+    fun changedAfterCheck(count: Int, locale: Locale = Locale.getDefault()): String =
+        if (count == 1) {
+            "1 photo changed after its copy was checked. If it is in Trash it has no checked copy. Restore it in Trash before Trash is emptied."
+        } else {
+            "${n(count, locale)} photos changed after their copies were checked. Any of them in Trash has no checked copy. Restore them in Trash before Trash is emptied."
+        }
+
     /** The counts of what was left alone, each one only when it is not zero. */
     fun leftLines(r: MoveResult, drive: String, locale: Locale = Locale.getDefault()): List<String> {
         val d = drive(drive)
         return buildList {
-            // A changed photo that was moved before its change was seen and could not be put back is in Trash: never "stays on this phone".
-            if (r.changed > 0) add("${n(r.changed, locale)} changed since the check and ${if (r.changed == 1) "has" else "have"} no checked copy now. ${if (r.changed == 1) "It is" else "They are"} on this phone or in Trash.")
             if (r.notOffered > 0) {
                 val one = r.notOffered == 1
                 add(

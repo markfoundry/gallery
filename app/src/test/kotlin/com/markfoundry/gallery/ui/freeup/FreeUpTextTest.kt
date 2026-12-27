@@ -30,6 +30,8 @@ class FreeUpTextTest {
     private fun everyText(): List<String> = buildList {
         val r = MoveResult(MoveEnd.DONE, moved = 3, movedBytes = 5_000_000, trashEndsSec = 1_800_000_000L, notMoved = 2, changed = 1, inUse = 1, copyMissing = 1, alreadyInTrash = 1, putBack = 1, waiting = 1, batch = "m1", notOffered = 1, landedEarlier = 1)
         for (reason in KeptReason.entries) add(FreeUpText.kept(reason, 5, drive, 30, US))
+        add(FreeUpText.changedAfterCheck(1, US))
+        add(FreeUpText.changedAfterCheck(18, US))
         for (reason in FreeUpRefusal.entries) add(FreeUpText.refusal(reason, drive))
         for (end in CheckEnd.entries) FreeUpText.checkEnded(end, 12, drive, US)?.let(::add)
         for (end in MoveEnd.entries) FreeUpText.moveEnded(r.copy(end = end), drive, 1_800_000_000_000L, UTC, US)?.let(::add)
@@ -408,11 +410,23 @@ class FreeUpTextTest {
     }
 
     @Test
+    fun theWarningForChangedPhotosSaysWhatIsTrueAndWhatToDo() {
+        assertEquals(
+            "1 photo changed after its copy was checked. If it is in Trash it has no checked copy. Restore it in Trash before Trash is emptied.",
+            FreeUpText.changedAfterCheck(1, US),
+        )
+        assertEquals(
+            "18 photos changed after their copies were checked. Any of them in Trash has no checked copy. Restore them in Trash before Trash is emptied.",
+            FreeUpText.changedAfterCheck(18, US),
+        )
+        assertEquals("1,200 photos changed", FreeUpText.changedAfterCheck(1_200, US).substringBefore(" after"))
+    }
+
+    @Test
     fun whatWasLeftAloneIsCountedInPlainWords() {
         val r = MoveResult(MoveEnd.DONE, moved = 10, changed = 18, inUse = 2, copyMissing = 3, alreadyInTrash = 3, putBack = 1, waiting = 4, notOffered = 5, landedEarlier = 6)
         assertEquals(
             listOf(
-                "18 changed since the check and have no checked copy now. They are on this phone or in Trash.",
                 "5 are not offered any more, so they were not moved: since the check they were put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.",
                 "2 are in use by another change and stay on this phone.",
                 "3 did not match their copy on Backup SSD at the last look and stay on this phone.",
@@ -484,7 +498,6 @@ class FreeUpTextTest {
         val lines = FreeUpText.leftLines(MoveResult(MoveEnd.DONE, changed = 1, inUse = 1, copyMissing = 1, notOffered = 1), drive, US)
         assertEquals(
             listOf(
-                "1 changed since the check and has no checked copy now. It is on this phone or in Trash.",
                 "1 is not offered any more, so it was not moved: since the check it was put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.",
                 "1 is in use by another change and stays on this phone.",
                 "1 did not match its copy on $drive at the last look and stays on this phone.",
@@ -492,8 +505,8 @@ class FreeUpTextTest {
             lines,
         )
         val many = FreeUpText.leftLines(MoveResult(MoveEnd.DONE, changed = 2, inUse = 2, copyMissing = 2), drive, US)
-        assertEquals("2 are in use by another change and stay on this phone.", many[1])
-        assertEquals("2 did not match their copy on $drive at the last look and stay on this phone.", many[2])
+        assertEquals("2 are in use by another change and stay on this phone.", many[0])
+        assertEquals("2 did not match their copy on $drive at the last look and stay on this phone.", many[1])
         assertEquals("1 item stays on this phone.", FreeUpText.moveEnded(MoveResult(MoveEnd.DECLINED, notMoved = 1), drive, 0, UTC, US))
     }
 
