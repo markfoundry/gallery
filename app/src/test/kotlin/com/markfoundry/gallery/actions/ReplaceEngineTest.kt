@@ -66,7 +66,11 @@ class ReplaceEngineTest {
             set(value) {
                 canRead = value
             }
-        var granted = false
+        /**
+         * A live write grant for the photo. Null: the one media management gets without a dialog in a session where the app already wrote.
+         * Media management is no write access by itself: a power cut takes the grants away (false), it or not.
+         */
+        var granted: Boolean? = null
         var answer: Boolean? = true
         var asked = 0
         val writes = ArrayList<ByteArray>()
@@ -173,7 +177,7 @@ class ReplaceEngineTest {
         }
 
         override fun overwrite(item: MediaItem, from: File) {
-            if (!canManage && !granted) throw SecurityException("needs the system dialog")
+            if (!(granted ?: canManage)) throw SecurityException("needs a write grant")
             onWrite?.invoke()
             val bytes = from.readBytes()
             if (dieMidWrite) {
@@ -622,10 +626,12 @@ class ReplaceEngineTest {
 
     @Test
     fun anUndoKilledHalfWayIsFinishedAtTheNextStartWithNoCopyAtAnyHour() {
-        // What the owner asked for is done: the camera original goes over the cut-short photo, inside the hour and after it.
+        // What the owner asked for is done: the camera original goes over the cut-short photo, inside the hour and after it. The app was
+        // killed, the phone not restarted: the grant the Undo wrote with is still there.
         for (late in listOf(0L, OriginalBackups.KEEP_MS + 60_000L)) {
             phone.original.writeBytes(old)
             undoKilledHalfWay()
+            phone.granted = true
             now += late
             assertEquals("late=$late", 1, runBlocking { restart().recover(now) })
             assertArrayEquals("late=$late: the camera original is back", old, phone.original.readBytes())
@@ -636,16 +642,19 @@ class ReplaceEngineTest {
 
     @Test
     fun anUndoKilledHalfWayWithoutWriteAccessSavesTheOriginalBeforeTheKeptFileGoesAtAnyHour() {
-        // A power cut takes the write grant with it: the cut-short photo cannot be written without asking, and a recovery never asks.
-        for (late in listOf(0L, OriginalBackups.KEEP_MS + 60_000L)) {
+        // A power cut takes the write grant with it, media management or not: the cut-short photo cannot be written without asking, and a
+        // recovery never asks.
+        for (late in listOf(0L, OriginalBackups.KEEP_MS + 60_000L)) for (manage in listOf(true, false)) {
             phone.canManage = true
+            phone.granted = null
             phone.copies.clear()
             phone.original.writeBytes(old)
             undoKilledHalfWay()
-            phone.canManage = false
+            phone.canManage = manage
+            phone.granted = false
             now += late
             runBlocking { restart().recover(now) }
-            assertEquals("late=$late", 0, phone.asked)
+            assertEquals("late=$late manage=$manage", 0, phone.asked)
             assertArrayEquals("late=$late: the photo cannot be written, so it stays", old.copyOf(100), phone.original.readBytes())
             assertEquals("late=$late: the camera original is saved next to it", listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
             assertArrayEquals(old, phone.copies.single().second)
@@ -656,7 +665,7 @@ class ReplaceEngineTest {
     @Test
     fun anUndoWhoseOriginalCannotBeSavedYetKeepsTheKeptFileThroughEverySweepUntilItIs() {
         undoKilledHalfWay()
-        phone.canManage = false
+        phone.granted = false
         phone.saveWorks = false
         now += OriginalBackups.KEEP_MS + 60_000L
         repeat(2) {
@@ -675,15 +684,52 @@ class ReplaceEngineTest {
 
     @Test
     fun anotherAppsSaveAfterACutShortUndoIsLeftAndTheOriginalIsSavedNextToIt() {
+        // Larger than both files, the camera original's size, and smaller than the edit: none is a start of either.
+        for (size in listOf(6_000, 5_000, 2_000)) {
+            phone.copies.clear()
+            phone.original.writeBytes(old)
+            undoKilledHalfWay()
+            val other = ByteArray(size) { (it * 3 + 9).toByte() }
+            phone.original.writeBytes(other)
+            now += OriginalBackups.KEEP_MS + 60_000L
+            assertEquals("size=$size", 0, runBlocking { restart().recover(now) })
+            assertArrayEquals("size=$size: another app's save is not written over", other, phone.original.readBytes())
+            assertEquals(listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
+            assertArrayEquals(old, phone.copies.single().second)
+            assertTrue(backups.dir.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test
+    fun anUndoWhoseSettleStopsAfterTheOriginalIsSavedSavesItOnlyOnce() {
         undoKilledHalfWay()
-        val other = ByteArray(6_000) { (it * 3 + 9).toByte() }
-        phone.original.writeBytes(other)
-        now += OriginalBackups.KEEP_MS + 60_000L
-        assertEquals(0, runBlocking { restart().recover(now) })
-        assertArrayEquals("another app's save is not written over", other, phone.original.readBytes())
+        phone.granted = false
+        // The copy is in the library, then the settle stops before the note and the kept file go (here: telling the library fails).
+        phone.changedThrows = true
+        runBlocking { restart().recover(now) }
         assertEquals(listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
-        assertArrayEquals(old, phone.copies.single().second)
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        phone.changedThrows = false
+        runBlocking { restart().recover(now) }
+        assertEquals("not saved a second time", 1, phone.copies.size)
         assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aMarkThatAnEarlierUndosOriginalWasSavedNeverLetsALaterOneGoWithoutACopy() {
+        // The mark of an earlier Undo was not removed (a delete that failed): the next write starts afresh.
+        File(backups.dir.apply { mkdirs() }, "${item.id}.keptcopied").createNewFile()
+        undoKilledHalfWay()
+        phone.granted = false
+        runBlocking { restart().recover(now) }
+        assertArrayEquals("this Undo's original is saved, not taken for saved already", old, phone.copies.single().second)
+        // A mark that cannot be removed at all: nothing is written.
+        phone.granted = null
+        phone.original.writeBytes(old)
+        File(backups.dir, "${item.id}.keptcopied").apply { mkdirs() }.let { File(it, "x").writeText("x") }
+        phone.writes.clear()
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.BACKUP), replace())
+        assertTrue(phone.writes.isEmpty())
     }
 
     @Test
@@ -691,8 +737,11 @@ class ReplaceEngineTest {
         undoKilledHalfWay()
         backups.keptFile(item.id).writeBytes(old.copyOf(old.size - 1))
         runBlocking { restart().recover(now) }
-        assertArrayEquals("the edit goes back, as for any write this app cannot finish", new, phone.original.readBytes())
-        assertTrue("the damaged file is not published as the original", phone.copies.none { it.second.contentEquals(old.copyOf(old.size - 1)) })
+        // Nothing proves the photo ours any more: it is left as it is, the edit (all that is whole) is saved next to it, and that is all.
+        assertArrayEquals(old.copyOf(100), phone.original.readBytes())
+        assertEquals(listOf("IMG_7_earlier.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(new, phone.copies.single().second)
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
     }
 
     @Test
@@ -1416,16 +1465,23 @@ class ReplaceEngineTest {
     }
 
     @Test
-    fun aWriteNoteAnOlderBuildLeftSavesWhatThePhotoHeldAndThenPutsTheOriginalBack() {
-        // An older build kept no copy of the new bytes: a start of them cannot be proved ours, so what the photo holds is saved as a copy and
-        // the original goes back over it, as that build did (taking it for another app's save would leave the cut-short photo in place).
-        olderBuildsWriteNote()
-        phone.original.writeBytes(new.copyOf(100))
-        assertEquals(1, runBlocking { engine.recover(now) })
-        assertArrayEquals("the original is back", old, phone.original.readBytes())
-        assertEquals(listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
-        assertArrayEquals(new.copyOf(100), phone.copies.single().second)
-        assertTrue("the copy made on the way and the mark go with the note", backups.dir.listFiles()!!.isEmpty())
+    fun aWriteNoteAnOlderBuildLeftLeavesWhatItCannotProveOursAndSavesTheOriginalNextToIt() {
+        // An older build kept no copy of the new bytes: a start of them cannot be proved ours. With media management and no live grant (a
+        // power cut), without it and with one (a kill), or with both: nothing is written, and only the original is saved next to it.
+        for ((manage, grant) in listOf(true to false, false to true, true to true)) {
+            phone.copies.clear()
+            phone.writes.clear()
+            phone.canManage = manage
+            phone.granted = grant
+            olderBuildsWriteNote()
+            phone.original.writeBytes(new.copyOf(100))
+            assertEquals("manage=$manage grant=$grant", 0, runBlocking { restart().recover(now) })
+            assertArrayEquals("manage=$manage grant=$grant", new.copyOf(100), phone.original.readBytes())
+            assertTrue("manage=$manage grant=$grant: nothing is written", phone.writes.isEmpty())
+            assertEquals("manage=$manage grant=$grant: no duplicate of the photo", listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
+            assertArrayEquals(old, phone.copies.single().second)
+            assertTrue(backups.dir.listFiles()!!.isEmpty())
+        }
     }
 
     @Test
@@ -1448,20 +1504,16 @@ class ReplaceEngineTest {
     }
 
     @Test
-    fun aWriteNoteAnOlderBuildLeftWaitsWhileTheAppsFolderIsFullAndSavesThePhotoOnceThereIsRoom() {
+    fun aWriteNoteAnOlderBuildLeftIsSettledOnAFullDiskWithNoCopyOfThePhotoInTheApp() {
         // The likeliest way such a note is still there: that build's comparison copy failed on a full disk, and it waited.
         olderBuildsWriteNote()
         phone.original.writeBytes(new.copyOf(100))
         phone.appFolderFull = true
-        assertEquals(0, runBlocking { engine.recover(now) })
-        assertTrue(phone.copies.isEmpty())
-        assertArrayEquals("nothing is written on a guess", new.copyOf(100), phone.original.readBytes())
-        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
-        assertFalse("the part of the copy that was written goes", backups.probeFile(item.id).exists())
-        phone.appFolderFull = false
-        assertEquals(1, runBlocking { restart().recover(now) })
-        assertEquals(listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
-        assertArrayEquals(old, phone.original.readBytes())
+        phone.copiedIntoTheApp = 0
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertEquals(0, phone.copiedIntoTheApp)
+        assertEquals(listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(new.copyOf(100), phone.original.readBytes())
         assertTrue(backups.dir.listFiles()!!.isEmpty())
     }
 
@@ -1487,64 +1539,48 @@ class ReplaceEngineTest {
     }
 
     @Test
-    fun aWriteNoteAnOlderBuildLeftIsSavedOnceHoweverOftenItsSettleCannotFinishAndAgainWhenThePhotoChanged() {
+    fun aWriteNoteAnOlderBuildLeftWithMediaManagementAndNoGrantSavesTheOriginalOnceAndWritesNothing() {
+        // A power cut: media management gives no write access by itself, so a write-back would throw SecurityException. None is tried, and
+        // the original is saved once however often the settle has to wait for it.
         olderBuildsWriteNote()
         phone.original.writeBytes(new.copyOf(100))
-        // The write-back fails before a byte moves (the storage went away), and the original cannot be saved as a copy yet: the note waits.
-        phone.onWrite = { throw IOException("storage went away") }
+        phone.granted = false
         phone.refuseCopyNamed = "_original"
-        repeat(3) { runBlocking { restart().recover(now) } }
-        assertEquals(listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
+        repeat(3) { assertEquals(0, runBlocking { restart().recover(now) }) }
+        assertTrue(phone.copies.isEmpty())
         assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
-        // Another app saves something else over it meanwhile: that is saved too, it is not covered by the first copy.
-        val other = ByteArray(200) { (it * 3 + 9).toByte() }
-        phone.original.writeBytes(other)
-        repeat(2) { runBlocking { restart().recover(now) } }
-        assertEquals(2, phone.copies.size)
-        assertArrayEquals(other, phone.copies.last().second)
-        // The storage is back: the original goes over the photo, and nothing more is saved.
-        phone.onWrite = null
         phone.refuseCopyNamed = null
-        assertEquals(1, runBlocking { restart().recover(now) })
-        assertEquals(listOf("IMG_7_unfinished.jpg", "IMG_7_unfinished.jpg"), phone.copies.map { it.first })
-        assertArrayEquals(old, phone.original.readBytes())
+        repeat(2) { runBlocking { restart().recover(now) } }
+        assertEquals(listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
+        assertTrue(phone.writes.isEmpty())
+        assertEquals(0, phone.asked)
         assertTrue(backups.dir.listFiles()!!.isEmpty())
     }
 
     @Test
     fun aNewWriteStartsWithNothingOfAnEarlierOneBesideIt() {
         backups.dir.mkdirs()
-        for (name in listOf("${item.id}.new", "${item.id}.held", "${item.id}.copied")) File(backups.dir, name).writeText("left over")
+        for (name in listOf("${item.id}.new", "${item.id}.keptcopied", "${item.id}.copied")) File(backups.dir, name).writeText("left over")
         assertNotNull(backups.prepare(item.id))
         assertEquals(emptyList<String>(), backups.dir.list()!!.filter { it.startsWith("${item.id}.") })
     }
 
     @Test
-    fun aChainedWriteNoteAnOlderBuildLeftPutsTheFirstEditBackAndKeepsTheCameraOriginal() {
+    fun aChainedWriteNoteAnOlderBuildLeftLeavesThePhotoAndTheCameraOriginalAsItWas() {
         val second = firstReplaceThenSecondBytes()
         olderBuildsWriteNote(photo = new, edit = second, older = backups.kept(item.id)!!)
-        phone.original.writeBytes(second.readBytes().copyOf(100))
-        assertEquals(1, runBlocking { engine.recover(now) })
-        assertArrayEquals("the first edit is back", new, phone.original.readBytes())
-        assertEquals(listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
-        assertNoWriteLeftOver()
-        assertFalse("the mark of the saved photo goes with the write note", File(backups.dir, "${item.id}.held").exists())
-        assertCameraOriginalStillUndoable()
-    }
-
-    @Test
-    fun aWriteNoteAnOlderBuildLeftSavesNothingThatIsNotWhatThePhotoHolds() {
-        olderBuildsWriteNote()
-        phone.original.writeBytes(new.copyOf(100))
-        // The copy into the app comes out different from the photo (it changed under the read): nothing is saved or written on it.
-        phone.badCopy = true
+        val photo = second.readBytes().copyOf(100)
+        phone.original.writeBytes(photo)
         assertEquals(0, runBlocking { engine.recover(now) })
-        assertTrue(phone.copies.isEmpty())
-        assertArrayEquals(new.copyOf(100), phone.original.readBytes())
-        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
-        phone.badCopy = false
-        assertEquals(1, runBlocking { restart().recover(now) })
-        assertArrayEquals(new.copyOf(100), phone.copies.single().second)
+        assertArrayEquals("not written over on a guess", photo, phone.original.readBytes())
+        assertEquals(listOf("IMG_7_earlier.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(new, phone.copies.single().second)
+        // The camera original's note still names the first edit, not a photo nobody can vouch for: Undo saves it as a copy, never over it.
+        assertEquals(Fingerprint.of(new.inputStream()), backups.note(item.id)!!.target)
+        assertNoWriteLeftOver()
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.ORIGINAL_SAVED_AS_COPY), runBlocking { engine.undo(item) })
+        assertArrayEquals(old, phone.copies.last().second)
+        assertArrayEquals(photo, phone.original.readBytes())
     }
 
     /** A first replace that landed, whose pending copy became the kept file, and whose note could not be saved (a kill there leaves the same disk). */
@@ -1856,7 +1892,7 @@ class ReplaceEngineTest {
     }
 
     @Test
-    fun aDateWrittenInPlaceByAnOlderBuildAndCutShortIsSavedFirstUnlessItIsAStartOfTheOriginal() {
+    fun aDateWrittenInPlaceByAnOlderBuildAndCutShortIsLeftWithTheOriginalSavedUnlessItIsAStartOfTheOriginal() {
         val edit = File(dir, "edit.jpg").apply { writeBytes(datedInPlace()) }
         olderBuildsWriteNote(photo = camera, edit = edit)
         phone.original.writeBytes(datedInPlace().copyOf(200))
@@ -1865,10 +1901,10 @@ class ReplaceEngineTest {
         assertTrue("a start of the original is ours whichever build wrote the note", phone.copies.isEmpty())
         olderBuildsWriteNote(photo = camera, edit = edit)
         phone.original.writeBytes(datedInPlace().copyOf(1_000))
-        assertEquals(1, runBlocking { engine.recover(now) })
-        assertArrayEquals(camera, phone.original.readBytes())
-        assertEquals(listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
-        assertArrayEquals(datedInPlace().copyOf(1_000), phone.copies.single().second)
+        assertEquals(0, runBlocking { engine.recover(now) })
+        assertArrayEquals("no start of the original: left as it is", datedInPlace().copyOf(1_000), phone.original.readBytes())
+        assertEquals(listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(camera, phone.copies.single().second)
         assertTrue(backups.dir.listFiles()!!.isEmpty())
     }
 
