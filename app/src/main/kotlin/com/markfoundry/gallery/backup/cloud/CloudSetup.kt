@@ -51,6 +51,9 @@ object CloudSetup {
 
         /** `repo.json`, or a key object we cannot open, or other files are there: nothing was written. */
         data object Occupied : Created
+
+        /** The setup was left while it ran: nothing is written after that. */
+        data object Cancelled : Created
     }
 
     /**
@@ -58,13 +61,21 @@ object CloudSetup {
      * [master]**, and only then writes `repo.json` (its presence says the repository is complete). A key object that is already there is
      * ours only when [code] opens it (a setup that stopped half way is then finished); anything else is [Created.Occupied].
      */
-    fun create(s3: S3Client, code: CloudCode, master: ByteArray): Created {
+    fun create(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created {
+        // A key of 32 zero bytes is what a wiped one looks like; wrapping it would make a repository nobody can open.
+        require(master.size == 32 && master.any { it != 0.toByte() }) { "the master key is empty" }
         try {
+            if (!live()) return Created.Cancelled
             if (s3.get("repo.json", limit = 4096) != null) return Created.Occupied
             val names = s3.list("", maxKeys = 2).objects.map { it.key }
             if (names.any { it != "k" }) return Created.Occupied
-            if (names.isEmpty()) s3.put("k", CloudRepo.wrapMaster(code, master))
+            // Before each write the setup is asked whether it is still wanted: a page that was left writes nothing more.
+            if (names.isEmpty()) {
+                if (!live()) return Created.Cancelled
+                s3.put("k", CloudRepo.wrapMaster(code, master))
+            }
             if (!opensTo(s3, code, master)) return if (names.isEmpty()) Created.Failed(CloudWhy.WRONG_CODE, IOException("the key object does not read back")) else Created.Occupied
+            if (!live()) return Created.Cancelled
             s3.put("repo.json", CloudRepo.repoJson(code))
             val back = s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)
             if (back == null || back.check != CloudRepo.check(code)) return Created.Failed(CloudWhy.WRONG_CODE, IOException("repo.json does not read back"))

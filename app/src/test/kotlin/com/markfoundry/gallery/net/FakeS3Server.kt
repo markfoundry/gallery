@@ -73,6 +73,9 @@ class FakeS3Server(
     /** When set, a plain PUT answers an ETag that is not the MD5 of what arrived (a provider that stored something else). */
     @Volatile var wrongEtags = false
 
+    /** Called for every request as it arrives, before it is answered (a test that needs something to happen "in the middle" of a call). */
+    @Volatile var onRequest: ((Seen) -> Unit)? = null
+
     /** Time the server reports for an upload's `Initiated`. */
     @Volatile var nowMs: Long = 1_700_000_000_000L
     private val rules = CopyOnWriteArrayList<Rule>()
@@ -109,6 +112,7 @@ class FakeS3Server(
             try {
                 val seen = read(c.getInputStream()) ?: return
                 requests += seen
+                onRequest?.invoke(seen)
                 val rule = rules.firstOrNull { it.times > 0 && it.match(seen) }
                 if (rule != null) rule.times--
                 when (val f = rule?.fault) {

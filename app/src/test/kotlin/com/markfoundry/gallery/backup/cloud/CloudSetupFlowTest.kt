@@ -112,6 +112,65 @@ class CloudSetupFlowTest {
         assertEquals(0, forgotten)
     }
 
+    @Test
+    fun aBackPressInTheMiddleOfCreatingNeverMakesARepositoryWithAZeroKey() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        // The exact interleaving: the page is left (Back) just as the confirm step asks the bucket whether the folder is still empty.
+        rig.server.onRequest = { if (it.method == "GET" && it.key == "repo.json") pending.discard() }
+        val result = flow.finishNew(pending, pending.code.lastFour)
+        assertEquals(CloudSetupFlow.Finished.Cancelled, result)
+        assertTrue("nothing is written after the cancel: ${writes()}", writes().isEmpty())
+        assertTrue(rig.server.objects.isEmpty())
+        assertFalse("no key is kept", secrets.exists())
+        assertEquals(0, forgotten)
+    }
+
+    @Test
+    fun aBackPressAfterTheKeyObjectWasWrittenWritesNoRepoJsonAndKeepsNothing() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        rig.server.onRequest = { if (it.method == "PUT" && it.key == "k") pending.discard() }
+        assertEquals(CloudSetupFlow.Finished.Cancelled, flow.finishNew(pending, pending.code.lastFour))
+        assertEquals(listOf("k"), writes().map { it.key })
+        assertFalse(rig.server.objects.containsKey("repo.json"))
+        assertFalse(secrets.exists())
+        // The key that went into the object was the real one (a copy taken before the discard), never zeros.
+        assertTrue(CloudRepo.unwrapMaster(pending.code, rig.objectBytes("k")).any { it != 0.toByte() })
+    }
+
+    @Test
+    fun aBackPressDuringTheLastWriteKeepsNothingOnThePhone() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        rig.server.onRequest = { if (it.method == "PUT" && it.key == "repo.json") pending.discard() }
+        assertEquals(CloudSetupFlow.Finished.Cancelled, flow.finishNew(pending, pending.code.lastFour))
+        assertFalse("the key is not kept for a page that is gone", secrets.exists())
+        assertEquals("nothing on the phone is cleared either", 0, forgotten)
+    }
+
+    @Test
+    fun aKeyOfZerosIsNeverWrittenOrKept() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val code = flow.newCode(look).code
+        val s3 = look.attempt.s3
+        try {
+            CloudSetup.create(s3, code, ByteArray(32))
+            org.junit.Assert.fail("a zero key was accepted")
+        } catch (_: IllegalArgumentException) {
+        }
+        assertTrue(writes().isEmpty())
+    }
+
+    @Test
+    fun aDiscardedSetupCannotBeConfirmedAtAll() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        pending.discard()
+        assertEquals(CloudSetupFlow.Finished.Cancelled, flow.finishNew(pending, pending.code.lastFour))
+        assertTrue(writes().isEmpty())
+    }
+
     // ------------------------------------------------------------------------------------------- not here, and a wrong key
 
     @Test

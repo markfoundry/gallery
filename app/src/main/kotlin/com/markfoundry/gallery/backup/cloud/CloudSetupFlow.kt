@@ -71,8 +71,22 @@ class CloudSetupFlow(
     private val secrets: CloudSecrets,
     private val forgetLocal: () -> Unit,
 ) {
-    /** One setup in progress: the typed form and a client for it. Held in memory only. */
-    class Attempt internal constructor(val config: CloudConfig, internal val keyId: String, internal val secret: String, internal val s3: S3Client)
+    /**
+     * One setup in progress: the typed form and a client for it. Held in memory only. [cancel] (the page was left or destroyed) is
+     * answered at once and never waits for the network: the work on another thread looks at it before every write to the bucket and
+     * commits what the phone keeps only while it is not set ([commitIfLive]).
+     */
+    class Attempt internal constructor(val config: CloudConfig, internal val keyId: String, internal val secret: String, internal val s3: S3Client) {
+        private val lock = Any()
+        private var cancelled = false
+
+        fun cancel() = synchronized(lock) { cancelled = true }
+
+        internal val live: Boolean get() = synchronized(lock) { !cancelled }
+
+        /** Runs [block] (local work only) unless the attempt was cancelled; null when it was. */
+        internal fun <T> commitIfLive(block: () -> T): T? = synchronized(lock) { if (cancelled) null else block() }
+    }
 
     sealed interface Look {
         /** The folder holds nothing: a new repository can be made here. */
@@ -110,10 +124,32 @@ class CloudSetupFlow(
         return Look.Stop(m.title, m.body)
     }
 
-    /** A new code and master key, kept in memory until the code is confirmed. */
-    class Pending internal constructor(val code: CloudCode, internal val master: ByteArray, val attempt: Attempt) {
-        /** Leaving the setup: the key is wiped. */
-        fun discard() = master.fill(0)
+    /**
+     * A new code and master key, kept in memory until the code is confirmed. [discard] (Back, or the page going away) cancels the attempt and
+     * wipes the key **unless the confirm step is using it**: that step works on its own copy ([borrow]) and the original is wiped when it
+     * is given back, so a key is never zeroed under a step that is still writing it to the bucket.
+     */
+    class Pending internal constructor(val code: CloudCode, private val master: ByteArray, val attempt: Attempt) {
+        private val lock = Any()
+        private var discarded = false
+        private var borrowers = 0
+
+        fun discard() = synchronized(lock) {
+            discarded = true
+            attempt.cancel()
+            if (borrowers == 0) master.fill(0)
+        }
+
+        /** A copy of the key for the confirm step, or null when this was discarded. Hand it back with [giveBack]. */
+        internal fun borrow(): ByteArray? = synchronized(lock) {
+            if (discarded) null else master.copyOf().also { borrowers++ }
+        }
+
+        internal fun giveBack(copy: ByteArray) = synchronized(lock) {
+            copy.fill(0)
+            borrowers--
+            if (discarded && borrowers == 0) master.fill(0)
+        }
     }
 
     fun newCode(look: Look.NewRepository): Pending = Pending(CloudCode.generate(), CloudRepo.newMaster(), look.attempt)
@@ -129,16 +165,25 @@ class CloudSetupFlow(
 
         /** The typed code is not (the code of) this backup; [message] says which kind of wrong. */
         class WrongCode(val message: String) : Finished
+
+        /** The page was left or destroyed while the setup ran: nothing more was written to the bucket or kept on the phone. */
+        data object Cancelled : Finished
     }
 
     /** The code was shown and its last four typed: the repository is made (the key object is read back), then the secrets are kept. */
     fun finishNew(pending: Pending, typedLastFour: String): Finished {
         if (!pending.code.matchesLastFour(typedLastFour)) return Finished.WrongLastFour
         val a = pending.attempt
-        return when (val made = CloudSetup.create(a.s3, pending.code, pending.master)) {
-            CloudSetup.Created.Done -> keep(a, pending.code, pending.master)
-            CloudSetup.Created.Occupied -> Finished.Problem("This folder is not empty any more", "Something was added to it while you set up. Choose a folder name for the backup and test again.")
-            is CloudSetup.Created.Failed -> words(made.why).let { Finished.Problem(it.title, it.body) }
+        val master = pending.borrow() ?: return Finished.Cancelled
+        try {
+            return when (val made = CloudSetup.create(a.s3, pending.code, master, live = { a.live })) {
+                CloudSetup.Created.Done -> keep(a, pending.code, master)
+                CloudSetup.Created.Cancelled -> Finished.Cancelled
+                CloudSetup.Created.Occupied -> Finished.Problem("This folder is not empty any more", "Something was added to it while you set up. Choose a folder name for the backup and test again.")
+                is CloudSetup.Created.Failed -> words(made.why).let { Finished.Problem(it.title, it.body) }
+            }
+        } finally {
+            pending.giveBack(master)
         }
     }
 
@@ -156,7 +201,8 @@ class CloudSetupFlow(
             is CloudSetup.Opened.Ok -> {
                 if (look.check == null) {
                     // A setup that was cut short: its marker is written now, with the same rules as a new one.
-                    val made = CloudSetup.create(a.s3, code, opened.master)
+                    val made = CloudSetup.create(a.s3, code, opened.master, live = { a.live })
+                    if (made == CloudSetup.Created.Cancelled) return Finished.Cancelled
                     if (made is CloudSetup.Created.Failed) return words(made.why).let { Finished.Problem(it.title, it.body) }
                     if (made == CloudSetup.Created.Occupied) return Finished.Problem("This folder is not empty any more", "Choose a folder name for the backup and test again.")
                 }
@@ -168,9 +214,14 @@ class CloudSetupFlow(
     }
 
     private fun keep(a: Attempt, code: CloudCode, master: ByteArray): Finished {
+        // A key of 32 zero bytes is what a wiped one looks like: it is never kept (the secrets of a destination that cannot open its own files).
+        require(master.any { it != 0.toByte() }) { "the master key is empty" }
         try {
-            forgetLocal()
-            secrets.save(a.keyId, a.secret, code, master)
+            // Local work only (a few milliseconds), done only while the attempt is alive: a page that is gone keeps nothing.
+            a.commitIfLive {
+                forgetLocal()
+                secrets.save(a.keyId, a.secret, code, master)
+            } ?: return Finished.Cancelled
         } catch (e: IOException) {
             return Finished.Problem("Could not keep the key on this phone", "Free up some space and set up again. The recovery code you wrote down opens this backup.")
         } finally {

@@ -117,10 +117,19 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
     var busy by remember { mutableStateOf(false) }
     val provider = CloudProvider.of(providerName)
 
-    // A code that was made and not confirmed goes when the page does.
-    DisposableEffect(Unit) { onDispose { (step as? Step.NewCode)?.pending?.discard() } }
+    // A code that was made and not confirmed goes when the page does, and so does a setup that is still being made on another thread:
+    // it writes nothing more to the bucket and keeps nothing on the phone (CloudSetupFlow.Attempt.cancel).
+    DisposableEffect(Unit) {
+        onDispose {
+            (step as? Step.NewCode)?.pending?.discard()
+            (step as? Step.Existing)?.look?.attempt?.cancel()
+        }
+    }
     fun back() {
+        // While the bucket is being written Back does nothing: a half made backup is worse than waiting a few seconds.
+        if (busy) return
         (step as? Step.NewCode)?.pending?.discard()
+        (step as? Step.Existing)?.look?.attempt?.cancel()
         if (step is Step.Form || step is Step.Working) onClose() else step = Step.Form
     }
     BackHandler(onBack = ::back)
@@ -130,6 +139,7 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
         is CloudSetupFlow.Finished.Problem -> r.title + ". " + r.body
         CloudSetupFlow.Finished.WrongLastFour -> CloudText.LAST_FOUR_MISMATCH
         is CloudSetupFlow.Finished.WrongCode -> r.message
+        CloudSetupFlow.Finished.Cancelled -> null
     }
 
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
