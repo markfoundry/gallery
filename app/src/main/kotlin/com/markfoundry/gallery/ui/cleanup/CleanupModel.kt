@@ -5,6 +5,7 @@ import com.markfoundry.gallery.data.CleanupReport
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.ScanPhase
 import com.markfoundry.gallery.data.ScanProgress
+import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BlurScore
 import com.markfoundry.gallery.domain.BlurryItem
 import com.markfoundry.gallery.domain.CleanupFormat
@@ -120,6 +121,17 @@ object CleanupOverview {
         val more = if (total.preselected) segments(report).filter { it.first != CleanupKind.DUPLICATES }.sumOf { it.second } else 0L
         return Hero(checking = false, preselected = total.preselected, bytes = total.bytes, moreBytes = more)
     }
+
+    /**
+     * The line of the Free up space card: its own [status] when it has one; otherwise, when the backup has no drive (nothing chosen, or a
+     * bucket, which Free up space does not work with), where things stand. [backup] null means the backup is not read yet, and then the
+     * card says nothing rather than something that may be wrong a moment later.
+     */
+    fun freeUpLine(status: String?, backup: BackupConfig?): String? =
+        status ?: if (backup != null && backup.treeUri == null) NEEDS_DRIVE else null
+
+    /** Free up space only moves photos that have a checked copy on a drive. */
+    const val NEEDS_DRIVE = "Needs a drive backup first"
 
     /** Everything finished and nothing found anywhere: the "Nothing to clean up" state. */
     fun nothingAtAll(report: CleanupReport?): Boolean =

@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.cleanup
 
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.data.CleanupReport
+import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.domain.DuplicateSet
 import com.markfoundry.gallery.domain.Trash
@@ -99,5 +100,33 @@ class CleanupHeroTest {
         assertTrue(rows.contains("maxLines = 1, softWrap = false"))
         assertTrue(rows.contains("DotLegend.stacked(widest, constraints.maxWidth, gap)"))
         assertFalse("no fixed share of the row for the names", rows.contains("weight(DOT_LABEL_WEIGHT)"))
+    }
+
+    // ---- the Free up space card (backup2-4) ----
+
+    @Test
+    fun theFreeUpCardSaysItNeedsADriveBackupOnlyWhenTheBackupIsReadAndHasNoDrive() {
+        val none = BackupConfig()
+        val drive = BackupConfig(treeUri = "content://tree/primary%3ABackup")
+        val bucket = BackupConfig(cloudTarget = "b2:bucket")
+        assertEquals("Needs a drive backup first", CleanupOverview.freeUpLine(null, none))
+        assertEquals("a bucket is not a drive", "Needs a drive backup first", CleanupOverview.freeUpLine(null, bucket))
+        assertNull("the backup is not read yet: nothing rather than a line that may change", CleanupOverview.freeUpLine(null, null))
+        assertNull("a drive is chosen and the card has nothing to say: not our line", CleanupOverview.freeUpLine(null, drive))
+        assertEquals("its own line wins", "5.0 GB in Trash. Empty it to free the space", CleanupOverview.freeUpLine("5.0 GB in Trash. Empty it to free the space", none))
+        assertEquals("About 9.0 GB is backed up on SSD and can leave this phone", CleanupOverview.freeUpLine("About 9.0 GB is backed up on SSD and can leave this phone", drive))
+    }
+
+    @Test
+    fun theToolCardsOfTheOverviewAreRowsWithAChevronAndTheNoDriveLine() {
+        val code = SourceScan.code(File(SourceScan.main, "ui/cleanup/OverviewScreen.kt"))
+        val cards = code.substring(code.indexOf("private fun ToolCards("), code.indexOf("private fun RescanLine("))
+        assertTrue(cards.contains("LocalToolCardIsRow provides true"))
+        assertTrue(cards.contains("CleanupOverview.freeUpLine(freeUpStatus, backup)"))
+        assertTrue("read without a flash of the default", cards.contains("rememberOpenedStore(BackupStores::config)?.flow?.collectAsStateWithLifecycle()?.value"))
+        val tool = SourceScan.code(File(SourceScan.main, "ui/components/ToolCard.kt"))
+        assertTrue("the Library grid has no chevron: it is opt-in", tool.contains("compositionLocalOf { false }"))
+        val dot = tool.substring(tool.indexOf("if (dot) {"), tool.indexOf("} else {", tool.indexOf("if (dot) {")))
+        assertTrue("Dot: the outline of every other Dot card and no fill", dot.contains("containerFill(") && dot.contains(".dotOutlined()") && dot.contains("containerShape(GalleryShape.l)"))
     }
 }

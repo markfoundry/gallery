@@ -46,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,8 @@ import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.data.CleanupEngine
 import com.markfoundry.gallery.data.CleanupReport
 import com.markfoundry.gallery.perf.rememberScanStatusLine
@@ -96,10 +99,12 @@ import com.markfoundry.gallery.ui.albums.barClearance
 import com.markfoundry.gallery.ui.components.DISABLED_ALPHA
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.EmptyTone
+import com.markfoundry.gallery.ui.components.LocalToolCardIsRow
 import com.markfoundry.gallery.ui.components.dotSegmentOutline
 import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.drives.rememberOpenedStore
 import com.markfoundry.gallery.ui.freeup.FreeUpToolCard
 import com.markfoundry.gallery.ui.freeup.rememberFreeUpCardStatus
 import com.markfoundry.gallery.ui.theme.Corners
@@ -219,12 +224,19 @@ private fun OverviewBody(
     }
 }
 
-/** The cards under the categories: "Free up space" (freeup), then the tools of the other builders ("Save space: JPG to HEIC"). */
+/**
+ * The cards under the categories: "Free up space" (freeup), then the tools of the other builders ("Save space: JPG to HEIC"). They are rows
+ * that open a page, like the categories above them, so they end in the chevron too. With no drive backup the Free up card says so
+ * ([CleanupOverview.freeUpLine]) where its own line has nothing to say.
+ */
 @Composable
 private fun ToolCards(onOpenFreeUp: (() -> Unit)?, freeUpStatus: String?, tools: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
-        if (onOpenFreeUp != null) FreeUpToolCard(onOpenFreeUp, freeUpStatus)
-        tools()
+    val backup = rememberOpenedStore(BackupStores::config)?.flow?.collectAsStateWithLifecycle()?.value
+    CompositionLocalProvider(LocalToolCardIsRow provides true) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
+            if (onOpenFreeUp != null) FreeUpToolCard(onOpenFreeUp, CleanupOverview.freeUpLine(freeUpStatus, backup))
+            tools()
+        }
     }
 }
 

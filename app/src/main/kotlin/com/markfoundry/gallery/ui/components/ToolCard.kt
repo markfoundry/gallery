@@ -7,13 +7,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,19 +26,34 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.markfoundry.gallery.ui.components.dot.DotFont
 import com.markfoundry.gallery.ui.components.dot.DotText
 import com.markfoundry.gallery.ui.components.dot.DotType
+import com.markfoundry.gallery.ui.components.dot.containerFill
+import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotOutlined
+import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.ui.tour.TourTarget
 import com.markfoundry.gallery.ui.tour.tourTarget
 
 /**
+ * True where a tool card is one row of a list that opens a page (the cards under the Cleanup categories): it then ends in the chevron
+ * the category rows above it have. Everywhere else (the Library grid) a tool card has none.
+ */
+val LocalToolCardIsRow = compositionLocalOf { false }
+
+/**
  * A Library tool (People, Vault, Cleanup, Trash): a filled `surfaceContainer` card with a 40 dp icon well, a title and
  * a live status line ("3 items", "Locked"), padded 12 x 14, pressing to 0.97 (design 6.5).
+ * Dot (DESIGN-DOT 5): the Library draws its tools as [ToolGroup], so a tool card only shows under Cleanup there, next to its outlined
+ * category rows: it is drawn the same way, an outline with no fill, the row's title and status type, and the chevron.
  */
 @Composable
 fun ToolCard(
@@ -46,13 +65,10 @@ fun ToolCard(
     tone: WellTone = WellTone.SECONDARY,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    Card(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = GalleryShape.l,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = modifier.pressScale(interaction),
-    ) {
+    val dot = LocalUiStyle.current.isDot
+    val chevron = LocalToolCardIsRow.current
+    val scheme = MaterialTheme.colorScheme
+    val content: @Composable () -> Unit = {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
@@ -60,19 +76,42 @@ fun ToolCard(
         ) {
             IconWell(icon, tone = tone)
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    title,
+                    style = if (dot) MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium) else MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (status != null) {
                     // Design 8: supporting text wraps to two lines at large font sizes rather than cutting off.
                     Text(
                         status,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = if (dot) MaterialTheme.typography.bodyMedium.monoIfDot() else MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+            if (chevron) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = scheme.onSurfaceVariant)
         }
+    }
+    if (dot) {
+        Surface(
+            onClick = onClick,
+            interactionSource = interaction,
+            shape = containerShape(GalleryShape.l),
+            color = containerFill(scheme.surfaceContainer),
+            modifier = modifier.pressScale(interaction).dotOutlined(),
+        ) { content() }
+    } else {
+        Card(
+            onClick = onClick,
+            interactionSource = interaction,
+            shape = GalleryShape.l,
+            colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer),
+            modifier = modifier.pressScale(interaction),
+        ) { content() }
     }
 }
 
