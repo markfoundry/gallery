@@ -118,16 +118,37 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     /** What an older build wrote for one comparison; this build writes none, and deletes one wherever it finds it. */
     fun probeFile(id: Long) = File(dir, "$id.probe")
 
+    /**
+     * An empty file that says the pending copy of [id]'s write note is already in the library as a verified copy ([ReplaceEngine]): a settle
+     * that saved it and then could not write its note (a full disk) is finished later without saving it again. Making it needs no room for
+     * data, unlike a note. It goes with the write note.
+     */
+    private fun savedMark(id: Long) = File(dir, "$id.copied")
+
+    /** The pending copy of [id]'s unfinished write was saved as a copy already ([savedMark]). */
+    fun pendingSaved(id: Long): Boolean = savedMark(id).isFile
+
+    /** Records that the pending copy of [id] was saved as a verified copy; false when the mark could not be made. */
+    fun markPendingSaved(id: Long): Boolean = try {
+        savedMark(id).createNewFile() || savedMark(id).isFile
+    } catch (_: Exception) {
+        false
+    }
+
     private fun noteFile(id: Long) = File(dir, "$id.json")
 
     @Synchronized
     fun note(id: Long): BackupNote? = noteFile(id).takeIf { it.isFile }?.let { runCatching { BackupNote.fromJson(it.readText()) }.getOrNull() }
 
-    /** Where [pendingFile] is about to be filled (what a settled write left beside it goes first); null when the folder cannot be made. */
+    /**
+     * Where [pendingFile] is about to be filled (what a settled write left beside it goes first); null when the folder cannot be made, or
+     * when a mark that a pending copy was saved cannot be removed (it would let this write's original go without a copy).
+     */
     @Synchronized
     fun prepare(id: Long): File? {
         if (!dir.isDirectory && !dir.mkdirs()) return null
         editFile(id).delete()
+        if (!savedMark(id).delete() && savedMark(id).exists()) return null
         return pendingFile(id).also { it.delete() }
     }
 
@@ -144,10 +165,11 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         false
     }
 
-    /** The pending copy goes, and what goes with it ([editFile]): only once the note no longer says the write is unfinished. */
+    /** The pending copy goes, and what goes with it ([editFile], [savedMark]): only once the note no longer says the write is unfinished. */
     private fun endWrite(id: Long) {
         pendingFile(id).delete()
         editFile(id).delete()
+        savedMark(id).delete()
     }
 
     /** Records that [note]'s original (already copied into [pendingFile] and checked) is about to be overwritten. */
@@ -292,6 +314,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         probeFile(id).delete()
         pendingFile(id).delete()
         editFile(id).delete()
+        savedMark(id).delete()
         keptFile(id).delete()
         noteFile(id).delete()
         File(dir, "$id.json.tmp").delete()

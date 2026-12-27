@@ -360,7 +360,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             // A photo that cannot be read back because the location access is off is not a photo that is gone: it is waited for however long.
             // After 30 days the original is not kept for a photo that may never come back, but it is saved as a copy first (it may be the
             // only complete one: the card can return with the photo half written).
-            now == null -> if (readable && nowMs - note.atMs > ABANDON_MS && (!pending.isFile || saveCopy(item, pending, earlier = note.older != null))) settle()
+            now == null -> if (readable && nowMs - note.atMs > ABANDON_MS && (!pending.isFile || savePending(item, earlier = note.older != null))) settle()
             // The photo is what our write left and there is no good copy to put back: the earlier backup follows it, so Undo can still
             // put the camera original over it and a later write chains instead of replacing that backup.
             !pending.isFile || Fingerprint.of(pending) != note.original -> settleBroken(note.id, older, now)
@@ -374,17 +374,23 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                         // The pending copy is the only complete copy of what was there before our write, and the photo is another app's
                         // now. It is saved as a copy next to the photo before it goes, at any hour (a hidden kept file would be deleted
                         // without a word, and the failed write promised a put-back or a copy); when that cannot be done the note waits.
-                        if (!saveCopy(item, pending, earlier = note.older != null)) return false
-                        if (older != null) backups.drop(note.id, older) else backups.forget(note.id)
+                        if (!savePending(item, earlier = note.older != null)) return false
+                        settle()
                         return false
                     }
                     // Our own write cut short: nothing in it is worth a copy, the original goes back over it.
                     Judgment.OURS -> Unit
                 }
+                if (backups.pendingSaved(note.id)) {
+                    // A settle saved the pending copy and left the photo as it was, then could not write its note (a full disk): it is
+                    // finished the same way, the photo is not written again (that copy would become a duplicate of it) and nothing is saved twice.
+                    settleBroken(note.id, older, now)
+                    return false
+                }
                 val back = runCatching { port.overwrite(item, pending) }.isSuccess && port.fingerprint(item) == note.original
                 if (back) {
                     settle()
-                } else if (saveCopy(item, pending, earlier = note.older != null)) {
+                } else if (savePending(item, earlier = note.older != null)) {
                     // Without write access the half-written photo stays; the first edit is saved as a copy, and the earlier backup follows the photo.
                     settleBroken(note.id, older, runCatching { port.fingerprint(item) }.getOrNull())
                 }
@@ -396,12 +402,17 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     }
 
     /**
-     * [file] as a new item next to [item] (verified by the port), false when that failed or threw. [earlier]: the file is not the camera
-     * original but what the photo held just before an unfinished change of it (an earlier edit, or another app's version), and the name says so.
+     * The pending copy of [item]'s unfinished write as a new item next to it (verified by the port), false when that failed or threw. Once per
+     * write note: a copy saved by an earlier settle of it ([OriginalBackups.pendingSaved]) is not saved again, so a settle whose note keeps
+     * failing to be written never piles up copies. [earlier]: the file is not the camera original but what the photo held just before an
+     * unfinished change of it (an earlier edit, or another app's version), and the name says so.
      */
-    private fun saveCopy(item: MediaItem, file: File, earlier: Boolean): Boolean {
+    private fun savePending(item: MediaItem, earlier: Boolean): Boolean {
+        if (backups.pendingSaved(item.id)) return true
         val name = if (earlier) CopyNames.earlier(item.name) else CopyNames.original(item.name)
-        return runCatching { port.saveAsCopy(item, file, name) }.getOrDefault(false)
+        if (!runCatching { port.saveAsCopy(item, backups.pendingFile(item.id), name) }.getOrDefault(false)) return false
+        if (!backups.markPendingSaved(item.id)) Log.w(TAG, "savePending: photo ${item.id} saved, its mark could not be made")
+        return true
     }
 
     /** What the photo holds after an unfinished write ([judge]). */
@@ -554,7 +565,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                 return ReplaceOutcome.Failed(ReplaceProblem.RESTORED)
             }
         }
-        val saved = saveCopy(item, pending, earlier = previous != null)
+        val saved = savePending(item, earlier = previous != null)
         // The photo is not what the earlier backup was made for any more (it holds what the failed write left): the backup follows it.
         if (saved) settleBroken(item.id, previous, runCatching { port.fingerprint(item) }.getOrNull())
         port.changed(item)
