@@ -110,6 +110,10 @@ class FreeUpPagesTest {
         assertTrue(p.texts().contains(FreeUpText.explain(DRIVE)))
         assertTrue(p.texts().contains(FreeUpText.onlyCopy(DRIVE)))
         assertTrue(p.texts().contains(FreeUpText.cardNote(DRIVE)))
+        // The only copy and the memory card are what can be lost: neither is drawn quieter than the text around them.
+        for (said in listOf(FreeUpText.onlyCopy(DRIVE), FreeUpText.cardNote(DRIVE))) {
+            assertFalse(said, p.blocks.filterIsInstance<FreeUpBlock.Text>().single { it.text == said }.quiet)
+        }
         assertTrue(p.blocks.contains(FreeUpBlock.Choices))
         assertEquals(listOf("1,340 from the last 30 days", "212 favorites"), p.blocks.filterIsInstance<FreeUpBlock.Stays>().single().rows)
         assertEquals(FreeUpAction.CHECK, p.buttons()!!.primary!!.action)
@@ -306,7 +310,7 @@ class FreeUpPagesTest {
         assertEquals("41.0 GB can leave this phone.", headline.sub)
         assertTrue(p.texts().contains("Move sends these 9,790 photos and videos on this phone to Trash. They stay there 30 days and you can put them back. When Trash is emptied, $DRIVE holds the only copy. Keep it safe."))
         assertTrue("nothing has moved yet: no word of emptying Trash", p.everyText().none { it.contains("Empty Trash") || it.contains("delete them in Trash") })
-        assertEquals("Move 9,790 to Trash", p.buttons()!!.primary!!.label)
+        assertEquals("Move 9,790 items to Trash", p.buttons()!!.primary!!.label)
         assertEquals(listOf(FreeUpAction.CHOOSE_AGAIN), p.buttons()!!.secondary.map { it.action })
         assertNull("no dialog until the button is tapped", p.confirm)
     }
@@ -460,7 +464,7 @@ class FreeUpPagesTest {
         val note = p.notes().single()
         assertEquals("200 items stay on this phone, checked until 15 Jan.", note.text)
         assertEquals(listOf(FreeUpAction.MOVE), note.actions.map { it.action })
-        assertEquals("Move 200 to Trash", note.actions.single().label)
+        assertEquals("Move 200 items to Trash", note.actions.single().label)
         assertEquals("a no is the user's own answer, not a warning", NoteTone.NEUTRAL, note.tone)
         assertTrue(p.buttons()!!.primary == null)
     }
@@ -876,7 +880,7 @@ class FreeUpPagesTest {
         val p = resultPage(MoveResult(MoveEnd.DONE, moved = 2_000, movedBytes = 2_000_000, notMoved = 500, batch = "m1"), verified = 500, inTrash = 2_000)
         val note = p.notes().first { it.text.startsWith("2,000 moved to Trash. 500") }
         assertEquals(listOf(FreeUpAction.MOVE), note.actions.map { it.action })
-        assertEquals("Move 500 to Trash", note.actions.single().label)
+        assertEquals("Move 500 items to Trash", note.actions.single().label)
         assertFalse("never claims all", p.everyText().any { Regex("""\ball\b""", RegexOption.IGNORE_CASE).containsMatchIn(it) })
     }
 

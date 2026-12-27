@@ -274,12 +274,20 @@ class FreeUpTextTest {
         assertEquals("Move 9,790 items to Trash?", FreeUpText.moveTitle(9_790, US))
         assertEquals("Move 1 item to Trash?", FreeUpText.moveTitle(1, US))
         val body = FreeUpText.moveBody(drive)
-        assertTrue(body.startsWith("Each one was checked against its copy on Backup SSD."))
-        assertTrue(body.contains("When Trash is emptied, Backup SSD holds the only copy. Keep it safe."))
-        assertTrue(body.contains("you can put them back"))
+        // Short paragraphs: how long and how to undo it, then the only copy, then what was checked.
+        assertEquals(
+            listOf(
+                "They go to Trash for 30 days. Until Trash is emptied you can put them back.",
+                "After that Backup SSD holds the only copy. Keep it safe.",
+                "Each one was checked against its copy on Backup SSD. Favorites and photos in private folders are moved too if you chose to check them.",
+            ),
+            body.split("\n\n"),
+        )
         assertEquals("Move to Trash", FreeUpText.actionLabel(FreeUpAction.CONFIRM_MOVE))
         assertEquals("Cancel", FreeUpText.actionLabel(FreeUpAction.CANCEL_MOVE))
-        assertEquals("Move 9,790 to Trash", FreeUpText.actionLabel(FreeUpAction.MOVE, 9_790, US))
+        // One noun for what leaves the phone, in the button, the title and the result: items. "Copies" are what is on the drive.
+        assertEquals("Move 9,790 items to Trash", FreeUpText.actionLabel(FreeUpAction.MOVE, 9_790, US))
+        assertEquals("Move 1 item to Trash", FreeUpText.actionLabel(FreeUpAction.MOVE, 1, US))
     }
 
     @Test
@@ -453,7 +461,7 @@ class FreeUpTextTest {
         assertEquals("Checking copies: 1,204 of 9,812", FreeUpText.cardStatus(1_204 to 9_812, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, drive, US))
         assertEquals("41.0 GB checked. Open to finish", FreeUpText.cardStatus(null, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, drive, US))
         assertEquals("5.0 GB in Trash. Delete them in Trash to free the space", FreeUpText.cardStatus(null, 0, 5_000_000_000L, 9_000_000_000L, drive, US))
-        assertEquals("About 9.0 GB is backed up on Backup SSD and can leave this phone", FreeUpText.cardStatus(null, 0, 0, 9_000_000_000L, drive, US))
+        assertEquals("About 9.0 GB is backed up on Backup SSD. Check the copies to free it.", FreeUpText.cardStatus(null, 0, 0, 9_000_000_000L, drive, US))
         assertNull(FreeUpText.cardStatus(null, 0, 0, 0, drive, US))
     }
 

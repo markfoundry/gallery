@@ -214,7 +214,7 @@ object FreeUpText {
         FreeUpAction.CHECK -> checkButton(count, locale)
         FreeUpAction.STOP_CHECK, FreeUpAction.STOP_MOVE -> "Stop"
         FreeUpAction.GO_ON -> "Go on"
-        FreeUpAction.MOVE -> "Move ${n(count, locale)} to Trash"
+        FreeUpAction.MOVE -> "Move ${items(count, locale)} to Trash"
         FreeUpAction.CONFIRM_MOVE -> "Move to Trash"
         FreeUpAction.CANCEL_MOVE -> "Cancel"
         FreeUpAction.PUT_BACK -> "Put them back"
@@ -317,11 +317,12 @@ object FreeUpText {
             checkedWith.includePrivate -> "This includes photos in private folders."
             else -> null
         }
-        return listOfNotNull(
-            "Each one was checked against its copy on $d.",
-            includes,
-            "When Trash is emptied, $d holds the only copy. Keep it safe. Until then you can put them back.",
-        ).joinToString(" ")
+        // Three short paragraphs: what happens and how to undo it, what it costs, then what was checked.
+        return listOf(
+            "They go to Trash for ${Trash.RETENTION_DAYS} days. Until Trash is emptied you can put them back.",
+            "After that $d holds the only copy. Keep it safe.",
+            listOfNotNull("Each one was checked against its copy on $d.", includes).joinToString(" "),
+        ).joinToString("\n\n")
     }
 
     /** What Android will ask, for the Ready screen. Null when it will not ask. */
@@ -551,7 +552,7 @@ object FreeUpText {
         checking != null -> "Checking copies: ${n(checking.first, locale)} of ${n(checking.second, locale)}"
         checkedBytes > 0 -> "${SizeFormat.bytes(checkedBytes, locale)} checked. Open to finish"
         inTrashBytes > 0 -> "${SizeFormat.bytes(inTrashBytes, locale)} in Trash. Delete them in Trash to free the space"
-        offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is backed up on ${drive(drive)} and can leave this phone"
+        offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is backed up on ${drive(drive)}. Check the copies to free it."
         else -> null
     }
 

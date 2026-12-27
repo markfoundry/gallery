@@ -229,8 +229,9 @@ object FreeUpPages {
             add(FreeUpBlock.Text(FreeUpText.nothingEligible(offer.kept, ui.options.effectiveAgeDays)))
         }
         add(FreeUpBlock.Text(FreeUpText.explain(drive)))
-        add(FreeUpBlock.Text(FreeUpText.onlyCopy(drive), quiet = true))
-        add(FreeUpBlock.Text(FreeUpText.cardNote(drive), quiet = true))
+        // What can be lost is not the quietest text on the page: the only copy and the memory card are said as plainly as the rest.
+        add(FreeUpBlock.Text(FreeUpText.onlyCopy(drive)))
+        add(FreeUpBlock.Text(FreeUpText.cardNote(drive)))
         add(FreeUpBlock.Choices)
         val rows = KeptReason.entries.mapNotNull { r -> offer.kept[r]?.takeIf { it > 0 }?.let { FreeUpText.kept(r, it, drive, ui.options.effectiveAgeDays, locale) } }
         if (rows.isNotEmpty()) add(FreeUpBlock.Stays(rows))
