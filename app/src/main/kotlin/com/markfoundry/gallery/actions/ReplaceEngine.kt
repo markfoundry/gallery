@@ -394,12 +394,9 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                     // was there is lost either way. When that cannot be done the note waits.
                     Judgment.UNPROVEN -> if (!saveHeld(item, now)) return false
                 }
-                if (backups.pendingSaved(note.id)) {
-                    // A settle saved the pending copy and left the photo as it was, then could not write its note (a full disk): it is
-                    // finished the same way, the photo is not written again (that copy would become a duplicate of it) and nothing is saved twice.
-                    settleBroken(note.id, older, now)
-                    return false
-                }
+                // A settle that saved the pending copy (it could not write the photo back) and then could not write its note (a full disk) is
+                // finished here like any other: the photo is written back when it can be now, so that copy becomes a duplicate of it (a known
+                // duplicate copy is better than a broken photo in place), and it is never saved a second time ([savePending]).
                 val back = runCatching { port.overwrite(item, pending) }.isSuccess && port.fingerprint(item) == note.original
                 if (back) {
                     settle()
@@ -450,7 +447,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
 
     /** What the photo holds after an unfinished write ([judge]). */
     private enum class Judgment {
-        /** A start of the pending copy or of the new bytes, alone or followed by zeros: our own write, cut short. The original is written back. */
+        /** A start of the pending copy or of the new bytes, with zeros where a power cut lost pages ([StartMatch]): our own write, cut short. The original is written back. */
         OURS,
 
         /**
@@ -469,7 +466,8 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     /**
      * Our own writes truncate and then write from the start, so what a cut-short one leaves is a start of what it was writing: of the new
      * bytes ([candidates] holds the copy kept of them) or, when putting the original back was cut short, of the pending copy. A power cut can
-     * leave the size ahead of the data: the start, then zeros, never longer than the file being written. Anything else is another app's save.
+     * leave the size ahead of the data: zeros where pages were lost, never longer than the file being written ([StartMatch]). Anything else
+     * is another app's save.
      * A write note an older build left has no copy of the new bytes: only a start of the pending copy is ours then. The photo is read once,
      * as a stream through the port: nothing of it is copied out, so a full disk does not stop the comparison and no copy of the photo with
      * its location is written at each start. A read that fails, or bytes that are not the ones [now] names (the photo changed meanwhile, or
@@ -649,14 +647,26 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
 }
 
 /**
- * Whether a photo, fed through [feed] in one pass from its first byte, is a start of one of [files]: all of it or part, then nothing but
- * zeros, and never longer than that file. What a write cut short leaves ([ReplaceEngine.recover]).
+ * Whether a photo, fed through [feed] in one pass from its first byte, is what a write of one of [files] cut short leaves
+ * ([ReplaceEngine.recover]): never longer than that file, and page by page ([PAGE], the unit a power cut loses: the size can be ahead of the
+ * data) a start of that page of the file, then nothing but zeros. So the file's own bytes, a start of them, a page of zeros where one was
+ * lost, and a tail of zeros are all a match; any other byte is not.
  */
 internal class StartMatch(files: List<File>) : Closeable {
-    private val streams = files.map { it.inputStream() }
+    private val streams = ArrayList<InputStream>(files.size)
+
+    init {
+        try {
+            for (f in files) streams += f.inputStream()
+        } catch (e: Exception) {
+            close()
+            throw e
+        }
+    }
+
     private val lengths = files.map { it.length() }
 
-    /** Per file: [SAME] while every byte so far is its own, [ZEROS] once only zeros may follow (a byte differed or it ended), [NO]. */
+    /** Per file: [SAME] while every byte of this page so far is its own, [ZEROS] once only zeros may follow in this page, [NO]. */
     private val state = IntArray(files.size)
     private var size = 0L
     private var theirs = ByteArray(0)
@@ -664,17 +674,22 @@ internal class StartMatch(files: List<File>) : Closeable {
     fun feed(buf: ByteArray, n: Int) {
         if (theirs.size < n) theirs = ByteArray(n)
         for (k in streams.indices) {
-            var from = 0
-            if (state[k] == SAME) {
-                val got = readUpTo(streams[k], theirs, n)
-                while (from < got && buf[from] == theirs[from]) from++
-                if (from == n) continue
-                state[k] = ZEROS
+            if (state[k] == NO) continue
+            // Read in step with the photo whatever this page holds: a later page can be the file's own again.
+            val got = readUpTo(streams[k], theirs, n)
+            var s = state[k]
+            var at = size
+            for (i in 0 until n) {
+                if (s == ZEROS && at % PAGE == 0L) s = SAME
+                at++
+                if (s == SAME && i < got && buf[i] == theirs[i]) continue
+                if (buf[i] != 0.toByte()) {
+                    s = NO
+                    break
+                }
+                s = ZEROS
             }
-            if (state[k] == ZEROS) for (i in from until n) if (buf[i] != 0.toByte()) {
-                state[k] = NO
-                break
-            }
+            state[k] = s
         }
         size += n
     }
@@ -689,6 +704,9 @@ internal class StartMatch(files: List<File>) : Closeable {
         const val SAME = 0
         const val ZEROS = 1
         const val NO = 2
+
+        /** The page a power cut keeps or loses whole (4 KiB, Android's; a larger page is whole 4 KiB pages too). */
+        const val PAGE = 4096L
 
         /** Reads [limit] bytes into [buf], fewer only at the end of the stream. */
         fun readUpTo(stream: InputStream, buf: ByteArray, limit: Int): Int {

@@ -6,6 +6,8 @@ import com.markfoundry.gallery.settings.DurableJson
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import org.json.JSONObject
 
@@ -137,6 +139,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     fun markHeldSaved(id: Long, print: Fingerprint): Boolean = try {
         heldMark(id).writeText(heldText(print))
         sync(heldMark(id))
+        syncDir(dir)
         true
     } catch (_: Exception) {
         false
@@ -152,9 +155,9 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     /** The pending copy of [id]'s unfinished write was saved as a copy already ([savedMark]). */
     fun pendingSaved(id: Long): Boolean = savedMark(id).isFile
 
-    /** Records that the pending copy of [id] was saved as a verified copy; false when the mark could not be made. */
+    /** Records that the pending copy of [id] was saved as a verified copy, the folder synced so a power cut keeps the mark; false when it could not be made. */
     fun markPendingSaved(id: Long): Boolean = try {
-        savedMark(id).createNewFile() || savedMark(id).isFile
+        (savedMark(id).createNewFile() || savedMark(id).isFile).also { if (it) syncDir(dir) }
     } catch (_: Exception) {
         false
     }
@@ -443,6 +446,14 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         /** Forces [file]'s bytes to disk. */
         fun sync(file: File) {
             FileOutputStream(file, true).use { it.fd.sync() }
+        }
+
+        /** Forces [dir]'s entries to disk (a file just made in it). Linux and Android allow it; a system that will not open a folder is skipped. */
+        fun syncDir(dir: File) {
+            try {
+                FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
+            } catch (_: Exception) {
+            }
         }
     }
 }
