@@ -697,6 +697,35 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun askingWithNothingCheckedLeavesTheResultAndEverythingElseAsItWas() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.DONE, moved = 9_790, movedBytes = 41_000_000_000L, trashEndsSec = 1_800_000_000L, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        assertEquals(0, c.ui.value.summary.verified)
+        assertEquals(FreeUpStep.RESULT, c.step)
+        val before = c.ui.value
+        c.askMove()
+        assertEquals("nothing is checked, so there is nothing to ask about", before, c.ui.value)
+    }
+
+    @Test
+    fun askingWhileAMoveRunsChangesNothing() {
+        openReady()
+        engine.backUpAgainAnswer = 3
+        val gate = CompletableDeferred<Unit>()
+        engine.moveAnswer = { _, _, _ -> gate.await().let { MoveResult(MoveEnd.DONE, moved = 1, batch = "m1") } }
+        c.askMove()
+        c.confirmMove()
+        c.perform(FreeUpAction.BACK_UP_AGAIN)
+        waitFor("the notice") { c.ui.value.notice != null && !c.ui.value.busy }
+        val before = c.ui.value
+        c.askMove()
+        assertEquals("a move is running: the ask does nothing, not even to the notice", before, c.ui.value)
+        gate.complete(Unit)
+    }
+
+    @Test
     fun aCancelledConfirmAfterAResultLeavesTheReadyPageWithNoConfirm() {
         openReady()
         movesTo(MoveResult(MoveEnd.DECLINED, notMoved = 9_790, batch = "m1"))

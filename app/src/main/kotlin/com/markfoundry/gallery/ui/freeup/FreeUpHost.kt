@@ -59,7 +59,7 @@ class FreeUpHost internal constructor(engine: FreeUpEngine, app: Context) : View
     }
 }
 
-private tailrec fun Context.activity(): ComponentActivity? = when (this) {
+internal tailrec fun Context.activity(): ComponentActivity? = when (this) {
     is ComponentActivity -> this
     is ContextWrapper -> baseContext.activity()
     else -> null

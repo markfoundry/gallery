@@ -189,13 +189,17 @@ UI = [
     ("D2 another provider's ids are guessed", [(mutate.M + "ui/drives/DriveLocation.kt", "if (root == null || TreeIds.authority(tree) != TreeIds.EXTERNAL_STORAGE) return DriveLocation(tree)", "if (root == null) return DriveLocation(tree)")], ["com.markfoundry.gallery.ui.drives.DriveLocationTest"]),
     ("B1 a waiting banner action looks enabled", [(mutate.M + "ui/components/Banner.kt", "val enabled: Boolean get() = onClick !== Unavailable", "val enabled: Boolean get() = true")], ["com.markfoundry.gallery.ui.components.BannerActionTest"]),
     ("U7 a move call in the card under another name", [(U + "FreeUpCard.kt", "/** The card with its own line,", "private const val Z = \"e.move(x)\"\n\n/** The card with its own line,")], []),
-    ("U8 a tick box in the host", [(U + "FreeUpHost.kt", "private tailrec fun Context.activity()", "private const val Q = \"Checkbox(\"\n\nprivate tailrec fun Context.activity()")], []),
+    ("U8 a tick box in the host", [(U + "FreeUpHost.kt", "internal tailrec fun Context.activity()", "private const val Q = \"Checkbox(\"\n\ninternal tailrec fun Context.activity()")], []),
     ("U9 Material's dialog beside the kit's", [(U + "FreedScreen.kt", "import androidx.compose.material3.ExperimentalMaterial3Api\n", "import androidx.compose.material3.AlertDialog\nimport androidx.compose.material3.ExperimentalMaterial3Api\n")], []),
     ("U10 the harness is open to other apps", [("app/src/debug/AndroidManifest.xml", "            android:name=\".FreeUpHarnessActivity\"\n            android:exported=\"true\"\n            android:permission=\"android.permission.DUMP\"\n", "            android:name=\".FreeUpHarnessActivity\"\n            android:exported=\"true\"\n")], []),
     ("U11 the notifications open the app as it was", [(mutate.M + "freeup/FreeUpWorker.kt", "AppLaunch.intent(context, AppLaunch.ROUTE_FREEUP)", "AppLaunch.intent(context)")], []),
     ("U12 the notification route is not the table's", [(mutate.M + "AppLaunch.kt", "const val ROUTE_FREEUP = \"freeup\"", "const val ROUTE_FREEUP = \"freeup2\"")], ["com.markfoundry.gallery.AppLaunchTest"]),
     ("U13 the forwarder asks twice", [(U + "ForwardingRequests.kt", "override fun trash(items: List<MediaItem>): Job? = current().trash(items)", "override fun trash(items: List<MediaItem>): Job? = current().also { it.trash(items) }.trash(items)")], []),
     ("U14 a photo's name is cut short", [(U + "FreedScreen.kt", "Text(row.name, style = MaterialTheme.typography.bodyLarge)", "Text(row.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)")], []),
+    ("U15 leaving the app does not stop a move", [(U + "FreeUpScreen.kt", "LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (activity?.isChangingConfigurations != true) controller.requestStop() }", "")], []),
+    ("U16 the top bar's arrow leaves a move running", [(U + "FreeUpScreen.kt", "PushedTopBar(FreeUpText.TITLE, back, scroll)", "PushedTopBar(FreeUpText.TITLE, onBack, scroll)")], []),
+    ("U17 leaving by the tab bar leaves a move running", [(U + "FreeUpScreen.kt", "DisposableEffect(controller) { onDispose { if (activity?.isChangingConfigurations != true) controller.requestStop() } }", "")], []),
+    ("U18 a turn stops a move", [(U + "FreeUpScreen.kt", "LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (activity?.isChangingConfigurations != true) controller.requestStop() }", "LifecycleEventEffect(Lifecycle.Event.ON_STOP) { controller.requestStop() }")], []),
     ("W2 the card pushes the screen twice", [(mutate.M + "ui/AppRoot.kt", "onOpenFreeUp = { nav.navigate(Route.FREEUP) { launchSingleTop = true } }) }", "onOpenFreeUp = { nav.navigate(Route.FREEUP) }) }")], []),
 ]
 

@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -177,7 +178,12 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
     // Back, and so is leaving the app: a move goes on only while a person is here to answer Android's dialogs.
     val back = { if (!controller.back()) onBack() }
     BackHandler(enabled = page.step == FreeUpStep.MOVING) { controller.back() }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { controller.requestStop() }
+    // A move goes on only while a person is here to answer Android's dialogs: leaving the app, or the screen by the tab bar, asks it to
+    // stop after its batch. A turn or a change of font or language only makes the activity again: then the move goes on (its requests are
+    // looked up at each call), so that is told apart.
+    val activity = LocalContext.current.activity()
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (activity?.isChangingConfigurations != true) controller.requestStop() }
+    DisposableEffect(controller) { onDispose { if (activity?.isChangingConfigurations != true) controller.requestStop() } }
 
     fun act(action: FreeUpAction) {
         if (action == FreeUpAction.CHECK || action == FreeUpAction.CONFIRM_MOVE) haptics.perform(HapticFeedbackType.Confirm)

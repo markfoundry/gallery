@@ -133,6 +133,18 @@ class FreeUpUiGuardTest {
     }
 
     @Test
+    fun leavingTheScreenOrTheAppStopsAMoveButATurnDoesNot() {
+        val screen = ui().single { it.first == "ui/freeup/FreeUpScreen.kt" }.second
+        // The top bar's arrow is the system Back: the controller stops a move after its batch or leaves it to the screen.
+        assertTrue(screen.contains("val back = { if (!controller.back()) onBack() }"))
+        assertTrue(screen.contains("PushedTopBar(FreeUpText.TITLE, back, scroll)"))
+        assertTrue(screen.contains("BackHandler(enabled = page.step == FreeUpStep.MOVING) { controller.back() }"))
+        // Leaving the app, and leaving by the tab bar (the screen goes), ask the stop; recreating the activity does not.
+        assertTrue(screen.contains("LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (activity?.isChangingConfigurations != true) controller.requestStop() }"))
+        assertTrue(screen.contains("DisposableEffect(controller) { onDispose { if (activity?.isChangingConfigurations != true) controller.requestStop() } }"))
+    }
+
+    @Test
     fun noNameOfAPhotoOrAFolderIsCutShort() {
         // A long name wraps: an ellipsis would hide which photo or folder it is, on the screens that move or free them.
         val cut = ui().flatMap { (rel, text) -> Regex("""maxLines\s*=\s*1\b|TextOverflow\.(Ellipsis|Clip)""").findAll(text).map { "$rel: ${it.value}" }.toList() }
