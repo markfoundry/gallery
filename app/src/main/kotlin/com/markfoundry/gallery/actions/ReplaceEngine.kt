@@ -129,7 +129,7 @@ sealed interface ReplaceOutcome {
  * the editor, "Write to the file" for dates and location. Every path keeps these rules:
  * 1. Nothing is touched until the new file opens, there is room, and an exact copy of the original is on disk in
  *    the app ([OriginalBackups]), synced and checked against the original's size and SHA-256, with a checked copy of the new
- *    file beside it ([OriginalBackups.editFile]: what a recovery tells a cut-short write by).
+ *    file beside it ([OriginalBackups.editFile]: what a recovery tells a cut-short write by; an Undo's new file is the kept one, there already).
  * 2. The write goes straight through when the app may write (media management, or a grant from an earlier system
  *    dialog), else after the system dialog ([OriginalPort.ask]); a SecurityException is thrown before any byte moves.
  * 3. Afterwards the original is read back: its bytes must be exactly the new file's and it must open. Anything else
@@ -367,8 +367,11 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             !pending.isFile || Fingerprint.of(pending) != note.original -> settleBroken(note.id, older, now)
             else -> {
                 // What the photo holds is judged against the pending copy (the original, or the first edit of a chained write) and the new bytes
-                // the write was putting over it (kept beside it, and trusted only while they are what the note says).
-                val edit = backups.editFile(note.id).takeIf { it.isFile && runCatching { Fingerprint.of(it) }.getOrNull() == note.target }
+                // the write was putting over it, each trusted only while it is exactly what the note says: the copy kept beside the pending
+                // one, or for an Undo the kept file itself (what an Undo writes; it keeps no second copy), at any hour.
+                fun holdsTarget(file: File) = file.isFile && runCatching { Fingerprint.of(file) }.getOrNull() == note.target
+                val edit = backups.editFile(note.id).takeIf(::holdsTarget)
+                    ?: backups.keptFile(note.id).takeIf { note.older?.original == note.target && holdsTarget(it) }
                 // A write note an older build left has no copy of the new bytes at all (one that is there but does not match proves nothing,
                 // and is no older build's): a start of them cannot be proved ours, and is not taken for another app's save either.
                 val legacy = edit == null && !backups.editFile(note.id).exists()
@@ -502,8 +505,10 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         // The settle above may have put the original back over a half-written photo the new file was cut from.
         if (basedOn != null && before != basedOn) return ReplaceOutcome.Failed(ReplaceProblem.STALE)
         if (before == target) return ReplaceOutcome.Replaced(item, undoable = false)
+        // An Undo writes the kept file itself: those bytes are in the folder already, so no second copy of them is made or made room for.
+        val fromKept = newFile == backups.keptFile(item.id)
         // Room for the backup and for the copy of the new bytes kept beside it ([OriginalBackups.editFile]), and some to spare.
-        if (port.freeBytes() < before.size + target.size + SPARE_BYTES) return ReplaceOutcome.Failed(ReplaceProblem.NO_SPACE)
+        if (port.freeBytes() < before.size + (if (fromKept) 0L else target.size) + SPARE_BYTES) return ReplaceOutcome.Failed(ReplaceProblem.NO_SPACE)
         val previous = backups.kept(item.id)
         // The kept file is the camera original when the photo still holds what that replace wrote. If anything else changed it since
         // (another app), the kept file is not the photo's history any more and a landed write takes its place.
@@ -516,7 +521,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         if (copied) runCatching { OriginalBackups.sync(pending) }
         // The new bytes are kept beside it until the write is settled: what a write cut short by a kill or a power cut leaves is a start of
         // them, and a recovery tells that from another app's save by comparing with this copy.
-        if (!copied || !pending.isFile || Fingerprint.of(pending) != before || !backups.keepEdit(item.id, newFile, target)) {
+        if (!copied || !pending.isFile || Fingerprint.of(pending) != before || (!fromKept && !backups.keepEdit(item.id, newFile, target))) {
             backups.drop(item.id, previous)
             return ReplaceOutcome.Failed(ReplaceProblem.BACKUP)
         }

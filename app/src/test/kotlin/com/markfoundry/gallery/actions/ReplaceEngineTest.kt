@@ -617,6 +617,41 @@ class ReplaceEngineTest {
     }
 
     @Test
+    fun anUndoOnANearlyFullPhoneNeedsRoomForThePhotoOnlyAndMakesNoSecondCopyOfTheOriginal() {
+        replace()
+        // The photo (the edit) and the spare, what an Undo always needed: the bytes it writes are the kept file, in the folder already.
+        phone.free = new.size + ReplaceEngine.SPARE_BYTES
+        var copyOfTheNewBytes = false
+        phone.onWrite = { copyOfTheNewBytes = copyOfTheNewBytes || backups.editFile(item.id).exists() }
+        assertTrue(runBlocking { engine.undo(item) } is ReplaceOutcome.Replaced)
+        assertArrayEquals(old, phone.original.readBytes())
+        assertFalse("the kept original is not copied a second time", copyOfTheNewBytes)
+        // One byte less: refused before anything is touched, and the kept original is still there.
+        phone.onWrite = null
+        phone.free = Long.MAX_VALUE
+        replace()
+        phone.free = new.size + ReplaceEngine.SPARE_BYTES - 1
+        phone.writes.clear()
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.NO_SPACE), runBlocking { engine.undo(item) })
+        assertTrue(phone.writes.isEmpty())
+        assertTrue(engine.canUndo(item.id))
+    }
+
+    @Test
+    fun anUndoKilledHalfWayAndSettledAfterItsHourStillPutsTheEditBackWithNoCopy() {
+        replace()
+        phone.dieMidWrite = true
+        died { runBlocking { engine.undo(item) } }
+        phone.dieMidWrite = false
+        assertFalse("an Undo keeps no copy of what it writes: the kept file is that", backups.editFile(item.id).exists())
+        now += OriginalBackups.KEEP_MS + 60_000L
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals("the edit is back", new, phone.original.readBytes())
+        assertTrue("a start of the kept original is ours at any hour: nothing is published", phone.copies.isEmpty())
+        assertTrue("its hour is over, so the kept original goes with the note", backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
     fun aCopyOfTheNewBytesThatIsNotWhatTheNoteSaysProvesNothing() {
         phone.dieMidWrite = true
         died { replace() }
