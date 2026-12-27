@@ -663,7 +663,7 @@ words; the screen's own `recover(null)` runs on each open and never sends a requ
 
 **Round 2 adaptations** (after the merge of the engine's round 2): the words for `COPY_JUST_WRITTEN` and `SHARES_A_COPY` (rows under
 "Stays on this phone"), for `MoveResult.notOffered` and `landedEarlier` (lines on the Result; a late landing also offers Open
-Trash and the Empty Trash line, and both count in "N of M" of a stopped move), the Moving line "Leave these photos as they are
+Trash and the Empty Trash line, and a late landing counts among the moved of a stopped move), the Moving line "Leave these photos as they are
 until this is done", and the confirm's "Each one was checked against its copy on <drive>" (a past check, never a promise that
 the copy is there now). The check starts with the same options the Choose page shows (`state.options`), which `move()` needs
 saved. No second start-up `recover(requests)` anywhere in the screens: the one in `rememberMediaActions` is the only one (and the
@@ -699,7 +699,7 @@ line there ("An item you moved to Trash changed since. Android asks to put it ba
   again; when Android will not ask again the button becomes "Open settings". The same button is on a check or a move that lost the
   access.
 - *P2, big moves without media management on Android 16.* Chunking above the 2,000-Uri cap is the engine's. The screens never claim
-  "all": a move that ended `DONE` with `notMoved > 0` says "2,000 of 2,500 moved to Trash. 500 items stay on this phone, not moved yet"
+  "all": a move that ended `DONE` with `notMoved > 0` says "2,000 moved to Trash. 500 items stay on this phone, not moved yet" (round 4: no "of M", see there)
   with a Move button for the rest, and "Put them back" says what its counts say (round 3: "Put back 120 of 200 items. 80 are still in Trash. Tap Put them back again for them.")
 - *P2, TalkBack hears nothing when a move succeeds.* The Result headline is a polite live region (the notes are banners, which already
   are); the progress line is said at first sight, at each tenth, at the end and otherwise at most every 6 s (`ProgressSpeech`). Not
@@ -744,8 +744,8 @@ line there ("An item you moved to Trash changed since. Android asks to put it ba
 screens do now:
 1. *`putBack` returns `PutBackResult(back, total, stillInTrash, busy)`.* `FreeUpController.putBack` keeps the result and its "Put them
    back" button while `stillInTrash > 0` or the engine was busy, so a second tap puts back the rest (200 a request); otherwise the
-   result is let go as before. The words are `FreeUpText.putBackDone(r)` and say only what its counts say, never "the rest are in Trash" (the rest may have
-   changed or be gone): "Put back 120 of 200 items. 80 are still in Trash. Tap Put them back again for them." (one: "1 is still in
+   result is let go as before. The words are `FreeUpText.putBackDone(r)` and say only what its counts say, never "the rest are in Trash"
+   (see round 4 for `gone`): "Put back 120 of 200 items. 80 are still in Trash. Tap Put them back again for them." (one: "1 is still in
    Trash. Tap Put them back again for it.") / "Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again." / "Put back
    120 of 200 items." (the rest changed or are gone) / "Free up space is busy. Try again in a moment." They show on the Result page
    (an INFO note under the headline) and on Choose.
@@ -764,16 +764,33 @@ screens do now:
 6. *Put back left some in Trash: the figure under the headline.* Found on the emulator: after "Put back 200 of 9,790 items" the result
    still said "41.0 GB will be free when Trash is emptied". When fewer items are in Trash than the move put there (`summary.inTrash` in
    `1 until moved`) the line under "Moved N items to Trash." is "40.0 GB is in Trash now. It will be free when Trash is emptied, on
-   26 Jan." (`FreeUpText.inTrashNowWillBeFree`, from the journal's own summary). Its limit: it compares the journal's whole in-Trash
-   count with this move's, so when older items are also in Trash a small put back still shows the move's own figure; a per-batch count of
-   what is still in Trash (`PutBackResult.stillInTrash` is that for the put back's own request only) would make it exact, and would also
-   make "Put them back" visibility (`summary.inTrash > 0`) exact. If the engine's round 4 adds a count of items gone for
-   good (`gone`), the put back words can say it; they use only the counts `PutBackResult` carries, never an assumed "still in Trash".
+   26 Jan." (`FreeUpText.inTrashNowWillBeFree`). Round 3 compared the journal's whole in-Trash count with the move's; round 4 uses the
+   engine's own count (below), and the journal's count only when no put back of this move said one.
 7. *Fixtures and the saved choices.* `FakeFreeUpEngine.putBack` returns a `PutBackResult` (`putBackAnswer`, `putBackStill`,
    `putBackTotal`, `putBackBusy`) and has `savedOptions()` (with a gate to test a read that is slow). `trashLook` has a default body and
    the screens do not call it. The controller reads `savedOptions()` once per process, at the first read: it prefills `options` when
    the user has not chosen anything yet, and is what the confirm says was included until a check of this process says otherwise. The
    debug harness's `ScenarioEngine.putBack` returns a `PutBackResult`.
+
+**Round 4 adaptations** (27 Dec, after the merge of `feat/freeup` at 68044db4; the engine's additions are section 8.3, all with defaults):
+- *`PutBackResult.gone`* (back + stillInTrash + gone = total). `putBackDone` says each count with its own words and never "the rest": "Put
+  back 200 of 500 items. 50 were already gone from Trash. 250 are still in Trash. Tap Put them back again for them."; gone only: "Put back 5
+  of 8 items. 3 were already gone from Trash." / "Nothing was put back. 8 were already gone from Trash."; gone and still in Trash with nothing
+  back: "Nothing was put back yet. 3 were already gone from Trash. 5 items are still in Trash. Tap Put them back to try again." Only
+  `stillInTrash > 0` (or busy) keeps the result and its "Put them back" button; gone alone drops them. Busy says only that it is busy.
+  Tests: gone only, gone and still, all three, in the words and in the controller.
+- *The figure under "Moved N items to Trash."* uses `PutBackResult.stillInTrash` of the last put back of this move (`FreeUpUi.putBackBatch`
+  and `putBackLeft`, valid only for the result with that batch) when there is one: fewer than were moved says "N GB is in Trash now",
+  even when older items make the journal's count larger. Without one it is the round 3 comparison.
+- *No "N of M" in the ending of a move.* A photo whose Restore was declined after a late Allow is in no count of the result, so a total
+  made of the counts can be one short. The lines say their own counts: "2,000 moved to Trash. 500 items stay on this phone, not moved
+  yet." / "Stopped: 4,000 moved to Trash. 5,790 items stay on this phone, not moved yet." (`FreeUpText.total` is gone). The moving line
+  "Moving 2,000 of 9,790 to Trash" is the count the move was started with, not a sum of the result, and stays. The headline and the counts
+  can still leave that one photo out; the engine's delete confirm and the next start mention it.
+- *Nothing to switch.* The screens call none of `putBackChanged`, `putBackAtStart`, `StartUp.putBackAfter`, `START_LINE_MS`,
+  `OPTIONS_SAVING` or `choicesEnd` (the shell's start-up step in `MediaActions` uses `putBackAtStart`), and show no Trash note or delete
+  confirm of their own (the Trash screen and the viewer use `DeleteNote`, which turns `FreeUpTrashNote.unknown` into the engine's
+  `UNKNOWN` words); the harness and the fake engine still answer `trashNote` with null.
 
 **Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 206 after round 3): `FreeUpTextTest` (28, every sentence and
 plural), `FreeUpPagesTest` (60, every step, refusal and failure state), `FreeUpControllerTest` (80, on `FakeFreeUpEngine` which records

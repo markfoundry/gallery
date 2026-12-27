@@ -61,7 +61,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
     private val readyCounts = counts(verified = 9_790, verifiedBytes = 41_000_000_000L)
     private val refusalOf: FreeUpRefusal? = FreeUpRefusal.entries.firstOrNull { name == "blocked-" + it.name.lowercase().replace("_", "") }
     private var summaryNow: FreeUpSummary = when (name) {
-        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "result-rest", "result-locationlost", "result-putbackrest",
+        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "result-rest", "result-locationlost", "result-putbackrest", "result-putbackgone",
         "ready-android11", "ready-allowed",
         -> readyCounts
         "ready-mismatch" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
@@ -157,6 +157,11 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
 
     override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult {
         // `result-putbackrest`: Android takes 200 at a time, so the rest are still in Trash and the result keeps its button.
+        // `result-putbackgone`: some came back, some were already gone from Trash, some are still there (they add up to 9,790).
+        if (name == "result-putbackgone") {
+            summaryNow = counts(inTrash = 590, inTrashBytes = 2_400_000_000L)
+            return PutBackResult(9_000, 9_790, 590, gone = 200)
+        }
         if (name == "result-putbackrest") {
             summaryNow = counts(inTrash = 9_590, inTrashBytes = 40_000_000_000L)
             return PutBackResult(200, 9_790, 9_590)

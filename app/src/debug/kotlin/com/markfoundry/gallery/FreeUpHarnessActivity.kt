@@ -66,7 +66,7 @@ import kotlin.concurrent.thread
  *   `choose-empty`, `choose-freed`, `choose-intrash`, `choose-both`, `choose-gone`, `choose-hanging`, `blocked-<refusal>` (nodestination,
  *   onthisphone, unknownstorage, nogrant, notconnected, locationaccessoff, nophotoaccess, vaultimportopen, backuprunning), `checking`,
  *   `checking-queued`, `ready`, `ready-mismatch`, `ready-nomatch`, `ready-android11`, `ready-allowed`, `moving`, `result`, `result-declined`,
- *   `result-stopped`, `result-couldnotask`, `result-noanswer`, `result-changed`, `result-late`, `result-rest`, `result-putbackrest` (with `--es then confirm,putback`), `result-locationlost`, `checking-resuming`,
+ *   `result-stopped`, `result-couldnotask`, `result-noanswer`, `result-changed`, `result-late`, `result-rest`, `result-putbackrest` and `result-putbackgone` (with `--es then ask,confirm,putback`), `result-locationlost`, `checking-resuming`,
  *   `freed`, `freed-empty`, `freed-two-drives`, and `card-*` for the Cleanup card.
  *   `--es then` runs those buttons in order once the screen has read the engine (`confirm` only does anything after `ask`).
  * - `cleanup`: deletes this app's own photos in the probe folder (Trash included).
