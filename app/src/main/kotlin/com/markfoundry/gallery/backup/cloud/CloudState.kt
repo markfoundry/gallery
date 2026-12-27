@@ -102,9 +102,10 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
     }
 
     @Synchronized
-    fun setReconciled(atMs: Long, nextSeq: Int, newLost: Collection<String>, newDamaged: Int) {
+    fun setReconciled(atMs: Long, nextSeq: Int, newLost: Collection<String>, newDamaged: Int, done: Boolean = true) {
         load()
-        reconciled = atMs
+        // A check that left objects to adopt is not marked: the next run does it again.
+        if (done) reconciled = atMs
         seq = maxOf(seq, nextSeq)
         seqKnown = true
         lost = LinkedHashSet(newLost)

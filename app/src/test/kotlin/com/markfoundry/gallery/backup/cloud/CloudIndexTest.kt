@@ -41,6 +41,34 @@ class CloudIndexTest {
     }
 
     @Test
+    fun recordsWrittenAfterACutOneAreReadAndOnlyTheCutOneIsLost() {
+        val index = rig.index()
+        for (n in 1..3) index.add(entry(n))
+        val all = rig.journal.readBytes()
+        // A kill in the middle of the third write; the next run appends its own records after the cut one, whose length would swallow them.
+        rig.journal.writeBytes(all.copyOf(all.size - 10))
+        val next = rig.index()
+        next.add(entry(4))
+        next.add(entry(5))
+        val again = rig.index()
+        assertEquals("1, 2, 4 and 5", 4, again.pendingCount())
+        again.flush()
+        assertEquals(setOf(entry(1).id, entry(2).id, entry(4).id, entry(5).id), rig.indexEntries().map { it.id }.toSet())
+    }
+
+    @Test
+    fun bytesThatAreNoRecordAreSkippedWhateverLengthTheyClaim() {
+        val index = rig.index()
+        for (n in 1..3) index.add(entry(n))
+        val bytes = rig.journal.readBytes()
+        val first = 4 + java.nio.ByteBuffer.wrap(bytes, 0, 4).int
+        // Between the first record and the others: a length that is far too large, and then some bytes.
+        val junk = byteArrayOf(0x7F, -1, -1, -1) + ByteArray(37) { 9 }
+        rig.journal.writeBytes(bytes.copyOf(first) + junk + bytes.copyOfRange(first, bytes.size))
+        assertEquals("all three", 3, rig.index().pendingCount())
+    }
+
+    @Test
     fun aChangedJournalByteLeavesThatRecordOutAndTheOnesAfterItAreStillRead() {
         val index = rig.index()
         for (n in 1..3) index.add(entry(n))

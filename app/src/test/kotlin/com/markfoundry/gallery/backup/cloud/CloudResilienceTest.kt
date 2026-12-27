@@ -290,6 +290,35 @@ class CloudResilienceTest {
         assertEquals(0, r.copied)
     }
 
+    @Test
+    fun moreObjectsThanOneCheckAdoptsLeaveTheCheckNotDoneAndTheNextRunAdoptsTheRest() {
+        val sources = (1L..3L).map { phone.add(it, size = 300) }
+        engine().run(sources)
+        // Every segment is gone and so is the journal: the three objects are named by nothing.
+        rig.server.objects.keys.removeAll { it.startsWith("x/") }
+        rig.journal.delete()
+        val before = rig.state().reconciledAtMs()
+        rig.nowMs += 8 * day
+        engine(rig.target(adoptAtMost = 2)).run(emptyList())
+        assertEquals("two of three adopted", 2, rig.indexEntries().size)
+        assertEquals("the check is not marked done: it is due again at the next run", before, rig.state().reconciledAtMs())
+        engine(rig.target(adoptAtMost = 2)).run(emptyList())
+        assertEquals("the next run adopts the one that is left", 3, rig.indexEntries().map { it.id }.toSet().size)
+        assertEquals("and now it is done", rig.nowMs, rig.state().reconciledAtMs())
+    }
+
+    @Test
+    fun aCheckThatAdoptedExactlyAsManyAsItMayIsDone() {
+        val sources = (1L..2L).map { phone.add(it, size = 300) }
+        engine().run(sources)
+        rig.server.objects.keys.removeAll { it.startsWith("x/") }
+        rig.journal.delete()
+        rig.nowMs += 8 * day
+        engine(rig.target(adoptAtMost = 2)).run(emptyList())
+        assertEquals(2, rig.indexEntries().size)
+        assertEquals("nothing is left to adopt: the weekly pause starts", rig.nowMs, rig.state().reconciledAtMs())
+    }
+
     private fun seqOf(segmentKey: String): Int {
         val read = CloudEntry.parseSegment(CloudSeal.open(rig.master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(segmentKey.removePrefix("x/"))!!, rig.server.objects.getValue(segmentKey).bytes))
         return read!!.seq

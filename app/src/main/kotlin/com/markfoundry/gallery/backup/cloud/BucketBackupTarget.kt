@@ -44,6 +44,8 @@ class BucketBackupTarget(
     private val now: () -> Long = System::currentTimeMillis,
     /** A segment of the index is stored after this many files; also at the end of a run. */
     private val flushEvery: Int = CloudIndex.FLUSH_EVERY,
+    /** Objects no entry names that one check adopts at most; the check is not marked done while more are left. */
+    private val adoptAtMost: Int = MAX_ADOPTED,
 ) : KeyedTarget {
     override val id: String = BackupTargetIds.cloud(destination.host, destination.bucket, destination.prefix)
 
@@ -227,14 +229,16 @@ class BucketBackupTarget(
         val missing = read.entries.filter { objects[it.id] != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, it.size) }.mapTo(LinkedHashSet()) { it.id }
         // Only a full entry counts as "indexed" for a file this run finds again: one made from an object's own block (a cut name, no hash) is written over by it.
         index.seed(read.entries.filterNot { it.rebuilt }.map { it.id })
-        for (hex in objects.keys.filter { it !in named }.take(MAX_ADOPTED)) adopt(hex, objects.getValue(hex))
+        val unnamed = objects.keys.filter { it !in named }
+        for (hex in unnamed.take(adoptAtMost)) adopt(hex, objects.getValue(hex))
         lostIds.clear()
         lostIds += missing
         // A segment that does not open also leaves a gap (its number is unknown), so the larger of the two is the damage, not their sum.
         damagedSegments = maxOf(read.unreadable, read.gaps.size)
         listing = objects
         replan = false
-        state.setReconciled(now(), read.maxSeq + 1, lostIds, damagedSegments)
+        // More objects than one run adopts: the check is not marked done, so the next run reads again and adopts the next ones (the index of the first is in a segment by then).
+        state.setReconciled(now(), read.maxSeq + 1, lostIds, damagedSegments, done = unnamed.size <= adoptAtMost)
     }
 
     /** An object of `o/` that no index entry names: its own metadata block says what it is (an object of someone else's, or one that does not open, is left alone). */

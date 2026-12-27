@@ -47,9 +47,10 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
         isPrivate: (com.markfoundry.gallery.domain.BackupSource) -> Boolean = { false },
         s3: S3Client = s3(),
         keys: CloudKeys = this.keys,
+        adoptAtMost: Int = 500,
     ): BucketBackupTarget {
         val state = state()
-        return BucketBackupTarget(s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery)
+        return BucketBackupTarget(s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery, adoptAtMost)
     }
 
     override fun close() = server.close()

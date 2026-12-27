@@ -2,8 +2,6 @@ package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.vault.Gcm
 import com.markfoundry.gallery.vault.Rng
-import java.io.DataInputStream
-import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -46,37 +44,40 @@ class CloudIndex(
     private var loaded = false
     private var known: MutableSet<String>? = null
 
+    /**
+     * Reads the journal: every record that opens, in the order written. **A record that does not open is skipped, and the reading goes on a byte at
+     * a time until the next one that does** (a record is its length, then the sealed entry, so a position is a record only when its entry opens with
+     * the journal key: nothing else is taken for one). A kill in the middle of a write leaves a cut record whose length would swallow the records
+     * written after it; a changed or foreign record, or bytes that are no record at all, are passed over the same way. The records after any of them are read.
+     */
     private fun load() {
         if (loaded) return
         loaded = true
         if (journal == null || !journal.isFile) return
+        val bytes = journal.readBytes()
         val key = keys.journal()
         try {
-            DataInputStream(journal.inputStream().buffered()).use { input ->
-                while (true) {
-                    val n = try {
-                        input.readInt()
-                    } catch (_: EOFException) {
-                        break
-                    }
-                    if (n !in 1..MAX_RECORD) break
-                    val blob = ByteArray(n)
-                    try {
-                        input.readFully(blob)
-                    } catch (_: EOFException) {
-                        break // a record cut short by a kill: the entry was never counted as written
-                    }
-                    try {
-                        CloudEntry.fromJson(String(Gcm.open(key, blob, ad), Charsets.UTF_8))?.let(pending::add)
-                    } catch (_: GeneralSecurityException) {
-                        // A record that does not open (another place's, another key's, a changed byte) is left out; the ones after it are still read.
-                        continue
-                    }
-                }
+            var at = 0
+            while (at + 4 <= bytes.size) {
+                val end = recordAt(bytes, at, key)
+                at = if (end < 0) at + 1 else end
             }
         } finally {
             key.fill(0)
         }
+    }
+
+    /** The end of the record that begins at [at] (its entry, when it parses, is added to [pending]), or -1 when no record opens there. */
+    private fun recordAt(bytes: ByteArray, at: Int, key: ByteArray): Int {
+        val n = java.nio.ByteBuffer.wrap(bytes, at, 4).int
+        if (n !in 1..MAX_RECORD || at + 4 + n > bytes.size) return -1
+        val plain = try {
+            Gcm.open(key, bytes.copyOfRange(at + 4, at + 4 + n), ad)
+        } catch (_: GeneralSecurityException) {
+            return -1
+        }
+        CloudEntry.fromJson(String(plain, Charsets.UTF_8))?.let(pending::add)
+        return at + 4 + n
     }
 
     @Synchronized
