@@ -19,7 +19,7 @@ class CloudCode private constructor(internal val secret: ByteArray) {
     /** The 4 characters the user types to confirm they saved the code. */
     val lastFour: String get() = groups.last()
 
-    fun matchesLastFour(input: String): Boolean = RecoveryCode.normalize(input) == lastFour
+    fun matchesLastFour(input: String): Boolean = normalize(input) == lastFour
 
     /** Each group spelled out for TalkBack: "K, 7, Q, M". */
     fun forSpeech(): List<String> = groups.map { it.toList().joinToString(", ") }
@@ -55,8 +55,29 @@ class CloudCode private constructor(internal val secret: ByteArray) {
 
         fun generate(): CloudCode = CloudCode(Rng.bytes(SECRET_BYTES))
 
+        /**
+         * What was typed or pasted, as the code spells it: **ASCII only**. Upper case is made letter by letter for a to z (the language's own `uppercase()` turns a dotless i into an I
+         * and so into a 1, a long s into an S, a ligature into two letters), the separators a paste brings are dropped (space, dash, tab, `\n` **and `\r`**: a paste from a
+         * Windows document ends its lines with `\r\n`), and the look-alikes O, I and L are the code's 0 and 1. Any other character stays and is refused as it is.
+         */
+        fun normalize(input: String): String = buildString {
+            for (c in input) {
+                when (c) {
+                    ' ', '-', '\t', '\n', '\r' -> Unit
+                    in 'a'..'z' -> append(normalizeUpper(c - 32))
+                    else -> append(normalizeUpper(c))
+                }
+            }
+        }
+
+        private fun normalizeUpper(c: Char): Char = when (c) {
+            'O' -> '0'
+            'I', 'L' -> '1'
+            else -> c
+        }
+
         fun parse(input: String): Parsed {
-            val clean = RecoveryCode.normalize(input)
+            val clean = normalize(input)
             clean.firstOrNull { it !in RecoveryCode.ALPHABET }?.let { return Parsed.BadCharacter(it) }
             if (clean.length != LENGTH) return Parsed.WrongLength(clean.length)
             val bytes = decode(clean)
@@ -66,10 +87,10 @@ class CloudCode private constructor(internal val secret: ByteArray) {
         }
 
         /** What the entry field shows while typing. */
-        fun formatPartial(input: String): String = RecoveryCode.formatPartial(input)
+        fun formatPartial(input: String): String = normalize(input).take(LENGTH).chunked(RecoveryCode.GROUP_SIZE).joinToString("-")
 
         /** What was typed in the last-four box, as the code spells it (upper case, look-alikes mapped, no dashes). */
-        fun normalizeTyped(input: String): String = RecoveryCode.normalize(input)
+        fun normalizeTyped(input: String): String = normalize(input)
 
         private fun checksum(secret: ByteArray): ByteArray =
             MessageDigest.getInstance("SHA-256").apply { update(LABEL); update(secret) }.digest().copyOf(CHECK_BYTES)

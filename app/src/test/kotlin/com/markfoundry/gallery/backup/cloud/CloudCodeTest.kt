@@ -24,6 +24,26 @@ class CloudCodeTest {
     }
 
     @Test
+    fun aPasteFromAWindowsDocumentWithReturnsIsTheSameCodeAndNoLetterIsUpperCasedByTheLanguage() {
+        val code = CloudCode.generate()
+        val lines = code.text.split("-").chunked(2).joinToString("\r\n") { it.joinToString("-") }
+        assertTrue(lines.contains("\r\n"))
+        assertArrayEquals("a paste with CRLF line ends", code.secret, ok(lines).secret)
+        assertArrayEquals(code.secret, ok("\r" + code.text + "\r").secret)
+        assertEquals(code.lastFour, CloudCode.normalizeTyped(code.lastFour + "\r\n"))
+        assertTrue(code.matchesLastFour("\r\n${code.lastFour.lowercase()}\r\n"))
+        // The language's own upper case: a dotless i is an I (so a 1), a long s an S, a ligature two letters. None of them is a letter of the code.
+        for (c in listOf('\u0131', '\u017F', '\uFB01', '\uFB00', '\u00DF')) {
+            assertEquals("[${c.code.toString(16)}] stays itself", c.toString(), CloudCode.normalizeTyped(c.toString()))
+            val typed = code.text.replaceFirst(code.text[0], c)
+            assertEquals(CloudCode.Parsed.BadCharacter(c), CloudCode.parse(typed))
+        }
+        assertEquals("only ASCII letters are made upper case", "AB0 1".replace(" ", ""), CloudCode.normalizeTyped("a-b o\tl"))
+        assertEquals("ABCD-EFGH-J", CloudCode.formatPartial("abcd efgh\r\nj"))
+        assertEquals(CloudCode.formatPartial("\u0131"), "\u0131")
+    }
+
+    @Test
     fun aWipedCodeIsZerosAndACopyOfItIsUntouched() {
         val code = CloudCode.generate()
         val copy = code.copy()
