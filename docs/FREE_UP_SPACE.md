@@ -1055,9 +1055,14 @@ Every fix has a test that fails without it and a mutation.
   ask Android". Each composition now has a token (`remember(host, actions)`), `RequestHolder.release(token)` lets go only of what
   that token handed over, and a later take replaces it. `RequestHolderTest` walks Ready, Freed up, Back, Move through the controller;
   the old guard that pinned the `requestsFrom === from` line is now a guard on the token, the keep flag and the main dispatcher.
-- *P2-2, a configuration change.* `releaseRequests` does nothing while the activity is being made again (`isChangingConfigurations`:
-  font scale, locale, density; not rotation or dark mode, which `MainActivity` declares in `configChanges`) or while a move runs, so a
-  move is never left with no requests in the gap. `NoRequests`, what the holder holds when it holds nothing, reports the process's own
+- *P2-2, a configuration change.* A release does nothing while the activity is being made again (`isChangingConfigurations`: font
+  scale, locale, density; not rotation or dark mode, which `MainActivity` declares in `configChanges`) or while a move runs, so a
+  move is never left with no requests in the gap. The rule is in `RequestHolder` (`release(token, changingConfigurations)` and a
+  `moveRuns` lambda) and runs in `RequestHolderTest`; the host's wiring of the two facts (the lambda `controller.ui.value.move != null`,
+  `owner.isChangingConfigurations`, one token per set of actions, the main dispatcher) is pinned by `FreeUpUiGuardTest` only
+  (guard-only: H7 to H10 and N12), because `FreeUpHost` is a view model that needs a context and a main dispatcher and the project
+  has no Robolectric or coroutines-test. A release skipped for a move leaves the old composition's requests (and its activity) in the
+  holder until the next screen takes them; the host's scope, and with it the move, ends with the activity. `NoRequests`, what the holder holds when it holds nothing, reports the process's own
   `ProcessDialogs` counts and counts each call as unasked, so the engine sees that no dialog was shown and ends `COULD_NOT_ASK` with
   every photo untouched (`RequestHolderTest` runs the real mover over it). The host's scope is cancelled with the activity
   (`onCleared`), so a move never outlives its activity except across a configuration change. Residual: the unasked count is
@@ -1095,14 +1100,14 @@ word for a photo that changed between the check and the move; left as it is). Th
 `onlyStillTrashed = true` (`ViewerScreen.kt`, checked after the merge; the third delete there is the separate "remove a missing
 file" one and is unchanged by design).
 
-**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 257 after screens round 6): `FreeUpTextTest` (29, every sentence and
+**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 258 after screens round 6): `FreeUpTextTest` (29, every sentence and
 plural), `FreeUpPagesTest` (70, every step, refusal and failure state), `FreeUpControllerTest` (106, on `FakeFreeUpEngine` which records
 every call and can run a hook at each read of the journal), `FreeUpFoldersTest` (5), `FreedListTest` (16), `FreeUpUiGuardTest` (17),
-`ProgressSpeechTest` (6), `RequestHolderTest` (5, new) and `FreeUpRowTest` (3, new), plus the new routes in `RouteTest`, `AppLaunchTest`
+`ProgressSpeechTest` (6), `RequestHolderTest` (6, new) and `FreeUpRowTest` (3, new), plus the new routes in `RouteTest`, `AppLaunchTest`
 (3), `BannerActionTest`, and `PrivacyReportTest` and `PrivacyClaimsTest` (17) for the privacy pages. Whole suite at round 4: 466 result files, 4,808 tests, 0 failures, 10 skipped; at
 round 5 (with `main`'s cloud backup and the engine's 9e47a831): 493 result files, 5,275 tests, 0 failures, 10 skipped; at
 round 6 (the engine head 03a51c67): 493 result files, 5,285 tests, 0 failures, 10 skipped; at screens round 6 (the final engine head
-73293d95): 495 result files, 5,307 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine).
+73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine).
 **Mutation pass** (`tools/freeup/mutate_ui.py`, 246 edits after round 5 in the controller, pages, words, folders, freed list, guards,
 the launch route and the wiring, same method as `mutate.py`; 110 of them were the first pass): the first pass (94 edits) left 11 loose (an old stop stopping the next move, the move's starting
 total, `Done` not closing the confirm, the Move button live while busy, Put back after a move that moved nothing, the "always
@@ -1113,14 +1118,19 @@ test and a mutation (P31 to P33). Round 2 added P34 and X21 to X27; the review o
 own move; R21, `0 B is in Trash now`; R8, a late read of the saved choices replacing a check's own) and all are killed. Round 5 reworked 18 entries whose code moved (C4, C5, C17, C23, C27, C33, C47, X19, X38, P29, P38, R4, R19, S25, S26, S28, S29, S35) and added 34 (T1 to T7 words and the way to Trash, L1 to L3 the put back note tied to its result and journal, H1 and H2 the headline figure, C48b the no-answer result, O1 to O8 reads, failures and cancellation, N1 to N13 the P3s; B2 to B4, the Back up page, came with the merge of `main`); the first run of the 52 changed or new left six alive (O5, O7, O8, N2, N8, T7), each got a test and all are killed; W3 (the launch flags, run on `AppLaunchTest` and `LauncherGlueTest`) and T8 to T10 (the disabled buttons) came after and are killed too. The whole pass (246 edits, one at a time, alone) was then run on the final merged tree: 241 killed, 5 alive. C49, R6 and R8 (what the check was started with and the last choices, which the confirm now also reads from the engine at the ask, so the tests passed through the fake engine alone) got tests of the fallback when the engine cannot say them (the fake's slow read now answers with what it held when it began) and are killed. Alive, by reading: C9 (`requestStop` with no move sets a
 flag that `confirmMove` resets before the next move), P8 (`MoveEnd.DONE -> r.notMoved > 0` against `true` in `canMoveAgain`: equivalent, not unasked. The DONE ending has a line only when
 `notMoved > 0`, and `endActions` is reached only through that line, so whenever `canMoveAgain` is asked for DONE both versions return true), and C2 (`move != null` inside the confirm: the confirm cannot be up while a move runs; the guard test pins the line).
-**Screens round 6 mutation pass.** `mutate_ui.py` has 281 entries after screens round 6: 35 new (H3 to H11 the requests holder and the
-host, K1 to K10 the thrown move, the put back with photos still being settled and the unreadable journal, G1 to G9 the words and pages
-for them, B5 to B7 the Back up row, W4 to W7 the privacy pages) and 13 rewritten because their code moved (C22, C23, C27, C33, C41, C47,
-P5, P6, S28, S35, B2, N11, N12). The whole pass, one edit at a time and alone, was run on the final tree: 279 killed, 2 alive and
-equivalent (C9 and P8, as above; C2 is killed now). Two of the new edits (K4, K5: the journal beside the result, the figure's
-baseline) survived the first run, because a flow collector on an unconfined scope is handed only the last of two quick changes; the test
-now records the page at each read of the journal (`FakeFreeUpEngine.onSummary`) and both are killed. K1 to K10 and H11 were first
-named F1 to F10 and H1 and collided with older ids, so they were renamed.
+**Screens round 6 mutation pass.** `mutate_ui.py` has 282 entries (284 edits) after screens round 6: 36 new (H3 to H12 the requests
+holder and the host, K1 to K10 the thrown move, the put back with photos still being settled and the unreadable journal, G1 to G9 the
+words and pages for them, B5 to B7 the Back up row, W4 to W7 the privacy pages) and 13 rewritten because their code moved (C22, C23,
+C27, C33, C41, C47, P5, P6, S28, S35, B2, N11, N12). Every entry was run, one at a time and alone, in pieces on the tree as it grew
+(all 281 before the last change, which moved the release rule into `RequestHolder`); the entries on the files that change touched (H, N11,
+N12, U) were run again after it. Result: 280 killed, 2 alive and equivalent (C9 and P8, as above; C2 is killed now). Guard-only, by the
+source text pinned in `FreeUpUiGuardTest` and nothing else: H7 to H10 and N12 (the host's wiring, see P2-2), and U10. Two of the new
+edits (K4, K5: the journal beside the result, the figure's baseline) survived the first run, because a flow collector on an unconfined
+scope is handed only the last of two quick changes; the test now records the page at each read of the journal
+(`FakeFreeUpEngine.onSummary`) and both are killed. U10 (the debug manifest's DUMP permission, read by a guard test as a plain file)
+showed a false survivor: Gradle does not see that file as an input of the test task and skips the task as up to date when the other
+inputs match its last run; the entry now names its test class so the task always runs, and the result is a kill. K1 to K10 and H11 were
+first named F1 to F10 and H1 and collided with older ids, so they were renamed.
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
 screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,
@@ -1140,7 +1150,7 @@ enough room on this phone to keep the list.", Open Trash, Put them back, Done), 
 photos of this move are still being settled. Tap Put them back again for them." with the result and Put them back still there. P2-1: the
 probe `host` (Ready, tap the Freed up note, Back, Move 9,790 to Trash, confirm) logged "the move found requests=true" and the page said
 "Moved 1 item to Trash."; the same again after a font scale change had made the activity again (the page and its state were kept, the
-requests were found). The Back up row in the real app (Settings, Back up photos) with `backupcfg`: shown for a card tree in light and dark;
+requests were found; that does not reach the gap P2-2 covers, a move running across the recreation, which only the JVM tests cover). The Back up row in the real app (Settings, Back up photos) with `backupcfg`: shown for a card tree in light and dark;
 absent for a folder on the phone (the existing "on the phone itself" note is there instead) and for an Android folder on a card. Not seen:
 TalkBack, a real notification tap, a configuration change while Android's own dialog was up (the harness's request is cancelled at once),
 Freed up with a list that cannot be read (JVM tests only), a real drive, and the owner's phone or any real phone.
