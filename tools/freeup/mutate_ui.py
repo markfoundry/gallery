@@ -157,7 +157,7 @@ UI = [
     ("C48 the requests are taken once", [(C, "private val forwarding: TrashRequests = ForwardingRequests(requests)", "private val forwarding: TrashRequests = requests()")], []),
     ("C49 what the check was started with is forgotten", [(C, "change { it.copy(starting = true, checkedWith = it.options) }", "change { it.copy(starting = true) }")], []),
     ("P35 no answer says nothing moved", [(P, "r.end == MoveEnd.NO_ANSWER || r.waiting > 0 -> add(", "false -> add(")], []),
-    ("P36 the moved headline is not announced", [(P, "FreeUpText.willBeFree(r.movedBytes, r.trashEndsSec, zone, locale), live = true))", "FreeUpText.willBeFree(r.movedBytes, r.trashEndsSec, zone, locale), live = false))")], []),
+    ("P36 the moved headline is not announced", [(P, "FreeUpText.movedHeadline(r.moved, locale), sub, live = true))", "FreeUpText.movedHeadline(r.moved, locale), sub, live = false))")], []),
     ("P37 the rest of a move has no button", [(P, "MoveEnd.DONE -> r.notMoved > 0\n", "MoveEnd.DONE -> false\n")], []),
     ("P38 lost location has no button after a move", [(P, "        if (r.end == MoveEnd.LOCATION_ACCESS_LOST) return listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale))\n", "")], []),
     ("P39 the location button ignores having asked", [(P, "FreeUpText.refusalAction(refusal, ui.locationAsked)", "FreeUpText.refusalAction(refusal)")], []),
@@ -221,6 +221,9 @@ UI = [
     ("R17 the oldest name wins in a group", [(U + "FreedList.kt", "maxByOrNull { it.freedAt }?.destName", "minByOrNull { it.freedAt }?.destName")], []),
     ("R18 a blank name can hide the real one", [(U + "FreedList.kt", "items.filter { it.destName.isNotBlank() }", "items")], []),
     ("R19 a result page hides the put back words", [(P, "for the rest).\n        ui.notice?.let { add(FreeUpBlock.Note(it, NoteTone.INFO)) }\n", "for the rest).\n")], []),
+    ("R20 the headline keeps the move's figure after some left Trash", [(P, "val fewerNow = s.inTrash in 1 until r.moved", "val fewerNow = false")], []),
+    ("R21 the headline says what is in Trash now with none of the move left", [(P, "val fewerNow = s.inTrash in 1 until r.moved", "val fewerNow = s.inTrash in 0 until r.moved")], []),
+    ("R22 the headline says what is in Trash now while all of the move is there", [(P, "val fewerNow = s.inTrash in 1 until r.moved", "val fewerNow = s.inTrash in 1..r.moved")], []),
 ]
 
 if __name__ == "__main__":
