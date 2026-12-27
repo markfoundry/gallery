@@ -26,7 +26,8 @@ class FreeUpUiGuardTest {
 
     @Test
     fun theOnlyCallThatMovesPhotosIsInTheConfirmAndSitsBehindIt() {
-        val calls = ui().flatMap { (rel, text) -> Regex("""\bengine\.move\(""").findAll(text).map { rel to it.range.first }.toList() }
+        // Any receiver ("engine", "e", a chain split over lines), and a call with no receiver: nothing else here may move a photo.
+        val calls = ui().flatMap { (rel, text) -> Regex("""(?:\.\s*|(?<![\w.])(?<!fun ))move\s*\(""").findAll(text).map { rel to it.range.first }.toList() }
         assertEquals(1, calls.size)
         val (rel, at) = calls.single()
         assertEquals("ui/freeup/FreeUpController.kt", rel)
@@ -35,6 +36,7 @@ class FreeUpUiGuardTest {
         assertTrue("confirmMove exists", fn > 0)
         val end = SourceScan.close(text, text.indexOf('{', fn))
         assertTrue("the move is inside confirmMove", at in fn..end)
+        assertTrue("and it is the engine's", Regex("""engine\s*\.\s*move\s*\(""").containsMatchIn(text.substring(at - 20, at + 10)))
         // The confirm must be up, no move may run, nothing may be busy: all three before anything else happens.
         val guard = text.substring(text.indexOf('{', fn) + 1).trimStart().lines().first().trim()
         assertTrue(guard, guard.contains("val s = state.value"))
@@ -59,7 +61,21 @@ class FreeUpUiGuardTest {
     fun theConfirmIsTheDotKitsDialogWithTwoWaysOutAndNoTickBox() {
         val screen = ui().single { it.first == "ui/freeup/FreeUpScreen.kt" }.second
         assertTrue(screen.contains("AlertDialog("))
-        assertFalse("nothing to tick to agree", screen.contains("Checkbox(") || screen.contains("Switch("))
+        // The kit's dialog, not Material's: the one the rest of the app uses, with the same two ways out.
+        val imports = ui().flatMap { (rel, text) -> Regex("""^import\s+(\S*AlertDialog)\s*$""", RegexOption.MULTILINE).findAll(text).map { rel to it.groupValues[1] }.toList() }
+        assertEquals(listOf("ui/freeup/FreeUpScreen.kt" to "com.markfoundry.gallery.ui.components.dot.AlertDialog"), imports)
+        assertEquals("one dialog in all of Free up space", 1, ui().sumOf { (_, text) -> Regex("""(?<![\w.])AlertDialog\(""").findAll(text).count() })
+        // Nothing to tick to agree, in any file: the only tick boxes are the folders of a choice (one place, no agreement in it) and no
+        // text of the confirm is a switch or a box.
+        val ticks = ui().flatMap { (rel, text) -> Regex("""\b(Checkbox|Switch|SettingSwitch|TriStateCheckbox|RadioButton)\(""").findAll(text).map { "$rel: ${it.groupValues[1]}" }.toList() }.sorted()
+        assertEquals(listOf("ui/freeup/FreeUpChoices.kt: Checkbox", "ui/freeup/FreeUpChoices.kt: SettingSwitch"), ticks)
+        val choices = ui().single { it.first == "ui/freeup/FreeUpChoices.kt" }.second
+        val sheet = choices.substring(choices.indexOf("fun FreeUpFoldersSheet"), choices.indexOf("fun NoMatchSheet"))
+        assertEquals("the one Checkbox is a folder of the choices", 1, Regex("""\bCheckbox\(""").findAll(sheet).count())
+        val keep = choices.substring(choices.indexOf("private fun KeepRow"), choices.indexOf("fun FreeUpFoldersSheet"))
+        assertEquals("the one switch keeps favorites or private folders (it is on by default)", 1, Regex("""\bSettingSwitch\(""").findAll(keep).count())
+        val confirmWords = ui().flatMap { (rel, text) -> Regex("""(?i)i understand|i agree|don't ask again|do not ask again""").findAll(text).map { "$rel: ${it.value}" }.toList() }
+        assertEquals(emptyList<String>(), confirmWords)
         // Back and a tap outside are the cancel button, never the confirm.
         assertTrue(screen.contains("onDismissRequest = { act(c.cancel.action) }"))
         assertTrue(screen.contains("act(c.confirm.action)"))
@@ -100,7 +116,20 @@ class FreeUpUiGuardTest {
         val inMain = main.walkTopDown().filter { it.isFile && "FreeUpHarness" in it.readText() || it.isFile && "FreeUpScenarios" in it.name }.map { it.name }.toList()
         assertEquals("the harness and its fakes are not in the release:", emptyList<String>(), inMain)
         assertTrue(File("src/debug/kotlin/com/markfoundry/gallery/FreeUpHarnessActivity.kt").isFile)
-        assertTrue(File("src/debug/AndroidManifest.xml").readText().contains("FreeUpHarnessActivity"))
+        // Only adb's shell holds DUMP, so no other app can start the harness (it is exported for adb).
+        val manifest = File("src/debug/AndroidManifest.xml").readText()
+        val activity = Regex("""<activity\s[^>]*?android:name="\.FreeUpHarnessActivity"[^>]*?/>""", RegexOption.DOT_MATCHES_ALL).find(manifest)?.value
+        assertTrue("the harness is declared", activity != null)
+        assertTrue("and needs DUMP", activity!!.contains("""android:permission="android.permission.DUMP""""))
+        assertFalse("the main manifest does not declare it", File("src/main/AndroidManifest.xml").readText().contains("FreeUpHarness"))
+    }
+
+    @Test
+    fun theCheckNotificationsOpenTheFreeUpScreen() {
+        // One tap target serves the ongoing and the done notification (4126, 4127): it names the route, which is the route table's.
+        val worker = SourceScan.code(File(SourceScan.main, "freeup/FreeUpWorker.kt"))
+        assertEquals(1, Regex("""PendingIntent\.getActivity\(context, 4, AppLaunch\.intent\(context, AppLaunch\.ROUTE_FREEUP\)""").findAll(worker).count())
+        assertEquals(2, Regex("""\.setContentIntent\(open\)""").findAll(worker).count())
     }
 
     @Test
