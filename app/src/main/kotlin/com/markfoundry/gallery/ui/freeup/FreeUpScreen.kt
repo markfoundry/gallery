@@ -162,14 +162,20 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
     val haptics = LocalHaptics.current
 
     // While the screen is in front it reads the engine; while it is not, it does not watch anything.
+    var inFront by remember { mutableStateOf(false) }
     LifecycleResumeEffect(controller) {
+        inFront = true
         controller.open()
-        onPauseOrDispose { controller.close() }
+        onPauseOrDispose {
+            inFront = false
+            controller.close()
+        }
     }
-    // A backup that is running goes first: look again every few seconds until it is done.
+    // A backup that is running goes first: look again every few seconds until it is done, and only while the screen is in front (a
+    // screen in the background reads nothing: the drive is not woken, the battery not used, for a page nobody sees).
     val waiting = ui.refusal == FreeUpRefusal.BACKUP_RUNNING
-    LaunchedEffect(waiting) {
-        while (waiting) {
+    LaunchedEffect(waiting, inFront) {
+        while (waiting && inFront) {
             delay(WAIT_REFRESH_MS)
             controller.refresh()
         }
@@ -276,7 +282,7 @@ private fun BlockView(block: FreeUpBlock, ui: FreeUpUi, controller: FreeUpContro
         )
         FreeUpBlock.Choices -> ChoicesGroup(ui, controller, onFolders)
         is FreeUpBlock.Stays -> StaysCard(block)
-        is FreeUpBlock.Progress -> ProgressCard(block)
+        is FreeUpBlock.Progress -> ProgressCard(block, showPause = ui.move == null)
         is FreeUpBlock.Buttons -> ButtonsColumn(block, onAction)
     }
 }
@@ -318,8 +324,9 @@ private fun StaysCard(s: FreeUpBlock.Stays) {
 
 /** How far the check or the move is. The line is a polite live region, so TalkBack says it as it changes. */
 @Composable
-private fun ProgressCard(p: FreeUpBlock.Progress) {
-    val pause = rememberScanCondition(FreeUpWorker.JOB)?.let(FreeUpText::pausedLine)
+private fun ProgressCard(p: FreeUpBlock.Progress, showPause: Boolean) {
+    // The check's pause (a backup, the battery, the network) is the check's: a move is not paused by it, so its page does not say so.
+    val pause = rememberScanCondition(FreeUpWorker.JOB)?.let(FreeUpText::pausedLine)?.takeIf { showPause }
     val said = rememberSpokenProgress(p)
     Surface(
         color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
@@ -346,12 +353,15 @@ private fun rememberSpokenProgress(p: FreeUpBlock.Progress): String {
     var lastFraction by remember { mutableStateOf(p.fraction) }
     var lastAt by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(p.line, p.fraction) {
-        val now = SystemClock.elapsedRealtime()
-        if (ProgressSpeech.shouldSpeak(lastAt, lastFraction, now, p.fraction)) {
-            said = p.line
-            lastAt = now
-            lastFraction = p.fraction
+        var now = SystemClock.elapsedRealtime()
+        if (!ProgressSpeech.shouldSpeak(lastAt, lastFraction, now, p.fraction)) {
+            // Not said yet: when the gap is over the line as it is by then is, so it is never left at "Moving 0 of 9,790".
+            delay(ProgressSpeech.untilNextMs(lastAt, now) ?: return@LaunchedEffect)
+            now = SystemClock.elapsedRealtime()
         }
+        said = p.line
+        lastAt = now
+        lastFraction = p.fraction
     }
     return said
 }

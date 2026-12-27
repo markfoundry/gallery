@@ -47,7 +47,18 @@ class ProgressSpeechTest {
     }
 
     @Test
-    fun theGapIsSecondsNotMilliseconds() {
-        assertEquals(true, gap >= 5_000L)
+    fun aChangeInsideTheGapThatCrossesNothingWaitsForTheGapToEnd() {
+        // Said at 1,000; 5 s later it changed a little: not said, so a trailing update is due when the gap is over, not before.
+        assertFalse(ProgressSpeech.shouldSpeak(1_000, 0.31f, 1_000 + gap - 1, 0.32f))
+        assertTrue(ProgressSpeech.shouldSpeak(1_000, 0.31f, 1_000 + gap, 0.32f))
+        assertEquals(1L, ProgressSpeech.untilNextMs(1_000, 1_000 + gap - 1))
+        assertEquals(gap, ProgressSpeech.untilNextMs(1_000, 1_000))
+    }
+
+    @Test
+    fun noTrailingUpdateIsDueForALineNeverSaidOrOneWhoseGapIsOver() {
+        assertEquals(null, ProgressSpeech.untilNextMs(null, 5_000))
+        assertEquals(null, ProgressSpeech.untilNextMs(1_000, 1_000 + gap))
+        assertEquals(null, ProgressSpeech.untilNextMs(1_000, 1_000 + gap + 5_000))
     }
 }

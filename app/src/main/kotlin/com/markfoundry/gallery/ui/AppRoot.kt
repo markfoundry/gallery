@@ -569,7 +569,7 @@ private fun Routes(
                     FreeUpEntry(
                         vm, actions,
                         onBack = { nav.popBackStack() },
-                        onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") },
+                        onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") { launchSingleTop = true } },
                         onOpenBackup = { nav.navigate(Route.BACKUP) { launchSingleTop = true } },
                         onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } },
                         onOpenFreed = { nav.navigate(Route.FREED) { launchSingleTop = true } },
@@ -580,7 +580,7 @@ private fun Routes(
                     FreedEntry(
                         actions,
                         onBack = { nav.popBackStack() },
-                        onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") },
+                        onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") { launchSingleTop = true } },
                         onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } },
                         onOpenDriveAt = { start ->
                             nav.navigate(Route.DRIVES) { launchSingleTop = true }

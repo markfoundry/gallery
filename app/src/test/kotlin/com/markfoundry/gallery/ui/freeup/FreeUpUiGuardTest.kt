@@ -105,7 +105,7 @@ class FreeUpUiGuardTest {
     @Test
     fun theShellsMediaActionsAreUsedOnlyAsTheRequestsOfTheEngine() {
         val uses = ui().flatMap { (rel, text) ->
-            Regex("""(?<![\w.])actions\.(\w+)""").findAll(text).map { "$rel: ${it.groupValues[1]}" }.toList()
+            Regex("""(?<![\w.])(?:actions|from)\.(\w+)""").findAll(text).map { "$rel: ${it.groupValues[1]}" }.toList()
         }
         assertEquals(listOf("ui/freeup/FreeUpHost.kt: freeUpRequests"), uses)
     }
@@ -168,6 +168,33 @@ class FreeUpUiGuardTest {
         assertTrue("the privacy text names the separate step for a drive and for a bucket", Regex("""Library > Cleanup > Free up space""").findAll(page).count() >= 2)
         assertTrue("the row is there, under a drive destination only", Regex("""if \(tree != null\) \{\s*item\(key = "freeup"\)""").containsMatchIn(page))
         assertTrue(page.contains("title = FreeUpText.TITLE") && page.contains("onClick = onOpenFreeUp"))
+    }
+
+    @Test
+    fun theWayToTrashFromTheScreensOpensItOnce() {
+        val root = SourceScan.code(File(SourceScan.main, "ui/AppRoot.kt"))
+        val opens = Regex("""onOpenTrash = \{ nav\.navigate\("collection/\$\{CollectionKind\.TRASH\.name\}"\)([^\n]{0,40})""").findAll(root).map { it.groupValues[1] }.toList()
+        assertTrue("Free up space and Freed up both open Trash", opens.size >= 2)
+        for (rest in opens) assertTrue(rest, rest.trimStart().startsWith("{ launchSingleTop = true }"))
+    }
+
+    @Test
+    fun theWaitForABackupReadsOnlyWhileTheScreenIsInFront() {
+        val screen = ui().single { it.first == "ui/freeup/FreeUpScreen.kt" }.second
+        assertTrue("the loop asks the screen being in front", Regex("""while \(waiting && inFront\)""").containsMatchIn(screen))
+        assertFalse("and never loops on the wait alone", Regex("""while \(waiting\)""").containsMatchIn(screen))
+        assertTrue("the flag follows the lifecycle", screen.contains("inFront = true") && screen.contains("inFront = false"))
+        // The pause line of a check is not shown on the page of a move.
+        assertTrue(screen.contains("showPause = ui.move == null"))
+    }
+
+    @Test
+    fun theHostLetsGoOfTheShellsRequestsWhenTheScreenThatGaveThemIsGone() {
+        val host = ui().single { it.first == "ui/freeup/FreeUpHost.kt" }.second
+        assertTrue(host.contains("DisposableEffect(host, actions) { onDispose { if (actions != null) host.releaseRequests(actions) } }"))
+        val release = host.substring(host.indexOf("fun releaseRequests"))
+        assertTrue("only the screen that handed them over lets them go", release.substringBefore("}").contains("requestsFrom === from"))
+        assertTrue("an engine call nobody caught is logged by class and does not end the app", host.contains("CoroutineExceptionHandler") && host.contains("javaClass.simpleName"))
     }
 
     @Test
