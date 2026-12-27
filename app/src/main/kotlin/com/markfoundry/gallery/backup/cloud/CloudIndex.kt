@@ -92,7 +92,8 @@ class CloudIndex(
         load()
         append(entry)
         pending += entry
-        known?.add(entry.id)
+        // An entry made again from an object's own block (a cut name, no hash) does not make the file "indexed": the full entry of a file found again is still wanted.
+        if (!entry.rebuilt) known?.add(entry.id)
     }
 
     /** One record: its length, then the entry's JSON sealed with the journal key. */
@@ -222,7 +223,7 @@ class CloudIndex(
         load()
         val set = known ?: HashSet<String>().also { known = it }
         set.addAll(ids)
-        pending.mapTo(set) { it.id }
+        pending.filterNot { it.rebuilt }.mapTo(set) { it.id }
     }
 
     /** Adds [entry] unless the bucket's index (or this run's journal) has its id already. Reads the segments once. */
@@ -232,7 +233,7 @@ class CloudIndex(
         val ids = known ?: HashSet<String>().also { set ->
             // An entry that was only made again from an object's own block (a cut name, no hash) does not count: a full one is still wanted.
             readAll().filterNot { it.rebuilt }.mapTo(set) { it.id }
-            pending.mapTo(set) { it.id }
+            pending.filterNot { it.rebuilt }.mapTo(set) { it.id }
             known = set
         }
         if (entry.id !in ids) add(entry)

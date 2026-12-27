@@ -187,6 +187,39 @@ class CloudIndexTest {
         assertEquals(2, rig.indexEntries().size)
     }
 
+    private fun rebuilt(n: Int) = entry(n).copy(name = "IMG_", folder = "", sha256 = null, rebuilt = true)
+
+    @Test
+    fun aFileFoundAgainGetsItsFullEntryEvenWhenItsObjectWasAdoptedAsARebuiltOneThisRun() {
+        val index = rig.index()
+        // The set of ids the run has already settled is built first (by an entry that has nothing to do with this one), then the object is adopted.
+        index.ensureIndexed(entry(9))
+        index.add(rebuilt(1))
+        index.ensureIndexed(entry(1))
+        index.flush()
+        val found = rig.indexEntries().single { it.id == entry(1).id }
+        assertFalse("the full entry stands over the cut one", found.rebuilt)
+        assertEquals("IMG_1.jpg", found.name)
+        assertEquals("ab".repeat(32), found.sha256)
+    }
+
+    @Test
+    fun aRebuiltEntryOfTheJournalOrOfTheSeedDoesNotCountAsIndexed() {
+        val index = rig.index()
+        index.add(rebuilt(1))
+        index.flush()
+        // A later run: the rebuilt entry is in the bucket's index, a reader's seed names the full ones only, and the file is found again.
+        val later = rig.index()
+        later.add(rebuilt(2))
+        later.seed(emptyList())
+        later.ensureIndexed(entry(2))
+        later.ensureIndexed(entry(1))
+        later.flush()
+        val read = rig.indexEntries().associateBy { it.id }
+        assertFalse(read.getValue(entry(1).id).rebuilt)
+        assertFalse(read.getValue(entry(2).id).rebuilt)
+    }
+
     @Test
     fun aSegmentThatDoesNotOpenIsSkippedByAReader() {
         rig.index().also { it.add(entry(1)); it.flush() }
