@@ -195,6 +195,10 @@ class FileDatesTest {
         runBlocking { dates.undo(out.undo, zone) }
         assertArrayEquals("Undo is exact: the same tags, written back in place", before, phone.files.getValue(1).readBytes())
         assertEquals(0, phone.rewrites)
+        // A copy with the date follows the same rule: the file's own tags, in place.
+        write(listOf(a), mode = DateSaveMode.COPY)
+        assertEquals(0, phone.rewrites)
+        assertEquals(some.keys, ExifDatePatch.read(ArraySource(phone.inserted.single().second)).keys)
     }
 
     @Test

@@ -617,6 +617,19 @@ class ReplaceEngineTest {
     }
 
     @Test
+    fun aCopyOfTheNewBytesThatIsNotWhatTheNoteSaysProvesNothing() {
+        phone.dieMidWrite = true
+        died { replace() }
+        phone.dieMidWrite = false
+        // The disk damaged the copy of the new bytes, and the photo is now a start of the damaged bytes: that is no proof it is ours.
+        val damaged = ByteArray(new.size) { (it * 5 + 9).toByte() }
+        backups.editFile(item.id).writeBytes(damaged)
+        phone.original.writeBytes(damaged.copyOf(2_000))
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertOriginalSavedAsACopyAndPhotoLeft(damaged.copyOf(2_000))
+    }
+
+    @Test
     fun withoutMediaManagementAKillHalfWaySavesOnlyTheOriginalNotADuplicateOfThePhotoInPlace() {
         phone.dieMidWrite = true
         died { replace() }

@@ -141,13 +141,12 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     fun note(id: Long): BackupNote? = noteFile(id).takeIf { it.isFile }?.let { runCatching { BackupNote.fromJson(it.readText()) }.getOrNull() }
 
     /**
-     * Where [pendingFile] is about to be filled (what a settled write left beside it goes first); null when the folder cannot be made, or
-     * when a mark that a pending copy was saved cannot be removed (it would let this write's original go without a copy).
+     * Where [pendingFile] is about to be filled; null when the folder cannot be made, or when a mark that a pending copy was saved, left by
+     * a settled write, cannot be removed (it would let this write's original go without a copy).
      */
     @Synchronized
     fun prepare(id: Long): File? {
         if (!dir.isDirectory && !dir.mkdirs()) return null
-        editFile(id).delete()
         if (!savedMark(id).delete() && savedMark(id).exists()) return null
         return pendingFile(id).also { it.delete() }
     }
