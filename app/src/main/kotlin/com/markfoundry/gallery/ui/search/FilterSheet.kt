@@ -86,6 +86,9 @@ internal fun showResultsLabel(count: Int?): String = when (count) {
     else -> "Show ${SizeFormat.count(count)} results"
 }
 
+/** The sheet's live count for what is asked: with no words and nothing chosen there is no count to show, which is not zero results (core-6). */
+internal fun sheetCount(terms: List<Term>, count: (List<Term>) -> Int?): Int? = if (terms.isEmpty()) null else count(terms)
+
 /**
  * Filters (design 5.22): Type, Date (Any, This year, Custom... with the Material date range picker), Folder and Size,
  * "Reset", and "Show {n} results" with a live count. Changes apply only with that button. [count] gives the number

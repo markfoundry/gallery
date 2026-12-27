@@ -1,11 +1,13 @@
 package com.markfoundry.gallery.ui.search
 
 import com.markfoundry.gallery.domain.SearchOrder
+import com.markfoundry.gallery.domain.Term
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.SortKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,6 +31,15 @@ class SearchScreenLogicTest {
         assertEquals("No results", showResultsLabel(0))
         assertEquals("Show 1 result", showResultsLabel(1))
         assertEquals("Show 12 results", showResultsLabel(12))
+    }
+
+    @Test
+    fun theSheetHasNoCountUntilSomethingIsAsked() {
+        // core-6: nothing typed and nothing chosen read "No results" on a disabled button although the library has photos.
+        assertNull(sheetCount(emptyList()) { 22 })
+        assertEquals(22, sheetCount(listOf(Term.AnyTag)) { 22 })
+        assertEquals(0, sheetCount(listOf(Term.AnyTag)) { 0 })
+        assertNull(sheetCount(listOf(Term.AnyTag)) { null })
     }
 
     @Test
