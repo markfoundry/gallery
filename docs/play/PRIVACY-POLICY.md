@@ -138,7 +138,7 @@ Because <developer name> holds none of your data, there is nothing to look up, c
 
 ## Third parties
 
-The app has no analytics, ads or crash reporting, and the libraries inside it run on your phone; their licences are listed in the app under Settings > About > Open source licences. Your phone talks to outside parties in two cases only: the file hosts above, when you download a model, and the storage provider you chose, when a cloud backup you set up runs. That provider receives your backup encrypted (see "Network use: cloud backup").
+The app has no analytics, ads or crash reporting, and the libraries inside it run on your phone; their licences are listed in the app under Settings > About > Licences. Your phone talks to outside parties in two cases only: the file hosts above, when you download a model, and the storage provider you chose, when a cloud backup you set up runs. That provider receives your backup encrypted (see "Network use: cloud backup").
 
 ## Changes
 

@@ -338,7 +338,7 @@ Only the copyright holder, markfoundry, can do those things or give permission. 
 
 ### Third-party credits
 
-Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, Live Text uses PaddleOCR's PP-OCRv4 text models (as ONNX files by RapidOCR), Cut out subject uses U-2-Net small (downloaded on request), and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Open source licences.
+Photos is built with open-source libraries such as AndroidX and Jetpack Compose, Media3, Coil, Tink, ONNX Runtime and Bouncy Castle. People uses the YuNet and SFace face models from the OpenCV Zoo, Live Text uses PaddleOCR's PP-OCRv4 text models (as ONNX files by RapidOCR), Cut out subject uses U-2-Net small (downloaded on request), and Smart search uses OpenAI's CLIP. They keep their own licences, listed in [NOTICE](NOTICE) with full texts in [licenses/](licenses/). The same list is in the app under Settings > About > Licences.
 
 ### Contributing
 

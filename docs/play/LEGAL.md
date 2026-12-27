@@ -283,7 +283,7 @@ Options (owner decision, none needs code beyond a string and a file):
 
 **Settings > About, the "Licence" row** (`ui/settings/AboutPage.kt`; it now reads "PolyForm Strict 1.0.0. Free for personal and other noncommercial use. Sharing copies and making changed versions are not allowed."). New text, using the `name` variable the file already has:
 
-> `"$name is free to use. Its source code is under the PolyForm Strict License 1.0.0: source available, not open source. Others may read the code but may not copy it or make changed versions. The libraries and models the app uses keep their own licences, listed under Open source licences."`
+> `"$name is free to use. Its source code is under the PolyForm Strict License 1.0.0: source available, not open source. Others may read the code but may not copy it or make changed versions. The libraries and models the app uses keep their own licences, listed under Licences."`
 
 If a paid version is ever added, "is free to use" must be reworded first.
 
