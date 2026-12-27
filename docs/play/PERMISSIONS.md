@@ -142,7 +142,7 @@ The form wants one entry for the type `dataSync`. Choose the use case "Local pro
 
 **Use case 5: Back up now:**
 
-> The user taps "Back up now" and picks a folder or drive in Android's folder picker. The app copies new photos to it with a progress notification. It never copies on its own. Copies are checked, nothing on the phone is deleted, and the run can be stopped.
+> The user taps "Back up now" and picks a folder or drive in Android's folder picker. The app copies new photos to it with a progress notification. It never copies on its own. Copies are checked, the backup deletes nothing on the phone, and the run can be stopped. Separately, Cleanup > Free up space can move photos that are backed up to the app's Trash, but only when the user starts it, only for photos whose copy on the drive was read back and matched, and only after a confirm that says so; Trash keeps them 30 days and they can be put back.
 
 ### Video scripts: see section 6 (videos B to F)
 
@@ -205,7 +205,7 @@ Extra take for Android 14+: grant only a few photos and show the "Showing N sele
 2. 0:10 Tap the destination row: Android's folder picker opens. Pick a folder on the phone or a card.
 3. 0:25 Tap "Back up now". Show the notification and the progress.
 4. 0:45 Show the result: "N photos copied". Open the destination in a file manager and show the files.
-5. 1:00 Say: "It copies only when the user taps this button, and never deletes anything on the phone." End.
+5. 1:00 Say: "It copies only when the user taps this button. The backup never deletes anything on the phone. Free up space is a separate screen the user must open, and it moves photos to Trash, never deletes them." End.
 
 ### Script G: Biometric for the Vault (only if a reviewer asks; about 45 s)
 
