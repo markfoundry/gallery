@@ -9,13 +9,20 @@ import kotlinx.coroutines.withTimeoutOrNull
  * one started must be completed from any of them. A write waiting for it holds the photo's lock ([PhotoWriteLocks]); an answer that never
  * comes is given up after [timeoutMs] (null: "could not ask"), and a wait whose caller is cancelled is closed, so that lock is always released
  * and a later answer is told apart from one somebody waits for ([answer]).
+ *
+ * Android gives an answer no id of its own, so the app keeps one launcher per kind of dialog ([Kind]) and the answer says which one it came back
+ * through. A Trash, Restore, Favorites or Delete dialog that is still open when a write dialog opens (or that never answers) can therefore
+ * never hand its answer to the write: it is [Delivered.NOT_A_WRITE] whenever it arrives. Two write dialogs share one launcher, so a late answer
+ * of a write dialog that was replaced cannot be told from its successor's (the newer dialog's wait ends the older one with "no" first).
  */
 internal class DialogAnswer(private val timeoutMs: Long = TIMEOUT_MS) {
     private var waiting: CompletableDeferred<Boolean>? = null
-    private var other = false
     private var ended = Ended.NONE
 
     private enum class Ended { NONE, TIMED_OUT, GONE }
+
+    /** The launcher an answer came back through: the app's write dialog ([MediaActions.askWrite]), or any other system dialog it shows (Trash, Restore, Favorites, Delete). */
+    enum class Kind { WRITE, OTHER }
 
     /** What became of an answer the system gave. */
     enum class Delivered {
@@ -41,15 +48,6 @@ internal class DialogAnswer(private val timeoutMs: Long = TIMEOUT_MS) {
         waiting?.complete(false)
         waiting = it
         ended = Ended.NONE
-        // A write dialog opening means the app is in front: a Trash or Restore dialog whose launcher is gone will never answer, and its mark
-        // must not take this dialog's answer.
-        other = false
-    }
-
-    /** A dialog that is not a write dialog is about to be shown: the next answer is its own, not a write's. */
-    @Synchronized
-    fun openedOther() {
-        other = true
     }
 
     /** The dialog of [wait] was not shown. */
@@ -58,13 +56,10 @@ internal class DialogAnswer(private val timeoutMs: Long = TIMEOUT_MS) {
         if (waiting === wait) waiting = null
     }
 
-    /** The system's answer, from whichever [MediaActions] got it. */
+    /** The system's answer, from whichever [MediaActions] got it, through the launcher of [kind]. */
     @Synchronized
-    fun answer(allowed: Boolean): Delivered {
-        if (other) {
-            other = false
-            return Delivered.NOT_A_WRITE
-        }
+    fun answer(allowed: Boolean, kind: Kind = Kind.WRITE): Delivered {
+        if (kind == Kind.OTHER) return Delivered.NOT_A_WRITE
         val wait = waiting
         waiting = null
         if (wait == null) return if (ended == Ended.TIMED_OUT) Delivered.TOO_LATE else Delivered.NOBODY

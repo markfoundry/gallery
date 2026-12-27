@@ -64,7 +64,10 @@ import kotlinx.coroutines.withContext
  */
 class MediaActions internal constructor(
     private val context: Context,
+    /** Shows the system's Trash, Restore, Favorites or Delete dialog (its answer comes back as [DialogAnswer.Kind.OTHER]). */
     private val launch: (IntentSender) -> Unit,
+    /** Shows the system's write dialog (its answer comes back as [DialogAnswer.Kind.WRITE]): a launcher of its own, so no other dialog's answer can reach a write. */
+    private val launchWrite: (IntentSender) -> Unit,
     private val changed: () -> Unit,
     private val openVault: () -> (() -> Unit)? = { null },
     private val status: () -> ActionStatus? = { ActionStatus.shared },
@@ -273,15 +276,16 @@ class MediaActions internal constructor(
     @Volatile
     var onAnswered: (() -> Unit)? = null
 
-    /** Any system dialog this launched answered. */
-    internal fun onSystemResult(ok: Boolean) {
+    /** Any system dialog this launched answered, through the launcher of [kind]. */
+    internal fun onSystemResult(ok: Boolean, kind: DialogAnswer.Kind) {
         answered++
         // The wait may have been started by another MediaActions (the screen was recreated while Android was asking): the answer is the process's.
-        val delivered = DIALOG.answer(ok)
+        val delivered = DIALOG.answer(ok, kind)
         ActionText.lostAnswer(delivered, asked = asking?.value == true, allowed = ok)?.let { text ->
             status()?.message(text) ?: Toast.makeText(context, text, Toast.LENGTH_LONG).show()
         }
-        asking?.value = false
+        // Only a write dialog's answer ends "a write dialog is up": a Trash dialog answering must not clear it for a write dialog still showing.
+        if (kind == DialogAnswer.Kind.WRITE) asking?.value = false
         changed()
         onAnswered?.invoke()
     }
@@ -302,7 +306,7 @@ class MediaActions internal constructor(
         val request = runCatching { MediaStore.createWriteRequest(resolver, items.map { it.uri }) }.getOrNull() ?: return null
         val answer = DIALOG.open()
         val shown = withContext(Dispatchers.Main.immediate) {
-            runCatching { launch(request.intentSender) }.isSuccess.also { ok ->
+            runCatching { launchWrite(request.intentSender) }.isSuccess.also { ok ->
                 if (ok) asking?.value = true else DIALOG.close(answer)
             }
         }
@@ -349,7 +353,6 @@ class MediaActions internal constructor(
                     BulkKind.SHARE -> error("share needs no request")
                 }
                 launch(pending.intentSender)
-                DIALOG.openedOther()
             }
             // No dialog could open (the screen went, or too many items for one request): nothing changed, and the
             // user is told so instead of nothing happening.
@@ -561,14 +564,21 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
     val status = rememberUpdatedState(own)
     val holder = remember { arrayOfNulls<MediaActions>(1) }
     val asking = rememberSaveable { mutableStateOf(false) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+    // One launcher per kind of dialog (the answer carries no id, but it comes back through the launcher that showed it): a Trash dialog still open
+    // when a write dialog opens can never hand its answer to the write (DialogAnswer).
+    val writeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
         val actions = holder[0]
-        if (actions != null) actions.onSystemResult(it.resultCode == Activity.RESULT_OK) else latest.value()
+        if (actions != null) actions.onSystemResult(it.resultCode == Activity.RESULT_OK, DialogAnswer.Kind.WRITE) else latest.value()
+    }
+    val otherLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        val actions = holder[0]
+        if (actions != null) actions.onSystemResult(it.resultCode == Activity.RESULT_OK, DialogAnswer.Kind.OTHER) else latest.value()
     }
     val actions = remember(context) {
         MediaActions(
             context = context,
-            launch = { launcher.launch(IntentSenderRequest.Builder(it).build()) },
+            launch = { otherLauncher.launch(IntentSenderRequest.Builder(it).build()) },
+            launchWrite = { writeLauncher.launch(IntentSenderRequest.Builder(it).build()) },
             changed = { latest.value() },
             openVault = { openVault.value },
             status = { status.value ?: ActionStatus.shared },

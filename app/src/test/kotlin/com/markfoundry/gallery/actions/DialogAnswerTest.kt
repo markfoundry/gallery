@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.actions
 
+import com.markfoundry.gallery.SourceScan
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -86,11 +87,25 @@ class DialogAnswerTest {
     fun theAnswerOfAnotherKindOfDialogIsNotAWritesAnswer() = runBlocking {
         val dialog = DialogAnswer()
         val wait = dialog.open()
-        dialog.openedOther()
-        assertEquals(DialogAnswer.Delivered.NOT_A_WRITE, dialog.answer(true))
+        assertEquals(DialogAnswer.Delivered.NOT_A_WRITE, dialog.answer(true, DialogAnswer.Kind.OTHER))
         assertTrue("the write dialog is still waited for", dialog.isWaiting)
-        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(false))
+        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(false, DialogAnswer.Kind.WRITE))
         assertEquals(false, withTimeout(5_000) { dialog.await(wait) })
+    }
+
+    @Test
+    fun aTrashDialogStillOpenWhenAWriteDialogOpensCannotHandItsLateAnswerToTheWrite() = runBlocking {
+        val dialog = DialogAnswer()
+        // The Trash dialog was shown first (it has no wait of its own); the write dialog opens while it is still up.
+        val write = dialog.open()
+        val waiter = async(Dispatchers.Default) { dialog.await(write) }
+        withTimeout(5_000) { while (!dialog.isWaiting) delay(5) }
+        // The Trash dialog answers late, through its own launcher: dropped, and the write keeps waiting for its own answer.
+        assertEquals(DialogAnswer.Delivered.NOT_A_WRITE, dialog.answer(true, DialogAnswer.Kind.OTHER))
+        assertTrue(dialog.isWaiting)
+        assertFalse("the write has not been answered by it", waiter.isCompleted)
+        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(false, DialogAnswer.Kind.WRITE))
+        assertEquals("the write got its own answer, not the Trash dialog's yes", false, withTimeout(5_000) { waiter.await() })
     }
 
     @Test
@@ -113,12 +128,29 @@ class DialogAnswerTest {
     }
 
     @Test
-    fun aMarkLeftByAnotherDialogThatNeverAnsweredDoesNotTakeTheNextWriteDialogsAnswer() = runBlocking {
+    fun anOtherDialogThatNeverAnsweredLeavesNothingBehindForTheNextWriteDialog() = runBlocking {
         val dialog = DialogAnswer()
-        // A Trash dialog whose launcher was disposed (the screen left) never answers, and its mark stays.
-        dialog.openedOther()
+        // A Trash dialog whose launcher was disposed (the screen left) never answers: nothing of it is kept here, so the write dialog is not affected.
         val wait = dialog.open()
         assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true))
         assertEquals(true, withTimeout(5_000) { dialog.await(wait) })
+    }
+
+    @Test
+    fun anOtherDialogsAnswerWithNoWriteWaitingIsNotAWritesLostAnswerEither() {
+        // Not "nobody was waiting" (a lost write): it was never a write's.
+        assertEquals(DialogAnswer.Delivered.NOT_A_WRITE, DialogAnswer().answer(true, DialogAnswer.Kind.OTHER))
+    }
+
+    @Test
+    fun theTwoLaunchersAreWiredToTheirKindsAndEachDialogIsShownThroughItsOwn() {
+        // The answer has no id: which launcher it came back through is the only thing that tells a Trash dialog from a write dialog.
+        val media = SourceScan.code(SourceScan.files().single { it.first == "actions/MediaActions.kt" }.second)
+        assertEquals(1, Regex("""onSystemResult\(it\.resultCode == Activity\.RESULT_OK, DialogAnswer\.Kind\.WRITE\)""").findAll(media).count())
+        assertEquals(1, Regex("""onSystemResult\(it\.resultCode == Activity\.RESULT_OK, DialogAnswer\.Kind\.OTHER\)""").findAll(media).count())
+        assertEquals("the write dialog is shown through the write launcher", 1, Regex("""launchWrite\(request\.intentSender\)""").findAll(media).count())
+        assertEquals("Trash, Restore, Favorites and Delete through the other one", 1, Regex("""\blaunch\(pending\.intentSender\)""").findAll(media).count())
+        assertEquals("write launcher feeds launchWrite, other launcher feeds launch", 1, Regex("""launchWrite = \{ writeLauncher\.launch\(""").findAll(media).count())
+        assertEquals(1, Regex("""launch = \{ otherLauncher\.launch\(""").findAll(media).count())
     }
 }
