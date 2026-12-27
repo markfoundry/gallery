@@ -61,6 +61,7 @@ object BackupFinishCodec {
         BackupEnd.PhoneFull -> "phone_full"
         BackupEnd.ReadOnly -> "read_only"
         BackupEnd.NoLibraryAccess -> "no_library"
+        is BackupEnd.Cloud -> "cloud_" + end.why.name.lowercase()
     }
 
     private fun endOf(kind: String, needed: Long, free: Long): BackupEnd? = when (kind) {
@@ -74,7 +75,7 @@ object BackupFinishCodec {
         "phone_full" -> BackupEnd.PhoneFull
         "read_only" -> BackupEnd.ReadOnly
         "no_library" -> BackupEnd.NoLibraryAccess
-        else -> null
+        else -> if (kind.startsWith("cloud_")) com.markfoundry.gallery.backup.cloud.CloudWhy.entries.firstOrNull { it.name.lowercase() == kind.removePrefix("cloud_") }?.let { BackupEnd.Cloud(it) } else null
     }
 }
 

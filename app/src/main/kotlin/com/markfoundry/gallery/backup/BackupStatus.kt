@@ -209,9 +209,45 @@ object BackupMessages {
                 BackupMessage.Tone.ERROR, "${AppInfo.NAME} cannot read your photos and videos",
                 "Allow Photos to see photos and videos in the phone's settings, then back up again.",
             )
+            is BackupEnd.Cloud -> cloud(end.why, r, locale)
             BackupEnd.Stopped -> BackupMessage(
                 BackupMessage.Tone.INFO, "Stopped",
                 if (r.copied > 0) "${files(r.copied)} ${were(r.copied)} copied. Back up again to go on from there." else "Back up again whenever you like.",
+            )
+        }
+    }
+
+    /** The words for a cloud destination that cannot be used (or is full): what is wrong, and what to do. */
+    fun cloud(why: com.markfoundry.gallery.backup.cloud.CloudWhy, r: BackupResult, locale: Locale = Locale.getDefault()): BackupMessage {
+        val before = if (r.copied > 0) "${BackupText.files(r.copied, locale)} ${if (r.copied == 1) "was" else "were"} copied before it stopped. " else ""
+        return when (why) {
+            com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY -> BackupMessage(
+                BackupMessage.Tone.ERROR, "The bucket refused the key",
+                before + "Check the key ID and the application key, and that the key may use this bucket. Then back up again.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.NO_BUCKET -> BackupMessage(
+                BackupMessage.Tone.ERROR, "There is no bucket with that name",
+                "Check the bucket name and the endpoint, and that the key is for this bucket. Then back up again.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION -> BackupMessage(
+                BackupMessage.Tone.ERROR, "Could not reach the bucket",
+                before + "Check the connection. The backup goes on from where it stopped.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.NOT_ALLOWED -> BackupMessage(
+                BackupMessage.Tone.ERROR, "Cloud backup is not allowed",
+                "${AppInfo.NAME} sends nothing to a bucket until you allow it. Allow this bucket in Back up photos, then back up again.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.FULL -> BackupMessage(
+                BackupMessage.Tone.ERROR, "The bucket is full or over its limit",
+                before + "Free up space, or raise the limit in your account with the provider. Then back up again to go on.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_ENDPOINT -> BackupMessage(
+                BackupMessage.Tone.ERROR, "The endpoint or the region looks wrong",
+                "The address sent the request somewhere else, or did not accept it. Check the endpoint and the region in Back up photos.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_CODE -> BackupMessage(
+                BackupMessage.Tone.ERROR, "This bucket holds a different backup",
+                "It does not open with this phone's recovery code, or its marker is gone. Use another folder in the bucket, or set up again with the recovery code of the backup that is there.",
             )
         }
     }

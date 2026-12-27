@@ -50,6 +50,8 @@ object BackupAutoRule {
             // Nothing copied and only failures: new files are the only reason to try again.
             BackupEnd.Complete -> !(r.copied == 0 && r.failed > 0 && pending <= r.failed)
             BackupEnd.Unavailable, BackupEnd.VaultImportOpen -> true
+            // A cloud destination is never started by opening the app (it waits for Wi-Fi and the charger, as work does).
+            is BackupEnd.Cloud -> false
         }
     }
 

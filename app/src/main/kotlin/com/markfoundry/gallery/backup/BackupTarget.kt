@@ -15,13 +15,13 @@ import java.io.OutputStream
 data class TargetEntry(val name: String, val sizeBytes: Long, val modifiedMs: Long, val isDir: Boolean, val ref: String? = null)
 
 /** The destination cannot be reached any more: unplugged, the grant was taken back, the provider is gone. The run stops. */
-class TargetUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class TargetUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** A stop (or a hold) was asked while a finished file was being given its name by a second copy; nothing of it is left. */
 class CommitInterrupted : IOException("stopped while the copy was being finished")
 
 /** The destination is full. The run stops. */
-class TargetFull(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class TargetFull(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** The destination takes no writes at all (a write-protected card). The run stops; unplugging is not the cause. */
 class TargetReadOnly(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -84,6 +84,13 @@ interface TargetFile {
     fun readBack(): InputStream?
 
     /**
+     * The target checks the file itself and does not want it read back (a bucket: the server checks every part against the signed
+     * hash, the upload is completed atomically and its length is asked for afterwards; reading a cloud copy back would double the
+     * traffic). The engine then skips [readBack]. A drive says false.
+     */
+    val checkedByTarget: Boolean get() = false
+
+    /**
      * From now on [stop] is asked while [commit] works at length (a drive that cannot rename gets a second copy of the
      * whole file); when it says true [commit] throws [CommitInterrupted] and leaves no second copy. Most targets rename and ask nothing.
      */
@@ -94,6 +101,29 @@ interface TargetFile {
 
     /** Throws the partial file away. */
     fun discard()
+}
+
+/**
+ * A target that names each file by what it is, not by a folder and a name: a bucket files a photo under an id worked out from
+ * the file's key, size and modified time ([com.markfoundry.gallery.backup.cloud.BucketBackupTarget]). The engine then does not
+ * list folders or claim names for it: it asks [alreadyHas] (a lookup by id) for a file the ledger has no row for, hands the
+ * source to [startFile] and records [pathFor] in the ledger. Everything else of a run is the same as for a drive.
+ */
+interface KeyedTarget : BackupTarget {
+    /** Starts the upload of [source]; the target works out the id. Throws [TargetFileTooBig] for a file its parts cannot hold. */
+    fun startFile(source: BackupSource): TargetFile
+
+    /** [source] is at the destination already (found by its id, not by listing), so it need not be written again. */
+    fun alreadyHas(source: BackupSource): Boolean
+
+    /** What the ledger keeps as the place of [source] (never shown). */
+    fun pathFor(source: BackupSource): String
+
+    /** Told once the plan is made: [pending] files to write, and how many rows the ledger holds for this destination (none: a first run or a lost ledger). */
+    fun planned(pending: Int, ledgerRows: Int) {}
+
+    /** The end of a run, however it ended: the target puts down what it holds (the index). Must not throw. */
+    fun finishRun() {}
 }
 
 /** Reads a file of this phone. Null when it cannot be read now. Backup only ever reads. */
@@ -137,4 +167,7 @@ interface BackupLedger {
 /** The ledger key of a destination, the same wherever it is worked out. */
 object BackupTargetIds {
     fun saf(tree: String): String = "saf:$tree"
+
+    /** A bucket destination: its host, bucket and folder prefix (never a key). The same for the same destination, on every run. */
+    fun cloud(host: String, bucket: String, prefix: String): String = "cloud:$host/$bucket/$prefix"
 }

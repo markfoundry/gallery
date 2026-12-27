@@ -59,6 +59,8 @@ object BackupSelection {
                 mediaId = item.id,
                 mime = item.mime,
                 untyped = item.untyped,
+                width = item.width,
+                height = item.height,
             )
         }
         return withOwnKeys(out)
