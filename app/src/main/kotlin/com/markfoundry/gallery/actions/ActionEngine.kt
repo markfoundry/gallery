@@ -35,6 +35,12 @@ interface LibraryPort {
     fun delete(item: MediaItem): Boolean
 
     /**
+     * [delete], only while [item] is still in the Trash, in the same write (a photo another app restored a moment ago is a live
+     * photo now): false when it is not there any more, or the system refused. The default is [delete] without that condition.
+     */
+    fun deleteIfTrashed(item: MediaItem): Boolean = delete(item)
+
+    /**
      * Of [items], the ids that are in the Trash right now (read from the library, not from a screen's list). Throws when
      * the Trash cannot be read: the caller then deletes nothing.
      */
@@ -99,8 +105,10 @@ class ActionEngine(
      * screen's list was read, and those are live photos now. If the Trash cannot be read, nothing is deleted
      * ([ActionUi.trashUnreadable]). [onFiltered] gets the items that are really going, before any is deleted, for whatever
      * must follow the real list and not the screen's (a "Deleted N" count, the recently-deleted ids). The Trash is read again before
-     * each chunk of a direct delete and before each turn: a photo restored meanwhile is left out. [onStopped] runs (on the main
-     * thread) when the end is told as "X of Y" instead (left out, declined, a Trash that could not be read, Cancel), so a screen
+     * each chunk of a direct delete, before the system dialog gets what the direct writes could not do, and before each turn, and a
+     * direct delete deletes only an item still in the Trash ([LibraryPort.deleteIfTrashed]): a photo restored meanwhile is left
+     * out. Some left out and some for the dialog: it asks in turns, so the end can say how many were deleted. [onStopped] runs (on
+     * the main thread) when the end is the engine's own (left out, declined, a Trash that could not be read, Cancel), so a screen
      * does not also say its own count.
      */
     fun run(
@@ -155,12 +163,21 @@ class ActionEngine(
             if (unreadable) {
                 // No write is needed: the Trash could not be read.
             } else if (port.canManage) {
-                chunked(kind, items, stillIn) { item -> if (direct(kind, item)) done += item else refused += item }
+                chunked(kind, items, stillIn) { item -> if (direct(kind, item, onlyStillTrashed)) done += item else refused += item }
+                // What the direct writes could not do (another app's photos) goes to the system dialog; while the later chunks ran,
+                // another app may have restored one of them, which is a live photo now: the Trash is read again first.
+                if (stillIn != null && refused.isNotEmpty()) {
+                    val still = withContext(io) { stillIn(refused.toList()) }
+                    refused.clear()
+                    refused += still
+                }
             } else {
                 refused += items
             }
-            if (refused.size > maxUris && kind in IN_TURNS) {
-                inTurns(kind, refused, items, done, onlyStillTrashed, onStopped)
+            // In turns when too many for one request, and also when some were left out: each turn is counted, so the end says how
+            // many were deleted.
+            if (kind in IN_TURNS && refused.isNotEmpty() && (refused.size > maxUris || leftOut > 0)) {
+                inTurns(kind, refused, items, done, onlyStillTrashed, onStopped, startsWhole = leftOut == 0)
                 return
             }
             false
@@ -175,6 +192,7 @@ class ActionEngine(
             when {
                 unreadable -> {
                     ui.changed()
+                    onStopped()
                     ui.trashUnreadable()
                 }
                 lostTrash -> {
@@ -195,10 +213,7 @@ class ActionEngine(
                         ui.stopped(kind, done, items.size)
                     }
                 }
-                else -> {
-                    if (leftOut > 0) onStopped()
-                    ui.request(kind, refused)
-                }
+                else -> ui.request(kind, refused)
             }
         }
     }
@@ -216,8 +231,10 @@ class ActionEngine(
         done: MutableList<MediaItem>,
         onlyStillTrashed: Boolean,
         onStopped: () -> Unit,
+        startsWhole: Boolean,
     ) {
-        var whole = true
+        // Not whole from the start when the direct phase left some out (restored meanwhile): the end says how many were deleted.
+        var whole = startsWhole
         var lostTrash = false
         try {
             withContext(main) { ui.progress(null) }
@@ -285,13 +302,13 @@ class ActionEngine(
      */
     private suspend fun finish(block: () -> Unit) = withContext(NonCancellable) { withContext(main) { block() } }
 
-    private fun direct(kind: BulkKind, item: MediaItem): Boolean = try {
+    private fun direct(kind: BulkKind, item: MediaItem, onlyTrashed: Boolean): Boolean = try {
         when (kind) {
             BulkKind.TRASH -> port.setTrashed(item, true)
             BulkKind.RESTORE -> port.setTrashed(item, false)
             BulkKind.FAVORITE -> port.setFavorite(item, true)
             BulkKind.UNFAVORITE -> port.setFavorite(item, false)
-            BulkKind.DELETE -> port.delete(item)
+            BulkKind.DELETE -> if (onlyTrashed) port.deleteIfTrashed(item) else port.delete(item)
             BulkKind.SHARE -> true
         }
     } catch (_: Exception) {

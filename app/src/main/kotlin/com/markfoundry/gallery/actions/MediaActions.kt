@@ -2,6 +2,7 @@ package com.markfoundry.gallery.actions
 
 import android.Manifest
 import android.app.Activity
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Bundle
 import android.provider.MediaStore
 import com.markfoundry.gallery.icon.IconSwitchHold
 import com.markfoundry.gallery.log.Log
@@ -33,8 +35,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.markfoundry.gallery.data.DateOverrideStore
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
-import com.markfoundry.gallery.data.MediaRead
-import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.data.fileDateMs
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.edit.DecodeBudget
@@ -343,13 +343,29 @@ class MediaActions internal constructor(
 
         override fun delete(item: MediaItem): Boolean = resolver.delete(item.uri, null, null) > 0
 
+        // The row goes only while it is in the Trash: MediaStore checks it in the same delete.
+        override fun deleteIfTrashed(item: MediaItem): Boolean = resolver.delete(item.uri, "${MediaStore.MediaColumns.IS_TRASHED} = 1", null) > 0
+
+        /**
+         * Only [items]' own rows, [TRASH_READ_CHUNK] ids a query, in the Trash only (`MATCH_ONLY`), through the Files table whose ids
+         * the Trash screen's items have: a read per chunk of a long delete stays small. A failed read is not an empty Trash.
+         */
         override fun stillTrashed(items: List<MediaItem>): Set<Long> {
-            val wanted = items.mapTo(HashSet()) { it.id }
-            // The read the Trash screen's own list comes from; a failed read is not an empty Trash.
-            return when (val read = MediaSource.read(context, trashed = true)) {
-                is MediaRead.Items -> read.items.mapNotNullTo(HashSet()) { it.id.takeIf { id -> id in wanted } }
-                is MediaRead.Failed -> throw java.io.IOException("the Trash could not be read")
+            val out = HashSet<Long>()
+            for (chunk in items.map { it.id }.distinct().chunked(TRASH_READ_CHUNK)) {
+                val args = Bundle().apply {
+                    putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY)
+                    putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",") { "?" }})")
+                    putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, chunk.map { it.toString() }.toTypedArray())
+                }
+                val cursor = try {
+                    resolver.query(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), arrayOf(MediaStore.MediaColumns._ID), args, null)
+                } catch (e: RuntimeException) {
+                    throw java.io.IOException("the Trash could not be read", e)
+                } ?: throw java.io.IOException("the Trash could not be read")
+                cursor.use { c -> while (c.moveToNext()) out += c.getLong(0) }
             }
+            return out
         }
 
         private fun update(item: MediaItem, column: String, on: Boolean): Boolean =
@@ -568,6 +584,9 @@ class MediaActions internal constructor(
 
         /** How often a request sent in turns ([ActionUi.ask]) looks whether Android answered it. */
         const val ANSWER_POLL_MS = 200L
+
+        /** Ids in one Trash read of a delete ([LibraryPort.stillTrashed]): one query, well under SQLite's argument limit. */
+        const val TRASH_READ_CHUNK = 500
         const val SHARE_DIR = "share"
         const val JPEG_COPY_QUALITY = 95
 

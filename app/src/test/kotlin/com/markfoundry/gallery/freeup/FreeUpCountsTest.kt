@@ -169,6 +169,14 @@ class FreeUpCountsTest {
         assertTrue(FreeUpCounts.trashNote(records, ids, dest, rows = rows - 1L)!!.unknown)
         assertFalse(note.unknown)
         assertNull(FreeUpCounts.trashNote(records, listOf(99L), dest, rows = rows - 4L)) // none of Free up space's left out
+        // A record still MOVING (a full disk or a kill left it unsettled): whether its bytes in Trash are the checked ones is not
+        // known, so the note is unknown and the confirm asks.
+        val moving = rec(6, FreeUpState.MOVING, expires = 2_000_000)
+        val withMoving = records + moving
+        val movingRows = rows + (6L to trashedRow(moving))
+        assertTrue(FreeUpCounts.trashNote(withMoving, listOf(6L), dest, rows = movingRows)!!.unknown)
+        assertTrue(FreeUpCounts.trashNote(withMoving, ids + 6L, dest, rows = movingRows)!!.unknown)
+        assertFalse(FreeUpCounts.trashNote(withMoving, ids, dest, rows = movingRows)!!.unknown) // not among those deleted
     }
 
     @Test

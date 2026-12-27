@@ -155,7 +155,8 @@ class FreeUpMover(
         var changedEarlier: List<FreeUpRecord> = emptyList()
         val asked = FreeUpGate.release(candidates, local, now()) { sending, before ->
             tally.inUse += before.inUse
-            // A late Allow that trashed a photo changed since its check is counted once, as put back (below), not also as changed.
+            // A late Allow that trashed a photo changed since its check is counted once (below): as put back, or as changed when its
+            // Restore is declined; never in both.
             tally.changed += before.changed
             tally.alreadyInTrash += before.left
             tally.landedEarlier += before.landedEarlier
@@ -236,7 +237,9 @@ class FreeUpMover(
         val incomplete = asked.sent.filter { it.mediaId !in landed }.mapTo(HashSet(), ::unitOf)
         val repair = landed.values.filter { unitOf(it) in incomplete }
         repair.forEach { landed.remove(it.mediaId) }
-        store.put(updates + stayed + changed + landed.values + repair)
+        // With no room this is not written and the changed ones are still put back: on disk they stay MOVING, which recovery
+        // settles again and a delete confirm treats as unknown. The move then ends NO_ROOM, with this batch's counts.
+        val written = putIfRoom(updates + stayed + changed + landed.values + repair)
         tally.waiting += waiting
         tally.notMoved += stayed.size
         if (changed.isNotEmpty() || repair.isNotEmpty()) {
@@ -250,6 +253,7 @@ class FreeUpMover(
         tally.moved += landed.size
         tally.movedBytes += landed.values.sumOf { it.sizeBytes }
         landed.values.map { it.expiresSec }.filter { it > 0 }.minOrNull()?.let { e -> tally.trashEndsSec = if (tally.trashEndsSec == 0L) e else minOf(tally.trashEndsSec, e) }
+        if (!written) return MoveEnd.NO_ROOM
         return when (asked.wait) {
             TrashWait.End.DONE -> if (stayed.isEmpty()) MoveEnd.DONE else MoveEnd.DECLINED
             TrashWait.End.ANSWERED -> if (stayed.isEmpty() && waiting == 0) MoveEnd.DONE else MoveEnd.DECLINED
@@ -301,15 +305,16 @@ class FreeUpMover(
     }
 
     /**
-     * Writes [records] after a put back, or not when the phone has no room: what Android did stands either way, and the next settle
-     * files it again from MediaStore (a photo out of Trash is put back). Putting back is the safe way, so a full disk never stops it.
+     * Writes [records] after a batch's answer or a put back, or not when the phone has no room: what Android did stands either way,
+     * and the next settle files it again from MediaStore (a photo out of Trash is put back). Putting back is the safe way, so a full
+     * disk never stops it. False when they were not written.
      */
-    private fun putIfRoom(records: List<FreeUpRecord>) {
-        try {
-            store.put(records)
-        } catch (e: FreeUpStoreFull) {
-            // Not written: see above.
-        }
+    private fun putIfRoom(records: List<FreeUpRecord>): Boolean = try {
+        store.put(records)
+        true
+    } catch (e: FreeUpStoreFull) {
+        // Not written: see above.
+        false
     }
 
     private fun FreeUpRecord.stillInTrash(): FreeUpRecord =

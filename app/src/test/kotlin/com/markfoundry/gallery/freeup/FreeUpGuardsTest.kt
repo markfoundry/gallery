@@ -229,6 +229,8 @@ class FreeUpGuardsTest {
         assertTrue(note.contains("val looks = if (!look) null else current().first?.let { dest ->"))
         // Rows that cannot be read make the note unknown, never a count of the records as they are (FreeUpCountsTest does the rest).
         assertTrue(Regex("""\} catch \(e: IOException\) \{\s*return FreeUpTrashNote\(0, "", unknown = true\)""").containsMatchIn(note))
+        // A record still MOVING is handed on too, so the note is unknown for it.
+        assertTrue(note.contains("val asked = all.filter { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft || it.state == FreeUpState.MOVING) }"))
     }
 
     @Test

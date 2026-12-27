@@ -52,6 +52,9 @@ class ActionEngineTest {
             return true
         }
 
+        /** As MediaStore's delete with `is_trashed = 1`: a row no longer in the Trash is not deleted. */
+        override fun deleteIfTrashed(item: MediaItem): Boolean = item.id in trashed && delete(item)
+
         /** What was deleted for good, in order. */
         val deleted: MutableList<Long> = Collections.synchronizedList(ArrayList())
 
@@ -251,12 +254,14 @@ class ActionEngineTest {
         val (library, screen) = trashWithTwoRestored()
         library.trashReadFails = true
         var told = false
-        engine(library, screen, scope).run(BulkKind.DELETE, items(3), onlyStillTrashed = true) { told = true }!!.join()
+        var filtered = false
+        engine(library, screen, scope).run(BulkKind.DELETE, items(3), onlyStillTrashed = true, onStopped = { told = true }, onFiltered = { filtered = true })!!.join()
         assertTrue(library.deleted.isEmpty())
         assertTrue(screen.requests.isEmpty())
         assertEquals(1, screen.trashUnreadable) // its own message, not "Deleted 0 of 3 items"
         assertNull(screen.stopped)
-        assertFalse(told)
+        assertTrue(told) // the end is the engine's: the screen says no count of its own
+        assertFalse(filtered) // no list of what goes: none goes
         assertEquals(1, screen.changed)
         assertEquals("Could not read the Trash, so no items were deleted.", ActionText.TRASH_UNREADABLE)
     }
@@ -541,7 +546,77 @@ class ActionEngineTest {
         assertTrue(told)
     }
 
-    private fun bigTrash() = FakeLibrary().apply { (1L..120L).forEach { trashed += it } }
+    private fun bigTrash(refuse: Set<Long> = emptySet()) = FakeLibrary(refuse = refuse).apply { (1L..120L).forEach { trashed += it } }
+
+    @Test
+    fun aPhotoTheDirectWritesCouldNotDeleteAndAnotherAppRestoredIsNeverSentToTheDialog() = runBlocking {
+        // Photo 7 is another app's: the direct delete is refused and it waits for the system dialog. While chunks 2 and 3 run, that
+        // app restores it: it is a live photo now.
+        val library = bigTrash(refuse = setOf(7L))
+        library.onDelete = { id -> if (id == 60L) library.trashed -= 7L }
+        val screen = FakeScreen()
+        var told = false
+        engine(library, screen, scope).run(BulkKind.DELETE, items(120), onlyStillTrashed = true, onStopped = { told = true })!!.join()
+        assertTrue(screen.requests.isEmpty())
+        assertTrue(screen.asked.isEmpty())
+        assertEquals((1L..120L).filter { it != 7L }, library.deleted.toList())
+        assertEquals(Triple(BulkKind.DELETE, (1L..120L).filter { it != 7L }, 120), screen.stopped) // "Deleted 119 of 120 items"
+        assertTrue(told)
+    }
+
+    @Test
+    fun aPhotoRestoredBetweenTwoDeletesOfOneChunkIsLeftOutByTheDeleteItself() = runBlocking {
+        val library = bigTrash()
+        library.onDelete = { id -> if (id == 10L) library.trashed -= 12L } // after the chunk's read, before its own delete
+        val screen = FakeScreen()
+        engine(library, screen, scope).run(BulkKind.DELETE, items(120), onlyStillTrashed = true)!!.join()
+        assertFalse(12L in library.deleted)
+        assertTrue(screen.requests.isEmpty()) // not refused: nothing for the dialog
+        assertEquals(Triple(BulkKind.DELETE, (1L..120L).filter { it != 12L }, 120), screen.stopped)
+    }
+
+    @Test
+    fun someLeftOutAndSomeForTheDialogAreAskedInATurnAndTheEndSaysHowManyWereDeleted() = runBlocking {
+        val library = bigTrash(refuse = setOf(7L, 8L))
+        library.onDelete = { id -> if (id == 60L) library.trashed -= 7L }
+        val screen = FakeScreen().apply { answer = allows(library) }
+        var told = false
+        engine(library, screen, scope).run(BulkKind.DELETE, items(120), onlyStillTrashed = true, onStopped = { told = true })!!.join()
+        assertEquals(listOf(BulkKind.DELETE to listOf(8L)), screen.asked) // only 8: 7 is live again
+        assertTrue(screen.requests.isEmpty())
+        val (kind, done, total) = screen.stopped!! // "Deleted 119 of 120 items", said after the turn's answer
+        assertEquals(BulkKind.DELETE, kind)
+        assertEquals((1L..120L).filter { it != 7L }, done.sorted())
+        assertEquals(120, total)
+        assertTrue(told)
+    }
+
+    @Test
+    fun manyForTheDialogAfterOneWasLeftOutStillEndWithHowManyWereDeleted() = runBlocking {
+        // 3 to 7 are another app's (more than one turn of 2); 2 is restored while 1 is deleted.
+        val library = FakeLibrary(refuse = (3L..7L).toSet()).apply { (1L..7L).forEach { trashed += it } }
+        library.onDelete = { id -> if (id == 1L) library.trashed -= 2L }
+        val screen = FakeScreen().apply { answer = allows(library) }
+        engine(library, screen, scope, maxUris = 2).run(BulkKind.DELETE, items(7), onlyStillTrashed = true)!!.join()
+        assertEquals(listOf(listOf(3L, 4L), listOf(5L, 6L), listOf(7L)), screen.asked.map { it.second })
+        assertFalse(2L in library.deleted)
+        assertEquals(Triple(BulkKind.DELETE, listOf(1L, 3L, 4L, 5L, 6L, 7L), 7), screen.stopped) // "Deleted 6 of 7", every turn allowed
+    }
+
+    @Test
+    fun aTrashThatCannotBeReadBeforeTheDialogStopsThereAndSaysWhy() = runBlocking {
+        val library = bigTrash(refuse = setOf(7L))
+        var reads = 0
+        // The first look and one read per chunk of 50; the read before the dialog fails.
+        val failing = object : LibraryPort by library {
+            override fun stillTrashed(items: List<MediaItem>): Set<Long> = if (++reads > 4) throw java.io.IOException("no cursor") else library.stillTrashed(items)
+        }
+        val screen = FakeScreen()
+        engine(failing, screen, scope).run(BulkKind.DELETE, items(120), onlyStillTrashed = true)!!.join()
+        assertEquals(5, reads)
+        assertTrue(screen.requests.isEmpty())
+        assertEquals((1L..120L).filter { it != 7L } to 120, screen.unreadableAfter)
+    }
 
     @Test
     fun aDirectDeleteLooksAtTheTrashBeforeEachChunkAndNeverDeletesAPhotoRestoredMeanwhile() = runBlocking {

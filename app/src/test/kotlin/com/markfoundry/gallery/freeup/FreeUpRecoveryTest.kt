@@ -464,6 +464,10 @@ class FreeUpRecoveryTest {
         start.launchPutBack(gone, 60_000) { ran = true; true }.join()
         assertFalse(ran)
         assertEquals(2, start.run(shown)) // the offer came back: the next start offers again
+        // With no delay at all too: a delay of 0 returns at once even when cancelled.
+        start.launchPutBack(gone, 0) { ran = true; true }.join()
+        assertFalse(ran)
+        assertEquals(2, start.run(shown))
         // Its Restore request went out, then the screen closed (a Deny, then Back): used up, no second dialog at the next start.
         val out = CompletableDeferred<Unit>()
         val scope = CoroutineScope(Job())

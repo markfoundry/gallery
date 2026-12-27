@@ -5,7 +5,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -88,6 +90,8 @@ class StartUp(private val settle: () -> RecoveryOutcome, private val changedInTr
         var ran = false
         try {
             delay(delayMs)
+            // A delay of 0 returns at once even when cancelled: a body started ATOMIC on a closed screen ends here, not in a request.
+            currentCoroutineContext().ensureActive()
             ran = putBack { sent.set(true) }
         } finally {
             if (!ran && !sent.get()) offered.set(false)
