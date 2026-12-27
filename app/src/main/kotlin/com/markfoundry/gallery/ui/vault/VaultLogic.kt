@@ -60,10 +60,11 @@ internal object VaultLogic {
     const val KEY_ROWS = 4
 
     /**
-     * The line of error under the dots once the keys go on or off: a lockout that has just ended takes the "Wrong PIN" that
-     * caused it, because nothing has been typed since. Any other change leaves it (a page can open already showing one).
+     * The line of error under the dots while the keys are off: a lockout takes the "Wrong PIN" that caused it, because the
+     * countdown shows in its place anyway and nothing has been typed since, so the line must not come back when the lockout ends.
+     * Whenever there is an error under a lockout it goes, whichever of the two arrived first.
      */
-    fun errorAfterLockoutChange(wasLocked: Boolean, locked: Boolean, error: String?): String? = if (wasLocked && !locked) null else error
+    fun errorUnderLockout(locked: Boolean, error: String?): String? = if (locked) null else error
 
     /** Where a header of [headerPx] starts in the [roomPx] above the dots: centred when it is shorter, else at the top (it scrolls). */
     fun headerTop(roomPx: Int, headerPx: Int): Int = ((roomPx - headerPx) / 2).coerceAtLeast(0)

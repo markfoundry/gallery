@@ -404,12 +404,9 @@ internal fun PinPrompt(
     val shake = remember { PinShake() }
     var error by remember { mutableStateOf(startError) }
     var busy by remember { mutableStateOf(false) }
-    // A lockout that has ended takes its "Wrong PIN" with it: nothing has been typed since, so the line should not still say it.
-    var wasLocked by remember { mutableStateOf(locked) }
-    LaunchedEffect(locked) {
-        error = VaultLogic.errorAfterLockoutChange(wasLocked, locked, error)
-        wasLocked = locked
-    }
+    // A lockout takes the "Wrong PIN" that caused it when it STARTS (its countdown hides the line then), so no frame after it ends
+    // shows the old one. Keyed on the error too: it can land after the lock did.
+    LaunchedEffect(locked, error) { error = VaultLogic.errorUnderLockout(locked, error) }
     LaunchedEffect(Unit) {
         if (startError != null) {
             haptics.perform(HapticFeedbackType.Reject)
