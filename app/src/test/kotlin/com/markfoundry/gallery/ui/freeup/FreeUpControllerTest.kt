@@ -1068,7 +1068,14 @@ class FreeUpControllerTest {
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the notice") { c.ui.value.notice != null }
         val sub = FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Headline>().single().sub!!
-        assertTrue("the figure is what is in Trash now: $sub", sub.contains("is in Trash now"))
+        // The journal's 1.3 GB includes older items and is more than the move's own: no figure, the count of this move's items.
+        assertEquals("50 of them are still in Trash.", sub)
+        // A busy engine on the next tap says nothing of the items: the count of the tap before stays.
+        engine.putBackBusy = true
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the busy notice") { c.ui.value.notice == "Free up space is busy. Try again in a moment." }
+        assertEquals(50, c.ui.value.putBackLeft)
+        assertEquals("50 of them are still in Trash.", FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Headline>().single().sub)
     }
 
     @Test

@@ -349,6 +349,13 @@ object FreeUpText {
         return if (endsSec > 0) "$size is in Trash now. It will be free when Trash is emptied, on ${day(endsSec, zone, locale)}." else "$size is in Trash now. It will be free when Trash is emptied."
     }
 
+    /**
+     * Under "Moved N items to Trash." after a put back of some of them when older items are in Trash too, so the journal's bytes are not
+     * this move's: only the count, which the engine gave for this move's own items.
+     */
+    fun someOfThemStillInTrash(count: Int, locale: Locale = Locale.getDefault()): String =
+        "${n(count, locale)} of them ${if (count == 1) "is" else "are"} still in Trash."
+
     fun emptyTrashNow(): String = "Empty Trash to get the space now. Android also empties it by itself after ${Trash.RETENTION_DAYS} days."
 
     /** The whole ending of a move as one line, from what MediaStore held afterwards. */

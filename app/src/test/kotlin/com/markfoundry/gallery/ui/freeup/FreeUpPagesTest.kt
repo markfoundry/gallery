@@ -580,9 +580,16 @@ class FreeUpPagesTest {
     @Test
     fun theFigureUnderAMoveUsesTheCountOfTheLastPutBackOfItsOwnItemsWhenThereIsOne() {
         val done = MoveResult(MoveEnd.DONE, moved = 200, movedBytes = 1_000_000_000L, trashEndsSec = 1_800_000_000L, batch = "m1")
-        // Older items are in Trash too (the journal counts 260), yet 150 of this move's own were put back: 50 are left, and it is said so.
+        // Older items are in Trash too (the journal counts 260 and 1.3 GB), yet 150 of this move's own were put back: 50 are left. The
+        // journal's bytes are not this move's (they are more than the move's 1.0 GB), so only the count is said.
         val ui = loaded(summary = aSummary(inTrash = 260, inTrashBytes = 1_300_000_000L, trashEndsSec = 1_800_000_000L)).copy(result = done, putBackBatch = "m1", putBackLeft = 50)
-        assertEquals("1.3 GB is in Trash now. It will be free when Trash is emptied, on 15 Jan.", page(ui).headline().sub)
+        assertEquals("50 of them are still in Trash.", page(ui).headline().sub)
+        assertEquals("1 of them is still in Trash.", page(ui.copy(putBackLeft = 1)).headline().sub)
+        // The journal reads nothing in Trash though the engine found 50: no "0 B is in Trash now".
+        assertEquals("50 of them are still in Trash.", page(ui.copy(summary = aSummary(inTrash = 0, inTrashBytes = 0))).headline().sub)
+        // The journal holds no more than the 50 left: its bytes are theirs, and the figure is never more than the move's own.
+        val only = ui.copy(summary = aSummary(inTrash = 50, inTrashBytes = 250_000_000L, trashEndsSec = 1_800_000_000L))
+        assertEquals("250 MB is in Trash now. It will be free when Trash is emptied, on 15 Jan.", page(only).headline().sub)
         // The count of another move's put back says nothing of this one.
         assertEquals("1.0 GB will be free when Trash is emptied, on 15 Jan.", page(ui.copy(putBackBatch = "m0")).headline().sub)
         // A put back that left all of them: nothing fewer.

@@ -303,9 +303,15 @@ object FreeUpPages {
             r.moved > 0 -> {
                 // Some of them left Trash since (put back, or emptied): what is said to be freed is what is there now, not the move's figure.
                 // The engine's count for this move's own items when a put back of it said one, else the journal's whole count.
+                // The journal's bytes are this move's only when the journal holds no more than its own items left; with older items in
+                // Trash too the figure would be theirs as well (it could even grow), so the count is said and no bytes.
                 val ownLeft = ui.putBackLeft.takeIf { r.batch.isNotEmpty() && ui.putBackBatch == r.batch && it > 0 }
-                val fewerNow = if (ownLeft != null) ownLeft < r.moved else s.inTrash in 1 until r.moved
-                val sub = if (fewerNow) FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale) else FreeUpText.willBeFree(r.movedBytes, r.trashEndsSec, zone, locale)
+                val sub = when {
+                    ownLeft != null && ownLeft < r.moved ->
+                        if (s.inTrash in 1..ownLeft) FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale) else FreeUpText.someOfThemStillInTrash(ownLeft, locale)
+                    ownLeft == null && s.inTrash in 1 until r.moved -> FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale)
+                    else -> FreeUpText.willBeFree(r.movedBytes, r.trashEndsSec, zone, locale)
+                }
                 add(FreeUpBlock.Headline(FreeUpText.movedHeadline(r.moved, locale), sub, live = true))
             }
             // Android has not answered, or photos are still with it: they may be in Trash already, so "nothing was moved" would be a claim.

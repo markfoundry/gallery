@@ -360,8 +360,9 @@ class FreeUpController(
                         result = if (more) it.result else null,
                         choosing = if (more) it.choosing else false,
                         notice = FreeUpText.putBackDone(r),
+                        // A busy engine says nothing of the items: the last count it gave is kept.
                         putBackBatch = batch,
-                        putBackLeft = if (r.busy) 0 else r.stillInTrash,
+                        putBackLeft = if (r.busy) it.putBackLeft else r.stillInTrash,
                     )
                 }
                 load()
