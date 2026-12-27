@@ -144,6 +144,23 @@ class BackupSchedulerTest {
         assertFalse("no other cancel of the work", scheduler.replace("retryGate.cancelling { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }", "").contains("cancelAllWorkByTag"))
     }
 
+    /**
+     * What the page does when the destination changes (a bucket set up, a drive chosen, "Stop using"): the choice is written and **then** the retry that waited for the old
+     * one is cancelled, never before (a retry asked for in between would be queued after the cancel). The page is a composable, so this reads its source; the behaviour of the
+     * gate it relies on is [RetryRaceTest].
+     */
+    @Test
+    fun everyChangeOfDestinationCancelsTheWaitingRetryAfterTheChoiceIsWritten() {
+        val page = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
+        val cancel = "BackupScheduler.cancelRetries(context)"
+        val done = page.substringAfter("onDone = { done ->").substringBefore("setup = false")
+        assertTrue("a bucket set up", done.indexOf("configStore.update { it.withCloud(") in 0 until done.indexOf(cancel))
+        val pick = page.substringAfter("val chosen = uri.toString()").substringBefore("BackupOutcomes.consumed(context)")
+        assertTrue("a drive chosen", pick.indexOf("store.update { it.withDestination(chosen, name) }") in 0 until pick.indexOf(cancel))
+        val stopUsing = page.substringAfter("if (wasCloud) {").substringBefore("BackupOutcomes.consumed(context)")
+        assertTrue("Stop using", stopUsing.indexOf("configState?.update { it.withoutDestination() }") in 0 until stopUsing.indexOf(cancel))
+    }
+
     @Test
     fun aRetryUsesItsOwnNameSoBackUpNowRunsAtOnceDuringItsWaitAndAnEndingDropsAWaitingOne() {
         val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
