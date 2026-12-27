@@ -27,5 +27,11 @@
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:theme="@style/Theme.Gallery" />
+        <!-- Free up space: the three measurements of docs/FREE_UP_SPACE.md (redacted reads, reading Trash, a 2,000-Uri request). Needs DUMP, so only adb's shell can start it. -->
+        <activity
+            android:name=".freeup.FreeUpHarnessActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@style/Theme.Gallery" />
     </application>
 </manifest>
