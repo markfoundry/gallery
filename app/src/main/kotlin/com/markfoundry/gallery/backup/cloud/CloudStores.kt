@@ -4,12 +4,17 @@ import android.content.Context
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.util.Size
+import com.markfoundry.gallery.backup.BackupOutcomes
+import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.PrivateFoldersStore
+import com.markfoundry.gallery.data.drive.DriveGrants
+import com.markfoundry.gallery.data.drive.DriveStores
+import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.net.BucketConsent
@@ -39,6 +44,26 @@ object CloudStores {
     fun journal(context: Context): File = File(context.applicationContext.noBackupFilesDir, JOURNAL_FILE)
 
     fun state(context: Context, stamp: String? = null): CloudState = CloudState(File(context.applicationContext.noBackupFilesDir, STATE_FILE), stamp)
+
+    /** The ledger id of the bucket that is the backup's destination now, or null (a drive, or none). Opens a store: off the main thread. */
+    fun currentBucket(context: Context): String? = BackupStores.config(context.applicationContext).flow.value.cloudTarget
+
+    /**
+     * What goes with the secrets once a setup is kept: the bucket's settings, the backup's destination, the old destination's retry and drive permission. It runs **inside the
+     * setup's commit** (on its thread, off the main thread), so it is done whatever the page does meanwhile: a page cancelled by a change of language or font size cannot leave
+     * new secrets under the old destination. "Only while charging" is the user's rule for this phone: setting up another bucket (Change) does not turn it back on.
+     */
+    fun keepNewDestination(context: Context, done: CloudConfig) {
+        val app = context.applicationContext
+        val backup = BackupStores.config(app)
+        val old = backup.flow.value.treeUri
+        config(app).update { done.copy(chargingOnly = it.chargingOnly) }
+        backup.update { it.withCloud(BackupTargetIds.cloud(done.host, done.bucket, done.prefix), done.displayName) }
+        // A retry the old destination's run asked for in its last moments: cancelled now that the choice is made (and refused if it comes later: it is bound to its destination).
+        BackupScheduler.cancelRetries(app)
+        if (old != null && DriveGrants.canRelease(old, DriveStores.grants(app).flow.value, null)) SafGrants.release(app, old)
+        BackupOutcomes.consumed(app)
+    }
 
     /** What a destination leaves on the phone that belongs to its own keys: the index journal and the state. */
     fun forgetLocal(context: Context) {
