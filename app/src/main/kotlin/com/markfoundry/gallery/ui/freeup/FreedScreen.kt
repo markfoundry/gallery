@@ -75,7 +75,10 @@ fun FreedScreen(
         controller.open()
         onPauseOrDispose { controller.close() }
     }
-    val freed by produceState<List<FreeUpRecord>?>(null, ui.summary.freed, ui.loaded) { if (ui.loaded) value = controller.freed() }
+    // Not read yet (null), read ([ListRead.rows]) or could not be read (rows null): a journal that cannot be read is said, never a crash.
+    val read by produceState<ListRead?>(null, ui.summary.freed, ui.loaded) { if (ui.loaded) value = ListRead(controller.freed()) }
+    val freed = read?.rows
+    val couldNotRead = read != null && freed == null
     val page = remember(freed, ui.summary.destination, ui.driveName) { FreedList.page(freed.orEmpty(), ui.summary.destination, ui.driveName) }
     val free by produceState<Long?>(null, ui.summary.freed) { value = withContext(Dispatchers.IO) { (phoneFree ?: ::freeBytes)() } }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
@@ -99,6 +102,9 @@ fun FreedScreen(
                         actions = listOf(BannerAction(FreeUpText.actionLabel(FreeUpAction.OPEN_TRASH), onOpenTrash)),
                     )
                 }
+            }
+            if (couldNotRead) {
+                item(key = "could-not-read") { Banner(FreeUpText.COULD_NOT_READ, icon = Icons.Outlined.Info, tone = BannerTone.WARNING) }
             }
             if (list != null && list.isEmpty()) {
                 item(key = "empty") { Text(FreeUpText.FREED_EMPTY, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = Spacing.xs)) }

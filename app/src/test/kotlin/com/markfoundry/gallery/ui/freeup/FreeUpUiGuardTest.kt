@@ -166,7 +166,7 @@ class FreeUpUiGuardTest {
         // The backup never deletes, and the page no longer says the app never does (Free up space moves photos to Trash).
         assertFalse("the app is not said to never delete", Regex("""\$\{AppInfo\.NAME\} never deletes""").containsMatchIn(page))
         assertTrue("the privacy text names the separate step for a drive and for a bucket", Regex("""Library > Cleanup > Free up space""").findAll(page).count() >= 2)
-        assertTrue("the row is there, under a drive destination only", Regex("""if \(tree != null\) \{\s*item\(key = "freeup"\)""").containsMatchIn(page))
+        assertTrue("the row is there, under a drive destination that Free up space can work with (FreeUpRowTest)", Regex("""if \(FreeUpRow\.shown\(config\)\) \{\s*item\(key = "freeup"\)""").containsMatchIn(page))
         assertTrue(page.contains("title = FreeUpText.TITLE") && page.contains("onClick = onOpenFreeUp"))
     }
 
@@ -196,12 +196,16 @@ class FreeUpUiGuardTest {
     }
 
     @Test
-    fun theHostLetsGoOfTheShellsRequestsWhenTheScreenThatGaveThemIsGone() {
+    fun theHostHandsOverAndReleasesTheShellsRequestsWithATokenOfItsOwnPerComposition() {
+        // The behaviour is in RequestHolderTest; this pins that the host and its Composable use it the way that test drives it.
         val host = ui().single { it.first == "ui/freeup/FreeUpHost.kt" }.second
-        assertTrue(host.contains("DisposableEffect(host, actions) { onDispose { if (actions != null) host.releaseRequests(actions) } }"))
-        val release = host.substring(host.indexOf("fun releaseRequests"))
-        assertTrue("only the screen that handed them over lets them go", release.substringBefore("}").contains("requestsFrom === from"))
+        assertTrue("one token per composition and per set of actions", host.contains("val token = remember(host, actions) { Any() }"))
+        assertTrue(host.contains("host.takeRequests(token, actions)"))
+        assertTrue("a release is told about a change of configuration", host.contains("host.releaseRequests(token, owner.isChangingConfigurations)"))
+        assertTrue("and never while a move runs", host.contains("changingConfigurations || controller.ui.value.move != null"))
+        assertFalse("no request is compared with another: that is what cleared the live ones", host.contains("requestsFrom"))
         assertTrue("an engine call nobody caught is logged by class and does not end the app", host.contains("CoroutineExceptionHandler") && host.contains("javaClass.simpleName"))
+        assertTrue("on the main thread, as the screen is; the engine moves its own work to IO", host.contains("SupervisorJob() + Dispatchers.Main.immediate"))
     }
 
     @Test

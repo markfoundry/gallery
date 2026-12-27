@@ -174,7 +174,8 @@ internal fun FreeUpFoldersSheet(folders: List<FolderChoice>, chosen: Set<String>
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun NoMatchSheet(controller: FreeUpController, drive: String, canBackUpAgain: Boolean, onBackUpAgain: () -> Unit, onDismiss: () -> Unit) {
-    val rows by produceState<List<FreeUpRecord>?>(null) { value = controller.noMatches() }
+    val read by produceState<ListRead?>(null) { value = ListRead(controller.noMatches()) }
+    val rows = read?.rows
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Text(
             FreeUpText.NO_MATCH_TITLE,
@@ -191,6 +192,9 @@ internal fun NoMatchSheet(controller: FreeUpController, drive: String, canBackUp
             Button(onClick = onBackUpAgain, modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s).fillMaxWidth().testTag(FreeUpAction.BACK_UP_AGAIN.tag)) {
                 Text(dotCase(FreeUpText.actionLabel(FreeUpAction.BACK_UP_AGAIN)))
             }
+        }
+        if (read != null && rows == null) {
+            Text(FreeUpText.COULD_NOT_READ, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s))
         }
         LazyColumn(Modifier.navigationBarsPadding().padding(top = Spacing.s)) {
             items(rows.orEmpty(), key = { it.storeKey }) { r ->

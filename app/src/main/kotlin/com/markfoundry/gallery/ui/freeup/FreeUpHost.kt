@@ -14,7 +14,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.backup.BackupStores
-import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
 import com.markfoundry.gallery.freeup.FreeUp
 import com.markfoundry.gallery.freeup.FreeUpEngine
@@ -24,7 +23,6 @@ import com.markfoundry.gallery.log.Log
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
@@ -36,35 +34,30 @@ import kotlinx.coroutines.withContext
  */
 class FreeUpHost internal constructor(engine: FreeUpEngine, app: Context) : ViewModel() {
     // The controller catches what its engine calls throw; this is for anything it did not think of: logged by class only, never a crash.
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> Log.w(TAG, "uncaught: ${e.javaClass.simpleName}") })
+    // On the main thread, as the screen is: a read and a put back then take their turns and cannot overwrite each other from two threads.
+    // The engine's calls move themselves to the IO dispatcher ([FreeUpEngine], section 8), so nothing here blocks it.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> Log.w(TAG, "uncaught: ${e.javaClass.simpleName}") })
 
-    @Volatile
-    internal var requests: TrashRequests = NoRequests
-        private set
+    private val holder = RequestHolder()
 
-    @Volatile
-    private var requestsFrom: Any? = null
+    internal val requests: TrashRequests get() = holder.current
 
-    /** The shell's requests, handed over by the screen that holds [from]. */
-    internal fun takeRequests(from: MediaActions) {
-        requests = from.freeUpRequests()
-        requestsFrom = from
-    }
+    /** The shell's requests, handed over by the composition that holds [token]. */
+    internal fun takeRequests(token: Any, from: MediaActions) = holder.take(token, from.freeUpRequests())
 
-    /** The screen that handed them over is gone: its activity must not be kept alive by them. Another screen's requests stay. */
-    internal fun releaseRequests(from: Any) {
-        if (requestsFrom === from) {
-            requests = NoRequests
-            requestsFrom = null
-        }
-    }
+    /**
+     * The composition that holds [token] is gone: its activity must not be kept alive by what it handed over. Another screen's requests
+     * stay. Not while the activity is being made again ([changingConfigurations]) or a move runs: the next screen takes them over.
+     */
+    internal fun releaseRequests(token: Any, changingConfigurations: Boolean) =
+        holder.release(token, keep = changingConfigurations || controller.ui.value.move != null)
 
     val controller = FreeUpController(
         engine = engine,
-        requests = { requests },
+        requests = { holder.current },
         scope = scope,
         driveName = { withContext(Dispatchers.IO) { BackupStores.config(app).flow.value.destName } },
-        manage = { MediaManage.status(MediaManage.isGranted(app)) },
+        manage = { withContext(Dispatchers.IO) { MediaManage.status(MediaManage.isGranted(app)) } },
     )
 
     override fun onCleared() {
@@ -73,15 +66,6 @@ class FreeUpHost internal constructor(engine: FreeUpEngine, app: Context) : View
 
     private companion object {
         const val TAG = "FreeUpHost"
-    }
-
-    /** Nothing to send a request through (no screen yet): a move waits for none and the journal says what happened. */
-    private object NoRequests : TrashRequests {
-        override val answered: Int get() = 0
-
-        override fun trash(items: List<MediaItem>): Job? = null
-
-        override fun restore(items: List<MediaItem>): Job? = null
     }
 }
 
@@ -110,7 +94,9 @@ fun rememberFreeUpHost(actions: MediaActions?, engine: FreeUpEngine? = null): Fr
     )
     // The shell's requests, handed over while this composes and not in a side effect after it: the screen's first read (in an effect of
     // its own) asks for them at once, and it must not find none. An activity made again has other actions, so hands its new ones over here.
-    remember(host, actions) { if (actions != null) host.takeRequests(actions) }
-    DisposableEffect(host, actions) { onDispose { if (actions != null) host.releaseRequests(actions) } }
+    // One token per composition and per set of actions: a screen lets go only of what it handed over itself.
+    val token = remember(host, actions) { Any() }
+    remember(token) { if (actions != null) host.takeRequests(token, actions) }
+    DisposableEffect(token) { onDispose { if (actions != null) host.releaseRequests(token, owner.isChangingConfigurations) } }
     return host
 }

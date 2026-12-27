@@ -42,7 +42,7 @@ class FreeUpController(
     private val requests: () -> TrashRequests,
     private val scope: CoroutineScope,
     private val driveName: suspend () -> String,
-    private val manage: () -> ManageStatus,
+    private val manage: suspend () -> ManageStatus,
     private val clock: () -> Long = System::currentTimeMillis,
     private val startWaitMs: Long = START_WAIT_MS,
     private val settleEveryMs: Long = SETTLE_EVERY_MS,
@@ -208,7 +208,7 @@ class FreeUpController(
             if (it.options != options) return@change it
             // A result stays while something of it is in Trash or waits for Android; one that ended with no answer is over once nothing waits.
             val result = it.result?.takeIf { r ->
-                it.move != null || ((r.moved == 0 || summary.inTrash > 0 || summary.moving > 0) && (summary.moving > 0 || !(r.end == MoveEnd.NO_ANSWER || r.waiting > 0)))
+                it.move != null || it.moveFailed || ((r.moved == 0 || summary.inTrash > 0 || summary.moving > 0) && (summary.moving > 0 || !(r.end == MoveEnd.NO_ANSWER || r.waiting > 0)))
             }
             // What a put back said belongs to its result and to the journal as it was then.
             val putBack = it.putBack?.takeIf { n ->
@@ -346,7 +346,7 @@ class FreeUpController(
                 if (it.busy || it.move != null || it.summary.verified <= 0) {
                     it
                 } else {
-                    it.copy(confirming = true, result = null, choosing = false, notice = null, putBack = null, resultInTrash = -1, checkedWith = saved ?: it.checkedWith)
+                    it.copy(confirming = true, result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1, checkedWith = saved ?: it.checkedWith)
                 }
             }
         }
@@ -361,31 +361,44 @@ class FreeUpController(
         val s = state.value
         if (!s.confirming || s.move != null || s.busy) return
         stopMove.set(false)
-        change { it.copy(confirming = false, move = MoveRun(0, s.summary.verified), result = null, choosing = false, notice = null, putBack = null, resultInTrash = -1) }
+        change { it.copy(confirming = false, move = MoveRun(0, s.summary.verified), result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1) }
         scope.launch {
-            val result = try {
-                engine.move(forwarding, stop = { stopMove.get() }, progress = { p -> change { it.copy(move = it.move?.copy(moved = p.moved, total = p.total)) } })
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Whatever happened, the journal and MediaStore know: what is in Trash now is read, not assumed to be nothing.
-                Log.w(TAG, "confirmMove: the move failed ${e.javaClass.simpleName}")
-                afterFailure(s.summary)
+            try {
+                var failed = false
+                val ended = try {
+                    engine.move(forwarding, stop = { stopMove.get() }, progress = { p -> change { it.copy(move = it.move?.copy(moved = p.moved, total = p.total)) } })
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Whatever happened, the journal and MediaStore know: what is in Trash now is read, not assumed to be nothing.
+                    Log.w(TAG, "confirmMove: the move failed ${e.javaClass.simpleName}")
+                    failed = true
+                    null
+                }
+                // The journal as the move left it is read first, so the result and the figures it is read against arrive in one change.
+                val summary = summaryOrNull()
+                val result = ended ?: afterFailure(s.summary, summary)
+                change { it.copy(move = null, result = result, moveFailed = failed, summary = summary ?: it.summary, resultInTrash = summary?.inTrash ?: -1) }
+            } finally {
+                // Whatever ended the run (an Error as well), the page is never left on "Moving" with Back blocked.
+                change { it.copy(move = null) }
             }
-            change { it.copy(move = null, result = result, resultInTrash = -1) }
             loadQuietly()
         }
     }
 
-    /** The result of a move that threw: no answer yet, with what is in Trash now that was not before. */
-    private suspend fun afterFailure(before: FreeUpSummary): MoveResult {
-        val now = try {
-            engine.summary()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            return MoveResult(MoveEnd.NO_ANSWER)
-        }
+    private suspend fun summaryOrNull(): FreeUpSummary? = try {
+        engine.summary()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "summary: failed ${e.javaClass.simpleName}")
+        null
+    }
+
+    /** The result of a move that threw: no answer yet, with what is in Trash now that was not before ([now] null: not known). */
+    private fun afterFailure(before: FreeUpSummary, now: FreeUpSummary?): MoveResult {
+        if (now == null) return MoveResult(MoveEnd.NO_ANSWER)
         return MoveResult(
             MoveEnd.NO_ANSWER,
             moved = (now.inTrash - before.inTrash).coerceAtLeast(0),
@@ -422,18 +435,24 @@ class FreeUpController(
         launchSafely("putBack") {
             try {
                 val r = engine.putBack(forwarding, batch)
-                // Some still in Trash (a request declined, Android takes 200 a time) or the engine busy: the result stays, with its button,
-                // so a second tap puts back the rest.
-                val more = r.busy || r.stillInTrash > 0
+                // The journal as this put back left it, read before the page changes. Photos of the move it still holds as MOVING (the last
+                // batch of a move that ended with no room, or got no answer) were not the engine's to put back yet: they are said, and the
+                // result stays, with its button, for the next tap.
+                val summary = summaryOrNull()
+                val unsettled = (summary?.moving ?: 0) > 0
+                // Some still in Trash (a request declined, Android takes 200 a time), unsettled, or the engine busy: the result stays, with
+                // its button, so a second tap puts back the rest.
+                val more = r.busy || r.stillInTrash > 0 || unsettled
                 change { old ->
                     // A busy engine says nothing of the items: the last count it gave (and the journal it was about) is kept.
                     val before = old.putBack?.takeIf { it.batch == batch }
+                    val text = FreeUpText.putBackDone(r, unsettled = unsettled)
                     val note = if (r.busy) {
-                        PutBackNote(FreeUpText.putBackDone(r), batch, before?.left ?: 0, before?.gone ?: 0, before?.inTrashAt ?: -1)
+                        PutBackNote(text, batch, before?.left ?: 0, before?.gone ?: 0, before?.inTrashAt ?: -1)
                     } else {
-                        PutBackNote(FreeUpText.putBackDone(r), if (more) batch else "", r.stillInTrash, r.gone)
+                        PutBackNote(text, if (more) batch else "", r.stillInTrash, r.gone)
                     }
-                    old.copy(result = if (more) old.result else null, choosing = if (more) old.choosing else false, putBack = note)
+                    old.copy(result = if (more) old.result else null, choosing = if (more) old.choosing else false, putBack = note, summary = summary ?: old.summary)
                 }
                 loadQuietly()
                 // The journal as this put back left it: when it is not that any more (the items were deleted or restored), its words go.
@@ -472,11 +491,22 @@ class FreeUpController(
     fun seeChecked() = change { it.copy(choosing = false) }
 
     /** "Done" on the result. */
-    fun dismiss() = change { it.copy(result = null, choosing = false, notice = null, putBack = null, resultInTrash = -1, confirming = false) }
+    fun dismiss() = change { it.copy(result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1, confirming = false) }
 
-    suspend fun noMatches(): List<FreeUpRecord> = engine.noMatches()
+    /** The copies that did not match, or null when the journal could not be read (the sheet says so; no read ends the app). */
+    suspend fun noMatches(): List<FreeUpRecord>? = readList("noMatches") { engine.noMatches() }
 
-    suspend fun freed(): List<FreeUpRecord> = engine.freed()
+    /** What Free up space freed, or null when the journal could not be read (Freed up says so; no read ends the app). */
+    suspend fun freed(): List<FreeUpRecord>? = readList("freed") { engine.freed() }
+
+    private suspend fun readList(what: String, read: suspend () -> List<FreeUpRecord>): List<FreeUpRecord>? = try {
+        read()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "$what: failed ${e.javaClass.simpleName}")
+        null
+    }
 
     /**
      * What a button does here. True when the controller handled it; false for the ones that leave the screen (Trash, the Back up page,
@@ -520,3 +550,6 @@ class FreeUpController(
         const val MAX_SETTLE_READS = 45
     }
 }
+
+/** A list read from the engine: [rows] null when the journal could not be read (the screen says "Could not read"), whereas no [ListRead] yet is still reading. */
+internal class ListRead(val rows: List<FreeUpRecord>?)

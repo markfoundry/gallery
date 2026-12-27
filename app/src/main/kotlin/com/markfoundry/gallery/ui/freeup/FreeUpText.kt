@@ -340,6 +340,16 @@ object FreeUpText {
 
     fun movedHeadline(moved: Int, locale: Locale = Locale.getDefault()): String = "Moved ${items(moved, locale)} to Trash."
 
+    /**
+     * The headline of a move that threw: how many more are in Trash than before the tap, which is what the journal can say. It can
+     * include what an earlier request of ours moved late, so it is not "moved".
+     */
+    fun inTrashNowHeadline(more: Int, locale: Locale = Locale.getDefault()): String =
+        "${n(more, locale)} more ${if (more == 1) "item" else "items"} in Trash now."
+
+    /** The headline of a move that threw when the journal shows nothing new in Trash (or could not be read). */
+    const val NOTHING_NEW_SEEN = "Nothing new was seen in Trash."
+
     /** "41.0 GB will be free when Trash is emptied, on 26 Jan." */
     fun willBeFree(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
         val size = SizeFormat.bytes(bytes, locale)
@@ -408,7 +418,7 @@ object FreeUpText {
             }
             if (r.inUse > 0) add("${n(r.inUse, locale)} ${if (r.inUse == 1) "is" else "are"} in use by another change and ${stays(r.inUse)} on this phone.")
             if (r.copyMissing > 0) add("${n(r.copyMissing, locale)} did not match ${if (r.copyMissing == 1) "its" else "their"} copy on $d at the last look and ${stays(r.copyMissing)} on this phone.")
-            if (r.alreadyInTrash > 0) add("Left alone: ${n(r.alreadyInTrash, locale)} ${if (r.alreadyInTrash == 1) "was" else "were"} already in Trash or gone.")
+            if (r.alreadyInTrash > 0) add("Left alone: ${n(r.alreadyInTrash, locale)} ${if (r.alreadyInTrash == 1) "was" else "were"} already in Trash or ${if (r.alreadyInTrash == 1) "is" else "are"} no longer on this phone.")
             if (r.putBack > 0) add("${n(r.putBack, locale)} changed while ${if (r.putBack == 1) "it was" else "they were"} moved and ${if (r.putBack == 1) "was" else "were"} put back.")
             if (r.landedEarlier > 0) add("${n(r.landedEarlier, locale)} ${if (r.landedEarlier == 1) "was" else "were"} moved by an earlier request and ${if (r.landedEarlier == 1) "is" else "are"} in Trash too.")
             if (r.waiting > 0) add("${n(r.waiting, locale)} ${if (r.waiting == 1) "is" else "are"} waiting for Android. Open Free up space again to see where ${if (r.waiting == 1) "it" else "they"} ended up.")
@@ -429,11 +439,14 @@ object FreeUpText {
         if (count <= 0) "Nothing to back up again." else "Backing up again: ${copies(count, locale)} will be made beside the old ${if (count == 1) "one" else "ones"}."
 
     /**
-     * What "Put them back" did: [PutBackResult.back] of [PutBackResult.total] came out of Trash, [PutBackResult.gone] were already gone
-     * (emptied or deleted), [PutBackResult.stillInTrash] are still there (a request was declined, and Android takes 200 at a time). Each
-     * is said with its own count, never as "the rest", and only the ones still in Trash get the way to put them back.
+     * What "Put them back" did: [PutBackResult.back] of [PutBackResult.total] came out of Trash, [PutBackResult.gone] are no longer in
+     * Trash as Free up space left them (deleted, or moved there again: the engine's words, never "gone" alone),
+     * [PutBackResult.stillInTrash] are still there (a request was declined, and Android takes 200 at a time). Each is said with its own
+     * count, never as "the rest", and only the ones still in Trash get the way to put them back. [unsettled]: photos of the move are
+     * still being settled by the engine (the journal says MOVING): they are said without a count, since the engine counts only what it
+     * has settled, and the way to put them back stays.
      */
-    fun putBackDone(r: PutBackResult, locale: Locale = Locale.getDefault()): String {
+    fun putBackDone(r: PutBackResult, locale: Locale = Locale.getDefault(), unsettled: Boolean = false): String {
         if (r.busy) return "Free up space is busy. Try again in a moment."
         val head = when {
             r.back > 0 && r.back < r.total -> "Put back ${n(r.back, locale)} of ${items(r.total, locale)}."
@@ -454,7 +467,8 @@ object FreeUpText {
             r.back > 0 -> " ${n(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Tap Put them back again for ${if (r.stillInTrash == 1) "it" else "them"}."
             else -> " ${items(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Tap Put them back to try again."
         }
-        return head + gone + still
+        val settling = if (unsettled) " Some photos of this move are still being settled. Tap Put them back again for them." else ""
+        return head + gone + still + settling
     }
 
     // ---- What is in Trash, what was freed (Choose, card, Freed up) ----
@@ -469,7 +483,7 @@ object FreeUpText {
         "${items(count, locale)} freed, ${SizeFormat.bytes(bytes, locale)}. See what left this phone."
 
     /** Something moved while Android had not answered: settled when the screen opens. */
-    const val STILL_MOVING = "Some photos were being moved when the app closed. Android has not answered yet. They are settled when Free up space opens."
+    const val STILL_MOVING = "Some photos are still being settled. Android has not answered yet. Free up space settles them when it opens."
 
     // ---- The Cleanup card ----
 

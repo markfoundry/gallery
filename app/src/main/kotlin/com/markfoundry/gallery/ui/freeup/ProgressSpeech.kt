@@ -12,10 +12,6 @@ object ProgressSpeech {
     private const val MILESTONES = 10
 
     /**
-     * Whether the line should be said now. [lastAtMs] is when it was last said (null: never), [lastFraction] how far it was then,
-     * [fraction] how far it is now; both null when the end is not known.
-     */
-    /**
      * How long until the line as it is by then should be said even if nothing else changes: a line that was not said because it came
      * inside the gap must not stay unsaid (a screen reader exploring the page would read "Moving 0 of 9,790" for ever). Null when it was
      * never said, or the gap is already over (the next change is said at once).
@@ -26,6 +22,10 @@ object ProgressSpeech {
         return left.takeIf { it > 0 }
     }
 
+    /**
+     * Whether the line should be said now. [lastAtMs] is when it was last said (null: never), [lastFraction] how far it was then,
+     * [fraction] how far it is now; both null when the end is not known.
+     */
     fun shouldSpeak(lastAtMs: Long?, lastFraction: Float?, nowMs: Long, fraction: Float?): Boolean {
         if (lastAtMs == null) return true
         if (nowMs - lastAtMs >= MIN_GAP_MS) return true

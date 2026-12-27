@@ -209,7 +209,10 @@ internal class FakeFreeUpEngine : FreeUpEngine {
         recoveredWith += requests
     }
 
-    override suspend fun noMatches(): List<FreeUpRecord> = noMatchList
+    override suspend fun noMatches(): List<FreeUpRecord> {
+        boom("noMatches")
+        return noMatchList
+    }
 
     override suspend fun backUpAgain(): Int {
         calls += "backUpAgain"
@@ -218,7 +221,10 @@ internal class FakeFreeUpEngine : FreeUpEngine {
         return backUpAgainAnswer
     }
 
-    override suspend fun freed(): List<FreeUpRecord> = freedList
+    override suspend fun freed(): List<FreeUpRecord> {
+        boom("freed")
+        return freedList
+    }
 
     override suspend fun trashNote(ids: Collection<Long>): FreeUpTrashNote? = null
 

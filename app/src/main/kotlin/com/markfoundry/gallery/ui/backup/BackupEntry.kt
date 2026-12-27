@@ -127,6 +127,7 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.drives.rememberOpenedStore
+import com.markfoundry.gallery.ui.freeup.FreeUpRow
 import com.markfoundry.gallery.ui.freeup.FreeUpText
 import com.markfoundry.gallery.ui.drives.valueOr
 import kotlinx.coroutines.Dispatchers
@@ -339,8 +340,8 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                     )
                 }
             }
-            // Free up space works with a drive backup for now (a bucket gets its refusal there, so no row leads to it).
-            if (tree != null) {
+            // Free up space works with a drive backup for now, and not with a folder on the phone itself or in Android's own folders.
+            if (FreeUpRow.shown(config)) {
                 item(key = "freeup") {
                     NavRow(
                         title = FreeUpText.TITLE,

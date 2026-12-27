@@ -470,7 +470,7 @@ class FreeUpPagesTest {
         val r = MoveResult(MoveEnd.DONE, moved = 100, movedBytes = 1, changed = 18, alreadyInTrash = 3, putBack = 1, batch = "m1")
         val texts = page(loaded(summary = inTrashSummary).copy(result = r)).texts()
         assertTrue(texts.contains("18 changed since the check and have no checked copy now. They are on this phone or in Trash."))
-        assertTrue(texts.contains("Left alone: 3 were already in Trash or gone."))
+        assertTrue(texts.contains("Left alone: 3 were already in Trash or are no longer on this phone."))
         assertTrue(texts.contains("1 changed while it was moved and was put back."))
     }
 
@@ -541,10 +541,41 @@ class FreeUpPagesTest {
     }
 
     @Test
+    fun aMoveThatThrewSaysWhatIsInTrashNowNeverMovedAndThatItDidNotWork() {
+        val more = MoveResult(MoveEnd.NO_ANSWER, moved = 120, movedBytes = 120_000)
+        val p = page(loaded(summary = aSummary(inTrash = 120, inTrashBytes = 120_000)).copy(result = more, moveFailed = true))
+        assertEquals(FreeUpStep.RESULT, p.step)
+        assertEquals("120 more items in Trash now.", p.headline().big)
+        assertNull("no figure for how much will be free", p.headline().sub)
+        assertEquals(listOf(FreeUpText.DID_NOT_WORK), p.notes().map { it.text })
+        assertEquals(NoteTone.WARNING, p.notes().single().tone)
+        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
+        assertFalse("a move that threw has no batch to put back", FreeUpAction.PUT_BACK in p.actions())
+        assertEquals("one item", "1 more item in Trash now.", FreeUpText.inTrashNowHeadline(1, US))
+        // Nothing new in Trash, or the journal could not be read: nothing is claimed either way, and Trash is still one tap away.
+        val none = page(loaded().copy(result = MoveResult(MoveEnd.NO_ANSWER), moveFailed = true))
+        assertEquals(FreeUpText.NOTHING_NEW_SEEN, none.headline().big)
+        assertEquals(FreeUpAction.OPEN_TRASH, none.buttons()!!.primary!!.action)
+        val waiting = page(loaded(summary = aSummary(moving = 30)).copy(result = MoveResult(MoveEnd.NO_ANSWER, waiting = 30), moveFailed = true))
+        assertEquals(FreeUpText.WAITING_FOR_ANDROID, waiting.headline().big)
+        // The same result without the flag is the answer Android has not given, said as before.
+        assertEquals("Moved 120 items to Trash.", page(loaded(summary = aSummary(inTrash = 120, inTrashBytes = 1)).copy(result = more)).headline().big)
+    }
+
+    @Test
+    fun putThemBackIsOfferedWhilePhotosOfTheMoveAreStillBeingSettledAndNotWhenNothingIsLeft() {
+        val r = MoveResult(MoveEnd.NO_ROOM, moved = 400, movedBytes = 4_000, batch = "m1")
+        assertTrue(FreeUpAction.PUT_BACK in page(loaded(summary = aSummary(inTrash = 0, moving = 200)).copy(result = r)).actions())
+        assertTrue(FreeUpAction.PUT_BACK in page(loaded(summary = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 200)).copy(result = r)).actions())
+        assertFalse(FreeUpAction.PUT_BACK in page(loaded(summary = aSummary(inTrash = 0, moving = 0)).copy(result = r)).actions())
+    }
+
+    @Test
     fun aMoveThatEndedWithNoRoomToKeepTheListSaysSoWithItsCountsAndNeverDone() {
         // The engine (round 6) goes on with a full disk, puts the changed photos back and ends NO_ROOM with what the batch did.
         val r = MoveResult(MoveEnd.NO_ROOM, moved = 120, movedBytes = 120_000, notMoved = 30, changed = 2, putBack = 3, batch = "m1")
-        val p = page(loaded(summary = aSummary(verified = 30, verifiedBytes = 30_000, inTrash = 120, inTrashBytes = 120_000)).copy(result = r))
+        // As the engine writes it: the earlier batches are IN_TRASH in the journal, the last one is still MOVING.
+        val p = page(loaded(summary = aSummary(verified = 30, verifiedBytes = 30_000, inTrash = 80, inTrashBytes = 80_000, moving = 40)).copy(result = r))
         assertEquals("Moved 120 items to Trash.", p.headline().big)
         assertEquals(listOf(FreeUpText.NO_ROOM), p.notes().map { it.text })
         assertEquals(NoteTone.WARNING, p.notes().single().tone)

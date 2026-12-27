@@ -304,6 +304,24 @@ class FreeUpTextTest {
     }
 
     @Test
+    fun theRoundSixWordsAreSaidAsWritten() {
+        assertEquals("Some photos are still being settled. Android has not answered yet. Free up space settles them when it opens.", FreeUpText.STILL_MOVING)
+        assertEquals("120 more items in Trash now.", FreeUpText.inTrashNowHeadline(120, US))
+        assertEquals("1 more item in Trash now.", FreeUpText.inTrashNowHeadline(1, US))
+        assertEquals("Nothing new was seen in Trash.", FreeUpText.NOTHING_NEW_SEEN)
+        assertEquals(
+            "Put back 200 items. Some photos of this move are still being settled. Tap Put them back again for them.",
+            FreeUpText.putBackDone(PutBackResult(200, 200, 0), US, unsettled = true),
+        )
+        assertEquals("Free up space is busy. Try again in a moment.", FreeUpText.putBackDone(PutBackResult(0, 0, 0, busy = true), US, unsettled = true))
+        assertEquals("Put back 200 items.", FreeUpText.putBackDone(PutBackResult(200, 200, 0), US))
+        assertEquals(
+            "Left alone: 1 was already in Trash or is no longer on this phone.",
+            FreeUpText.leftLines(MoveResult(MoveEnd.DONE, alreadyInTrash = 1), drive, US).single(),
+        )
+    }
+
+    @Test
     fun everyWayAMoveEndsHasItsLine() {
         val base = MoveResult(MoveEnd.DONE, moved = 0, notMoved = 200)
         val until = 1_800_000_000_000L
@@ -345,7 +363,7 @@ class FreeUpTextTest {
                 "5 are not offered any more, so they were not moved: since the check they were put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.",
                 "2 are in use by another change and stay on this phone.",
                 "3 did not match their copy on Backup SSD at the last look and stay on this phone.",
-                "Left alone: 3 were already in Trash or gone.",
+                "Left alone: 3 were already in Trash or are no longer on this phone.",
                 "1 changed while it was moved and was put back.",
                 "6 were moved by an earlier request and are in Trash too.",
                 "4 are waiting for Android. Open Free up space again to see where they ended up.",

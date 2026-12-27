@@ -11,9 +11,11 @@ import com.markfoundry.gallery.freeup.MoveProgress
 import com.markfoundry.gallery.freeup.MoveResult
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -632,8 +634,8 @@ class FreeUpControllerTest {
     fun theNoMatchAndFreedListsComeFromTheEngine() = runBlocking {
         engine.noMatchList = listOf(record(1, com.markfoundry.gallery.freeup.FreeUpState.NO_MATCH))
         engine.freedList = listOf(record(2), record(3))
-        assertEquals(1, c.noMatches().size)
-        assertEquals(2, c.freed().size)
+        assertEquals(1, c.noMatches()!!.size)
+        assertEquals(2, c.freed()!!.size)
     }
 
     @Test
@@ -887,7 +889,7 @@ class FreeUpControllerTest {
         assertEquals(30, r.waiting)
         // The journal's earliest date belongs to the oldest of everything in Trash, not to these: no date is better than a wrong one.
         assertEquals(0L, r.trashEndsSec)
-        assertEquals("Moved 120 items to Trash.", headline())
+        assertEquals("120 more items in Trash now.", headline())
     }
 
     @Test
@@ -1502,7 +1504,126 @@ class FreeUpControllerTest {
         val text = FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text
         assertTrue(text, text.contains("Favorites and photos in private folders are moved too if you chose to check them."))
     }
-}
 
-/** Lets a test override one engine function and send the rest to the recording engine. */
-internal open class FreeUpEngineByDelegation(val engine: FakeFreeUpEngine) : com.markfoundry.gallery.freeup.FreeUpEngine by engine
+    // ---- Round 6: a move that threw, a put back with photos still being settled, a journal that cannot be read ----
+
+    @Test
+    fun aMoveThatThrewKeepsItsResultUntilDoneEvenWhenNothingWaitsAndNothingMoved() {
+        openReady()
+        engine.moveAnswer = { _, _, _ -> throw java.io.IOException("the system stopped it") }
+        c.askMove()
+        c.confirmMove()
+        assertTrue(c.ui.value.moveFailed)
+        // The read after it (nothing is MOVING, nothing is new in Trash) used to let the result go at once, with every word of it.
+        assertNotNull(c.ui.value.result)
+        c.refresh()
+        waitFor("the read") { engine.count("summary") >= 3 }
+        assertNotNull("the result is still there after the next read", c.ui.value.result)
+        val page = FreeUpPages.of(c.ui.value, US, UTC)
+        assertEquals(FreeUpText.NOTHING_NEW_SEEN, page.blocks.filterIsInstance<FreeUpBlock.Headline>().single().big)
+        assertEquals(listOf(FreeUpText.DID_NOT_WORK), page.blocks.filterIsInstance<FreeUpBlock.Note>().map { it.text })
+        c.dismiss()
+        assertNull(c.ui.value.result)
+        assertFalse(c.ui.value.moveFailed)
+    }
+
+    @Test
+    fun aMoveThatThrewWithPhotosInTrashAndNothingMovingKeepsItsResultToo() {
+        openReady()
+        engine.moveAnswer = { _, _, _ ->
+            engine.summaryAnswer = aSummary(inTrash = 120, inTrashBytes = 5_000)
+            throw java.io.IOException("x")
+        }
+        c.askMove()
+        c.confirmMove()
+        assertEquals("120 more items in Trash now.", headline())
+        c.refresh()
+        waitFor("the read") { engine.count("summary") >= 3 }
+        assertEquals(120, c.ui.value.result?.moved)
+    }
+
+    @Test
+    fun aMoveThatEndsInAnErrorNotAnExceptionNeverLeavesThePageOnMovingWithBackBlocked() {
+        val errors = ArrayList<Throwable>()
+        val scope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined + kotlinx.coroutines.CoroutineExceptionHandler { _, e -> errors += e },
+        )
+        val c = FreeUpController(engine, { FakeRequests() }, scope, driveName = { DRIVE }, manage = { ManageStatus.NOT_ALLOWED }, clock = { 1_700_000_000_000L }, startWaitMs = 50)
+        engine.summaryAnswer = ready
+        c.open()
+        engine.moveAnswer = { _, _, _ -> throw AssertionError("an Error, not an Exception") }
+        c.askMove()
+        c.confirmMove()
+        assertNull("the run is over", c.ui.value.move)
+        assertFalse("Back is not blocked", c.back())
+        assertEquals(1, errors.size)
+    }
+
+    @Test
+    fun theResultAndTheJournalItWasReadAgainstArriveInOneChange() {
+        openReady()
+        val seen = ArrayList<Triple<MoveResult?, Int, Int>>()
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { c.ui.collect { seen += Triple(it.result, it.summary.inTrash, it.resultInTrash) } }
+        movesTo(MoveResult(MoveEnd.DONE, moved = 9_790, movedBytes = 41_000_000_000L, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null }
+        job.cancel()
+        // No state ever showed the new result beside the journal from before the move.
+        assertTrue(seen.any { it.first != null })
+        assertTrue(seen.filter { it.first != null }.all { it.second == 9_790 })
+        // And the figure's baseline is that same journal, not read later.
+        assertTrue(seen.filter { it.first != null }.all { it.third == 9_790 })
+    }
+
+    @Test
+    fun putThemBackWithPhotosOfTheMoveStillBeingSettledKeepsTheResultAndSaysSoWithoutACount() {
+        openReady()
+        engine.moveAnswer = { _, _, _ ->
+            // A full disk at the last batch: 400 are in Trash, the journal holds 200 as IN_TRASH and 200 still as MOVING.
+            engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 200)
+            MoveResult(MoveEnd.NO_ROOM, moved = 400, movedBytes = 4_000, batch = "m1")
+        }
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null }
+        engine.putBackAnswer = 200
+        engine.summaryAnswer = aSummary(inTrash = 0, moving = 200)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("not busy") { !c.ui.value.busy }
+        assertNotNull("the result stays: 200 of the 400 were not the engine's to put back yet", c.ui.value.result)
+        assertEquals("Put back 200 items. Some photos of this move are still being settled. Tap Put them back again for them.", c.ui.value.putBack?.text)
+        assertTrue(FreeUpAction.PUT_BACK in FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Buttons>().single().secondary.map { it.action })
+        // The second tap, and then the engine has settled them: nothing is waiting any more, and the result goes with the next read.
+        engine.putBackAnswer = 0
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the second put back") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
+        assertNotNull(c.ui.value.result)
+        engine.summaryAnswer = aSummary(inTrash = 0, moving = 0)
+        c.refresh()
+        waitFor("the result is let go") { c.ui.value.result == null }
+    }
+
+    @Test
+    fun aPutBackThatLeavesNothingUnsettledStillLetsTheResultGo() {
+        movedTwoHundred()
+        engine.putBackAnswer = 200
+        engine.summaryAnswer = aSummary()
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("not busy") { !c.ui.value.busy }
+        assertNull(c.ui.value.result)
+        assertEquals("Put back 200 items.", c.ui.value.putBack?.text)
+    }
+
+    @Test
+    fun aFreedOrNoMatchListThatCannotBeReadIsNullAndNeverThrows() = runBlocking {
+        engine.noMatchList = listOf(record(1, com.markfoundry.gallery.freeup.FreeUpState.NO_MATCH))
+        engine.freedList = listOf(record(2))
+        assertEquals(1, c.noMatches()!!.size)
+        assertEquals(1, c.freed()!!.size)
+        engine.throwOn += "noMatches"
+        engine.throwOn += "freed"
+        assertNull(c.noMatches())
+        assertNull(c.freed())
+    }
+}

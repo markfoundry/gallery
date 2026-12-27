@@ -26,6 +26,5 @@ class AppLaunchTest {
     fun aTapOnARunningAppReachesItsOwnActivityInsteadOfStackingASecondOne() {
         // The numbers of NEW_TASK, RESET_TASK_IF_NEEDED and SINGLE_TOP: the flags are checked as values, no Intent is built off a device.
         assertEquals(0x10000000 or 0x00200000 or 0x20000000, AppLaunch.FLAGS)
-        assertTrue(AppLaunch.FLAGS and 0x20000000 != 0)
     }
 }
