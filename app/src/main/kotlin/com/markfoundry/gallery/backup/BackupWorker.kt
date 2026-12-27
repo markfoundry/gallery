@@ -14,6 +14,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -100,7 +101,11 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         // Nothing sleeps in this job to wait it out.
         if (BackupPass.deferred(Perf.runner, job, stop)) return if (stop()) Result.success() else Result.retry()
         val targetId = cloud ?: BackupTargetIds.saf(tree!!)
-        fun ended(result: BackupResult, freeAtEnd: Long? = null) = BackupOutcomes.finished(app, targetId, result, freeAtEnd)
+        fun ended(result: BackupResult, freeAtEnd: Long? = null) {
+            BackupOutcomes.finished(app, targetId, result, freeAtEnd)
+            // A retry still waiting out its delay was for a run that has ended for good now: it would say "could not reach the bucket" over this ending.
+            BackupScheduler.dropWaitingRetry(app)
+        }
         fun nothing(end: BackupEnd) = ended(BackupResult(end, 0, 0, 0, 0, 0))
 
         if (tree != null && !SafGrants.canWrite(app, tree)) {
@@ -179,14 +184,19 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             else -> null
         }
         val changed = BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud }
+        // A bucket keeps its own count of runs that could not reach it (reset by one that copied a file): WorkManager's attempt count grows
+        // with every start of the work, whatever ended it, and says nothing of that.
+        val unreachable = keyed?.noteEnd(result) ?: 0
+        val retryIn = BackupEndings.cloudRetryMinutes(result, unreachable)
         return if (result.end == BackupEnd.Stopped) {
             // A cancelled job has the state CANCELLED already; one the system stopped is still running, and WorkManager runs it again.
             val byUser = changed || cancelledByUser()
             BackupEndings.toShow(result, byUser)?.let { ended(it) }
             if (byUser) Result.success() else Result.retry()
-        } else if (BackupEndings.retriesLater(result, runAttemptCount)) {
-            Log.i(TAG, "doWork: the bucket could not be reached, trying again later, attempt=$runAttemptCount")
-            Result.retry()
+        } else if (retryIn != null && !changed) {
+            Log.i(TAG, "doWork: the bucket could not be reached, trying again in $retryIn minutes, runs in a row=$unreachable")
+            BackupScheduler.retryIn(app, auto, retryIn)
+            Result.success()
         } else {
             ended(result, free)
             Result.success()
@@ -323,6 +333,11 @@ data class BackupWorkState(
     val total: Int = 0,
     val bytesDone: Long = 0,
     val bytesTotal: Long = 0,
+    /**
+     * When a cloud run that could not reach the bucket is run again (epoch ms), or 0 when no such retry is waiting out its delay. A retry whose
+     * time has come and waits for the network or the charger is only queued ([queued]).
+     */
+    val retryAtMs: Long = 0,
 ) {
     val active: Boolean get() = running || queued
 }
@@ -330,6 +345,10 @@ data class BackupWorkState(
 object BackupScheduler {
     /** On every piece of backup work, whatever its name: Stop, the page and the open-time look all follow the tag. */
     const val TAG = "photo-backup-now"
+
+    /** Only on a retry that waits out its own delay ([retryIn]): the page tells it apart from work that waits for the network or the charger. */
+    const val TAG_RETRY = "photo-backup-retry"
+    private const val UNIQUE_RETRY = "photo-backup-retry"
     private const val UNIQUE_NOW = "photo-backup-now"
     private const val UNIQUE_AUTO = "photo-backup-auto"
 
@@ -352,16 +371,43 @@ object BackupScheduler {
         BackupOutcomes.consumed(app)
         // Off the main thread: the stores are read and WorkManager has its own database.
         scope.launch {
-            val request = OneTimeWorkRequestBuilder<BackupWorker>()
-                .setConstraints(constraints(auto, cloud = BackupStores.config(app).flow.value.isCloud, chargingOnly = CloudStores.config(app).flow.value.chargingOnly))
-                .setInputData(workDataOf(BackupWorker.KEY_AUTO to auto))
-                // A run that stopped early (the phone said pause, the library did not answer) is tried again after this long, then 2x, 3x
-                // (linear), not after WorkManager's default of 30 s doubling toward hours. Fine here: the request does not need an idle phone.
-                .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
-                .addTag(TAG)
-                .build()
-            WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request)
+            WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request(app, auto))
         }
+    }
+
+    private fun request(app: Context, auto: Boolean, delayMinutes: Long = 0, retry: Boolean = false): OneTimeWorkRequest {
+        val cloud = BackupStores.config(app).flow.value.isCloud
+        return OneTimeWorkRequestBuilder<BackupWorker>()
+            .setConstraints(constraints(auto, cloud = cloud, chargingOnly = CloudStores.config(app).flow.value.chargingOnly))
+            .setInputData(workDataOf(BackupWorker.KEY_AUTO to auto))
+            // A run that stopped early (the phone said pause, the library did not answer, the system ended a slice) is tried again after this
+            // long, then 2x, 3x (linear), not after WorkManager's default of 30 s doubling toward hours. Fine here: the request does not need an idle phone.
+            .setBackoffCriteria(BackoffPolicy.LINEAR, backoffSeconds(cloud), TimeUnit.SECONDS)
+            .addTag(TAG)
+            .also {
+                if (retry) it.addTag(TAG_RETRY)
+                if (delayMinutes > 0) it.setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+            }
+            .build()
+    }
+
+    /**
+     * The base of WorkManager's linear back-off (wait = base x the work's start count, which grows with **every** start, whatever ended it). A drive's
+     * run keeps the scan policy's two minutes. A cloud backup of many gigabytes runs in many slices (the system ends one after ten minutes, or at
+     * Android 15's dataSync limit), so its base is short: the twentieth restart waits ten minutes and not forty.
+     */
+    internal fun backoffSeconds(cloud: Boolean): Long = if (cloud) CLOUD_BACKOFF_SECONDS else ScanPolicy.RETRY_MINUTES * 60
+    private const val CLOUD_BACKOFF_SECONDS = 30L
+
+    /**
+     * A cloud run that could not reach the bucket is run again in [minutes]: a **fresh request with its own initial delay**, under a name of its
+     * own, so the wait is the one the app chose (WorkManager's back-off counts every start of one piece of work and grows with it) and
+     * "Back up now", which uses another name, runs at once during it. A retry still waiting is replaced: the newest wait stands. Blocking
+     * (called by the worker, which then ends; a worker that replaces itself ends the same way).
+     */
+    internal fun retryIn(context: Context, auto: Boolean, minutes: Long) {
+        val app = context.applicationContext
+        WorkManager.getInstance(app).enqueueUniqueWork(UNIQUE_RETRY, ExistingWorkPolicy.REPLACE, request(app, auto, minutes, retry = true))
     }
 
     /** What a run waits for before it starts: a drive's run only a battery that is not low (automatic); the cloud's also Wi-Fi, and the charger when asked. */
@@ -374,6 +420,12 @@ object BackupScheduler {
             }
         }
         .build()
+
+    /** A retry that has not started ([retryIn]) is cancelled: what it waited for is over. One that is running (the caller, or a run that began) is left alone. Blocking. */
+    internal fun dropWaitingRetry(context: Context) {
+        val wm = WorkManager.getInstance(context.applicationContext)
+        if (wm.getWorkInfosForUniqueWork(UNIQUE_RETRY).get().any { it.state == WorkInfo.State.ENQUEUED }) wm.cancelUniqueWork(UNIQUE_RETRY)
+    }
 
     /**
      * "When I open the app" was turned off: an automatic start that is only waiting (its retry, or the battery) is cancelled. One
@@ -440,6 +492,8 @@ object BackupScheduler {
         val running = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
         val queued = infos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
         val p = running?.progress
+        // A retry the app scheduled and that is still inside its own delay: its time is the start of the waiting words the page shows.
+        val retryAt = if (running != null) 0L else infos.filter { WorkInfo.State.ENQUEUED == it.state && BackupScheduler.TAG_RETRY in it.tags }.minOfOrNull { it.nextScheduleTimeMillis } ?: 0L
         BackupWorkState(
             running = running != null,
             queued = queued && running == null,
@@ -447,6 +501,7 @@ object BackupScheduler {
             total = p?.getInt(BackupWorker.KEY_TOTAL, 0) ?: 0,
             bytesDone = p?.getLong(BackupWorker.KEY_BYTES, 0) ?: 0,
             bytesTotal = p?.getLong(BackupWorker.KEY_BYTES_TOTAL, 0) ?: 0,
+            retryAtMs = retryAt.takeIf { it != Long.MAX_VALUE } ?: 0L,
         )
     }
 }

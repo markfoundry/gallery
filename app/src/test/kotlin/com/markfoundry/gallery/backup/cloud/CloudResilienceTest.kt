@@ -450,6 +450,29 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun theBucketKeepsTheCountOfRunsThatCouldNotReachItAcrossRestartsAndAFileCopiedStartsItAgain() {
+        val a = phone.add(1, size = 300)
+        var down = true
+        rig.server.inject(times = 100_000, fault = Fault.Drop) { down && it.method == "GET" && it.has("list-type") }
+        fun dropped(): Int {
+            val target = rig.target()
+            val r = engine(target).run(listOf(a))
+            assertEquals(BackupEnd.Cloud(CloudWhy.NO_CONNECTION), r.end)
+            return target.noteEnd(r)
+        }
+        assertEquals(1, dropped())
+        assertEquals("a restart (a new target, the state read from its file) goes on counting", 2, dropped())
+        assertEquals(3, dropped())
+        assertEquals("the file kept it", 3, rig.state().unreachableRuns())
+        down = false
+        val target = rig.target()
+        val ok = engine(target).run(listOf(a))
+        assertEquals(1, ok.copied)
+        assertEquals("a run that copied a file ends the series", 0, target.noteEnd(ok))
+        assertEquals(0, rig.state().unreachableRuns())
+    }
+
+    @Test
     fun aKeyObjectThatWentMissingIsWrittenAgainFromThePhonesOwnKeyAndReadBack() {
         rig.server.objects.remove("k")
         val r = engine().run(listOf(phone.add(1)))

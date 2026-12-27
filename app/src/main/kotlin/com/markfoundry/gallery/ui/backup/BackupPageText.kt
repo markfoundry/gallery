@@ -37,6 +37,16 @@ object BackupPageText {
     /** What a cloud run that is queued (not running) waits for: an unmetered network (usually Wi-Fi), and the charger when that is asked. */
     fun cloudQueued(chargingOnly: Boolean): String = if (chargingOnly) "Waiting for an unmetered network and the charger" else "Waiting for an unmetered network"
 
+    /**
+     * What a cloud run waits for after it could not reach the bucket: its own short delay, then the same network and charger it always needs.
+     * Null once [retryAtMs] has come (the retry only waits for those now: [cloudQueued]) or when no retry waits ([retryAtMs] is 0).
+     */
+    fun cloudRetry(retryAtMs: Long, nowMs: Long): String? {
+        if (retryAtMs <= nowMs) return null
+        val minutes = ((retryAtMs - nowMs + 59_999) / 60_000).coerceAtLeast(1)
+        return "Could not reach the bucket. Trying again in about " + if (minutes == 1L) "a minute." else "$minutes minutes."
+    }
+
     /** The line under a cloud destination's name: whether it is allowed to send, and the rules of when it does. */
     fun cloudDestination(hasKey: Boolean, allowed: Boolean, chargingOnly: Boolean): String = when {
         !hasKey -> "The key is missing on this phone. Set it up again."

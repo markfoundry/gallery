@@ -21,6 +21,11 @@ class BackupPageTextTest {
         assertEquals("Encrypted on this phone, then sent on an unmetered network", BackupPageText.cloudDestination(true, true, false))
         assertEquals("Waiting for an unmetered network and the charger", BackupPageText.cloudQueued(true))
         assertEquals("Waiting for an unmetered network", BackupPageText.cloudQueued(false))
+        assertEquals("Could not reach the bucket. Trying again in about 4 minutes.", BackupPageText.cloudRetry(retryAtMs = 1_000_000 + 4 * 60_000, nowMs = 1_000_000))
+        assertEquals("a part of a minute is a minute", "Could not reach the bucket. Trying again in about a minute.", BackupPageText.cloudRetry(1_000_000 + 20_000, 1_000_000))
+        assertEquals("part of a minute rounds up, so 'about 1 minute' is never said of 90 seconds", "Could not reach the bucket. Trying again in about 2 minutes.", BackupPageText.cloudRetry(1_000_000 + 90_000, 1_000_000))
+        assertEquals("a wait that is over only waits for the network now", null, BackupPageText.cloudRetry(1_000_000, 1_000_000))
+        assertEquals(null, BackupPageText.cloudRetry(0, 1_000_000))
     }
 
     @Test

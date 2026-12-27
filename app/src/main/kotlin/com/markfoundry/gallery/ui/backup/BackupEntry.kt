@@ -652,8 +652,10 @@ private fun StatusCard(
                     }
                 }
                 if (work.active) {
+                    // A cloud run that could not reach the bucket waits out a short delay of its own: it says so, and "Back up now" tries at once.
+                    val retryLine = if (config.isCloud && work.queued) BackupPageText.cloudRetry(work.retryAtMs, System.currentTimeMillis()) else null
                     Text(
-                        if (config.isCloud && work.queued) BackupPageText.cloudQueued(cloud.chargingOnly) else BackupPageText.progress(work),
+                        retryLine ?: if (config.isCloud && work.queued) BackupPageText.cloudQueued(cloud.chargingOnly) else BackupPageText.progress(work),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     // "Paused: phone is warm", "Slowed: low memory" (perf/ScanBudget): why a run that has begun or is queued is not moving.
@@ -670,6 +672,7 @@ private fun StatusCard(
                         )
                     }
                     LinearProgressIndicator(progress = { BackupPageText.fraction(work) }, modifier = Modifier.fillMaxWidth())
+                    if (retryLine != null) Button(onClick = onBackUp) { Text(dotCase("Back up now")) }
                     OutlinedButton(onClick = onStop) { Text(dotCase("Stop")) }
                 } else {
                     val held = overview?.heldByVault == true

@@ -144,6 +144,12 @@ interface KeyedTarget : BackupTarget {
     /** The end of a run, however it ended: the target puts down what it holds (the index). Must not throw. */
     fun finishRun() {}
 
+    /**
+     * A run ended as [result]: the destination counts how many runs in a row have ended without reaching it ([BackupEndings.unreachableAfter]),
+     * keeps the count for the next run, and answers it (this run included). A target that keeps no such count answers zero.
+     */
+    fun noteEnd(result: BackupResult): Int = 0
+
     /** The worker is done with this target for good: it zeroes the keys it holds. The target is not used again. Must not throw. */
     fun release() {}
 }

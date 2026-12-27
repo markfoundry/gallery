@@ -78,10 +78,31 @@ class BackupSchedulerTest {
     }
 
     @Test
-    fun theWorkerRunsAgainACloudRunThatLostItsConnectionAndShowsNothingUntilTheLastTry() {
+    fun aCloudRunsSliceBackOffIsShortSoTheTwentiethRestartDoesNotWaitFortyMinutes() {
+        assertEquals("a drive keeps the scan policy's two minutes", 120L, BackupScheduler.backoffSeconds(cloud = false))
+        val cloudBase = BackupScheduler.backoffSeconds(cloud = true)
+        assertTrue("linear: base x start count, so the twentieth start waits ${cloudBase * 20 / 60} minutes", cloudBase * 20 <= 10 * 60)
+    }
+
+    @Test
+    fun theWorkerRunsAgainACloudRunThatLostItsConnectionWithAFreshWaitOfItsOwnAndShowsNothingUntilTheLastTry() {
         val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
-        val retry = worker.substringAfter("BackupEndings.retriesLater(result, runAttemptCount)")
-        assertTrue(retry.take(300).contains("Result.retry()"))
-        assertFalse("nothing is shown while it will be tried again", retry.take(300).substringBefore("Result.retry()").contains("ended("))
+        val retry = worker.substringAfter("else if (retryIn != null && !changed) {")
+        assertTrue("a new request with its own delay, not WorkManager's back-off", retry.take(400).contains("BackupScheduler.retryIn(app, auto, retryIn)"))
+        assertFalse("nothing is shown while it will be tried again", retry.take(400).substringBefore("Result.success()").contains("ended("))
+        assertFalse("WorkManager's attempt count (it grows with every start, whatever ended it) decides nothing about the connection", worker.substringAfter("BackupEndings.cloudRetryMinutes").substringBefore("return if (result.end").contains("runAttemptCount"))
+        assertTrue("the count is the destination's own", worker.contains("keyed?.noteEnd(result)"))
+        assertFalse(worker.contains("retriesLater"))
+    }
+
+    @Test
+    fun aRetryUsesItsOwnNameSoBackUpNowRunsAtOnceDuringItsWaitAndAnEndingDropsAWaitingOne() {
+        val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
+        val scheduler = worker.substringAfter("object BackupScheduler")
+        val retryIn = scheduler.substringAfter("internal fun retryIn(").substringBefore("\n    }\n")
+        assertTrue(retryIn.contains("UNIQUE_RETRY") && retryIn.contains("ExistingWorkPolicy.REPLACE"))
+        assertFalse("a press is not queued behind the retry", scheduler.substringAfter("fun start(").substringBefore("private fun request").contains("UNIQUE_RETRY"))
+        assertTrue("the retry is tagged for Stop and for the page", scheduler.substringAfter("private fun request(").substringBefore("internal fun retryIn").let { it.contains("addTag(TAG)") && it.contains("addTag(TAG_RETRY)") })
+        assertTrue("an ending drops a retry that still waits", worker.substringAfter("fun ended(").take(400).contains("BackupScheduler.dropWaitingRetry(app)"))
     }
 }

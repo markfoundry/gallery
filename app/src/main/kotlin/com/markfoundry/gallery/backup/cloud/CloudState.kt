@@ -19,6 +19,7 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
     private var seqKnown = false
     private var lost = LinkedHashSet<String>()
     private var damaged = 0
+    private var unreachable = 0
     private var loaded = false
 
     private fun load() {
@@ -35,6 +36,7 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
             seqKnown = o.has("nextSeq")
             o.optJSONArray("lost")?.let { a -> for (i in 0 until a.length()) lost += a.getString(i) }
             damaged = o.optInt("damaged")
+            unreachable = o.optInt("unreachable").coerceAtLeast(0)
         } catch (_: JSONException) {
             // A damaged file is a new one: the upload list is only a convenience (the next run lists the bucket's own), and the index is checked again.
         }
@@ -47,7 +49,7 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
         FileOutputStream(tmp).use {
             it.write(
                 JSONObject().put("uploads", JSONArray(uploads.toList())).put("reconciledAt", reconciled).put("nextSeq", seq)
-                    .put("lost", JSONArray(lost.toList())).put("damaged", damaged).also { if (stamp != null) it.put("stamp", stamp) }.toString().toByteArray(),
+                    .put("lost", JSONArray(lost.toList())).put("damaged", damaged).put("unreachable", unreachable).also { if (stamp != null) it.put("stamp", stamp) }.toString().toByteArray(),
             )
             it.fd.sync()
         }
@@ -153,5 +155,26 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
         seq = maxOf(seq, n)
         seqKnown = true
         save()
+    }
+
+    /** How many runs in a row ended without reaching the bucket and without copying a file: what a retry's wait is worked out from. Reset by a run that copied one. */
+    @Synchronized
+    fun unreachableRuns(): Int {
+        load()
+        return unreachable
+    }
+
+    /** Keeps [runs] as [unreachableRuns] and answers it; the count is the answer even when it could not be saved. */
+    @Synchronized
+    fun setUnreachableRuns(runs: Int): Int {
+        load()
+        if (unreachable == runs) return runs
+        unreachable = runs
+        try {
+            save()
+        } catch (_: IOException) {
+            // Held in memory for this process; a count that is lost only makes the next wait the shortest again.
+        }
+        return runs
     }
 }

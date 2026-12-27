@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.backup.cloud
 
+import com.markfoundry.gallery.backup.BackupEndings
+import com.markfoundry.gallery.backup.BackupResult
 import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.KeyedTarget
 import com.markfoundry.gallery.backup.TargetEntry
@@ -450,6 +452,8 @@ class BucketBackupTarget(
     }
 
     override fun release() = keys.wipe()
+
+    override fun noteEnd(result: BackupResult): Int = state.setUnreachableRuns(BackupEndings.unreachableAfter(state.unreachableRuns(), result))
 
     override fun finishRun() {
         // A run that ended before it looked (a stop, a hold) writes down what it started with: nothing changes.

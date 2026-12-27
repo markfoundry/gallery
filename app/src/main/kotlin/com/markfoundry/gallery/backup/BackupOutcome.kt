@@ -89,14 +89,32 @@ object BackupEndings {
     fun toShow(result: BackupResult, cancelledByUser: Boolean): BackupResult? =
         if (result.end == BackupEnd.Stopped && !cancelledByUser) null else result
 
-    /** How many times a cloud run that lost its connection is run again by the system (linear back-off, 2, 4, 6 ... minutes) before it says so. */
-    const val CLOUD_RETRIES = 6
+    /**
+     * How long a cloud run that could not reach the bucket (and copied nothing since the last time it could) waits before the system runs it
+     * again, in minutes, for the first, second ... retry: short, because a blip of the connection must not stop a first backup of many hours,
+     * and bounded, because a bucket that stays out of reach is told to the user. The waits are the app's own (a fresh request with an initial
+     * delay), not WorkManager's back-off, which grows with every start of the work whatever ended it.
+     */
+    val CLOUD_RETRY_MINUTES: List<Long> = listOf(2, 4, 8, 15, 15, 15)
+
+    /** How many times a cloud run that lost its connection is run again before it says so. */
+    val CLOUD_RETRIES: Int get() = CLOUD_RETRY_MINUTES.size
 
     /**
-     * A cloud run that ended because the bucket could not be reached (three requests in a row kept failing) is run again by the system,
-     * [CLOUD_RETRIES] times at most, and says nothing until then: a short drop of the connection must not end a first backup of many hours.
-     * [attempt] is how many times this work has been run again already. A refused key, a full bucket or a wrong endpoint are not that.
+     * How many runs in a row have ended without reaching the bucket, this one included, given [before] (the count the destination kept).
+     * A run that copied a file started the series again (it was reached a moment ago), one that ended any other way ended it, and a run
+     * that was only stopped before it learned anything leaves the count as it was.
      */
-    fun retriesLater(result: BackupResult, attempt: Int): Boolean =
-        result.end == BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION) && attempt < CLOUD_RETRIES
+    fun unreachableAfter(before: Int, result: BackupResult): Int = when {
+        result.end == BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION) -> if (result.copied > 0) 1 else before + 1
+        result.end == BackupEnd.Stopped && result.copied == 0 -> before
+        else -> 0
+    }
+
+    /**
+     * Minutes until a cloud run that ended as [result] is run again, or null when it is not (it did not end for want of the bucket, or it has been
+     * tried [CLOUD_RETRIES] times without reaching it, and says so). [unreachable] is [unreachableAfter] for this ending.
+     */
+    fun cloudRetryMinutes(result: BackupResult, unreachable: Int): Long? =
+        if (result.end == BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION)) CLOUD_RETRY_MINUTES.getOrNull(unreachable - 1) else null
 }
