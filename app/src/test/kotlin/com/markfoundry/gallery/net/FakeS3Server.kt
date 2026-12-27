@@ -52,7 +52,7 @@ class FakeS3Server(
 
     sealed interface Fault {
         /** Answer [code] with an S3 error body carrying [errorCode], or [headers] for a redirect. */
-        class Status(val code: Int, val errorCode: String? = null, val message: String = "", val headers: Map<String, String> = emptyMap()) : Fault
+        class Status(val code: Int, val errorCode: String? = null, val message: String = "", val headers: Map<String, String> = emptyMap(), val declaredLength: Int? = null) : Fault
 
         /** Close the connection without an answer. */
         data object Drop : Fault
@@ -124,7 +124,7 @@ class FakeS3Server(
 
     private fun fail(f: Fault.Status): Reply {
         val xml = if (f.errorCode == null) ByteArray(0) else "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>${f.errorCode}</Code><Message>${f.message}</Message></Error>".toByteArray()
-        return Reply(f.code, f.headers.toList(), xml)
+        return Reply(f.code, f.headers.toList(), xml, f.declaredLength)
     }
 
     private fun error(code: Int, name: String, message: String = name) = fail(Fault.Status(code, name, message))

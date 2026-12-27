@@ -1,0 +1,77 @@
+package com.markfoundry.gallery.backup.cloud
+
+import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.BucketPolicy
+import com.markfoundry.gallery.net.FakeS3Server
+import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.vault.RecoveryCode
+import java.io.File
+
+/** A cloud destination wired to a [FakeS3Server]: keys, the S3 client, the index, and a target that can be made again (a "restart"). */
+class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val prefix: String = "") : AutoCloseable {
+    val code: RecoveryCode = RecoveryCode.generate()
+    val master: ByteArray = CloudRepo.newMaster()
+    val keys = CloudKeys(master)
+    @Volatile var consent = true
+    @Volatile var stopped = false
+    val sleeps = java.util.concurrent.CopyOnWriteArrayList<Long>()
+    val journal = File(dir, "cloud-index.journal")
+    val uploadsFile = File(dir, "cloud-uploads.json")
+    var nowMs = 1_700_000_000_000L + 30L * 24 * 3_600_000
+    private val transport = JdkTransport(allowCleartext = true)
+
+    fun gateway(credentials: com.markfoundry.gallery.net.BucketCredentials = server.credentials) =
+        BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", server.bucket, server.port), transport, { _, _ -> consent }, { credentials }, server.region)
+
+    fun s3(credentials: com.markfoundry.gallery.net.BucketCredentials = server.credentials) = S3Client(gateway(credentials), prefix, stop = { stopped }, sleep = { sleeps += it })
+
+    /** What setup writes: `repo.json` and the key object. */
+    fun writeRepo() {
+        server.objects[prefix + "repo.json"] = FakeS3Server.Stored(CloudRepo.repoJson(code), emptyMap())
+        server.objects[prefix + "k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(code, master), emptyMap())
+    }
+
+    fun index(s3: S3Client = s3()) = CloudIndex(s3, keys, journal)
+
+    fun target(
+        thumbnails: ThumbnailMaker = ThumbnailMaker { byteArrayOf(1, 2, 3, 4, 5) },
+        repoCheck: String = CloudRepo.check(code),
+        flushEvery: Int = CloudIndex.FLUSH_EVERY,
+        isPrivate: (com.markfoundry.gallery.domain.BackupSource) -> Boolean = { false },
+        s3: S3Client = s3(),
+    ) = BucketBackupTarget(s3, keys, repoCheck, index(s3), UploadLog(uploadsFile), thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery)
+
+    override fun close() = server.close()
+
+    // ------------------------------------------------------------------------------------------------ reading it back
+
+    fun objectBytes(name: String): ByteArray = server.objects.getValue(prefix + name).bytes
+
+    /** The content of the original filed under [idHex], decrypted with the master key. */
+    fun openOriginal(idHex: String): ByteArray {
+        val bytes = objectBytes("o/$idHex")
+        val id = CloudKeys.fromHex(idHex)!!
+        val header = bytes.copyOf(CloudFormat.HEADER)
+        val salt = CloudFormat.parseHeader(header, CloudFormat.KIND_ORIGINAL)
+        val key = keys.objectKey(CloudFormat.KIND_ORIGINAL, id, salt)
+        val start = CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)
+        return OpeningInputStream(java.io.ByteArrayInputStream(bytes, start, bytes.size - start), key, header, id, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)).readBytes()
+    }
+
+    fun openMeta(idHex: String): CloudEntry {
+        val id = CloudKeys.fromHex(idHex)!!
+        val block = objectBytes("o/$idHex").copyOf(CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL))
+        return CloudEntry.fromJson(String(CloudFormat.openMeta(master, id, block)))!!
+    }
+
+    fun openThumb(idHex: String): ByteArray = CloudSeal.open(master, CloudFormat.KIND_THUMB, CloudKeys.fromHex(idHex)!!, objectBytes("t/$idHex"))
+
+    fun idOf(source: com.markfoundry.gallery.domain.BackupSource): String = CloudKeys.hex(keys.id(source.key, source.sizeBytes, source.modifiedMs))
+
+    /** Every entry of every index segment now in the bucket. */
+    fun indexEntries(): List<CloudEntry> = index().readAll()
+
+    fun segments(): List<String> = server.objects.keys.filter { it.startsWith(prefix + "x/") }.sorted()
+
+    fun objectKeys(): List<String> = server.objects.keys.filter { it.startsWith(prefix + "o/") }.sorted()
+}

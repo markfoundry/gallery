@@ -1,0 +1,285 @@
+package com.markfoundry.gallery.backup.cloud
+
+import com.markfoundry.gallery.net.BucketBody
+import com.markfoundry.gallery.net.BucketCall
+import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.HttpResponse
+import com.markfoundry.gallery.net.NetError
+import com.markfoundry.gallery.net.SigV4
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.time.Instant
+import java.time.format.DateTimeParseException
+
+/**
+ * What a bucket said when it did not say 2xx: the status and the S3 error code (and message) read from its error text. The
+ * exception's own message names the status and code only: nothing the bucket sent back is logged, and no key is in it.
+ */
+class S3Error(val status: Int, val code: String?, val detail: String = "") : IOException("the bucket answered $status${code?.let { " $it" } ?: ""}") {
+    /** Trying the same request again later can help. */
+    val retryable: Boolean get() = status == 408 || status == 429 || status in 500..599 && status != 501 && status != 505
+}
+
+/** One object in a listing. */
+class S3Object(val key: String, val size: Long)
+
+/** What a HEAD said: the length, and the keyed tag when the provider kept our metadata. */
+class S3Head(val length: Long, val tag: String?)
+
+class S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)
+
+/**
+ * The operations a cloud backup needs, over a [BucketGateway] (which holds every rule about who may be reached and what may
+ * be sent). Every key given here is relative to the destination's folder [prefix]. A request that fails for a reason that
+ * can pass (a dropped connection, 429, 503 and other 5xx) is tried again up to [maxTries] times with back-off (the
+ * `Retry-After` header when the bucket gives one, else 1, 2, 4 ... up to 64 seconds); the waiting is done in slices that
+ * look at [stop], and a stop ends it with [InterruptedIOException].
+ */
+class S3Client(
+    private val gateway: BucketGateway,
+    val prefix: String,
+    private val stop: () -> Boolean = { false },
+    private val sleep: (Long) -> Unit = { Thread.sleep(it) },
+    private val maxTries: Int = 5,
+) {
+    private fun key(name: String) = prefix + name
+
+    /** Sends [call] and returns a 2xx answer (the caller closes it); anything else is thrown as [S3Error] or [NetError]. */
+    private fun exec(call: BucketCall, accept404: Boolean = false, urgent: Boolean = false): HttpResponse {
+        var attempt = 0
+        val tries = if (urgent) 1 else maxTries
+        while (true) {
+            if (!urgent && stop()) throw InterruptedIOException("stopped")
+            attempt++
+            var wait = 0L
+            try {
+                val r = gateway.send(call)
+                if (r.code in 200..299 || (accept404 && r.code == 404)) {
+                    failedInARow = 0
+                    return r
+                }
+                val error = errorOf(r)
+                r.close()
+                // A bucket that answers (even with a refusal) is reachable; only a request that kept failing counts against it.
+                if (!error.retryable) failedInARow = 0
+                if (!error.retryable || attempt >= tries) {
+                    if (error.retryable) failedInARow++
+                    throw error
+                }
+                wait = retryAfterMs(r) ?: backoffMs(attempt)
+            } catch (e: NetError) {
+                if (!e.retryable || attempt >= tries) {
+                    if (e.retryable) failedInARow++
+                    throw e
+                }
+                wait = backoffMs(attempt)
+            }
+            pause(wait)
+        }
+    }
+
+    /** Requests in a row that failed for a reason that can clear up (a dropped connection, a 5xx) after every try; any answer that is not one resets it. */
+    @Volatile var failedInARow = 0
+        private set
+
+    private fun errorOf(r: HttpResponse): S3Error {
+        val text = String(r.errorBody, Charsets.UTF_8)
+        return S3Error(r.code, tag(text, "Code") ?: tag(text, "code"), tag(text, "Message").orEmpty())
+    }
+
+    private fun retryAfterMs(r: HttpResponse): Long? = r.header("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it in 0..MAX_WAIT_S }?.let { it * 1000 }
+
+    private fun backoffMs(attempt: Int): Long = (1L shl (attempt - 1).coerceAtMost(6)).coerceAtMost(MAX_WAIT_S) * 1000
+
+    private fun pause(ms: Long) {
+        var left = ms
+        while (left > 0) {
+            if (stop()) throw InterruptedIOException("stopped")
+            val slice = minOf(left, SLICE_MS)
+            sleep(slice)
+            left -= slice
+        }
+    }
+
+    /** A body written in 64 KiB slices, each after a look at [stop]: a Stop (or the system's time limit) cuts a part off at once. */
+    private fun body(bytes: ByteArray, len: Int = bytes.size) = BucketBody(len.toLong()) { out ->
+        var at = 0
+        while (at < len) {
+            if (stop()) throw InterruptedIOException("stopped")
+            val n = minOf(SLICE_BYTES, len - at)
+            out.write(bytes, at, n)
+            at += n
+        }
+    }
+
+    // ----------------------------------------------------------------------------------------------------- bucket level
+
+    /** `HEAD` of the bucket: throws [S3Error] (404 `NoSuchBucket`, 403 ...) when it cannot be reached with this key. */
+    fun headBucket() {
+        try {
+            exec(BucketCall("HEAD", null)).close()
+        } catch (e: S3Error) {
+            // A HEAD has no error text: a 404 for the bucket itself can only be a bucket that is not there.
+            if (e.status == 404) throw S3Error(404, "NoSuchBucket")
+            throw e
+        }
+    }
+
+    class Page(val objects: List<S3Object>, val next: String?)
+
+    /** One page of `ListObjectsV2` under [name] (a path relative to the prefix, such as `o/`). */
+    fun list(name: String, maxKeys: Int = 1000, token: String? = null): Page {
+        val query = ArrayList<Pair<String, String>>()
+        query += "list-type" to "2"
+        query += "max-keys" to maxKeys.toString()
+        query += "prefix" to key(name)
+        if (token != null) query += "continuation-token" to token
+        exec(BucketCall("GET", null, query)).use { r ->
+            val xml = r.body?.let { text(it) } ?: ""
+            val objects = Regex("<Contents>(.*?)</Contents>", RegexOption.DOT_MATCHES_ALL).findAll(xml).mapNotNull { m ->
+                val k = tag(m.groupValues[1], "Key") ?: return@mapNotNull null
+                S3Object(unescape(k).removePrefix(prefix), tag(m.groupValues[1], "Size")?.toLongOrNull() ?: 0L)
+            }.toList()
+            val truncated = tag(xml, "IsTruncated") == "true"
+            return Page(objects, if (truncated) tag(xml, "NextContinuationToken")?.let(::unescape) else null)
+        }
+    }
+
+    fun listAll(name: String): List<S3Object> {
+        val out = ArrayList<S3Object>()
+        var token: String? = null
+        do {
+            val page = list(name, 1000, token)
+            out += page.objects
+            token = page.next
+        } while (token != null)
+        return out
+    }
+
+    /** The multipart uploads begun and not finished under [name]. */
+    fun listUploads(name: String): List<S3Upload> {
+        val out = ArrayList<S3Upload>()
+        var keyMarker: String? = null
+        var idMarker: String? = null
+        do {
+            val query = arrayListOf("uploads" to "", "prefix" to key(name))
+            keyMarker?.let { query += "key-marker" to it }
+            idMarker?.let { query += "upload-id-marker" to it }
+            exec(BucketCall("GET", null, query)).use { r ->
+                val xml = r.body?.let { text(it) } ?: ""
+                for (m in Regex("<Upload>(.*?)</Upload>", RegexOption.DOT_MATCHES_ALL).findAll(xml)) {
+                    val k = tag(m.groupValues[1], "Key") ?: continue
+                    val id = tag(m.groupValues[1], "UploadId") ?: continue
+                    val at = try {
+                        tag(m.groupValues[1], "Initiated")?.let { Instant.parse(it).toEpochMilli() } ?: 0L
+                    } catch (_: DateTimeParseException) {
+                        0L
+                    }
+                    out += S3Upload(unescape(k).removePrefix(prefix), id, at)
+                }
+                val truncated = tag(xml, "IsTruncated") == "true"
+                keyMarker = if (truncated) tag(xml, "NextKeyMarker")?.let(::unescape) else null
+                idMarker = if (truncated) tag(xml, "NextUploadIdMarker") else null
+                if (keyMarker == null) idMarker = null
+            }
+        } while (keyMarker != null)
+        return out
+    }
+
+    // ---------------------------------------------------------------------------------------------------------- objects
+
+    /** The length (and our tag) of [name], or null when it is not there. A 404 here means the object, never the bucket. */
+    fun head(name: String): S3Head? {
+        exec(BucketCall("HEAD", key(name)), accept404 = true).use { r ->
+            if (r.code == 404) return null
+            return S3Head(r.header("Content-Length")?.toLongOrNull() ?: -1L, r.header(TAG_HEADER))
+        }
+    }
+
+    /** The bytes of [name] (a range of them with [range]), at most [limit] of them; null when it is not there. */
+    fun get(name: String, range: LongRange? = null, limit: Int = MAX_OBJECT): ByteArray? {
+        val headers = if (range == null) emptyMap() else mapOf("Range" to "bytes=${range.first}-${range.last}")
+        exec(BucketCall("GET", key(name), headers = headers), accept404 = true).use { r ->
+            if (r.code == 404) {
+                // A GET names the bucket in its error text: a missing bucket is not a missing object.
+                if (tag(String(r.errorBody, Charsets.UTF_8), "Code") == "NoSuchBucket") throw S3Error(404, "NoSuchBucket")
+                return null
+            }
+            return readCapped(r.body ?: return ByteArray(0), limit)
+        }
+    }
+
+    /** Writes [bytes] as [name] with `x-amz-meta-*` [meta]. */
+    fun put(name: String, bytes: ByteArray, len: Int = bytes.size, meta: Map<String, String> = emptyMap(), sha256: String = SigV4.sha256Hex(bytes, 0, len)) {
+        exec(BucketCall("PUT", key(name), headers = meta + ("Content-Type" to OCTETS), body = body(bytes, len), payloadSha256 = sha256)).close()
+    }
+
+    fun delete(name: String) {
+        exec(BucketCall("DELETE", key(name)), accept404 = true).close()
+    }
+
+    // ---------------------------------------------------------------------------------------------------------- multipart
+
+    fun createUpload(name: String, meta: Map<String, String>): String {
+        exec(BucketCall("POST", key(name), listOf("uploads" to ""), meta + ("Content-Type" to OCTETS))).use { r ->
+            val xml = r.body?.let { text(it) } ?: ""
+            return tag(xml, "UploadId") ?: throw S3Error(r.code, "NoUploadId")
+        }
+    }
+
+    /** Uploads one part; returns its ETag. The server checks [sha256] (the real hash) against what arrived. */
+    fun uploadPart(name: String, uploadId: String, number: Int, bytes: ByteArray, len: Int, sha256: String): String {
+        exec(BucketCall("PUT", key(name), listOf("partNumber" to number.toString(), "uploadId" to uploadId), mapOf("Content-Type" to OCTETS), body(bytes, len), sha256)).use { r ->
+            return r.header("ETag") ?: throw S3Error(r.code, "NoETag")
+        }
+    }
+
+    /** Completes the upload. S3 may answer 200 and then put an `<Error>` in the body: that is an error too. */
+    fun complete(name: String, uploadId: String, parts: List<Pair<Int, String>>) {
+        val xml = buildString {
+            append("<CompleteMultipartUpload>")
+            for ((n, etag) in parts) append("<Part><PartNumber>").append(n).append("</PartNumber><ETag>").append(etag.replace("\"", "&quot;")).append("</ETag></Part>")
+            append("</CompleteMultipartUpload>")
+        }.toByteArray()
+        exec(BucketCall("POST", key(name), listOf("uploadId" to uploadId), mapOf("Content-Type" to "application/xml"), body(xml), SigV4.sha256Hex(xml))).use { r ->
+            val answer = r.body?.let { text(it) } ?: ""
+            if ("<Error>" in answer) throw S3Error(500, tag(answer, "Code") ?: "CompleteFailed", tag(answer, "Message").orEmpty())
+        }
+    }
+
+    /** Aborts an upload. One that is gone already (404) is fine. */
+    fun abort(name: String, uploadId: String) {
+        // Asked after a Stop as well, once and without waiting: what cannot be aborted now is aborted by the next run.
+        exec(BucketCall("DELETE", key(name), listOf("uploadId" to uploadId)), accept404 = true, urgent = true).close()
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ text
+
+    private fun readCapped(input: java.io.InputStream, cap: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            if (out.size() + n > cap) throw S3Error(200, "TooLarge")
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
+    private fun text(input: java.io.InputStream): String = String(readCapped(input, MAX_XML), Charsets.UTF_8)
+
+    companion object {
+        const val OCTETS = "application/octet-stream"
+        const val TAG_HEADER = "x-amz-meta-gcb-m"
+        private const val MAX_WAIT_S = 64L
+        private const val SLICE_MS = 200L
+        private const val SLICE_BYTES = 64 * 1024
+        private const val MAX_XML = 8 * 1024 * 1024
+        private const val MAX_OBJECT = 64 * 1024 * 1024
+
+        fun tag(xml: String, name: String): String? = Regex("<$name>(.*?)</$name>", RegexOption.DOT_MATCHES_ALL).find(xml)?.groupValues?.get(1)
+
+        fun unescape(s: String): String = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    }
+}
