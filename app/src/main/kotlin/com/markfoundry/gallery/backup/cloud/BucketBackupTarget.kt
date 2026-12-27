@@ -104,7 +104,7 @@ class BucketBackupTarget(
         if (verified) return
         try {
             s3.list("", maxKeys = 1)
-            val repo = s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)
+            val repo = s3.getMarker()?.let(CloudRepo::parseRepo)
             // Only the repository's version is a reason to stop here. Its `check` says nothing that opening the key object does not say better,
             // so a check that does not match (a changed or damaged repo.json) never blocks a backup: opening `k` with this phone's key is the test.
             if (repo != null && repo.version > CloudFormat.VERSION) throw CloudUnavailable(CloudWhy.NEWER_FORMAT)
@@ -121,7 +121,7 @@ class BucketBackupTarget(
 
     private fun writeMarker() {
         s3.put("repo.json", CloudRepo.repoJson(code))
-        if (s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)?.isFor(code) != true) throw CloudUnavailable(CloudWhy.WRONG_CODE)
+        if (s3.getMarker()?.let(CloudRepo::parseRepo)?.isFor(code) != true) throw CloudUnavailable(CloudWhy.WRONG_CODE)
     }
 
     /**
@@ -133,7 +133,7 @@ class BucketBackupTarget(
         try {
             // A master of zeros opens to a key anyone can derive: nothing is read, uploaded or written under it, and a key object that wraps it is not "the same".
             if (!CloudRepo.usable(master)) throw CloudUnavailable(CloudWhy.NO_SECRETS)
-            var obj = s3.get("k", limit = 4096)
+            var obj = s3.getKeyObject()
             if (obj == null) {
                 // The key object is gone: the folder was wiped or replaced, and the ledger and the index describe objects that may not be there. The check of the
                 // index against the bucket (weekly) is due **now**: the engine plans again once the preflight is done ([needsReplan]), and a kill before that keeps
@@ -141,7 +141,7 @@ class BucketBackupTarget(
                 state.clearReconciled()
                 replan = true
                 s3.put("k", CloudRepo.wrapMaster(code, master))
-                obj = s3.get("k", limit = 4096) ?: throw CloudUnavailable(CloudWhy.WRONG_CODE)
+                obj = s3.getKeyObject() ?: throw CloudUnavailable(CloudWhy.WRONG_CODE)
             }
             val opened = try {
                 CloudRepo.unwrapMaster(code, obj)
@@ -284,12 +284,7 @@ class BucketBackupTarget(
     override fun planned(pending: Int, ledgerRows: Int) {
         if (ledgerRows > 0 || pending == 0 || listing != null) return
         // No row at all: every id is looked for. One listing of the objects answers for all of them.
-        listing = try {
-            startOfRun { s3.listAll("o/").associate { it.key.removePrefix("o/") to it.size } }
-        } catch (e: IOException) {
-            if (e is CloudFailure || e is InterruptedIOException) throw e
-            null
-        }
+        listing = startOfRun { s3.listAll("o/").associate { it.key.removePrefix("o/") to it.size } }
     }
 
     // --------------------------------------------------------------------------------------------------- lost ledger

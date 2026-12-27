@@ -28,7 +28,7 @@ object CloudSetup {
     fun probe(s3: S3Client): Probe {
         try {
             val first = names(s3)
-            val repo = s3.get("repo.json", limit = 4096)
+            val repo = s3.getMarker()
             val parsed = repo?.let(CloudRepo::parseRepo)
             // A version above ours is a newer format whatever else the file holds.
             if (parsed != null && parsed.version > CloudFormat.VERSION) return Probe.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
@@ -36,7 +36,7 @@ object CloudSetup {
             if (repo == null && first.isEmpty()) return Probe.New
             // No usable marker (it is missing, hidden or damaged) next to a key object: a repository whose marker is to be written again, once its code opens the key object.
             // Anything else is a folder that holds files of someone's, and nothing is made there.
-            return if (s3.get("k", limit = 4096) != null) Probe.Partial else Probe.NotEmpty
+            return if (s3.getKeyObject() != null) Probe.Partial else Probe.NotEmpty
         } catch (e: IOException) {
             return Probe.Failed((CloudErrors.classify(e) as? CloudFailure)?.why, e)
         }
@@ -65,7 +65,7 @@ object CloudSetup {
         // A key of 32 zero bytes is what a wiped one looks like; wrapping it would make a repository whose files anyone can open.
         if (!CloudRepo.usable(master)) return Created.EmptyKey
         try {
-            if (s3.get("repo.json", limit = 4096) != null) return Created.Occupied
+            if (s3.getMarker() != null) return Created.Occupied
             val names = names(s3)
             if (names.any { it != "k" }) return Created.Occupied
             // Before each write the setup is asked whether it is still wanted: a page that was left writes nothing more.
@@ -87,7 +87,7 @@ object CloudSetup {
     fun writeMarker(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created {
         if (!CloudRepo.usable(master)) return Created.EmptyKey
         try {
-            val now = s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)
+            val now = s3.getMarker()?.let(CloudRepo::parseRepo)
             if (now != null && now.version > CloudFormat.VERSION) return Created.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
             if (now?.isFor(code) == true) return Created.Done
             return putMarker(s3, code, live)
@@ -107,13 +107,13 @@ object CloudSetup {
     private fun putMarker(s3: S3Client, code: CloudCode, live: () -> Boolean): Created {
         if (!live()) return Created.Cancelled
         s3.put("repo.json", CloudRepo.repoJson(code))
-        val back = s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)
+        val back = s3.getMarker()?.let(CloudRepo::parseRepo)
         if (back?.isFor(code) != true) return Created.Failed(CloudWhy.WRONG_CODE, IOException("repo.json does not read back"))
         return Created.Done
     }
 
     private fun opensTo(s3: S3Client, code: CloudCode, master: ByteArray): Boolean {
-        val obj = s3.get("k", limit = 4096) ?: return false
+        val obj = s3.getKeyObject() ?: return false
         val opened = try {
             CloudRepo.unwrapMaster(code, obj)
         } catch (_: CloudCryptoException) {
@@ -134,7 +134,7 @@ object CloudSetup {
      */
     fun open(s3: S3Client, code: CloudCode): Opened {
         return try {
-            val keyObject = s3.get("k", limit = 4096) ?: return Opened.Failed(CloudWhy.WRONG_CODE, IOException("the key object is gone"))
+            val keyObject = s3.getKeyObject() ?: return Opened.Failed(CloudWhy.WRONG_CODE, IOException("the key object is gone"))
             try {
                 Opened.Ok(CloudRepo.unwrapMaster(code, keyObject))
             } catch (_: CloudCryptoException) {

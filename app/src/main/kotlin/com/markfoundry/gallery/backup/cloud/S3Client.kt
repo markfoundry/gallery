@@ -259,6 +259,23 @@ class S3Client(
         }
     }
 
+    /**
+     * `k`, the key object (about a hundred bytes): one over [REPO_FILE_LIMIT] is not a key object of ours, and is refused in its own words
+     * ([CloudWhy.BAD_REPOSITORY]) at once, not read as a bucket that could not be reached and tried again.
+     */
+    fun getKeyObject(): ByteArray? = try {
+        get("k", limit = REPO_FILE_LIMIT)
+    } catch (e: S3Error) {
+        if (e.code == TOO_LARGE) throw CloudUnavailable(CloudWhy.BAD_REPOSITORY, e) else throw e
+    }
+
+    /** `repo.json`, the marker (a small JSON): one over [REPO_FILE_LIMIT] is a damaged marker (an empty answer, which parses to nothing), never a failure of the bucket. */
+    fun getMarker(): ByteArray? = try {
+        get("repo.json", limit = REPO_FILE_LIMIT)
+    } catch (e: S3Error) {
+        if (e.code == TOO_LARGE) ByteArray(0) else throw e
+    }
+
     /** Writes [bytes] as [name] with `x-amz-meta-*` [meta]. */
     fun put(name: String, bytes: ByteArray, len: Int = bytes.size, meta: Map<String, String> = emptyMap(), sha256: String = SigV4.sha256Hex(bytes, 0, len)) {
         exec(BucketCall("PUT", key(name), headers = meta + ("Content-Type" to OCTETS), body = body(bytes, len), payloadSha256 = sha256), verify = { r -> checkEtag(r, bytes, len) { head(name)?.length } }).close()
@@ -382,7 +399,7 @@ class S3Client(
         while (true) {
             val n = input.read(buf)
             if (n < 0) break
-            if (out.size() + n > cap) throw S3Error(200, "TooLarge")
+            if (out.size() + n > cap) throw S3Error(200, TOO_LARGE)
             out.write(buf, 0, n)
         }
         return out.toByteArray()
@@ -394,6 +411,10 @@ class S3Client(
         const val OCTETS = "application/octet-stream"
         const val TAG_HEADER = "x-amz-meta-gcb-m"
         private const val CHECKSUM_MISMATCH = "ChecksumMismatch"
+        private const val TOO_LARGE = "TooLarge"
+
+        /** The most of `k` or `repo.json` that is read: both are a few hundred bytes. */
+        const val REPO_FILE_LIMIT = 4096
         /** The codes a bucket gives for a request signed with a time too far from its own. */
         private val SKEW_CODES = setOf("RequestTimeTooSkewed", "RequestExpired")
 

@@ -53,8 +53,8 @@ object BackupStatus {
      */
     fun read(context: Context, config: BackupConfig, items: List<MediaItem>, checkDrive: Boolean = false): BackupOverview? {
         if (!config.hasDestination) return BackupOverview(configured = false)
-        // A bucket is counted by the ledger alone: listing it on every visit of the page would be a request per file.
-        val presence = if (checkDrive && !config.isCloud) config.treeUri?.let { drivePresence(context, it) } else null
+        // A bucket is counted by the ledger and by what its last check found missing (kept on the phone): listing it on every visit of the page would be a request per file.
+        val presence = if (config.isCloud) cloudPresence(com.markfoundry.gallery.backup.cloud.CloudStores.state(context).lostIds()) else if (checkDrive) config.treeUri?.let { drivePresence(context, it) } else null
         return readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence)
     }
 
@@ -90,6 +90,10 @@ object BackupStatus {
             null
         }
     }
+
+    /** A copy in a bucket is "there" unless the bucket's last check found its object missing ([lost]: ids): such a file counts as not backed up while it is still on the phone. Null: nothing is known missing. */
+    internal fun cloudPresence(lost: Set<String>): ((BackupRecord) -> Boolean)? =
+        if (lost.isEmpty()) null else { record -> record.destPath.removePrefix("o/") !in lost }
 
     private fun drivePresence(context: Context, tree: String): ((BackupRecord) -> Boolean)? = try {
         val presence = DrivePresence(SafBackupTarget(context, Uri.parse(tree)))
@@ -138,6 +142,7 @@ data class BackupMessage(val tone: Tone, val title: String, val body: String) {
 object BackupMessages {
     const val VAULT_FIRST = "Finish adding to the Vault first"
     private const val TOO_BIG_BODY = "A drive formatted as FAT32 cannot hold a file over 4 GB. Format it as exFAT, or choose another drive for these."
+    private const val TOO_BIG_BODY_CLOUD = "A file over about 500 GB is more than a bucket takes in the parts ${AppInfo.NAME} sends it in. These stay on the phone."
 
     /** Shown while an import into the Vault is unfinished, and when a run ended because of it. */
     fun vaultHold() = BackupMessage(
@@ -146,11 +151,11 @@ object BackupMessages {
             "Until then nothing is copied, so no photo is backed up without its protection.",
     )
 
-    private fun tooBig(n: Int) = if (n > 0) " $TOO_BIG_BODY" else ""
+    private fun tooBig(n: Int, cloud: Boolean) = if (n > 0) " " + (if (cloud) TOO_BIG_BODY_CLOUD else TOO_BIG_BODY) else ""
 
     /** What to tell the user about how [r] ended, or null when it went as hoped. [dest] is the drive's name. */
-    fun finish(r: BackupResult, dest: String, locale: Locale = Locale.getDefault()): BackupMessage? {
-        val base = finishWithoutLoss(r, dest, locale)
+    fun finish(r: BackupResult, dest: String, locale: Locale = Locale.getDefault(), cloud: Boolean = false): BackupMessage? {
+        val base = finishWithoutLoss(r, dest, locale, cloud)
         if (r.lost <= 0 && r.damaged <= 0) return base
         // What the bucket's own list names and the bucket no longer holds is never left out of the words, whatever else the run did.
         val (title, body) = lossWords(r)
@@ -178,7 +183,7 @@ object BackupMessages {
         }
     }
 
-    private fun finishWithoutLoss(r: BackupResult, dest: String, locale: Locale): BackupMessage? {
+    private fun finishWithoutLoss(r: BackupResult, dest: String, locale: Locale, cloud: Boolean): BackupMessage? {
         val name = dest.ifBlank { "the drive" }
         fun files(n: Int) = BackupText.files(n, locale)
         fun were(n: Int) = if (n == 1) "was" else "were"
@@ -186,16 +191,16 @@ object BackupMessages {
             BackupEnd.Complete -> when {
                 r.failed == 0 && r.skipped == 0 -> null
                 r.failed == 0 -> BackupMessage(
-                    BackupMessage.Tone.WARNING, if (r.skipped == 1) "1 file is too big for this drive" else "${files(r.skipped)} are too big for this drive",
-                    "$TOO_BIG_BODY Everything else was copied.",
+                    BackupMessage.Tone.WARNING, "${if (r.skipped == 1) "1 file is" else "${files(r.skipped)} are"} too big for ${if (cloud) "a bucket" else "this drive"}",
+                    "${if (cloud) TOO_BIG_BODY_CLOUD else TOO_BIG_BODY} Everything else was copied.",
                 )
                 r.failed == 1 -> BackupMessage(
                     BackupMessage.Tone.WARNING, "1 file could not be copied",
-                    "It is still in the not-backed-up count. Back up again to try it once more." + tooBig(r.skipped),
+                    "It is still in the not-backed-up count. Back up again to try it once more." + tooBig(r.skipped, cloud),
                 )
                 else -> BackupMessage(
                     BackupMessage.Tone.WARNING, "${files(r.failed)} could not be copied",
-                    "They are still in the not-backed-up count. Back up again to try them once more." + tooBig(r.skipped),
+                    "They are still in the not-backed-up count. Back up again to try them once more." + tooBig(r.skipped, cloud),
                 )
             }
             is BackupEnd.Refused -> BackupMessage(
@@ -264,7 +269,11 @@ object BackupMessages {
             )
             com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The phone's date and time are off",
-                before + "The bucket refuses requests from a clock that is minutes out. Set the phone's date and time to automatic, then back up again.",
+                before + "The bucket refuses requests from a clock that is minutes out, and a secure connection cannot be made at all with one that is days out. Set the phone's date and time to automatic, then back up again.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.BAD_REPOSITORY -> BackupMessage(
+                BackupMessage.Tone.ERROR, "This folder holds something else",
+                "The key file in this folder is not one ${AppInfo.NAME} wrote (it is far too big), so nothing was read or changed. Use another folder in the bucket.",
             )
             com.markfoundry.gallery.backup.cloud.CloudWhy.NEWER_FORMAT -> BackupMessage(
                 BackupMessage.Tone.ERROR, "This backup was made by a newer ${AppInfo.NAME}",

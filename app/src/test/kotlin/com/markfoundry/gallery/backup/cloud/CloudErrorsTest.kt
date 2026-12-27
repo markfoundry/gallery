@@ -80,4 +80,26 @@ class CloudErrorsTest {
         val e = S3Error(403, "AccessDenied", "the secret is hunter2")
         assertEquals("the bucket answered 403 AccessDenied", e.message)
     }
+
+    @Test
+    fun aSecureConnectionThatFailsOnACertificatesDatesIsTheClockAndIsNotTriedAgain() {
+        val failed = javax.net.ssl.SSLHandshakeException("handshake failed").also {
+            it.initCause(java.security.cert.CertPathValidatorException("validation", java.security.cert.CertificateNotYetValidException("not yet valid")))
+        }
+        assertTrue(com.markfoundry.gallery.net.JdkTransport.certificateDatesWrong(failed))
+        val untrusted = javax.net.ssl.SSLHandshakeException("handshake failed").also { it.initCause(java.security.cert.CertPathValidatorException("Trust anchor for certification path not found.")) }
+        assertFalse("an untrusted certificate is not the clock", com.markfoundry.gallery.net.JdkTransport.certificateDatesWrong(untrusted))
+        assertFalse("a dropped connection is not the clock", com.markfoundry.gallery.net.JdkTransport.certificateDatesWrong(java.net.SocketException("reset")))
+        assertFalse("only a failed secure connection is", com.markfoundry.gallery.net.JdkTransport.certificateDatesWrong(IOException("x", java.security.cert.CertificateExpiredException("expired"))))
+        // What a failed request is made of, in the transport itself.
+        val transport = com.markfoundry.gallery.net.JdkTransport(allowCleartext = true)
+        assertTrue(transport.failureOf(failed) is NetError.CertificateDates)
+        assertTrue(transport.failureOf(java.net.SocketTimeoutException("read timed out")) is NetError.Unreachable)
+        transport.cancelAll()
+        assertTrue("a closed transport's failure is a stop", transport.failureOf(java.net.SocketException("socket closed")) is com.markfoundry.gallery.net.RequestStopped)
+        val dates = NetError.CertificateDates(failed)
+        assertFalse("trying again cannot help until the clock is set", dates.retryable)
+        assertFalse(CloudErrors.isTransient(dates))
+        assertEquals(CloudWhy.CLOCK, why(dates))
+    }
 }

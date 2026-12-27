@@ -85,11 +85,14 @@ object BackupPageText {
 
     fun pending(n: Int, locale: Locale = Locale.getDefault()): String = BackupText.notBackedUp(n, locale)
 
-    /** The line under the count when the drive refused some files for their size, or "" when none. */
-    fun tooBig(n: Int, locale: Locale = Locale.getDefault()): String = when {
-        n <= 0 -> ""
-        n == 1 -> "1 file is too big for this drive"
-        else -> "${SizeFormat.count(n, locale)} files are too big for this drive"
+    /** The line under the count when the destination refused some files for their size ([cloud]: a bucket, not a drive), or "" when none. */
+    fun tooBig(n: Int, locale: Locale = Locale.getDefault(), cloud: Boolean = false): String {
+        val where = if (cloud) "a bucket" else "this drive"
+        return when {
+            n <= 0 -> ""
+            n == 1 -> "1 file is too big for $where"
+            else -> "${SizeFormat.count(n, locale)} files are too big for $where"
+        }
     }
 
     fun layout(a: BackupArrangement): String = "Files go in folders like ${a.example}"

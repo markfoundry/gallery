@@ -92,6 +92,8 @@ class BackupPageTextTest {
         assertEquals("", BackupPageText.tooBig(0))
         assertEquals("1 file is too big for this drive", BackupPageText.tooBig(1))
         assertEquals("1,204 files are too big for this drive", BackupPageText.tooBig(1_204, java.util.Locale.US))
+        assertEquals("1 file is too big for a bucket", BackupPageText.tooBig(1, cloud = true))
+        assertEquals("1,204 files are too big for a bucket", BackupPageText.tooBig(1_204, java.util.Locale.US, cloud = true))
     }
 
     @Test

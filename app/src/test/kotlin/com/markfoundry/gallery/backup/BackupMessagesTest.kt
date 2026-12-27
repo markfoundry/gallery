@@ -89,6 +89,19 @@ class BackupMessagesTest {
     }
 
     @Test
+    fun aFileTooBigForABucketDoesNotTalkAboutADriveOrFat32() {
+        val one = BackupMessages.finish(BackupResult(BackupEnd.Complete, 5, 0, 0, 0, 0, skipped = 1), "bucket", Locale.US, cloud = true)!!
+        assertEquals("1 file is too big for a bucket", one.title)
+        assertFalse(one.body, "FAT32" in one.body || "drive" in one.body)
+        assertEquals("3 files are too big for a bucket", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, skipped = 3), "bucket", Locale.US, cloud = true)!!.title)
+        val both = BackupMessages.finish(BackupResult(BackupEnd.Complete, 5, 0, 2, 0, 0, skipped = 1), "bucket", Locale.US, cloud = true)!!
+        assertFalse(both.body, "FAT32" in both.body)
+        val oneFailed = BackupMessages.finish(BackupResult(BackupEnd.Complete, 5, 0, 1, 0, 0, skipped = 1), "bucket", Locale.US, cloud = true)!!
+        assertFalse(oneFailed.body, "FAT32" in oneFailed.body)
+        assertTrue(oneFailed.body, "500 GB" in oneFailed.body)
+    }
+
+    @Test
     fun anUnfinishedVaultImportHasItsOwnWords() {
         val m = say(BackupEnd.VaultImportOpen)!!
         assertEquals("Finish adding to the Vault first", m.title)

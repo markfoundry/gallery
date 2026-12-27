@@ -303,7 +303,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                 )
             }
             item(key = "message") {
-                val message = finish?.let { BackupMessages.finish(it.result, config.destName) }
+                val message = finish?.let { BackupMessages.finish(it.result, config.destName, cloud = isCloud) }
                 AnimatedVisibility(
                     visible = message != null && !work.active,
                     enter = fadeIn(LocalMotion.current.effects()),
@@ -698,7 +698,7 @@ private fun StatusCard(
                         },
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    val tooBig = BackupPageText.tooBig(overview?.skipped ?: 0)
+                    val tooBig = BackupPageText.tooBig(overview?.skipped ?: 0, cloud = config.isCloud)
                     Text(
                         BackupText.lastBackup(overview?.lastRun) + if (tooBig.isEmpty()) "" else "\n$tooBig",
                         style = MaterialTheme.typography.bodyMedium,

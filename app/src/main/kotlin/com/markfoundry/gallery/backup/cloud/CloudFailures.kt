@@ -38,8 +38,11 @@ enum class CloudWhy {
     /** The saved folder name has one of the backup's own names (`o`, `t`, `x`, `k`, `repo.json`) as a part: an older build allowed it, and a repository there would share objects with the one above it. */
     BAD_FOLDER,
 
-    /** The phone's clock is off: the bucket refuses a signature made with it, and told the right time too late to use. */
+    /** The phone's clock is off: the bucket refuses a signature made with it, and told the right time too late to use, or the secure connection fails on the dates of the bucket's certificate. */
     CLOCK,
+
+    /** The key object in the folder is not one this app wrote (it is far larger than a key object can be): nothing is read or changed. */
+    BAD_REPOSITORY,
 }
 
 /** A [TargetUnavailable] or [TargetFull] that says why: the run ends, and the page names it. */
@@ -65,6 +68,8 @@ object CloudErrors {
         return when (e) {
             is S3Error -> fromS3(e)
             is NetError.ConsentRequired -> CloudUnavailable(CloudWhy.NOT_ALLOWED, e)
+            // The secure connection fails on a certificate's dates, which a clock that is days out does: not a connection that could be tried again.
+            is NetError.CertificateDates -> CloudUnavailable(CloudWhy.CLOCK, e)
             is NetError.HttpStatus -> if (e.code in 300..399) CloudUnavailable(CloudWhy.WRONG_ENDPOINT, e) else e
             is NetError.HostNotAllowed, is NetError.InsecureUrl, is NetError.BadUrl, is NetError.BadRequestHeader -> CloudUnavailable(CloudWhy.WRONG_ENDPOINT, e)
             else -> e

@@ -59,6 +59,17 @@ class BackupStatusTest {
     }
 
     @Test
+    fun aBucketsKnownLossesCountAsNotBackedUpWhileTheFileIsStillOnThePhone() {
+        // The ledger believes every copy; the bucket's last check found two objects missing (ids are the object names without "o/").
+        val ledger = camera.associate { it.relativePath + it.name to record(it).copy(destPath = "o/id-" + it.id) }
+        val lost = setOf("id-" + camera[0].id, "id-" + camera[3].id)
+        val o = BackupStatus.overview(configured, camera, ledger, null, isOnDrive = BackupStatus.cloudPresence(lost)!!)
+        assertEquals("the two the bucket lacks are to be copied again", 2, o.pending)
+        assertEquals(2_000L, o.pendingBytes)
+        assertNull("nothing known missing: the ledger alone", BackupStatus.cloudPresence(emptySet()))
+    }
+
+    @Test
     fun aLedgerThatCannotBeReadGivesNoOverviewAndNoCrash() {
         val full = object : BackupLedger by MemoryLedger() {
             override fun records(target: String): Map<String, BackupRecord> = throw LedgerFull()

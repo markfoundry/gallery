@@ -124,6 +124,22 @@ class CloudSetupTest {
     }
 
     @Test
+    fun aKeyObjectOrMarkerFarOverTheSizeOfOneIsNotACouldNotReachAndIsNotAskedForAgain() {
+        rig.server.objects["k"] = FakeS3Server.Stored(ByteArray(10_000), emptyMap())
+        val probe = CloudSetup.probe(rig.s3())
+        assertEquals(CloudWhy.BAD_REPOSITORY, (probe as CloudSetup.Probe.Failed).why)
+        assertEquals("read once, not tried five times", 1, rig.server.requests("GET", "k").size)
+        // The same for opening it with a code, and for making a repository beside it.
+        assertEquals(CloudWhy.BAD_REPOSITORY, (CloudSetup.open(rig.s3(), rig.code) as CloudSetup.Opened.Failed).why)
+        assertTrue(puts().isEmpty())
+        // A marker that large is a damaged marker: next to a good key object it is a setup to finish.
+        rig.server.objects.clear()
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, rig.master), emptyMap())
+        rig.server.objects["repo.json"] = FakeS3Server.Stored(ByteArray(10_000) { '{'.code.toByte() }, emptyMap())
+        assertEquals(CloudSetup.Probe.Partial, CloudSetup.probe(rig.s3()))
+    }
+
+    @Test
     fun aRepositoryWithItsMarkerIsExistingAndAKeyObjectAloneIsPartial() {
         rig.writeRepo()
         assertEquals(CloudSetup.Probe.Existing(CloudRepo.check(rig.code)), CloudSetup.probe(rig.s3()))

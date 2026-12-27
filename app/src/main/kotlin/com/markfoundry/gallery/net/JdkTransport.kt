@@ -29,10 +29,11 @@ class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCl
 
     /**
      * What a bucket request that failed with [e] is to the caller: a stop when [cancelAll] closed the socket under it (the library reports a broken socket, but
-     * nothing broke), and otherwise a connection that broke.
+     * nothing broke), the clock when the secure connection failed on a certificate's dates (asking again cannot help), and otherwise a connection that broke.
      */
     internal fun failureOf(e: IOException): IOException {
         if (cancelled) return RequestStopped()
+        if (certificateDatesWrong(e)) return NetError.CertificateDates(e)
         return NetError.Unreachable(e)
     }
 
@@ -162,7 +163,19 @@ class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCl
         return out.toByteArray()
     }
 
-    private companion object {
+    internal companion object {
+        /** A failed secure connection whose cause is a certificate that is not yet valid or has expired (what a clock that is days out makes of every bucket). */
+        fun certificateDatesWrong(e: IOException): Boolean {
+            if (e !is javax.net.ssl.SSLException) return false
+            var cause: Throwable? = e
+            var depth = 0
+            while (cause != null && depth++ < 8) {
+                if (cause is java.security.cert.CertificateExpiredException || cause is java.security.cert.CertificateNotYetValidException) return true
+                cause = cause.cause
+            }
+            return false
+        }
+
         const val CONNECT_TIMEOUT_MS = 20_000
         const val READ_TIMEOUT_MS = 20_000
         const val BUCKET_READ_TIMEOUT_MS = 60_000

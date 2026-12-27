@@ -412,6 +412,50 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aKeyObjectFarOverTheSizeOfOneIsRefusedInItsOwnWordsAtOnceAndNotAskedForAgain() {
+        rig.server.objects["k"] = FakeS3Server.Stored(ByteArray(10_000), emptyMap())
+        val r = engine().run(listOf(phone.add(1)))
+        assertEquals(BackupEnd.Cloud(CloudWhy.BAD_REPOSITORY), r.end)
+        assertEquals("one read of it, no retries: a bucket that answered is not a bucket that could not be reached", 1, rig.server.requests("GET", "k").size)
+        assertTrue("nothing was written", rig.server.requests.none { it.method == "PUT" || it.method == "POST" || it.method == "DELETE" })
+        assertEquals("not the words of a connection that failed", "This folder holds something else", BackupMessages.cloud(CloudWhy.BAD_REPOSITORY, r).title)
+    }
+
+    @Test
+    fun aRepositoryRefusedForItsKeyObjectBeingFarTooBigIsLeftAsFoundEvenByTheIndexInTheJournal() {
+        rig.index().add(CloudEntry(CloudKeys.hex(rig.keys.id("k1", 1, 1)), "IMG_1.jpg", "DCIM/", "image/jpeg", 100, 1, 1, 10, 10, false, null, true, 1))
+        rig.server.objects["k"] = FakeS3Server.Stored(ByteArray(10_000), emptyMap())
+        assertEquals(BackupEnd.Cloud(CloudWhy.BAD_REPOSITORY), engine().run(listOf(phone.add(1))).end)
+        assertTrue("nothing at all was written: ${rig.server.requests}", rig.server.requests.none { it.method == "PUT" || it.method == "POST" || it.method == "DELETE" })
+        assertEquals("the entry waits in the journal", 1, rig.index().pendingCount())
+    }
+
+    @Test
+    fun aMarkerFarOverTheSizeOfOneIsADamagedMarkerAndIsWrittenAgainOnceTheKeyObjectOpens() {
+        rig.server.objects["repo.json"] = FakeS3Server.Stored(ByteArray(10_000) { '{'.code.toByte() }, emptyMap())
+        val r = engine().run(listOf(phone.add(1, size = 300)))
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(1, r.copied)
+        assertTrue("the marker is ours again: ${rig.objectBytes("repo.json").size} bytes", CloudRepo.parseRepo(rig.objectBytes("repo.json"))?.isFor(rig.code) == true)
+    }
+
+    @Test
+    fun aSecureConnectionThatFailsOnACertificatesDatesEndsTheRunAsTheClockOnceAndNeverAsNoConnection() {
+        var sends = 0
+        val transport = object : com.markfoundry.gallery.net.BucketTransport {
+            override fun send(request: com.markfoundry.gallery.net.BucketRequest): com.markfoundry.gallery.net.HttpResponse {
+                sends++
+                throw com.markfoundry.gallery.net.NetError.CertificateDates(javax.net.ssl.SSLHandshakeException("handshake failed"))
+            }
+        }
+        val creds = rig.server.credentials
+        val gateway = com.markfoundry.gallery.net.BucketGateway(com.markfoundry.gallery.net.BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), transport, { _, _ -> true }, { creds }, rig.server.region)
+        val r = engine(rig.target(s3 = S3Client(gateway, "", sleep = {}))).run(listOf(phone.add(1)))
+        assertEquals(BackupEnd.Cloud(CloudWhy.CLOCK), r.end)
+        assertEquals("one request: nothing about a wrong date is cured by asking again", 1, sends)
+    }
+
+    @Test
     fun theRepositoryIsLookedAtOnceARunEvenWhenTheIndexCheckAndTheUploadsBothNeedIt() {
         // A first run reads the index (due) and then uploads: both need the repository to be this phone's, and it is asked once.
         val r = engine().run(listOf(phone.add(1, size = 400)))
