@@ -23,7 +23,6 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Gavel
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material3.Icon
@@ -50,12 +49,11 @@ import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ml.ModelRuntime
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.OpenSourceLicences
-import com.markfoundry.gallery.ui.components.IconWell
-import com.markfoundry.gallery.ui.components.WellSize
-import com.markfoundry.gallery.ui.components.WellTone
+import com.markfoundry.gallery.ui.components.AppMark
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.WellSizes
 import com.markfoundry.gallery.ui.tour.TourCopy
 import com.markfoundry.gallery.ui.tour.tourStopsNow
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +70,7 @@ fun AboutCard(facts: PackageFacts, shape: Shape, flash: Boolean) {
     RowSurface(shape, highlight = flash) {
         Column(Modifier.padding(Spacing.cardPadding)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                IconWell(Icons.Outlined.PhotoLibrary, size = WellSize.MEDIUM, tone = WellTone.PRIMARY)
+                AppMark(WellSizes.mediumBox)
                 Column {
                     Text(name, style = MaterialTheme.typography.headlineSmall)
                     Text("Version ${facts.versionName} (${facts.versionCode})", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

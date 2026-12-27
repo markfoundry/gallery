@@ -1,8 +1,8 @@
 # App icon
 
-The icon is the **Leaf bloom**: five white leaves, all turned the same way, around an open centre, on a Persimmon tile. Persimmon `#CC4A1E` is the app's accent, so the icon and the UI share one colour.
+The icon is **Bloom sunrise**, tile Ink, bloom Afterglow: a bloom of five leaves, all turned the same way, in five hues (amber, coral, rose, lilac, sky) rising over a persimmon hill on an ink tile. Persimmon `#CC4A1E` is the app's accent and the hill carries it, so the icon and the UI share one colour.
 
-**Trial (26 Dec 2026):** the app currently carries **Bloom sunrise, Ink / Afterglow** (`tools/icon3d/apply.sh 6 round5 Ink Afterglow`): a five-leaf bloom in five hues over a persimmon hill on an ink tile. The Leaf bloom below is the previous icon and the brand kit in `docs/brand/` still draws it until the choice is final. To go back: `tools/icon3d/apply.sh 1 round5 Persimmon White`.
+**Final.** Bloom sunrise, Ink / Afterglow (`tools/icon3d/apply.sh 6 round5 Ink Afterglow`) was a trial from 26 Dec 2026 and is now the icon. The brand kit in `docs/brand/`, the site (its header, its favicon and `logo.png`) and the top of Settings > About draw it. The sections "Why it looks like this" and "The pick and its scores" describe the Leaf bloom, the icon before it, kept as the record of how the grammar was reached; Bloom sunrise uses the same turning-leaf construction, smaller, and adds the hill. To go back to the Leaf bloom: `tools/icon3d/apply.sh 1 round5 Persimmon White`, then set the same three names in `enum Brand` in `tools/icon3d/round5.swift` and run `tools/icon3d/round5.sh`.
 
 Full decision record, with every score and every alternative: `docs/brand/ROUND5.md`. Brand kit: `docs/brand/README.md`.
 
@@ -60,8 +60,8 @@ It is not the highest raw score. A solid seven-blade mark scored higher and was 
 Needs macOS with `swiftc` and `cwebp`. Nothing is downloaded. Scratch files go to `tmp/r5` (untracked).
 
 ```
-tools/icon3d/apply.sh 1 round5 Persimmon White   # icon layers, themed layer, icon-512.png, icon-masks.png
-tools/icon3d/round5.sh "Photos"                  # brand kit, site favicon and logo, the round5 layer sets
+tools/icon3d/apply.sh 6 round5 Ink Afterglow     # icon layers, themed layer, icon-512.png, icon-masks.png
+tools/icon3d/round5.sh "Photos"                  # brand kit, site favicon and logo, the mark and favicon inside site/index.html, the round5 layer sets
 python3 tools/icon3d/round5-picker.py            # docs/brand/round5-colour-picker.html
 tmp/r5/round5 check app/src/main/res/drawable-nodpi tmp/r5/check.png   # the shipped layers under masks at 432 to 24 px
 tools/icon3d/light.sh                            # the LIGHT icon's two layers (Day / Daybreak), see "Light and dark"
@@ -69,7 +69,7 @@ tools/icon3d/light.sh                            # the LIGHT icon's two layers (
 
 To switch to another pick: open `docs/brand/round5-colour-picker.html`, choose, press "Copy my pick", and run `tools/icon3d/apply.sh <icon> round5 "<tile>" "<glyph>"`. Then set the same three names in `enum Brand` in `tools/icon3d/round5.swift` and run `tools/icon3d/round5.sh` so the kit follows. Pairs with a red "too close" badge in the picker must not be applied; the script does not stop you.
 
-The site's inline mark and favicon are copied from `docs/brand/mark.svg` and `site/favicon.png` by hand (the page's content policy allows only inline images).
+The site's inline mark and favicon are copied from `docs/brand/mark.svg` and `site/favicon.png` into `site/index.html` by `tools/icon3d/site_inline.py`, which `round5.sh` runs last (the page's content policy allows only inline images).
 
 Everything is drawn in `tools/icon3d/round5.swift` with CoreGraphics from circular arcs and straight lines, in the 108 dp adaptive canvas. The launcher shows the centre 72 dp. The type on the kit is the system font.
 
