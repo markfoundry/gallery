@@ -81,9 +81,13 @@ class FreeUpStore(val dir: File) {
         present.forEach { map.remove(it) }
     }
 
-    /** Writes every record into the snapshot and starts the journal again. False when it could not (the journal then stays as it is). */
+    /**
+     * Writes every record into the snapshot and starts the journal again; with no journal there is nothing new, and nothing is written
+     * (a phone that never used Free up space gets no files). False when it could not (the journal then stays as it is).
+     */
     @Synchronized
     fun compact(): Boolean {
+        if (!journal.exists()) return true
         val map = loaded()
         dir.mkdirs()
         val items = JSONArray()

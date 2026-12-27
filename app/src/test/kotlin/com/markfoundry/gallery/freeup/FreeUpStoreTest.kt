@@ -124,4 +124,14 @@ class FreeUpStoreTest {
         assertEquals(listOf(rec(1)), store.of(dest.target))
         assertEquals(other, store.get("saf:other", 1))
     }
+
+    @Test
+    fun aPhoneThatNeverUsedItGetsNoFiles() {
+        val store = storeIn(tmp.root)
+        assertTrue(store.all().isEmpty())
+        store.put(emptyList())
+        store.remove(emptyList())
+        assertTrue(store.compact())
+        assertTrue(!store.dir.exists())
+    }
 }

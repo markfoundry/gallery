@@ -40,6 +40,12 @@ interface LocalPort {
     fun row(ref: LocalRef): LocalRow?
 
     /**
+     * [row] for many items at once (recovery looks at thousands): an entry for each of [refs], null for one that has no row. Throws
+     * [IOException] when MediaStore did not answer, for any of them.
+     */
+    fun rows(refs: List<LocalRef>): Map<Long, LocalRow?> = refs.associate { it.id to row(it) }
+
+    /**
      * The original bytes of [ref]; [trashed]: it is in Trash now (asked with MATCH_TRASHED). Throws [LocationAccessLost] when the
      * permission is gone, any other [IOException] or [SecurityException] when it cannot be read.
      */

@@ -77,7 +77,14 @@ class FreeUpRecovery(
         val t = now()
         val removals = ArrayList<String>()
         val changes = ArrayList<FreeUpRecord>()
-        for (r in store.all()) {
+        val all = store.all()
+        // The rows recovery looks at, in a few queries; a MediaStore that does not answer leaves every record as it is.
+        rows = try {
+            local.rows(all.filter { it.state in looked }.map { it.ref })
+        } catch (e: IOException) {
+            null
+        }
+        for (r in all) {
             val here = destination != null && r.target == destination.target && r.stamp == destination.stamp
             when (r.state) {
                 // A check the process died in: the item is a candidate again, checked from the start of its file.
@@ -105,11 +112,13 @@ class FreeUpRecovery(
         return out
     }
 
-    /** null: MediaStore did not answer, so the record is left as it is. */
-    private fun rowOf(r: FreeUpRecord): Result<LocalRow?> = try {
-        Result.success(local.row(r.ref))
-    } catch (e: IOException) {
-        Result.failure(e)
+    private val looked = setOf(FreeUpState.MOVING, FreeUpState.IN_TRASH, FreeUpState.EMPTYING)
+    private var rows: Map<Long, LocalRow?>? = null
+
+    /** A failure: MediaStore did not answer, so the record is left as it is. */
+    private fun rowOf(r: FreeUpRecord): Result<LocalRow?> {
+        val all = rows ?: return Result.failure(IOException("MediaStore did not answer"))
+        return if (r.mediaId in all) Result.success(all[r.mediaId]) else Result.failure(IOException("not asked"))
     }
 
     private fun moving(r: FreeUpRecord, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {

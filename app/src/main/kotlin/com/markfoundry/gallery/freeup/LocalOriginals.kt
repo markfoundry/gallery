@@ -1,9 +1,11 @@
 package com.markfoundry.gallery.freeup
 
 import android.Manifest
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
@@ -40,20 +42,47 @@ class LocalOriginals(context: Context) : LocalPort {
         } catch (e: RuntimeException) {
             throw IOException("the row could not be read", e)
         } ?: throw IOException("MediaStore gave no answer")
-        return cursor.use { c ->
-            if (!c.moveToFirst()) return null
-            val size = if (c.isNull(0)) -1L else c.getLong(0)
-            if (size < 0) throw IOException("MediaStore gave no size")
-            LocalRow(
-                id = ref.id,
-                sizeBytes = size,
-                modifiedSec = if (c.isNull(1)) 0L else c.getLong(1),
-                generation = if (c.isNull(2)) -1L else c.getLong(2),
-                trashed = !c.isNull(3) && c.getInt(3) == 1,
-                expiresSec = if (c.isNull(4)) 0L else c.getLong(4),
-                volume = if (c.isNull(5)) "" else c.getString(5),
-            )
+        return cursor.use { c -> if (c.moveToFirst()) rowAt(c, ref.id, 0) else null }
+    }
+
+    /** The row at the cursor, its [COLUMNS] from index [at] on. A row with no size is not believed. */
+    private fun rowAt(c: Cursor, id: Long, at: Int): LocalRow {
+        val size = if (c.isNull(at)) -1L else c.getLong(at)
+        if (size < 0) throw IOException("MediaStore gave no size")
+        return LocalRow(
+            id = id,
+            sizeBytes = size,
+            modifiedSec = if (c.isNull(at + 1)) 0L else c.getLong(at + 1),
+            generation = if (c.isNull(at + 2)) -1L else c.getLong(at + 2),
+            trashed = !c.isNull(at + 3) && c.getInt(at + 3) == 1,
+            expiresSec = if (c.isNull(at + 4)) 0L else c.getLong(at + 4),
+            volume = if (c.isNull(at + 5)) "" else c.getString(at + 5),
+        )
+    }
+
+    /** One query per [CHUNK] ids, through the Files table (images, videos and untyped rows share its ids). */
+    override fun rows(refs: List<LocalRef>): Map<Long, LocalRow?> {
+        val out = HashMap<Long, LocalRow?>(refs.size * 2)
+        for (chunk in refs.map { it.id }.distinct().chunked(CHUNK)) {
+            val args = Bundle().apply {
+                putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE)
+                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",") { "?" }})")
+                putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, chunk.map { it.toString() }.toTypedArray())
+            }
+            val cursor = try {
+                resolver.query(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), arrayOf(MediaStore.MediaColumns._ID) + COLUMNS, args, null)
+            } catch (e: RuntimeException) {
+                throw IOException("the rows could not be read", e)
+            } ?: throw IOException("MediaStore gave no answer")
+            cursor.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    out[id] = rowAt(c, id, 1)
+                }
+            }
+            for (id in chunk) if (id !in out) out[id] = null
         }
+        return out
     }
 
     override fun openOriginal(ref: LocalRef, trashed: Boolean): InputStream {
@@ -71,6 +100,9 @@ class LocalOriginals(context: Context) : LocalPort {
     }
 
     private companion object {
+        /** Ids per query: well under SQLite's limit of bound arguments. */
+        const val CHUNK = 500
+
         val COLUMNS = arrayOf(
             MediaStore.MediaColumns.SIZE,
             MediaStore.MediaColumns.DATE_MODIFIED,
