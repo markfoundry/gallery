@@ -83,6 +83,7 @@ class PrivacyClaimsTest {
         Regex("""(?i)your photos stay on (this|your) phone|photos stay on your phone|private photo gallery[^\n]{0,80}stays on your phone""") to "a cloud backup can copy them, encrypted, to the user's own bucket: they stay with the user, not on the phone",
         Regex("""keeps your photos on your phone(?!,| unless)""") to "say what a cloud backup does beside it (it sends copies only to a bucket of the user's own)",
         Regex("""(?i)cloud backup[^\n]{0,200}\bover Wi-Fi\b|sent over Wi-Fi to a storage bucket""") to "a cloud backup waits for an unmetered network, which is not always Wi-Fi",
+        Regex("""(?i)unmetered[^\n]{0,60}never (use )?mobile data|never (use|uses) mobile data""") to "an unmetered network can be a mobile plan the phone counts as unmetered, and the connections are not bound to the network the work waited for",
         Regex("""No connection except a model download you chose\.|Nothing connects until you allow a download\b(?! or a bucket)|^\| Internet \| Only to download|<td>Internet</td><td>Only to download""") to "the app also connects, only if the user sets one up and allows it, for a cloud backup",
         Regex("""\.part\b(?!\.json)[^\n]{0,60}(unfinished|not finished|download)|(unfinished|not finished|download)[^\n]{0,60}`?\.part`?\b""") to "a download's unfinished file is .dl, .part is the folder copy",
     )

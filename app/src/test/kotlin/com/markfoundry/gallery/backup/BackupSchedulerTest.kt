@@ -28,7 +28,7 @@ class BackupSchedulerTest {
         assertFalse(drive.requiresBatteryNotLow())
         assertTrue(BackupScheduler.constraints(auto = true, cloud = false, chargingOnly = true).requiresBatteryNotLow())
         val cloud = BackupScheduler.constraints(auto = false, cloud = true, chargingOnly = true)
-        assertEquals("an unmetered network, never mobile data", NetworkType.UNMETERED, cloud.requiredNetworkType)
+        assertEquals("an unmetered network", NetworkType.UNMETERED, cloud.requiredNetworkType)
         assertTrue(cloud.requiresCharging())
         val onBattery = BackupScheduler.constraints(auto = false, cloud = true, chargingOnly = false)
         assertEquals(NetworkType.UNMETERED, onBattery.requiredNetworkType)

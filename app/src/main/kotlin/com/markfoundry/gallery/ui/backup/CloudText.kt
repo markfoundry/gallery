@@ -34,9 +34,12 @@ object CloudText {
 
     const val CONSENT_TITLE = "Send encrypted copies to this bucket?"
 
+    /** The folder name is part of every request's address, on every path a request takes, and is not encrypted: it must not hold anything private. */
+    const val FOLDER_IN_CLEAR = "The folder name you type is part of the address of every request and is sent in clear, not encrypted, so keep anything private out of it."
+
     fun consentBody(host: String, bucket: String): String =
         "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. " +
-            "Only what the service needs to take the copies goes with them: your key ID in each request's signature, and how big each copy is and when it arrives. Nothing is sent until you allow this."
+            "Only what the service needs to take the copies goes with them: your key ID in each request's signature, and how big each copy is and when it arrives. $FOLDER_IN_CLEAR Nothing is sent until you allow this."
 
     const val CONSENT_ALLOW = "Allow and test"
     const val CONSENT_ALLOW_SHORT = "Allow"
@@ -78,7 +81,7 @@ object CloudText {
     const val COULD_NOT_FORGET = "Could not forget the bucket: the phone has no room. Free up some space and try again."
 
     const val CHARGING_TITLE = "Only while charging"
-    const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network, usually Wi-Fi, so they never use mobile data. Turn this off to back up on battery as well."
+    const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network (usually Wi-Fi) and for the charger. Turn this off to back up on battery as well."
     const val SHOW_CODE_ROW = "Show the recovery code"
     const val SHOW_CODE_SUMMARY = "Asks for your screen lock first"
     const val FORGET_TITLE = "Stop using this bucket"

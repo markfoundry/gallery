@@ -374,7 +374,7 @@ object BackupScheduler {
 
     /**
      * "Back up now", or a run started by opening the app with the drive in ([auto]: not on a low battery). A run to the cloud also
-     * waits for an unmetered network (Wi-Fi), and for the charger unless the user turned that off ([constraints]).
+     * waits for an unmetered network, and for the charger unless the user turned that off ([constraints]).
      */
     fun start(context: Context, auto: Boolean = false, forTarget: String? = null) {
         val app = context.applicationContext
@@ -420,7 +420,7 @@ object BackupScheduler {
         WorkManager.getInstance(app).enqueueUniqueWork(UNIQUE_RETRY, ExistingWorkPolicy.REPLACE, request(app, auto, minutes, retry = true))
     }
 
-    /** What a run waits for before it starts: a drive's run only a battery that is not low (automatic); the cloud's also Wi-Fi, and the charger when asked. */
+    /** What a run waits for before it starts: a drive's run only a battery that is not low (automatic); the cloud's also an unmetered network, and the charger when asked. */
     internal fun constraints(auto: Boolean, cloud: Boolean, chargingOnly: Boolean): Constraints = Constraints.Builder()
         .setRequiresBatteryNotLow(auto)
         .also {

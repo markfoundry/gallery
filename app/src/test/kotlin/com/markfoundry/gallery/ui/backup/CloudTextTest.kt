@@ -40,6 +40,18 @@ class CloudTextTest {
     }
 
     @Test
+    fun theConsentAndThePageSayTheFolderNameGoesInClearInEveryRequestAndNobodyPromisesNoMobileData() {
+        val body = CloudText.consentBody("h.example.com", "bkt")
+        assertTrue(body, CloudText.FOLDER_IN_CLEAR in body)
+        assertTrue(CloudText.FOLDER_IN_CLEAR, "address of every request" in CloudText.FOLDER_IN_CLEAR && "in clear" in CloudText.FOLDER_IN_CLEAR && "not encrypted" in CloudText.FOLDER_IN_CLEAR)
+        // The page's own privacy line is a composable: the line is pinned by reading the source.
+        val entry = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
+        assertTrue("the page's privacy line says it", entry.contains("\${CloudText.FOLDER_IN_CLEAR}"))
+        // A mobile plan the phone counts as unmetered meets the rule: no word of the rows promises 'never mobile data'.
+        assertTrue(CloudText.CHARGING_SUMMARY, "unmetered network" in CloudText.CHARGING_SUMMARY && "mobile data" !in CloudText.CHARGING_SUMMARY)
+    }
+
+    @Test
     fun theCodePageTellsTheTruthAboutLosingItAndListsWhatANewPhoneNeeds() {
         assertTrue("no one else" in CloudText.CODE_INTRO && "cannot get it back" in CloudText.CODE_INTRO)
         val lines = CloudText.detailLines(CloudConfig(CloudProvider.B2, "s3.us-west-004.backblazeb2.com", "us-west-004", "my-photos", "phone/"))
