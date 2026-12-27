@@ -29,6 +29,14 @@ class CloudTextTest {
     }
 
     @Test
+    fun theRefusalsToLeaveABucketWithoutStopUsingAllSayWhatIsAtStakeInTheSameWords() {
+        val risk = "only the recovery code you wrote down can open the old backup"
+        assertTrue(CloudText.STOP_USING_FIRST, "Stop using first" in CloudText.STOP_USING_FIRST && "removes the key and the recovery code from this phone" in CloudText.STOP_USING_FIRST && risk in CloudText.STOP_USING_FIRST)
+        val setup = com.markfoundry.gallery.backup.cloud.CloudSetupFlow.REPLACES_ANOTHER_BUCKET
+        assertTrue(setup.body, "Stop using first" in setup.body && "key and recovery code from this phone" in setup.body && risk in setup.body)
+    }
+
+    @Test
     fun theConsentNamesTheExactHostAndBucketAndWhatIsSentAndNotSent() {
         val body = CloudText.consentBody("s3.us-west-004.backblazeb2.com", "my-photos")
         assertTrue(body, "s3.us-west-004.backblazeb2.com" in body && "my-photos" in body)

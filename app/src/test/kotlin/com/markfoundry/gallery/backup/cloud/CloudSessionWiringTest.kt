@@ -49,7 +49,8 @@ class CloudSessionWiringTest {
         assertTrue("and refuses before it takes a grant, ends work or changes the choice", refusal < pick.indexOf("SafGrants.take(") && refusal < pick.indexOf("stopAndWait") && refusal < pick.indexOf("withDestination"))
         assertTrue(pick.substring(refusal).take(200).contains("CloudText.STOP_USING_FIRST"))
         assertFalse("the key and the code are only ever removed by Stop using, after its confirmation", pick.contains("CloudStores.forget") || pick.contains("CloudConfig()"))
-        assertTrue("Change does not turn \"Only while charging\" back on", entry.contains("cloudStore.update { done.copy(chargingOnly = it.chargingOnly) }"))
+        val setup = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/CloudSetupPage.kt" }.second)
+        assertTrue("Change does not turn \"Only while charging\" back on", setup.contains("CloudStores.config(app).update { done.copy(chargingOnly = it.chargingOnly) }"))
     }
 
     @Test

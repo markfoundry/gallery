@@ -182,8 +182,11 @@ class BackupSchedulerTest {
     fun everyChangeOfDestinationCancelsTheWaitingRetryAfterTheChoiceIsWritten() {
         val page = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
         val cancel = "BackupScheduler.cancelRetries(context)"
-        val done = page.substringAfter("onDone = { done ->").substringBefore("setup = false")
-        assertTrue("a bucket set up", done.indexOf("configStore.update { it.withCloud(") in 0 until done.indexOf(cancel))
+        // A bucket set up: the setup keeps the choices inside its commit (so a page that is gone cannot skip them), and cancels the old retry after them.
+        val setup = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/CloudSetupPage.kt" }.second)
+        val kept = setup.substringAfter("private fun keepNewDestination(").substringBefore("\n}\n")
+        assertTrue("a bucket set up", kept.indexOf("config.update { it.withCloud(") in 0 until kept.indexOf("BackupScheduler.cancelRetries(app)"))
+        assertTrue("and the page hands it to the commit", setup.contains("keepChoices = { done -> keepNewDestination(context, done) }"))
         val pick = page.substringAfter("val chosen = uri.toString()").substringBefore("BackupOutcomes.consumed(context)")
         assertTrue("a drive chosen", pick.indexOf("store.update { it.withDestination(chosen, name) }") in 0 until pick.indexOf(cancel))
         val stopUsing = page.substringAfter("if (wasCloud) {").substringBefore("BackupOutcomes.consumed(context)")

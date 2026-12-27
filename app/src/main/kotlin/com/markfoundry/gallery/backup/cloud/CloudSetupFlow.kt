@@ -83,6 +83,17 @@ class CloudSetupFlow(
     private val forgetLedger: (targetId: String) -> Unit = {},
     /** Ends a backup run that is going on (blocks until it has): it must not write the old destination's state on after the new one is kept. */
     private val stopRun: () -> Unit = {},
+    /**
+     * The ledger id ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]) of the bucket that is the backup's destination now, or null when none is. A setup for another place
+     * is refused (see [replacesAnotherBucket]); one for the same place is not.
+     */
+    private val currentBucket: () -> String? = { null },
+    /**
+     * Writes the choices that go with the secrets (the bucket's settings, and the backup's destination), **inside the commit**: a page that is gone by then (its
+     * coroutine cancelled by a change of language or font size, or by leaving) cannot leave new secrets under an old destination, which every run would then answer
+     * with "the saved key cannot be used". Called on the thread that commits, after the secrets are saved; it must not wait for the page.
+     */
+    private val keepChoices: (CloudConfig) -> Unit = {},
 ) {
     /**
      * The stop button of one setup (Test connection, then the steps after it). [cancel] is answered at once and never waits for the network:
@@ -165,6 +176,7 @@ class CloudSetupFlow(
     fun look(form: CloudFormCheck.Ok, consent: Boolean, cancel: Cancel = Cancel()): Look {
         if (!consent) return Look.Stop("Not allowed yet", "Allow ${AppInfo.NAME} to use this bucket first.")
         val config = form.config
+        if (replacesAnotherBucket(config)) return REPLACES_ANOTHER_BUCKET
         val credentials = BucketCredentials(form.keyId, form.secret)
         val s3 = newClient(config, credentials, { host, bucket -> host == config.host && bucket == config.bucket }, cancel::isCancelled)
             ?: return Look.Stop("The endpoint or the bucket looks wrong", "Check the endpoint and the bucket name.")
@@ -231,6 +243,8 @@ class CloudSetupFlow(
     fun finishNew(pending: Pending, typedLastFour: String): Finished {
         if (!pending.code.matchesLastFour(typedLastFour)) return Finished.WrongLastFour
         val a = pending.attempt
+        // Before anything is written to the bucket: a repository made here for a setup that will be refused would be left behind.
+        refusedFor(a.config)?.let { return it }
         val (code, master) = pending.copies() ?: return Finished.Cancelled
         try {
             return leftIfCancelled(a) { when (val made = CloudSetup.create(a.s3, code, master, live = { a.live })) {
@@ -263,6 +277,7 @@ class CloudSetupFlow(
             is CloudCode.Parsed.BadCharacter -> return Finished.WrongCode("\"${p.char}\" is not used in a code.")
         }
         val a = look.attempt
+        refusedFor(a.config)?.let { return it.also { code.wipe() } }
         try {
             return leftIfCancelled(a) {
                 when (val opened = CloudSetup.open(a.s3, code)) {
@@ -309,6 +324,19 @@ class CloudSetupFlow(
     private fun targetIdOf(a: Attempt) = BackupTargetIds.cloud(a.config.host, a.config.bucket, a.config.prefix)
 
     /**
+     * Whether keeping a setup for [config] would take the key and the recovery code of **another** bucket off this phone (the bucket that is the destination now is not
+     * this place). Keeping it writes over the one file that holds them, and only a copy of the code written down could open the old backup again: that is what "Stop using"
+     * asks about first, so a setup is refused until it is done. The same place (new keys for the bucket that is in use) is not another.
+     */
+    private fun replacesAnotherBucket(config: CloudConfig): Boolean {
+        val current = currentBucket() ?: return false
+        return current != BackupTargetIds.cloud(config.host, config.bucket, config.prefix)
+    }
+
+    private fun refusedFor(config: CloudConfig): Finished.Problem? =
+        if (replacesAnotherBucket(config)) REPLACES_ANOTHER_BUCKET.let { Finished.Problem(it.title, it.body) } else null
+
+    /**
      * Keeps what the setup made: the ledger's rows of this place when they are no longer true ([clearLedger]), then the secrets, then the old index journal and
      * state when they belong to another key or place ([clearLocal]). **In that order, so that a step that fails loses nothing the next one needed:** a phone
      * with no room for the ledger or a Keystore that fails ends in words with the old secrets, journal and state where they were (the journal holds the entries
@@ -320,6 +348,11 @@ class CloudSetupFlow(
             master.fill(0)
             return EMPTY_KEY
         }
+        // Looked at again here, before the point of no return: what was true when the bucket was looked at may not be now.
+        refusedFor(a.config)?.let {
+            master.fill(0)
+            return it
+        }
         try {
             if (!a.live) return Finished.Cancelled
             // Done only while the attempt is alive: a page that is gone keeps nothing. This is the point of no return (Back is refused from here), and **the backup that is
@@ -330,6 +363,7 @@ class CloudSetupFlow(
                 if (clearLedger) forgetLedger(targetIdOf(a))
                 secrets.save(a.keyId, a.secret, code, master, targetIdOf(a))
                 if (clearLocal) forgetLocal()
+                keepChoices(a.config.withConsent(true))
             } ?: return Finished.Cancelled
         } catch (e: IOException) {
             return COULD_NOT_KEEP
@@ -341,11 +375,22 @@ class CloudSetupFlow(
         return Finished.Done(a.config.withConsent(true))
     }
 
-    private companion object {
+    internal companion object {
         /** The setup was left while it looked at the bucket; the page that asked is gone, so nobody reads this. */
         val LEFT = Look.Stop("Setup stopped", "Nothing was set up.")
 
-        val COULD_NOT_KEEP = Finished.Problem("Could not keep the key on this phone", "Free up some space and set up again. The recovery code you wrote down opens this backup.")
+        /** The commit ends the backup that was running before it keeps anything, so every failure after that point says so. */
+        val COULD_NOT_KEEP = Finished.Problem(
+            "Could not keep the key on this phone",
+            "Free up some space and set up again. The recovery code you wrote down opens this backup. The backup that was running was stopped: Back up now starts it again.",
+        )
+
+        /** The words of the refusal (and of CloudText.STOP_USING_FIRST, its drive twin): what Stop using asks about, and why it comes first. */
+        internal val REPLACES_ANOTHER_BUCKET = Look.Stop(
+            "Another bucket is in use",
+            "This backup already goes to another bucket or folder. Setting up this one would remove that bucket's key and recovery code from this phone, and only the recovery code you wrote down can open the old backup. " +
+                "Go back and use Stop using first: it asks before it removes them.",
+        )
 
         val EMPTY_KEY = Finished.Problem(
             "This backup cannot be used",

@@ -78,7 +78,7 @@ object CloudText {
     const val CONSENT_ROW_TITLE = "Send to this bucket"
     fun consentRowSummary(allowed: Boolean): String = if (allowed) "Allowed. Turn it off to stop anything being sent." else "Off. Nothing is sent."
     /** A drive was chosen while a bucket is the destination: nothing was changed (leaving a bucket removes its key and the only copy of the recovery code, and is asked for in "Stop using"). */
-    const val STOP_USING_FIRST = "This backup goes to a bucket. Use Stop using first (it asks before it removes the key and the recovery code from this phone), then choose the drive."
+    const val STOP_USING_FIRST = "This backup goes to a bucket. Use Stop using first: it asks before it removes the key and the recovery code from this phone, and only the recovery code you wrote down can open the old backup. Then choose the drive."
 
     /** The phone had no room for the one write that forgetting a bucket needs: nothing was forgotten. */
     const val COULD_NOT_FORGET = "Could not forget the bucket: the phone has no room. Free up some space and try again."

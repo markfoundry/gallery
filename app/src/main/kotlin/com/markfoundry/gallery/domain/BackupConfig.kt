@@ -50,7 +50,9 @@ data class BackupConfig(
 
     /**
      * A drive cannot be chosen while a bucket is the destination: leaving a bucket removes its key and **the only copy of its recovery code** from this phone, which
-     * only "Stop using" does, after its confirmation. (No screen offers a drive while a bucket is chosen; this is what refuses if one ever does.)
+     * only "Stop using" does, after its confirmation. (No screen offers a drive while a bucket is chosen; this is what refuses if one ever does.) A setup of **another**
+     * bucket is refused for the same reason ([com.markfoundry.gallery.backup.cloud.CloudSetupFlow]: keeping it writes over the one file that holds the key and the code);
+     * only a setup for the same place (new keys for it) goes through.
      */
     val needsStopUsingBeforeADrive: Boolean get() = cloudTarget != null
 

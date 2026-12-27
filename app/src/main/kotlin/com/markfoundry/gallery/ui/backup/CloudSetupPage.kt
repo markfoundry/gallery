@@ -51,7 +51,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.sp
+import com.markfoundry.gallery.backup.BackupOutcomes
 import com.markfoundry.gallery.backup.BackupScheduler
+import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudField
 import com.markfoundry.gallery.backup.cloud.CloudForm
@@ -59,6 +62,9 @@ import com.markfoundry.gallery.backup.cloud.CloudFormCheck
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudSetupFlow
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.data.drive.DriveGrants
+import com.markfoundry.gallery.data.drive.DriveStores
+import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.ui.albums.PushedTopBar
@@ -91,6 +97,23 @@ private sealed interface Step {
  * that is already in the folder. Nothing is saved until the repository is confirmed; leaving the page leaves nothing behind.
  * The key and the code live in memory here and are never put in saved state.
  */
+/**
+ * What goes with the secrets once a setup is kept: the bucket's settings, the backup's destination, the old destination's retry and drive permission. It runs **inside the
+ * setup's commit** (on its thread), so it is done whatever the page does meanwhile: a page that is cancelled by a change of language or font size cannot leave new secrets
+ * under the old destination. "Only while charging" is the user's rule for this phone: setting up another bucket (Change) does not turn it back on.
+ */
+private fun keepNewDestination(context: android.content.Context, done: CloudConfig) {
+    val app = context.applicationContext
+    val config = BackupStores.config(app)
+    val old = config.flow.value.treeUri
+    CloudStores.config(app).update { done.copy(chargingOnly = it.chargingOnly) }
+    config.update { it.withCloud(BackupTargetIds.cloud(done.host, done.bucket, done.prefix), done.displayName) }
+    // A retry the old destination's run asked for in its last moments: cancelled now that the choice is made (and refused if it comes later: it is bound to its destination).
+    BackupScheduler.cancelRetries(app)
+    if (old != null && DriveGrants.canRelease(old, DriveStores.grants(app).flow.value, null)) SafGrants.release(app, old)
+    BackupOutcomes.consumed(app)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (CloudConfig) -> Unit) {
@@ -103,6 +126,8 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
             forgetLocal = { CloudStores.forgetLocal(context) },
             forgetLedger = { id -> CloudStores.forgetLedger(context, id) },
             stopRun = { BackupScheduler.stopAndWait(context) },
+            currentBucket = { BackupStores.config(context).flow.value.cloudTarget },
+            keepChoices = { done -> keepNewDestination(context, done) },
         )
     }
     var providerName by rememberSaveable { mutableStateOf(initial.provider.name) }

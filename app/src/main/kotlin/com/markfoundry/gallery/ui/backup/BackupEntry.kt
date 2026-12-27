@@ -146,8 +146,6 @@ private data class Dest(val state: DestState, val freeBytes: Long? = null)
  */
 @Composable
 fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var setup by rememberSaveable { mutableStateOf(false) }
     // After a cloud destination is set up the folders to back up are asked for, once.
     var askFolders by rememberSaveable { mutableStateOf(false) }
@@ -155,27 +153,14 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
         BackupPage(vm, onBack, onOpenDrives, onOpenCloud = { setup = true }, askFolders = askFolders, onFoldersAsked = { askFolders = false })
         return
     }
-    val cloudStore = rememberOpenedStore(CloudStores::config)
-    val configStore = rememberOpenedStore(BackupStores::config)
-    val drives = rememberOpenedStore(DriveStores::grants).valueOr(DriveGrants())
-    if (cloudStore == null || configStore == null) return
+    val cloudStore = rememberOpenedStore(CloudStores::config) ?: return
+    // What the setup keeps (the choices, the old retry and permission) it keeps inside its own commit (CloudSetupPage), so this only closes the page and asks for the folders.
     CloudSetupPage(
         initial = cloudStore.flow.value,
         onClose = { setup = false },
-        onDone = { done ->
-            scope.launch {
-                val old = configStore.flow.value.treeUri
-                // A run to the old destination was ended before the setup kept anything (CloudSetupFlow), so it cannot write on under the new choice.
-                // "Only while charging" is the user's rule for this phone: setting up another bucket (Change) does not turn it back on.
-                cloudStore.update { done.copy(chargingOnly = it.chargingOnly) }
-                configStore.update { it.withCloud(BackupTargetIds.cloud(done.host, done.bucket, done.prefix), done.displayName) }
-                // A retry the old destination's run asked for in its last moments: cancelled now that the choice is made (and refused if it comes later: it is bound to its destination).
-                withContext(Dispatchers.IO) { BackupScheduler.cancelRetries(context) }
-                if (old != null && DriveGrants.canRelease(old, drives, null)) withContext(Dispatchers.IO) { SafGrants.release(context, old) }
-                BackupOutcomes.consumed(context)
-                askFolders = true
-                setup = false
-            }
+        onDone = {
+            askFolders = true
+            setup = false
         },
     )
 }

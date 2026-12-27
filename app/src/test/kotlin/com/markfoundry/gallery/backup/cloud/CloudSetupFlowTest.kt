@@ -10,6 +10,7 @@ import com.markfoundry.gallery.net.JdkTransport
 import com.markfoundry.gallery.vault.FakeDeviceKey
 import com.markfoundry.gallery.vault.RecoveryCode
 import java.io.File
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -38,6 +39,10 @@ class CloudSetupFlowTest {
     private var forgotten = 0
     private val events = ArrayList<String>()
     private val ledgerCleared = ArrayList<String>()
+    private var currentBucketId: String? = null
+    private val kept = ArrayList<CloudConfig>()
+    private val secretsWhenKept = ArrayList<String?>()
+    private var whileStopping: () -> Unit = {}
 
     @After
     fun stop() = rig.close()
@@ -61,7 +66,15 @@ class CloudSetupFlowTest {
                 ledgerCleared += it
                 events += "ledger"
             },
-            stopRun = { events += "stop" },
+            stopRun = {
+                events += "stop"
+                whileStopping()
+            },
+            currentBucket = { currentBucketId },
+            keepChoices = {
+                kept += it
+                secretsWhenKept += secrets.load()?.targetId
+            },
         )
     }
 
@@ -313,6 +326,107 @@ class CloudSetupFlowTest {
         release.countDown()
         worker.join(10_000)
         assertTrue("the setup was not cancelled after the user's backup was stopped", finished is CloudSetupFlow.Finished.Done)
+    }
+
+    // ------------------------------------------------------------------------------------- Change: another bucket is refused
+
+    private fun idOfForm() = com.markfoundry.gallery.backup.BackupTargetIds.cloud("127.0.0.1", rig.server.bucket, "")
+
+    @Test
+    fun aSetupForAnotherBucketIsRefusedWhileOneIsInUseWithTheWordsOfStopUsingAndTheSamePlaceIsNot() {
+        currentBucketId = com.markfoundry.gallery.backup.BackupTargetIds.cloud("other.example.com", "old-bucket", "")
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.Stop
+        assertTrue(look.body, "Stop using first" in look.body && "only the recovery code you wrote down can open the old backup" in look.body && "key and recovery code" in look.body)
+        assertEquals("the bucket was not asked", 0, rig.server.requests.size)
+        assertEquals("nothing was kept, stopped or cleared", emptyList<String>(), events)
+        assertTrue(kept.isEmpty() && secrets.load() == null)
+        // New keys for the bucket that is in use: its key stays, nothing else is replaced.
+        currentBucketId = idOfForm()
+        assertTrue(flow.look(form(), consent = true) is CloudSetupFlow.Look.NewRepository)
+        // No bucket is in use (a drive, or nothing): a setup is never refused.
+        currentBucketId = null
+        assertTrue(flow.look(form(), consent = true) is CloudSetupFlow.Look.NewRepository)
+    }
+
+    @Test
+    fun aDestinationThatBecameAnotherBucketAfterTheTestIsRefusedBeforeAnythingIsWrittenOrKept() {
+        val old = secrets.also { it.save("old-id", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "cloud:old/place/") }
+        val before = secretsFile.readBytes()
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        currentBucketId = "cloud:old/place/"
+        val r = flow.finishNew(pending, pending.code.lastFour) as CloudSetupFlow.Finished.Problem
+        assertTrue(r.body, "Stop using first" in r.body)
+        assertArrayEquals("the old key and code are where they were", before, secretsFile.readBytes())
+        assertTrue(old.load() != null)
+        assertTrue("no repository was made in the new bucket", writes().isEmpty())
+        assertEquals(emptyList<String>(), events)
+        assertTrue(kept.isEmpty())
+        // The same for a code typed for a backup that is already there.
+        rig.writeRepo()
+        currentBucketId = null
+        val again = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
+        currentBucketId = "cloud:old/place/"
+        val typed = flow.finishExisting(again, rig.code.text) as CloudSetupFlow.Finished.Problem
+        assertTrue(typed.body, "Stop using first" in typed.body)
+        assertArrayEquals(before, secretsFile.readBytes())
+        assertTrue(kept.isEmpty())
+    }
+
+    @Test
+    fun aDestinationThatBecameAnotherBucketWhileTheRepositoryWasBeingMadeIsRefusedAtTheCommitAndKeepsNothing() {
+        secrets.save("old-id", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "cloud:old/place/")
+        val before = secretsFile.readBytes()
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        // Another screen chooses another bucket while the key object is being written: the commit looks again before it removes the old key.
+        rig.server.onRequest = { if (it.method == "PUT" && it.key == "k") currentBucketId = "cloud:old/place/" }
+        val r = flow.finishNew(pending, pending.code.lastFour) as CloudSetupFlow.Finished.Problem
+        assertTrue(r.body, "Stop using first" in r.body)
+        assertArrayEquals(before, secretsFile.readBytes())
+        assertEquals("the run was not stopped for a setup that kept nothing", emptyList<String>(), events)
+        assertTrue(kept.isEmpty())
+    }
+
+    // --------------------------------------------------------------------- the choices are kept inside the commit
+
+    @Test
+    fun theChoicesAreKeptInsideTheCommitAfterTheSecretsSoAPageThatIsGoneInTheWaitCannotLeaveNewSecretsUnderTheOldDestination() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        val ending = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        // The page's coroutine is cancelled while the running backup is being stopped (it can take half a minute): a locale or font change, or leaving the page.
+        whileStopping = {
+            ending.countDown()
+            release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        var result: CloudSetupFlow.Finished? = null
+        kotlinx.coroutines.runBlocking {
+            val page = launch(kotlinx.coroutines.Dispatchers.Default) {
+                result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { flow.finishNew(pending, pending.code.lastFour) }
+            }
+            assertTrue(ending.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            page.cancel()
+            release.countDown()
+            page.join()
+        }
+        assertNull("the page never saw the answer", result)
+        assertEquals("the new key was kept", idOfForm(), secrets.load()?.targetId)
+        assertEquals("and the choices that go with it were kept by the commit itself, not by the page", listOf(form().config.withConsent(true)), kept)
+        assertEquals("after the secrets: the choices never come first", listOf<String?>(idOfForm()), secretsWhenKept)
+    }
+
+    @Test
+    fun aKeepThatFailsKeepsNoChoicesAndSaysTheRunWasStoppedAndBackUpNowStartsItAgain() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        keystoreBroken = true
+        val r = flow.finishNew(pending, pending.code.lastFour) as CloudSetupFlow.Finished.Problem
+        assertTrue(r.title, "Could not keep" in r.title)
+        assertTrue(r.body, "The backup that was running was stopped: Back up now starts it again." in r.body && "recovery code you wrote down opens this backup" in r.body)
+        assertTrue("no choice was written: the old destination and the old secrets stay together", kept.isEmpty())
+        assertTrue("the run was ended before the keep, so the words are true", events.contains("stop"))
     }
 
     @Test
