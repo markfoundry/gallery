@@ -39,6 +39,7 @@ import com.markfoundry.gallery.data.fileDateMs
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.edit.DecodeBudget
 import com.markfoundry.gallery.edit.Saver
+import com.markfoundry.gallery.freeup.FreeUp
 import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.VaultInbox
 import java.io.File
@@ -591,6 +592,8 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             onDispose { if (ShellActions.current === actions) ShellActions.current = null }
         }
         LaunchedEffect(actions) { actions.originals.recoverOnce() }
+        // Free up space settles what a kill left (design 3.3) from MediaStore: it reads only, and sends no request from here.
+        LaunchedEffect(actions) { FreeUp.engine(context).recover(null) }
         // A process that stays alive for days still drops each kept original an hour after it was made (it holds the photo's location).
         val sweeper = rememberCoroutineScope()
         LifecycleResumeEffect(actions) {
