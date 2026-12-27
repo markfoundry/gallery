@@ -30,6 +30,7 @@ import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.data.drive.SafGrants
+import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.ml.ScanPolicy
 import com.markfoundry.gallery.perf.Perf
 import java.util.UUID
@@ -88,11 +89,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val tree = config.treeUri
         if (tree == null && cloud == null) return Result.success()
         // A start that was asked for one destination (a charger rule re-applied to the bucket) and finds another chosen now does nothing: nobody asked for it.
-        inputData.getString(KEY_FOR_TARGET)?.let { asked ->
-            if (asked != (cloud ?: tree?.let(BackupTargetIds::saf))) {
-                Log.i(TAG, "doWork: the destination changed since this start was asked for, nothing to do")
-                return Result.success()
-            }
+        if (!BackupScheduler.isAskedFor(inputData.getString(KEY_FOR_TARGET), BackupScheduler.destinationOf(config))) {
+            Log.i(TAG, "doWork: the destination changed since this start was asked for, nothing to do")
+            return Result.success()
         }
         val auto = inputData.getBoolean(KEY_AUTO, false)
         // How many times all work was cancelled (Stop, forgetting, a new destination) before this run began: a retry this run asks for is refused if one happened since.
@@ -396,9 +395,18 @@ object BackupScheduler {
         BackupOutcomes.consumed(app)
         // Off the main thread: the stores are read and WorkManager has its own database.
         scope.launch {
-            WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request(app, auto, forTarget = forTarget))
+            // Every start is bound to a destination: the one it was asked for, else the one chosen now. A start that waits (for the battery, the network, the charger) and finds another
+            // destination chosen when it comes to run does nothing: nobody asked for it.
+            val target = forTarget ?: destinationOf(BackupStores.config(app).flow.value)
+            WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request(app, auto, forTarget = target))
         }
     }
+
+    /** The ledger id of the destination [config] has (the bucket's, else the drive's), or null when it has none. */
+    internal fun destinationOf(config: BackupConfig): String? = config.cloudTarget ?: config.treeUri?.let(BackupTargetIds::saf)
+
+    /** Whether a start that was asked for [asked] (null: for no destination in particular) may run with [current] chosen. */
+    internal fun isAskedFor(asked: String?, current: String?): Boolean = asked == null || asked == current
 
     private fun request(app: Context, auto: Boolean, delayMinutes: Long = 0, retry: Boolean = false, forTarget: String? = null): OneTimeWorkRequest {
         val cloud = BackupStores.config(app).flow.value.isCloud
@@ -432,7 +440,7 @@ object BackupScheduler {
      */
     internal fun retryIn(context: Context, auto: Boolean, minutes: Long, forTarget: String, cancelsSeen: Long): Boolean {
         val app = context.applicationContext
-        return retryGate.enqueue(cancelsSeen, forTarget, { BackupStores.config(app).flow.value.let { it.cloudTarget ?: it.treeUri?.let(BackupTargetIds::saf) } }) {
+        return retryGate.enqueue(cancelsSeen, forTarget, { destinationOf(BackupStores.config(app).flow.value) }) {
             WorkManager.getInstance(app).enqueueUniqueWork(UNIQUE_RETRY, ExistingWorkPolicy.REPLACE, request(app, auto, minutes, retry = true, forTarget = forTarget))
         }
     }

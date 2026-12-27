@@ -2,9 +2,11 @@ package com.markfoundry.gallery.backup
 
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
+import com.markfoundry.gallery.domain.BackupConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -94,10 +96,23 @@ class BackupSchedulerTest {
     }
 
     @Test
+    fun aStartIsBoundToTheDestinationItWasAskedForAndOneAskedForNothingToTheDestinationChosenNow() {
+        val tree = "content://com.android.externalstorage.documents/tree/1234-ABCD%3A"
+        assertEquals("cloud:a", BackupScheduler.destinationOf(BackupConfig(cloudTarget = "cloud:a")))
+        assertEquals(BackupTargetIds.saf(tree), BackupScheduler.destinationOf(BackupConfig(treeUri = tree)))
+        assertNull("no destination: nothing to bind to", BackupScheduler.destinationOf(BackupConfig()))
+        assertTrue(BackupScheduler.isAskedFor("cloud:a", "cloud:a"))
+        assertFalse("an automatic start for the drive finds a bucket chosen", BackupScheduler.isAskedFor(BackupTargetIds.saf(tree), "cloud:a"))
+        assertFalse("a start for the bucket finds a drive chosen", BackupScheduler.isAskedFor("cloud:a", BackupTargetIds.saf(tree)))
+        assertFalse("a start for the bucket finds nothing chosen", BackupScheduler.isAskedFor("cloud:a", null))
+        assertTrue("a start that was asked for nothing in particular runs for what is chosen", BackupScheduler.isAskedFor(null, "cloud:a"))
+    }
+
+    @Test
     fun aStartAskedForABucketDoesNothingWhenAnotherDestinationIsChosenAndStopCountsAsAStop() {
         val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
-        val check = worker.substringAfter("inputData.getString(KEY_FOR_TARGET)?.let { asked ->").substringBefore("val auto = ")
-        assertTrue(check.contains("asked != (cloud ?: tree?.let(BackupTargetIds::saf))") && check.contains("return Result.success()"))
+        val check = worker.substringAfter("BackupScheduler.isAskedFor(inputData.getString(KEY_FOR_TARGET), BackupScheduler.destinationOf(config))").substringBefore("val auto = ")
+        assertTrue("a start for another destination ends without a run", check.contains("return Result.success()"))
         assertTrue("the re-application's start is bound to the bucket it was asked for", worker.contains("start(app, forTarget = target)"))
         assertTrue("a Stop is counted before the work is cancelled", worker.substringAfter("fun stop(context: Context) {").take(120).contains("stops.incrementAndGet()"))
         assertTrue("the check after the stop looks at the stop count and the target again", worker.contains("startsAfterReapply(stopsSeen, stops.get(), target, BackupStores.config(app).flow.value.cloudTarget)"))

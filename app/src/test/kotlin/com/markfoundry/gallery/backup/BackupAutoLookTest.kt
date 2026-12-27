@@ -29,6 +29,7 @@ class BackupAutoLookTest {
         var running = false
         var free: Long? = null
         var started = 0
+        val startedFor = ArrayList<String>()
         var takesFiles = true
         var takesFilesAsked = 0
         var ledgerCalls = 0
@@ -52,8 +53,9 @@ class BackupAutoLookTest {
             takesFilesAsked++
             return takesFiles
         }
-        override fun startAuto() {
+        override fun startAuto(forTarget: String) {
             started++
+            startedFor += forTarget
         }
     }
 
@@ -76,6 +78,7 @@ class BackupAutoLookTest {
         assertTrue(look(env))
         assertEquals(1, env.started)
         assertEquals("the screen's list was used, not a second read of the library", 1, env.sourcesFor)
+        assertEquals("the start is bound to the drive that was looked at: if a bucket is chosen before it comes to run, it does nothing", listOf(BackupTargetIds.saf(tree)), env.startedFor)
     }
 
     @Test

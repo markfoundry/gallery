@@ -40,7 +40,9 @@ internal interface AutoEnv {
 
     /** The drive's root says it takes new files now (a write-protected card is not asked to take any). */
     fun takesNewFiles(tree: String): Boolean
-    fun startAuto()
+
+    /** Starts the automatic run for the destination [forTarget] (the ledger id of the drive that was looked at): a start that finds another destination chosen does nothing. */
+    fun startAuto(forTarget: String)
 }
 
 /**
@@ -77,7 +79,7 @@ internal class BackupAutoLook(private val env: AutoEnv, private val libraryWaitM
             val takes = last?.result?.end == BackupEnd.ReadOnly && pending > 0 && env.takesNewFiles(tree)
             if (BackupAutoRule.shouldStart(reachable, canWrite, pending, env.running(), held = sources == null, last = last, freeNow = free, nowMs = nowMs, takesNewFiles = takes)) {
                 Log.i(TAG, "look: the drive is here and $pending files are new, starting a backup")
-                env.startAuto()
+                env.startAuto(id)
                 return true
             }
         } catch (e: LedgerFull) {
@@ -147,5 +149,5 @@ private class DeviceAutoEnv(private val app: Context) : AutoEnv {
         false
     }
 
-    override fun startAuto() = BackupScheduler.start(app, auto = true)
+    override fun startAuto(forTarget: String) = BackupScheduler.start(app, auto = true, forTarget = forTarget)
 }
