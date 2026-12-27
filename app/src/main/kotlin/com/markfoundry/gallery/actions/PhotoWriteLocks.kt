@@ -43,4 +43,32 @@ object PhotoWriteLocks {
             mutex.unlock()
         }
     }
+
+    /**
+     * [tryWithLock] for many photos at once (Free up space, design 3.5): takes the lock of every one of [ids] that no other write
+     * holds, in id order, runs [block] with the ids it holds (those another write holds are left out: "in use, try again later"), and
+     * lets them all go together when [block] ends, also when it fails or is cancelled. Ids the running coroutine holds already count
+     * as held and are not let go here.
+     */
+    suspend fun <T> tryWithLocks(ids: Collection<Long>, block: suspend (held: Set<Long>) -> T): T {
+        val already = coroutineContext[Held.Key]?.ids ?: emptySet()
+        val taken = ArrayList<Mutex>()
+        val held = LinkedHashSet<Long>()
+        try {
+            for (id in ids.toSortedSet()) {
+                if (id in already) {
+                    held += id
+                    continue
+                }
+                val mutex = locks.getOrPut(id) { Mutex() }
+                if (mutex.tryLock()) {
+                    taken += mutex
+                    held += id
+                }
+            }
+            return withContext(Held(already + held)) { block(held) }
+        } finally {
+            taken.asReversed().forEach { it.unlock() }
+        }
+    }
 }

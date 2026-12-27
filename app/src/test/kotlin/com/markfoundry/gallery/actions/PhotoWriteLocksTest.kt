@@ -90,4 +90,42 @@ class PhotoWriteLocksTest {
         }
         assertTrue(withTimeout(10_000) { PhotoWriteLocks.withLock(10L) { true } })
     }
+
+    @Test
+    fun manyLocksTakeWhatIsFreeSkipWhatIsHeldAndAllGoTogether() = runBlocking {
+        val inside = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        // A Replace original holds photo 21 while Free up space asks for 20, 21 and 22.
+        val replace = launch(Dispatchers.Default) {
+            PhotoWriteLocks.withLock(21L) {
+                inside.complete(Unit)
+                release.await()
+            }
+        }
+        withTimeout(10_000) { inside.await() }
+        val held = withTimeout(10_000) {
+            PhotoWriteLocks.tryWithLocks(listOf(22L, 20L, 21L)) { held ->
+                // While they are held, a write of 20 cannot get in, and asking again from inside does not wait for itself.
+                assertEquals(null, async(Dispatchers.Default) { PhotoWriteLocks.tryWithLock(20L) { true } }.await())
+                assertTrue(PhotoWriteLocks.withLock(22L) { true })
+                held
+            }
+        }
+        assertEquals(setOf(20L, 22L), held)
+        assertEquals(true, PhotoWriteLocks.tryWithLock(20L) { true })
+        assertEquals(true, PhotoWriteLocks.tryWithLock(22L) { true })
+        release.complete(Unit)
+        replace.join()
+    }
+
+    @Test
+    fun manyLocksAreLetGoWhenTheBlockFails() = runBlocking {
+        try {
+            PhotoWriteLocks.tryWithLocks(listOf(30L, 31L)) { error("the request failed") }
+        } catch (e: IllegalStateException) {
+            // expected
+        }
+        assertEquals(true, withTimeout(10_000) { PhotoWriteLocks.tryWithLock(30L) { true } })
+        assertEquals(true, withTimeout(10_000) { PhotoWriteLocks.tryWithLock(31L) { true } })
+    }
 }
