@@ -396,7 +396,9 @@ class FreeUpRulesTest {
         assertTrue(FreeUpRules.answers(r, row(second + FreeUpLimits.LATE_ALLOW_MS)))
         assertFalse(FreeUpRules.answers(r, row(second + FreeUpLimits.LATE_ALLOW_MS + 1_000)))
         assertFalse(FreeUpRules.answers(asked(second), row(second - 40_000))) // no first stamp: the second alone counts
-        assertFalse(FreeUpRules.answers(asked(second).copy(firstSentAt = second + 1), row(second - 40_000))) // one after it is not believed
+        // A first stamp after the second is not believed (not written by this app): the second alone counts, either way.
+        assertFalse(FreeUpRules.answers(asked(second).copy(firstSentAt = second + 1), row(second - 40_000)))
+        assertTrue(FreeUpRules.answers(asked(second).copy(firstSentAt = second + 60_000), row(second + 1_000)))
     }
 
     @Test
