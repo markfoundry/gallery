@@ -471,9 +471,38 @@ class FreeUpPagesTest {
         val landed = page(loaded(summary = aSummary(inTrash = 400, inTrashBytes = 4_000, moving = 0)).copy(result = r, resultInTrash = 400))
         assertEquals("Moved 200 items to Trash.", landed.headline().big)
         assertTrue(landed.notes().none { it.text == FreeUpText.NO_ANSWER })
-        assertTrue(landed.texts().none { it.contains("waiting for Android") })
+        assertTrue(landed.texts().none { it.contains("are waiting for Android") })
+        assertTrue("what the headline cannot count is said", FreeUpText.WAITING_SETTLED in landed.texts())
+        assertNull("no figure: the move's bytes and date are the first batches', and the Trash holds the late ones too", landed.headline().sub)
         assertTrue(FreeUpAction.PUT_BACK in landed.actions())
         assertTrue(FreeUpAction.OPEN_TRASH in landed.actions())
+        // The count in Trash is the one the result first saw (a put back of one batch, and the other left): still not the move's figure.
+        val same = page(loaded(summary = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 0)).copy(result = r, resultInTrash = 200, putBack = PutBackNote("x", "m1", 200, 0, inTrashAt = 200, back = 200)))
+        assertNull(same.headline().sub)
+        // A move whose photos never waited says nothing of it.
+        val done = page(loaded(summary = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 0)).copy(result = MoveResult(MoveEnd.DONE, moved = 200, movedBytes = 2_000, batch = "m1"), resultInTrash = 200))
+        assertTrue(FreeUpText.WAITING_SETTLED !in done.texts())
+        assertNotNull(done.headline().sub)
+    }
+
+    @Test
+    fun aMoveThatGotNoAnswerAndMovedNothingOffersPutThemBackAndSaysWhereToLookOnceItsPhotosSettled() {
+        val r = MoveResult(MoveEnd.NO_ANSWER, waiting = 200, batch = "m1")
+        val waiting = page(loaded(summary = aSummary(moving = 200)).copy(result = r, resultInTrash = 0))
+        assertEquals(FreeUpText.WAITING_FOR_ANDROID, waiting.headline().big)
+        assertTrue(FreeUpAction.PUT_BACK in waiting.actions())
+        // The late Allow landed: 200 in Trash, none waiting. The words of the move are not what is true now.
+        val landed = page(loaded(summary = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 0)).copy(result = r, resultInTrash = 0))
+        assertEquals(FreeUpText.MAY_BE_IN_TRASH, landed.headline().big)
+        assertEquals(FreeUpAction.OPEN_TRASH, landed.buttons()!!.primary!!.action)
+        assertTrue(FreeUpAction.PUT_BACK in landed.actions())
+        assertTrue(landed.notes().none { it.text == FreeUpText.NO_ANSWER })
+        assertTrue("the headline says it already", FreeUpText.WAITING_SETTLED !in landed.texts())
+        // Before any read after the move nothing is known: still waiting. And a move with no batch has nothing to put back.
+        assertEquals(FreeUpText.WAITING_FOR_ANDROID, page(loaded(summary = aSummary(inTrash = 200, moving = 0)).copy(result = r, resultInTrash = -1)).headline().big)
+        assertFalse(FreeUpAction.PUT_BACK in page(loaded(summary = aSummary(inTrash = 200, moving = 0)).copy(result = MoveResult(MoveEnd.NO_ANSWER, waiting = 200), resultInTrash = 0)).actions())
+        // Nothing in Trash and nothing settling: there is nothing to put back.
+        assertFalse(FreeUpAction.PUT_BACK in page(loaded(summary = aSummary()).copy(result = r, resultInTrash = 0)).actions())
     }
 
     @Test
