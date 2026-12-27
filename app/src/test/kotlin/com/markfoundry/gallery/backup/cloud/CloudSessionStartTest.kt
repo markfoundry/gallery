@@ -19,7 +19,9 @@ class CloudSessionStartTest {
     private val file by lazy { File(tmp.newFolder(), "s.bin") }
     private val phoneKey = FakeDeviceKey()
 
-    private fun save() = CloudSecrets(file, phoneKey).save("id", "secret", CloudCode.generate(), ByteArray(32) { 1 })
+    private val readyTarget = com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", "")
+
+    private fun save(target: String = readyTarget) = CloudSecrets(file, phoneKey).save("id", "secret", CloudCode.generate(), ByteArray(32) { 1 }, target)
 
     @Test
     fun secretsThatCannotBeOpenedAreTheirOwnReasonAndNotARefusedKey() {
@@ -34,11 +36,27 @@ class CloudSessionStartTest {
     @Test
     fun aSavedMasterKeyOfZerosIsAsGoodAsNoKeyAndTheRunDoesNotStart() {
         // What a phone that ran the first build holds when Back was pressed during Create: a master of 32 zero bytes, sealed like any other.
-        CloudSecrets(file, phoneKey).save("id", "secret", CloudCode.generate(), ByteArray(32))
+        CloudSecrets(file, phoneKey).save("id", "secret", CloudCode.generate(), ByteArray(32), readyTarget)
         val loaded = CloudSecrets(file, phoneKey).load()
         assertNotNull(loaded)
         assertEquals(CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, loaded))
-        assertEquals("a short one is no key either", CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, CloudSecrets.Saved("id", "secret", loaded!!.code, ByteArray(16) { 1 })))
+        assertEquals("a short one is no key either", CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, CloudSecrets.Saved("id", "secret", loaded!!.code, ByteArray(16) { 1 }, readyTarget)))
+    }
+
+    @Test
+    fun secretsKeptForAnotherDestinationAreNeverUsedForThisOne() {
+        // A process death between keeping the new key and writing the new choices pairs the old destination with the new key: the run is refused, not started.
+        for (other in listOf(
+            com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "other-bucket", ""),
+            com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", "phone/"),
+            com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.other.example.com", "b", ""),
+            "",
+        )) {
+            save(other)
+            assertEquals("for [$other]", CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, CloudSecrets(file, phoneKey).load()))
+        }
+        save()
+        assertNull(CloudSession.cannotStart(ready, CloudSecrets(file, phoneKey).load()))
     }
 
     @Test

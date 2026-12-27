@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.util.Size
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupTargetIds
+import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.PrivateFoldersStore
@@ -49,12 +50,18 @@ object CloudStores {
     /**
      * Everything this phone keeps for a cloud destination except the choices in `files/cloud.json` (the caller resets those): the key, the code
      * and the master key, the index journal and the state, and the backup ledger's rows of [targetId] (they say what was copied to that
-     * bucket: a later backup to it must look again).
+     * bucket: a later backup to it must look again). **False when the phone had no room to clear the ledger: nothing was forgotten.**
      */
-    fun forget(context: Context, targetId: String?) {
+    fun forget(context: Context, targetId: String?): Boolean {
+        // The one step that can fail (a ledger write on a full phone) goes first, so that a failure leaves the key and the code where they were: never a half-forgotten bucket.
+        try {
+            targetId?.let { forgetLedger(context, it) }
+        } catch (e: LedgerFull) {
+            return false
+        }
         secrets(context).clear()
         forgetLocal(context)
-        targetId?.let { forgetLedger(context, it) }
+        return true
     }
 
     /** The backup ledger's rows of [targetId]: they belong to the files of another repository, or to a bucket that is forgotten. Blocks: off the main thread. */
@@ -113,6 +120,8 @@ object CloudSession {
         !config.configured -> CloudWhy.WRONG_ENDPOINT
         !config.allowed -> CloudWhy.NOT_ALLOWED
         secrets == null -> CloudWhy.NO_SECRETS
+        // The secrets are for another destination than the one saved (a process death between keeping them and writing the choices, or an older file): never used for this one.
+        secrets.targetId != BackupTargetIds.cloud(config.host, config.bucket, config.prefix) -> CloudWhy.NO_SECRETS
         // A master key of zeros (a setup an older build left half made) opens nothing and protects nothing: it is as good as no key.
         !CloudRepo.usable(secrets.master) -> CloudWhy.NO_SECRETS
         else -> null

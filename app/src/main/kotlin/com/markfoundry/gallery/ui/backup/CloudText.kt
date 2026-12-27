@@ -71,6 +71,12 @@ object CloudText {
 
     const val CONSENT_ROW_TITLE = "Send to this bucket"
     fun consentRowSummary(allowed: Boolean): String = if (allowed) "Allowed. Turn it off to stop anything being sent." else "Off. Nothing is sent."
+    /** After a drive was chosen over a bucket: what happened to the bucket's key, and what setting it up again takes. */
+    const val LEFT_CLOUD = "The cloud backup's key, its recovery code and the permission to send were removed from this phone. To use that bucket again, set it up with its key and the recovery code."
+
+    /** The phone had no room for the one write that forgetting a bucket needs: nothing was forgotten. */
+    const val COULD_NOT_FORGET = "Could not forget the bucket: the phone has no room. Free up some space and try again."
+
     const val CHARGING_TITLE = "Only while charging"
     const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network, usually Wi-Fi, so they never use mobile data. Turn this off to back up on battery as well."
     const val SHOW_CODE_ROW = "Show the recovery code"

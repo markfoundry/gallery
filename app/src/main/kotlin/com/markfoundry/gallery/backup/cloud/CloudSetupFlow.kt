@@ -5,6 +5,7 @@ import com.markfoundry.gallery.backup.BackupEnd
 import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.BackupResult
 import com.markfoundry.gallery.backup.BackupTargetIds
+import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.net.BucketConsent
@@ -180,7 +181,7 @@ class CloudSetupFlow(
         try {
             return when (val made = CloudSetup.create(a.s3, pending.code, master, live = { a.live })) {
                 // A repository made now holds none of the files a ledger of the same place remembers.
-                CloudSetup.Created.Done -> keep(a, pending.code, master, clearLedger = true)
+                CloudSetup.Created.Done -> keep(a, pending.code, master, clearLedger = true, clearLocal = true)
                 CloudSetup.Created.Cancelled -> Finished.Cancelled
                 CloudSetup.Created.EmptyKey -> EMPTY_KEY
                 CloudSetup.Created.Occupied -> Finished.Problem("This folder is not empty any more", "Something was added to it while you set up. Choose a folder name for the backup and test again.")
@@ -226,12 +227,23 @@ class CloudSetupFlow(
         }
         // The ledger is believed only for the repository it was made for: one whose key is not the one this phone holds is another.
         val stored = secrets.load()
-        val same = stored != null && java.security.MessageDigest.isEqual(stored.master, master)
+        val sameKey = stored != null && java.security.MessageDigest.isEqual(stored.master, master)
+        // What the phone holds of this very repository at this very place (its pending index entries, the uploads it began) stays true and stays: only another
+        // key or another place makes it somebody else's.
+        val samePlace = sameKey && stored?.targetId == targetIdOf(a)
         stored?.master?.fill(0)
-        return keep(a, code, master, clearLedger = !same)
+        return keep(a, code, master, clearLedger = !sameKey, clearLocal = !samePlace)
     }
 
-    private fun keep(a: Attempt, code: CloudCode, master: ByteArray, clearLedger: Boolean): Finished {
+    private fun targetIdOf(a: Attempt) = BackupTargetIds.cloud(a.config.host, a.config.bucket, a.config.prefix)
+
+    /**
+     * Keeps what the setup made: the ledger's rows of this place when they are no longer true ([clearLedger]), then the secrets, then the old index journal and
+     * state when they belong to another key or place ([clearLocal]). **In that order, so that a step that fails loses nothing the next one needed:** a phone
+     * with no room for the ledger or a Keystore that fails ends in words with the old secrets, journal and state where they were (the journal holds the entries
+     * of files that are already in a bucket and in no segment).
+     */
+    private fun keep(a: Attempt, code: CloudCode, master: ByteArray, clearLedger: Boolean, clearLocal: Boolean): Finished {
         // A key of 32 zero bytes is what a wiped one looks like: it is never kept (a destination that opens nothing).
         if (!CloudRepo.usable(master)) {
             master.fill(0)
@@ -243,12 +255,14 @@ class CloudSetupFlow(
             stopRun()
             // Local work only (a few milliseconds), done only while the attempt is alive: a page that is gone keeps nothing.
             a.commitIfLive {
-                forgetLocal()
-                if (clearLedger) forgetLedger(BackupTargetIds.cloud(a.config.host, a.config.bucket, a.config.prefix))
-                secrets.save(a.keyId, a.secret, code, master)
+                if (clearLedger) forgetLedger(targetIdOf(a))
+                secrets.save(a.keyId, a.secret, code, master, targetIdOf(a))
+                if (clearLocal) forgetLocal()
             } ?: return Finished.Cancelled
         } catch (e: IOException) {
-            return Finished.Problem("Could not keep the key on this phone", "Free up some space and set up again. The recovery code you wrote down opens this backup.")
+            return COULD_NOT_KEEP
+        } catch (e: LedgerFull) {
+            return COULD_NOT_KEEP
         } finally {
             master.fill(0)
         }
@@ -256,6 +270,8 @@ class CloudSetupFlow(
     }
 
     private companion object {
+        val COULD_NOT_KEEP = Finished.Problem("Could not keep the key on this phone", "Free up some space and set up again. The recovery code you wrote down opens this backup.")
+
         val EMPTY_KEY = Finished.Problem(
             "This backup cannot be used",
             "Its key is empty (an earlier setup was cut short), so the files in it are not protected and nothing in it can be used. Choose another, empty folder and set up a new backup there.",

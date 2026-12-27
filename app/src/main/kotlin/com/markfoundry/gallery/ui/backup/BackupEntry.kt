@@ -165,7 +165,8 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
             scope.launch {
                 val old = configStore.flow.value.treeUri
                 // A run to the old destination was ended before the setup kept anything (CloudSetupFlow), so it cannot write on under the new choice.
-                cloudStore.update { done }
+                // "Only while charging" is the user's rule for this phone: setting up another bucket (Change) does not turn it back on.
+                cloudStore.update { done.copy(chargingOnly = it.chargingOnly) }
                 configStore.update { it.withCloud(BackupTargetIds.cloud(done.host, done.bucket, done.prefix), done.displayName) }
                 if (old != null && DriveGrants.canRelease(old, drives, null)) withContext(Dispatchers.IO) { SafGrants.release(context, old) }
                 BackupOutcomes.consumed(context)
@@ -250,10 +251,18 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
             val name = withContext(Dispatchers.IO) { DriveGrants.nameFor(chosen, DriveSource.rootName(context, chosen)) }
             val store = configState ?: return@launch
             val before = store.flow.value.treeUri
+            val leftCloud = store.flow.value.cloudTarget
             // A run going to the old destination ends first: it must not write on while the choice changes under it, and work that waits
             // for the cloud's rules (an unmetered network, the charger) must not be left to start for the drive.
             if (store.flow.value.endsWorkWhenChangedTo(chosen)) withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
             store.update { it.withDestination(chosen, name) }
+            if (leftCloud != null) {
+                // A drive replaces the bucket: the bucket's key, its recovery code and the consent do not stay on a phone that no longer uses it (the same as "Stop using"),
+                // and the page says so. Setting it up again takes its key and the recovery code.
+                val forgotten = withContext(Dispatchers.IO) { CloudStores.forget(context, leftCloud) }
+                if (forgotten) cloudState?.update { CloudConfig() }
+                scope.launch { snackbar.showSnackbar(if (forgotten) CloudText.LEFT_CLOUD else CloudText.COULD_NOT_FORGET) }
+            }
             if (before != null && before != chosen && DriveGrants.canRelease(before, drives, chosen)) {
                 withContext(Dispatchers.IO) { SafGrants.release(context, before) }
             }
@@ -547,7 +556,12 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                         withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
                         if (wasCloud) {
                             // The key, the code and what belongs to that bucket's keys go from this phone, and so do the ledger's rows for it; the bucket is left as it is.
-                            withContext(Dispatchers.IO) { CloudStores.forget(context, cloudTarget) }
+                            // A phone with no room to clear the ledger forgets nothing at all, and says so: never a bucket whose key is gone and whose rows are not.
+                            val forgotten = withContext(Dispatchers.IO) { CloudStores.forget(context, cloudTarget) }
+                            if (!forgotten) {
+                                launch { snackbar.showSnackbar(CloudText.COULD_NOT_FORGET) }
+                                return@launch
+                            }
                             cloudState?.update { CloudConfig() }
                         }
                         configState?.update { it.withoutDestination() }

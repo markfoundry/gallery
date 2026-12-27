@@ -29,6 +29,24 @@ class CloudSessionWiringTest {
     }
 
     @Test
+    fun forgettingABucketClearsTheLedgerFirstSoAFullPhoneLeavesTheKeyWhereItWasAndTheWordsSayWhy() {
+        val forget = session.substringAfter("fun forget(context: Context, targetId: String?): Boolean {").substringBefore("\n    }\n")
+        assertTrue("the one step that can fail goes first", forget.indexOf("forgetLedger(context, it)") in 0 until forget.indexOf("secrets(context).clear()"))
+        assertTrue(forget.contains("catch (e: LedgerFull)") && forget.contains("return false"))
+        val entry = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
+        assertTrue("the Stop using flow keeps the choices when nothing was forgotten", entry.contains("if (!forgotten) {") && entry.contains("CloudText.COULD_NOT_FORGET"))
+    }
+
+    @Test
+    fun choosingADriveOverABucketForgetsTheBucketsKeyAndConsentAndSaysSoAndChangeKeepsTheChargerRule() {
+        val entry = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
+        val pick = entry.substringAfter("val leftCloud = store.flow.value.cloudTarget").substringBefore("BackupOutcomes.consumed(context)")
+        assertTrue("only when the destination that was left was a bucket", pick.contains("if (leftCloud != null) {"))
+        assertTrue(pick.contains("CloudStores.forget(context, leftCloud)") && pick.contains("cloudState?.update { CloudConfig() }") && pick.contains("CloudText.LEFT_CLOUD"))
+        assertTrue("Change does not turn \"Only while charging\" back on", entry.contains("cloudStore.update { done.copy(chargingOnly = it.chargingOnly) }"))
+    }
+
+    @Test
     fun forgettingABucketAlsoClearsTheLedgerRowsOfItsTarget() {
         assertTrue(session.contains("targetId?.let { forgetLedger(context, it) }"))
         assertTrue(session.contains("BackupStores.ledger(context.applicationContext).clear(targetId)"))

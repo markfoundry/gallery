@@ -5,6 +5,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.ProviderException
 import java.util.Base64
 import org.json.JSONException
 import org.json.JSONObject
@@ -16,23 +17,32 @@ import org.json.JSONObject
  * of the phone (the folder is outside every backup domain). [Saved.toString] hides everything.
  */
 class CloudSecrets(private val file: File, private val deviceKey: DeviceKey) {
-    class Saved(val keyId: String, val secret: String, val code: CloudCode, val master: ByteArray) {
+    /**
+     * [targetId] is the destination these secrets are for ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]: host, bucket and folder), kept **inside** the
+     * sealed file: the choices in `files/cloud.json` and `files/backup.json` are written later and by other code, and a process death between them must not
+     * pair the old destination with the new key. Empty for a file that has none (made by an earlier build), which is refused like a mismatch.
+     */
+    class Saved(val keyId: String, val secret: String, val code: CloudCode, val master: ByteArray, val targetId: String = "") {
         override fun toString(): String = "CloudSecrets.Saved(hidden)"
     }
 
     fun exists(): Boolean = file.isFile
 
     @Throws(IOException::class)
-    fun save(keyId: String, secret: String, code: CloudCode, master: ByteArray) {
+    fun save(keyId: String, secret: String, code: CloudCode, master: ByteArray, targetId: String) {
         val json = JSONObject()
             .put("k", keyId)
             .put("s", secret)
             .put("c", code.text)
             .put("m", Base64.getEncoder().encodeToString(master))
+            .put("t", targetId)
             .toString().toByteArray(Charsets.UTF_8)
         val sealed = try {
             deviceKey.seal(json, AD)
         } catch (e: GeneralSecurityException) {
+            throw IOException("could not seal the secrets", e)
+        } catch (e: ProviderException) {
+            // The Keystore itself failed (a key that could not be made, a locked or broken store): the caller ends in words, never in a crash.
             throw IOException("could not seal the secrets", e)
         } finally {
             json.fill(0)
@@ -54,7 +64,7 @@ class CloudSecrets(private val file: File, private val deviceKey: DeviceKey) {
             try {
                 val o = JSONObject(String(plain, Charsets.UTF_8))
                 val code = (CloudCode.parse(o.getString("c")) as? CloudCode.Parsed.Ok)?.code ?: return null
-                Saved(o.getString("k"), o.getString("s"), code, Base64.getDecoder().decode(o.getString("m")))
+                Saved(o.getString("k"), o.getString("s"), code, Base64.getDecoder().decode(o.getString("m")), o.optString("t"))
             } finally {
                 plain.fill(0)
             }
@@ -65,6 +75,8 @@ class CloudSecrets(private val file: File, private val deviceKey: DeviceKey) {
         } catch (e: IOException) {
             null
         } catch (e: IllegalArgumentException) {
+            null
+        } catch (e: ProviderException) {
             null
         }
     }
