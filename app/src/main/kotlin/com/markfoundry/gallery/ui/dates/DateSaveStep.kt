@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.dates
 
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -96,6 +97,8 @@ internal fun WhereStep(
         shape = GalleryShape.xl,
         title = { Text(DateEditText.WHERE) },
         text = {
+            // System Back is the Back button: one step, to the time (core-17).
+            BackHandler(onBack = onBack)
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
                 if (newDate != null) Text(newDate, style = MaterialTheme.typography.bodyLarge)
                 rows()
