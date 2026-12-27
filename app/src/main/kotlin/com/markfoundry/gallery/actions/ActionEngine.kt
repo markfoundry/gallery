@@ -36,9 +36,10 @@ interface LibraryPort {
 
     /**
      * [delete], only while [item] is still in the Trash, in the same write (a photo another app restored a moment ago is a live
-     * photo now): false when it is not there any more, or the system refused. The default is [delete] without that condition.
+     * photo now): false when it is not there any more, or the system refused. No default: a port that cannot make the delete
+     * conditional must say so here, never fall back to [delete].
      */
-    fun deleteIfTrashed(item: MediaItem): Boolean = delete(item)
+    fun deleteIfTrashed(item: MediaItem): Boolean
 
     /**
      * Of [items], the ids that are in the Trash right now (read from the library, not from a screen's list). Throws when
@@ -83,8 +84,9 @@ interface ActionUi {
  *   a Cancel. `MediaStoreTrasher` (the Vault) waits for it. A Restore or delete asked in turns (below) is the exception: each
  *   answer calls it on the phone and the engine once more at the end (only a refresh; the Vault's Trash never goes in turns).
  * - Without media management, or for items the system refused, there is ONE system dialog for all of them; a Restore or a
- *   permanent delete of more than [maxUris] (Android 16 takes no more in one request) asks in turns of that many instead, one
- *   after the other, and stops at the first turn that did not all happen, saying how far it got ([ActionUi.stopped]).
+ *   permanent delete of more than [maxUris] (Android 16 takes no more in one request), or a permanent delete that left some out
+ *   (restored meanwhile), asks in turns of that many instead, one after the other, and stops at the first turn that did not all
+ *   happen, saying how far it got ([ActionUi.stopped]).
  * - Cancel stops between items; what was done stays done and is reported ([ActionUi.stopped]); a cancelled share
  *   deletes the copies it made and opens nothing.
  */
@@ -106,8 +108,10 @@ class ActionEngine(
      * ([ActionUi.trashUnreadable]). [onFiltered] gets the items that are really going, before any is deleted, for whatever
      * must follow the real list and not the screen's (a "Deleted N" count, the recently-deleted ids). The Trash is read again before
      * each chunk of a direct delete, before the system dialog gets what the direct writes could not do, and before each turn, and a
-     * direct delete deletes only an item still in the Trash ([LibraryPort.deleteIfTrashed]): a photo restored meanwhile is left
-     * out. Some left out and some for the dialog: it asks in turns, so the end can say how many were deleted. [onStopped] runs (on
+     * direct delete deletes only an item still in the Trash ([LibraryPort.deleteIfTrashed]): a photo restored before then is left
+     * out. Android's own delete dialog is not conditional: one restored while that dialog is up (up to 10 minutes a turn) is
+     * deleted when the user allows it. Some left out and some for the dialog: it asks in turns, so the end can say how many were
+     * deleted. [onStopped] runs (on
      * the main thread) when the end is the engine's own (left out, declined, a Trash that could not be read, Cancel), so a screen
      * does not also say its own count.
      */
@@ -388,7 +392,10 @@ class ActionEngine(
         /** Android 16 (target 36) takes at most this many Uris in one Trash, Restore or delete request (design 4.1). */
         const val MAX_URIS = 2000
 
-        /** The kinds that ask in turns when they are bigger than [MAX_URIS]: Restore, and the Trash screen's permanent delete. */
+        /**
+         * The kinds that ask in turns when they are bigger than [MAX_URIS] (Restore, and the Trash screen's permanent delete), or, for a
+         * permanent delete, when some were left out, so the end says how many were deleted.
+         */
         private val IN_TURNS = setOf(BulkKind.RESTORE, BulkKind.DELETE)
 
         /** After an answer the library may take a moment to show it: read this many times, this far apart. */

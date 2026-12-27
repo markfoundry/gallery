@@ -142,6 +142,42 @@ class FreeUpMoverTest {
     }
 
     @Test
+    fun aDiskThatFillsBetweenBatchesKeepsTheCountsAndTheIdOfWhatMoved() {
+        for (full in listOf(1, 2)) { // before batch 2 of 2, and before batch 3 of 3
+            val t = TemporaryFolder().apply { create() }
+            val s = storeIn(t.root)
+            val l = FakeLibrary(clock)
+            val c = FakeCopies()
+            val ids = 1L..(full + 1).toLong()
+            for (id in ids) {
+                val bytes = FakeLibrary.bytesOf(id, 64)
+                val item = l.add(id, bytes)
+                val row = l.entries.getValue(id).row
+                c.files["2025/11/${item.name}"] = bytes.copyOf()
+                s.put(FreeUpRecord(dest.target, dest.stamp, id, item.relativePath + item.name, item.name, item.relativePath, item.mime, false, false,
+                    row.sizeBytes, row.modifiedSec * 1000, row.generation, Fingerprint.of(bytes.inputStream()).sha256, "2025/11/${item.name}", false,
+                    item.takenMs, "", FreeUpState.VERIFIED, verifiedAt = clock.t - 60_000))
+            }
+            val q = FakeRequests(l)
+            val m = FreeUpMover(s, l, c, FreeUpRunning(), clock::now, pause = { clock.t += it; yield() }, batchSize = 1)
+            val r = runBlocking {
+                withTimeout(20_000) {
+                    m.move(q, { false }) { p ->
+                        if (p.moved == full) File(s.dir, FreeUpStore.JOURNAL).let { j -> j.delete(); assertTrue(j.mkdirs()) }
+                    }
+                }
+            }
+            assertEquals(MoveEnd.NO_ROOM, r.end)
+            assertEquals(full, r.moved) // what is in Trash, still said: Open Trash and Put them back stay
+            assertEquals(1, r.notMoved) // the batch that could not be written, and none after it
+            assertTrue(r.batch.isNotEmpty())
+            assertEquals(full, q.trashCalls.size)
+            assertEquals(ids.map { it <= full }, ids.map { l.trashed(it) })
+            t.delete()
+        }
+    }
+
+    @Test
     fun whenTrashCannotBeReadTheRowValuesDecideAfterTheMove() {
         lib.trashReadable = false
         checked(1L..2L)

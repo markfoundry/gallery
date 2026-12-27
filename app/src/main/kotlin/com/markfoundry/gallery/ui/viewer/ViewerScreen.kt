@@ -926,7 +926,8 @@ private fun ViewerContent(
                                 }
                             } else {
                                 pending = Pending(item, sessionIndexOf(item), Change.DELETED)
-                                actions.deletePermanently(listOf(item))
+                                // Only while it is still in the Trash: restored meanwhile, it is a live photo.
+                                actions.deletePermanently(listOf(item), onlyStillTrashed = true)
                             }
                         }
                     }
@@ -976,7 +977,7 @@ private fun ViewerContent(
                 confirmDelete = null
                 haptics.perform(HapticFeedbackType.Confirm)
                 pending = Pending(item, sessionIndexOf(item), Change.DELETED)
-                actions.deletePermanently(listOf(item))
+                actions.deletePermanently(listOf(item), onlyStillTrashed = true)
             },
             onDismiss = { confirmDelete = null },
             freedUp = confirmNote?.line(ofOne = true),

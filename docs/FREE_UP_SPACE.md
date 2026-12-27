@@ -13,7 +13,8 @@ drive, a memory card or a Samsung phone (section 11). Round 2 (27 Dec, after the
 9 and listed with its interface changes in section 8.1; round 3 (27 Dec, after the second review: 1 P1, 6 P2 and P3s) likewise, its
 interface changes in section 8.2; round 4 (27 Dec, after the third review: 1 P2, 7 P3) likewise, its additions in section 8.3;
 round 5 (27 Dec, after the fourth review: 2 P2, 10 P3) likewise, its additions in section 8.4 and what is left in section 12; round
-6, the final engine round (27 Dec, after the fifth review: 1 P2, 8 P3), its additions in section 8.5.
+6 (27 Dec, after the fifth review: 1 P2, 8 P3), its additions in section 8.5; round 7, the last (27 Dec, after the sixth review: 1 P2,
+7 P3), its changes in section 8.6.
 
 ## 1. Owner decisions this is built to
 
@@ -178,8 +179,11 @@ Recovery (`FreeUpRecovery`, at the shell's start in `rememberMediaActions` and w
 the bytes; it never sends a Trash request. It reads the rows of the records that can still change only (`MOVING`, `IN_TRASH`,
 `EMPTYING`, `VERIFIED` asked for once, and `LEFT` changed while moved), in one query. `MOVING` in Trash is checked there (below)
 and becomes `IN_TRASH`, or `LEFT` with "changed while moved"; `MOVING` not in Trash waits two minutes (a dialog may still be
-answered), then is `VERIFIED` again with its `sentAt` and `batch` kept; `MOVING` whose row is gone is `LEFT`; a MediaStore
-that does not answer changes nothing.
+answered), then is `VERIFIED` again with its `sentAt` and `batch` kept, unless its row is no longer the one checked (size,
+`DATE_MODIFIED` or `GENERATION_MODIFIED` differ: edited while the dialog was up, or put back after it changed while that write
+failed): then it is `NO_MATCH` / `PHOTO_CHANGED` with its request kept (round 7; it was `VERIFIED` with the old hash and counted
+as checked for up to a day), and a late Allow that still trashes it is checked in Trash and put back like any other
+(`FreeUpRecord.changedAfterAsking`); `MOVING` whose row is gone is `LEFT`; a MediaStore that does not answer changes nothing.
 
 - **`IN_TRASH` is checked every time** against its row: it stays ours only while the row is in Trash with the checked size and
   `DATE_MODIFIED` (trashing changes neither, measurement 2) and, when one was kept, the same `DATE_EXPIRES` (a second trash
@@ -291,10 +295,14 @@ photo changed since its check, found at the gate, is counted once, in `MoveResul
 Restore is declined (still in Trash with no checked copy) is counted in `changed` (round 5), at the gate and after a batch.
 With a full disk (`FreeUpStoreFull`) Put them back goes on (round 5): putting back is the safe way, so a record that cannot be
 written does not stop the request, its counts come from the records as settled, and the next settle files them again from
-MediaStore. The same holds for a batch's settle (round 6): a disk that fills while the dialog is up no longer ends the move
+MediaStore. Put them back settles first (round 7, `FreeUpService.putBack`): what a full disk or a kill left `MOVING` is filed
+from MediaStore, so a photo in Trash is under its record when it looks. The same holds for a batch's settle (round 6): a disk that fills while the dialog is up no longer ends the move
 before a photo that changed while moved is taken out of Trash. The move then ends `NO_ROOM` with the batch's counts (moved,
 put back), never `DONE`; its records stay `MOVING` on disk, which recovery settles again and a delete confirm treats as unknown
-(until then Put them back finds nothing of that batch in Trash under its records). The Trash
+(Put them back settles them first). A disk that fills between batches (the next batch's first write) ends the move `NO_ROOM`
+too, with what the batches before it moved and the move's id (round 7: it gave a bare `NO_ROOM`, "nothing was moved", with no
+Open Trash and no Put them back though those photos were in Trash); the batch that could not be written and the rest are
+counted as not moved. The Trash
 screen's own Restore and Empty go through `ActionEngine`, which asks in turns of 2,000 (`ActionEngine.MAX_URIS`) for a Restore
 or a permanent delete bigger than that, counts what really left the Trash after each answer, stops at the first turn that did
 not all happen and says how far it got ("Restored 2,000 of 4,500 items", "Deleted ..."); up to 2,000 it is one request, as
@@ -313,7 +321,9 @@ there with its reason: "Could not read the Trash, so it stopped: deleted 50 of 1
 total)`, `ActionText.trashUnreadableAfter`). The engine calls `onStopped` whenever it says "X of Y" itself (left out, a lost
 Trash read, declined, Cancel), and the Trash screen then says no "Deleted N" of its own (round 5; that count came from the
 first look). The screen reads that after the engine's job ends (`job?.join()`): during a long direct delete the list can
-refresh before the engine's end. A Trash request of more than 2,000 (the Vault's move) is still one request, not changed here.
+refresh before the engine's end. The viewer's Delete permanently (an item in the Trash) asks for the same check (round 7,
+`onlyStillTrashed = true`); its Remove from library, for a photo whose file is gone, does not. Android's own delete dialog is
+not conditional (section 12). A Trash request of more than 2,000 (the Vault's move) is still one request, not changed here.
 
 A batch that does not end `DONE` ends the move. `MoveResult` counts only what MediaStore holds afterwards: `moved`,
 `movedBytes`, `trashEndsSec` (the earliest date Android empties them), what was not moved and why, and the move's `batch`
@@ -530,9 +540,19 @@ would break.
 | `LibraryPort` | `fun deleteIfTrashed(item): Boolean`, by default `delete(item)`; the phone's port deletes with `is_trashed = 1`. The engine uses it for a delete with `onlyStillTrashed` |
 | behaviour | `ActionEngine`: what goes to the dialog is read against the Trash first; some left out with some for the dialog ask in turns and end with "X of Y"; `onStopped` also runs when the Trash could not be read at the first look. `MediaActions`: a Trash read covers the given ids only. `FreeUpCounts.trashNote` and the service's note: a `MOVING` record among the ids makes the note unknown. `FreeUpMover`: a batch's settle goes on with a full disk, puts the changed ones back and ends `NO_ROOM` with its counts. `StartUp.putBackOnce`: checks it is still wanted after the delay |
 
+### 8.6 Changes in round 7 (off 03a51c67)
+
+| Where | What |
+|---|---|
+| `LibraryPort.deleteIfTrashed` | **breaking for ports:** the default (`delete(item)`) is gone, so every `LibraryPort` must implement it. In this branch the phone's port and `ActionEngineTest.FakeLibrary` do (the test's other ports delegate to that fake); no test fake had to change this round |
+| `RecoveryOutcome` | `changedSinceCheck: Int = 0` (at the end): `MOVING` records filed `NO_MATCH` because their row changed |
+| `FreeUpRecord` | `changedAfterAsking: Boolean` (a getter): `NO_MATCH` / `PHOTO_CHANGED` with a request sent |
+| `FreeUpCounts` | `atDelete(records, ids)`: the records a delete note is made of, used by `trashNote` and the service |
+| behaviour | a disk that fills between batches ends `NO_ROOM` with the earlier batches' counts and the move's id; `putBack` settles first; a changed `MOVING` row outside Trash is `NO_MATCH`, its late Allow still caught; the viewer's Delete permanently deletes only what is still in the Trash |
+
 ## 9. Tests
 
-JVM tests in `app/src/test/kotlin/com/markfoundry/gallery/freeup/` (187) on fakes (`FreeUpFixtures.kt`: a library with real
+JVM tests in `app/src/test/kotlin/com/markfoundry/gallery/freeup/` (189) on fakes (`FreeUpFixtures.kt`: a library with real
 bytes, hooks at named moments, a redacted view without location access; requests that Allow, Deny, give no answer, cannot
 be shown, say yes but move nothing, or move with no answer seen; as on the phone, an answer lands after the request is out, at
 the caller's next look at the library, and one that cannot be shown counts at once; rows with no size, which a single read
@@ -583,6 +603,11 @@ cannot read and a batch read leaves out, as on the phone; a drive over `FakeDocu
 | a full disk while the dialog is up, a MOVING record at delete time (review 6 P3 5) | `FreeUpMoverTest.aFileEditedWhileTheDialogIsUpIsPutBackEvenWhenThePhoneRunsOutOfRoom`; `FreeUpCountsTest.theNoteVouchesOnlyForRowsStillAsFreeUpSpaceLeftThem`; the service's filter by `FreeUpGuardsTest.everyPermanentDeleteOfAnItemItMovedAsksWithWhenItsCopyWasChecked` only |
 | a start-up put back with no delay on a closed screen (review 6 P3 8) | `FreeUpRecoveryTest.aPutBackLaunchedFromAScreenAlreadyClosedGivesTheOfferBackAndOneSentKeepsIt` |
 | the unreadable Trash's end (review 6 P3 9) | `ActionEngineTest.ifTheTrashCannotBeReadNoItemIsDeletedAndTheScreenSaysSo` (`onStopped` and `onFiltered` by name) |
+| a disk that fills between batches (review 6 P2) | `FreeUpMoverTest.aDiskThatFillsBetweenBatchesKeepsTheCountsAndTheIdOfWhatMoved` (batch 2 of 2, batch 3 of 3) |
+| Put them back after a full disk (review 6 P3 5) | the service's settle first by `FreeUpGuardsTest.theShellPutsBackAtStartWhatChangedWhileMovedAfterSayingWhyOnceAProcess` only |
+| a MOVING photo changed outside the Trash (review 6 P3 6) | `FreeUpRecoveryTest.aMovingPhotoThatChangedOutsideTheTrashIsNoLongerCheckedAndALateAllowIsStillCaught` |
+| one filter for the delete note (review 6 P3 7) | `FreeUpCountsTest.theNoteVouchesOnlyForRowsStillAsFreeUpSpaceLeftThem` (through `trashNote`); the service's use by `FreeUpGuardsTest.everyPermanentDeleteOfAnItemItMovedAsksWithWhenItsCopyWasChecked` only |
+| the viewer's Delete permanently | `TrashDeleteGuardTest.theViewersDeletePermanentlyTakesThePhotoOnlyWhileItIsStillInTheTrash` only (Compose wiring) |
 | a check held back by a waiting one (review 5 P3 11) | `FreeUpRulesTest.aCheckStartsOnlyUnderTheChoicesTheMoveWillUse` (`replacesCheck`); the wiring by `FreeUpGuardsTest.aCheckStartsOnlyWhenTheStoreKeepsItsChoices`, `aCheckThatFindsTheEngineHeldRunsAgainAndTheChoicesAreSavedOffTheMainThread` only |
 | 1, 2, 16 the cloud | not built here |
 
@@ -653,6 +678,11 @@ read, V5a to V5e the full disk, its `NO_ROOM` end and the `MOVING` note, V8 the 
 `onStopped`), and 12 earlier edits whose code round 6 touched (four repointed: SA6, T1b, T3a, U6; T1b's first rewrite did not
 compile and was reworded as a catch that rethrows), with U5a and U5b again after the `NO_ROOM` end. All 27 went red. Guard-only in round 6: V1c and V4 (the phone's port) and
 V5d (the service's note filter). 270 edits in the file.
+
+**Round 7** (27 Dec, same tool and rules). 8 `W1a` to `W5` edits, one per round-7 fix (the default's removal is checked by the
+compiler, not by an edit), each putting the old behaviour back, and 8 earlier edits whose code round 7 touched (two repointed:
+S9a, and V5d, which now swaps the shared filter for a filter of the service's own). All 16 went red. Guard-only in round 7: W2
+(Put them back settles first), W5 (the viewer's flag) and V5d. 278 edits in the file.
 
 ## 10. Measured on the emulator
 
@@ -742,6 +772,15 @@ Left after round 5, the last engine round. Each keeps photos (doubt keeps) unles
   copy until its row reads again, the user restores it, or Android empties it after 30 days; a delete of it asks with the
   unknown line (`FreeUpMoverTest.aChangedPhotoWhoseTrashRowHasNoSizeStaysWhereItIsAndMakesTheConfirmAsk`).
 - **A Trash request of more than 2,000** (the Vault's move) is one request; Android 16 would refuse it.
+- **Android's delete dialog is not conditional** (`createDeleteRequest`): a photo another app restores while that dialog is up
+  (up to 10 minutes a turn) is deleted when the user taps Allow. The engine reads the Trash right before each dialog, not during.
+- **The app-wide bulk-action lock is held while the user answers a dialog**, at their own pace: for a permanent delete that
+  asks in turns, which since round 6 includes a one-photo delete whenever something was left out (before, only deletes over
+  2,000). Restore, Empty trash, the Vault's Trash and a Free up move wait behind it. `MediaActions.ask` ends on any dialog
+  answer in the process, also an `askWrite` one (which does not take that lock), so it can say "X of Y" while its own dialog is
+  still up.
+- **A photo moved by a batch whose settle could not be written and then deleted from Trash before any settle** is `LEFT` /
+  `GONE` at the next settle, never `FREED`: it is not counted as freed (a delete of it asked with the unknown line).
 - **A declined start-up put back is asked again only in the next process** (once a process, by design). Likewise when the
   shell is recreated while its Restore request is out: the request counts as sent, so this process does not offer it again
   even if the recreation took the dialog away (review 6 P3 6).

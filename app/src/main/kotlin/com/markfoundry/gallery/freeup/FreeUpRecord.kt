@@ -139,6 +139,9 @@ data class FreeUpRecord(
     /** A Trash request was sent for it once: if it is ever found in Trash, its bytes there decide whether it is ours. */
     val askedOnce: Boolean get() = sentAt > 0
 
+    /** Kept because its photo changed after its request went out: a late Allow of that request may still trash it. */
+    val changedAfterAsking: Boolean get() = state == FreeUpState.NO_MATCH && why == FreeUpWhy.PHOTO_CHANGED && askedOnce
+
     /** Moved to Trash by Free up space after it changed since its check: no checked copy, and to be put back. */
     val isChangedLeft: Boolean get() = state == FreeUpState.LEFT && why == FreeUpWhy.CHANGED_WHILE_MOVED
 

@@ -85,6 +85,24 @@ class FreeUpRecoveryTest {
     }
 
     @Test
+    fun aMovingPhotoThatChangedOutsideTheTrashIsNoLongerCheckedAndALateAllowIsStillCaught() {
+        lib.add(1)
+        store.put(recordOf(1, FreeUpState.MOVING))
+        lib.edit(1) // edited while the dialog was up (or put back after it changed, the write of that lost)
+        clock.t += com.markfoundry.gallery.convert.TrashWait.TIMEOUT_MS
+        val r = recovery(startMs = clock.t - com.markfoundry.gallery.convert.TrashWait.TIMEOUT_MS)
+        assertEquals(1, r.recover(dest).changedSinceCheck)
+        val after = store.get(dest.target, 1)!!
+        assertEquals(FreeUpState.NO_MATCH, after.state) // not "checked": its old hash proves nothing now
+        assertEquals(FreeUpWhy.PHOTO_CHANGED, after.why)
+        assertTrue(after.askedOnce)
+        // The dialog is answered after all: the changed photo in Trash is caught and put back, never left there.
+        lib.trash(1)
+        assertEquals(1, recovery().recover(dest).changedWhileMoved)
+        assertTrue(store.get(dest.target, 1)!!.isChangedLeft)
+    }
+
+    @Test
     fun aDialogAnsweredAfterTheKillLandsInTrashAndIsCheckedThere() {
         lib.add(1)
         store.put(recordOf(1, FreeUpState.MOVING))
