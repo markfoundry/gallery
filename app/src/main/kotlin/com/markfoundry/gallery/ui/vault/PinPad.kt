@@ -299,7 +299,8 @@ internal fun PinLayout(
         val headerH = (h - pinH - keypadH - footerH).coerceAtLeast(0)
         val headerPlaced = headerSlot.map { it.measure(Constraints(minWidth = w, maxWidth = w, minHeight = 0, maxHeight = headerH)) }
         layout(w, h) {
-            headerPlaced.forEach { it.place(0, 0) }
+            // A short header (the confirm step, the unlock page) sits in the middle of the room above the dots, not at its top edge.
+            headerPlaced.forEach { it.place(0, VaultLogic.headerTop(headerH, it.height)) }
             var y = headerH
             for (group in listOf(pinPlaced, keypadPlaced, footerPlaced)) {
                 for (p in group) p.place((w - p.width) / 2, y)
