@@ -241,7 +241,7 @@ MUTATIONS = [
     ("S8a a note dated ahead counts", [(F + "FreeUpRules.kt", "it.atMs in 1..nowMs", "it.atMs > 0")], []),
     ("S8b a note of another boot counts", [(F + "FreeUpRules.kt", "boot != null && it.boot == boot && ", "")], []),
     ("S8c a new boot waits a minute", [(F + "FreeUpStore.kt", "if (last != null && last.optInt(\"boot\", -1) == boot && atMs", "if (last != null && atMs")], []),
-    ("S9a rows of every asked record", [(F + "FreeUpRecovery.kt", "it.state in looked || (it.state == FreeUpState.VERIFIED && it.askedOnce) || it.isChangedLeft", "it.state in looked || it.askedOnce || it.isChangedLeft")], []),
+    ("S9a rows of every asked record", [(F + "FreeUpRecovery.kt", "it.state in looked || (it.state == FreeUpState.VERIFIED && it.askedOnce) || it.changedAfterAsking || it.isChangedLeft", "it.state in looked || it.askedOnce || it.isChangedLeft")], []),
     ("S9b a deleted changed one stays looked up", [(F + "FreeUpRecovery.kt", "                changes += r.copy(why = FreeUpWhy.GONE)\n                out\n", "                out\n")], []),
     ("S10 restore race is LEFT", [(F + "FreeUpMover.kt", "                row == null && r.state == FreeUpState.IN_TRASH -> r.copy(state = FreeUpState.FREED, why = null, freedAt = now())\n", "")], []),
     ("S11 a held check succeeds", [(F + "FreeUpWorker.kt", "if (result.busy) return@withContext Result.retry()", "if (result.busy) return@withContext Result.success()")], []),
@@ -320,9 +320,18 @@ MUTATIONS = [
     ("V5e a full disk at the settle ends done", [(F + "FreeUpMover.kt", "        if (!written) return MoveEnd.NO_ROOM\n", "")], []),
     ("V5b a MOVING record is a known note", [(F + "FreeUpCounts.kt", "asked.any { it.mediaId !in rows || it.state == FreeUpState.MOVING }", "asked.any { it.mediaId !in rows }")], []),
     ("V5c counts leave MOVING out", [(F + "FreeUpCounts.kt", "it.isChangedLeft || it.state == FreeUpState.MOVING) }", "it.isChangedLeft) }")], []),
-    ("V5d service leaves MOVING out", [(F + "FreeUp.kt", "it.isChangedLeft || it.state == FreeUpState.MOVING) }", "it.isChangedLeft) }")], []),
+    ("V5d service leaves MOVING out", [(F + "FreeUp.kt", "val asked = FreeUpCounts.atDelete(all, ids)", "val asked = all.filter { it.mediaId in ids && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft) }")], []),
     ("V8 no check after the start-up delay", [(F + "FreeUpRecovery.kt", "            currentCoroutineContext().ensureActive()\n", "")], []),
     ("V9 unreadable Trash not told to the screen", [(A + "ActionEngine.kt", "                    ui.changed()\n                    onStopped()\n                    ui.trashUnreadable()\n", "                    ui.changed()\n                    ui.trashUnreadable()\n")], ["com.markfoundry.gallery.actions.ActionEngineTest"]),
+    # Round 7.
+    ("W1a no room between batches loses the counts", [(F + "FreeUpMover.kt", "            } catch (e: FreeUpStoreFull) {\n                // No room for the list before", "            } catch (e: TargetUnavailable) {\n                // No room for the list before")], []),
+    ("W1b no room keeps no earlier batch", [(F + "FreeUpMover.kt", "tally = before.copy(end = MoveEnd.NO_ROOM, notMoved = before.notMoved + batches.drop(n).sumOf { it.size })", "tally = Tally(end = MoveEnd.NO_ROOM)")], []),
+    ("W2 put back does not settle first", [(F + "FreeUp.kt", "        settle(destination().first)\n        restorer().putBack(requests, batch)", "        restorer().putBack(requests, batch)")], []),
+    ("W3a a changed MOVING row is checked again", [(F + "FreeUpRecovery.kt", "            row.sizeBytes != r.sizeBytes || row.modifiedSec * 1000 != r.modifiedMs || row.generation != r.generation -> {", "            false -> {")], []),
+    ("W3b generation not compared", [(F + "FreeUpRecovery.kt", " || row.generation != r.generation -> {", " -> {")], []),
+    ("W3c a late Allow of a changed one not caught", [(F + "FreeUpRecovery.kt", "FreeUpState.NO_MATCH -> if (r.changedAfterAsking && rowOf(r).getOrNull()?.trashed == true) {", "FreeUpState.NO_MATCH -> if (false) {")], []),
+    ("W3d its row not read", [(F + "FreeUpRecovery.kt", " || it.changedAfterAsking || it.isChangedLeft }", " || it.isChangedLeft }")], []),
+    ("W5 viewer deletes whatever the Trash", [(M + "ui/viewer/ViewerScreen.kt", "                actions.deletePermanently(listOf(item), onlyStillTrashed = true)\n            },", "                actions.deletePermanently(listOf(item))\n            },")], ["com.markfoundry.gallery.ui.albums.TrashDeleteGuardTest"]),
 ]
 
 def run(cmd, **kw):
