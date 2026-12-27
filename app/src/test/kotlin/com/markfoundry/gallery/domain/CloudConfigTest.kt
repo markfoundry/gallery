@@ -19,6 +19,15 @@ class CloudConfigTest {
     }
 
     @Test
+    fun aDestinationIsUsableOnlyWithAHostABucketAndARegion() {
+        assertTrue(config.configured)
+        assertFalse(config.copy(host = "").configured)
+        assertFalse(config.copy(bucket = "").configured)
+        assertFalse(config.copy(region = "").configured)
+        assertFalse("consent alone is not a destination", config.copy(region = "").withConsent(true).allowed)
+    }
+
+    @Test
     fun consentIsForOneHostAndOneBucketAndChangingEitherTakesItAway() {
         assertFalse(config.allowed)
         val on = config.withConsent(true)
