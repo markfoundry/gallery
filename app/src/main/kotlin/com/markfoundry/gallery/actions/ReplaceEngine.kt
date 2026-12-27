@@ -129,7 +129,7 @@ sealed interface ReplaceOutcome {
  * the editor, "Write to the file" for dates and location. Every path keeps these rules:
  * 1. Nothing is touched until the new file opens, there is room, and an exact copy of the original is on disk in
  *    the app ([OriginalBackups]), synced and checked against the original's size and SHA-256, with a checked copy of the new
- *    file beside it ([OriginalBackups.editFile]: what a recovery tells a cut-short write by).
+ *    file beside it ([OriginalBackups.editFile]: what a recovery tells a cut-short write by; an Undo's new file is the kept one, there already).
  * 2. The write goes straight through when the app may write (media management, or a grant from an earlier system
  *    dialog), else after the system dialog ([OriginalPort.ask]); a SecurityException is thrown before any byte moves.
  * 3. Afterwards the original is read back: its bytes must be exactly the new file's and it must open. Anything else
@@ -367,9 +367,18 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             !pending.isFile || Fingerprint.of(pending) != note.original -> settleBroken(note.id, older, now)
             else -> {
                 // What the photo holds is judged against the pending copy (the original, or the first edit of a chained write) and the new bytes
-                // the write was putting over it (kept beside it, and trusted only while they are what the note says).
-                val edit = backups.editFile(note.id).takeIf { it.isFile && runCatching { Fingerprint.of(it) }.getOrNull() == note.target }
-                when (judge(item, note, listOfNotNull(pending, edit), now)) {
+                // the write was putting over it, each trusted only while it is exactly what the note says: the copy kept beside the pending
+                // one, or for an Undo the kept file itself (what an Undo writes; it keeps no second copy), at any hour.
+                fun holdsTarget(file: File) = file.isFile && runCatching { Fingerprint.of(file) }.getOrNull() == note.target
+                val edit = backups.editFile(note.id).takeIf(::holdsTarget)
+                    ?: backups.keptFile(note.id).takeIf { note.older?.original == note.target && holdsTarget(it) }
+                // A write note an older build left has no copy of the new bytes at all (one that is there but does not match proves nothing,
+                // and is no older build's): a start of them cannot be proved ours, and is not taken for another app's save either.
+                val legacy = edit == null && !backups.editFile(note.id).exists()
+                val judgment = judge(item, note, listOfNotNull(pending, edit), now).let {
+                    if (it == Judgment.FOREIGN && legacy && now.size <= note.target.size) Judgment.UNPROVEN else it
+                }
+                when (judgment) {
                     Judgment.UNKNOWN -> return false
                     Judgment.FOREIGN -> {
                         // The pending copy is the only complete copy of what was there before our write, and the photo is another app's
@@ -381,13 +390,13 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                     }
                     // Our own write cut short: nothing in it is worth a copy, the original goes back over it.
                     Judgment.OURS -> Unit
+                    // Probably ours, not proved: what the photo holds is saved as a copy before the original goes over it, so nothing that
+                    // was there is lost either way. When that cannot be done the note waits.
+                    Judgment.UNPROVEN -> if (!saveHeld(item, now)) return false
                 }
-                if (backups.pendingSaved(note.id)) {
-                    // A settle saved the pending copy and left the photo as it was, then could not write its note (a full disk): it is
-                    // finished the same way, the photo is not written again (that copy would become a duplicate of it) and nothing is saved twice.
-                    settleBroken(note.id, older, now)
-                    return false
-                }
+                // A settle that saved the pending copy (it could not write the photo back) and then could not write its note (a full disk) is
+                // finished here like any other: the photo is written back when it can be now, so that copy becomes a duplicate of it (a known
+                // duplicate copy is better than a broken photo in place), and it is never saved a second time ([savePending]).
                 val back = runCatching { port.overwrite(item, pending) }.isSuccess && port.fingerprint(item) == note.original
                 if (back) {
                     settle()
@@ -416,10 +425,36 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         return true
     }
 
+    /**
+     * What [item]'s photo holds now ([now]) as a new item "_unfinished" next to it, for a write note an older build left ([Judgment.UNPROVEN]):
+     * the port saves a file, so the photo is copied into the app first, checked, and deleted again at once. Once per photo state: a settle that
+     * saved it and then could not finish ([OriginalBackups.heldSaved]) does not save it again. False when any step failed.
+     */
+    private fun saveHeld(item: MediaItem, now: Fingerprint): Boolean {
+        if (backups.heldSaved(item.id, now)) return true
+        val probe = backups.probeFile(item.id)
+        try {
+            val saved = runCatching {
+                port.copyOriginal(item, probe) && Fingerprint.of(probe) == now && port.saveAsCopy(item, probe, CopyNames.unfinished(item.name))
+            }.getOrDefault(false)
+            if (!saved) return false
+        } finally {
+            probe.delete()
+        }
+        if (!backups.markHeldSaved(item.id, now)) Log.w(TAG, "saveHeld: photo ${item.id} saved, its mark could not be made")
+        return true
+    }
+
     /** What the photo holds after an unfinished write ([judge]). */
     private enum class Judgment {
-        /** A start of the pending copy or of the new bytes, alone or followed by zeros: our own write, cut short. The original is written back. */
+        /** A start of the pending copy or of the new bytes, with zeros where a power cut lost pages ([StartMatch]): our own write, cut short. The original is written back. */
         OURS,
+
+        /**
+         * A write note an older build left (it kept no copy of the new bytes): no start of the pending copy, and no longer than the new bytes.
+         * Probably a start of them, cut short, but it could be a smaller save of another app: saved as a copy, then the original is written back.
+         */
+        UNPROVEN,
 
         /** Anything else: another app's save. Not written over; the pending copy is saved as a copy. */
         FOREIGN,
@@ -431,7 +466,8 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     /**
      * Our own writes truncate and then write from the start, so what a cut-short one leaves is a start of what it was writing: of the new
      * bytes ([candidates] holds the copy kept of them) or, when putting the original back was cut short, of the pending copy. A power cut can
-     * leave the size ahead of the data: the start, then zeros, never longer than the file being written. Anything else is another app's save.
+     * leave the size ahead of the data: zeros where pages were lost, never longer than the file being written ([StartMatch]). Anything else
+     * is another app's save.
      * A write note an older build left has no copy of the new bytes: only a start of the pending copy is ours then. The photo is read once,
      * as a stream through the port: nothing of it is copied out, so a full disk does not stop the comparison and no copy of the photo with
      * its location is written at each start. A read that fails, or bytes that are not the ones [now] names (the photo changed meanwhile, or
@@ -467,8 +503,10 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         // The settle above may have put the original back over a half-written photo the new file was cut from.
         if (basedOn != null && before != basedOn) return ReplaceOutcome.Failed(ReplaceProblem.STALE)
         if (before == target) return ReplaceOutcome.Replaced(item, undoable = false)
+        // An Undo writes the kept file itself: those bytes are in the folder already, so no second copy of them is made or made room for.
+        val fromKept = newFile == backups.keptFile(item.id)
         // Room for the backup and for the copy of the new bytes kept beside it ([OriginalBackups.editFile]), and some to spare.
-        if (port.freeBytes() < before.size + target.size + SPARE_BYTES) return ReplaceOutcome.Failed(ReplaceProblem.NO_SPACE)
+        if (port.freeBytes() < before.size + (if (fromKept) 0L else target.size) + SPARE_BYTES) return ReplaceOutcome.Failed(ReplaceProblem.NO_SPACE)
         val previous = backups.kept(item.id)
         // The kept file is the camera original when the photo still holds what that replace wrote. If anything else changed it since
         // (another app), the kept file is not the photo's history any more and a landed write takes its place.
@@ -481,7 +519,7 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         if (copied) runCatching { OriginalBackups.sync(pending) }
         // The new bytes are kept beside it until the write is settled: what a write cut short by a kill or a power cut leaves is a start of
         // them, and a recovery tells that from another app's save by comparing with this copy.
-        if (!copied || !pending.isFile || Fingerprint.of(pending) != before || !backups.keepEdit(item.id, newFile, target)) {
+        if (!copied || !pending.isFile || Fingerprint.of(pending) != before || (!fromKept && !backups.keepEdit(item.id, newFile, target))) {
             backups.drop(item.id, previous)
             return ReplaceOutcome.Failed(ReplaceProblem.BACKUP)
         }
@@ -609,14 +647,26 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
 }
 
 /**
- * Whether a photo, fed through [feed] in one pass from its first byte, is a start of one of [files]: all of it or part, then nothing but
- * zeros, and never longer than that file. What a write cut short leaves ([ReplaceEngine.recover]).
+ * Whether a photo, fed through [feed] in one pass from its first byte, is what a write of one of [files] cut short leaves
+ * ([ReplaceEngine.recover]): never longer than that file, and page by page ([PAGE], the unit a power cut loses: the size can be ahead of the
+ * data) a start of that page of the file, then nothing but zeros. So the file's own bytes, a start of them, a page of zeros where one was
+ * lost, and a tail of zeros are all a match; any other byte is not.
  */
 internal class StartMatch(files: List<File>) : Closeable {
-    private val streams = files.map { it.inputStream() }
+    private val streams = ArrayList<InputStream>(files.size)
+
+    init {
+        try {
+            for (f in files) streams += f.inputStream()
+        } catch (e: Exception) {
+            close()
+            throw e
+        }
+    }
+
     private val lengths = files.map { it.length() }
 
-    /** Per file: [SAME] while every byte so far is its own, [ZEROS] once only zeros may follow (a byte differed or it ended), [NO]. */
+    /** Per file: [SAME] while every byte of this page so far is its own, [ZEROS] once only zeros may follow in this page, [NO]. */
     private val state = IntArray(files.size)
     private var size = 0L
     private var theirs = ByteArray(0)
@@ -624,17 +674,22 @@ internal class StartMatch(files: List<File>) : Closeable {
     fun feed(buf: ByteArray, n: Int) {
         if (theirs.size < n) theirs = ByteArray(n)
         for (k in streams.indices) {
-            var from = 0
-            if (state[k] == SAME) {
-                val got = readUpTo(streams[k], theirs, n)
-                while (from < got && buf[from] == theirs[from]) from++
-                if (from == n) continue
-                state[k] = ZEROS
+            if (state[k] == NO) continue
+            // Read in step with the photo whatever this page holds: a later page can be the file's own again.
+            val got = readUpTo(streams[k], theirs, n)
+            var s = state[k]
+            var at = size
+            for (i in 0 until n) {
+                if (s == ZEROS && at % PAGE == 0L) s = SAME
+                at++
+                if (s == SAME && i < got && buf[i] == theirs[i]) continue
+                if (buf[i] != 0.toByte()) {
+                    s = NO
+                    break
+                }
+                s = ZEROS
             }
-            if (state[k] == ZEROS) for (i in from until n) if (buf[i] != 0.toByte()) {
-                state[k] = NO
-                break
-            }
+            state[k] = s
         }
         size += n
     }
@@ -649,6 +704,9 @@ internal class StartMatch(files: List<File>) : Closeable {
         const val SAME = 0
         const val ZEROS = 1
         const val NO = 2
+
+        /** The page a power cut keeps or loses whole (4 KiB, Android's; a larger page is whole 4 KiB pages too). */
+        const val PAGE = 4096L
 
         /** Reads [limit] bytes into [buf], fewer only at the end of the stream. */
         fun readUpTo(stream: InputStream, buf: ByteArray, limit: Int): Int {
@@ -720,6 +778,9 @@ object CopyNames {
 
     /** "IMG_1.jpg" -> "IMG_1_earlier.jpg": the photo as it was just before an unfinished change (an earlier edit, or another app's version), not the camera original. */
     fun earlier(name: String): String = suffixed(name, "_earlier")
+
+    /** "IMG_1.jpg" -> "IMG_1_unfinished.jpg": what a photo held when a change an older build left unfinished was put right, and it could not be told whose bytes they were. */
+    fun unfinished(name: String): String = suffixed(name, "_unfinished")
 
     /** "IMG_1.jpg" -> "IMG_1_copy.jpg" (MediaStore numbers it when the name is taken). */
     fun copy(name: String): String = suffixed(name, "_copy")

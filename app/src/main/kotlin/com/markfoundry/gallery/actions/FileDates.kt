@@ -122,8 +122,8 @@ data class DateUndoOutcome(val restored: Int, val failed: Int, val copies: List<
  *   ([ExifDateTags.zoneOf]), ([ExifDatePatch] in place when the tags are there, else a rewrite), is checked (the tags read
  *   back, a JPEG's image data is unchanged), then replaces the original by [ReplaceEngine]'s protocol: backup, verified
  *   write, the old bytes put back on any failure. The backup is not kept: Undo writes the old values of exactly those tags
- *   back the same way, so a file changed in place is back byte for byte (one the write had to rewrite gets its old values
- *   back, not its old layout).
+ *   back the same way (and DateTime's, for a file the write gave its first DateTimeOriginal), so a file changed in place is back
+ *   byte for byte (one the write had to rewrite gets its old values back, not its old layout).
  * - HEIC, AVIF, GIF and videos: only DATE_TAKEN in Android's library changes (the file keeps its own date). When
  *   Android will not take it, the item keeps the date in Photos only instead ([DateWriteOutcome.kept]).
  * - Save a copy: the copy is written with the date and added next to the original; the original is not touched.
@@ -311,12 +311,15 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
         try {
             if (!port.copyOriginal(item, temp)) return Result.FAILED to null
             val basedOn = Fingerprint.of(temp)
-            val now = port.readTags(temp)
+            val (now, madeUp) = ownTags(temp)
             val tags = tagsFor(now)
-            // Undo puts back exactly the tags this write changes, each to what it was (null: it was not there).
-            val before: Map<String, String?> = tags.keys.associateWith { now[it] }
+            // Undo puts back exactly the tags this write changes, each to what it was (null: it was not there). A file without DateTimeOriginal
+            // gets one, and from then on ExifInterface reports it as DateTime too: Undo names DateTime as well, as it really was, or its rewrite
+            // would write the date being undone into the file.
+            val changed = if (ExifDateTags.ORIGINAL in now) tags.keys else tags.keys + ExifDateTags.DATE_TIME
+            val before = changed.associateWith { now[it] }
             if (record && ExifDateTags.holds(now, tags)) return Result.DONE to null
-            if (!tagged(temp, item.mime, tags)) return Result.FAILED to null
+            if (!tagged(temp, item.mime, tags, madeUp)) return Result.FAILED to null
             return when (val r = port.replace(item, temp, basedOn)) {
                 is ReplaceOutcome.Replaced -> Result.DONE to (if (record) DateUndo.Tags(item, before) else null)
                 ReplaceOutcome.NeedsAccess -> Result.NEEDS_ACCESS to null
@@ -338,8 +341,8 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
         try {
             if (!port.copyOriginal(item, temp)) return Result.FAILED to null
             if (way == DateWriteWay.EXIF) {
-                val now = port.readTags(temp)
-                if (!tagged(temp, item.mime, ExifDateTags.forFile(ms, ExifDateTags.zoneOf(now, zone), now))) return Result.FAILED to null
+                val (now, madeUp) = ownTags(temp)
+                if (!tagged(temp, item.mime, ExifDateTags.forFile(ms, ExifDateTags.zoneOf(now, zone), now), madeUp)) return Result.FAILED to null
             }
             val copy = port.insertCopy(item, temp, CopyNames.copy(item.name), ms) ?: return Result.FAILED to null
             return Result.DONE to DateUndo.Copy(copy)
@@ -349,10 +352,23 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
     }
 
     /**
-     * Sets [tags] in [file]: in place when every one can be ([ExifDatePatch]), else by a rewrite. True only when they
-     * read back exactly and the image data did not change.
+     * The date tags [file] holds ([DatePort.readTags]), and whether the port made its DateTime up: ExifInterface reports DateTimeOriginal as
+     * DateTime for a file that has none, and writes it into any file it rewrites. A JPEG's own EXIF block says whether the entry is there
+     * ([ExifDatePatch.hasDateTime]); a made-up one is left out here and removed by a rewrite ([tagged]). A PNG's or a WebP's cannot be told.
      */
-    private fun tagged(file: File, mime: String, tags: Map<String, String?>): Boolean {
+    private fun ownTags(file: File): Pair<Map<String, String>, Boolean> {
+        val read = port.readTags(file)
+        val dateTime = read[ExifDateTags.DATE_TIME] ?: return read to false
+        val madeUp = dateTime == read[ExifDateTags.ORIGINAL] && FileSource(file).use { ExifDatePatch.hasDateTime(it) } == false
+        return (if (madeUp) read - ExifDateTags.DATE_TIME else read) to madeUp
+    }
+
+    /**
+     * Sets [tags] in [file]: in place when every one can be ([ExifDatePatch]), else by a rewrite. True only when they
+     * read back exactly and the image data did not change. [madeUp]: the DateTime the port reads is not in the file ([ownTags]), so a
+     * rewrite that does not set one removes it (it would write it in).
+     */
+    private fun tagged(file: File, mime: String, tags: Map<String, String?>, madeUp: Boolean): Boolean {
         val pixels = port.pixelKey(file, mime)
         val full = tags.values.all { it != null }
         @Suppress("UNCHECKED_CAST")
@@ -361,7 +377,7 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
             applyPatches(file, patches)
             true
         } else {
-            port.rewriteTags(file, tags)
+            port.rewriteTags(file, if (madeUp && ExifDateTags.DATE_TIME !in tags) tags + (ExifDateTags.DATE_TIME to null) else tags)
         }
         return ok && ExifDateTags.holds(port.readTags(file), tags) && port.pixelKey(file, mime) == pixels
     }

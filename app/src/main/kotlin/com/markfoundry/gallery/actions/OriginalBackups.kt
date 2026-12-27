@@ -6,6 +6,8 @@ import com.markfoundry.gallery.settings.DurableJson
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import org.json.JSONObject
 
@@ -115,8 +117,33 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
      */
     fun editFile(id: Long) = File(dir, "$id.new")
 
-    /** What an older build wrote for one comparison; this build writes none, and deletes one wherever it finds it. */
+    /**
+     * A copy of the photo for a moment: what it holds under a write note an older build left, on its way to the library as a copy
+     * ([ReplaceEngine]). Deleted at once, and wherever one is found (an older build wrote one for each comparison).
+     */
     fun probeFile(id: Long) = File(dir, "$id.probe")
+
+    /**
+     * Says that what the photo held under [id]'s write note an older build left was saved as a copy already, and names those bytes (their
+     * size and SHA-256): a settle that could not finish saves the same photo once, and a photo that changed since is saved again. It goes with
+     * the write note.
+     */
+    private fun heldMark(id: Long) = File(dir, "$id.held")
+
+    private fun heldText(print: Fingerprint) = "${print.size} ${print.sha256}"
+
+    /** What the photo held ([print]) under [id]'s write note was saved as a copy already ([heldMark]). */
+    fun heldSaved(id: Long, print: Fingerprint): Boolean = runCatching { heldMark(id).readText() == heldText(print) }.getOrDefault(false)
+
+    /** Records that [print] was saved as a copy under [id]'s write note; false when the mark could not be made. */
+    fun markHeldSaved(id: Long, print: Fingerprint): Boolean = try {
+        heldMark(id).writeText(heldText(print))
+        sync(heldMark(id))
+        syncDir(dir)
+        true
+    } catch (_: Exception) {
+        false
+    }
 
     /**
      * An empty file that says the pending copy of [id]'s write note is already in the library as a verified copy ([ReplaceEngine]): a settle
@@ -128,9 +155,9 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     /** The pending copy of [id]'s unfinished write was saved as a copy already ([savedMark]). */
     fun pendingSaved(id: Long): Boolean = savedMark(id).isFile
 
-    /** Records that the pending copy of [id] was saved as a verified copy; false when the mark could not be made. */
+    /** Records that the pending copy of [id] was saved as a verified copy, the folder synced so a power cut keeps the mark; false when it could not be made. */
     fun markPendingSaved(id: Long): Boolean = try {
-        savedMark(id).createNewFile() || savedMark(id).isFile
+        (savedMark(id).createNewFile() || savedMark(id).isFile).also { if (it) syncDir(dir) }
     } catch (_: Exception) {
         false
     }
@@ -164,11 +191,12 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         false
     }
 
-    /** The pending copy goes, and what goes with it ([editFile], [savedMark]): only once the note no longer says the write is unfinished. */
+    /** The pending copy goes, and what goes with it ([editFile], [savedMark], [heldMark]): only once the note no longer says the write is unfinished. */
     private fun endWrite(id: Long) {
         pendingFile(id).delete()
         editFile(id).delete()
         savedMark(id).delete()
+        heldMark(id).delete()
     }
 
     /** Records that [note]'s original (already copied into [pendingFile] and checked) is about to be overwritten. */
@@ -233,7 +261,8 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     /**
      * When [id]'s original, kept in `{id}.orig`, is to go: the hour of a kept backup; of a keep that was interrupted (a write note with no
      * pending copy, whose kept file is what the write backed up); of the earlier original under an unfinished write ([BackupNote.older]).
-     * Null when there is no such file. A write note's own pending copy is never on a timer: it may be the only complete photo.
+     * Null when there is no such file. A write note's own pending copy is never on a timer: it may be the only complete photo. Nor is the
+     * kept file an unfinished Undo was writing ([undoTarget]).
      */
     private fun expiryOf(id: Long): Long? {
         val note = note(id) ?: return null
@@ -241,7 +270,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         return when {
             note.state == BackupState.KEPT -> note.atMs + KEEP_MS
             !pendingFile(id).isFile && note.keep -> note.atMs + KEEP_MS
-            note.older != null && pendingFile(id).isFile -> note.older.atMs + KEEP_MS
+            note.older != null && pendingFile(id).isFile && !undoTarget(note) -> note.older.atMs + KEEP_MS
             else -> null
         }
     }
@@ -314,6 +343,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         pendingFile(id).delete()
         editFile(id).delete()
         savedMark(id).delete()
+        heldMark(id).delete()
         keptFile(id).delete()
         noteFile(id).delete()
         File(dir, "$id.json.tmp").delete()
@@ -400,9 +430,15 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
             !pendingFile(id).isFile && note.keep && hourOver(note.atMs) -> finishKeep(id)
             // With the pending copy there, the kept file is the earlier original; without it the kept file is this write's own backup
             // (a recovery made it the kept file and could not write the note), and that one has its own hour.
-            note.older != null && pendingFile(id).isFile && keptFile(id).isFile && hourOver(note.older.atMs) -> keptFile(id).delete()
+            note.older != null && pendingFile(id).isFile && keptFile(id).isFile && hourOver(note.older.atMs) && !undoTarget(note) -> keptFile(id).delete()
         }
     }
+
+    /**
+     * The kept file is what [note]'s write was putting over the photo (an Undo writes the kept file itself): it is the proof that what an Undo
+     * cut short left is ours ([ReplaceEngine.recover]), so it stays past its hour until the write is settled, like the write's own pending copy.
+     */
+    private fun undoTarget(note: BackupNote): Boolean = note.older?.original == note.target
 
     /** Bytes the folder holds now. */
     fun sizeBytes(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0L
@@ -417,6 +453,14 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         /** Forces [file]'s bytes to disk. */
         fun sync(file: File) {
             FileOutputStream(file, true).use { it.fd.sync() }
+        }
+
+        /** Forces [dir]'s entries to disk (a file just made in it). Linux and Android allow it; a system that will not open a folder is skipped. */
+        fun syncDir(dir: File) {
+            try {
+                FileChannel.open(dir.toPath(), StandardOpenOption.READ).use { it.force(true) }
+            } catch (_: Exception) {
+            }
         }
     }
 }
