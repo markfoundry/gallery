@@ -131,16 +131,6 @@ class FreeUpController(
         }
     }
 
-    /** A move seen before the process died: kept only while its items are still in Trash, so "Put them back" has something to put back. */
-    fun restoreResult(saved: MoveResult?) {
-        if (saved == null || saved.moved <= 0 || saved.batch.isEmpty()) return
-        scope.launch {
-            val summary = engine.summary()
-            if (summary.inTrash <= 0) return@launch
-            state.update { if (it.result == null && it.move == null) it.copy(result = saved) else it }
-        }
-    }
-
     // ---- The choices ----
 
     fun setAge(days: Int) = options { it.copy(ageDays = days.coerceAtLeast(FreeUpLimits.MIN_AGE_DAYS)) }

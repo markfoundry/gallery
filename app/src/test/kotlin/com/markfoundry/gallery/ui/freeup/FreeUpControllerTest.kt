@@ -532,27 +532,6 @@ class FreeUpControllerTest {
     // ---- What a kill or a long wait leaves ----
 
     @Test
-    fun aMoveSeenBeforeTheProcessDiedIsKeptOnlyWhileItsItemsAreInTrash() {
-        val saved = MoveResult(MoveEnd.DONE, moved = 100, batch = "m1")
-        engine.summaryAnswer = aSummary(inTrash = 100, inTrashBytes = 1)
-        c.open()
-        c.restoreResult(saved)
-        waitFor { c.ui.value.result != null }
-        assertEquals(FreeUpStep.RESULT, c.step)
-        // Nothing in Trash any more: the saved result is not shown.
-        val d = controller(FakeFreeUpEngine())
-        d.open()
-        d.restoreResult(saved)
-        Thread.sleep(30)
-        assertNull(d.ui.value.result)
-        // A result that moved nothing is not worth bringing back.
-        c.dismiss()
-        c.restoreResult(MoveResult(MoveEnd.DECLINED, notMoved = 5))
-        Thread.sleep(30)
-        assertNull(c.ui.value.result)
-    }
-
-    @Test
     fun aResultWhoseItemsLeftTrashIsDroppedAtTheNextRead() {
         withMoveResult()
         assertEquals(FreeUpStep.RESULT, c.step)
