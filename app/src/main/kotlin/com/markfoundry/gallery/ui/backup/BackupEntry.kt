@@ -118,6 +118,9 @@ import com.markfoundry.gallery.ui.settings.RowSurface
 import com.markfoundry.gallery.ui.settings.SegmentedChoice
 import com.markfoundry.gallery.ui.settings.SettingSwitch
 import com.markfoundry.gallery.ui.vault.SensitiveClip
+import com.markfoundry.gallery.vault.android.VaultSecureWindow
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -558,6 +561,8 @@ private const val CLOUD_ROWS = 6
 /** The recovery code again, after the screen lock was confirmed: with the details a new phone needs. It is read from the sealed file only now and not kept. */
 @Composable
 private fun RecoveryCodeDialog(cloud: CloudConfig, onDismiss: () -> Unit) {
+    // The activity's window is protected (recent apps), and the dialog is a window of its own: it is secure too.
+    VaultSecureWindow()
     val context = LocalContext.current
     val activity = LocalActivity.current
     val code by produceState<com.markfoundry.gallery.backup.cloud.CloudCode?>(null) { value = withContext(Dispatchers.IO) { CloudStores.secrets(context).load()?.code } }
@@ -577,6 +582,7 @@ private fun RecoveryCodeDialog(cloud: CloudConfig, onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
         dismissButton = code?.let { c -> { TextButton(onClick = { SensitiveClip.copy(context, activity, "Recovery code", c.text) }) { Text("Copy") } } },
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
     )
 }
 

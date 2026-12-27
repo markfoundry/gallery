@@ -73,6 +73,7 @@ import com.markfoundry.gallery.ui.settings.SegmentedChoice
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.vault.SensitiveClip
+import com.markfoundry.gallery.vault.android.VaultSecureWindow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -312,6 +313,8 @@ private fun Field(
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun NewCodeStep(code: CloudCode, config: CloudConfig, message: String?, busy: Boolean, onConfirm: (String) -> Unit) {
+    // The code is on this screen: no screenshot, no screen recording, a blank card in recent apps (the vault's own window flag).
+    VaultSecureWindow()
     val context = LocalContext.current
     val activity = LocalActivity.current
     var typed by remember { mutableStateOf("") }
@@ -369,6 +372,8 @@ private fun NewCodeStep(code: CloudCode, config: CloudConfig, message: String?, 
 /** The code of a backup that is in the folder already (a new phone, or a setup that was cut short). */
 @Composable
 private fun ExistingStep(message: String?, busy: Boolean, onContinue: (String) -> Unit) {
+    // The code is typed here, in the open: the same protection.
+    VaultSecureWindow()
     var typed by remember { mutableStateOf("") }
     Text(CloudText.EXISTING_TITLE, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
     Text(CloudText.EXISTING_INTRO, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
