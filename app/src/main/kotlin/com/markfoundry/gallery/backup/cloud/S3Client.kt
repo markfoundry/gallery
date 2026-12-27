@@ -5,6 +5,7 @@ import com.markfoundry.gallery.net.BucketCall
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.HttpResponse
 import com.markfoundry.gallery.net.NetError
+import com.markfoundry.gallery.net.RequestStopped
 import com.markfoundry.gallery.net.SigV4
 import com.markfoundry.gallery.log.Log
 import java.io.IOException
@@ -48,6 +49,12 @@ class S3Client(
     private val putAt = LinkedHashMap<String, Long>()
 
     private fun key(name: String) = prefix + name
+
+    /**
+     * Closes the connection that is open and refuses every later request, whatever [stop] says: **the client is done with** (the setup was left).
+     * A request that was waiting for the bucket ends at once ([InterruptedIOException]) instead of when the bucket answers or the read times out.
+     */
+    fun cancel() = gateway.cancel()
 
     /**
      * Sends [call] and returns a 2xx answer (the caller closes it); anything else is thrown as [S3Error] or [NetError]. [verify] looks at a
@@ -158,7 +165,7 @@ class S3Client(
     private fun body(bytes: ByteArray, len: Int = bytes.size) = BucketBody(len.toLong()) { out ->
         var at = 0
         while (at < len) {
-            if (stop()) throw InterruptedIOException("stopped")
+            if (stop()) throw RequestStopped()
             val n = minOf(SLICE_BYTES, len - at)
             out.write(bytes, at, n)
             at += n

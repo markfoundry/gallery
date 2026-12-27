@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The one place a connection is opened: `HttpsURLConnection` from the JDK, no OkHttp, no new dependency. One GET per
@@ -16,6 +17,29 @@ import java.net.URL
  */
 class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCleartext: Boolean) : HttpTransport, BucketTransport {
     constructor() : this(allowCleartext = false)
+
+    /** The bucket connections that are open, so [cancelAll] can close them. */
+    private val open: MutableSet<HttpURLConnection> = ConcurrentHashMap.newKeySet()
+    @Volatile private var cancelled = false
+
+    override fun cancelAll() {
+        cancelled = true
+        for (c in open.toList()) c.disconnect()
+    }
+
+    /**
+     * What a bucket request that failed with [e] is to the caller: a stop when [cancelAll] closed the socket under it (the library reports a broken socket, but
+     * nothing broke), and otherwise a connection that broke.
+     */
+    internal fun failureOf(e: IOException): IOException {
+        if (cancelled) return RequestStopped()
+        return NetError.Unreachable(e)
+    }
+
+    private fun close(connection: HttpURLConnection) {
+        open.remove(connection)
+        connection.disconnect()
+    }
 
     override fun get(url: String, headers: Map<String, String>): HttpResponse {
         val address = try {
@@ -81,7 +105,9 @@ class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCl
         } catch (e: IOException) {
             throw NetError.Unreachable(e)
         }
+        open.add(connection)
         try {
+            if (cancelled) throw RequestStopped()
             connection.instanceFollowRedirects = false
             connection.connectTimeout = CONNECT_TIMEOUT_MS
             connection.readTimeout = BUCKET_READ_TIMEOUT_MS
@@ -104,18 +130,22 @@ class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCl
             val answer = LinkedHashMap<String, String>()
             for ((name, values) in connection.headerFields) if (name != null && values.isNotEmpty()) answer.putIfAbsent(name, values.first())
             if (code in 200..299) {
-                return HttpResponse(code, answer, if (request.method == "HEAD") null else BodyStream(connection.inputStream), onClose = { connection.disconnect() })
+                return HttpResponse(code, answer, if (request.method == "HEAD") null else BodyStream(connection.inputStream) { cancelled }, onClose = { close(connection) })
             }
             val error = runCatching { connection.errorStream?.use { readCapped(it) } }.getOrNull() ?: ByteArray(0)
-            return HttpResponse(code, answer, null, error, onClose = { connection.disconnect() })
+            return HttpResponse(code, answer, null, error, onClose = { close(connection) })
         } catch (e: NetError) {
-            connection.disconnect()
+            close(connection)
+            throw e
+        } catch (e: RequestStopped) {
+            // The caller's Stop (from the body it was writing) or cancelAll: it is the caller's own end, not a connection that broke.
+            close(connection)
             throw e
         } catch (e: IOException) {
-            connection.disconnect()
-            throw NetError.Unreachable(e)
+            close(connection)
+            throw failureOf(e)
         } catch (e: RuntimeException) {
-            connection.disconnect()
+            close(connection)
             throw NetError.Unreachable(e)
         }
     }
@@ -143,9 +173,10 @@ class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCl
 /**
  * The body of a bucket's answer, whose every failure is a broken connection ([NetError.Unreachable], which is tried again). A read that
  * times out is a `SocketTimeoutException`, which is an `InterruptedIOException`: left as it is, the engine would take it for a Stop and end
- * the run as stopped (and silently), when the connection simply went quiet.
+ * the run as stopped (and silently), when the connection simply went quiet. A read that fails because the transport was cancelled is the
+ * caller's own end ([RequestStopped]).
  */
-internal class BodyStream(input: InputStream) : FilterInputStream(input) {
+internal class BodyStream(input: InputStream, private val cancelled: () -> Boolean = { false }) : FilterInputStream(input) {
     override fun read(): Int = broken { super.read() }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int = broken { super.read(b, off, len) }
@@ -156,7 +187,11 @@ internal class BodyStream(input: InputStream) : FilterInputStream(input) {
         block()
     } catch (e: NetError) {
         throw e
+    } catch (e: RequestStopped) {
+        throw e
     } catch (e: IOException) {
+        // The transport was cancelled under this read: the caller's own end, not a connection that broke.
+        if (cancelled()) throw RequestStopped()
         throw NetError.Unreachable(e)
     }
 }

@@ -24,4 +24,17 @@ class CloudFormScreenGuardTest {
         val secret = page.substring(at, at + 300)
         assertTrue(secret.contains("keyboard = KeyboardType.Password"))
     }
+
+    @Test
+    fun backEndsTheSetupThatIsRunningInsteadOfWaitingForTheBucket() {
+        val back = page.substringAfter("fun back() {").substringBefore("\n    }\n")
+        assertTrue("Back is not ignored while busy: $back", !back.contains("if (busy) return"))
+        // The step that is running is cancelled (its connection is closed); one that already began to keep its secrets finishes first.
+        assertTrue(back, back.contains("if (busy && attempt?.cancel() == false) return"))
+        assertTrue("the Test connection that is running is cancelled too: $back", back.contains("testing?.cancel()"))
+        assertTrue(back, back.contains("pending?.discard()"))
+        val leaving = page.substringAfter("onDispose {").substringBefore("\n        }\n")
+        assertTrue("leaving the page cancels the Test connection: $leaving", leaving.contains("testing?.cancel()"))
+        assertTrue("the Test connection is started with the cancel Back holds", page.contains("flow.look(ok, consent = true, cancel = stop)") && page.contains("testing = stop"))
+    }
 }

@@ -50,6 +50,9 @@ class BucketGateway(
     /** The time a request is signed with now: the phone's clock plus what a bucket's own time taught it. */
     fun nowMs(): Long = clock() + skewMs
 
+    /** Closes every connection that is open and refuses new ones (Back on the setup page): a request that waits for a slow bucket ends at once. */
+    fun cancel() = transport.cancelAll()
+
     val host: String get() = policy.host
     val bucket: String get() = policy.bucket
 

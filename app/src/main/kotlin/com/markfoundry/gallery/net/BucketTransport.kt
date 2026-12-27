@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.net
 
+import java.io.InterruptedIOException
 import java.io.OutputStream
 
 /** A request body that is written to the connection as it goes, so a large part is never copied: [length] bytes, no more. */
@@ -16,4 +17,17 @@ class BucketRequest(val method: String, val url: String, val headers: Map<String
 interface BucketTransport {
     @Throws(NetError::class)
     fun send(request: BucketRequest): HttpResponse
+
+    /**
+     * Closes every connection this transport has open and refuses new ones ([RequestStopped]): the way Back ends a request that is waiting
+     * for a slow bucket. A transport with nothing to close does nothing.
+     */
+    fun cancelAll() {}
 }
+
+/**
+ * The caller's own Stop ended a request (a Stop press, the system's time limit, Back on the setup page): it is not a broken connection, so it
+ * is never turned into [NetError.Unreachable], never counted against the bucket and never tried again. (A read that times out is also an
+ * `InterruptedIOException`: that one is a broken connection and stays one.)
+ */
+class RequestStopped : InterruptedIOException("stopped")

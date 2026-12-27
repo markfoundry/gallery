@@ -44,10 +44,11 @@ class CloudSetupFlowTest {
 
     private val flow by lazy {
         CloudSetupFlow(
-            newClient = { config, creds, consent ->
+            newClient = { config, creds, consent, stop ->
                 S3Client(
                     BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), JdkTransport(allowCleartext = true), consent, { creds }, config.region),
                     config.prefix,
+                    stop,
                 )
             },
             secrets = secrets,

@@ -75,7 +75,8 @@ sealed interface CloudFormCheck {
  * state), which belongs to another bucket's keys. All of it blocks: call it off the main thread.
  */
 class CloudSetupFlow(
-    private val newClient: (CloudConfig, BucketCredentials, BucketConsent) -> S3Client?,
+    /** A client for the destination; it asks [stop] (the setup's own cancel) before every request and every wait. */
+    private val newClient: (CloudConfig, BucketCredentials, BucketConsent, stop: () -> Boolean) -> S3Client?,
     private val secrets: CloudSecrets,
     private val forgetLocal: () -> Unit,
     /** Forgets the backup ledger's rows of a destination ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]): they belong to another repository's files. */
@@ -84,20 +85,63 @@ class CloudSetupFlow(
     private val stopRun: () -> Unit = {},
 ) {
     /**
-     * One setup in progress: the typed form and a client for it. Held in memory only. [cancel] (the page was left or destroyed) is
-     * answered at once and never waits for the network: the work on another thread looks at it before every write to the bucket and
-     * commits what the phone keeps only while it is not set ([commitIfLive]).
+     * The stop button of one setup (Test connection, then the steps after it). [cancel] is answered at once and never waits for the network:
+     * it sets the flag the client looks at before every request, every wait and every slice of a body, and **closes the connection that is
+     * open** (a bucket that is slow to answer is not waited for). What the phone keeps is committed only while it is not set
+     * ([commitIfLive]), and **atomically**: [cancel] returns false when the commit already began (the setup is about to finish, so the page
+     * waits for it), and true when nothing will be kept after it.
      */
-    class Attempt internal constructor(val config: CloudConfig, internal val keyId: String, internal val secret: String, internal val s3: S3Client) {
+    class Cancel {
         private val lock = Any()
-        private var cancelled = false
+        @Volatile private var cancelled = false
+        private var committing = false
+        private var closer: (() -> Unit)? = null
 
-        fun cancel() = synchronized(lock) { cancelled = true }
+        val isCancelled: Boolean get() = cancelled
 
-        internal val live: Boolean get() = synchronized(lock) { !cancelled }
+        fun cancel(): Boolean {
+            val close = synchronized(lock) {
+                if (committing) return false
+                cancelled = true
+                closer
+            }
+            close?.invoke()
+            return true
+        }
 
-        /** Runs [block] (local work only) unless the attempt was cancelled; null when it was. */
-        internal fun <T> commitIfLive(block: () -> T): T? = synchronized(lock) { if (cancelled) null else block() }
+        /** What to do on [cancel]: close the client's connection. Done at once when cancel came first. */
+        internal fun closeWith(action: () -> Unit) {
+            val now = synchronized(lock) {
+                if (cancelled) true else {
+                    closer = action
+                    false
+                }
+            }
+            if (now) action()
+        }
+
+        /** Runs [block] (local work only) unless cancelled, and from then on [cancel] refuses; null when it was cancelled. */
+        internal fun <T> commitIfLive(block: () -> T): T? = synchronized(lock) {
+            if (cancelled) return null
+            committing = true
+            try {
+                block()
+            } catch (t: Throwable) {
+                // Nothing was kept (the step failed in words): the setup can still be left.
+                committing = false
+                throw t
+            }
+        }
+    }
+
+    /** One setup in progress: the typed form and a client for it. Held in memory only. [cancel] (the page was left or destroyed) is [Cancel.cancel]. */
+    class Attempt internal constructor(val config: CloudConfig, internal val keyId: String, internal val secret: String, internal val s3: S3Client, private val stop: Cancel) {
+        /** False when the commit of the setup already began: it is about to finish. */
+        fun cancel(): Boolean = stop.cancel()
+
+        internal val live: Boolean get() = !stop.isCancelled
+
+        internal fun <T> commitIfLive(block: () -> T): T? = stop.commitIfLive(block)
     }
 
     sealed interface Look {
@@ -112,14 +156,15 @@ class CloudSetupFlow(
     }
 
     /** "Test connection", once [consent] was given for exactly this host and bucket. Without consent no request is made. */
-    fun look(form: CloudFormCheck.Ok, consent: Boolean): Look {
+    fun look(form: CloudFormCheck.Ok, consent: Boolean, cancel: Cancel = Cancel()): Look {
         if (!consent) return Look.Stop("Not allowed yet", "Allow ${AppInfo.NAME} to use this bucket first.")
         val config = form.config
         val credentials = BucketCredentials(form.keyId, form.secret)
-        val s3 = newClient(config, credentials) { host, bucket -> host == config.host && bucket == config.bucket }
+        val s3 = newClient(config, credentials, { host, bucket -> host == config.host && bucket == config.bucket }, cancel::isCancelled)
             ?: return Look.Stop("The endpoint or the bucket looks wrong", "Check the endpoint and the bucket name.")
-        val attempt = Attempt(config, form.keyId, form.secret, s3)
-        return when (val probe = CloudSetup.probe(s3)) {
+        cancel.closeWith { s3.cancel() }
+        val attempt = Attempt(config, form.keyId, form.secret, s3, cancel)
+        val seen = when (val probe = CloudSetup.probe(s3)) {
             CloudSetup.Probe.New -> Look.NewRepository(attempt)
             is CloudSetup.Probe.Existing -> Look.ExistingRepository(attempt, probe.check)
             CloudSetup.Probe.Partial -> Look.ExistingRepository(attempt, null)
@@ -129,6 +174,8 @@ class CloudSetupFlow(
             )
             is CloudSetup.Probe.Failed -> words(probe.why)
         }
+        // A setup that was left while it looked is answered as left, whatever the closed connection made of the probe.
+        return if (attempt.live) seen else LEFT
     }
 
     private fun words(why: CloudWhy?): Look.Stop {
@@ -179,17 +226,23 @@ class CloudSetupFlow(
         val a = pending.attempt
         val master = pending.copyOfMaster() ?: return Finished.Cancelled
         try {
-            return when (val made = CloudSetup.create(a.s3, pending.code, master, live = { a.live })) {
+            return leftIfCancelled(a) { when (val made = CloudSetup.create(a.s3, pending.code, master, live = { a.live })) {
                 // A repository made now holds none of the files a ledger of the same place remembers.
                 CloudSetup.Created.Done -> keep(a, pending.code, master, clearLedger = true, clearLocal = true)
                 CloudSetup.Created.Cancelled -> Finished.Cancelled
                 CloudSetup.Created.EmptyKey -> EMPTY_KEY
                 CloudSetup.Created.Occupied -> Finished.Problem("This folder is not empty any more", "Something was added to it while you set up. Choose a folder name for the backup and test again.")
                 is CloudSetup.Created.Failed -> words(made.why).let { Finished.Problem(it.title, it.body) }
-            }
+            } }
         } finally {
             master.fill(0)
         }
+    }
+
+    /** What [block] made, unless the setup was left meanwhile: then [Finished.Cancelled], whatever the closed connection made of the step (a Problem nobody asked for). */
+    private fun leftIfCancelled(a: Attempt, block: () -> Finished): Finished {
+        val r = block()
+        return if (r !is Finished.Done && !a.live) Finished.Cancelled else r
     }
 
     /** A recovery code typed for [look]'s backup: the marker's check, then the key object (the real test). */
@@ -202,14 +255,16 @@ class CloudSetupFlow(
             is CloudCode.Parsed.BadCharacter -> return Finished.WrongCode("\"${p.char}\" is not used in a code.")
         }
         val a = look.attempt
-        return when (val opened = CloudSetup.open(a.s3, code)) {
-            is CloudSetup.Opened.Ok -> try {
-                keepOpened(a, look, code, opened.master)
-            } finally {
-                opened.master.fill(0)
+        return leftIfCancelled(a) {
+            when (val opened = CloudSetup.open(a.s3, code)) {
+                is CloudSetup.Opened.Ok -> try {
+                    keepOpened(a, look, code, opened.master)
+                } finally {
+                    opened.master.fill(0)
+                }
+                CloudSetup.Opened.WrongCode -> Finished.WrongCode("That is not the recovery code of this backup.")
+                is CloudSetup.Opened.Failed -> words(opened.why).let { Finished.Problem(it.title, it.body) }
             }
-            CloudSetup.Opened.WrongCode -> Finished.WrongCode("That is not the recovery code of this backup.")
-            is CloudSetup.Opened.Failed -> words(opened.why).let { Finished.Problem(it.title, it.body) }
         }
     }
 
@@ -270,6 +325,9 @@ class CloudSetupFlow(
     }
 
     private companion object {
+        /** The setup was left while it looked at the bucket; the page that asked is gone, so nobody reads this. */
+        val LEFT = Look.Stop("Setup stopped", "Nothing was set up.")
+
         val COULD_NOT_KEEP = Finished.Problem("Could not keep the key on this phone", "Free up some space and set up again. The recovery code you wrote down opens this backup.")
 
         val EMPTY_KEY = Finished.Problem(

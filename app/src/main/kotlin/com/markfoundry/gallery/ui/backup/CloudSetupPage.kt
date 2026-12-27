@@ -98,7 +98,7 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
     val scope = rememberCoroutineScope()
     val flow = remember(context) {
         CloudSetupFlow(
-            newClient = { config, creds, consent -> CloudSession.client(config, { creds }, consent) },
+            newClient = { config, creds, consent, stop -> CloudSession.client(config, { creds }, consent, stop) },
             secrets = CloudStores.secrets(context),
             forgetLocal = { CloudStores.forgetLocal(context) },
             forgetLedger = { id -> CloudStores.forgetLedger(context, id) },
@@ -119,21 +119,27 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
     var message by remember { mutableStateOf<Pair<String, String>?>(null) }
     var asking by remember { mutableStateOf<CloudFormCheck.Ok?>(null) }
     var busy by remember { mutableStateOf(false) }
+    // The stop button of the Test connection that is running (Step.Working): Back closes its connection.
+    var testing by remember { mutableStateOf<CloudSetupFlow.Cancel?>(null) }
     val provider = CloudProvider.of(providerName)
 
     // A code that was made and not confirmed goes when the page does, and so does a setup that is still being made on another thread:
     // it writes nothing more to the bucket and keeps nothing on the phone (CloudSetupFlow.Attempt.cancel).
     DisposableEffect(Unit) {
         onDispose {
+            testing?.cancel()
             (step as? Step.NewCode)?.pending?.discard()
             (step as? Step.Existing)?.look?.attempt?.cancel()
         }
     }
     fun back() {
-        // While the bucket is being written Back does nothing: a half made backup is worse than waiting a few seconds.
-        if (busy) return
+        // Back ends the setup that is running: the connection is closed, nothing more is written and nothing is kept. The one exception is a setup
+        // that already began to keep its secrets on the phone (a few milliseconds of local work): that finishes first, so it is never half kept.
+        val attempt = (step as? Step.NewCode)?.pending?.attempt ?: (step as? Step.Existing)?.look?.attempt
+        if (busy && attempt?.cancel() == false) return
+        testing?.cancel()
         (step as? Step.NewCode)?.pending?.discard()
-        (step as? Step.Existing)?.look?.attempt?.cancel()
+        attempt?.cancel()
         if (step is Step.Form || step is Step.Working) onClose() else step = Step.Form
     }
     BackHandler(onBack = ::back)
@@ -262,8 +268,11 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
                         onClick = {
                             asking = null
                             step = Step.Working
+                            val stop = CloudSetupFlow.Cancel()
+                            testing = stop
                             scope.launch {
-                                val look = withContext(Dispatchers.IO) { flow.look(ok, consent = true) }
+                                val look = withContext(Dispatchers.IO) { flow.look(ok, consent = true, cancel = stop) }
+                                testing = null
                                 when (look) {
                                     is CloudSetupFlow.Look.Stop -> {
                                         message = look.title to look.body

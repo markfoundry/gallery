@@ -71,6 +71,17 @@ class S3ClientBodyTest {
     }
 
     @Test
+    fun aReadThatFailsBecauseTheTransportWasCancelledIsAStopAndAnyOtherFailureIsABrokenConnection() {
+        val broken = object : InputStream() {
+            override fun read(): Int = throw IOException("socket closed")
+        }
+        val cancelled = runCatching { BodyStream(broken) { true }.read() }.exceptionOrNull()
+        assertTrue("a cancelled read is the caller's own end: $cancelled", cancelled is com.markfoundry.gallery.net.RequestStopped)
+        val other = runCatching { BodyStream(broken) { false }.read() }.exceptionOrNull()
+        assertTrue("a read that broke is a broken connection: $other", other is NetError.Unreachable)
+    }
+
+    @Test
     fun aBodyThatKeepsTimingOutIsABrokenConnectionAndNeverAStop() {
         val transport = Quiet(failing = 100, bytes = ByteArray(0))
         val s3 = client(transport)
