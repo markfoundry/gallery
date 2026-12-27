@@ -95,8 +95,8 @@ class S3ClientTest {
         val bytes = ByteArray(50) { 7 }
         val s3 = s3
         s3.put("o/first", bytes)
-        assertEquals("one request, then one HEAD that says the length is right: no second try", 1, rig.server.requests("PUT").count { it.key == "pre/o/first" })
-        assertEquals(1, rig.server.requests("HEAD").count { it.key == "pre/o/first" })
+        assertEquals("the first answer of that form is an error and the write is asked for again; the same bytes with the same ETag again are the provider's own form", 2, rig.server.requests("PUT").count { it.key == "pre/o/first" })
+        assertEquals("one HEAD, on the second answer only: the length is right", 1, rig.server.requests("HEAD").count { it.key == "pre/o/first" })
         assertFalse("not compared again in this run", s3.etagsComparable)
         s3.put("o/second", bytes)
         assertEquals("no HEAD to ask any more", 0, rig.server.requests("HEAD").count { it.key == "pre/o/second" })
@@ -105,7 +105,7 @@ class S3ClientTest {
         val big = ByteArray(80) { 9 }
         val upload = s3.createUpload("o/big", emptyMap())
         s3.uploadPart("o/big", upload, 1, big, big.size, com.markfoundry.gallery.net.SigV4.sha256Hex(big))
-        assertEquals(1, rig.server.requests("PUT").count { it.has("partNumber") })
+        assertEquals("a part is sent once: the comparison is off", 1, rig.server.requests("PUT").count { it.has("partNumber") })
     }
 
     @Test
@@ -117,7 +117,8 @@ class S3ClientTest {
         assertTrue(s3.etagsComparable)
         s3.uploadPart("o/big", upload, 1, part, part.size, com.markfoundry.gallery.net.SigV4.sha256Hex(part))
         s3.uploadPart("o/big", upload, 2, part, part.size, com.markfoundry.gallery.net.SigV4.sha256Hex(part))
-        assertEquals("a part's size is read from the listing of parts, once", 1, rig.server.requests("GET").count { it.has("part-number-marker") })
+        assertEquals("a part's size is read from the listing of parts, once, on the second answer", 1, rig.server.requests("GET").count { it.has("part-number-marker") })
+        assertEquals("the first part twice (the first answer of that form is asked for again), the second once", 3, rig.server.requests("PUT").count { it.has("partNumber") })
         assertFalse(s3.etagsComparable)
     }
 
@@ -155,6 +156,54 @@ class S3ClientTest {
         rig.server.ignoresRange = false
         rig.server.rangeShift = 3
         assertNull(s3.firstBytes("o/big", 2088))
+    }
+
+    @Test
+    fun aBitFlippedOnTheWayWithTheLengthKeptIsAskedForAgainAndTheRightWriteIsTheOneBelieved() {
+        rig.server.flipsBitCount = 1
+        val bytes = ByteArray(50) { 7 }
+        val s3 = s3
+        s3.put("o/flip", bytes)
+        assertEquals("the flipped write was not accepted for its length", 2, rig.server.requests("PUT").count { it.key == "pre/o/flip" })
+        assertEquals("no question about the length was needed", 0, rig.server.requests("HEAD").size)
+        assertTrue("one flip does not make the provider's ETag one that is not compared", s3.etagsComparable)
+        assertArrayEquals(bytes, s3.get("o/flip"))
+        // A part: the same.
+        val upload = s3.createUpload("o/parts", emptyMap())
+        rig.server.flipsBitCount = 1
+        s3.uploadPart("o/parts", upload, 1, bytes, bytes.size, com.markfoundry.gallery.net.SigV4.sha256Hex(bytes))
+        assertEquals(2, rig.server.requests("PUT").count { it.has("partNumber") })
+        assertTrue(s3.etagsComparable)
+        // And a later write that is damaged is still caught: the check was never switched off.
+        rig.server.flipsBitCount = 1
+        s3.put("o/flip2", bytes)
+        assertEquals(2, rig.server.requests("PUT").count { it.key == "pre/o/flip2" })
+    }
+
+    @Test
+    fun aBitFlipThatKeepsHappeningInAnotherPlaceEachTimeFailsTheWriteAndNeverSwitchesTheCheckOff() {
+        rig.server.flipsBit = true
+        val s3 = s3
+        try {
+            s3.put("o/flips", ByteArray(50) { 7 })
+            fail("a damaged write was believed for its length")
+        } catch (e: S3Error) {
+            assertEquals("ChecksumMismatch", e.code)
+        }
+        assertTrue(s3.etagsComparable)
+        assertEquals("asked for again five times before it was given up", 5, rig.server.requests("PUT").count { it.key == "pre/o/flips" })
+        assertEquals("a different ETag each time is no provider's form: no HEAD", 0, rig.server.requests("HEAD").size)
+    }
+
+    @Test
+    fun aSingleWrongEtagAmongRightOnesIsAskedForAgainAndNotTakenForAProvidersForm() {
+        rig.server.wrongEtagCount = 1
+        val bytes = ByteArray(50) { 7 }
+        val s3 = s3
+        s3.put("o/one", bytes)
+        assertEquals("one wrong ETag among right ones: asked again, and the right one is believed", 2, rig.server.requests("PUT").count { it.key == "pre/o/one" })
+        assertTrue(s3.etagsComparable)
+        assertEquals(0, rig.server.requests("HEAD").size)
     }
 
     @Test

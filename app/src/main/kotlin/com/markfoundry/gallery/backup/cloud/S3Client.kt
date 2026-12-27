@@ -282,15 +282,18 @@ class S3Client(
     }
 
     /**
-     * A provider is not known to check `x-amz-content-sha256`, so what came back is looked at too: an ETag that is a plain MD5 (32 hex
-     * characters) must be the MD5 of what was sent. It is **not compared** when it cannot be an MD5: a bucket whose objects are encrypted
+     * Nothing here is known to make the provider check `x-amz-content-sha256` (B2 is not confirmed to), so what came back is looked at too: an ETag that is a
+     * plain MD5 (32 hex characters) must be the MD5 of what was sent. It is **not compared** when it cannot be an MD5: a bucket whose objects are encrypted
      * with a key of its own (SSE-KMS, SSE-C, dual-layer) gives an ETag that is not the MD5 of the bytes, and so does any provider that
      * uses another form (Backblaze does not document its ETag).
      *
-     * An ETag that is 32 hex characters and not the MD5 is **asked about** once: [storedLength] is what the provider says it holds ([len] when it
-     * holds what was sent: the object's length from a `HEAD`, a part's size from a listing of the parts). When the length is right, the request's
-     * signature carried the hash of the bytes and the provider accepted it, so it is the provider's ETag that is of another form, and **ETags are not
-     * compared again for the rest of the run** (the length and the signed hash still are). When the length is wrong the write is asked for again, as before.
+     * **The first ETag of 32 hex characters that is not the MD5 is an error**: the write is asked for again (a flipped bit of the right length looks the
+     * same as a provider of another form until it is written twice). Only when **the same bytes are written again and come back with the same ETag again**,
+     * and [storedLength] (the object's length from a `HEAD`, a part's size from a listing of the parts) says what the provider holds is as long as what was sent,
+     * is it the provider's ETag that is of another form: ETags are then **not compared again for the rest of the run**. What stays is the length of every write
+     * (a `HEAD` or a listing on the first answer of that form) and the checks on what is read back; nothing here claims the signed hash is checked by the provider.
+     * A flipped bit that gives the same wrong ETag twice, of the right length, is not told from such a provider: the files' own seals (every object is
+     * authenticated when it is read) are what catches it.
      */
     private fun checkEtag(r: HttpResponse, bytes: ByteArray, len: Int, storedLength: () -> Long?) {
         if (!etagsComparable) return
@@ -301,14 +304,21 @@ class S3Client(
         if (etag.length != 32 || !etag.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return
         val md5 = java.security.MessageDigest.getInstance("MD5").also { it.update(bytes, 0, len) }.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
         if (etag.equals(md5, ignoreCase = true)) return
-        if (storedLength() == len.toLong()) {
+        // What this answer says, to be compared with the next one for the same bytes: the MD5 of what was sent and the ETag that came back.
+        val saw = md5 to etag.lowercase()
+        val again = synchronized(this) { (disputed == saw).also { disputed = saw } }
+        if (again && storedLength() == len.toLong()) {
             etagsComparable = false
+            synchronized(this) { disputed = null }
             // Once, and with nothing of the bucket in it: the run goes on.
-            Log.w("S3Client", "checkEtag: the provider's ETag is not an MD5 although the bytes stored are the ones sent, so ETags are not compared in this run")
+            Log.w("S3Client", "checkEtag: the same bytes came back twice with the same ETag, which is not their MD5, and the length is right, so ETags are not compared in this run")
             return
         }
         throw S3Error(500, CHECKSUM_MISMATCH)
     }
+
+    /** The last write whose ETag was not the MD5 of its bytes: (the MD5 of what was sent, the ETag that came back), or null. A second write of the same bytes with the same ETag is what shows the provider's ETag is of another form. */
+    private var disputed: Pair<String, String>? = null
 
     /** False once the provider's ETag was shown not to be an MD5 of what it stored ([checkEtag]): for the rest of this client's life ETags are not compared. */
     @Volatile var etagsComparable = true

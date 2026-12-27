@@ -101,6 +101,17 @@ class FakeS3Server(
     @Volatile var storesWrongCount = 0
 
     /**
+     * When set, a plain PUT or a part stores the bytes **with one bit flipped, the same length**, and answers the ETag (the MD5) of what it stored: damage on the way
+     * that the length cannot show. The ETag is the one an honest provider computes over what it holds, so it is not the MD5 of what was sent.
+     */
+    @Volatile var flipsBit = false
+
+    /** The next this many plain PUTs and parts flip one bit (see [flipsBit]), then store what was sent. */
+    @Volatile var flipsBitCount = 0
+
+    private var flips = 0
+
+    /**
      * A bucket that encrypts with a key of its own (SSE-KMS, SSE-C): every write answers these headers, and an ETag that looks like an MD5
      * and is not one. Which headers is the test's choice (a provider may send only one of them).
      */
@@ -271,6 +282,12 @@ class FakeS3Server(
         if (storesWrongCount > 0) {
             storesWrongCount--
             return b + 0
+        }
+        if (flipsBit || flipsBitCount > 0) {
+            if (!flipsBit) flipsBitCount--
+            // Another bit each time, so a second write of the same bytes is damaged in another way (and answers another ETag).
+            val at = (b.size / 2 + flips++) % maxOf(b.size, 1)
+            return b.copyOf().also { if (it.isNotEmpty()) it[at] = (it[at].toInt() xor 1).toByte() }
         }
         return b
     }

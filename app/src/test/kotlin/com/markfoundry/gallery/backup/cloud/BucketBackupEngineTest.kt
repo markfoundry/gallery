@@ -228,7 +228,7 @@ class BucketBackupEngineTest {
         val r = engine(rig.target()).run(listOf(v))
         assertEquals(0, r.failed)
         assertEquals(1, r.copied)
-        assertEquals("three parts, each sent once", 3, rig.server.requests("PUT").count { it.has("uploadId") })
+        assertEquals("three parts, the first sent twice (its first answer of that form was asked for again), the others once", 4, rig.server.requests("PUT").count { it.has("uploadId") })
         assertEquals("the provider was asked about one part's size, once", 1, rig.server.requests("GET").count { it.has("part-number-marker") })
         assertArrayEquals(phone.content(7), rig.openOriginal(rig.idOf(v)))
     }
