@@ -572,6 +572,7 @@ class FreeUpPagesTest {
             page(loaded(summary = aSummary(inTrash = inTrash, inTrashBytes = bytes, trashEndsSec = 1_800_000_000L)).copy(result = done)).headline().sub
         assertEquals("1.0 GB will be free when Trash is emptied, on 15 Jan.", sub(200, 1_000_000_000L))
         assertEquals("the move's own figure while all of it is there", "1.0 GB will be free when Trash is emptied, on 15 Jan.", sub(260, 1_300_000_000L))
+        assertEquals("nothing read in Trash yet is never said as 0 B", "1.0 GB will be free when Trash is emptied, on 15 Jan.", sub(0, 0))
         assertEquals("some put back: what is there now", "600 MB is in Trash now. It will be free when Trash is emptied, on 15 Jan.", sub(120, 600_000_000L))
         assertEquals("headline", "Moved 200 items to Trash.", page(loaded(summary = aSummary(inTrash = 120, inTrashBytes = 1)).copy(result = done)).headline().big)
     }
