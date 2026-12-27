@@ -33,7 +33,9 @@ class CloudTextTest {
         val body = CloudText.consentBody("s3.us-west-004.backblazeb2.com", "my-photos")
         assertTrue(body, "s3.us-west-004.backblazeb2.com" in body && "my-photos" in body)
         assertTrue(body, "encrypted on this phone before it leaves it" in body)
-        assertTrue(body, "nothing is sent until you allow this" in body)
+        assertTrue(body, "Nothing is sent until you allow this" in body)
+        assertTrue("the key ID goes with every request, and the sheet says so: $body", "your key ID in each request's signature" in body)
+        assertFalse("not 'nothing else': the signature and the sizes are sent: $body", "Nothing else is sent" in body)
         assertTrue(body.contains(AppInfo.NAME))
     }
 

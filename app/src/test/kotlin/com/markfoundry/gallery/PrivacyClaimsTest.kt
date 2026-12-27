@@ -108,6 +108,28 @@ class PrivacyClaimsTest {
         .filterNot { (_, line) -> conditional.any { (file, snippet) -> label.endsWith(file) && snippet in line } }
         .flatMap { (i, line) -> oldPromise.filter { it.containsMatchIn(line.lowercase()) }.map { "$label:${i + 1}: ${line.trim().take(140)}" } }
 
+    /**
+     * "It never sends an identifier" is the owner's sentence and stays. A backup request does carry the key ID of the user's bucket key
+     * (the `Authorization` header of every S3 request), to the provider the user chose: the pages that make the promise say so beside it.
+     */
+    @Test
+    fun everyPageThatPromisesNoIdentifierSaysThatABackupRequestCarriesTheKeyId() {
+        val pages = listOf("README.md", "PRIVACY.md", "site/index.html", "site/privacy.html", "docs/play/PRIVACY-POLICY.md")
+        val missing = pages.filter { !Regex("""key ID""").containsMatchIn(text(it)) }
+        assertTrue("These pages talk about the cloud backup and do not say it sends the key ID: $missing", missing.isEmpty())
+        assertTrue(text("docs/CLOUD_BACKUP.md").contains("The `Authorization`\n  header carries the key id"))
+    }
+
+    @Test
+    fun thePagesDoNotSayTheOnlyRequestsAreForModelFilesOrPromiseAnEntirelyOnPhoneGallery() {
+        val bad = documents.flatMap { path ->
+            text(path).lines().withIndex().filter { (_, line) ->
+                Regex("""(?i)\bthe only requests are\b""").containsMatchIn(line) || line.contains("entirely on your phone") || line.contains("Photos can to ")
+            }.map { (i, line) -> "$path:${i + 1}: ${line.trim().take(120)}" }
+        }
+        assertTrue("A line that is no longer true now a cloud backup exists, or a typo:\n" + bad.joinToString("\n"), bad.isEmpty())
+    }
+
     @Test
     fun noDocumentStillPromisesNoInternet() {
         val bad = documents.flatMap { hits(it, text(it)) }

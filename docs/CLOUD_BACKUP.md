@@ -288,8 +288,9 @@ secret is a password field with a show toggle, never in a log (`LogHygieneTest`)
   a background run can work).
 - **Lose the phone and the recovery code: the backup cannot be read, by anyone, ever.** The app cannot help.
 - **Version 1 never deletes from the bucket.** A photo deleted on the phone stays in the bucket (and in the index).
-- No password, key or code is sent anywhere but as a signature (SigV4 sends no secret). The recovery code never leaves
-  the phone.
+- No application key, password or code is sent: a request carries a signature (SigV4 sends no secret). **The `Authorization`
+  header carries the key id** (the provider's name for the key, in clear, as in every S3 request), so the provider sees it;
+  the pages that say "it never sends an identifier" say this next to it. The recovery code never leaves the phone.
 
 ## 10. Where the network code is
 

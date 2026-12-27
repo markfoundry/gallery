@@ -82,11 +82,11 @@ Read from main b309490 on 25 Dec 2026. "No hits" means a case-insensitive grep o
 | Files written | Listed with sizes in `PRIVACY.md` and `settings/PrivacyReport.kt`, under `files`, `no_backup`, `databases`, `cache`. All private to the app |
 | Files written outside the app | Only where the user picks: Vault export file, settings backup file, a copy to a folder, a cut-out PNG, a drive backup. All through Android's file pickers or share sheet |
 | Advertising ID, device IDs | No hits for `AdvertisingId`, `ANDROID_ID`, `getSerial`, `getDeviceId`, `Build.SERIAL`, `TelephonyManager` |
-| Permissions | See PERMISSIONS.md. INTERNET and ACCESS_NETWORK_STATE are present for the model download only |
+| Permissions | See PERMISSIONS.md. INTERNET and ACCESS_NETWORK_STATE are present for the model download and for a cloud backup the user sets up |
 
 ## 6. Data type by data type
 
-For each type on the form, what the app touches, and the answer. All are "not collected" because nothing leaves the phone for the developer or a third party. "On device" below is Google's "only processed locally" case.
+For each type on the form, what the app touches, and the answer. All are "not collected" because nothing leaves the phone for the developer, and the one transfer to a third party's servers is a cloud backup the user sets up, to a bucket the user owns, encrypted on the phone first (the row about it below is for the owner to re-confirm). "On device" below is Google's "only processed locally" case.
 
 | Form category | What the app does with it | Leaves the phone? | Answer |
 |---|---|---|---|

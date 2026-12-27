@@ -36,7 +36,7 @@ object CloudText {
 
     fun consentBody(host: String, bucket: String): String =
         "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. " +
-            "Nothing else is sent, and nothing is sent until you allow this."
+            "Only what the service needs to take the copies goes with them: your key ID in each request's signature, and how big each copy is and when it arrives. Nothing is sent until you allow this."
 
     const val CONSENT_ALLOW = "Allow and test"
     const val CONSENT_ALLOW_SHORT = "Allow"

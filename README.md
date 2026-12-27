@@ -1,6 +1,6 @@
 # Photos
 
-A photo gallery for Android that works entirely on your phone.
+A photo gallery for Android that works on your phone.
 
 *Photos is a working name. The final name is not chosen yet.*
 
@@ -287,7 +287,7 @@ Inside the app, **Settings > Privacy** lists every permission (read from Android
 ## FAQ
 
 **Does it upload my photos?**
-Only if you set up a cloud backup, and then only encrypted copies, to a bucket of your own that you allowed. Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. There is no account and no server of ours. The other requests are for model files you chose, to huggingface.co or github.com and the download servers they hand the files to. Check App info > Permissions on your phone, and Settings > Privacy in the app.
+Only if you set up a cloud backup, and then only encrypted copies, to a bucket of your own that you allowed. Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent. There is no account and no server of ours. The other requests are for model files you chose, to huggingface.co or github.com and the download servers they hand the files to. Check App info > Permissions on your phone, and Settings > Privacy in the app.
 
 **Does it back up my photos?**
 Only if you ask. Library > Back up photos copies new photos to a USB drive, memory card or folder you choose, or, if you set it up, to a bucket of your own in the cloud (Backblaze B2, Cloudflare R2, Amazon S3 or any S3-compatible service). A cloud backup is encrypted on the phone before it is sent, goes over Wi-Fi only, and is off until you allow the exact bucket. A drive or folder backup sends nothing to the internet. Neither deletes anything from the phone. Keep your own second copy of anything that matters.
