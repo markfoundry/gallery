@@ -194,6 +194,15 @@ class RetryRaceTest {
     }
 
     @Test
+    fun theStateOfTheWorkCarriesTheNextStartAndOnlyWhileNothingRuns() {
+        // WorkManager cannot run in a unit test: the wiring of the state is read from the source (the function it calls is pinned below).
+        val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
+        val state = worker.substringAfter("fun state(context: Context): Flow<BackupWorkState>").substringBefore("/** What the page needs of a piece of work")
+        assertTrue(state.contains("val startsAt = if (running != null) 0L else startsAtOf(work)"))
+        assertTrue(state.contains("startsAtMs = startsAt,"))
+    }
+
+    @Test
     fun theNextStartIsTheEarliestTimeOfWorkThatWaitsWhateverItsTagAndAttemptCount() {
         val retry = setOf(BackupScheduler.TAG, BackupScheduler.TAG_RETRY)
         val plain = setOf(BackupScheduler.TAG)

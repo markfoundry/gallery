@@ -224,6 +224,21 @@ class S3ClientTest {
     }
 
     @Test
+    fun aWriteThatKeptFailingForAnotherReasonNeverEndsTheRunEvenWhenAnObjectOfTheRightLengthIsThere() {
+        val bytes = ByteArray(50) { 7 }
+        // The same name was written well before (the right length is held), and now every try is refused by the server.
+        rig.server.objects["pre/o/there"] = FakeS3Server.Stored(bytes, emptyMap())
+        rig.server.inject(times = 100, fault = Fault.Status(500, "InternalError", "try again")) { it.method == "PUT" && it.key == "pre/o/there" }
+        try {
+            s3.put("o/there", bytes)
+            fail("a refused write was believed")
+        } catch (e: S3Error) {
+            assertEquals("InternalError", e.code)
+        }
+        assertEquals("no question about the length for an error that is not a checksum's", 0, rig.server.requests("HEAD").size)
+    }
+
+    @Test
     fun aWrongLengthAfterTheLastTryIsOnlyThatFilesFailureAndNeverEndsTheRun() {
         rig.server.storesWrong = true
         try {
