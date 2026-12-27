@@ -35,8 +35,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.RestoreFromTrash
+import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -52,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -230,21 +233,38 @@ fun EntryRow(entry: Entry, shape: Shape, ctx: PageContext) {
     }
 }
 
+/**
+ * The icon of each card row that has an icon well, by card key. A row draws its icon from here and has none when its key is not
+ * here, so these keys ARE [SettingsIndex.iconWellCards] (CardIconsTest holds them equal) and SettingsIndexTest's rule, a well on
+ * every row of a group or on none, is a rule about the rows that are drawn.
+ */
+internal val cardWellIcons: Map<String, () -> ImageVector> = SettingsRegistry.Cards.let { c ->
+    mapOf(
+        c.trashFirst.key to { Icons.Outlined.DeleteOutline },
+        c.openTrash.key to { Icons.Outlined.RestoreFromTrash },
+        c.freeUpSpace.key to { Icons.Outlined.CleaningServices },
+        c.mediaManagement.key to { Icons.Outlined.AdminPanelSettings },
+        c.allowDownloads.key to { Icons.Outlined.CloudDownload },
+        c.downloadOnMobile.key to { Icons.Outlined.SignalCellularAlt },
+    )
+}
+
 @Composable
 private fun CardRow(card: CardEntry, shape: Shape, ctx: PageContext) {
     val c = SettingsRegistry.Cards
     val flash = ctx.highlight == card.key
+    val icon = cardWellIcons[card.key]?.invoke()
     when (card) {
         c.lookLink -> LookLink(onOpen = { ctx.actions.openPage(Page.LOOK, null) })
         c.trashFirst -> RowSurface(shape, highlight = flash) {
-            RowContent(card.title, null, icon = Icons.Outlined.DeleteOutline)
+            RowContent(card.title, null, icon = icon)
         }
-        c.openTrash -> NavRow(card.title, card.summary, shape, onClick = { ctx.actions.openRoute?.invoke(TRASH_ROUTE) }, icon = Icons.Outlined.RestoreFromTrash, highlight = flash)
-        c.freeUpSpace -> NavRow(card.title, card.summary, shape, onClick = { ctx.actions.openRoute?.invoke(CLEANUP_ROUTE) }, icon = Icons.Outlined.CleaningServices, highlight = flash)
-        c.mediaManagement -> MediaManagementRow(ctx.manage, shape, flash, ctx.actions.openManageMedia)
+        c.openTrash -> NavRow(card.title, card.summary, shape, onClick = { ctx.actions.openRoute?.invoke(TRASH_ROUTE) }, icon = icon, highlight = flash)
+        c.freeUpSpace -> NavRow(card.title, card.summary, shape, onClick = { ctx.actions.openRoute?.invoke(CLEANUP_ROUTE) }, icon = icon, highlight = flash)
+        c.mediaManagement -> MediaManagementRow(ctx.manage, shape, flash, icon, ctx.actions.openManageMedia)
         c.internetUse -> InternetCard(ctx.facts.requested, ctx.actions.openAppInfo)
-        c.allowDownloads -> AllowDownloadsRow(shape, flash)
-        c.downloadOnMobile -> DownloadOnMobileRow(shape, flash)
+        c.allowDownloads -> AllowDownloadsRow(shape, flash, icon)
+        c.downloadOnMobile -> DownloadOnMobileRow(shape, flash, icon)
         c.downloadedModels -> DownloadedModelsRows(flash)
         c.permissions -> PermissionRows(ctx, flash)
         c.onDevice -> OnDeviceRows(ctx, flash)
@@ -287,7 +307,7 @@ private fun LookLink(onOpen: () -> Unit) {
 }
 
 @Composable
-private fun MediaManagementRow(status: ManageStatus, shape: Shape, flash: Boolean, onOpen: () -> Unit) {
+private fun MediaManagementRow(status: ManageStatus, shape: Shape, flash: Boolean, icon: ImageVector?, onOpen: () -> Unit) {
     val state = when (status) {
         ManageStatus.ALLOWED -> "On"
         ManageStatus.NOT_ALLOWED -> "Off"
@@ -300,12 +320,12 @@ private fun MediaManagementRow(status: ManageStatus, shape: Shape, flash: Boolea
     }
     if (status == ManageStatus.UNSUPPORTED) {
         RowSurface(shape, highlight = flash) {
-            RowContent("Media management", why, icon = Icons.Outlined.AdminPanelSettings) {
+            RowContent("Media management", why, icon = icon) {
                 Text(state, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     } else {
-        NavRow("Media management", why, shape, onClick = onOpen, icon = Icons.Outlined.AdminPanelSettings, trailingText = state, highlight = flash)
+        NavRow("Media management", why, shape, onClick = onOpen, icon = icon, trailingText = state, highlight = flash)
     }
 }
 
