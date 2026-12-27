@@ -11,6 +11,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.markfoundry.gallery.icon.AppIconPolicy
 import com.markfoundry.gallery.settings.UiStyle
 import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.IndexStatus
@@ -254,7 +256,8 @@ private fun CardRow(card: CardEntry, shape: Shape, ctx: PageContext) {
         c.rebuildIndex -> RebuildIndexRow(ctx.indexStatus, shape, flash, ctx.actions.rebuildIndex)
         c.backup -> BackupButtons(flash, ctx.fileWork, ctx.actions.saveFile, ctx.actions.restoreFile)
         c.resetAll -> ResetAllButton(flash, ctx.actions.resetAll)
-        c.about -> AboutCard(ctx.facts, shape, flash)
+        // The icon the launcher entry gets: the App icon setting and the PHONE's theme, as MainActivity reads them.
+        c.about -> AboutCard(ctx.facts, shape, flash, AppIconPolicy.target(ctx.settings.appIcon, isSystemInDarkTheme()))
         c.takeTour -> TakeTourRow(ctx.settings, shape, flash, onStart = { ctx.actions.startTour?.invoke() })
         c.licences -> LicencesLink(shape, flash, onOpen = { ctx.actions.openPage(Page.LICENCES, null) })
         c.licenceTexts -> LicenceTexts(flash)

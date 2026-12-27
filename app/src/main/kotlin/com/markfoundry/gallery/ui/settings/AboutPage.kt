@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.R
+import com.markfoundry.gallery.icon.Launcher
 import com.markfoundry.gallery.ml.ModelRuntime
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.OpenSourceLicences
@@ -64,13 +65,13 @@ import kotlinx.coroutines.withContext
  * policy. That row is the only link: it leaves the app for the browser (ACTION_VIEW), the app opens no connection for it.
  */
 @Composable
-fun AboutCard(facts: PackageFacts, shape: Shape, flash: Boolean) {
+fun AboutCard(facts: PackageFacts, shape: Shape, flash: Boolean, launcher: Launcher) {
     val name = stringResource(R.string.app_name)
     val context = LocalContext.current
     RowSurface(shape, highlight = flash) {
         Column(Modifier.padding(Spacing.cardPadding)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.m)) {
-                AppMark(WellSizes.mediumBox)
+                AppMark(WellSizes.mediumBox, launcher)
                 Column {
                     Text(name, style = MaterialTheme.typography.headlineSmall)
                     Text("Version ${facts.versionName} (${facts.versionCode})", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
