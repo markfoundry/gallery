@@ -469,7 +469,7 @@ class FreeUpPagesTest {
     fun whatChangedBetweenTheCheckAndTheMoveIsCountedAndNeverMoved() {
         val r = MoveResult(MoveEnd.DONE, moved = 100, movedBytes = 1, changed = 18, alreadyInTrash = 3, putBack = 1, batch = "m1")
         val texts = page(loaded(summary = inTrashSummary).copy(result = r)).texts()
-        assertTrue(texts.contains("18 changed since the check and stay on this phone."))
+        assertTrue(texts.contains("18 changed since the check and have no checked copy now. They are on this phone or in Trash."))
         assertTrue(texts.contains("Left alone: 3 were already in Trash or gone."))
         assertTrue(texts.contains("1 changed while it was moved and was put back."))
     }
@@ -551,6 +551,20 @@ class FreeUpPagesTest {
             ),
             rows,
         )
+    }
+
+    @Test
+    fun aChangedPhotoMaySitInTrashSoTheResultSaysSoAndLeadsThereWithoutPromisingSpace() {
+        // The engine counts a changed photo whose Restore was declined as changed: it is in Trash with no checked copy.
+        val r = MoveResult(MoveEnd.DONE, moved = 0, changed = 2, batch = "")
+        val p = page(loaded(summary = aSummary(inTrash = 2, inTrashBytes = 1_000L)).copy(result = r))
+        assertEquals(FreeUpStep.RESULT, p.step)
+        assertTrue(p.texts().contains("2 changed since the check and have no checked copy now. They are on this phone or in Trash."))
+        assertFalse("nothing moved: no promise of space", p.texts().contains(FreeUpText.emptyTrashNow()))
+        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
+        assertTrue("nothing here says they stay on the phone", p.texts().none { it.contains("changed") && it.contains("stay on this phone") })
+        val none = page(loaded(summary = aSummary()).copy(result = MoveResult(MoveEnd.DONE, moved = 0, batch = "")))
+        assertNull("no changed photo: no way to Trash", none.buttons()!!.primary)
     }
 
     @Test

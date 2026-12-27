@@ -336,7 +336,7 @@ class FreeUpTextTest {
         val r = MoveResult(MoveEnd.DONE, moved = 10, changed = 18, inUse = 2, copyMissing = 3, alreadyInTrash = 3, putBack = 1, waiting = 4, notOffered = 5, landedEarlier = 6)
         assertEquals(
             listOf(
-                "18 changed since the check and stay on this phone.",
+                "18 changed since the check and have no checked copy now. They are on this phone or in Trash.",
                 "5 are not offered any more, so they were not moved: since the check they were put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.",
                 "2 are in use by another change and stay on this phone.",
                 "3 did not match their copy on Backup SSD at the last look and stay on this phone.",
@@ -408,7 +408,7 @@ class FreeUpTextTest {
         val lines = FreeUpText.leftLines(MoveResult(MoveEnd.DONE, changed = 1, inUse = 1, copyMissing = 1, notOffered = 1), drive, US)
         assertEquals(
             listOf(
-                "1 changed since the check and stays on this phone.",
+                "1 changed since the check and has no checked copy now. It is on this phone or in Trash.",
                 "1 is not offered any more, so it was not moved: since the check it was put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.",
                 "1 is in use by another change and stays on this phone.",
                 "1 did not match its copy on $drive at the last look and stays on this phone.",

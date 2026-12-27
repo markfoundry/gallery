@@ -397,7 +397,8 @@ object FreeUpText {
     fun leftLines(r: MoveResult, drive: String, locale: Locale = Locale.getDefault()): List<String> {
         val d = drive(drive)
         return buildList {
-            if (r.changed > 0) add("${n(r.changed, locale)} changed since the check and ${stays(r.changed)} on this phone.")
+            // A changed photo that was moved before its change was seen and could not be put back is in Trash: never "stays on this phone".
+            if (r.changed > 0) add("${n(r.changed, locale)} changed since the check and ${if (r.changed == 1) "has" else "have"} no checked copy now. ${if (r.changed == 1) "It is" else "They are"} on this phone or in Trash.")
             if (r.notOffered > 0) {
                 val one = r.notOffered == 1
                 add(

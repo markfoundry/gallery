@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The mutation pass for the Free up space screens (docs/FREE_UP_SPACE.md, section 12). Same method as mutate.py (it runs that
+"""The mutation pass for the Free up space screens (docs/FREE_UP_SPACE.md, section 13). Same method as mutate.py (it runs that
 tool's loop with these edits and the `ui.freeup` tests): each edit is made in the working tree, the tests run, the original bytes
 are written back and `git diff --quiet` must hold (never `git checkout`).
 
@@ -82,7 +82,7 @@ UI = [
     ("P26 queued is running", [(P, '            !c.running && c.queued -> FreeUpText.CHECK_QUEUED\n', '            false -> FreeUpText.CHECK_QUEUED\n')], []),
     ("P27 nothing moved says moved", [(P, 'else -> add(FreeUpBlock.Headline(FreeUpText.nothingMoved(), null, live = true))', 'else -> add(FreeUpBlock.Headline(FreeUpText.movedHeadline(0, locale), null, live = true))')], []),
     ("P28 a stopped move has no Go on", [(P, "            MoveEnd.STOPPED -> FreeUpAction.GO_ON\n", "")], []),
-    ("P29 no way to Trash after a result", [(P, "        val primary = if (inTrashNow) act(FreeUpAction.OPEN_TRASH, locale = locale) else null\n", "        val primary: PageAction? = null\n")], []),
+    ("P29 no way to Trash after a result", [(P, "        val primary = if (trashHoldsSome) act(FreeUpAction.OPEN_TRASH, locale = locale) else null\n", "        val primary: PageAction? = null\n")], []),
     ("P31 a wait is a warning", [(P, "val tone = if (refusal == FreeUpRefusal.BACKUP_RUNNING || refusal == FreeUpRefusal.VAULT_IMPORT_OPEN) NoteTone.INFO else NoteTone.WARNING", "val tone = NoteTone.WARNING")], []),
     ("P32 a no is a warning", [(P, "                MoveEnd.DECLINED, MoveEnd.STOPPED -> NoteTone.NEUTRAL\n", "")], []),
     ("P33 a failure is calm", [(P, "                else -> NoteTone.WARNING\n            }\n            add(FreeUpBlock.Note(ended", "                else -> NoteTone.NEUTRAL\n            }\n            add(FreeUpBlock.Note(ended")], []),
@@ -217,7 +217,7 @@ UI = [
     ("R16 an old record without a name is left unnamed on the current drive", [(U + "FreedList.kt", "val name = nameOf(items) ?: driveName.takeIf { current }", "val name = nameOf(items)")], []),
     ("R17 the oldest name wins in a group", [(U + "FreedList.kt", "maxByOrNull { it.freedAt }?.destName", "minByOrNull { it.freedAt }?.destName")], []),
     ("R18 a blank name can hide the real one", [(U + "FreedList.kt", "items.filter { it.destName.isNotBlank() }", "items")], []),
-    ("R19 a result page hides the put back words", [(P, "addAll(notices(ui, locale, trashAction = !inTrashNow))\n", "")], []),
+    ("R19 a result page hides the put back words", [(P, "addAll(notices(ui, locale, trashAction = !trashHoldsSome))\n", "")], []),
     ("R20 the headline keeps the move's figure after some left Trash", [(P, "ownLeft == null && s.inTrash in 1 until r.moved ->", "false ->")], []),
     ("R21 the headline says what is in Trash now with none of the move left", [(P, "ownLeft == null && s.inTrash in 1 until r.moved ->", "ownLeft == null && s.inTrash in 0 until r.moved ->")], []),
     ("R22 the headline says what is in Trash now while all of the move is there", [(P, "ownLeft == null && s.inTrash in 1 until r.moved ->", "ownLeft == null && s.inTrash in 1..r.moved ->")], []),
@@ -245,7 +245,7 @@ UI = [
     ("T1 the gone words say gone", [(X, 'no longer in Trash as Free up space left ${if (one) "it" else "them"} (deleted, or moved there again), "', 'already gone from Trash and ${if (one) "it" else "them"} (deleted), "')], []),
     ("T2 a put back note with some no longer as left has no way to Trash", [(P, "if (n.gone > 0 && trashAction) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()", "emptyList()")], []),
     ("T3 the Choose page has a second Open Trash", [(P, "trashAction = s.inTrash == 0", "trashAction = true")], []),
-    ("T4 the Result page has a second Open Trash", [(P, "trashAction = !inTrashNow", "trashAction = true")], []),
+    ("T4 the Result page has a second Open Trash", [(P, "trashAction = !trashHoldsSome", "trashAction = true")], []),
     ("L1 a put back's words outlive their result", [(C, "n.batch.isEmpty() || (result != null && result.batch == n.batch && (n.inTrashAt < 0 || n.inTrashAt == summary.inTrash))", "true")], []),
     ("L2 a put back's words outlive their journal", [(C, "(n.inTrashAt < 0 || n.inTrashAt == summary.inTrash)", "true")], []),
     ("L3 the journal after a put back is not recorded", [(C, "if (n.inTrashAt < 0) n.copy(inTrashAt = it.summary.inTrash) else n", "n")], []),
@@ -273,6 +273,9 @@ UI = [
     ("N11 the host keeps another screen's requests too", [(U + "FreeUpHost.kt", "if (requestsFrom === from) {", "if (true) {")], []),
     ("N12 the host never lets go of the requests", [(U + "FreeUpHost.kt", "DisposableEffect(host, actions) { onDispose { if (actions != null) host.releaseRequests(actions) } }", "")], []),
     ("N13 Open Trash from Free up space pushes twice", [(mutate.M + "ui/AppRoot.kt", 'onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") { launchSingleTop = true } },\n                        onOpenBackup', 'onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") },\n                        onOpenBackup')], []),
+    ("T5 a changed photo is said to stay on the phone", [(X, '${if (r.changed == 1) "It is" else "They are"} on this phone or in Trash.")', '${if (r.changed == 1) "It stays" else "They stay"} on this phone.")')], []),
+    ("T6 a changed photo in Trash has no way to Trash", [(P, "val trashHoldsSome = inTrashNow || r.changed > 0", "val trashHoldsSome = inTrashNow")], []),
+    ("T7 a changed photo has a second Open Trash", [(P, "trashAction = !trashHoldsSome", "trashAction = !inTrashNow")], []),
 ]
 
 if __name__ == "__main__":

@@ -345,7 +345,9 @@ object FreeUpPages {
         }
         // What "Put them back" said when some are still in Trash (the result stays, with its button, for the rest).
         val inTrashNow = r.moved + r.landedEarlier > 0
-        addAll(notices(ui, locale, trashAction = !inTrashNow))
+        // A changed photo that was moved before its change was seen, and whose Restore was declined, is in Trash with no checked copy.
+        val trashHoldsSome = inTrashNow || r.changed > 0
+        addAll(notices(ui, locale, trashAction = !trashHoldsSome))
         val ended = FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
         if (ended != null) {
             // What the user chose (no, Stop) and what only needs time is not a warning; what went wrong is.
@@ -359,7 +361,7 @@ object FreeUpPages {
         FreeUpText.leftLines(r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
         if (inTrashNow) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
-        val primary = if (inTrashNow) act(FreeUpAction.OPEN_TRASH, locale = locale) else null
+        val primary = if (trashHoldsSome) act(FreeUpAction.OPEN_TRASH, locale = locale) else null
         val secondary = buildList {
             if (r.moved > 0 && r.batch.isNotEmpty() && s.inTrash > 0) add(act(FreeUpAction.PUT_BACK, locale = locale, enabled = !ui.busy))
             add(act(FreeUpAction.DONE, locale = locale))
