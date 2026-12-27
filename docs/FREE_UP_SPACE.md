@@ -446,22 +446,43 @@ process is dropped when nothing of it is in Trash any more, and a new process re
   `null` (`FolderPicks`).
 - *Back up now* and *Back up again* use `rememberStartBackup()` and `engine.backUpAgain()`; nothing here edits the backup files.
 
-**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 137): `FreeUpTextTest` (22, every sentence and plural),
-`FreeUpPagesTest` (48, every step, refusal and failure state), `FreeUpControllerTest` (50, on `FakeFreeUpEngine` which records
+**Round 2 adaptations** (after the merge of the engine's round 2): the words for `COPY_JUST_WRITTEN` and `SHARES_A_COPY` (rows under
+"Stays on this phone"), for `MoveResult.notOffered` and `landedEarlier` (lines on the Result; a late landing also offers Open
+Trash and the Empty Trash line, and both count in "N of M" of a stopped move), the Moving line "Leave these photos as they are
+until this is done", and the confirm's "Each one was checked against its copy on <drive>" (a past check, never a promise that
+the copy is there now). The check starts with the same options the Choose page shows (`state.options`), which `move()` needs
+saved. No second start-up `recover(requests)` anywhere in the screens: the one in `rememberMediaActions` is the only one, and the
+screen's own `recover(requests)` runs once when it opens. *Not done, on purpose*: a notice before the start-up Restore dialog (shown
+with media management off, only when an item's bytes changed in Trash). It would have to live in `actions/` (`rememberMediaActions`),
+which this branch does not touch, and Android's dialog already names the app and the count; if one is wanted, it is a short plain
+line there ("An item you moved to Trash changed since. Android asks to put it back.") shown once, before the request.
+
+**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 140): `FreeUpTextTest` (22, every sentence and plural),
+`FreeUpPagesTest` (51, every step, refusal and failure state), `FreeUpControllerTest` (50, on `FakeFreeUpEngine` which records
 every call), `FreeUpFoldersTest` (5), `FreedListTest` (4), `FreeUpUiGuardTest` (8), plus the new routes in `RouteTest`.
-**Mutation pass** (`tools/freeup/mutate_ui.py`, 94 edits in the controller, pages, words, folders, freed list, guards and the
-route, same method as `mutate.py`): the first pass left 11 loose (an old stop stopping the next move, the move's starting
+**Mutation pass** (`tools/freeup/mutate_ui.py`, 105 edits in the controller, pages, words, folders, freed list, guards and the
+route, same method as `mutate.py`): the first pass (94 edits) left 11 loose (an old stop stopping the next move, the move's starting
 total, `Done` not closing the confirm, the Move button live while busy, Put back after a move that moved nothing, the "always
 stay" line, the Back up now button when only Trash is left, "albums" in that line, a redundant condition on the still-moving
-note, and two equivalent ones); each got a test or a simplification and was killed on the second pass. Still alive, by
-reading: C9 (`requestStop` with no move sets a flag that `confirmMove` resets before the next move), P8 (`MoveEnd.DONE` in
-`canMoveAgain` is never asked, the DONE ending has no line), and C2 (`move != null` inside the confirm: the confirm cannot be
-up while a move runs; the guard test pins the line).
+note, and two equivalent ones); each got a test or a simplification and was killed on the second pass. The emulator walk then found
+three things the tests did not (a duplicate Freed up button, a waiting note and a user's own "no" shown as warnings); each got a
+test and a mutation (P31 to P33). Round 2 added P34 and X21 to X27. Still alive, by reading: C9 (`requestStop` with no move sets a
+flag that `confirmMove` resets before the next move), P8 (`MoveEnd.DONE` in `canMoveAgain` is never asked, the DONE ending has no
+line), and C2 (`move != null` inside the confirm: the confirm cannot be up while a move runs; the guard test pins the line).
 
-**Debug harness** (`src/debug` only, never in release): `FreeUpHarnessActivity --es probe screens --es scenario <name> [--es then
-check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`, which answers a named scenario and
-never opens MediaStore, a drive or a backup file; its scenario names are in the activity's header. A guard test checks that
-neither file is in `src/main` and that the manifest entry is the debug one.
+**Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
+screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,
+which answers a named scenario and never opens MediaStore, a drive or a backup file; its scenario names are in the activity's
+header. A guard test checks that neither file is in `src/main` and that the manifest entry is the debug one.
 
-**Seen on the emulator** (API 35, `stax_test`, the debug build, normal and 1.3x font scale, light and dark): EMULATOR
-
+**Seen on the emulator** (API 35, `stax_test`, the debug build, light and dark at normal and 1.3x font scale, 42 scenarios each,
+168 screenshots, looked at; then the states changed since re-shot): every state of design 2.4 and every refusal reads in plain
+words and keeps its buttons on the screen at 1.3x (nothing clipped, banner actions wrap under the text, the dialog grows); the
+confirm shows both ways out and no tick box; Back while moving stops after the batch and keeps the screen ("Stopping after this
+batch."); the folder sheet ticks a folder off and the row says "2 of 3 backed-up folders"; every tap target is at least 48 dp; the
+switch and segmented rows are one checkable node each in the accessibility tree; in a right-to-left locale (Arabic app locale,
+English words) the back arrow, banner icons, buttons and dialog mirror with nothing overlapping. The walk found and I fixed a
+duplicate Freed up button, warnings for waits and for the user's own no or Stop, and two harness scenarios that did not reach the
+screen they name. Not seen: TalkBack speaking (the tree was read, not heard), a real drive, a card, a Samsung phone, Android 16,
+the paused line of a running check (the harness has no scan policy), and the Cleanup card inside the Cleanup overview (it was drawn
+alone in the harness).
