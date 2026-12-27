@@ -12,7 +12,10 @@ import kotlinx.coroutines.withContext
 
 /** What overwriting an original needs from the phone (MediaStore with ExifInterface and the decoders), or a fake in tests. */
 interface OriginalPort {
-    /** Media management access: writes go straight through. Without it the first write to a photo asks the system. */
+    /**
+     * Media management: the system grants a write request without its dialog. It is not write access by itself: a write throws
+     * SecurityException until a request was granted, and a restart of the phone drops the grants (a recovery never asks).
+     */
     val canManage: Boolean
 
     /** ACCESS_MEDIA_LOCATION: what [copyOriginal] reads is the original itself, not the copy with the GPS blanked. */
@@ -373,15 +376,11 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             !pending.isFile || Fingerprint.of(pending) != note.original -> settleBroken(note.id, older, now)
             else -> {
                 // What the photo holds is judged against the pending copy (the original, or the first edit of a chained write) and the copy of
-                // the new bytes the write was putting over it, kept beside the pending one.
+                // the new bytes the write was putting over it, kept beside the pending one. A write note an older build left has no such copy:
+                // only a start of the pending copy is ours then, and anything else is left as it is with the pending copy saved next to it (a
+                // one-time way through for an upgrade, which loses nothing).
                 val edit = backups.editFile(note.id).takeIf(::holdsTarget)
-                // A write note an older build left has no copy of the new bytes at all (one that is there but does not match proves nothing,
-                // and is no older build's): a start of them cannot be proved ours, and is not taken for another app's save either.
-                val legacy = edit == null && !backups.editFile(note.id).exists()
-                val judgment = judge(item, note, listOfNotNull(pending, edit), now).let {
-                    if (it == Judgment.FOREIGN && legacy && now.size <= note.target.size) Judgment.UNPROVEN else it
-                }
-                when (judgment) {
+                when (judge(item, note, listOfNotNull(pending, edit), now)) {
                     Judgment.UNKNOWN -> return false
                     Judgment.FOREIGN -> {
                         // The pending copy is the only complete copy of what was there before our write, and the photo is another app's
@@ -393,15 +392,6 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                     }
                     // Our own write cut short: nothing in it is worth a copy, the original goes back over it.
                     Judgment.OURS -> Unit
-                    // Probably ours, not proved: what the photo holds is saved as a copy before the original goes over it, so nothing that
-                    // was there is lost either way. When that cannot be done the note waits. Without media management it cannot be written
-                    // back (a recovery never asks): it stays as it is, a copy of it would only duplicate it, and only the original is saved.
-                    Judgment.UNPROVEN -> if (!port.canManage) {
-                        if (savePending(item, earlier = note.older != null)) settleBroken(note.id, older, now)
-                        return false
-                    } else if (!saveHeld(item, now)) {
-                        return false
-                    }
                 }
                 // A settle that saved the pending copy (it could not write the photo back) and then could not write its note (a full disk) is
                 // finished here like any other: the photo is written back when it can be now, so that copy becomes a duplicate of it (a known
@@ -423,9 +413,9 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
     /**
      * Finishes an Undo the app died in the middle of ([note]'s kept file is what it was writing, and still holds exactly that). When the photo
      * is what our write left ([judge]: a start of the kept file, or of the edit when putting it back was cut short), the kept file goes over it,
-     * as the owner asked, at any hour. When that cannot be done (no media management and no grant: a recovery never asks), or the photo is
-     * another app's save, the kept file is saved next to it as "_original" first. Only then do the note and the kept file go; when that copy
-     * cannot be saved the note waits. True when the photo was written.
+     * as the owner asked, at any hour. When that cannot be done (no live write grant: a restart of the phone drops them, media management
+     * included, and a recovery never asks), or the photo is another app's save, the kept file is saved next to it as "_original" first. Only
+     * then do the note and the kept file go; when that copy cannot be saved the note waits. True when the photo was written.
      */
     private fun finishUndo(item: MediaItem, note: BackupNote, now: Fingerprint): Boolean {
         val kept = backups.keptFile(note.id)
@@ -437,14 +427,22 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             return false
         }
         val done = runCatching { port.overwrite(item, kept) }.isSuccess && runCatching { port.fingerprint(item) }.getOrNull() == note.target
-        if (done || saveKept(item)) backups.forget(note.id)
+        val safe = done || saveKept(item)
         port.changed(item)
+        if (safe) backups.forget(note.id)
         return true
     }
 
-    /** [item]'s kept file as a new item "_original" next to it (verified by the port); false when that failed or threw. */
-    private fun saveKept(item: MediaItem): Boolean =
-        runCatching { port.saveAsCopy(item, backups.keptFile(item.id), CopyNames.original(item.name)) }.getOrDefault(false)
+    /**
+     * [item]'s kept file as a new item "_original" next to it (verified by the port), once per write note ([OriginalBackups.keptSaved]): a
+     * settle that saved it and did not get to the end is finished later without a second copy. False when that failed or threw.
+     */
+    private fun saveKept(item: MediaItem): Boolean {
+        if (backups.keptSaved(item.id)) return true
+        if (!runCatching { port.saveAsCopy(item, backups.keptFile(item.id), CopyNames.original(item.name)) }.getOrDefault(false)) return false
+        if (!backups.markKeptSaved(item.id)) Log.w(TAG, "saveKept: photo ${item.id} saved, its mark could not be made")
+        return true
+    }
 
     /**
      * The pending copy of [item]'s unfinished write as a new item next to it (verified by the port), false when that failed or threw. Once per
@@ -460,36 +458,10 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         return true
     }
 
-    /**
-     * What [item]'s photo holds now ([now]) as a new item "_unfinished" next to it, for a write note an older build left ([Judgment.UNPROVEN]):
-     * the port saves a file, so the photo is copied into the app first, checked, and deleted again at once. Once per photo state: a settle that
-     * saved it and then could not finish ([OriginalBackups.heldSaved]) does not save it again. False when any step failed.
-     */
-    private fun saveHeld(item: MediaItem, now: Fingerprint): Boolean {
-        if (backups.heldSaved(item.id, now)) return true
-        val probe = backups.probeFile(item.id)
-        try {
-            val saved = runCatching {
-                port.copyOriginal(item, probe) && Fingerprint.of(probe) == now && port.saveAsCopy(item, probe, CopyNames.unfinished(item.name))
-            }.getOrDefault(false)
-            if (!saved) return false
-        } finally {
-            probe.delete()
-        }
-        if (!backups.markHeldSaved(item.id, now)) Log.w(TAG, "saveHeld: photo ${item.id} saved, its mark could not be made")
-        return true
-    }
-
     /** What the photo holds after an unfinished write ([judge]). */
     private enum class Judgment {
         /** A start of the pending copy or of the new bytes, with zeros where a power cut lost pages ([StartMatch]): our own write, cut short. The original is written back. */
         OURS,
-
-        /**
-         * A write note an older build left (it kept no copy of the new bytes): no start of the pending copy, and no longer than the new bytes.
-         * Probably a start of them, cut short, but it could be a smaller save of another app: saved as a copy, then the original is written back.
-         */
-        UNPROVEN,
 
         /** Anything else: another app's save. Not written over; the pending copy is saved as a copy. */
         FOREIGN,
@@ -816,9 +788,6 @@ object CopyNames {
 
     /** "IMG_1.jpg" -> "IMG_1_earlier.jpg": the photo as it was just before an unfinished change (an earlier edit, or another app's version), not the camera original. */
     fun earlier(name: String): String = suffixed(name, "_earlier")
-
-    /** "IMG_1.jpg" -> "IMG_1_unfinished.jpg": what a photo held when a change an older build left unfinished was put right, and it could not be told whose bytes they were. */
-    fun unfinished(name: String): String = suffixed(name, "_unfinished")
 
     /** "IMG_1.jpg" -> "IMG_1_copy.jpg" (MediaStore numbers it when the name is taken). */
     fun copy(name: String): String = suffixed(name, "_copy")

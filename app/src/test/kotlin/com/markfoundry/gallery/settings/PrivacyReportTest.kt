@@ -156,7 +156,7 @@ class PrivacyReportTest {
         assertTrue("an original that could not be settled stays until it can: the text says so", what.contains("could not be settled") && what.contains("stays until it can"))
         assertTrue("and for how long at most, once a copy is saved", what.contains("30 days") && what.contains("after a copy of it is saved"))
         assertTrue("the copy of the new version kept while a change is written is named", what.contains("a copy of the new version is kept beside the original too"))
-        assertTrue("what the photo held is saved only after a change an earlier version left, and the row says it passes through here", what.contains("after one an earlier version of the app left, what the photo held too (copied here for a moment on its way)"))
+        assertFalse("no copy of what a photo held after an unfinished change is saved", what.contains("what the photo held"))
         assertTrue("a copy saved after an unfinished change is said to carry its location", what.contains("a copy of the photo as it was can be saved next to it, with its location"))
     }
 
