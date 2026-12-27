@@ -499,4 +499,31 @@ class ActionEngineTest {
         // A Trash with more than the cap is never sent as one request (Android 16 refuses it whole).
         assertTrue(screen.requests.isEmpty())
     }
+
+    @Test
+    fun aDeleteInTurnsLooksAtTheTrashBeforeEachTurnAndNeverDeletesAPhotoRestoredMeanwhile() = runBlocking {
+        val library = trashOf(5)
+        val allow = allows(library)
+        val screen = FakeScreen().apply {
+            answer = { kind, items ->
+                allow(kind, items)
+                if (asked.size == 1) library.trashed -= 3L // another app restored it while the first dialog was up
+                true
+            }
+        }
+        engine(library, screen, scope, maxUris = 2).run(BulkKind.DELETE, items(5), onlyStillTrashed = true)!!.join()
+        assertEquals(listOf(listOf(1L, 2L), listOf(4L), listOf(5L)), screen.asked.map { it.second })
+        assertEquals(listOf(1L, 2L, 4L, 5L), library.deleted.toList())
+        assertEquals(Triple(BulkKind.DELETE, listOf(1L, 2L, 4L, 5L), 5), screen.stopped) // says 4 of 5 were deleted
+        // The Trash cannot be read before a turn (reads: the first look, then before and after turn 1): it stops there.
+        val unreadable = trashOf(5)
+        var reads = 0
+        val failing = object : LibraryPort by unreadable {
+            override fun stillTrashed(items: List<MediaItem>): Set<Long> = if (++reads > 3) throw java.io.IOException("no cursor") else unreadable.stillTrashed(items)
+        }
+        val second = FakeScreen().apply { answer = allows(unreadable) }
+        engine(failing, second, scope, maxUris = 2).run(BulkKind.DELETE, items(5), onlyStillTrashed = true)!!.join()
+        assertEquals(1, second.asked.size)
+        assertEquals(Triple(BulkKind.DELETE, listOf(1L, 2L), 5), second.stopped)
+    }
 }

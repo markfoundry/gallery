@@ -141,7 +141,7 @@ class ActionEngine(
                 refused += items
             }
             if (refused.size > maxUris && kind in IN_TURNS) {
-                inTurns(kind, refused, items, done)
+                inTurns(kind, refused, items, done, onlyStillTrashed)
                 return
             }
             false
@@ -174,11 +174,16 @@ class ActionEngine(
      * and the user is told how many of [items] were done. The engine calls [ActionUi.changed] once at the end; on the phone each
      * answered (or unshown) turn has also called it through the dialog's answer, which only refreshes the screen again.
      */
-    private suspend fun inTurns(kind: BulkKind, refused: List<MediaItem>, items: List<MediaItem>, done: MutableList<MediaItem>) {
+    private suspend fun inTurns(kind: BulkKind, refused: List<MediaItem>, items: List<MediaItem>, done: MutableList<MediaItem>, onlyStillTrashed: Boolean) {
         var whole = true
         try {
             withContext(main) { ui.progress(null) }
-            for (turn in refused.chunked(maxUris)) {
+            for (planned in refused.chunked(maxUris)) {
+                // A permanent delete looks at the Trash again before each turn: a photo another app restored while an earlier turn's
+                // dialog was up is a live photo now, and never deleted (it is left out, and the end says how many were deleted).
+                val turn = if (!onlyStillTrashed) planned else withContext(io) { port.stillTrashed(planned) }.let { t -> planned.filter { it.id in t } }
+                if (turn.size < planned.size) whole = false
+                if (turn.isEmpty()) continue
                 val landed = if (ui.ask(kind, turn)) leftTrash(turn) else emptyList()
                 done += landed
                 if (landed.size < turn.size) {
