@@ -163,8 +163,10 @@ class LauncherGlueTest {
             Regex("""Intent\(Intent\.ACTION_MAIN\)"""),
             Regex("""\.addCategory\(Intent\.CATEGORY_LAUNCHER\)"""),
             Regex("""\.setComponent\(ComponentName\(context, MainActivity::class\.java\)\)"""),
-            Regex("""\.setFlags\(Intent\.FLAG_ACTIVITY_NEW_TASK or Intent\.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED\)"""),
+            Regex("""\.setFlags\(FLAGS\)"""),
         )) assertTrue(needed.pattern, needed.containsMatchIn(intent))
+        // Single top: a tap on a running app reaches its onNewIntent instead of stacking a second MainActivity (seen on an emulator).
+        assertTrue(Regex("""const val FLAGS = Intent\.FLAG_ACTIVITY_NEW_TASK or Intent\.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or Intent\.FLAG_ACTIVITY_SINGLE_TOP""").containsMatchIn(text))
         // It names MainActivity, never one of the two launcher entries (one of them is always disabled).
         assertFalse(text.contains("Launcher"))
     }
